@@ -207,6 +207,23 @@ fn step_effort(row: &Value, current: &str, forward: bool) -> Option<String> {
     }
 }
 
+/// The level the saved model's own setting shows: one held here (on its way, or moved by the keys)
+/// comes before the one it still has.
+fn setting_level(choices: &Value, held: Option<&str>) -> String {
+    let list = choices.as_array();
+    list.into_iter()
+        .flatten()
+        .find(|choice| held.is_some() && choice["value"].as_str() == held)
+        .or_else(|| {
+            list.into_iter()
+                .flatten()
+                .find(|choice| choice["selected"] == true)
+        })
+        .and_then(|choice| choice["value"].as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn offers_effort(row: &Value, effort: &str) -> bool {
     row["efforts"]
         .as_array()
@@ -345,8 +362,8 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_mut() else {
             return;
         };
-        let moved = answer["menu"]["tab"] != picker.menu["tab"]
-            || (picker.highlighted().is_none() && answer["menu"]["ownHidden"] != true);
+        let moved = answer["menu"]["tab"] != picker.menu["tab"];
+        let own_shown = picker.highlighted().is_none() && answer["menu"]["ownHidden"] != true;
         picker.menu = answer["menu"].clone();
         picker.extra_selected = self
             .config
@@ -356,9 +373,11 @@ impl ModelPickerField {
         if picker.tab.is_none() {
             picker.tab = picker.menu["tab"].as_str().map(str::to_owned);
         }
-        if moved {
+        if moved || own_shown {
             picker.active = selected_row(&picker.menu);
             picker.reached = false;
+        }
+        if moved {
             picker.browsed_effort = None;
         }
         let count = rows(&picker.menu).len();
@@ -604,6 +623,23 @@ impl ModelPickerField {
                 picker.browsed_effort = None;
                 picker.scroll.scroll_to_item(picker.active);
             }
+            // The saved model isn't drawn: its own level moves, and no row is reached.
+            "left" | "right" if picker.highlighted().is_none() => {
+                cx.stop_propagation();
+                if let Some(setting) = traits(&picker.menu)
+                    .iter()
+                    .find(|setting| setting["id"] == "effort")
+                {
+                    let choices = &setting["choices"];
+                    let current = setting_level(choices, picker.browsed_effort.as_deref());
+                    let levels = json!({ "efforts": choices });
+                    if let Some(next) =
+                        step_effort(&levels, &current, event.keystroke.key == "right")
+                    {
+                        picker.browsed_effort = Some(next);
+                    }
+                }
+            }
             "left" | "right" if count > 0 => {
                 cx.stop_propagation();
                 picker.reached = true;
@@ -616,11 +652,20 @@ impl ModelPickerField {
                     picker.browsed_effort = Some(next);
                 }
             }
+            "enter" if picker.highlighted().is_none() => {
+                cx.stop_propagation();
+                if let Some(level) = picker.browsed_effort.clone() {
+                    self.pick(
+                        json!({ "trait": { "id": "effort", "value": level } }),
+                        true,
+                        cx,
+                    );
+                }
+            }
             "enter" if count > 0 => {
                 cx.stop_propagation();
-                if let Some(index) = picker.highlighted() {
-                    self.pick_row(index, true, cx);
-                }
+                let index = picker.active;
+                self.pick_row(index, true, cx);
             }
             _ => return,
         }
@@ -1328,21 +1373,7 @@ impl ModelPickerField {
             let choices = setting
                 .filter(|_| !on_another)
                 .map_or(Value::Null, |setting| setting["choices"].clone());
-            // A level on its way to the saved model comes before the one it still has.
-            let held = picker.browsed_effort.as_deref();
-            let list = choices.as_array();
-            let level = list
-                .into_iter()
-                .flatten()
-                .find(|choice| held.is_some() && choice["value"].as_str() == held)
-                .or_else(|| {
-                    list.into_iter()
-                        .flatten()
-                        .find(|choice| choice["selected"] == true)
-                })
-                .and_then(|choice| choice["value"].as_str())
-                .unwrap_or_default()
-                .to_owned();
+            let level = setting_level(&choices, picker.browsed_effort.as_deref());
             (choices, level)
         });
         let steps = EffortStep::from_choices(&choices);

@@ -23,6 +23,8 @@ pub(super) struct ListCursor {
     /// CDXC:SessionChat 2026-12-25 DECISION:
     /// User: "this session switched the model to haiku 5.5 out of no where when i came back to it today (I didn't do this) ... this is a huge deal". Pointing at a row used to move this cursor and Enter picked it, so an Enter meant for the message changed a coordinator's model for 14 hours. The pointer now only shades a row, and Enter acts only on a stop reached by keys; before that it closes the list and changes nothing. Supersedes hover moving the keyboard cursor.
     pub(super) reached: bool,
+    /// Left or Right moved the chat's own level while its model isn't drawn (`ownHidden`): no row is reached, and Enter sends that level.
+    pub(super) own_level: bool,
     /// The model row under the pointer, which only the degraded note follows.
     pub(super) pointed: Option<usize>,
 }
@@ -31,6 +33,11 @@ impl ListCursor {
     /// The pointer is over a model row: only the note about the model follows.
     pub(super) fn point_at(&mut self, row: usize) {
         self.pointed = Some(row);
+    }
+
+    /// The keys moved something here, so typed letters are for this card, not the message.
+    pub(super) fn keys_used(&self) -> bool {
+        self.reached || self.own_level
     }
 
     /// The stop Enter acts on: none until a key reached one (`reached`).
@@ -275,6 +282,7 @@ impl ModelMenuState {
             cursor: ListCursor {
                 active: kept.unwrap_or_else(|| selected_row(&view)),
                 reached: filtered || (kept.is_some() && cursor["reached"] == true),
+                own_level: cursor["ownLevel"] == true,
                 pointed: None,
             },
             view,
@@ -373,7 +381,7 @@ impl ModelMenuState {
     /// rested on, else the model in use. None while that one isn't drawn (`ownHidden`) and no key
     /// reached another: the slider is about the chat's own model then, not the first row's.
     pub(super) fn browsed_row(&self) -> Option<&Value> {
-        if self.view["ownHidden"] == true && !self.cursor.reached {
+        if self.on_hidden_own() {
             return None;
         }
         let rows = self.rows();
@@ -383,6 +391,11 @@ impl ModelMenuState {
                 rows.iter().find(|row| row["key"].as_str() == Some(key))
             })
             .or_else(|| rows.iter().find(|row| row["selected"] == true))
+    }
+
+    /// The chat's own model isn't drawn and no key reached another: Left and Right move its level.
+    pub(super) fn on_hidden_own(&self) -> bool {
+        self.view["ownHidden"] == true && !self.cursor.reached
     }
 
     /// The level a pick of `row` carries: where Left and Right (or the slider) last left it
@@ -448,6 +461,18 @@ fn with_level(setting: &Value, level: Option<&str>) -> Value {
     }
     setting["valueLabel"] = label;
     setting
+}
+
+/// The level Left or Right moves `setting` to from the one it is on.
+pub(super) fn step_setting(setting: &Value, forward: bool) -> Option<String> {
+    let choices = &setting["choices"];
+    let current = choices
+        .as_array()?
+        .iter()
+        .find(|choice| choice["selected"] == true)
+        .and_then(|choice| choice["value"].as_str())
+        .unwrap_or_default();
+    step_effort(&json!({"efforts": choices}), current, forward)
 }
 
 /// The Reasoning setting for the highlighted model: its levels, with the one Left and Right moved to
@@ -625,6 +650,7 @@ impl ChatOptionMenuPanel {
                 marker["cursor"] = stop;
                 marker["cursor"]["lastRow"] = json!(state.last_row);
                 marker["cursor"]["reached"] = state.cursor.reached.into();
+                marker["cursor"]["ownLevel"] = state.cursor.own_level.into();
             }
             let depth = self.depth;
             self.menu.update(cx, |menu, cx| {
@@ -634,8 +660,7 @@ impl ChatOptionMenuPanel {
         }
         let moved = next["tab"] != state.view["tab"];
         // The model in use came into view with the Legacy models: the slider goes on being its own.
-        let own_shown =
-            state.view["ownHidden"] == true && next["ownHidden"] != true && !state.cursor.reached;
+        let own_shown = state.on_hidden_own() && next["ownHidden"] != true;
         let (old_fold, old_mode, old_footer, was_open) = (
             state.fold_stop(),
             state.mode_stop(),
@@ -654,6 +679,8 @@ impl ChatOptionMenuPanel {
             let new_footer = state.footer_start();
             if own_shown {
                 state.cursor.active = selected_row(&state.view);
+                // Enter still sends a level the keys moved.
+                state.cursor.reached = std::mem::take(&mut state.cursor.own_level);
             } else if old_fold == Some(state.cursor.active) {
                 state.cursor.active = state.fold_stop().unwrap_or(state.cursor.active);
             } else if old_mode == Some(state.cursor.active) {
@@ -712,12 +739,13 @@ impl ChatOptionMenuPanel {
         secondary: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.model_menu.as_ref() else {
+        let Some(state) = self.model_menu.as_mut() else {
             return;
         };
         if state.view["disabled"] == true {
             return;
         }
+        state.cursor.own_level = false;
         let in_use = state
             .browsed_row()
             .is_none_or(|row| row["selected"] == true);
@@ -843,7 +871,7 @@ impl NativeChatView {
 mod tests {
     use super::{
         ListCursor, drawn_stops, fold_split, footer_start, level_left, line_start, list_item,
-        step_effort, with_level,
+        step_effort, step_setting, with_level,
     };
     use serde_json::{Value, json};
 
@@ -906,6 +934,20 @@ mod tests {
             vec![json!("high")]
         );
         assert_eq!(with_level(&setting, None), setting);
+    }
+
+    /// Left and Right with the chat's model under the shut Legacy models: they used to go to the first
+    /// model, and Enter then switched the chat to it.
+    #[test]
+    fn the_arrow_keys_step_the_chats_own_level() {
+        let setting = runs_on("claude", Some("high"))["effort"].clone();
+        assert_eq!(step_setting(&setting, false).as_deref(), Some("low"));
+        assert_eq!(step_setting(&setting, true).as_deref(), Some("max"));
+        // From a level the keys already moved to, not from the chat's.
+        let held = with_level(&setting, Some("max"));
+        assert_eq!(step_setting(&held, false).as_deref(), Some("high"));
+        assert_eq!(step_setting(&held, true), None);
+        assert_eq!(step_setting(&json!({}), true), None);
     }
 
     #[test]

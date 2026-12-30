@@ -136,7 +136,7 @@ impl ChatOptionMenuPanel {
             return;
         };
         let search = state.view["searchEnabled"] == true;
-        if state.cursor.reached || !self.menu.read(cx).typing_belongs_to_message(search) {
+        if state.cursor.keys_used() || !self.menu.read(cx).typing_belongs_to_message(search) {
             return;
         }
         let Some(text) = super::super::window::typed_text(&event.keystroke) else {
@@ -204,13 +204,17 @@ impl ChatOptionMenuPanel {
             }
             "up" | "ctrl-p" | "down" | "ctrl-n" if count > 0 => {
                 let up = key == "up" || key == "ctrl-p";
+                // No row is lit while the chat's own model isn't drawn: the first key goes to the first.
+                let from_none = state.on_hidden_own();
                 state.cursor.reached = true;
                 state.cursor.pointed = None;
                 // Up and Down walk the stops in the order they are drawn: the current models, the
                 // Legacy models row, its models once it is open, then the bottom line (Left and Right
                 // move along its buttons); the first model and that line are the ends.
                 let stops = state.drawn_stops();
-                state.cursor.active = if state.cursor.active >= line {
+                state.cursor.active = if from_none {
+                    stops.first().copied().unwrap_or(line)
+                } else if state.cursor.active >= line {
                     if up {
                         stops.last().copied().unwrap_or(state.cursor.active)
                     } else {
@@ -239,6 +243,10 @@ impl ChatOptionMenuPanel {
             // Enter before any key reached a row was meant for something else (`reached`).
             "enter" | "alt-enter" => {
                 let Some(active) = state.cursor.enter_stop() else {
+                    let moved = state.on_hidden_own() && state.cursor.own_level;
+                    if let Some(level) = self.menu.read(cx).model_effort.clone().filter(|_| moved) {
+                        self.set_model_effort(level, key == "alt-enter", cx);
+                    }
                     self.menu.update(cx, |menu, cx| menu.close(None, cx));
                     return true;
                 };
@@ -257,6 +265,18 @@ impl ChatOptionMenuPanel {
                     self.open_model_mode_list(window, cx);
                 } else {
                     self.activate_model_button(active - footer, session_only, window, cx);
+                }
+            }
+            // The chat's own model isn't drawn: its level moves, and no row is reached.
+            "left" | "right" if state.on_hidden_own() => {
+                let setting = state.display_effort(self.menu.read(cx).model_effort.as_deref());
+                match super::state::step_setting(&setting, key == "right") {
+                    Some(next) => {
+                        state.cursor.own_level = true;
+                        self.menu
+                            .update(cx, |menu, _| menu.model_effort = Some(next));
+                    }
+                    None => state.shake_at = Some(web_time::Instant::now()),
                 }
             }
             // Right opens the Legacy models list and Left shuts it, as on any disclosure row.
@@ -303,7 +323,8 @@ impl ChatOptionMenuPanel {
                 if search_enabled {
                     return false;
                 }
-                if !state.cursor.reached && self.menu.read(cx).typing_belongs_to_message(false) {
+                if !state.cursor.keys_used() && self.menu.read(cx).typing_belongs_to_message(false)
+                {
                     let text = key.to_owned();
                     self.menu
                         .update(cx, |menu, cx| menu.close_and_type(text, cx));
