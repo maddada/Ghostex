@@ -26,6 +26,8 @@ function sendOne(questions,host){
     fold.qs.push(q);
   });
   folds.forEach(place.add);
+  /* "Live page" beside it (kit/card_page.js); null where there is none. */
+  var pages=cardPages({titleOf:titleOf,own:own,button:button,draw:function(){place.keep(draw,{still:true});},look:function(){wait=0;look();}});
   function own(q){var out={};q.collect(out);return out;}
   function flat(v){return v&&typeof v==="object"&&!Array.isArray(v)?"{"+Object.keys(v).sort().map(function(k){return JSON.stringify(k)+":"+flat(v[k]);}).join()+"}":JSON.stringify(v);}
   /* A pick, words, or only a note on one of its rows. */
@@ -63,7 +65,7 @@ function sendOne(questions,host){
   function stateOf(card,left){return card.state!=="held"?card.state:card.sending&&(Date.now()-card.atMs>1200||left<=0)?"sending":left!=null&&left<=0?"sent":"held";}
   function drawLine(fold,card){
     var line=fold.line,state=stateOf(card,secondsLeft(fold)),left=state==="held"||state==="sending"?Math.max(0,secondsLeft(fold)||0):null,had=line&&line.contains(document.activeElement)?document.activeElement.className:"";
-    var sig=JSON.stringify([state,card.answers,card.thread,card.link,card.text,card.failure,fold.open,closed,fold.unit.busy,fold.unit.error]);
+    var about=pages&&pages.ready(fold),sig=JSON.stringify([state,card.answers,card.thread,card.link,card.text,card.failure,fold.open,closed,fold.unit.busy,fold.unit.error,about]);
     if(!line){line=fold.line=el("div","gx-one-line");fold.node.insertBefore(line,fold.node.firstChild);}
     if(line.__gxSig===sig)return;
     line.__gxSig=sig;line.__gxState=state;line.textContent="";
@@ -79,6 +81,7 @@ function sendOne(questions,host){
       else if(card.text)side.append(el("span",null,card.text));
       else if(card.thread&&state==="finished")side.append(link(card.thread.url,card.thread.title||"Open the thread"));
     }
+    if(about)side.append(link(about.url,"Live page"));
     var act=null;
     if((state==="held"||state==="sending")&&!closed){act=button("gx-one-go","Unsend",function(){unsend(fold);});act.setAttribute("aria-label","Unsend");act.append(el("small",null,left?left+" s":""));}
     else if(state==="failed")act=button("gx-one-go","Send again",function(){again(fold,card);});
@@ -99,18 +102,23 @@ function sendOne(questions,host){
     foot.hidden=!show;
     /* A press sends the whole group, so say which of it still needs an answer once this one has its own. */
     var blank=!change&&fold.qs.every(has)?unit.qs.filter(function(q){return !has(q);})[0]:null;
-    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key]);
+    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key,pages&&!change&&pages.sig(fold)]);
     if(foot.__gxSig!==sig){
+      var had=foot.contains(document.activeElement)&&document.activeElement.classList.contains("gx-one-page");
       foot.__gxSig=sig;foot.textContent="";
       var n=unit.qs.length,said=unit.error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
+      var part=pages&&!change?pages.part(fold):null,acts=el("div","gx-one-acts");
       if(said){var say=el("span",unit.error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
-      if(change)foot.append(button("",n>1?"Keep both as sent":"Keep as sent",function(){keep(fold);}));
+      if(part&&part.said){var how=el("span","gx-one-said gx-one-state gx-one-"+(part.error?"failed gx-one-error":part.state));how.append(el("span",null,part.said));how.setAttribute("role","status");foot.append(how);}
+      if(part&&part.button)acts.append(part.button);
+      if(change)acts.append(button("",n>1?"Keep both as sent":"Keep as sent",function(){keep(fold);}));
       var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){if(whole&&!change)host.send();else press(fold,change?"change":"send");});
       if(!change)go.setAttribute("data-gx-tip",whole?(n>1?"These go together. ":"")+"Nothing else is left on this page.":n===1?"Sends only this card. The rest stays open.":"These go together. The rest stays open.");
-      go.classList.add("gx-one-act");foot.append(go);
+      go.classList.add("gx-one-act");acts.append(go);foot.append(acts);
       if(change&&n>2)foot.querySelector(".gx-one-b").textContent="Keep all as sent";
+      if(had)focusOn(foot.querySelector(".gx-one-page")||foot.querySelector(".gx-one-b"));
     }
-    Array.prototype.forEach.call(foot.querySelectorAll("button"),function(b){b.disabled=b.classList.contains("gx-one-act")&&!ready;});
+    Array.prototype.forEach.call(foot.querySelectorAll("button"),function(b){b.disabled=b.classList.contains("gx-one-act")?!ready:!!b.__gxOff;});
   }
   function draw(){
     folds.forEach(function(fold){
@@ -179,13 +187,14 @@ function sendOne(questions,host){
       var s=known[k].state,ms=s==="held"?(until[k]?until[k]-Date.now()+600:1):s==="sent"||s==="working"?Math.min(30000,wait||4000):0;
       if(ms)next=next?Math.min(next,Math.max(300,ms)):Math.max(300,ms);
     });
+    if(pages&&pages.waits()){var more=Math.min(30000,wait||4000);next=next?Math.min(next,more):more;}
     if(next)timer=setTimeout(look,next);
   }
   function look(){
     clearTimeout(timer);timer=0;if(looking||previewing)return;
     looking=true;var at=asked;wait=Math.min(30000,(wait||4000)*1.4);
     api.__cards().then(function(j){
-      looking=false;if(j&&typeof j.unsendMs==="number"){ONE_HOLD=j.unsendMs;holdKnown=true;}
+      looking=false;if(j&&j.cardPages&&pages)pages.take(j.cardPages);if(j&&typeof j.unsendMs==="number"){ONE_HOLD=j.unsendMs;holdKnown=true;}
       if(j&&at===asked&&!going.length&&!units.some(function(u){return u.busy;})){
         take(j.sentCards);
         if(j.answered&&!closed&&!previewing&&questions.every(function(q){return !!cards[q.key];})){var all={};questions.forEach(function(q){Object.assign(all,cards[q.key].answers);});host.done(all);}
@@ -291,7 +300,7 @@ function sendOne(questions,host){
   /* The page's own refresh may be older than the last press, so it only says that it is worth a look. */
   function states(all){return flat(Object.keys(all||{}).sort().map(function(k){var c=all[k];return[k,c.state,c.atMs,c.link,c.text,c.thread&&c.thread.url];}));}
   document.addEventListener("gx-page-meta",function(){if(api.sentCards!==undefined&&states(api.sentCards)!==states(known))look();});
-  document.addEventListener("visibilitychange",function(){if(document.visibilityState!=="hidden"&&Object.keys(cards).length){wait=0;look();}});
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState!=="hidden"&&(Object.keys(cards).length||pages&&pages.waits())){wait=0;look();}});
   return{
     isSent:isSent,
     /* How many questions are still open once some were sent, else null. */
@@ -305,7 +314,7 @@ function sendOne(questions,host){
       if(!closed&&Array.isArray(kept))kept.forEach(function(k){if(cards[k])reopened[k]=true;});
       settle(true,{still:true});
       /* The first look also says how long a card waits. */
-      if(Object.keys(cards).length||(folds.length&&!holdKnown))look();
+      if(Object.keys(cards).length||(folds.length&&!holdKnown)||pages&&pages.waits())look();
     },
     preview:function(on){previewing=on;place.keep(draw,{still:true});if(!on)plan();},
     /* Submit sends what is left, once Ghostex answered every press, or it would send that card a second time. A card open for a change goes first, or its edit would be lost: the rest leaves it out. */

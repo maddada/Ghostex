@@ -486,12 +486,14 @@ __draftWith:function(kitDraft){var all=Object.assign({},draft);if(kitDraft&&type
 dropUnsentChange:function(){if(!st||!st.changeUnsent)return;delete st.changeUnsent;fetch(base+"/request-changes",{method:"POST",body:JSON.stringify({discard:true})}).catch(function(){});},
 /* Cards sent on their own (kit/send_one.js, cards.rs): what the page knows of them, a press, a fresh look, and the page being answered once its last card went out. */
 get sentCards(){return st?st.sentCards:undefined;},get anyCard(){return!!(st&&st.anyCard);},
+/* The Live pages asked for from its cards (kit/card_page.js, card_pages.rs). */
+get cardPages(){return st&&!st.answered?st.cardPages||null:null;},
 __card:function(ask){
   var ctl=window.AbortController?new AbortController():null,opts={method:"POST",body:JSON.stringify(Object.assign({meta:pageMeta(),taken:taken||undefined},ask))};if(ctl){opts.signal=ctl.signal;setTimeout(function(){ctl.abort();},30000);}
   return fetch(base+"/card",opts).then(function(r){return r.json().catch(function(){return{};}).then(function(j){
     if(r.ok&&j.ok)return j;
     if(j.answered)location.reload();
-    var e=new Error(j.error||"The card was not sent. Try again.");e.cards=j.cards;throw e;
+    var e=new Error(j.error||"The card was not sent. Try again.");e.cards=j.cards;e.cardPages=j.cardPages;throw e;
   });},function(){throw new Error("Not sent: Ghostex can't be reached. Try again.");});
 },
 __cards:function(){return fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});},

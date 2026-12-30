@@ -444,6 +444,7 @@ pub(super) fn refresh_after_answers(
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
         settle_linked_done_statuses(&state, &record, &id);
+        super::card_pages::settle_answered(&state, &id);
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
@@ -681,42 +682,15 @@ pub(crate) async fn deliver_message(
             "chatAnswersWaitForIdle",
         );
     let error = if wait_for_idle {
-        // The user's own answers, queued until the agent is idle: recorded as theirs like the
-        // send below, so the queued send settles what they answer (security review of #996:
-        // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
-        // `users_own_words`).
-        if as_user {
-            crate::session_chat_send::sender_mark::note_user_send(
-                &state.paths,
-                &project_id,
-                &session_id,
-                &message,
-            );
-        }
-        let body = json!({"params": {
-            "projectId": project_id,
-            "sessionId": session_id,
-            "text": message,
-            "sendRequestId": send_request_id,
-        }});
-        let queue_state = state.clone();
-        let queued = crate::session_chat_send_requests::send_once(
+        queue_message(
             state,
-            "/api/queueSessionChatPrompt".to_string(),
+            project_id,
+            session_id,
+            message,
             send_request_id,
-            &body,
-            move |_, endpoint, request_id, body| async move {
-                crate::session_chat_queue_runtime::handle_session_chat_queue_http(
-                    &queue_state,
-                    endpoint,
-                    request_id,
-                    &body,
-                )
-                .await
-            },
+            as_user,
         )
-        .await;
-        send_error(queued).await
+        .await
     } else {
         // The user's own answers on a page: they settle the asks they name.
         if as_user {
@@ -743,6 +717,55 @@ pub(crate) async fn deliver_message(
         send_error(sent).await
     };
     (error, wait_for_idle)
+}
+
+/// Puts a message into the chat's queue, which the agent gets once it is idle. Returns the error
+/// that kept it out, if any.
+#[crate::one_copy]
+pub(super) async fn queue_message(
+    state: &Arc<AppState>,
+    project_id: String,
+    session_id: String,
+    message: String,
+    send_request_id: String,
+    as_user: bool,
+) -> Option<String> {
+    // The user's own answers, queued until the agent is idle: recorded as theirs like the
+    // send below, so the queued send settles what they answer (security review of #996:
+    // only recorded sends act as the user's words, session_chat_queue_runtime/send.rs
+    // `users_own_words`).
+    if as_user {
+        crate::session_chat_send::sender_mark::note_user_send(
+            &state.paths,
+            &project_id,
+            &session_id,
+            &message,
+        );
+    }
+    let body = json!({"params": {
+        "projectId": project_id,
+        "sessionId": session_id,
+        "text": message,
+        "sendRequestId": send_request_id,
+    }});
+    let queue_state = state.clone();
+    let queued = crate::session_chat_send_requests::send_once(
+        state,
+        "/api/queueSessionChatPrompt".to_string(),
+        send_request_id,
+        &body,
+        move |_, endpoint, request_id, body| async move {
+            crate::session_chat_queue_runtime::handle_session_chat_queue_http(
+                &queue_state,
+                endpoint,
+                request_id,
+                &body,
+            )
+            .await
+        },
+    )
+    .await;
+    send_error(queued).await
 }
 
 #[crate::one_copy]

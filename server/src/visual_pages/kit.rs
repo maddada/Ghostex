@@ -1465,6 +1465,7 @@ function tidyCards(questions,ties){
 "#,
     include_str!("kit/send_bar.js"),
     include_str!("kit/steady.js"),
+    include_str!("kit/card_page.js"),
     include_str!("kit/send_one.js"),
     include_str!("kit/people.js"),
     include_str!("kit/question_list.js"),

@@ -11,6 +11,9 @@
 //! </ghostex-page-card>
 //! ```
 //!
+//! With `asks="live-page"` the reader sent no answer: they want a Live page about the card, and the
+//! first object holds `Live page about this card` and maybe `Note so far`.
+//!
 //! A card changed after it was sent has `change="true"` and `{"was": {…}, "now": {…}}`. The chats
 //! show it like a change request: the reader's own words, and a quiet chip naming the page
 //! (`page_change.rs`, whose readers all get both envelopes from [`super::page_change`]).
@@ -38,6 +41,9 @@ pub struct SentCards {
     pub count: usize,
     /// Whether they were sent before, with other answers.
     pub changed: bool,
+    /// The reader sent no answer but asked for a Live page about the card (`asks="live-page"`,
+    /// server/src/visual_pages/card_pages.rs).
+    pub asks_page: bool,
 }
 
 /// Parses one `<ghostex-page-card …>…</ghostex-page-card>` envelope.
@@ -62,6 +68,7 @@ pub fn parse_page_card(text: &str) -> Option<PageChange> {
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| "Live page".to_string());
     let changed = attribute(head, "change").as_deref() == Some("true");
+    let asks_page = attribute(head, "asks").as_deref() == Some("live-page");
     let mut stream = serde_json::Deserializer::from_str(body).into_iter::<Value>();
     let Some(Ok(Value::Object(sent))) = stream.next() else {
         return None;
@@ -76,14 +83,16 @@ pub fn parse_page_card(text: &str) -> Option<PageChange> {
         (&sent, &empty)
     };
     let cards = card_names(now);
+    let count = if asks_page { 1 } else { cards.len().max(1) };
     Some(PageChange {
         page_id,
         title,
         note: words(now, was, &cards),
         picked_count: 0,
         cards: Some(SentCards {
-            count: cards.len().max(1),
+            count,
             changed,
+            asks_page,
         }),
         reply: None,
     })
@@ -180,6 +189,13 @@ pub(super) fn cards_label(title: &str, cards: &[&SentCards]) -> String {
         format!("\u{201c}{title}\u{201d}")
     };
     let count: usize = cards.iter().map(|cards| cards.count).sum();
+    if cards.iter().all(|cards| cards.asks_page) {
+        return if count == 1 {
+            format!("Asked for a Live page about a card from {page}")
+        } else {
+            format!("Asked for Live pages about {count} cards from {page}")
+        };
+    }
     if cards.iter().all(|cards| cards.changed) {
         return if count == 1 {
             format!("Change to a card from {page}")
@@ -191,5 +207,33 @@ pub(super) fn cards_label(title: &str, cards: &[&SentCards]) -> String {
         format!("1 card from {page}, sent on its own")
     } else {
         format!("{count} cards from {page}, sent on their own")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::page_change::page_change_label;
+
+    fn request(more: &str) -> PageChange {
+        let id = "0123456789abcdef0123456789abcdef";
+        parse_page_card(&format!(
+            "<ghostex-page-card page=\"{id}\" title=\"Triage\" tags=\"Q12\" open=\"4\" asks=\"live-page\" ask=\"explain-a\">\n{{\"Live page about this card\": \"A page goes on\"{more}}}\nThe user wants a Live page about this card.\nThe card:\n{{\"text\": \"not shown\"}}\n</ghostex-page-card>"
+        ))
+        .expect("read")
+    }
+
+    #[test]
+    fn a_request_for_a_live_page_reads_as_one_and_not_as_an_answer() {
+        let plain = request("");
+        assert_eq!(plain.note, "Live page about this card: A page goes on");
+        assert_eq!(
+            page_change_label(&[plain]),
+            "Asked for a Live page about a card from \u{201c}Triage\u{201d}"
+        );
+        let noted = request(", \"Note so far\": \"why?\"");
+        assert_eq!(noted.cards.as_ref().map(|cards| cards.count), Some(1));
+        assert!(noted.note.contains("why?"), "{}", noted.note);
+        assert!(!noted.note.contains("not shown"));
     }
 }

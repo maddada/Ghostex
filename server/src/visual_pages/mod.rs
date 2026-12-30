@@ -11,6 +11,7 @@ mod autofix;
 mod broadcast_mask;
 mod broadcast_unmask;
 mod builtin;
+mod card_pages;
 mod cards;
 mod change_pictures;
 mod change_send;
@@ -82,6 +83,7 @@ pub(crate) use answers::{
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub(crate) use card_pages::note_removed_from_queue as note_card_request_removed;
 pub use cards::REPORT_VISUAL_PAGE_CARD_ENDPOINT;
 pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,

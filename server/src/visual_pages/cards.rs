@@ -298,7 +298,7 @@ fn name_of(key: &str, tag: &str) -> String {
     }
 }
 
-fn escape_attribute(value: &str) -> String {
+pub(super) fn escape_attribute(value: &str) -> String {
     value
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -430,7 +430,7 @@ fn agent_reports_here(record: &Value, server_id: &str) -> bool {
     reference.starts_with(&format!("{server_id}:"))
 }
 
-fn page_title(record: &Value) -> &str {
+pub(super) fn page_title(record: &Value) -> &str {
     record["title"].as_str().unwrap_or("Live page")
 }
 
@@ -459,18 +459,23 @@ fn rebuild_batch(record: &mut Value, id: &str, batch: &str, total: usize, server
 }
 
 /// Why a card could not be sent, unsent or changed: the status and the words the reader sees.
-struct Refusal(StatusCode, &'static str);
+pub(super) struct Refusal(pub(super) StatusCode, pub(super) &'static str);
 
-const GONE: Refusal = Refusal(StatusCode::NOT_FOUND, "No such page.");
-const ALREADY_SENT: Refusal = Refusal(StatusCode::CONFLICT, "This card was already sent.");
+pub(super) const GONE: Refusal = Refusal(StatusCode::NOT_FOUND, "No such page.");
+pub(super) const ALREADY_SENT: Refusal =
+    Refusal(StatusCode::CONFLICT, "This card was already sent.");
 const ALL_SENT: Refusal = Refusal(StatusCode::CONFLICT, "These answers were already sent.");
+pub(super) const NOT_SAVED: Refusal = Refusal(
+    StatusCode::INTERNAL_SERVER_ERROR,
+    "The card could not be saved.",
+);
 const TOO_LATE: Refusal = Refusal(
     StatusCode::CONFLICT,
     "It already went to the agent. Use Change to send something different.",
 );
 
 /// Whether the page still takes single cards.
-fn check_page(record: &Value) -> Result<(), Refusal> {
+pub(super) fn check_page(record: &Value) -> Result<(), Refusal> {
     if answered_in(record) {
         return Err(ALL_SENT);
     }
@@ -723,7 +728,8 @@ fn page_of(path: &str) -> Option<&str> {
 
 /// `POST /visual/<id>/card`, answered before the auth gate like the answers route:
 /// `{"op": "send" | "change", "cards": {"<question key>": {<that card's answers>}}}` or
-/// `{"op": "unsend", "keys": ["<question key>"]}`. Every answer carries the page's cards as they are
+/// `{"op": "unsend", "keys": ["<question key>"]}`; `live-page` and `unsend-live-page` are
+/// card_pages.rs. Every answer carries the page's cards as they are
 /// now (`public_cards`), so a page that lost the race shows what the other device sent.
 pub(crate) async fn submit_http(
     state: Arc<AppState>,
@@ -757,6 +763,9 @@ pub(crate) async fn submit_http(
         );
     };
     let origin = crate::answer_sender_log::AnswerOrigin::from_page_http(&headers, body.get("meta"));
+    if super::card_pages::is_op(&body) {
+        return submit_page_request(state, id, body, origin).await;
+    }
     let worker = state.clone();
     let page_id = id.clone();
     let done = tokio::task::spawn_blocking(move || {
@@ -832,6 +841,9 @@ pub(crate) async fn submit_http(
             if batch.is_some() || body["op"] == "unsend" {
                 log_card(&worker, &origin, id, record, batch.as_deref());
             }
+            if batch.is_some() {
+                super::card_pages::settle_answered(&worker, id);
+            }
         }
         (changed.map(|(batch, _)| batch), refused, cards)
     })
@@ -844,13 +856,51 @@ pub(crate) async fn submit_http(
             reply(StatusCode::OK, json!({"ok": true, "cards": cards}))
         }
         Ok((None, Some(refusal), cards)) => refuse(refusal, cards),
-        _ => refuse(
-            Refusal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "The card could not be saved.",
-            ),
-            Value::Null,
+        _ => refuse(NOT_SAVED, Value::Null),
+    }
+}
+
+/// The two presses of a card's "Live page" button (card_pages.rs). Every answer carries the page's
+/// requests as they are now.
+async fn submit_page_request(
+    state: Arc<AppState>,
+    id: String,
+    body: Map<String, Value>,
+    origin: crate::answer_sender_log::AnswerOrigin,
+) -> RoutedResponse {
+    let (worker, page) = (state.clone(), id.clone());
+    let done = tokio::task::spawn_blocking(move || {
+        let body = Value::Object(body);
+        let outcome = super::card_pages::answer(&worker, &page, &body);
+        let record = read_record(&worker.paths.root_dir, &page).unwrap_or(Value::Null);
+        if outcome.is_ok() {
+            let mut details = Map::new();
+            details.insert("pageId".into(), json!(page));
+            details.insert("pageTitle".into(), json!(page_title(&record)));
+            details.insert("sessionRef".into(), record["sessionRef"].clone());
+            details.insert("answerKeys".into(), json!([body["key"]]));
+            let kind = if body["op"] == "live-page" {
+                "live_page_card_asks_page"
+            } else {
+                "live_page_card_asks_page_unsend"
+            };
+            crate::answer_sender_log::log_answer_submitted(&worker, &origin, kind, details);
+        }
+        (outcome, super::card_pages::live(&worker, &record))
+    })
+    .await;
+    match done {
+        Ok((Ok(job), pages)) => {
+            if let Some(job) = job {
+                delivery::start(state, id, job);
+            }
+            reply(StatusCode::OK, json!({"ok": true, "cardPages": pages}))
+        }
+        Ok((Err(Refusal(status, error)), pages)) => reply(
+            status,
+            json!({"ok": false, "error": error, "answered": error == ALL_SENT.1, "cardPages": pages}),
         ),
+        Err(_) => reply(NOT_SAVED.0, json!({"ok": false, "error": NOT_SAVED.1})),
     }
 }
 

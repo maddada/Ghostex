@@ -71,6 +71,8 @@ Options:
   --title <text>             Override the page's <title>.
   --replaces <page>          Retire an older Live page (id, /visual/<id> URL, or HTML path) and
                              carry its draft picks over (repeatable).
+  --about <page>#<card>      The card (Q12) of another Live page this page explains, when the user
+                             asked for it there: the card then links to it.
   --purpose <word>           Label a Finished card's button: request, approved-design, preview,
                              or report. Leave out for other pages.
   --keep-local               For a worker of a lead (such as a sub-lead): keep the page in this

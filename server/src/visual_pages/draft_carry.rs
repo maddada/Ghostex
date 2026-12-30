@@ -677,13 +677,14 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
     let Some(old) = read_record(gxserver_state_dir, from) else {
         return;
     };
-    if super::cards::sent_count(&old) == 0 {
+    let asked = old.get(super::card_pages::RECORD_KEY).is_some();
+    if super::cards::sent_count(&old) == 0 && !asked {
         return;
     }
     let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
     let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
     update_record(gxserver_state_dir, to, |record| {
-        super::cards::carry_sent(&old, record, |key, tag, title| {
+        let same = |key: &str, tag: &str, title: &str| {
             let edit = Edit {
                 tag: tag.to_ascii_uppercase(),
                 key: key.to_string(),
@@ -701,8 +702,10 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
                         question.title.clone(),
                     )
                 })
-        })
-        .then_some(())
+        };
+        let sent = super::cards::carry_sent(&old, record, same);
+        let asked = super::card_pages::carry(from, &old, record, same);
+        (sent || asked).then_some(())
     });
 }
 
