@@ -65,7 +65,7 @@ pub(crate) fn every_project() -> Section {
             // Where chats without a project start (server/src/no_project/project.rs
             // `place_home_cwd`, where the decision is).
             row("noProjectChatsFolder", "Chats without a project start in", "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder."),
-            // The user's words on this folder are in server/src/library/mod.rs.
+            // The user's words on this folder are in server/src/library/worker.rs.
             row("agentsFolder", "Files from agents go in", "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library."),
             row("docsFolders", "Folders Files looks for docs in", "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them."),
         ],

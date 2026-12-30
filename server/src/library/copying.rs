@@ -1,6 +1,9 @@
 //! One file's copy: made beside its place under a name of its own, checked, and only then given
 //! its name, so a stop halfway leaves the original whole and at most a part file, which the next
 //! start removes.
+//!
+//! CDXC:Library 2026-12-30 WHY:
+//! Nothing is moved and no old path changes: the folder gets a copy, so chats, Live pages, shares and the picture preview read what they always read, and a stop at any moment leaves the originals whole. Where the file system can (Btrfs, XFS, APFS) the copy shares its space with the original, so it costs nothing until one of them changes. A second name for the same file (a hard link) would cost nothing on every system, but then an agent that writes over `report.pdf`, or the user editing the picture in the folder, would change both; so elsewhere it is a real copy, read back and compared, and only while the disk keeps room (`keep.rs`).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};

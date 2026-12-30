@@ -1,6 +1,9 @@
 //! The Library's one thread: it takes in new files as they are shown, and when there are none, a
 //! bit of what was made before the folder. One file at a time, so a hundred agents finishing at
 //! once wait in line here and not on the disk.
+//!
+//! CDXC:Library 2026-12-30 DECISION:
+//! User (Q3779 to Q3783): "i really want everything agents do in ghostex here as much as possible to avoid losing files", with test pictures and pasted pictures too "in a folder of their own"; "bring in what agents showed" from before, "old links keep working"; a Library in the app, which Media Gen becomes part of. Promised with it: code and documents of a project stay in the project, nothing is overwritten, Ghostex never deletes from the folder by itself, lock links and sign-ins never go there, each computer has its own folder.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};

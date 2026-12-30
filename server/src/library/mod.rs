@@ -9,12 +9,6 @@
 //! - `index.rs` knows each file: its chat, project, kind and time. `folders.rs` takes in what the
 //!   user or another tool put there, moved or took away.
 //! - `listing.rs`, `small_pictures.rs`, `actions.rs` and `http.rs` answer the apps.
-//!
-//! CDXC:Library 2026-12-30 DECISION:
-//! User (Q3779 to Q3783): "i really want everything agents do in ghostex here as much as possible to avoid losing files", with test pictures and pasted pictures too "in a folder of their own"; "bring in what agents showed" from before, "old links keep working"; a Library in the app, which Media Gen becomes part of. Promised with it: code and documents of a project stay in the project, nothing is overwritten, Ghostex never deletes from the folder by itself, lock links and sign-ins never go there, each computer has its own folder.
-//!
-//! CDXC:Library 2026-12-30 WHY:
-//! Nothing is moved and no old path changes: the folder gets a copy, so chats, Live pages, shares and the picture preview read what they always read, and a stop at any moment leaves the originals whole. Where the file system can (Btrfs, XFS, APFS) the copy shares its space with the original, so it costs nothing until one of them changes. A second name for the same file (a hard link) would cost nothing on every system, but then an agent that writes over `report.pdf`, or the user editing the picture in the folder, would change both; so elsewhere it is a real copy, read back and compared, and only while the disk keeps room (`keep.rs`).
 
 mod actions;
 mod chats;

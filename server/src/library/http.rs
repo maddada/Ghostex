@@ -1,8 +1,8 @@
 //! The apps' calls. A path never comes from the caller except in `saveToLibrary`, which the app
 //! that just saved the file makes on its own computer.
 //!
-//! CDXC:Library 2026-12-30 DECISION:
-//! Who may (Fable's review of W1578): the user's own apps do everything here. An agent may read the list, except in a chat an outsider writes in (a GBot API chat, one shared with a guest). Guests, extensions and other computers' agents get nothing. Opening a file goes through the calls that exist (`readSessionChatImage`, `openSessionFileLink`, `browserLink`, `/visual/<id>`) with their own checks; there is no route here that hands out a file.
+//! CDXC:Library 2026-12-30 WHY:
+//! The user's own apps do everything here. An agent may read the list, but not from a chat an outsider writes in (a GBot API chat, one shared with a guest), nor with the computer's own token while it names a chat: an answer there would show an outsider the files of every project. Guests, extensions and other computers' agents get nothing. Opening a file goes through the calls that exist (`readSessionChatImage`, `openSessionFileLink`, `browserLink`, `/visual/<id>`) with their own checks; there is no route here that hands out a file.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

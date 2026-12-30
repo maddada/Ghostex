@@ -1,5 +1,9 @@
 //! What the page asks for and holds: each computer's answer, the filters, what the user picked,
 //! and where every line of the list stands.
+//!
+//! CDXC:Library 2026-12-30 DECISION:
+//! User, on the page "One Agents folder and a Library in the app": "let's somehow please merge this with media gen, so we can show the media gen stuff with 1 click but hidden by default / also we need details view and thumbnails view and grouping and sorting pls / also u need audio as type of file / Default to grouping by day sorted most recent to least recent thumbnails view please / but we remember what the user picked / also we need to see list of projects to filter in but shows me field to type in to filter, and we need to show the projects by most recent". So Media Gen is no page of its own any more: its button opens the Library with Media Gen on (`TakeoverPage::MediaGen`), and the Library's own button opens it without.
+//! SEE-ALSO: packages/gx-core/src/sidebar_rail.rs (both buttons), apps/desktop/src/app/native_media_gen/ (the box and the details).
 
 use std::collections::HashSet;
 use std::ops::Range;
