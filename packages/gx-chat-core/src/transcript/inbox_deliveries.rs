@@ -51,6 +51,8 @@ pub struct InboxDeliveriesKey {
     pub deliveries: Arc<Vec<InboxDelivery>>,
     /// The Live pages the deliveries link that this chat can open: (id, title, address).
     pub pages: Vec<(String, String, String)>,
+    /// Those whose Live page was taken back, whose card went with it.
+    pub retired: Vec<String>,
 }
 
 impl InboxDeliveriesKey {
@@ -63,6 +65,17 @@ impl InboxDeliveriesKey {
         {
             return Self::default();
         }
+        let retired = &state.session.retired_page_ids;
+        let retired = deliveries
+            .iter()
+            .filter(|it| !it.page_id.is_empty())
+            .filter(|it| {
+                retired
+                    .iter()
+                    .any(|id| id.eq_ignore_ascii_case(&it.page_id))
+            })
+            .map(|it| it.id.clone())
+            .collect();
         let view = state.session.resource_index.view();
         let pages = deliveries
             .iter()
@@ -76,6 +89,7 @@ impl InboxDeliveriesKey {
         Self {
             deliveries: Arc::clone(deliveries),
             pages,
+            retired,
         }
     }
 
@@ -128,6 +142,7 @@ pub fn with_inbox_delivery_rows(
             *at >= first_at
                 && !it.title.trim().is_empty()
                 && !tags.contains(it.id.as_str())
+                && !key.retired.contains(&it.id)
                 && (it.page_id.is_empty() || !pages.contains(&it.page_id.to_ascii_lowercase()))
         })
         .collect();
@@ -242,6 +257,18 @@ fn happened(place: &str, kind: &str, outcome: &str, answer: &str) -> String {
         }
         if starts(&["deny", "no", "reject", "don't", "cancel"]) {
             return "You didn't allow it".to_string();
+        }
+    }
+    if outcome == "answered" {
+        // The words a status keeps of what the user did with it (server/src/session_needs_you).
+        if let Some(words) = answer.strip_prefix("Replied: ") {
+            return format!("You answered \u{201c}{words}\u{201d}");
+        }
+        match answer {
+            "Queued" | "Sent" => return "You sent it to the agent".to_string(),
+            "In the chat box" => return "You put it in the chat box".to_string(),
+            "Dismissed" => return "You dismissed it".to_string(),
+            _ => {}
         }
     }
     match outcome {

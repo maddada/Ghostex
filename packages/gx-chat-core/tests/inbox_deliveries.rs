@@ -138,3 +138,14 @@ fn finished_work_has_no_check_mark() {
     assert_eq!(card["happened"], "");
     assert_eq!(card["waits"], false);
 }
+
+/// Taken back with its page's card, it must not come up as a card of its own.
+#[test]
+fn a_page_that_was_taken_back_leaves_no_second_card() {
+    let mut sent = question(None);
+    sent[0]["pageId"] = "Page1".into();
+    let mut state = chat(turns(), sent);
+    assert_eq!(drawn(&mut state).len(), 5);
+    state.session.retired_page_ids = vec!["page1".into()];
+    assert_eq!(ids(&drawn(&mut state)), ["u1", "a1", "u2", "a2"]);
+}

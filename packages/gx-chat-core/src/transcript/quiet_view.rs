@@ -751,6 +751,7 @@ pub struct KeptQuiet {
     items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
     inputs: Inputs,
     utc_offset_minutes: i32,
+    clock_format: crate::state::ClockFormat,
     local_day: i64,
     lines: QuietViewDocument,
 }
@@ -788,6 +789,7 @@ pub fn document_kept(
             std::sync::Arc::ptr_eq(&kept.items, &items)
                 && kept.inputs == inputs
                 && kept.utc_offset_minutes == context.utc_offset_minutes
+                && kept.clock_format == context.clock_format
                 && kept.local_day == local_day
         }) {
             Some(kept) => kept.lines.clone(),
@@ -807,6 +809,7 @@ pub fn document_kept(
                     items,
                     inputs,
                     utc_offset_minutes: context.utc_offset_minutes,
+                    clock_format: context.clock_format,
                     local_day,
                     lines: lines.clone(),
                 });
@@ -1411,10 +1414,14 @@ fn is_compaction(message: &Value) -> bool {
         && suppressed["compaction"]["failed"] != true
 }
 
-/// The id of the chat's newest compaction, between two turns or inside one.
+/// The id of the chat's newest compaction, between two turns or inside one. Also one that says more
+/// ([`is_compaction`]): turning automatic compaction off on it must not bring the one before it back.
 fn newest_compaction(items: &[&TranscriptItem]) -> Option<String> {
     let last = |rows: &[crate::document::ProjectedMessage]| {
-        let row = rows.iter().rev().find(|row| is_compaction(row))?;
+        let row = rows
+            .iter()
+            .rev()
+            .find(|row| row["suppressed"]["subject"] == "compaction")?;
         row["id"].as_str().map(str::to_string)
     };
     items.iter().rev().find_map(|item| match item {

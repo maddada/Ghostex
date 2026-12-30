@@ -450,20 +450,14 @@ impl NativeChatView {
                 self.closing_rail.clear_key(key(line));
             }
         }
-        // Headings move only with a new day or an older page of the chat, so all of it is measured.
-        let day_rows = |snapshot: &Value| -> Vec<Option<u64>> {
+        // The days' headings that came, went, moved or read differently ("Today" at midnight).
+        fn days(snapshot: &Value) -> &[Value] {
             snapshot["quietView"]["days"]
                 .as_array()
-                .into_iter()
-                .flatten()
-                .map(|day| day["row"].as_u64())
-                .collect()
-        };
-        if day_rows(before) != day_rows(&snapshot) {
-            self.list.remeasure();
-            return;
+                .map_or(&[], Vec::as_slice)
         }
-        if old == new {
+        let (old_days, new_days) = (days(before), days(&snapshot));
+        if old == new && old_days == new_days {
             return;
         }
         // The lines in only one of the two snapshots, matched by key; a key held twice keeps
@@ -483,6 +477,15 @@ impl NativeChatView {
         };
         let count = self.list.item_count();
         let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+        for day in old_days
+            .iter()
+            .filter(|day| !new_days.contains(day))
+            .chain(new_days.iter().filter(|day| !old_days.contains(day)))
+        {
+            if let Some(row) = index(day, "row").filter(|row| *row < count) {
+                spans.push(row..row + 1);
+            }
+        }
         for line in old
             .iter()
             .filter(|line| missing_from(&new_by_key, line))
