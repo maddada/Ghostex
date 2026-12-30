@@ -848,9 +848,8 @@ wrap_request_handler! {
 }
 
 wrap_resource_request_handler! {
-    /// Checks every subrequest AND every HTTP redirect target against the sandboxed extension's
-    /// allowlist, so an approved `allowedHost` returning `302 Location: https://evil.com/...` or
-    /// `302 Location: http://127.0.0.1:<port>/api/securityStatus` cannot escape the locked box.
+    // Checks every subrequest and every redirect target against the sandboxed extension's
+    // allowlist, so an approved website that redirects elsewhere can't lead out of the locked box.
     pub(crate) struct GhostexExtensionSandboxResourceRequestHandler {
         surface: ExtensionBridgeSurfaceSpec,
     }
@@ -893,9 +892,9 @@ wrap_resource_request_handler! {
 }
 
 wrap_request_handler! {
-    /// Locked box for sidebar extension web pages (Q1862): pins navigation strictly inside the
-    /// extension's own `/ext/<id>/` prefix and cancels every subrequest (and redirect) outside its
-    /// own files, `/api/ext/v1/`, `data:`, own-origin `blob:`, and the approved `allowedHosts`.
+    // Locked box for sidebar extension web pages (Q1862): pins navigation strictly inside the
+    // extension's own `/ext/<id>/` prefix and cancels every subrequest (and redirect) outside its
+    // own files, `/api/ext/v1/`, `data:`, own-origin `blob:`, and the approved `allowedHosts`.
     pub(crate) struct GhostexExtensionSandboxRequestHandler {
         surface: ExtensionBridgeSurfaceSpec,
     }

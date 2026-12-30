@@ -735,8 +735,8 @@ wrap_life_span_handler! {
         code_window_popup_handler: Option<BrowserPopupOpenHandler>,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
         register_created_native_view: bool,
-        /// Sandboxed extension pages (`sidebar.page`, `web` blocks): refuse every popup, sign-in
-        /// popup, and external-app scheme launch (`mailto:`, `slack://`, etc.) unconditionally.
+        // Sandboxed extension pages (`sidebar.page`, `web` blocks): refuse every popup, sign-in
+        // popup, and external-app scheme launch (`mailto:`, `slack://`, etc.) unconditionally.
         sandboxed: bool,
         app_initiated_close: StdRc<Cell<bool>>,
     }
