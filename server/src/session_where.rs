@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -223,7 +223,6 @@ fn terminal_backend(session: &Value) -> Option<String> {
         .filter(|provider| !provider.is_empty() && provider != "off")
 }
 
-#[derive(Clone)]
 struct Counts {
     at: Instant,
     value: Value,
@@ -238,18 +237,25 @@ fn counts_cache() -> &'static Mutex<HashMap<String, Counts>> {
 /// its upstream (`null` without one), and the files `git status` lists. Blocking; reused for
 /// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against,
 /// and past that for as long as nothing changed where a folder watch can tell ([`kept_counts`]).
+///
+/// CDXC:Git 2026-12-30 WHY:
+/// GitHub #3524: several chats of one project on screen ask in the same moment (they start together,
+/// and wake together when their window is uncovered), all found nothing kept yet, and each ran its
+/// own `git status`. One reads now and the others take its answer.
 fn read_counts(cwd: &str, branch: &str) -> Value {
-    let now = Instant::now();
     let key = format!("{cwd}\u{1f}{branch}");
-    if let Some(cached) = counts_cache()
+    if let Some(recent) = recent_counts(&key) {
+        return recent;
+    }
+    let reading = counts_lock(&key);
+    let _turn = reading
         .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-        .filter(|cached| now.duration_since(cached.at) < COUNTS_FRESH_FOR)
-    {
-        return cached.value;
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(recent) = recent_counts(&key) {
+        return recent;
     }
     kept_counts(cwd, &key, || {
+        let now = Instant::now();
         let value = probe_counts(cwd);
         if let Ok(mut cache) = counts_cache().lock() {
             if cache.len() > 64 {
@@ -265,6 +271,25 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
         }
         value
     })
+}
+
+/// The counts read less than [`COUNTS_FRESH_FOR`] ago.
+fn recent_counts(key: &str) -> Option<Value> {
+    let cache = counts_cache().lock().ok()?;
+    let recent = cache.get(key)?;
+    (recent.at.elapsed() < COUNTS_FRESH_FOR).then(|| recent.value.clone())
+}
+
+/// Held while `key`'s counts are read.
+fn counts_lock(key: &str) -> Arc<Mutex<()>> {
+    static READING: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut reading = READING
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Locks nobody holds or waits on are dropped, so the map stays as small as the reads running.
+    reading.retain(|_, lock| Arc::strong_count(lock) > 1);
+    reading.entry(key.to_string()).or_default().clone()
 }
 
 /// The counts of `key`'s last `probe`, or a new one once something in the folder or its Git folders
