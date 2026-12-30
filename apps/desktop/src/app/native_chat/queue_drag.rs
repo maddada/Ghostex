@@ -8,6 +8,9 @@
 //! message that leaves the queue under a drag, or gxserver's answer to the drop, moves nothing at once.
 
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use ghostex_gx_chat_core::composer::queue::{
+    QueueRowKind, move_queue_row, queue_drop_place, queue_row_kind,
+};
 use gpui::{
     AnyElement, Context, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, ScrollHandle, Styled as _, Subscription, Window, canvas, point,
@@ -135,6 +138,11 @@ impl QueueDrag {
         self.dragged().is_some_and(|hold| hold.id == id)
     }
 
+    /// Ends a press or drag without a release; a dragged row goes back.
+    pub(super) fn let_go(&mut self) {
+        self.hold = None;
+    }
+
     fn dragged(&self) -> Option<&Hold> {
         self.hold
             .as_ref()
@@ -147,11 +155,11 @@ impl QueueDrag {
     }
 
     /// How far down a list of `rows` the dragged row is, and the place that drops it into.
-    fn aim(&mut self, paused: &[bool], from: usize, pitch: f32, gap: f32) -> f32 {
+    fn aim(&mut self, kinds: &[QueueRowKind], from: usize, pitch: f32, gap: f32) -> f32 {
         let list_top = self.list_top();
         let above = -f32::from(self.scroll.offset().y);
         let shown = f32::from(self.scroll.bounds().size.height);
-        let last = (paused.len() - 1) as f32 * pitch;
+        let last = (kinds.len() - 1) as f32 * pitch;
         let Some(hold) = self.hold.as_mut() else {
             return from as f32 * pitch;
         };
@@ -163,8 +171,7 @@ impl QueueDrag {
         if (y / pitch - hold.place as f32).abs() > 0.55 {
             hold.place = (y / pitch).round() as usize;
         }
-        hold.place =
-            ghostex_gx_chat_core::composer::queue::queue_drop_place(paused, from, hold.place);
+        hold.place = queue_drop_place(kinds, from, hold.place);
         y
     }
 
@@ -224,13 +231,17 @@ impl NativeChatView {
                 .starts_with(ghostex_gx_chat_core::composer::document::QUEUEING_PROMPT_ID_PREFIX)
     }
 
-    /// The rows' ids and which are paused, as the queue has them.
-    fn queue_order(&self) -> (Vec<String>, Vec<bool>) {
+    /// The rows' ids and kinds (`queue_drop_place`), as the queue has them.
+    fn queue_order(&self) -> (Vec<String>, Vec<QueueRowKind>) {
         self.snapshot["queue"]["prompts"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|prompt| (text(prompt, "id"), prompt["paused"] == true))
+            .map(|prompt| {
+                let id = text(prompt, "id");
+                let kind = queue_row_kind(&id, prompt["paused"] == true);
+                (id, kind)
+            })
             .unzip()
     }
 
@@ -326,7 +337,11 @@ impl NativeChatView {
     /// The press became a drag: the row is taken from where it is on screen, so it starts still.
     fn lift_queue_row(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         let (ids, _) = self.queue_order();
-        let Some(from) = ids.iter().position(|row| *row == id) else {
+        let from = (ids.iter().position(|row| *row == id)).filter(|from| {
+            self.queue_can_reorder()
+                && Self::queue_row_moves(&self.snapshot["queue"]["prompts"][*from])
+        });
+        let Some(from) = from else {
             self.queue_drag.hold = None;
             return;
         };
@@ -377,7 +392,7 @@ impl NativeChatView {
 
     /// The release: a drag drops the row where the others made room, a click stays a click.
     fn queue_drag_release(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        let (ids, paused) = self.queue_order();
+        let (ids, kinds) = self.queue_order();
         let (pitch, gap) = self.queue_pitch();
         let drag = &mut self.queue_drag;
         let mut target = None;
@@ -388,7 +403,7 @@ impl NativeChatView {
                 .flatten();
             hold.pointer = f32::from(event.position.y);
             if let Some(from) = from {
-                drag.aim(&paused, from, pitch, gap);
+                drag.aim(&kinds, from, pitch, gap);
                 target = drag.hold.as_ref().map(|hold| (from, hold.place));
             }
             // The click this release may also be comes later in the same event.
@@ -401,8 +416,7 @@ impl NativeChatView {
         if let Some((from, to)) = target.filter(|(from, to)| from != to) {
             let command =
                 json!({"type":"moveQueue","promptId":ids[from].clone(),"targetId":ids[to].clone()});
-            let order =
-                ghostex_gx_chat_core::composer::queue::move_queue_row(&ids, from as _, to as _);
+            let order = move_queue_row(&ids, from as _, to as _);
             drag.landing = Some((order, Instant::now()));
             self.invoke(command, cx);
         }
@@ -419,7 +433,7 @@ impl NativeChatView {
         if self.queue_drag.places.is_empty() {
             return;
         }
-        let (ids, paused) = self.queue_order();
+        let (ids, kinds) = self.queue_order();
         let (pitch, gap) = self.queue_pitch();
         let can_reorder = self.queue_can_reorder();
         let still = cx.reduce_motion();
@@ -435,21 +449,26 @@ impl NativeChatView {
         });
         let drag = &mut self.queue_drag;
         if gone {
-            drag.hold = None;
+            match drag.hold.as_mut() {
+                // Held until the button is up, so that release is no click and Escape stays the drag's.
+                Some(hold) if hold.moved => hold.cancelled = true,
+                _ => drag.hold = None,
+            }
+        }
+        if (drag.landing.as_ref())
+            .is_some_and(|(_, since)| since.elapsed().as_millis() > LANDING_MS)
+        {
+            drag.landing = None;
         }
         let scrolling = drag.scroll_at_edge(pitch, gap, p.scale);
         let from = drag
             .dragged()
             .and_then(|hold| ids.iter().position(|row| *row == hold.id));
-        let held_at = from.map(|from| drag.aim(&paused, from, pitch, gap));
+        let held_at = from.map(|from| drag.aim(&kinds, from, pitch, gap));
         // The order the rows are drawn in: with the held one where it would drop, or as it was
         // dropped until the queue has that order too.
         let order = match (from, drag.hold.as_ref(), drag.landing.as_ref()) {
-            (Some(from), Some(hold), _) => ghostex_gx_chat_core::composer::queue::move_queue_row(
-                &ids,
-                from as _,
-                hold.place as _,
-            ),
+            (Some(from), Some(hold), _) => move_queue_row(&ids, from as _, hold.place as _),
             (_, _, Some((landing, _))) => {
                 let mut order = ids.clone();
                 order.sort_by_key(|id| {
@@ -462,9 +481,7 @@ impl NativeChatView {
             }
             _ => ids.clone(),
         };
-        if (drag.landing.as_ref())
-            .is_some_and(|(_, since)| order == ids || since.elapsed().as_millis() > LANDING_MS)
-        {
+        if order == ids {
             drag.landing = None;
         }
         drag.places.retain(|id, _| ids.contains(id));

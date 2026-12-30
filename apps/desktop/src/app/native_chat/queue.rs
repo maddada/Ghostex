@@ -609,7 +609,6 @@ impl NativeChatView {
                 .track_scroll(drag.scroll())
                 .children(rows)
                 .children(over)
-                .children(self.queue_drag_listeners(cx))
                 .into_any_element(),
         )
     }

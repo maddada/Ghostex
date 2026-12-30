@@ -993,6 +993,7 @@ impl NativeChatView {
                     },
                 ))
                 .children(self.quote_drag_listeners(cx))
+                .children(self.queue_drag_listeners(cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
