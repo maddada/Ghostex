@@ -16,6 +16,9 @@
 //! User approved Option F (Q1185 to Q1189) after losing every typed answer when a newer Triage page replaced the one they were answering: carry unsent edits across replacements and onto overlapping questions of a new page in the same chat, open the new page filled in with a quiet Undo bar, never retire a page that holds unsent typed answers (it stays in the Inbox), show a "Replaced" banner with "Open newest" inside an old page, refresh drafts when a page window comes back, and forward drafts that reach a replaced page (even after being offline) to its replacement.
 //! CDXC:SessionChat 2026-12-10 WHY:
 //! Only real edits move: the kit saves the whole form on the first click, Recommended picks included, so a value equal to the old page's prefill is the page's suggestion, not the reader's, and must not override the new page's updated recommendation.
+//!
+//! CDXC:LivePages 2026-12-30 DECISION:
+//! User, asked whether picks they cleared (kit/clear_picks.js, or one by one) should stay cleared when an agent sends a new version of the page (Q3795): "Yes, stay cleared", which was put to them for questions whose choices are the same; a new or changed question still comes with its Recommended pick. Extends the 2026-12-10 WHY above: a pick taken off is an edit too.
 
 use std::path::Path;
 
@@ -329,6 +332,23 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     format!("- {name}: {}", parts.join(" — "))
 }
 
+/// Whether the page lists the answer to `key` as the reader's own (kit/setup.js `touched`), so it is
+/// not one the page opened with.
+fn touched_by_reader(record: &Value, key: &str) -> bool {
+    record
+        .pointer("/draft/touched")
+        .and_then(Value::as_array)
+        .is_some_and(|touched| touched.iter().any(|own| own == key))
+}
+
+/// Whether two questions offer the same choices, in any order.
+fn same_choices(a: &PageQuestion, b: &PageQuestion) -> bool {
+    let values = |question: &PageQuestion| -> Vec<String> {
+        question.choices.iter().map(|c| c.value.clone()).collect()
+    };
+    a.multiple == b.multiple && same_set(&values(a), &values(b))
+}
+
 /// The key of the new page's free note box, as the kit picks it (kit/setup.js `notesKey`).
 pub(super) fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
     if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
@@ -559,6 +579,66 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 }
             }
         }
+        // A pick the reader took off stays off where the question and its choices are the same.
+        let mut cleared = 0;
+        for old_question in old_questions.iter().filter(|_| mode != Mode::Overlap) {
+            // Matched like an unsent answer: every version numbers its questions anew.
+            let asked = Edit {
+                tag: old_question.tag.trim().to_ascii_uppercase(),
+                key: old_question.key.clone(),
+                title: old_question.title.clone(),
+                answer: None,
+                note: None,
+            };
+            let Some(question) = match_question(&asked, &old_questions, &new_questions, mode)
+                .map(|at| &new_questions[at])
+                .filter(|question| {
+                    // A tag can stay while what it asks is new.
+                    normal(&old_question.title) == normal(&question.title)
+                        && same_choices(old_question, question)
+                })
+                .filter(|question| !landed.contains(&question.key.as_str()))
+            else {
+                continue;
+            };
+            if !touched_by_reader(&old, &old_question.key)
+                || super::cards::is_reopened(&old, &old_question.key)
+                || super::cards::is_sent(record, &question.key)
+            {
+                continue;
+            }
+            let here = kit.get(&question.key);
+            if has_suggestion(old_question)
+                && old_kit
+                    .get(&old_question.key)
+                    .is_some_and(|was| was == SKIPPED)
+            {
+                if here.is_some_and(|here| mode != Mode::Forward || here == SKIPPED) {
+                    continue;
+                }
+                kit.insert(question.key.clone(), json!(SKIPPED));
+                // The next version, or the Inbox's count, may read this before the page is opened.
+                draft.entry("touched").or_insert_with(|| json!([]));
+                landed.push(question.key.as_str());
+                cleared += 1;
+            } else if mode == Mode::Forward && here.is_some_and(|here| here == SKIPPED) {
+                // Picked again on the old page after it was handed on without the pick.
+                let picks = old_kit
+                    .get(&old_question.key)
+                    .map(picks_of)
+                    .unwrap_or_default();
+                if !picks.is_empty() {
+                    let pick = if question.multiple {
+                        json!(picks)
+                    } else {
+                        json!(picks[0])
+                    };
+                    kit.insert(question.key.clone(), pick);
+                    landed.push(question.key.as_str());
+                    count += 1;
+                }
+            }
+        }
         // Where this page already lists the reader's own answers (kit/setup.js `touched`), the
         // carried ones join it, or its count would leave them out.
         if let Some(touched) = draft.get_mut("touched").and_then(Value::as_array_mut) {
@@ -630,7 +710,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 }
             }
         }
-        if count == 0 {
+        if count + cleared == 0 {
             return None;
         }
         // Small copies of pasted pictures, so the carried notes still show their thumbnails.
@@ -662,11 +742,12 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             "from": from,
             "fromTitle": from_title,
             "count": count,
+            "cleared": cleared,
             "at": edited_at,
             "before": undo_to,
             "notes": carried_notes,
         });
-        Some(count)
+        Some(count + cleared)
     })
     .unwrap_or(0)
 }
@@ -838,7 +919,7 @@ pub(super) fn newest_replacement(gxserver_state_dir: &Path, id: &str) -> Option<
 }
 
 /// What the page is told about a replacement and a carried draft (serve.rs and drafts.rs):
-/// `replacedBy` `{id, title}` for its banner, `carried` `{count, fromTitle}` for its Undo bar
+/// `replacedBy` `{id, title}` for its banner, `carried` `{count, cleared, fromTitle}` for its Undo bar
 /// while the reader has not dismissed it.
 pub(super) fn page_notices(record: &Value) -> Map<String, Value> {
     let mut out = Map::new();
@@ -851,6 +932,7 @@ pub(super) fn page_notices(record: &Value) -> Map<String, Value> {
                 "carried".into(),
                 json!({
                     "count": carried.get("count").cloned().unwrap_or(json!(0)),
+                    "cleared": carried.get("cleared").cloned().unwrap_or(json!(0)),
                     "fromTitle": carried.get("fromTitle").cloned().unwrap_or(Value::Null),
                     "before": carried.get("before").cloned().unwrap_or(Value::Null),
                 }),
@@ -868,4 +950,127 @@ pub(super) fn note_carried_seen(gxserver_state_dir: &Path, id: &str) -> bool {
         Some(())
     })
     .is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
+    const NEW: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2";
+    const NEWEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa3";
+
+    fn page(dir: &Path, id: &str, tag: &str, path: &[&str], record: Value) {
+        let choices: String = path
+            .iter()
+            .map(|choice| format!("<gx-choice>{choice}</gx-choice>"))
+            .collect();
+        let ask = |title: &str, choices: &str| {
+            format!("<gx-question tag=\"{tag}{title}\" title=\"{title}\">{choices}</gx-question>")
+        };
+        let html = format!(
+            "<gx-questions>{}{}{}</gx-questions>",
+            ask(
+                "Shed",
+                "<gx-choice recommended>Green</gx-choice><gx-choice>White</gx-choice>"
+            ),
+            ask(
+                "Path",
+                &format!("<gx-choice recommended>Gravel</gx-choice>{choices}")
+            ),
+            ask(
+                "Bench",
+                "<gx-choice recommended>Tree</gx-choice><gx-choice>Pond</gx-choice>"
+            ),
+        );
+        let pages = super::super::store::visual_pages_dir(dir);
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join(format!("{id}.html")), html).unwrap();
+        std::fs::write(pages.join(format!("{id}.json")), record.to_string()).unwrap();
+    }
+
+    /// A cleared pick that came back would be sent as an answer the reader never gave. It stays
+    /// cleared where the question and its choices are the same, also in the version after that,
+    /// which nobody opened in between. A question with other choices, and one the reader only never
+    /// touched, open with the page's pick.
+    #[test]
+    fn picks_the_reader_cleared_stay_cleared_in_every_new_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Path": "skipped", "Bench": "skipped"},
+            "touched": ["Shed", "Path"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], draft);
+        page(
+            dir.path(),
+            NEW,
+            "Q2",
+            &["Stone", "Brick"],
+            json!({"title": "Garden"}),
+        );
+        page(
+            dir.path(),
+            NEWEST,
+            "Q3",
+            &["Stone", "Brick"],
+            json!({"title": "Garden"}),
+        );
+
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(record["draft"]["kit"], json!({"Shed": "skipped"}));
+        assert_eq!(record["draftCarried"]["count"], json!(0));
+        assert_eq!(record["draftCarried"]["cleared"], json!(1));
+
+        carry_to_replacement(dir.path(), &[NEW.to_string()], NEWEST);
+        let record = read_record(dir.path(), NEWEST).unwrap();
+        assert_eq!(record["draft"]["kit"], json!({"Shed": "skipped"}));
+    }
+
+    /// The kit saves its whole form at every change, so a window left open on the old page hands on
+    /// the page's own picks too. Only one the reader made again there replaces a cleared pick.
+    #[test]
+    fn a_late_draft_brings_back_only_a_pick_the_reader_made_again() {
+        let late = |touched: Value| {
+            let dir = tempfile::tempdir().unwrap();
+            let old = json!({"title": "Garden", "draftEditedAt": 9, "draft": {
+                "kit": {"Shed": "Green", "Path": "Gravel", "Bench": "Tree", "Bench (note)": "Oak"},
+                "touched": touched,
+            }});
+            let new = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+                "kit": {"Shed": "skipped", "Path": "Gravel", "Bench": "Tree"},
+                "touched": ["Shed"],
+            }});
+            page(dir.path(), OLD, "Q1", &["Stone"], old);
+            page(dir.path(), NEW, "Q2", &["Stone"], new);
+            note_replaced(dir.path(), OLD, NEW);
+            forward_late_draft(dir.path(), OLD);
+            let kit = read_record(dir.path(), NEW).unwrap()["draft"]["kit"].clone();
+            assert_eq!(kit["Bench (note)"], json!("Oak"));
+            kit["Shed"].clone()
+        };
+        assert_eq!(late(json!(["Bench"])), json!("skipped"));
+        assert_eq!(late(json!(["Bench", "Shed"])), json!("Green"));
+    }
+
+    /// A question under the same tag that asks something else opens with its own suggestion.
+    #[test]
+    fn a_question_that_asks_something_else_is_not_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |id: &str, title: &str, record: Value| {
+            page(dir.path(), id, "Q1", &[], record);
+            let html = format!("<gx-questions><gx-question tag=\"Q1\" title=\"{title}\"><gx-choice recommended>Yes</gx-choice><gx-choice>No</gx-choice></gx-question></gx-questions>");
+            let pages = super::super::store::visual_pages_dir(dir.path());
+            std::fs::write(pages.join(format!("{id}.html")), html).unwrap();
+        };
+        let draft = json!({"kit": {"Paint it?": "skipped"}, "touched": ["Paint it?"]});
+        ask(
+            OLD,
+            "Paint it?",
+            json!({"draftEditedAt": 5, "draft": draft}),
+        );
+        ask(NEW, "Tear it down?", json!({"title": "Garden"}));
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        assert!(read_record(dir.path(), NEW).unwrap().get("draft").is_none());
+    }
 }
