@@ -313,19 +313,29 @@ pub(crate) fn schedule_presentation_session_delta(
     project_id: &str,
     session_id: &str,
 ) -> std::result::Result<(), DomainStateError> {
-    {
-        let _event_sequence = lock_presentation_event_sequence(state)?;
-        let delta = build_presentation_session_delta(db, repository, project_id, session_id)?;
-        let revision = increment_presentation_revision(db)?;
-        state.event_hub.broadcast(json!({
-            "delta": delta,
-            "protocolVersion": GXSERVER_PROTOCOL_VERSION,
-            "revision": revision,
-            "serverId": state.metadata.server_id.clone(),
-            "type": "presentationDelta",
-        }));
-    }
+    broadcast_session_delta(state, db, repository, project_id, session_id)?;
     session_change_committed(state, repository, project_id, session_id);
+    Ok(())
+}
+
+/// Sends a session's row as it is now, without what follows from a change of the session itself.
+pub(super) fn broadcast_session_delta(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+) -> std::result::Result<(), DomainStateError> {
+    let _event_sequence = lock_presentation_event_sequence(state)?;
+    let delta = build_presentation_session_delta(db, repository, project_id, session_id)?;
+    let revision = increment_presentation_revision(db)?;
+    state.event_hub.broadcast(json!({
+        "delta": delta,
+        "protocolVersion": GXSERVER_PROTOCOL_VERSION,
+        "revision": revision,
+        "serverId": state.metadata.server_id.clone(),
+        "type": "presentationDelta",
+    }));
     Ok(())
 }
 

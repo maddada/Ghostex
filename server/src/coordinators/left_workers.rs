@@ -1,6 +1,6 @@
 //! Workers whose coordinator is closed: the coordinator their row goes under instead.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -17,8 +17,8 @@ use crate::presentation::effective_lifecycle_state;
 /// CDXC:Coordinators 2026-12-30 DECISION:
 /// User, of rows that messages had woken after their coordinator was closed, on a page asking "Where should a worker go when its coordinator is closed?": "Under the main coordinator" (they join the project's main coordinator and fold away with it). It supersedes, for these workers, being drawn loose with the ↳ mark. Without another coordinator in the project they stay loose.
 ///
-/// Only what clients read moves (`coordinatorStandsIn` says so). The thread's own link stays: reopening its coordinator takes it back, its reports don't start going to the main coordinator, and closing the main one leaves it open.
-/// SEE-ALSO: server/src/server/left_workers_refresh.rs (sends their rows again), packages/gx-core/src/sidebar_actions/close_confirm.rs (does not count them), packages/gx-core/src/sidebar_view/threads.rs (`thread_drawn_apart`).
+/// Only what clients read moves (`coordinatorStandsIn` says so). The thread's own link stays: reopening its coordinator takes it back, its reports don't start going to the main coordinator, and closing the main one, or putting its inactive threads to sleep, leaves it alone.
+/// SEE-ALSO: server/src/server/left_workers_refresh.rs (sends their rows again), packages/gx-core/src/sidebar_actions/bulk.rs (`is_thread_of`), packages/gx-core/src/sidebar_view/threads.rs (`thread_drawn_apart`).
 pub(super) struct StandIns<'a> {
     db: &'a Connection,
     repository: &'a DomainRepository<'a>,
@@ -34,6 +34,15 @@ impl<'a> StandIns<'a> {
             closed: HashMap::new(),
             mains: HashMap::new(),
         }
+    }
+
+    /// With the main coordinators a snapshot has read already.
+    pub(super) fn knowing(mut self, mains: &BTreeMap<String, String>) -> Self {
+        self.mains = mains
+            .iter()
+            .map(|(project, main)| (project.clone(), Some((project.clone(), main.clone()))))
+            .collect();
+        self
     }
 
     fn is_closed(&mut self, coordinator: &SessionKey) -> bool {
@@ -143,12 +152,13 @@ fn unfinished(threads: &Value) -> Vec<Value> {
 }
 
 /// The rows whose place can change when `coordinator` closes, comes back or becomes the main one of
-/// its project: the open workers of it and of every closed coordinator there, and the main
-/// coordinator when `coordinator` has workers on other computers.
+/// its project: the open workers of every closed coordinator there, with `own_too` those of
+/// `coordinator` itself, and the main coordinator when any of them has workers on other computers.
 pub(crate) fn rows_placed_by(
     db: &Connection,
     repository: &DomainRepository<'_>,
     coordinator: &SessionKey,
+    own_too: bool,
 ) -> Result<Vec<SessionKey>, DomainStateError> {
     let open: Vec<(SessionKey, SessionKey)> = db
         .prepare_cached(
@@ -170,13 +180,17 @@ pub(crate) fn rows_placed_by(
     let mut rows: BTreeSet<SessionKey> = open
         .into_iter()
         .filter(|(worker, own)| {
-            worker != coordinator && (own == coordinator || stand_ins.is_closed(own))
+            worker != coordinator && (own_too && own == coordinator || stand_ins.is_closed(own))
         })
         .map(|(worker, _)| worker)
         .collect();
     let has_remote = cached_remote_threads_presentation_by_coordinator(db)
-        .get(coordinator)
-        .is_some_and(|threads| !unfinished(threads).is_empty());
+        .iter()
+        .any(|(own, threads)| {
+            own.0 == coordinator.0
+                && !unfinished(threads).is_empty()
+                && (own_too && own == coordinator || stand_ins.is_closed(own))
+        });
     if has_remote {
         rows.extend(
             main_coordinator_of(db, repository, &coordinator.0).filter(|main| main != coordinator),

@@ -65,6 +65,17 @@ pub(crate) async fn handle_restore_previous_session_http(
                 })
                 .unwrap_or(false);
             if is_coordinator {
+                // The new chat became the coordinator after its row was first sent, so its crown
+                // and the workers that come back to it are sent now.
+                let _ = db_access.with_db(|repository, db| {
+                    super::schedule_presentation_session_delta(
+                        &worker_state,
+                        db,
+                        repository,
+                        &restored.0,
+                        &restored.1,
+                    )
+                });
                 super::coordinator_close::wake_remote_threads_closed_with_coordinator(
                     &worker_state,
                     restored,

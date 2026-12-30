@@ -123,19 +123,15 @@ pub fn coordinator_open_workers(core: &Core, coordinator: &SessionKey) -> usize 
     open - done
 }
 
-/// A thread its coordinator only stands in for (its own is closed) stays open, so neither counts it.
 fn is_open_done_thread(row: &PresentationSession) -> bool {
-    !row.coordinator_stands_in
-        && row.coordinator_thread_state.as_deref() == Some("done")
+    row.coordinator_thread_state.as_deref() == Some("done")
         && row.lifecycle_state != LifecycleState::Stopped
 }
 
 fn is_open_thread(row: &PresentationSession) -> bool {
-    !row.coordinator_stands_in
-        && row
-            .coordinator_thread_state
-            .as_deref()
-            .is_some_and(|state| OPEN_THREAD_STATES.contains(&state))
+    row.coordinator_thread_state
+        .as_deref()
+        .is_some_and(|state| OPEN_THREAD_STATES.contains(&state))
         || is_open_done_thread(row)
 }
 

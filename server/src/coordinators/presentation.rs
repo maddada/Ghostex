@@ -231,7 +231,7 @@ pub(crate) fn insert_coordinator_presentation_payload_with_raw_sessions(
     } else {
         Some(super::remote_threads::cached_remote_threads_presentation_by_coordinator(db))
     };
-    let mut stand_ins = StandIns::new(db, repository);
+    let mut stand_ins = StandIns::new(db, repository).knowing(&mains);
     for session in sessions {
         let key = session_key(session);
         let thread = threads.get(&(key.0.as_str(), key.1.as_str())).copied();

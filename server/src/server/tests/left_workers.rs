@@ -2,10 +2,11 @@
 
 use super::*;
 use crate::coordinators::{
-    insert_coordinator, link_remote_thread, link_thread, own_session_counts, read_thread,
-    set_main_coordinator, threads_open_under, SessionKey,
+    carry_coordinator_to_restored_session, insert_coordinator, link_remote_thread, link_thread,
+    own_session_counts, read_thread, set_main_coordinator, threads_open_under, SessionKey,
 };
 use crate::presentation::build_presentation_session_delta;
+use crate::server::left_workers_refresh::{remember_places, ClosingCoordinator};
 
 struct Fixture {
     _temp: tempfile::TempDir,
@@ -65,24 +66,13 @@ impl Fixture {
         key
     }
 
-    /// Writes the lifecycle and sends the row, as a close or a restore does; answers the sessions
-    /// whose rows were sent.
-    fn set_lifecycle(&self, key: &SessionKey, lifecycle: &str) -> Vec<String> {
+    /// The sessions whose rows were sent while `change` ran.
+    fn sent_by(&self, change: impl FnOnce(&DomainRepository<'_>)) -> Vec<String> {
         let db = self.db();
-        let repository = DomainRepository::new(&db, "S7k");
         let mut events = self.state.event_hub.subscribe();
-        repository
-            .update_session(
-                json!({ "projectId": key.0, "sessionId": key.1, "lifecycleState": lifecycle })
-                    .as_object()
-                    .expect("params"),
-            )
-            .expect("lifecycle");
-        schedule_presentation_session_delta(&self.state, &db, &repository, &key.0, &key.1)
-            .expect("delta");
+        change(&DomainRepository::new(&db, "S7k"));
         let mut sent = Vec::new();
         while let Ok(event) = events.try_recv() {
-            let event = serde_json::to_value(&event).expect("event");
             let delta = &event["delta"];
             let id = delta
                 .pointer("/session/sessionId")
@@ -90,6 +80,26 @@ impl Fixture {
             sent.extend(id.and_then(Value::as_str).map(str::to_string));
         }
         sent
+    }
+
+    fn send(&self, repository: &DomainRepository<'_>, key: &SessionKey) {
+        let db = repository.connection();
+        schedule_presentation_session_delta(&self.state, db, repository, &key.0, &key.1)
+            .expect("delta");
+    }
+
+    /// Writes the lifecycle and sends the row, as a close or a wake does.
+    fn set_lifecycle(&self, key: &SessionKey, lifecycle: &str) -> Vec<String> {
+        self.sent_by(|repository| {
+            repository
+                .update_session(
+                    json!({ "projectId": key.0, "sessionId": key.1, "lifecycleState": lifecycle })
+                        .as_object()
+                        .expect("params"),
+                )
+                .expect("lifecycle");
+            self.send(repository, key);
+        })
     }
 
     fn row(&self, key: &SessionKey) -> Value {
@@ -222,4 +232,100 @@ fn a_closed_coordinators_workers_on_other_computers_go_with_it() {
     for row in [fixture.row(&main), fixture.snapshot_row(&main)] {
         assert_eq!(row["coordinatorRemoteThreads"][0]["sessionId"], json!("G9"));
     }
+}
+
+/// Restore makes a new session and moves the coordinator's record to it after its first row went out.
+#[test]
+fn a_restored_coordinator_takes_its_workers_back_under_its_new_session() {
+    let fixture = Fixture::new();
+    let main = fixture.coordinator("Main");
+    let closed = fixture.coordinator("Flow Layout");
+    let worker = fixture.session("Reviewer");
+    let db = fixture.db();
+    set_main_coordinator(&db, &DomainRepository::new(&db, "S7k"), &main, None).expect("main");
+    link_thread(&db, &worker.0, &worker.1, &closed.0, &closed.1, "task").expect("link");
+    let away = ("S9z".to_string(), "P9".to_string(), "G9".to_string());
+    link_remote_thread(&db, &away, &closed, "task", "Away").expect("link");
+    fixture.set_lifecycle(&closed, "sleeping");
+    fixture.set_lifecycle(&closed, "stopped");
+    assert_eq!(shown_under(&fixture.row(&worker)), (main.1.as_str(), true));
+
+    let restored = fixture.session("Flow Layout");
+    let sent = fixture.sent_by(|repository| {
+        fixture.send(repository, &restored);
+        carry_coordinator_to_restored_session(&db, &closed, &restored).expect("carry");
+        fixture.send(repository, &restored);
+    });
+    assert!(sent.contains(&worker.1), "{sent:?}");
+    assert!(sent.contains(&main.1), "{sent:?}");
+    assert_eq!(
+        shown_under(&fixture.row(&worker)),
+        (restored.1.as_str(), false)
+    );
+    assert_eq!(fixture.row(&main)["coordinatorRemoteThreads"], Value::Null);
+}
+
+#[test]
+fn closing_a_coordinator_moves_only_the_workers_that_stay_open() {
+    let fixture = Fixture::new();
+    let main = fixture.coordinator("Main");
+    let closed = fixture.coordinator("Flow Layout");
+    let closes = fixture.session("Closes");
+    let stays = fixture.session("Stays");
+    let db = fixture.db();
+    let repository = DomainRepository::new(&db, "S7k");
+    set_main_coordinator(&db, &repository, &main, None).expect("main");
+    for worker in [&closes, &stays] {
+        link_thread(&db, &worker.0, &worker.1, &closed.0, &closed.1, "task").expect("link");
+    }
+    remember_places(&fixture.state, &repository);
+
+    let closing = ClosingCoordinator::start(&fixture.state, &closed.0).expect("closing");
+    assert_eq!(
+        fixture.set_lifecycle(&closed, "stopped"),
+        [closed.1.clone()]
+    );
+    assert_eq!(
+        fixture.set_lifecycle(&closes, "stopped"),
+        [closes.1.clone()]
+    );
+    let sent = fixture.sent_by(|repository| closing.finish(&fixture.state, repository));
+    assert_eq!(sent, [stays.1.clone()]);
+}
+
+#[test]
+fn only_a_coordinators_change_sends_more_rows() {
+    let fixture = Fixture::new();
+    let main = fixture.coordinator("Main");
+    let second = fixture.coordinator("Second");
+    let closed = fixture.coordinator("Flow Layout");
+    let worker = fixture.session("Reviewer");
+    let db = fixture.db();
+    let repository = DomainRepository::new(&db, "S7k");
+    set_main_coordinator(&db, &repository, &main, None).expect("main");
+    link_thread(&db, &worker.0, &worker.1, &closed.0, &closed.1, "task").expect("link");
+    let away = ("S9z".to_string(), "P9".to_string(), "G9".to_string());
+    link_remote_thread(&db, &away, &closed, "task", "Away").expect("link");
+    fixture.set_lifecycle(&closed, "stopped");
+
+    // After a start, the first row of a coordinator that did not change sends nothing more.
+    *fixture.state.coordinator_places.lock().expect("places") = Default::default();
+    remember_places(&fixture.state, &repository);
+    for key in [&main, &second, &worker] {
+        assert_eq!(fixture.set_lifecycle(key, "sleeping"), [key.1.clone()]);
+    }
+
+    // The main coordinator closes: the next one gets the crown and the workers here and away.
+    let sent = fixture.set_lifecycle(&main, "stopped");
+    assert!(
+        sent.contains(&worker.1) && sent.contains(&second.1),
+        "{sent:?}"
+    );
+    assert_eq!(
+        shown_under(&fixture.row(&worker)),
+        (second.1.as_str(), true)
+    );
+    let row = fixture.row(&second);
+    assert_eq!(row["isMainCoordinator"], json!(true));
+    assert_eq!(row["coordinatorRemoteThreads"][0]["sessionId"], json!("G9"));
 }
