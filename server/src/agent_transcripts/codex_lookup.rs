@@ -71,6 +71,11 @@ pub(crate) fn in_current_home(session_id: &str) -> Option<PathBuf> {
     lookup(session_id, homes, true)
 }
 
+/// In this one Codex home, its Archive included.
+pub(crate) fn in_home(session_id: &str, codex_home: &Path) -> Option<PathBuf> {
+    lookup(session_id, vec![codex_home.to_owned()], true)
+}
+
 /// A long base_instructions can extend past the successor scan's 128 KiB head.
 /// Deserialize only the identity fields, skipping instructions. Cache successful
 /// checks by file version so a replaced file at the same path is verified again.

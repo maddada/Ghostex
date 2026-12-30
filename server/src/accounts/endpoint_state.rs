@@ -231,15 +231,11 @@ pub(super) fn state_value(
                 super::session_identity::display_account_id(registry, p, &session, home);
             value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});
             // Why the menu can't offer an account to this chat (apart.rs), null for the others.
+            let moves = super::apart::Moves::of(repository.db, registry, &session)?;
             for row in value["accounts"].as_array_mut().into_iter().flatten() {
                 let id = row["id"].as_str().map(str::to_string);
                 if id.is_some() && row["provider"] == json!(p) {
-                    row["switchRefusal"] = json!(super::apart::move_refusal(
-                        repository.db,
-                        registry,
-                        &session,
-                        id.as_deref(),
-                    )?);
+                    row["switchRefusal"] = json!(moves.refusal(id.as_deref()));
                 }
             }
             // A quiet chat may have no transcript update for a while. Include its committed
