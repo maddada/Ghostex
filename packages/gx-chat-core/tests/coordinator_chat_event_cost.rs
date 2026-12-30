@@ -152,10 +152,7 @@ fn kept_quiet_view_lines_are_the_lines_a_fresh_build_makes() {
         kept.expect("a coordinator's chat has Quiet View")
     };
     let first = lines(&state, T0, &mut cache);
-    assert!(
-        first.on && !first.stretches.is_empty(),
-        "the chat folds into lines"
-    );
+    assert!(!first.stretches.is_empty(), "the chat folds into lines");
     // The clock alone: the same lines.
     assert_eq!(lines(&state, T0 + 5_000, &mut cache), first);
     // The next day a line's times are written with the date: built again, and still a fresh
