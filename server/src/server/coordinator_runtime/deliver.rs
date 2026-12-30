@@ -667,10 +667,14 @@ pub(super) async fn deliver(
                         .get(&report.thread.key())
                         .is_some_and(|turn| turn.answered_reminder)
                 });
+                let rests_on_cloud = rests_on_cloud(&state, &report.thread).await;
                 let hold_check = |text: &str| {
                     !v2_must_deliver
                         && !tells
                         && (hold_check(text)
+                            // Its cloud subworkers still work, so this turn is not the result
+                            // (claude_cloud/subworker.rs).
+                            || (rests_on_cloud && !coordinators::report_needs_user_or_blocked(text))
                             || (answered_reminder
                                 && coordinators::reminder_answer_has_nothing_new(text)))
                 };
@@ -1488,11 +1492,13 @@ pub(super) async fn deliver(
                         || suppress_wake
                         || answered_user
                         || session.is_some_and(crate::owner_asks::waits_for_user),
+                    // Its cloud subworkers work for it like a job of its own: Ghostex wakes it when
+                    // they are done, and only the turn after that owes a word.
                     job_runs: session.is_some_and(|session| {
                         coordinators::task_wait::active(session)
                             || crate::presentation::session_background_work_detected_at(session)
                                 .is_some()
-                    }),
+                    }) || rests_on_cloud(&state, &report.thread).await,
                 };
                 Some(settle_worker_turn(&state, &report.thread, left, reply_to).await)
             }
@@ -1989,6 +1995,19 @@ async fn heal_allowed(state: &Arc<AppState>, thread: &ThreadRecord) -> bool {
     })
     .await
     .unwrap_or(true)
+}
+
+/// Whether the worker waits for its Claude cloud subworkers (claude_cloud/subworker.rs).
+async fn rests_on_cloud(state: &Arc<AppState>, thread: &ThreadRecord) -> bool {
+    let (state, thread) = (state.clone(), thread.key());
+    tokio::task::spawn_blocking(move || {
+        open_gxserver_database(&state.paths).is_ok_and(|db| {
+            let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+            crate::claude_cloud::waits_on_cloud_subworkers(&db, &repository, &thread)
+        })
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Settles the end of a worker's turn; one that can't be saved is told to its coordinator.

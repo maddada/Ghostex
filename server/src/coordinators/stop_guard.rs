@@ -399,6 +399,10 @@ fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
         return None;
     }
     let repository = DomainRepository::new(ctx.db, ctx.state.metadata.server_id.as_str());
+    // Ghostex wakes it when its cloud subworkers are done.
+    if crate::claude_cloud::waits_on_cloud_subworkers(ctx.db, &repository, &thread) {
+        return None;
+    }
     let heals = super::control::config(ctx.db, &coordinator)
         .ok()
         .and_then(|config| config.auto_heal)

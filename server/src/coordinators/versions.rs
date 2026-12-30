@@ -363,6 +363,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "e53b930229469ae7",
         changes: "- **Stop handing a huge job whole to one worker.** Huge means 3 or more parts, several areas, a long spec, or few words for a lot of work. Read `ghostex coordinator guide wide` before you start one: split at once when the parts are clear, send a read-only scout first when they are not, put every part under one parent item, and start without asking.\n- **Stop limiting the number of workers for such a job; organise its heavy steps instead.** Workers do the light part on their own branches and leave full builds and test suites alone. One last worker joins the branches and runs the heavy steps once on the result.\n- **New signs of a huge job:** a hint under the user's message, `splitHint` on a start's receipt, a worker's note that starts with `Split:`, and a report that a worker has been busy for long with parts left. The worker keeps its part and new workers take the rest. The Swarm Boost is only for when the user picks it.",
     },
+    CoordinatorRelease {
+        version: "2.59",
+        instructions: "406947cb55a41b55",
+        changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

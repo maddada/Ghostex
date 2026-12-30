@@ -23,6 +23,7 @@ USAGE
   ghostex claude-cloud send <session> <message>
   ghostex claude-cloud bring-back <session> [--json]
   ghostex claude-cloud copy <session> --account <account id> [--json]
+  ghostex claude-cloud guide
 
   create-agent claude-cloud starts a cloud session in the project's GitHub repo
   (with --prompt it starts right away; without, its terminal asks for the task).
@@ -31,7 +32,8 @@ USAGE
   the session on this computer in a new worktree (claude --teleport) and parks
   the cloud row. copy starts a new cloud session on another Claude account that
   carries on from the session's branch (for a session whose account is out of
-  usage; `ghostex accounts` lists the ids). <session> is a title, session id or
+  usage; `ghostex accounts` lists the ids). guide is for an agent that gives parts
+  of its task to cloud sessions as its subworkers. <session> is a title, session id or
   global ref, as in `ghostex sessions`.
 
   Needs Claude Code signed in with claude.ai (Pro, Max, Team or Enterprise) and
@@ -72,6 +74,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let request = |params: Value| call_gxserver_rpc("/api/claudeCloud", &params, &flags);
     match parsed.rest[0].as_str() {
         "attach" => attach(&flags),
+        "guide" => {
+            print!("{}", crate::claude_cloud::SUBWORKER_GUIDE);
+            Ok(())
+        }
         "status" => {
             let (project_id, session_id) = resolve(parsed.rest.get(1), &flags, "status")?;
             let record = request(json!({

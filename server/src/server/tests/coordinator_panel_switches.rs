@@ -172,7 +172,12 @@ async fn a_coordinator_changes_its_own_switches_and_the_change_is_recorded() {
     );
     assert!(panel.call(&me, "undo", json!({})).await.is_err());
 
-    for switch in ["work-items", "inbox-and-pages", "automatic-recovery"] {
+    for switch in [
+        "work-items",
+        "inbox-and-pages",
+        "automatic-recovery",
+        "cloud-subworkers",
+    ] {
         for value in ["off", "on", "default"] {
             panel.set(&me, switch, value).await.expect(switch);
         }
@@ -532,4 +537,47 @@ async fn a_list_that_is_too_long_already_can_be_saved_but_not_grow() {
     rule["text"] = json!("One more");
     rules.push(rule);
     assert!(save(&view, more).await.is_err());
+}
+
+/// Version 15.0 refuses a whole `config` that holds a key it doesn't know, and the panel of an
+/// older app sends the switch back missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
+    let panel = Panel::new();
+    let me = panel.agent(&panel.coordinator);
+    let user = panel.state.auth_token.clone();
+    panel.set(&me, "cloud-subworkers", "on").await.expect("set");
+    panel
+        .set(&user, "updates-in-chat", "off")
+        .await
+        .expect("set");
+    let stored = || {
+        let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
+        let row: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key = ?1",
+                [format!(
+                    "coordinatorControl/v1/{}/{}",
+                    panel.project, panel.coordinator
+                )],
+                |row| row.get(0),
+            )
+            .expect("row");
+        serde_json::from_str::<Value>(&row).expect("json")
+    };
+    assert_eq!(stored()["cloudSubworkers"], true);
+    assert_eq!(stored()["stepLines"], false);
+    for key in ["cloudSubworkers", "stepLines"] {
+        assert!(stored()["config"].get(key).is_none(), "{key}");
+    }
+
+    let view = panel.call(&user, "read", json!({})).await.expect("read");
+    let mut draft = view["draft"].clone();
+    draft["config"]
+        .as_object_mut()
+        .expect("config")
+        .remove("cloudSubworkers");
+    let with = json!({ "revision": view["revision"], "draft": draft });
+    panel.call(&user, "save", with).await.expect("save");
+    assert_eq!(panel.shown("cloud-subworkers").await, ("on".into(), true));
 }

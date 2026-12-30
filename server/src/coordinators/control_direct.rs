@@ -51,6 +51,13 @@ pub(super) const SWITCHES: [Switch; 7] = [
         label: "Automatic recovery",
         guard: false,
     },
+    // Off until the user asks for it (claude_cloud/subworker.rs).
+    Switch {
+        key: "cloudSubworkers",
+        name: "cloud-subworkers",
+        label: "Claude cloud subworkers",
+        guard: false,
+    },
     Switch {
         key: "reminders",
         name: "follow-up-reminders",
@@ -84,6 +91,7 @@ impl Switch {
             "workItems" => &mut config.work_items,
             "inboxAndPages" => &mut config.inbox_and_pages,
             "autoHeal" => &mut config.auto_heal,
+            "cloudSubworkers" => &mut config.cloud_subworkers,
             "reminders" => &mut config.reminders,
             "replyLengthCheck" => &mut config.reply_length_check,
             "stepLines" => &mut config.step_lines,

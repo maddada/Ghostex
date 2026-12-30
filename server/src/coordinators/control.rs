@@ -50,7 +50,11 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
+    /// Its workers may use Claude cloud subworkers without being told each time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_subworkers: Option<bool>,
     /// Ghostex's own one-line updates in the coordinator's chat (step_lines.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub step_lines: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
@@ -88,6 +92,9 @@ impl Config {
         if let Some(v) = self.reply_length_check {
             c.reply_length_check = v;
             c.has_explicit_reply_length = true
+        }
+        if let Some(v) = self.cloud_subworkers {
+            c.cloud_subworkers = v
         }
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;
@@ -164,6 +171,8 @@ impl Draft {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
+        // The panel has no control for it, and an older app or a profile leaves it out.
+        d.config.cloud_subworkers = d.config.cloud_subworkers.or(now.config.cloud_subworkers);
         if let Some(rules) = d.standing_rules.take() {
             let now = now.standing_rules.as_ref().map_or(0, Vec::len);
             d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
@@ -209,8 +218,12 @@ pub fn apply_controls(
 }
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
-        .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))
+    let mut config: Config =
+        serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
+            .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
+    config.cloud_subworkers = row["cloudSubworkers"].as_bool();
+    config.step_lines = row["stepLines"].as_bool().or(config.step_lines);
+    Ok(config)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -290,11 +303,26 @@ fn write_config(
     config: &Config,
     first_request: &str,
 ) -> Result<()> {
-    let payload = json!({
+    // Beside `config`: 15.0 refuses a whole `config` that holds a key it doesn't know.
+    let beside = [
+        ("cloudSubworkers", config.cloud_subworkers),
+        ("stepLines", config.step_lines),
+    ];
+    let config = Config {
+        cloud_subworkers: None,
+        step_lines: None,
+        ..config.clone()
+    };
+    let mut payload = json!({
         "config": config,
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
+    for (key, on) in beside {
+        if let Some(on) = on {
+            payload[key] = json!(on);
+        }
+    }
     write_metadata(db, &storage(k), &payload)
 }
 pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
@@ -723,6 +751,9 @@ pub(crate) fn handle(
                 )?
                 .config;
                 c.profile = name.into();
+                // As in `write_config`: 15.0 could not read a profile that holds them.
+                c.cloud_subworkers = None;
+                c.step_lines = None;
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));

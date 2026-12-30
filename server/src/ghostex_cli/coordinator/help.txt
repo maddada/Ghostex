@@ -37,7 +37,7 @@ USAGE
                               [--account <number|email|hub> [--user-named]]
                               [--worktree [--base-branch <branch>]]
                               [--project-id <id> | --path <folder>] [--computer <name|auto>]
-                              [--light] [--read-only] [--chrome] [--page "<page title>" [--page-ask "<the user's words>"]]
+                              [--light] [--read-only] [--chrome] [--cloud-subworkers] [--page "<page title>" [--page-ask "<the user's words>"]]
                               [--card <page id>#<Q12>] [--item <W7> [--new-thread] | --no-item]
                               [--from <R12>] [--parent <W10>] [--target "<device|dest>"]
                               [--done-when "<outcome>"] [--link <url|path>]...
@@ -205,6 +205,9 @@ CONTROL PANEL
   containing only changed draft fields. config merges one level, lists replace in full.
   For example {"config":{"rules":[{"when":"Design","computer":"main"}]}}.
   Tell the user to review it in Control panel. Never approve a proposal yourself.
+  cloud-subworkers (off unless the user asks) lets every new thread here give the parts
+  that need only the code on GitHub to Claude cloud subworkers; start-thread
+  --cloud-subworkers does it for one thread. `ghostex claude-cloud guide` has the rest.
 
 CREATE
   create starts a coordinator in your project (--project-id picks another;

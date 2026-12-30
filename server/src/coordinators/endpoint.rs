@@ -1841,6 +1841,7 @@ pub fn coordinator_view_with_options(
                 "workerRules": custom.worker_rules,
                 "workItems": custom.work_items,
                 "inboxAndPages": custom.inbox_and_pages,
+                "cloudSubworkers": custom.cloud_subworkers,
             },
         },
         "threads": threads,

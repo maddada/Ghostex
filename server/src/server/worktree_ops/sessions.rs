@@ -182,6 +182,7 @@ fn place_worktree_session_create(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    crate::claude_cloud::refuse_worktree_subworker(&db, &repository, caller, &params)?;
     crate::gbots::add_create_project_path(state, &db, &repository, caller, &mut params)?;
     if let Some(project) = repository.get_project(&read_project_id(&params)?)? {
         crate::gbots::refuse_bot_project_create(&project, &params)?;
