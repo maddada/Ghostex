@@ -24,7 +24,7 @@ impl GhostexGpuiApp {
         let Some(any) = has_any_space(store) else {
             return;
         };
-        answers::note_switch(settings.sidebar_spaces_enabled);
+        answers::note_switch(settings.sidebar_spaces_enabled, any);
         if !any {
             settings.sidebar_spaces_enabled = false;
         } else if answers::started_here() {

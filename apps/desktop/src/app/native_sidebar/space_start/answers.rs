@@ -23,6 +23,8 @@ struct State {
     switch: Option<bool>,
     /// The switch was just turned on by hand without a Space to show, which the card answers.
     asked: bool,
+    /// This computer kept the answers once in this run, so it can keep "Not now" too.
+    kept: bool,
 }
 
 /// Shared by every window, so whatever changes it redraws them all (`refresh_windows`).
@@ -52,52 +54,72 @@ fn read() -> Option<Answers> {
     }
 }
 
+fn write(answers: &Answers) -> std::io::Result<()> {
+    let path = path();
+    let bytes = serde_json::to_vec_pretty(answers).map_err(std::io::Error::other)?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(&path, bytes)
+}
+
+/// Saves `answers`; a computer that cannot is not asked again.
+fn keep(state: &mut State, answers: Answers) {
+    let written = write(&answers);
+    state.kept = written.is_ok();
+    state.answers = Some(written.is_ok().then_some(answers));
+    if let Err(error) = written {
+        log::warn!("Could not save what was answered about Spaces: {error}");
+    }
+}
+
 fn change(edit: impl FnOnce(&mut Answers)) {
     with_state(|state| {
-        let Some(answers) = state.answers.get_or_insert_with(read) else {
-            return;
-        };
-        edit(answers);
-        let path = path();
-        let written = serde_json::to_vec_pretty(answers)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                path.parent()
-                    .map_or(Ok(()), std::fs::create_dir_all)
-                    .and_then(|()| std::fs::write(&path, bytes))
-            });
-        if let Err(error) = written {
-            log::warn!("Could not save what was answered about Spaces: {error}");
-            state.answers = Some(None);
+        if let Some(mut answers) = *state.answers.get_or_insert_with(read) {
+            edit(&mut answers);
+            keep(state, answers);
         }
     });
+}
+
+/// The card at `projects` projects was answered.
+fn answer_step(answers: &mut Answers, projects: usize) {
+    if let Some(step) = ghostex_gx_core::space_suggestion_step(projects, answers.answered_at) {
+        answers.answered_at = step;
+    }
 }
 
 /// Whether the card is due for someone without a Space who has `projects` projects.
 pub(super) fn card_due(projects: usize) -> bool {
     with_state(|state| {
-        let answers = *state.answers.get_or_insert_with(read);
-        answers.is_some_and(|answers| {
-            state.asked
-                || ghostex_gx_core::space_suggestion_step(projects, answers.answered_at).is_some()
-        })
+        let Some(answers) = *state.answers.get_or_insert_with(read) else {
+            return false;
+        };
+        let due = state.asked
+            || ghostex_gx_core::space_suggestion_step(projects, answers.answered_at).is_some();
+        // Tried once before the card shows: where "Not now" can't be kept, it would come back at
+        // every start.
+        if due && !state.kept {
+            keep(state, answers);
+        }
+        due && state.kept
     })
 }
 
 /// Not now, with `projects` projects.
 pub(super) fn not_now(projects: usize) {
     with_state(|state| state.asked = false);
-    change(|answers| {
-        if let Some(step) = ghostex_gx_core::space_suggestion_step(projects, answers.answered_at) {
-            answers.answered_at = step;
-        }
-    });
+    change(|answers| answer_step(answers, projects));
 }
 
-/// The first Space was made in the sidebar.
-pub(super) fn note_started_here() {
+/// A Space was made in the sidebar, by someone who had `projects` projects without one. That
+/// answers the card too, so it does not come back when they delete their last Space.
+pub(super) fn note_started_here(projects: usize) {
     with_state(|state| state.asked = false);
-    change(|answers| answers.started_here = true);
+    change(|answers| {
+        answers.started_here = true;
+        answer_step(answers, projects);
+    });
 }
 
 pub(crate) fn started_here() -> bool {
@@ -110,10 +132,11 @@ pub(crate) fn started_here() -> bool {
 }
 
 /// The Spaces switch as the settings have it now. Turning it on while there is no Space brings the
-/// card, so the switch never seems to do nothing.
-pub(crate) fn note_switch(on: bool) {
+/// card, so the switch never seems to do nothing. Making a Space turns it on too, which asks for
+/// nothing (`any_space`).
+pub(crate) fn note_switch(on: bool, any_space: bool) {
     with_state(|state| {
         let before = state.switch.replace(on);
-        state.asked = on && (state.asked || before == Some(false));
+        state.asked = on && !any_space && (state.asked || before == Some(false));
     });
 }
