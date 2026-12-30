@@ -337,7 +337,7 @@ impl Service {
     /// Closes the door for every app, and ends what is still signing in. It counts at once, saved
     /// or not.
     pub(super) async fn switch_off(&self) -> Closed {
-        self.runtime.sign_ins(|all| all.end_all());
+        self.runtime.sign_ins(|all| all.end_all(now_ms()));
         let closed = self.close(Closing::Off).await;
         let mut opened = self.opened.lock().await;
         // Switched on again meanwhile: that one stays.
