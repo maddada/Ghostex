@@ -300,63 +300,66 @@ async fn read_files_links_scoped(
             "readSessionFilesLinks requires projectId and sessionId.",
         ));
     }
-    let mut targets = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| {
-            failure(
-                "internalError",
-                format!("SQLite gxserver state error: {error}"),
-            )
-        })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let target = |project_id: &str, session_id: &str, own: bool| {
-            let session = repository.get_session(project_id, session_id).ok()??;
-            let project = repository.get_project(project_id).ok().flatten();
-            Some(Target {
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-                title: crate::coordinators::session_title_of(&session),
-                own,
-                cwd: crate::session_git_status::effective_session_git_cwd(
-                    &session,
-                    project.as_ref(),
-                ),
-                transcript: None,
-            })
-        };
-        let own = target(&project_id, &session_id, true)
-            .ok_or_else(|| failure("notFound", "The session no longer exists."))?;
-        let mut targets = vec![own];
-        if include_threads {
-            // Done threads included: the list covers the whole stream of work.
-            for thread in crate::coordinators::list_threads_for(&db, &project_id, &session_id)? {
-                if thread.project_id == project_id && thread.session_id == session_id {
-                    continue;
-                }
-                if let Some(target) = target(&thread.project_id, &thread.session_id, false) {
-                    targets.push(target);
+    let state_for_blocking = state.clone();
+    let sessions = tokio::task::spawn_blocking(move || -> Result<Vec<Value>, DomainStateError> {
+        let mut targets = {
+            let db = open_gxserver_database(&state_for_blocking.paths).map_err(|error| {
+                failure(
+                    "internalError",
+                    format!("SQLite gxserver state error: {error}"),
+                )
+            })?;
+            let repository =
+                DomainRepository::new(&db, state_for_blocking.metadata.server_id.as_str());
+            let target = |project_id: &str, session_id: &str, own: bool| {
+                let session = repository.get_session(project_id, session_id).ok()??;
+                let project = repository.get_project(project_id).ok().flatten();
+                Some(Target {
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                    title: crate::coordinators::session_title_of(&session),
+                    own,
+                    cwd: crate::session_git_status::effective_session_git_cwd(
+                        &session,
+                        project.as_ref(),
+                    ),
+                    transcript: None,
+                })
+            };
+            let own = target(&project_id, &session_id, true)
+                .ok_or_else(|| failure("notFound", "The session no longer exists."))?;
+            let mut targets = vec![own];
+            if include_threads {
+                // Done threads included: the list covers the whole stream of work.
+                for thread in crate::coordinators::list_threads_for(&db, &project_id, &session_id)?
+                {
+                    if thread.project_id == project_id && thread.session_id == session_id {
+                        continue;
+                    }
+                    if let Some(target) = target(&thread.project_id, &thread.session_id, false) {
+                        targets.push(target);
+                    }
                 }
             }
-        }
-        targets
-    };
-    for target in &mut targets {
-        let Ok(resolution) = crate::session_chat_read::resolve_session_chat_read_state(
-            state,
-            &target.project_id,
-            &target.session_id,
-            None,
-        ) else {
-            continue;
+            targets
         };
-        let (family, path) = resolution.transcript();
-        if let (Some(agent), Some(path)) = (
-            crate::session_chat::resolve_session_chat_transcript_agent(family),
-            path,
-        ) {
-            target.transcript = Some((agent, path.to_path_buf()));
+        for target in &mut targets {
+            let Ok(resolution) = crate::session_chat_read::resolve_session_chat_read_state(
+                &state_for_blocking,
+                &target.project_id,
+                &target.session_id,
+                None,
+            ) else {
+                continue;
+            };
+            let (family, path) = resolution.transcript();
+            if let (Some(agent), Some(path)) = (
+                crate::session_chat::resolve_session_chat_transcript_agent(family),
+                path,
+            ) {
+                target.transcript = Some((agent, path.to_path_buf()));
+            }
         }
-    }
-    let sessions = tokio::task::spawn_blocking(move || {
         // A coordinator's threads are read side by side: a long transcript takes about a second.
         let workers = std::thread::available_parallelism()
             .map(|count| count.get().clamp(1, 8))
@@ -411,13 +414,13 @@ async fn read_files_links_scoped(
             ));
         }
         sessions.sort_by_key(|session| std::cmp::Reverse(session.0));
-        sessions
+        Ok(sessions
             .into_iter()
             .map(|(_, session)| session)
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>())
     })
     .await
-    .map_err(|error| failure("internalError", error.to_string()))?;
+    .map_err(|error| failure("internalError", error.to_string()))??;
     Ok(json!({
         "sessions": sessions,
         "generatedAt": chrono::Utc::now().timestamp_millis(),

@@ -171,7 +171,11 @@ async fn run_clone_job(
     In the `parentPath` shape the parent was already validated as an existing
     directory, so this is a no-op there.
     */
-    if let Err(error) = fs::create_dir_all(&parent_path) {
+    let parent_for_mkdir = parent_path.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || fs::create_dir_all(&parent_for_mkdir))
+        .await
+        .unwrap_or_else(|error| Err(std::io::Error::other(error.to_string())))
+    {
         mark_job_failed(
             &jobs,
             &runtime,
@@ -215,11 +219,25 @@ async fn run_clone_job(
                 return;
             }
             mark_job_adding(&jobs, &job_id).await;
-            match add_cloned_project(&runtime, &preview, workspace_id.as_ref()) {
+            let add_runtime = runtime.clone();
+            let add_preview = preview.clone();
+            let add_workspace_id = workspace_id.clone();
+            let added = tokio::task::spawn_blocking(move || {
+                let project =
+                    add_cloned_project(&add_runtime, &add_preview, add_workspace_id.as_ref())?;
+                if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
+                    let _ = publish_cloned_project_presentation(&add_runtime, project_id);
+                }
+                Ok::<Value, RepositoryCloneError>(project)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                Err(RepositoryCloneError::dependency_unavailable(format!(
+                    "Could not register cloned repository: {error}"
+                )))
+            });
+            match added {
                 Ok(project) => {
-                    if let Some(project_id) = project.get("projectId").and_then(Value::as_str) {
-                        let _ = publish_cloned_project_presentation(&runtime, project_id);
-                    }
                     let project_path = project
                         .get("path")
                         .and_then(Value::as_str)

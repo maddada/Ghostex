@@ -43,10 +43,16 @@ fn arrival() -> &'static Notify {
     ARRIVAL.get_or_init(Notify::new)
 }
 
-/// The list as last made; one look at a time, and the others wait for its answer.
-fn last() -> &'static Mutex<Option<Value>> {
-    static LAST: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    LAST.get_or_init(|| Mutex::new(None))
+/// The list as last made; reads return immediately while a background refresh runs.
+fn cached() -> &'static std::sync::RwLock<Option<Value>> {
+    static LAST: OnceLock<std::sync::RwLock<Option<Value>>> = OnceLock::new();
+    LAST.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+/// Serializes refreshes so only one `super::list` runs at a time without blocking cached reads.
+fn looking() -> &'static Mutex<()> {
+    static LOOKING: OnceLock<Mutex<()>> = OnceLock::new();
+    LOOKING.get_or_init(|| Mutex::new(()))
 }
 
 /// The list for a client: as the watch last made it, or made now when none is running.
@@ -56,14 +62,27 @@ pub(crate) async fn wanted(state: &AppState) -> Result<Value, String> {
     }
     let running = RUNNING.swap(true, Ordering::SeqCst);
     if !running {
-        *last().lock().await = None;
+        if let Ok(mut guard) = cached().write() {
+            *guard = None;
+        }
         tokio::spawn(watch(state.clone()));
     }
-    let mut last = last().lock().await;
-    if last.is_none() {
-        *last = Some(super::list(state).await?);
+    if let Ok(guard) = cached().read() {
+        if let Some(list) = guard.as_ref() {
+            return Ok(list.clone());
+        }
     }
-    Ok(last.clone().unwrap_or(Value::Null))
+    let _guard = looking().lock().await;
+    if let Ok(guard) = cached().read() {
+        if let Some(list) = guard.as_ref() {
+            return Ok(list.clone());
+        }
+    }
+    let list = super::list(state).await?;
+    if let Ok(mut guard) = cached().write() {
+        *guard = Some(list.clone());
+    }
+    Ok(list)
 }
 
 /// Looks again now, after something the user did here, and gives the new list.
@@ -74,10 +93,20 @@ pub(crate) async fn refresh(state: &AppState) -> Result<Value, String> {
 }
 
 async fn look(state: &AppState) -> Result<Value, String> {
-    let mut last = last().lock().await;
+    let _guard = looking().lock().await;
     let list = super::list(state).await?;
-    if last.as_ref() != Some(&list) {
-        *last = Some(list.clone());
+    let changed = match cached().write() {
+        Ok(mut guard) => {
+            if guard.as_ref() != Some(&list) {
+                *guard = Some(list.clone());
+                true
+            } else {
+                false
+            }
+        }
+        Err(_) => false,
+    };
+    if changed {
         state.event_hub.broadcast(json!({
             "protocolVersion": GXSERVER_PROTOCOL_VERSION,
             "serverId": state.metadata.server_id.clone(),

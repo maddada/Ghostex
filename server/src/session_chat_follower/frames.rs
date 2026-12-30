@@ -239,6 +239,8 @@ pub(super) fn emit_state_frame(
     screen: SessionChatScreenState<'_>,
 ) {
     let queue = read_optional_queue(config);
+    let branch_change =
+        crate::session_branch_change::read_branch_change(&config.project_id, &config.session_id);
     stream.emit_sequenced(
         |seq| {
             let mut frame = session_chat_frame(config, "sessionChatState", epoch, seq);
@@ -284,11 +286,7 @@ pub(super) fn emit_state_frame(
                 &config.project_id,
                 &config.session_id,
             );
-            crate::session_branch_change::insert_branch_change(
-                &mut frame,
-                &config.project_id,
-                &config.session_id,
-            );
+            frame.insert("branchChange".to_string(), branch_change);
             crate::coordinators::insert_relayed_answers(
                 &mut frame,
                 &config.project_id,
@@ -331,6 +329,8 @@ pub(super) fn emit_snapshot_frame(
     screen: SessionChatScreenState<'_>,
 ) {
     let queue = read_optional_queue(config);
+    let branch_change =
+        crate::session_branch_change::read_branch_change(&config.project_id, &config.session_id);
     /*
     CDXC:SessionChat 2026-09-27 WHY:
     The slash commands the user sent from chat, and the side answers stored as `/btw` outputs, are replayed from gxserver's archive into every read, but the socket's snapshot carried only the transcript, so the desktop and web chats lost them once the live row expired and never got them back on reload. The snapshot now merges the archive exactly as the live-tail read does.
@@ -433,11 +433,7 @@ pub(super) fn emit_snapshot_frame(
                 &config.project_id,
                 &config.session_id,
             );
-            crate::session_branch_change::insert_branch_change(
-                &mut frame,
-                &config.project_id,
-                &config.session_id,
-            );
+            frame.insert("branchChange".to_string(), branch_change);
             crate::coordinators::insert_relayed_answers(
                 &mut frame,
                 &config.project_id,

@@ -109,9 +109,15 @@ async fn pass_question(state: &AppState, question: Question) {
     )
     .await;
     if sent.is_ok() {
-        if let Ok(db) = open_gxserver_database(&state.paths) {
-            let _ = set_subworker_reported_prompt(&db, &question.link, &question.prompt_key);
-        }
+        let paths = state.paths.clone();
+        let link = question.link;
+        let prompt_key = question.prompt_key;
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = open_gxserver_database(&paths) {
+                let _ = set_subworker_reported_prompt(&db, &link, &prompt_key);
+            }
+        })
+        .await;
     }
 }
 

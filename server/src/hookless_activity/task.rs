@@ -70,24 +70,27 @@ pub(crate) fn spawn_hookless_activity_task(state: &Arc<AppState>) -> tokio::task
         let mut running = false;
         loop {
             let compare = comparison_enabled(&state);
-            let drive = drive::claude_drive_enabled(&state.paths);
             let mut current = observers.take().unwrap_or_default();
-            if !(compare || drive) && running {
-                // Off: forget every baseline so turning it back on starts clean.
-                super::opencode::refresh(&[], false);
-                drive::set_tracked("claude", [].iter());
-                current = Observers {
-                    always: current.always,
-                    ..Observers::default()
-                };
-            }
-            running = compare || drive;
             let state = state.clone();
-            observers = crate::server::blocking_background(move || {
+            let was_running = running;
+            let (next_observers, now_running) = crate::server::blocking_background(move || {
+                let drive = drive::claude_drive_enabled(&state.paths);
+                if !(compare || drive) && was_running {
+                    // Off: forget every baseline so turning it back on starts clean.
+                    super::opencode::refresh(&[], false);
+                    drive::set_tracked("claude", [].iter());
+                    current = Observers {
+                        always: current.always,
+                        ..Observers::default()
+                    };
+                }
                 poll(&state, &mut current, compare, drive);
-                current
+                (current, compare || drive)
             })
-            .await;
+            .await
+            .map_or((None, running), |(obs, active)| (Some(obs), active));
+            observers = next_observers;
+            running = now_running;
             tokio::select! {
                 _ = shutdown.recv() => break,
                 _ = tokio::time::sleep(POLL) => {}

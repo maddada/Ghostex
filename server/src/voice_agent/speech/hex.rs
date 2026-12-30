@@ -443,6 +443,7 @@ impl Client {
             .header("x-hex-stream-token", owner)
             .config()
             .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(Duration::from_secs(15)))
             .build()
             .call()
             .ok()?;

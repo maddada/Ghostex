@@ -461,21 +461,27 @@ pub(super) async fn route_control_http(
             .await
         }
         path if crate::connected_computers::HELD_SEND_ENDPOINTS.contains(&path) => {
-            crate::connected_computers::handle_held_sends_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(move || {
+                crate::connected_computers::handle_held_sends_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
+            .await
         }
         path if crate::connected_computers::CONNECTED_COMPUTER_ENDPOINTS.contains(&path) => {
-            crate::connected_computers::handle_connected_computers_http(
-                &state,
-                &caller,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(move || {
+                crate::connected_computers::handle_connected_computers_http(
+                    &state,
+                    &caller,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
+            .await
         }
         crate::agent_controls::AGENT_CONTROLS_ENDPOINT => {
             crate::agent_controls::handle_agent_controls_http(
