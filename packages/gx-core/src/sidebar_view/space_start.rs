@@ -63,7 +63,8 @@ pub struct SpaceStartRow {
 }
 
 /// This computer's own projects of this window, in the sidebar's order. Worktrees go with their
-/// project, and Ghostex's own projects stay in Home.
+/// project, Ghostex's own projects stay in Home, and a folder that is a project only because an
+/// agent's worker started there is none of the user's.
 pub fn space_start_rows(store: &PresentationStore, inputs: &SidebarInputs) -> Vec<SpaceStartRow> {
     let local = MachineId::Local;
     let Some(machine) = store.machine(&local) else {
@@ -103,6 +104,7 @@ pub fn space_start_rows(store: &PresentationStore, inputs: &SidebarInputs) -> Ve
             || project.worktree.is_some()
             || project.bot_profile.is_some()
             || is_ghostex_own_project(project)
+            || project.added_by_agent
             || workspace
                 .as_ref()
                 .is_some_and(|workspace| !workspace.shows_project(loaded, id))
@@ -252,12 +254,14 @@ mod tests {
                 project("none", json!({ "isNoProject": true })),
                 project("bot", json!({ "botProfile": "helper" })),
                 project("a-tree", json!({ "worktree": { "parentProjectId": "a" } })),
+                project("worker", json!({ "addedByAgent": true })),
+                project("grouped-worker", json!({ "addedByAgent": true })),
             ],
             json!({
                 "sidebarProjectCollections": {
                     "order": ["g"],
                     "collections": { "g": { "collectionId": "g", "title": "Client",
-                        "color": "#3aa675", "projectIds": ["b", "d"] } },
+                        "color": "#3aa675", "projectIds": ["b", "grouped-worker", "d"] } },
                 },
                 "sidebarSpaces": { "order": ["s"], "spaces": { "s": space("s", "Work", &["c"]) } },
             }),
