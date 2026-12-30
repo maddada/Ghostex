@@ -102,7 +102,8 @@ async fn offered(
 ) -> Result<Value, DomainStateError> {
     let state = Arc::clone(state);
     blocking_section(move || {
-        session_delete::shown(&open(&state)?, &key, until_ms)?;
+        let db = open(&state)?;
+        session_delete::shown(&db, &key, until_ms)?;
         Ok(json!({ "projectId": key.0, "sessionId": key.1 }))
     })
     .await
