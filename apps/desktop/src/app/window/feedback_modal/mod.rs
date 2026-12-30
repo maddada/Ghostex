@@ -8,6 +8,8 @@ mod render;
 mod state;
 
 pub(crate) use agent_pill::{FEEDBACK_AGENT_PICK_STORAGE_KEY, FeedbackAgentPick};
+#[cfg_attr(ghostex_web, allow(unused_imports))]
+pub(crate) use images::{AttachedImages, FEEDBACK_MAX_IMAGES, TakesImages};
 pub(crate) use offline_issue::FeedbackScrubContext;
 // The crash report window cleans its report with the same rules (crash_report/report.rs), and what
 // keeps someone on Classic opens in the browser the same way (app/flow_hello/reason.rs).

@@ -19,9 +19,13 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 use crate::storage::open_gxserver_database;
 
 use super::agent_choice::{requested_feedback_model, resolve_feedback_agent};
-use super::brief::{new_report_folder, report_steps, save_screenshots, screenshot_lines};
+use super::brief::{
+    addition_steps, new_report_folder, report_steps, save_screenshots, screenshot_lines,
+    FiledReport,
+};
 use super::brief_wait::wait_for_feedback_agent_brief;
 use super::draft::github_username;
+use super::follow_up::remember_follow_up_token;
 use super::relay::FeedbackImage;
 
 /// The new session's title in the sidebar.
@@ -31,6 +35,11 @@ const FEEDBACK_AGENT_SESSION_TITLE: &str = "Bug / Feedback";
 /// (no `agentId` runs Default Prompt Agent; `model` is one of the agent's `feedbackAgentOptions`)
 /// answers `{ projectId, sessionId, agentId, agentName, providerStarted }` once the agent has
 /// taken its brief, or `feedbackAgentNotReady` saying why it could not (brief_wait.rs).
+///
+/// With `issue: { number, url, version, followUpToken }` the report is on GitHub already and the
+/// agent adds to it what it finds (`addition_steps`). `githubUsername` may be missing then, and it
+/// answers as soon as the agent is started: its brief waits in the chat's queue, also when
+/// Ghostex restarts in between.
 pub(crate) async fn handle_start_feedback_agent_http(
     state: &AppState,
     endpoint_path: String,
@@ -41,10 +50,16 @@ pub(crate) async fn handle_start_feedback_agent_http(
         Ok(params) => params,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    let already_filed = params.contains_key("issue");
     let worker_state = state.clone();
     let outcome =
         tokio::task::spawn_blocking(move || start_feedback_agent(&worker_state, &params)).await;
     match outcome {
+        Ok(Ok(result)) if already_filed => routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, result),
+        ),
         Ok(Ok(result)) => {
             let agent_name = result["agentName"]
                 .as_str()
@@ -87,9 +102,12 @@ fn start_feedback_agent(
     if message.is_empty() {
         return Err(DomainStateError::bad_request("Write your feedback first."));
     }
-    let username = github_username(&text("githubUsername"))
-        .map_err(DomainStateError::bad_request)?
-        .ok_or_else(|| DomainStateError::bad_request("Add your GitHub username."))?;
+    let username =
+        github_username(&text("githubUsername")).map_err(DomainStateError::bad_request)?;
+    let filed = filed_report(params, &state.paths.app_state_dir)?;
+    if username.is_none() && filed.is_none() {
+        return Err(DomainStateError::bad_request("Add your GitHub username."));
+    }
     let images = FeedbackImage::from_params(params).map_err(DomainStateError::bad_request)?;
 
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -108,7 +126,16 @@ fn start_feedback_agent(
     let model = requested_feedback_model(&agent, &text("model"));
     let report = start_report_folder(state, &repository, &db, params)?;
     let image_paths = save_screenshots(&report.folder, &images)?;
-    let prompt = feedback_agent_prompt(&message, &username, &report.folder, &image_paths);
+    let prompt = match (&filed, &username) {
+        (Some(filed), _) => {
+            let username = username.as_deref();
+            addition_prompt(&message, filed, username, &report.folder, &image_paths)
+        }
+        (None, username) => {
+            let username = username.as_deref().unwrap_or_default();
+            feedback_agent_prompt(&message, username, &report.folder, &image_paths)
+        }
+    };
     start_chat(
         state,
         &db,
@@ -121,6 +148,38 @@ fn start_feedback_agent(
             prompt: &prompt,
         },
     )
+}
+
+/// The request's `issue`, with its follow-up key saved for `ghostex feedback comment`.
+fn filed_report(
+    params: &Map<String, Value>,
+    state_dir: &Path,
+) -> Result<Option<FiledReport>, DomainStateError> {
+    let Some(issue) = params.get("issue") else {
+        return Ok(None);
+    };
+    let bad = || DomainStateError::bad_request("issue must be { number, url, version }.");
+    let number = issue["number"].as_u64().ok_or_else(bad)?;
+    let url = issue["url"]
+        .as_str()
+        .filter(|url| url.starts_with("https://github.com/"))
+        .filter(|url| !url.contains(|c: char| c.is_whitespace() || c.is_control()))
+        .ok_or_else(bad)?;
+    let version: String = issue["version"]
+        .as_str()
+        .ok_or_else(bad)?
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".+-".contains(*c))
+        .take(40)
+        .collect();
+    if let Some(token) = issue["followUpToken"].as_str() {
+        remember_follow_up_token(state_dir, number, url, token);
+    }
+    Ok(Some(FiledReport {
+        number,
+        url: url.to_string(),
+        version,
+    }))
 }
 
 /// The project the feedback agent runs in and this report's own folder inside it.
@@ -168,9 +227,61 @@ What they wrote:
     )
 }
 
+/// The first message of an agent whose report is on GitHub already.
+fn addition_prompt(
+    message: &str,
+    filed: &FiledReport,
+    username: Option<&str>,
+    report_folder: &Path,
+    images: &[PathBuf],
+) -> String {
+    let named = username.map_or(String::new(), |name| {
+        format!("\nTheir GitHub username: @{name}\n")
+    });
+    format!(
+        r#"A Ghostex user reported a bug that makes them go back to an older version, and asked you to collect the details that help the Ghostex team fix it. The report is sent; you add to it.
+{named}
+What they wrote:
+"""
+{message}
+"""
+
+{}
+
+{}"#,
+        screenshot_lines(images),
+        addition_steps(filed, username, report_folder)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_whose_report_is_sent_adds_to_it_and_files_no_other() {
+        let state = tempfile::tempdir().unwrap();
+        let params = json!({ "issue": {
+            "number": 4711,
+            "url": "https://github.com/maddada/Ghostex/issues/4711",
+            "version": "15.2.0",
+            "followUpToken": "key",
+        }});
+        let filed = filed_report(params.as_object().unwrap(), state.path())
+            .unwrap()
+            .unwrap();
+        let prompt = addition_prompt("It jumps.", &filed, None, Path::new("/tmp/report"), &[]);
+        assert!(prompt.contains("ghostex feedback comment --issue 4711 --body-file"));
+        assert!(!prompt.contains("ghostex feedback send"));
+        assert!(!prompt.contains("--github-user"));
+        let saved = std::fs::read_to_string(state.path().join("feedback-follow-ups.json")).unwrap();
+        assert!(saved.contains("\"key\""));
+
+        let elsewhere = json!({ "issue": {
+            "number": 1, "url": "https://example.com/1", "version": "15.2.0",
+        }});
+        assert!(filed_report(elsewhere.as_object().unwrap(), state.path()).is_err());
+    }
     use crate::session_chat_queue_runtime::ghostex_mark_check::shows;
 
     #[test]

@@ -1,8 +1,8 @@
-//! Images pasted or dropped into the feedback message: what the relay accepts, and the thumbnail
-//! strip.
+//! Images pasted or dropped into a report's message: what the relay accepts, and the thumbnail
+//! strip. For Send Bug / Feedback and the report before a downgrade (window/downgrade_modal/).
 
-use super::state::{FeedbackStep, GpuiFeedbackModalWindow};
 use crate::app::window::native_modal_kit::*;
+use base64::Engine as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, Image, ImageFormat,
@@ -14,17 +14,53 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The relay's limits (`LIMITS` in its `src/validate.ts`, checked again by gxserver).
-pub(super) const FEEDBACK_MAX_IMAGES: usize = 5;
+pub(crate) const FEEDBACK_MAX_IMAGES: usize = 5;
 const FEEDBACK_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// The chat composer's thumbnail size.
 const TILE_PX: f32 = 48.0;
 const TILE_GROUP: &str = "feedback-image";
 
-impl GpuiFeedbackModalWindow {
+/// A report's images, in the order they came.
+#[derive(Default)]
+pub(crate) struct AttachedImages {
+    pub(crate) images: Vec<Arc<Image>>,
+    /// Still being checked (and shrunk when too large).
+    pub(crate) pending: usize,
+    pub(crate) error: Option<String>,
+}
+
+impl AttachedImages {
+    /// As the `[{ name, dataBase64 }]` list gxserver takes, encoded off the UI thread.
+    pub(crate) fn encoded(&self, cx: &App) -> gpui::Task<Vec<serde_json::Value>> {
+        let images = self.images.clone();
+        cx.background_executor().spawn(async move {
+            images
+                .iter()
+                .enumerate()
+                .map(|(index, image)| {
+                    let format = image.format();
+                    serde_json::json!({
+                        "name": format!("screenshot-{}.{}", index + 1, format.extension()),
+                        "dataBase64": base64::engine::general_purpose::STANDARD.encode(image.bytes()),
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+/// A window with a report that images can be pasted into and dropped on.
+pub(crate) trait TakesImages: Sized + 'static {
+    fn attached(&self) -> &AttachedImages;
+    fn attached_mut(&mut self) -> &mut AttachedImages;
+    /// The message is being written, so an image can still come or go.
+    fn writing(&self) -> bool;
+    fn images_palette(&self) -> ModalPalette;
+
     /// The message field's paste hook: pasted images are attached, anything else is typed as text.
     /// The chat composer takes images through the same hook, which is how a browser paste reaches
     /// the web build too (native_chat/clipboard.rs).
-    pub(super) fn paste_handler(
+    fn paste_handler(
         modal: WeakEntity<Self>,
     ) -> impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static {
         move |clipboard, _window, cx| {
@@ -82,8 +118,8 @@ impl GpuiFeedbackModalWindow {
     /// Image files dropped on the pop-up while the message is being written are attached like
     /// pasted ones: the same five-image limit, formats and 5 MB size (a larger PNG is scaled
     /// down).
-    pub(super) fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        if self.busy || !matches!(self.step, FeedbackStep::Compose) {
+    fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        if !self.writing() {
             return;
         }
         self.add_images(
@@ -103,23 +139,25 @@ impl GpuiFeedbackModalWindow {
     where
         F: FnOnce() -> Result<Image, String> + Send + 'static,
     {
-        self.image_error = None;
+        let attached = self.attached_mut();
+        attached.error = None;
         for load in loads {
-            if self.images.len() + self.pending_images >= FEEDBACK_MAX_IMAGES {
-                self.image_error = Some(format!(
+            if attached.images.len() + attached.pending >= FEEDBACK_MAX_IMAGES {
+                attached.error = Some(format!(
                     "You can attach up to {FEEDBACK_MAX_IMAGES} images."
                 ));
                 break;
             }
-            self.pending_images += 1;
+            attached.pending += 1;
             let prepared = cx.background_executor().spawn(async move { load() });
             cx.spawn(async move |this, cx| {
                 let prepared = prepared.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.pending_images -= 1;
+                    let attached = this.attached_mut();
+                    attached.pending -= 1;
                     match prepared {
-                        Ok(image) => this.images.push(Arc::new(image)),
-                        Err(error) => this.image_error = Some(error),
+                        Ok(image) => attached.images.push(Arc::new(image)),
+                        Err(error) => attached.error = Some(error),
                     }
                     cx.notify();
                 });
@@ -131,11 +169,12 @@ impl GpuiFeedbackModalWindow {
 
     /// The pasted images as 48px tiles, each with a remove button that shows while it is hovered,
     /// plus a dashed tile per image still being prepared.
-    pub(super) fn render_images(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.images.is_empty() && self.pending_images == 0 {
+    fn render_images(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let attached = self.attached();
+        if attached.images.is_empty() && attached.pending == 0 {
             return None;
         }
-        let p = self.palette;
+        let p = self.images_palette();
         let mut row = div()
             .id("feedback-images")
             .flex()
@@ -143,7 +182,7 @@ impl GpuiFeedbackModalWindow {
             .items_center()
             .gap(px(8.0))
             .pt(px(4.0));
-        for (index, image) in self.images.iter().enumerate() {
+        for (index, image) in attached.images.iter().enumerate() {
             row = row.child(
                 div()
                     .relative()
@@ -183,11 +222,12 @@ impl GpuiFeedbackModalWindow {
                             .bg(hsla(p.solid_surface))
                             .cursor_pointer()
                             .hover(move |style| style.visible().bg(hsla(p.raised_hover)))
-                            .when(!self.busy, |button| {
-                                button.on_press(cx, move |this, _window, cx| {
-                                    if index < this.images.len() {
-                                        this.images.remove(index);
-                                        this.image_error = None;
+                            .when(self.writing(), |button| {
+                                button.on_press(cx, move |this: &mut Self, _window, cx| {
+                                    let attached = this.attached_mut();
+                                    if index < attached.images.len() {
+                                        attached.images.remove(index);
+                                        attached.error = None;
                                         cx.notify();
                                     }
                                 })
@@ -196,7 +236,7 @@ impl GpuiFeedbackModalWindow {
                     ),
             );
         }
-        for _ in 0..self.pending_images {
+        for _ in 0..attached.pending {
             row = row.child(
                 div()
                     .flex_shrink_0()
