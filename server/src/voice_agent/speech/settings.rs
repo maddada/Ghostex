@@ -221,6 +221,13 @@ pub(crate) fn read(
     settings
 }
 
+/// The saved settings, if there are any: a new install's engine is only picked by [`read`].
+pub(crate) fn saved(paths: &GxserverPaths) -> Option<DictateSettings> {
+    let _guard = lock();
+    let text = fs::read_to_string(file(paths)).ok()?;
+    parse(&text).map(|(settings, _)| settings)
+}
+
 /// Saves a client's patch over the saved settings and answers the result.
 pub(crate) fn update(
     paths: &GxserverPaths,

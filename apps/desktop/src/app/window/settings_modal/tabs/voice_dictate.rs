@@ -41,6 +41,7 @@ use std::time::Duration;
 
 mod hex;
 mod notice;
+pub(crate) mod shape;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -138,6 +139,14 @@ impl DictateState {
     }
 }
 
+/// Whether Hex is asked too if it is Ghostex's to remove.
+fn hex_installed(answer: &Value) -> bool {
+    matches!(
+        answer["hex"]["state"].as_str(),
+        Some("ready" | "notRunning")
+    )
+}
+
 impl VoiceAgentTab {
     fn picked_machine(&self, cx: &gpui::App) -> Option<String> {
         self.store.read(cx).picked_machine().map(str::to_string)
@@ -209,10 +218,7 @@ impl VoiceAgentTab {
             return;
         }
         self.dictate.read_error = None;
-        let installed = matches!(
-            answer["hex"]["state"].as_str(),
-            Some("ready" | "notRunning")
-        );
+        let installed = hex_installed(&answer);
         if installed && self.dictate.answer.is_none() {
             self.dictate.held = Some(answer);
         } else {
@@ -851,6 +857,83 @@ mod tests {
             }
             cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
             assert_eq!(host.borrow().told, ["This computer: no answer"]);
+        }
+    }
+
+    #[gpui::test]
+    fn the_answers_alone_give_the_rows_the_page_remembers(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let hex = |state: &str, more: Value| {
+            let mut hex = json!({ "available": true, "state": state });
+            let more = more.as_object().cloned().unwrap_or_default();
+            hex.as_object_mut().unwrap().extend(more);
+            hex
+        };
+        let models = json!([{ "id": "a", "name": "A" }]);
+        let ready = hex("ready", json!({ "models": models }));
+        let problem = json!({ "models": models, "problem": { "message": "No microphone" } });
+        let superwhisper = json!({ "available": true });
+        for (engine, hex, superwhisper) in [
+            ("hex", ready.clone(), json!({})),
+            ("hex", hex("ready", problem), json!({})),
+            ("hex", hex("ready", json!({})), json!({})),
+            (
+                "hex",
+                hex("ready", json!({ "models": models, "setupPercent": 40 })),
+                json!({}),
+            ),
+            ("hex", hex("notRunning", json!({})), superwhisper.clone()),
+            ("hex", hex("notInstalled", json!({})), json!({})),
+            (
+                "hex",
+                json!({ "available": false, "state": "unsupported" }),
+                json!({}),
+            ),
+            ("openai", ready.clone(), json!({})),
+            ("xai", hex("notInstalled", json!({})), superwhisper.clone()),
+            ("superwhisper", json!({ "available": false }), superwhisper),
+        ] {
+            let answer = json!({
+                "settings": { "engine": engine }, "hex": hex, "superwhisper": superwhisper,
+            });
+            let removable = json!({ "removableBytes": 5 });
+            super::super::super::fields::forget_answers();
+            let window = cx.add_empty_window();
+            let page = window.update(|window, cx| dictation_tab_view(&store, window, cx));
+            let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+                panic!("the Dictation page");
+            };
+            host.borrow_mut().asked.clear();
+            page.update(window, |page, cx| {
+                page.take_dictate_answer(None, answer.clone(), cx)
+            });
+            let mut answered = vec![(shape::SHAPE, json!({}), Some(answer.clone()))];
+            if let Some((path, params)) = shape::next_read(&answered) {
+                let (asked, reply) = host.borrow_mut().asked.pop().expect("Remove Hex is asked");
+                assert_eq!(asked, path);
+                window.update(|_, cx| reply(Ok(removable.clone()), cx));
+                answered.push((path, params, Some(removable)));
+            }
+            assert!(host.borrow().asked.is_empty() && shape::next_read(&answered).is_none());
+            window.update(|window, cx| {
+                page.update(cx, |page, cx| {
+                    let p = page.store.read(cx).palette();
+                    page.dictate_rows(&p, &|_| true, window, cx);
+                });
+            });
+            let shape = shape::shape(&answered);
+            assert_eq!(shape.len(), 6);
+            store.read_with(window, |store, _| {
+                for (list, rows) in shape {
+                    assert_eq!(store.skeleton_rows(list, 99), rows, "{list}: {answer}");
+                }
+            });
+        }
+        // An older gxserver refuses, and one without a picked engine says so.
+        for nothing in [None, Some(Value::Null)] {
+            let answered = [(shape::SHAPE, json!({}), nothing)];
+            assert!(shape::next_read(&answered).is_none() && shape::shape(&answered).is_empty());
         }
     }
 }

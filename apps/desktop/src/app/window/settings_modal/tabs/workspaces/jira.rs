@@ -15,14 +15,18 @@ use gpui_component::v_flex;
 /// Saving waits for Jira's answer to the sign-in check.
 const JIRA_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A workspace's saved sign-in, by `jira` of `/api/readWorkModeStatus`.
+pub(super) fn sign_in_of<'a>(jira: Option<&'a Value>, workspace_id: &str) -> Option<&'a Value> {
+    jira?
+        .get("workspaces")?
+        .get(workspace_id)
+        .filter(|entry| entry.is_object())
+}
+
 impl WorkspacesTab {
     /// What `/api/readWorkModeStatus` says the workspace saved: site, email and account.
     fn saved_jira(&self, workspace_id: &str) -> Option<&Value> {
-        self.jira
-            .as_ref()?
-            .get("workspaces")?
-            .get(workspace_id)
-            .filter(|entry| entry.is_object())
+        sign_in_of(self.jira.as_ref(), workspace_id)
     }
 
     fn jira_field_id(workspace_id: &str, field: &str) -> SharedString {

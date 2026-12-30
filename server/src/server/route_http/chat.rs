@@ -183,6 +183,7 @@ pub(super) async fn route_chat_http(
         "/api/readDictateSettings"
         | "/api/setDictateSettings"
         | "/api/readDictateEngine"
+        | "/api/readDictateShape"
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => {
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)
