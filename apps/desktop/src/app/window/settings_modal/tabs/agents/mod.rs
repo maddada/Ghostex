@@ -164,6 +164,8 @@ pub(crate) struct AgentsTab {
     inline_inputs: HashMap<SharedString, Entity<InputState>>,
     /// Inline inputs whose text was saved and has not come back from gxserver yet.
     inline_committed: HashMap<SharedString, String>,
+    /// The saved value of each of these inputs, as it was drawn last.
+    inline_saved: HashMap<SharedString, String>,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
     /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
@@ -289,6 +291,7 @@ impl AgentsTab {
             hook_after_cli: HashSet::new(),
             inline_inputs: HashMap::new(),
             inline_committed: HashMap::new(),
+            inline_saved: HashMap::new(),
             memory: Default::default(),
             skills: Default::default(),
             confirming_uninstall_hooks: false,
@@ -344,6 +347,7 @@ impl AgentsTab {
             self.turn_on.clear();
             self.inline_inputs.clear();
             self.inline_committed.clear();
+            self.inline_saved.clear();
             self.confirming_uninstall_hooks = false;
             self.compact_sizes_open = false;
             // The next visit reads everything again and starts with the last answers (`recall`).
