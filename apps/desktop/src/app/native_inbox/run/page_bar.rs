@@ -1,14 +1,14 @@
-//! The page's own Ask for changes and Submit in the row under it, and its count in the top row. The
-//! buttons in the page stay the real ones: it hands over what they say (catch_up_bar.js) and a
-//! press here presses its own. The browser build's page draws them itself.
-//! SEE-ALSO: server/src/visual_pages/kit/send_bar.js (`sends`, and the user's decision).
+//! What a Live page says in Catch up's own rows: its count in the top row, and Approve for a page
+//! that waits for it at the end of the row under it. The count stays the page's own: it hands over
+//! what it says (catch_up_bar.js), and a press here presses it there. Send stands in the page's
+//! corner, right above the row. The browser build's page draws its count itself.
+//! SEE-ALSO: server/src/visual_pages/kit/send_bar.js (the user's decision).
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels,
     StatefulInteractiveElement as _, Styled as _, div,
 };
-use gpui_component::h_flex;
 use serde_json::Value;
 
 use ghostex_gx_core::InboxStepId;
@@ -16,20 +16,17 @@ use ghostex_gx_core::InboxStepId;
 use super::item::answer_key;
 use super::parts::{Look, RunButton};
 use crate::app::native_chat::fonts::label_width;
-use crate::app::native_chat::seats::SEATS_GAP;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::page::InboxPage;
-use crate::app::native_inbox::parts::{ROW_TEXT, at};
+use crate::app::native_inbox::parts::at;
 use crate::app::native_inbox::rows::approve_word;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
-/// The room at the right end of the row for the two buttons, on every item, so the seats beside it
-/// stand in the same place on all of them.
-pub(super) const OWN_ROOM: f32 = 228.0;
-/// What of a button is not its words.
-const AROUND_LABEL: f32 = 22.0;
-/// The same of the count.
+/// The room at the right end of the row for Approve. The seats keep as much free at both ends on
+/// every item, so they stand in the middle and in the same place on all of them.
+pub(super) const OWN_ROOM: f32 = 92.0;
+/// What of the count is not its words.
 const AROUND_COUNT: f32 = 20.0;
 
 /// One thing of a page's bar, in the page's words.
@@ -44,7 +41,6 @@ pub(super) struct PageItem {
     pub(super) good: bool,
     pub(super) bad: bool,
     pub(super) presses: bool,
-    pub(super) disabled: bool,
     /// The Tab key is on it, in the page.
     pub(super) focused: bool,
 }
@@ -54,22 +50,20 @@ pub(super) struct PageItem {
 pub(super) struct PageBar {
     /// How much of it is answered, or what became of a send.
     pub(super) count: Option<PageItem>,
-    pub(super) ask: Option<PageItem>,
-    pub(super) send: Option<PageItem>,
 }
 
 impl InboxPage {
-    /// Whether a page for review has its Approve in the row, where another page has Submit. Without
-    /// the room, or with a refusal to show, it stands over the row like any other answer.
+    /// Whether a page for review has its Approve in the row. Without the room, or with a refusal to
+    /// show, it stands over the row like any other answer.
     pub(super) fn approves_in_row(&self, row: &Value, gone: bool, p: &ModalPalette) -> bool {
         !gone
             && row["review"]["approve"]["command"].is_object()
-            && self.row_takes_page_buttons()
+            && self.row_takes_approve()
             && self.run_refused(row, false, p).is_none()
     }
 
-    /// Ask for changes and Submit or Approve, at the right end of the row.
-    pub(super) fn page_buttons(
+    /// Approve, or Merge on work that waits for it, at the right end of the row.
+    pub(super) fn row_approve(
         &self,
         on: &InboxStepId,
         row: &Value,
@@ -77,72 +71,26 @@ impl InboxPage {
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.row_takes_page_buttons() {
+        if !self.approves_in_row(row, gone, p) {
             return None;
         }
-        // Approve, or Merge on work that waits for it.
-        let approve =
-            (self.approves_in_row(row, gone, p)).then(|| approve_word(&row["review"]["approve"]));
-        let bar = self.page_bar().unwrap_or_default();
-        let items: Vec<_> = [(bar.ask, Look::Plain), (bar.send, Look::Primary)]
-            .into_iter()
-            .filter_map(|(item, look)| Some((item?, look)))
-            .collect();
-        if items.is_empty() && approve.is_none() {
-            return None;
-        }
-        let wide = |words: &str| {
-            let words = masked_string(words);
-            let size = ROW_TEXT * chat_scale();
-            let font = crate::ui_fonts::UI_FONT;
-            label_width(&words, font, FontWeight::MEDIUM, size, cx) / chat_scale() + AROUND_LABEL
+        let word = approve_word(&row["review"]["approve"]);
+        let (on, row) = (on.clone(), row.clone());
+        let tip = match answer_key(0) {
+            key if key.is_empty() => format!("{word} it and go on"),
+            key => format!("{word} it and go on ({key})"),
         };
-        let mut widths: Vec<f32> = items.iter().map(|(item, _)| wide(&item.label)).collect();
-        widths.extend(approve.map(wide));
-        let gaps = SEATS_GAP * (widths.len() - 1) as f32;
-        let short = widths.iter().sum::<f32>() + gaps > OWN_ROOM;
-        let ring = p.focus_border;
-        // Letters as large as the five beside them.
+        // Letters as large as the five beside it.
         let roomy = self.run_seat_sizes().roomy;
-        let buttons = items.into_iter().map(|(item, look)| {
-            let words = match short {
-                true => &item.short,
-                false => &item.label,
-            };
-            let button = RunButton::new(masked_string(words)).look(look);
-            let button = match item.disabled {
-                true => button.off(),
-                false => button.tip(masked_string(&item.tip)),
-            };
-            let id = item.id;
-            button
-                .draw(id, p)
-                .when(!roomy, |button| button.text_size(at(12.0)))
-                .when(item.disabled, |button| button.opacity(0.45))
-                .when(item.focused, |button| {
-                    button.shadow(ui_focus_ring_inset(ring))
-                })
-                .when(!item.disabled, |button| {
-                    button.on_click(cx.listener(move |this, _, _, cx| this.press_page(id, cx)))
-                })
-        });
-        let buttons = h_flex().gap(at(SEATS_GAP)).children(buttons);
-        let approve = approve.map(|word| {
-            let (on, row) = (on.clone(), row.clone());
-            let tip = match answer_key(0) {
-                key if key.is_empty() => format!("{word} it and go on"),
-                key => format!("{word} it and go on ({key})"),
-            };
-            RunButton::new(word)
-                .look(Look::Primary)
-                .tip(tip)
-                .draw("inbox-run-approve", p)
-                .when(!roomy, |button| button.text_size(at(12.0)))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_run_answer(on.clone(), &row, 0, window, cx);
-                }))
-        });
-        Some(buttons.children(approve).into_any_element())
+        let button = RunButton::new(word)
+            .look(Look::Primary)
+            .tip(tip)
+            .draw("inbox-run-approve", p)
+            .when(!roomy, |button| button.text_size(at(12.0)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.pick_run_answer(on.clone(), &row, 0, window, cx);
+            }));
+        Some(button.into_any_element())
     }
 
     /// The page's count, and how wide it is. The page opens the questions it still waits for when it

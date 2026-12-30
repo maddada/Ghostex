@@ -2,7 +2,7 @@
 //! the sidebar and the window's frame. The pointer at the top edge brings the top row back over it.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
-//! User, of more height for a Live page in Catch up: picked "yes" for "Full page: ⤢ or F gives the page the whole window" (Q3485). It stays on for the pages that come after; an item without a page has its usual place, since its answers stand under it. F, Escape or ⤢ in the top row leave it, and so does the end of the Catch up. Ask for changes and Submit float over the page there, as in a page's own window.
+//! User, of more height for a Live page in Catch up: picked "yes" for "Full page: ⤢ or F gives the page the whole window" (Q3485). It stays on for the pages that come after; an item without a page has its usual place, since its answers stand under it. F, Escape or ⤢ in the top row leave it, and so does the end of the Catch up. Send stands in the page's bottom right corner there, as everywhere (server/src/visual_pages/kit/send_bar.js).
 
 use ghostex_gx_core::InboxRun;
 use gpui::prelude::FluentBuilder as _;
