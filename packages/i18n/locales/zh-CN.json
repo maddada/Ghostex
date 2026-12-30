@@ -4967,7 +4967,7 @@
  "Every session in one list, the ones that need you on top.": "所有会话在一个列表中，需要你处理的在最上面。",
  "Every session, coordinators and threads included. A project's right-click menu (Advanced > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.": "所有会话，包括协调器和线程。项目的右键菜单（高级 > 自动驾驶）或会话的自动驾驶标签可将其排除；被排除的会在下方列出。",
  "Every session, only the projects you pick (and their worktrees), or only sessions you pick one by one. A session's Autopilot pill in its chat takes it out or puts it back; a project's right-click menu, More > Autopilot, does the same for the project and its worktrees. The projects and sessions left out are listed here, each with a switch to put it back.": "所有会话、只限你选的项目（及其工作树），或只限你逐个选的会话。在聊天中点会话的自动驾驶标签可将其排除或重新加入；项目的右键菜单（更多 > 自动驾驶）对项目及其工作树起同样作用。被排除的项目和会话在这里列出，每项都有开关可重新加入。",
- "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice and Ghostex Flow are kept. This can't be undone.": "所有设置和应用图标都会恢复为默认值。你保存的远程机器、分析选项和 Ghostex Flow 会保留。此操作无法撤销。",
+ "Every setting and the app icon go back to their defaults. Your saved remote machines, your analytics choice, what Ghostex may read (your agents' sign-ins and chats from outside Ghostex), your answer about Unsend and Ghostex Flow are kept. This can't be undone.": "所有设置和应用图标都会恢复为默认值。你保存的远程机器、分析选项、Ghostex 可以读取的内容（智能体的登录信息和 Ghostex 之外的聊天）、你对撤回的选择和 Ghostex Flow 会保留。此操作无法撤销。",
  "Every shared skill gets its own link inside it, so the agent sees the same skills as before.": "每个共享技能在其中都有自己的链接，因此智能体看到的技能和之前一样。",
  "Every thread it starts from now on gets the goal and these instructions with its task.": "它从现在起启动的每个线程，任务中都会带上目标和这些指令。",
  "Everything": "全部",
