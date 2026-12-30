@@ -81,6 +81,8 @@ pub struct MachinePresentation {
     /// This computer's main coordinators, as (project, session), whose project has its one main
     /// coordinator elsewhere (main_coordinators.rs).
     pub(crate) mains_set_aside: BTreeSet<(String, String)>,
+    /// Its rows no list draws for now (waiting_rows.rs).
+    pub(super) waiting_rows: BTreeSet<(String, String)>,
 }
 
 impl Default for MachinePresentation {
@@ -94,6 +96,7 @@ impl Default for MachinePresentation {
             connection: ConnectionState::default(),
             resubscribe_requested: false,
             mains_set_aside: BTreeSet::new(),
+            waiting_rows: BTreeSet::new(),
         }
     }
 }

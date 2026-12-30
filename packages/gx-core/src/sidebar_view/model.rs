@@ -1047,6 +1047,12 @@ impl SidebarViewModel {
         }
 
         super::machines::mark_rows_out_of_reach(store, &mut plans);
+        // Workers whose next coordinator is on its way (presentation_store/waiting_rows.rs).
+        for plan in &mut plans {
+            plan.rows.retain(|row| {
+                !(row.row.key.as_ref()).is_some_and(|key| store.waits_for_place(key))
+            });
+        }
 
         // Each computer's Ghostex AI row reads that computer's name (`chief.rs`).
         super::chief::name_home_chief_rows(&mut plans, effective);

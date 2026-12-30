@@ -595,6 +595,7 @@ impl Core {
         {
             self.presentation
                 .settle_main_coordinators(&mut output.changes);
+            self.presentation.settle_waiting_rows(&mut output.changes);
         }
         if let Some(pending) = self.pending_focus.as_ref() {
             let still_pending = self
