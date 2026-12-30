@@ -6,10 +6,12 @@ function oneIcon(name){var s=el("span","gx-one-icon");s.setAttribute("aria-hidde
 function cardPages(lend){
   var api=window.ghostex;
   if(!api.cardPages||!api.target)return null;
+  /* A page that was just sent names its chat no more; the cards are still drawn once. */
+  var chat=api.target,target=function(){return chat=api.target||chat;};
   var known=api.cardPages,going={},errors={},queue=Promise.resolve();
   function keyOf(fold){return fold.qs[0].key;}
   function at(fold){var p=going[keyOf(fold)]||known[keyOf(fold)];return p&&!p.gone?p:null;}
-  function who(p){return p&&p.to||api.target.title||"the agent";}
+  function who(p){return p&&p.to||target().title||"the agent";}
   /* The card's words as the reader sees them, without its questions, and the links in it. */
   function read(fold){
     var node=fold.node,out={text:"",links:[]};if(node===fold.qs[0].el)return out;
@@ -35,7 +37,7 @@ function cardPages(lend){
   function ask(fold){
     /* Not a script's click (`pressed` in theme.rs). */
     if(api.__pressed&&!api.__pressed())return;
-    var card=read(fold),answers={},t=api.target;
+    var card=read(fold),answers={},t=target();
     fold.qs.forEach(function(q){Object.assign(answers,lend.own(q));});
     send(fold,{op:"live-page",keys:fold.qs.map(function(q){return q.key;}),title:lend.titleOf(fold),text:card.text,links:card.links,answers:answers,untouched:fold.qs.filter(function(q){return !q.mine;}).map(function(q){return q.key;})},
       {state:"asked",to:t.title,atMs:Date.now(),canUnsend:true});
@@ -49,8 +51,8 @@ function cardPages(lend){
     error:function(fold){return errors[keyOf(fold)]||"";},
     unsend:function(fold){send(fold,{op:"unsend-live-page"},{gone:true});},
     /* No chat is left that could make one. */
-    off:function(){return api.target.canAskForChanges===false;},
-    tip:function(){return api.target.canAskForChanges===false?api.target.hint||"The chat this page came from is closed.":"Asks "+who()+" to explain this card on a Live page. The question stays open.";},
+    off:function(){return target().canAskForChanges===false;},
+    tip:function(){return target().canAskForChanges===false?target().hint||"The chat this page came from is closed.":"Asks "+who()+" to explain this card on a Live page. The question stays open.";},
     /* How an asked card's line looks: the kind of its dot, and its word. */
     state:function(p){
       return p.state==="ready"?["finished","Ready"]:p.state==="failed"?["failed","Not sent yet"]:p.late?["sent","No Live page yet"]:[p.state==="working"?"working":"sent","Sent to "+who(p)];
