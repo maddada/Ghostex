@@ -88,6 +88,23 @@ pub(crate) async fn submit_from(
     submit_inner(state, path, None, body, Some(origin)).await
 }
 
+/// The same Send once more, from the start: the page it was to be handed on to is no longer untouched.
+fn submit_again(
+    state: Arc<AppState>,
+    path: String,
+    headers: Option<axum::http::HeaderMap>,
+    body: axum::body::Bytes,
+    explicit_origin: Option<crate::answer_sender_log::AnswerOrigin>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::server::RoutedResponse> + Send>> {
+    Box::pin(submit_inner(
+        state,
+        path,
+        headers,
+        Body::from(body),
+        explicit_origin,
+    ))
+}
+
 #[crate::one_copy]
 async fn submit_inner(
     state: Arc<AppState>,
@@ -145,12 +162,24 @@ async fn submit_inner(
             )
         }
     };
-    let origin = explicit_origin.unwrap_or_else(|| {
+    let origin = explicit_origin.clone().unwrap_or_else(|| {
         let empty = axum::http::HeaderMap::new();
         let headers = headers.as_ref().unwrap_or(&empty);
         crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
     });
     let state_dir = state.paths.root_dir.clone();
+    // The page may have been replaced while the reader was answering it. Autopilot reads the newest
+    // version itself. A Send that leaves cards open stays on its page: that one knows its other
+    // tries (cards.rs `SEND_IDS`).
+    let sent_from = id;
+    let id = if origin.is_autopilot() || !open.is_empty() {
+        sent_from.clone()
+    } else {
+        let (state_dir, id) = (state_dir.clone(), sent_from.clone());
+        tokio::task::spawn_blocking(move || super::draft_carry::page_to_answer(&state_dir, &id))
+            .await
+            .unwrap_or_else(|_| sent_from.clone())
+    };
     // The message the agent will get is built once, from the record as it is when the answers are
     // stored (a card another device sent on its own a moment ago is left out of it, cards.rs), and
     // measured before anything is written. A seen-only acknowledgement on a page with no questions
@@ -203,8 +232,14 @@ async fn submit_inner(
             .is_autopilot()
             .then(|| origin.autopilot_label().to_string());
         tokio::task::spawn_blocking(move || {
-            let mut unchanged = false;
-            let stored = store_composed_answers(&state_dir, &id, |record| {
+            let (mut unchanged, mut touched) = (false, false);
+            let compose = |record: &mut Value| {
+                if sent_from != id
+                    && !super::draft_carry::takes_answers_of(&state_dir, &sent_from, &id)
+                {
+                    touched = true;
+                    return None;
+                }
                 if seen_only {
                     return Some((answers, None));
                 }
@@ -247,19 +282,36 @@ async fn submit_inner(
                     message = change.finish(message);
                     change.keep_cards(record);
                 }
+                if sent_from != id {
+                    // As a `<ghostex-system>` block, which no app shows as the user's own words
+                    // (take_back.rs `finish`).
+                    message.push_str(&format!(
+                        "\n\n<ghostex-system>\nThese answers were sent from the version of the page that this one replaced ({sent_from}). Both ask the same, so this page is answered: don't ask again. What else you changed on it may not have been seen.\n</ghostex-system>"
+                    ));
+                }
                 if too_long_for_agent(&message) {
                     return None;
                 }
                 let mut job = Delivery::new(message, true);
                 job.request = super::take_back::request_of(record);
                 Some((rest.keep, Some(job)))
-            });
-            (stored, unchanged)
+            };
+            let stored = if sent_from == id {
+                store_composed_answers(&state_dir, &id, compose)
+            } else {
+                super::store::store_handed_on_answers(&state_dir, &id, &sent_from, compose)
+            };
+            // Answered there meanwhile, by Autopilot or on another device.
+            touched |= sent_from != id && matches!(stored, Err(StoreAnswersError::AlreadyAnswered(_)));
+            (stored, unchanged, touched)
         })
         .await
     };
     let (stored, unchanged) = match stored {
-        Ok((stored, unchanged)) => (Ok(stored), unchanged),
+        Ok((_, _, true)) => {
+            return submit_again(state, path, headers, bytes, explicit_origin).await
+        }
+        Ok((stored, unchanged, false)) => (Ok(stored), unchanged),
         Err(error) => (Err(error), false),
     };
     let record = match stored {
