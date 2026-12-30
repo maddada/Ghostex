@@ -157,15 +157,18 @@ pub(crate) struct Draft {
     pub shared_standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
 }
 impl Draft {
-    fn parse(v: &Value) -> Result<Self> {
+    /// `now` is what is saved: a list that is longer than allowed already may stay as long.
+    fn parse(v: &Value, now: &Self) -> Result<Self> {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
         if let Some(rules) = d.standing_rules.take() {
-            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+            let now = now.standing_rules.as_ref().map_or(0, Vec::len);
+            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
         }
         if let Some(rules) = d.shared_standing_rules.take() {
-            d.shared_standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+            d.shared_standing_rules =
+                Some(super::standing_rules::validate_standing_rules(&rules, 0)?);
         }
         if let Some(shared) = &d.shared_memory {
             if shared.len() > super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES
@@ -182,7 +185,7 @@ impl Draft {
         }
         if d.goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS
             || d.instructions.chars().count() > COORDINATOR_INSTRUCTIONS_MAX_CHARS
-            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES
+            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES.max(now.memory.len())
             || d.memory.iter().any(|m| {
                 m.trim().is_empty() || m.chars().count() > COORDINATOR_MEMORY_NOTE_MAX_CHARS
             })
@@ -230,7 +233,7 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     })
 }
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
-    Draft::parse(v)
+    Draft::parse(v, &Draft::default())
 }
 pub(super) fn save(db: &Connection, k: &SessionKey, d: &Draft) -> Result<()> {
     let _ = save_with_stale_tags(db, k, d, false)?;
@@ -633,7 +636,11 @@ pub(crate) fn handle(
                 let raw = params
                     .get("rules")
                     .ok_or_else(|| bad("Missing rules list."))?;
-                let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
+                let own_rules = current.standing_rules.as_ref().filter(|_| !is_shared);
+                let parsed = super::standing_rules::parse_standing_rules_value(
+                    raw,
+                    own_rules.map_or(0, Vec::len),
+                )?;
                 if is_shared {
                     let expected_rev = params
                         .get("expectedRevision")
@@ -669,7 +676,10 @@ pub(crate) fn handle(
                 }));
             }
             "preview" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 let mut custom =
                     super::customize::resolve_customization(db, repo, &state.paths, Some(&k.0));
                 d.config.customize(&mut custom);
@@ -693,7 +703,10 @@ pub(crate) fn handle(
                 );
             }
             "validate" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 return Ok(json!({"draft":d}));
             }
             "saveProfile" if own => {
@@ -701,8 +714,11 @@ pub(crate) fn handle(
                 if name.is_empty() || name.chars().count() > 80 || profiles.get(name).is_some() {
                     return Err(bad("Choose an unused profile name."));
                 }
-                let mut c =
-                    Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?.config;
+                let mut c = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?
+                .config;
                 c.profile = name.into();
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
@@ -742,7 +758,7 @@ pub(crate) fn handle(
                 } else {
                     return Err(bad("Review required."));
                 }
-                let mut next = Draft::parse(&value)?;
+                let mut next = Draft::parse(&value, &current)?;
                 if next.first_request != current.first_request {
                     return Err(bad("The opening message has already been sent."));
                 }

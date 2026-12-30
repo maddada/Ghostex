@@ -317,11 +317,20 @@ mod tests {
             screenshot_path(page, Some(Path::new("/o/shot.png")), 390, 1.0, true),
             PathBuf::from("/o/shot-390.png")
         );
-        assert!(
-            screenshot_path(page, None, 1280, 1.0, true).ends_with("ghostex-visuals/mock-1280.png")
+        let folder = page_folder(page);
+        let desktop = screenshot_path(page, None, 1280, 1.0, true);
+        let large = screenshot_path(page, None, 900, 1.3, true);
+        assert!(desktop.ends_with(format!("ghostex-visuals/{folder}/mock-1280.png")));
+        assert!(large.ends_with(format!("ghostex-visuals/{folder}/mock-900-text130.png")));
+        assert_eq!(desktop.parent(), large.parent());
+
+        // Another page with the same file name gets its own folder so they never overwrite.
+        let other = screenshot_path(Path::new("/other/mock.html"), None, 1280, 1.0, true);
+        assert_ne!(desktop.parent(), other.parent());
+        assert_eq!(
+            other.parent().and_then(Path::parent),
+            desktop.parent().and_then(Path::parent)
         );
-        assert!(screenshot_path(page, None, 900, 1.3, true)
-            .ends_with("ghostex-visuals/mock-900-text130.png"));
     }
 
     /// The kit's phone fit (visual_pages/fit.rs) in a real browser: a fixed two-column grid, pills

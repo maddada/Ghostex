@@ -897,5 +897,7 @@ async fn carry_out(
             .or_else(|| body["error"][name].as_str())
             .map(str::to_string)
     };
-    refused(field("code"), field("message").unwrap_or_default())
+    // A refusal without a code reads as Ghostex not answering at all.
+    let code = field("code").or_else(|| body["error"].as_str().map(str::to_string));
+    refused(code, field("message").unwrap_or_default())
 }

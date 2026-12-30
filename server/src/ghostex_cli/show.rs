@@ -111,8 +111,8 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
                 .to_string(),
         ));
     }
-    // `--browser` and `--allow-broken` take no value, but the shared parser reads the next word as
-    // one when the file comes after them.
+    // `--browser`, `--allow-broken` and `--keep-local` take no value, but the shared parser reads
+    // the next word as one when the file comes after them.
     let switch_value = |name: &str| {
         parsed
             .flags
@@ -126,8 +126,15 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         .cloned()
         .or_else(|| switch_value("browser"))
         .or_else(|| switch_value("allowBroken"))
-        .or_else(|| switch_value("allow-broken"));
+        .or_else(|| switch_value("allow-broken"))
+        .or_else(|| switch_value("keepLocal"))
+        .or_else(|| switch_value("keep-local"));
     let popup = !parsed.flags.contains("browser");
+    let keep_local = match parsed.flags.get("keepLocal") {
+        Some(crate::ghostex_cli::args::FlagValue::Bool(flag)) => *flag,
+        Some(crate::ghostex_cli::args::FlagValue::Text(value)) => value != "false",
+        None => false,
+    };
     let Some(file) = file.as_ref() else {
         return Err(CliError::Other(
             "show needs an HTML file: ghostex show <file.html> [--title <text>] [--json]"
@@ -273,6 +280,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     }
     if let Some(purpose) = purpose {
         params["purpose"] = json!(purpose.as_str());
+    }
+    if keep_local {
+        params["keepLocal"] = Value::Bool(true);
     }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {

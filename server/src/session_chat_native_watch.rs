@@ -325,9 +325,147 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
         {
             continue;
         }
+        let _one = deciding();
+        let still = watched()
+            .lock()
+            .is_ok_and(|sends| sends.iter().any(|kept| kept.id == send.id));
+        if !still {
+            // Put back into the queue meanwhile.
+            continue;
+        }
         change(state, |sends| sends.retain(|kept| kept.id != send.id));
         not_sent(state, &session, &send);
     }
+}
+
+/// Held while it is decided what becomes of a lost message: the look above and [`put_back`] would
+/// both bring it back.
+fn deciding() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// What the transcript of a stopped agent says about a message.
+pub(crate) enum Written {
+    Yes,
+    No,
+    /// It is there and can't be read, or not far enough back.
+    Unknown,
+}
+
+/// BLOCKING. [`Written`] for a message of any agent: `text` as it was written, `delivered` as the
+/// agent got it.
+pub(crate) fn written_down(
+    session: &Value,
+    text: &str,
+    delivered: &str,
+    images: &[String],
+    sent_at_ms: i64,
+) -> Written {
+    let send = WatchedSend {
+        id: String::new(),
+        project_id: String::new(),
+        session_id: String::new(),
+        text: text.to_string(),
+        delivered: (delivered != text).then(|| delivered.to_string()),
+        image_paths: images.to_vec(),
+        sent_at_ms,
+    };
+    written(session, &send)
+}
+
+fn written(session: &Value, send: &WatchedSend) -> Written {
+    for again in [true, false] {
+        let mut transcript = ThreadTranscriptPath::default();
+        match recorded(session, send, &mut transcript) {
+            Some(true) => return Written::Yes,
+            Some(false) if transcript.ended_early() => return Written::Unknown,
+            Some(false) => return Written::No,
+            None if !transcript.file().is_some_and(|file| file.is_file()) => return Written::No,
+            None if again => std::thread::sleep(Duration::from_secs(1)),
+            None => {}
+        }
+    }
+    Written::Unknown
+}
+
+/// BLOCKING. Puts what the stopped agent of the chat `session` was given and never recorded back
+/// into the queue, in front, for a chat that moves: a Not sent row would come when the chat here is
+/// closed. `paused` for one whose turn the user stopped, `had` names the words that need no
+/// second one. One that nobody can tell about is paused too: the user decides. Asks `stopped` only
+/// when there is such a message, and answers whether that holds.
+pub(crate) fn put_back(
+    state: &AppState,
+    db: &Connection,
+    session: &Value,
+    paused: bool,
+    had: impl Fn(&str) -> bool,
+    stopped: impl FnOnce() -> bool,
+) -> Result<bool, crate::domain::DomainStateError> {
+    use crate::session_chat_queue as queue;
+    let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (project_id, session_id) = (of("projectId"), of("sessionId"));
+    let _one = deciding();
+    let sends: Vec<WatchedSend> = watched()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .filter(|send| send.project_id == project_id && send.session_id == session_id)
+        .cloned()
+        .collect();
+    if sends.is_empty() {
+        return Ok(true);
+    }
+    if !stopped() {
+        return Ok(false);
+    }
+    let waiting = queue::read_snapshot(db, project_id, session_id)?.queue;
+    let mut first = Vec::new();
+    for send in &sends {
+        let waits = waiting
+            .iter()
+            .any(|row| row.text == send.text && row.image_paths.len() == send.image_paths.len());
+        if waits || had(&send.text) {
+            continue;
+        }
+        let unknown = match written(session, send) {
+            Written::Yes => continue,
+            Written::No => false,
+            Written::Unknown => true,
+        };
+        let (text, images) = with_what_is_left(&send.text, &send.image_paths);
+        let paths = Some(&state.paths);
+        let put = queue::append_prompt(
+            paths, db, project_id, session_id, &text, false, &images, None, None,
+        )?;
+        if paused || unknown {
+            queue::set_prompt_paused(db, project_id, session_id, &put.id, true)?;
+        }
+        first.push(put.id);
+    }
+    if !first.is_empty() {
+        queue::reorder_queue(db, project_id, session_id, &first)?;
+    }
+    change(state, |kept| {
+        kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id))
+    });
+    Ok(true)
+}
+
+/// The message with the pictures that are still on the disk, and a word about each other one: a
+/// missing one would refuse the whole message.
+pub(crate) fn with_what_is_left(text: &str, images: &[String]) -> (String, Vec<String>) {
+    let (there, gone): (Vec<_>, Vec<_>) =
+        (images.iter().cloned()).partition(|image| std::path::Path::new(image).is_file());
+    let mut text = text.to_string();
+    for image in gone {
+        let name = std::path::Path::new(&image).file_name().unwrap_or_default();
+        let name = name.to_string_lossy();
+        text.push_str(&format!(
+            "\n\n(Its picture {name} is gone and didn't come along.)"
+        ));
+    }
+    (text.trim_start().to_string(), there)
 }
 
 /// Makes the Not sent row, unless the message already waits or failed in the queue.

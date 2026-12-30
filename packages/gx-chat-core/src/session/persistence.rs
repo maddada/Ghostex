@@ -344,12 +344,8 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
 
 /// `schedulePersistence()`: stamp the fold, then debounce the write.
 ///
-/// CDXC:SessionChat 2026-09-22 WHY:
-/// The deadline is a plain field rather than a row in `state.core.timers`, because in the
-/// TypeScript this `setTimeout` belonged to `store.ts`, which was the desktop runtime and not the
-/// chat brain: `take`'s `nextWakeMs` reported the brain's timers alone. A row here made every
-/// frame's wake disagree with the brain the replay graded it against, for a cache write whose only
-/// cost of being late is one more tick.
+/// The deadline is a plain field and not a row in `state.core.timers`;
+/// [`crate::ChatCore::next_wake_ms`] wakes the chat for it.
 pub fn schedule(state: &mut ChatState, context: &ChatContext) {
     state.messages.retained_saved_at_ms = context.now_ms;
     if state.messages.persist_due_ms.is_some() {

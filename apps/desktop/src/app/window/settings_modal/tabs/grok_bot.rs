@@ -537,7 +537,7 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(if *bad { p.destructive } else { p.muted }))
-                .child(words.clone())
+                .child(crate::app::screenshot_mode::masked_string(words))
                 .into_any_element()
         })
     }
@@ -1051,7 +1051,10 @@ impl GrokBotTab {
         let (status, detail) = match &setup.last_error {
             Some(error) => (
                 ListItemStatus::Warning,
-                format!("{sent} · Last problem: {error}"),
+                // The problem's text may name an address or a key.
+                crate::app::screenshot_mode::masked_string(format!(
+                    "{sent} · Last problem: {error}"
+                )),
             ),
             None => (ListItemStatus::Success, sent),
         };

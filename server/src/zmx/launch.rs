@@ -49,6 +49,29 @@ fn nothing_runs(session_name: &str, alive: &Result<Option<&'static str>, ()>) ->
     matches!(alive, Ok(None)) && !super::endpoint::native_host_process_found(session_name)
 }
 
+/// How long after the first look [`proven_stopped`] looks again. On Linux and a Mac a start is
+/// answered before its terminal can be seen.
+const SECOND_LOOK_AFTER: Duration = Duration::from_secs(2);
+
+/// Whether neither the session's terminal nor its Native host runs: two looks inside its start
+/// gate, so no start is under way between them. A look that can't tell says no.
+///
+/// BLOCKING, for a session whose starts are refused already (`may_start` of
+/// [`run_zmx_start_command`]); without that it proves nothing about the next moment.
+pub(crate) fn proven_stopped(session_name: &str) -> bool {
+    let gate = zmx_start_gate(session_name);
+    let _start_guard = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    super::wait_for_pending_teardown(session_name);
+    let stopped = || {
+        matches!(super::session_daemon_alive_fallback(session_name), Ok(None))
+            && super::endpoint::native_host_runs(session_name) == Some(false)
+    };
+    stopped() && {
+        thread::sleep(SECOND_LOOK_AFTER);
+        stopped()
+    }
+}
+
 /// wmx's start waits up to 20 s for a slow first host (`START_READY_TIMEOUT` in
 /// .dependencies/wmx/src/client.rs); cutting it off sooner failed starts that then succeeded.
 #[cfg(not(target_os = "macos"))]
@@ -58,6 +81,7 @@ const ZMX_START_COMMAND_TIMEOUT_MS: u64 = 25_000;
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     _zmx_executable_path: &str,
+    may_start: impl FnOnce() -> ZmxEndpointResult<()>,
     script: impl FnOnce(bool) -> String,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
@@ -73,6 +97,7 @@ pub(crate) fn run_zmx_start_command(
     if matches!(alive, Ok(Some(_))) {
         return Ok(zmx_start_observed_success());
     }
+    may_start()?;
     let script = script(nothing_runs(session_name, &alive));
     /*
     CDXC:Zmx 2026-09-01:
@@ -149,6 +174,7 @@ only hashed identity and runtime paths.
 pub(crate) fn run_zmx_start_command(
     session_name: &str,
     zmx_executable_path: &str,
+    may_start: impl FnOnce() -> ZmxEndpointResult<()>,
     script: impl FnOnce(bool) -> String,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
@@ -167,6 +193,7 @@ pub(crate) fn run_zmx_start_command(
     if matches!(alive, Ok(Some(_))) {
         return Ok(zmx_start_observed_success());
     }
+    may_start()?;
     let script = script(nothing_runs(session_name, &alive));
     let job = MacosZmxLaunchdJob::new(session_name)?;
     let foreground = script.contains(ZMX_DETACHED_RUN_ARGUMENTS)

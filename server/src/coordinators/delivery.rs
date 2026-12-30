@@ -187,9 +187,16 @@ pub struct ThreadTranscriptPath {
     file: Option<PathBuf>,
     conversation: Option<(Option<String>, Option<String>)>,
     last_query: Option<(SingleQueryKey, DeliveryScanCursor)>,
+    /// The last look for one message ended at its page limit, before it was back at the send.
+    ended_early: bool,
 }
 
 impl ThreadTranscriptPath {
+    /// Whether the last `Some(false)` for one message only means "not in the newest rows".
+    pub(crate) fn ended_early(&self) -> bool {
+        self.ended_early
+    }
+
     /// The transcript file found by the last `resolve_thread_transcript`, when there is one.
     pub fn file(&self) -> Option<&std::path::Path> {
         self.file.as_deref()
@@ -602,6 +609,7 @@ fn transcript_has_row_incremental(
     let fp_before = read_tail_fingerprint(&backward_file, consumed_before).ok()?;
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
     let mut before_offset = None;
+    path.ended_early = true;
     // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long turn has dozens of rows after it; reading only the newest rows reported a delivered message as lost, so the check pages back until it reaches rows older than the send.
     for _ in 0..DELIVERY_MAX_PAGES {
         let page = crate::session_chat_tail::read_session_chat_tail_page(
@@ -628,6 +636,7 @@ fn transcript_has_row_incremental(
             .and_then(|message| message.timestamp)
             .is_some_and(|timestamp| timestamp < earliest);
         if reached_send || !*has_more || before_offset == Some(*older) {
+            path.ended_early = false;
             break;
         }
         before_offset = Some(*older);

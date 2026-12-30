@@ -367,12 +367,14 @@ fn delivery_card(
                     menu.insert(0, item);
                 }
             }
-            let title = if retried {
-                "Still not sent"
+            let (level, title) = if raw_reason == delivery_words::MAYBE_NOT_RECEIVED {
+                ("needs", "Maybe not received")
+            } else if retried {
+                ("failed", "Still not sent")
             } else {
-                "Not sent"
+                ("failed", "Not sent")
             };
-            let mut card = card(prompt_id, "failed", title, &words.sentence, &buttons, &menu);
+            let mut card = card(prompt_id, level, title, &words.sentence, &buttons, &menu);
             if let Some(details) = words.details.filter(|_| details_open) {
                 card["details"] = json!(details);
             }
