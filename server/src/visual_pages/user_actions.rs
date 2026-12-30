@@ -2005,6 +2005,9 @@ pub(crate) fn return_forgotten_change_requests(state: &AppState) {
                 return None;
             }
             rec.as_object_mut()?.remove("changeRequest");
+            // The page was asked for changes, but an open tab sends the same words with the same id
+            // again, and they must go out this time.
+            rec["changeIds"] = json!([req_ms.to_string()]);
             Some(rec.clone())
         });
         if let Some(rec) = cleared {

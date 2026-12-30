@@ -1065,6 +1065,10 @@ pub(super) fn update_answer_delivery(
     Ok(Some(delivery))
 }
 
+/// On a page whose draft was once saved or cleared without `editedAt`: the reader did something there,
+/// also when nothing else on the record shows it (draft_carry.rs `holds_own_edits`).
+pub(super) const DRAFT_UNDATED: &str = "draftUndated";
+
 /// Keeps what the reader has picked and written so far on the page's record, so closing and
 /// reopening the page (or a restart) brings it back; `null` forgets it. A page that was answered
 /// keeps its answers instead.
@@ -1109,6 +1113,7 @@ pub(super) fn store_draft(
         }
         None => {
             fields.remove("draftEditedAt");
+            fields.insert(DRAFT_UNDATED.to_string(), json!(true));
         }
     }
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)?;

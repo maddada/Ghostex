@@ -839,8 +839,8 @@ pub(super) fn newest_replacement(gxserver_state_dir: &Path, id: &str) -> Option<
     target
 }
 
-/// The page that takes the answers sent from `id`: the newest version of it when that one asks
-/// exactly the same and nobody has touched it, else `id` itself.
+/// The page that takes the answers sent from `id`: the newest version of it when that one came right
+/// after it, asks exactly the same and nobody has touched it, else `id` itself.
 ///
 /// CDXC:LivePages 2026-12-30 WHY:
 /// An open page learns that a newer version replaced it only when it looks again (up to 30 s, theme.rs `refresh`), and what it sends first waits out its Undo (held.rs). Answers sent in between settled the replaced page alone, so the user was asked the same thing again on the new one. Only the plain case moves along: being asked twice is better than losing something the user did on the new version, or answering a question with one other word for them.
@@ -864,6 +864,8 @@ pub(super) fn takes_answers_of(gxserver_state_dir: &Path, id: &str, newest: &str
     if !is_untouched(&old)
         || !is_untouched(&new)
         || !new["retiredAt"].is_null()
+        // What was done on a version in between can't be seen on the newest.
+        || old["replacedBy"]["id"] != json!(newest)
         || holds_own_edits(&new)
         || agent(&old) != agent(&new)
     {
@@ -879,6 +881,8 @@ fn is_untouched(record: &Value) -> bool {
         "answeredAt",
         "outsideAnswers",
         "changeRequest",
+        // Also of a request that ended without a new version.
+        "changeIds",
         "changeUnsent",
         "withdrawn",
         super::cards::RECORD_KEY,
@@ -892,12 +896,13 @@ fn is_untouched(record: &Value) -> bool {
 }
 
 /// Whether the page's draft holds more than what came over from the page it replaced: something
-/// the reader changed or cleared here, also when a late draft of the old page joined it since. A
-/// draft that doesn't say when it was edited counts as theirs.
+/// the reader changed or cleared here, also when a late draft of the old page joined it since.
 fn holds_own_edits(record: &Value) -> bool {
     let (carried, edited_at) = (&record["draftCarried"], &record["draftEditedAt"]);
     carried["own"] == json!(true)
+        || record[super::store::DRAFT_UNDATED] == json!(true)
         || if edited_at.is_null() {
+            // Saved before `DRAFT_UNDATED` was noted.
             !record["draft"].is_null()
         } else {
             *edited_at != carried["at"]
