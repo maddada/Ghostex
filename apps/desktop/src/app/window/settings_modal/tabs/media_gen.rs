@@ -17,24 +17,27 @@ mod tests;
 use super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
 use super::super::computer_title::names_computers;
 use super::super::fields::notice::{
-    SERVICE_UNREACHABLE, service_unreachable_state, settings_notice_colors,
+    SERVICE_UNREACHABLE, is_service_unreachable, service_unreachable_state, settings_notice_colors,
 };
+use super::super::fields::word_width::settings_text_width;
 use super::super::fields::{
-    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, OpenMenu, SettingsPage, keep_answer,
-    last_answer, settings_button, settings_section, static_note, unseen,
+    ButtonVariant, DropdownState, FieldStates, HasMoreMenu, Off, OpenMenu, RoomSide, SettingsPage,
+    Wait, keep_answer, last_answer, room_for, say_unread, settings_button,
+    settings_list_item_wrapped, settings_section, skeleton, unread_line, unseen, waiting_bar,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::HoldsUnsavedInput;
+use super::agents::model::agents_from_hud;
 use super::extensions::cards::page_column_width;
 use super::extensions::place::{extension_place, open_place};
 use cost::wrapped_row;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
-    px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div, px,
 };
 use gpui_component::input::InputState;
 use gpui_component::v_flex;
@@ -42,13 +45,23 @@ use opened::Opened;
 use plan_sign_in::PlanSignIn;
 use serde_json::{Value, json};
 use services::{KeyService, key_service};
-use snapshot::Snapshot;
+use snapshot::{Likely, Snapshot};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 /// The page's last answers (fields/steady.rs).
 const ANSWERS: &str = "media-gen";
+/// How many cards the page had the last time: which of its two pages it was, before the first
+/// answer (`SettingsStore::skeleton_rows`).
+const CARDS: &str = "mediaGen/cards";
+/// The start page's, and the usual page's.
+const START_CARDS: usize = 3;
+const USUAL_CARDS: usize = 6;
+/// How many services had a key: their lines are of other lengths then.
+const KEYS: &str = "mediaGen/keys";
+/// How many computers' rows "Where everything is kept" had: one, or none.
+const COMPUTER_ROW: &str = "mediaGen/computer";
 const ICON_ALERT: &str = "modals/settings/alert-triangle.svg";
 const ICON_KEY: &str = "modals/settings/key.svg";
 const ICON_COMPUTER: &str = "modals/settings/device-desktop.svg";
@@ -71,8 +84,12 @@ pub(crate) struct MediaGenTab {
     fields: FieldStates,
     media: Option<Snapshot>,
     read_error: Option<String>,
+    /// A read is under way (`read_error` may still be the last one's).
+    reading: bool,
     /// `media` is this visit's own answer, not what an earlier one knew.
     fresh: bool,
+    /// Since when the page waits for its first answer.
+    wait: Wait,
     /// Counts the reads, so an answer that a newer read overtook is dropped.
     reads: u64,
     /// What the page keeps until it is opened again.
@@ -169,7 +186,9 @@ impl MediaGenTab {
             fields: FieldStates::default(),
             media: last_answer(ANSWERS, None, "media"),
             read_error: None,
+            reading: false,
             fresh: false,
+            wait: Wait::begin(cx),
             reads: 0,
             opened: None,
             acted: false,
@@ -194,6 +213,7 @@ impl MediaGenTab {
             return;
         }
         self.reads += 1;
+        self.reading = true;
         self.read(self.reads, false, cx);
         self.read(self.reads, true, cx);
     }
@@ -228,6 +248,7 @@ impl MediaGenTab {
         if number != self.reads {
             return;
         }
+        self.reading &= checked_sign_in;
         let read = result.and_then(|answer| {
             serde_json::from_value::<Snapshot>(answer).map_err(|error| error.to_string())
         });
@@ -244,6 +265,7 @@ impl MediaGenTab {
                     }
                 }
                 self.settle_parts(&media, checked_sign_in);
+                self.remember_parts(&media, cx);
                 keep_answer(ANSWERS, None, "media", media.clone());
                 self.media = Some(media);
                 self.fresh = true;
@@ -335,20 +357,57 @@ impl MediaGenTab {
             .collect()
     }
 
-    /// A card of the page. Until the first answer its rows only take their room.
-    fn card(
-        &self,
-        p: &SettingsPalette,
-        title: &'static str,
-        line: Option<SharedString>,
-        rows: Vec<AnyElement>,
-    ) -> Option<Div> {
-        let rows = if self.media.is_some() {
-            rows
-        } else {
-            rows.into_iter().map(unseen).collect()
+    /// Nothing is known of the page yet but what it looked like the last time: what an answer
+    /// brings is drawn as a skeleton.
+    fn waiting(&self) -> bool {
+        self.media.is_none()
+    }
+
+    /// The buttons that are there from the first frame, but need the answer to do something.
+    fn until_read(&self, cx: &App) -> Off {
+        (self.wait).off(!self.waiting(), self.read_error.is_some(), cx)
+    }
+
+    /// The page until the first answer: which parts it has, and what gives its skeletons their size.
+    fn likely(&self, cx: &App) -> Snapshot {
+        let store = self.store.read(cx);
+        let plan_on = || {
+            agents_from_hud(store.hud())
+                .iter()
+                .any(|agent| services::is_plan(&agent.agent_id))
         };
-        settings_section(p, title, line, None, rows)
+        // Where nothing was set up, an agent whose plan makes pictures already fills the page.
+        let set_up = store.set_up_here(SettingsTabId::MediaGen);
+        let cards = if set_up || plan_on() {
+            USUAL_CARDS
+        } else {
+            START_CARDS
+        };
+        Snapshot::likely(Likely {
+            start: store.skeleton_rows(CARDS, cards) <= START_CARDS,
+            keys: store.skeleton_rows(KEYS, usize::from(set_up)),
+            other_computers: store.skeleton_rows(COMPUTER_ROW, usize::from(names_computers(store)))
+                > 0,
+        })
+    }
+
+    /// Keeps what [`Self::likely`] needs the next time: only how many there are.
+    fn remember_parts(&self, media: &Snapshot, cx: &mut Context<Self>) {
+        if media.paused {
+            return;
+        }
+        let cards = if media.starts_empty() {
+            START_CARDS
+        } else {
+            USUAL_CARDS
+        };
+        let computer = usize::from(media.computers().is_some());
+        let keys = media.keys();
+        self.store.update(cx, |store, cx| {
+            store.remember_rows(CARDS, cards, cx);
+            store.remember_rows(KEYS, keys, cx);
+            store.remember_rows(COMPUTER_ROW, computer, cx);
+        });
     }
 
     /// The computer with the keys can't be reached: nothing else on the page would work.
@@ -399,6 +458,7 @@ impl MediaGenTab {
         p: &SettingsPalette,
         media: &Snapshot,
         main_button: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (message, place) = extension_place(self, "mediaGen", cx)?;
@@ -421,11 +481,17 @@ impl MediaGenTab {
             move |page: &mut Self, window, cx| open_place(page, message.clone(), window, cx),
             cx,
         );
-        Some(wrapped_row(
+        let line = format!("{made} {}", ghostex_i18n::tr(place));
+        let line = if self.waiting() {
+            words_to_come(p, line, 0.0, LINE, window)
+        } else {
+            line.into_any_element()
+        };
+        Some(settings_list_item_wrapped(
             p,
-            "Your pictures, videos and sounds",
-            format!("{made} {}", ghostex_i18n::tr(place)),
-            open,
+            ghostex_i18n::tr("Your pictures, videos and sounds").to_string(),
+            line,
+            Some(open),
         ))
     }
 
@@ -435,28 +501,66 @@ impl MediaGenTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
-        let waiting = self.media.is_none();
-        // What the page will look like is only known where something was set up before.
-        let likely =
-            self.read_error.is_none() && self.store.read(cx).set_up_here(SettingsTabId::MediaGen);
+        let error = self.read_error.clone();
+        let unreachable = error.as_deref().is_some_and(is_service_unreachable);
         let media = match self.media.clone() {
             Some(media) => media,
-            None if likely => Snapshot::likely(names_computers(self.store.read(cx))),
-            None => return vec![PageBlock::plain(self.no_answer(p, cx))],
+            None if unreachable => return vec![PageBlock::plain(self.no_answer(p, cx))],
+            None => self.likely(cx),
         };
+        let mut blocks = self.parts(p, &media, window, cx);
+        let Some(error) = error else {
+            return blocks;
+        };
+        // What was known stays, to look at only.
+        if !self.waiting() && !self.fresh {
+            for block in &mut blocks {
+                let shown = std::mem::replace(&mut block.element, gpui::Empty.into_any_element());
+                block.element = only_shown(shown);
+            }
+        }
+        if unreachable {
+            blocks.push(PageBlock {
+                margin_top: 12.0,
+                ..PageBlock::plain(self.no_answer(p, cx))
+            });
+        } else {
+            let line = unread_line(
+                p,
+                "media-gen-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| page.reload(cx),
+                cx,
+            );
+            say_unread(line, cx);
+        }
+        blocks
+    }
+
+    /// The page's parts, with skeletons in them until the first answer.
+    fn parts(
+        &mut self,
+        p: &SettingsPalette,
+        media: &Snapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
         if media.paused {
             return vec![PageBlock::section(
                 "mediaGenMainComputer",
-                self.away_section(p, &media, window, cx),
+                self.away_section(p, media, window, cx),
             )];
         }
-        let first_visit = !waiting
-            && self
-                .opened
-                .get_or_insert_with(|| Opened::known(&media))
-                .first_visit;
+        let first_visit = if self.waiting() {
+            media.first_visit()
+        } else {
+            self.opened
+                .get_or_insert_with(|| Opened::known(media))
+                .first_visit
+        };
         let mut blocks: Vec<PageBlock> = self
-            .notices(p, &media, cx)
+            .notices(p, media, cx)
             .into_iter()
             .map(|notice| PageBlock {
                 margin_top: 12.0,
@@ -467,66 +571,43 @@ impl MediaGenTab {
             blocks.extend(element.map(|element| PageBlock::section(anchor, element)));
         };
         if first_visit {
-            let [plans, keys] = self.start_sections(p, &media, window, cx);
+            let [plans, keys] = self.start_sections(p, media, window, cx);
             section("mediaGenPlans", plans);
             section("mediaGenProviders", keys);
-            let gallery = self.gallery_row(p, &media, false, cx);
+            let gallery = self.gallery_row(p, media, false, window, cx);
             section(
                 "mediaGenMainComputer",
-                self.kept_section(p, &media, gallery, window, cx),
+                self.kept_section(p, media, gallery, window, cx),
             );
             return blocks;
         }
-        let gallery = self.gallery_row(p, &media, true, cx);
+        let gallery = self.gallery_row(p, media, true, window, cx);
         section(
             "mediaGenOpen",
-            self.card(p, "", None, gallery.into_iter().collect()),
+            settings_section(p, "", None, None, gallery.into_iter().collect()),
         );
-        section("mediaGenSpending", self.cost_section(p, &media, window, cx));
+        section("mediaGenSpending", self.cost_section(p, media, window, cx));
         section(
             "mediaGenDefaults",
-            self.models_section(p, &media, window, cx),
+            self.models_section(p, media, window, cx),
         );
-        section("mediaGenPlans", self.plans_section(p, &media, cx));
-        section(
-            "mediaGenProviders",
-            self.keys_section(p, &media, window, cx),
-        );
+        section("mediaGenPlans", self.plans_section(p, media, window, cx));
+        section("mediaGenProviders", self.keys_section(p, media, window, cx));
         section(
             "mediaGenMainComputer",
-            self.kept_section(p, &media, None, window, cx),
+            self.kept_section(p, media, None, window, cx),
         );
-        // What was known stays. That the service stopped answering is said under it.
-        if self.read_error.is_some() {
-            if !self.fresh {
-                for block in &mut blocks {
-                    let shown =
-                        std::mem::replace(&mut block.element, gpui::Empty.into_any_element());
-                    block.element = only_shown(shown);
-                }
-            }
-            blocks.push(PageBlock {
-                margin_top: 12.0,
-                ..PageBlock::plain(self.no_answer(p, cx))
-            });
-        }
         blocks
     }
 
+    /// Ghostex's background service isn't there at all.
     fn no_answer(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        if self.read_error.is_some() {
-            return service_unreachable_state(
-                p,
-                "media-gen-unreachable",
-                |page: &mut Self, _window, cx| page.reload(cx),
-                cx,
-            );
-        }
-        // No frame: how the page will look isn't known yet, and a card would change its size.
-        div()
-            .pt(px(12.0))
-            .child(static_note(p, "Reading…", false))
-            .into_any_element()
+        service_unreachable_state(
+            p,
+            "media-gen-unreachable",
+            |page: &mut Self, _window, cx| page.reload(cx),
+            cx,
+        )
     }
 
     /// The preview binary's states that no answer reaches (bin/native_modal_demo).
@@ -540,6 +621,44 @@ impl MediaGenTab {
             Some("media-gen-remove-key") => self.form = Some(OpenForm::RemoveKey("openrouter")),
             _ => {}
         }
+    }
+}
+
+/// The size and the height of a row's quiet line.
+const LINE: (f32, f32) = (13.0, 18.2);
+
+/// Words that are still to come: a quiet bar as long as `likely`, which starts `after` its place's
+/// left end, in the room `likely` takes.
+fn words_to_come(
+    p: &SettingsPalette,
+    likely: String,
+    after: f32,
+    (size, line_height): (f32, f32),
+    window: &Window,
+) -> AnyElement {
+    let width = after + settings_text_width(&likely, size, FontWeight::NORMAL, window);
+    room_for(
+        RoomSide::Start,
+        Some(waiting_bar(p, width, line_height).into_any_element()),
+        vec![
+            div()
+                .min_w_0()
+                .pl(px(after))
+                .text_size(px(size))
+                .line_height(px(line_height))
+                .child(likely)
+                .into_any_element(),
+        ],
+    )
+    .into_any_element()
+}
+
+/// `control` once it is known, else a skeleton as large as it.
+fn control_to_come(p: &SettingsPalette, waiting: bool, control: AnyElement) -> AnyElement {
+    if waiting {
+        skeleton(p, control).into_any_element()
+    } else {
+        control
     }
 }
 
