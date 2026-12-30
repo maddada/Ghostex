@@ -880,6 +880,9 @@ pub(crate) mod tests {
             SettingsModalCommand::SavePatch { patch, .. } => {
                 seen.borrow_mut().saved.push(Value::Object(patch));
             }
+            SettingsModalCommand::SaveSettings { settings, .. } => {
+                seen.borrow_mut().saved.push(Value::Object(settings));
+            }
             SettingsModalCommand::Toast { description, .. } => {
                 seen.borrow_mut().told.push(description);
             }
