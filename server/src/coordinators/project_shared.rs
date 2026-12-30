@@ -631,6 +631,23 @@ pub fn read_shared_standing_rules(db: &Connection, project_id: &str) -> Vec<Stan
     read_rules_store(db, project_id).rules
 }
 
+/// As [`read_shared_standing_rules`], but one that can't be read is an error, not an empty list.
+pub fn try_read_shared_standing_rules(
+    db: &Connection,
+    project_id: &str,
+) -> Result<Vec<StandingRule>, Error> {
+    Ok(read_rules_store_strict(db, project_id)?.rules)
+}
+
+/// As [`read_shared_memory`], but one that can't be read is an error, not an empty list.
+pub fn try_read_shared_memory(
+    db: &Connection,
+    project_id: &str,
+) -> Result<Vec<CoordinatorMemoryNote>, Error> {
+    let store = read_memory_store_strict(db, project_id)?;
+    Ok(store_notes_to_memory(&store))
+}
+
 pub fn active_shared_standing_rules(db: &Connection, project_id: &str) -> Vec<StandingRule> {
     read_rules_store(db, project_id)
         .rules

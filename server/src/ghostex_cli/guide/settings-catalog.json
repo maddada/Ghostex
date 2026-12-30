@@ -637,6 +637,29 @@
       "agentWritable": true
     },
     {
+      "key": "chatAnswerTap",
+      "title": "Tapping an answer",
+      "subtitle": "What tapping an answer in a chat or its Inbox does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals, and answers in Catch up and the sidebar's Inbox, are always sent right away. The phone follows this too.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "enum",
+      "default": "send",
+      "options": [
+        {
+          "label": "Send it",
+          "value": "send"
+        },
+        {
+          "label": "Put in chat",
+          "value": "chat"
+        }
+      ],
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "readAloudVoice",
       "title": "Read aloud voice",
       "subtitle": "The voice Read aloud speaks the agent's replies with: System voice, or one of the voices installed on this computer. Add voices in your computer's speech or accessibility settings. The phone has its own Voice in its Settings > Chat.",
@@ -1078,30 +1101,32 @@
     {
       "key": "sessionChatDetailedView",
       "title": "New chats open in",
-      "subtitle": "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.",
+      "subtitle": "Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
       "section": "chatTranscript",
       "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewChats",
-      "title": "Other chats open in Quiet View",
-      "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": true,
+      "type": "enum",
+      "default": "normal",
+      "options": [
+        {
+          "label": "Summary",
+          "value": "summary"
+        },
+        {
+          "label": "Normal",
+          "value": "normal"
+        },
+        {
+          "label": "Detailed",
+          "value": "detailed"
+        }
+      ],
       "agentWritable": true
     },
     {
       "key": "chatQuietViewExpandLast",
-      "title": "Expand the last turn in Quiet View",
+      "title": "Expand the last turn",
       "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
@@ -1109,19 +1134,6 @@
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
       "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCalm",
-      "title": "Calm Quiet View",
-      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -9227,18 +9239,6 @@
       "agentWritable": true
     },
     {
-      "key": "grokWebLogins",
-      "title": "Grok Bot logins",
-      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.",
-      "tab": "grokWeb",
-      "tabTitle": "Grok Bot Embed",
-      "section": "grokWeb",
-      "sectionTitle": "Grok Bot",
-      "type": "json",
-      "default": [],
-      "agentWritable": false
-    },
-    {
       "key": "sidebarTheme",
       "title": "Ghostex uses",
       "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
@@ -10555,7 +10555,7 @@
     {
       "key": "updatesAutoUpdate",
       "title": "Auto-update",
-      "subtitle": "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.",
+      "subtitle": "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -10582,6 +10582,28 @@
       "tabTitle": "Updates",
       "section": "upToDate",
       "sectionTitle": "Up to date",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "updatesWhatsNew",
+      "title": "What's New",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "thisVersion",
+      "sectionTitle": "This version",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "updatesDowngrade",
+      "title": "Downgrade",
+      "subtitle": "Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "thisVersion",
+      "sectionTitle": "This version",
       "type": "ui",
       "agentWritable": false
     },
@@ -11888,6 +11910,18 @@
       "agentWritable": false
     },
     {
+      "key": "grokWebLogins",
+      "title": "Grok Bot logins",
+      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "accounts",
+      "sectionTitle": "Configuration",
+      "type": "json",
+      "default": [],
+      "agentWritable": false
+    },
+    {
       "key": "claudeFableFallbackToOpus",
       "title": "Continue on Opus when Fable runs out",
       "subtitle": "When a Claude session on Fable hits its limit and no account set to Automatically has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.",
@@ -12149,18 +12183,6 @@
           "value": "columns"
         }
       ],
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": true,
       "agentWritable": true
     },
     {
@@ -15383,8 +15405,8 @@
     },
     {
       "key": "gxAir",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15396,6 +15418,17 @@
       "key": "toolCallLines",
       "title": "Tool call lines",
       "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorControlPanel",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15716,9 +15749,9 @@
       "agentWritable": true
     },
     {
-      "key": "gxAirEnabled",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "key": "coordinatorControlPanelEnabled",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15728,85 +15761,15 @@
       "agentWritable": true
     },
     {
-      "key": "gxAirShowBig",
-      "title": "Gx Air: big picture",
-      "subtitle": "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
+      "key": "gxAirEnabled",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
       "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "ghost",
-      "options": [
-        {
-          "label": "The ghost",
-          "value": "ghost"
-        },
-        {
-          "label": "The icon",
-          "value": "icon"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirOpenPages",
-      "title": "Gx Air: open Live pages",
-      "subtitle": "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "popup",
-      "options": [
-        {
-          "label": "Popup",
-          "value": "popup"
-        },
-        {
-          "label": "Beside the chat",
-          "value": "beside"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirArchiveAfter",
-      "title": "Gx Air: archive quiet projects",
-      "subtitle": "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "3",
-      "options": [
-        {
-          "label": "After 1 day",
-          "value": "1"
-        },
-        {
-          "label": "After 3 days",
-          "value": "3"
-        },
-        {
-          "label": "After 7 days",
-          "value": "7"
-        },
-        {
-          "label": "After 14 days",
-          "value": "14"
-        },
-        {
-          "label": "After 30 days",
-          "value": "30"
-        },
-        {
-          "label": "Never",
-          "value": "never"
-        }
-      ],
+      "type": "boolean",
+      "default": false,
       "agentWritable": true
     },
     {
@@ -16475,6 +16438,18 @@
       "agentWritable": true
     },
     {
+      "key": "agentsFolder",
+      "title": "Files from agents go in",
+      "subtitle": "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
+    },
+    {
       "key": "docsFolders",
       "title": "Folders Files looks for docs in",
       "subtitle": "The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.",
@@ -16498,24 +16473,46 @@
       "agentWritable": true
     },
     {
+      "key": "pairingCode",
+      "title": "Connect a phone",
+      "subtitle": "Opens the Connect a device window with the code a phone scans; Connect a computer opens the window where two computers swap a code.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your devices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "pairedDevices",
+      "title": "Your phones",
+      "subtitle": "Phones that can reach this computer, and any waiting for Approve; remove one to cut it off.",
+      "tab": "remote",
+      "tabTitle": "Devices",
+      "section": "yourComputers",
+      "sectionTitle": "Your devices",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "computerMesh",
       "title": "Your main computer",
       "subtitle": "Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Overview",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "computerMeshAgentAccess",
       "title": "Agent access",
-      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other.",
+      "subtitle": "While it is on for two of your computers, their agents can read, message and start chats on each other. The switch is in each computer's window; its row says Agents off when it is off.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "yourComputers",
-      "sectionTitle": "Overview",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16526,7 +16523,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16537,7 +16534,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16548,7 +16545,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16559,7 +16556,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16570,40 +16567,18 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "currentMachine",
-      "sectionTitle": "This computer",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "easyConnectEnabled",
       "title": "Easy Connect",
-      "subtitle": "Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.",
+      "subtitle": "Reach this computer from anywhere, with nothing to set up; only the devices on your list get in. Connect a phone or Connect a computer turns it on by itself.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "pairingCode",
-      "title": "Connect a Phone",
-      "subtitle": "Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.",
-      "tab": "remote",
-      "tabTitle": "Devices",
-      "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "pairedDevices",
-      "title": "Paired devices",
-      "subtitle": "Phones and computers that can reach this machine, and any waiting for Approve; remove one to cut it off.",
-      "tab": "remote",
-      "tabTitle": "Devices",
-      "section": "easyConnect",
-      "sectionTitle": "Pairing & access",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16614,7 +16589,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16625,7 +16600,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16636,7 +16611,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "tailscale",
-      "sectionTitle": "Tailscale",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "agentWritable": false
     },
@@ -16659,7 +16634,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16670,7 +16645,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16681,7 +16656,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16692,7 +16667,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16703,7 +16678,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16714,7 +16689,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16725,7 +16700,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16736,7 +16711,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16747,7 +16722,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
@@ -16758,14 +16733,14 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteMachines",
-      "sectionTitle": "Saved computers",
+      "sectionTitle": "Your devices",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "remoteScreenEnabled",
-      "title": "Allow remote screen",
-      "subtitle": "Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
+      "title": "Show this screen on my other devices",
+      "subtitle": "Allow remote screen: your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteScreen",
@@ -16983,7 +16958,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -16995,7 +16970,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17007,7 +16982,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17019,7 +16994,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17031,7 +17006,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17043,7 +17018,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -17055,7 +17030,7 @@
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "remoteAdvanced",
-      "sectionTitle": "Advanced",
+      "sectionTitle": "Ways to connect",
       "type": "ui",
       "powerUserFlag": true,
       "agentWritable": false
@@ -18755,6 +18730,88 @@
       "sectionTitle": "API keys",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "gxAirShowBig",
+      "title": "Big picture",
+      "subtitle": "Each project has a ghost and an icon. This picks the big one, for all projects.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "ghost",
+      "options": [
+        {
+          "label": "Ghost",
+          "value": "ghost"
+        },
+        {
+          "label": "Icon",
+          "value": "icon"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirOpenPages",
+      "title": "Open Live pages",
+      "subtitle": "A button at the top of a page moves it from one to the other.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "popup",
+      "options": [
+        {
+          "label": "Popup",
+          "value": "popup"
+        },
+        {
+          "label": "Beside the chat",
+          "value": "beside"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirArchiveAfter",
+      "title": "Archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "3",
+      "options": [
+        {
+          "label": "After 1 day",
+          "value": "1"
+        },
+        {
+          "label": "After 3 days",
+          "value": "3"
+        },
+        {
+          "label": "After 7 days",
+          "value": "7"
+        },
+        {
+          "label": "After 14 days",
+          "value": "14"
+        },
+        {
+          "label": "After 30 days",
+          "value": "30"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "agentWritable": true
     },
     {
       "key": "storageInstall",

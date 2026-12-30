@@ -66,6 +66,9 @@ pub(crate) fn handle(
     if op == "about" {
         return Ok(super::about::answer(state, server_id));
     }
+    if op == "readUsage" {
+        return usage::answer_read_usage(state, server_id, params);
+    }
     // CDXC:Security 2026-12-28 WHY:
     // A link that only lets the two computers' agents talk (`ghostex computers add`) counts as a
     // `Peer` too. A login may come only from a computer the user's own app connected, as this
@@ -648,7 +651,8 @@ pub(super) fn on_profile(home: &Path, row: &SwapRow, sha256: &str) -> bool {
 }
 
 /// Whether the computer's own `~/.claude` login is the token `sha256`: `cswap switch` copies a
-/// slot's login there, and Ghostex never changes that one. As [`on_profile`] where it can't be read.
+/// slot's login there, and Ghostex only puts a new sign-in of the same account over it
+/// (`default_login::follow_new_sign_in`). As [`on_profile`] where it can't be read.
 pub(super) fn on_default(home: &Path, sha256: &str) -> bool {
     claude_resets::forget_keychain_reads();
     restore::default_login(home).map_or(true, |login| {

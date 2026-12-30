@@ -2,15 +2,17 @@
 //! with Unmute (server/src/inbox_list/mutes.rs).
 
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, settings_section,
+    ButtonVariant, Off, RowSpec, Wait, keep_answer, last_answer, say_unread, setting_row,
+    settings_button, settings_section, unread_line,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::store::store_gxserver_rpc;
 use super::{GeneralCx, GeneralTab};
-use ghostex_i18n::tr_args;
+use ghostex_i18n::{tr, tr_args};
 use gpui::{AnyElement, Context, IntoElement as _};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -18,23 +20,48 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// shows the next time.
 const FRESH_FOR: Duration = Duration::from_secs(3);
 
+/// The list, for how many rows it had the last time (`SettingsStore::skeleton_rows`).
+pub(crate) const ROWS: &str = "notifications/muted";
+pub(crate) const READ: &str = "/api/readInbox";
+
 /// What the page last read from `/api/readInbox`.
 #[derive(Default)]
 pub(super) struct MutedList {
     list: Option<Value>,
-    /// Reading or unmuting failed, in gxserver's words.
+    /// `list` is this visit's own answer; until then Unmute waits.
+    own_answer: bool,
+    /// Since when it waits.
+    wait: Wait,
+    /// Reading failed before this visit had an answer, in gxserver's words.
+    unread: Option<String>,
+    /// Unmuting failed, in gxserver's words.
     problem: Option<String>,
     asked: Option<Instant>,
     asking: bool,
 }
 
+/// The projects with a row of their own: one that its Space mutes has none.
+fn muted_projects(list: &Value) -> impl Iterator<Item = &Value> {
+    let projects = list["projects"].as_array().into_iter().flatten();
+    projects.filter(|project| project["muted"] == true && project["mutedBySpace"] != true)
+}
+
+/// How many rows the list has.
+pub(crate) fn rows_of(list: &Value) -> usize {
+    let spaces = list["mutedSpaces"].as_array().map_or(0, Vec::len);
+    spaces + muted_projects(list).count()
+}
+
 fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
     page.muted.asking = true;
+    if page.muted.asked.is_none() {
+        page.muted.wait = Wait::begin(cx);
+    }
     page.muted.asked = Some(Instant::now());
     let this = cx.weak_entity();
     store_gxserver_rpc(
         &page.store.clone(),
-        "/api/readInbox",
+        READ,
         json!({ "fresh": true }),
         TIMEOUT,
         move |result, cx| {
@@ -42,17 +69,34 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
                 page.muted.asking = false;
                 let changed = match result {
                     Ok(list) => {
+                        // Only the muted ones: the page draws no others.
+                        let projects: Vec<&Value> = list["projects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|project| project["muted"] == true)
+                            .collect();
                         let list = json!({
                             "mutedSpaces": list["mutedSpaces"],
-                            "projects": list["projects"],
+                            "projects": projects,
                         });
-                        let changed = page.muted.list.as_ref() != Some(&list);
+                        let changed =
+                            !page.muted.own_answer || page.muted.list.as_ref() != Some(&list);
+                        if !page.muted.own_answer {
+                            page.muted.unread = None;
+                            page.muted.own_answer = true;
+                        }
+                        let rows = rows_of(&list);
+                        page.store.update(cx, |store, cx| {
+                            store.remember_rows(ROWS, rows, cx);
+                        });
+                        keep_answer("notifications", None, "muted", list.clone());
                         page.muted.list = Some(list);
                         changed
                     }
-                    // What was read before stays; without anything, the row says why.
-                    Err(problem) if page.muted.list.is_none() => {
-                        page.muted.problem.replace(problem.clone()) != Some(problem)
+                    // What was known stays; the line under the page's title says why.
+                    Err(why) if !page.muted.own_answer => {
+                        page.muted.unread.replace(why.clone()) != Some(why)
                     }
                     Err(_) => false,
                 };
@@ -90,6 +134,7 @@ fn row(
     name: &str,
     note: String,
     params: Value,
+    waiting: Off,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let button = settings_button(
@@ -98,12 +143,12 @@ fn row(
         "Unmute",
         None,
         ButtonVariant::Outline,
-        false,
+        waiting,
         None,
         move |page: &mut GeneralTab, _, cx| unmute(page, params.clone(), cx),
         cx,
     );
-    let spec = RowSpec::new(name.to_string()).description(note);
+    let spec = RowSpec::named(name.to_string()).description(note);
     setting_row::<GeneralTab>(&g.p, id, spec, None, button, cx)
 }
 
@@ -120,7 +165,27 @@ pub(super) fn muted_section(
     if old && !page.muted.asking {
         read(page, cx);
     }
+    if page.muted.list.is_none() {
+        page.muted.list = last_answer("notifications", None, "muted");
+    }
     let known = page.muted.list.is_some();
+    let muted = &page.muted;
+    let waiting = (muted.wait).off(muted.own_answer, muted.unread.is_some(), cx);
+    let asking = muted.asking;
+    if let Some(why) = page.muted.unread.clone() {
+        let line = unread_line(
+            &g.p,
+            "muted-unread",
+            &format!("{}: {why}", tr("What is muted could not be read")),
+            asking,
+            |page: &mut GeneralTab, _, cx| {
+                read(page, cx);
+                cx.notify();
+            },
+            cx,
+        );
+        say_unread(line, cx);
+    }
     let list = page.muted.list.clone().unwrap_or_default();
     let mut rows = Vec::new();
     for space in list["mutedSpaces"].as_array().into_iter().flatten() {
@@ -139,13 +204,11 @@ pub(super) fn muted_section(
             space["name"].as_str().unwrap_or_default(),
             note,
             json!({ "op": "muteSpace", "spaceId": id, "muted": false }),
+            waiting,
             cx,
         ));
     }
-    for project in list["projects"].as_array().into_iter().flatten() {
-        if project["muted"] != true || project["mutedBySpace"] == true {
-            continue;
-        }
+    for project in muted_projects(&list) {
         let id = project["projectId"].as_str().unwrap_or_default();
         rows.push(row(
             g,
@@ -153,14 +216,11 @@ pub(super) fn muted_section(
             project["name"].as_str().unwrap_or_default(),
             "Project".to_string(),
             json!({ "op": "mute", "projectId": id, "muted": false }),
+            waiting,
             cx,
         ));
     }
     if let Some(problem) = page.muted.problem.clone() {
-        let title = match known {
-            true => "It could not be unmuted",
-            false => "What is muted could not be read",
-        };
         let again = settings_button(
             &g.p,
             "muted-read-again",
@@ -179,13 +239,40 @@ pub(super) fn muted_section(
         rows.push(setting_row::<GeneralTab>(
             &g.p,
             "muted-problem",
-            RowSpec::new(title).description(problem),
+            RowSpec::new("It could not be unmuted").description(problem),
             None,
             again,
             cx,
         ));
     }
-    if rows.is_empty() && known {
+    if !known {
+        // As many as the last time; without any, the row that says so.
+        let to_come = page.store.read(cx).skeleton_rows(ROWS, 0);
+        for index in 0..to_come.max(1) {
+            let unmute = match to_come {
+                0 => gpui::div().into_any_element(),
+                _ => settings_button(
+                    &g.p,
+                    gpui::SharedString::from(format!("muted-to-come-{index}-unmute")),
+                    "Unmute",
+                    None,
+                    ButtonVariant::Outline,
+                    true,
+                    None,
+                    |_: &mut GeneralTab, _, _| {},
+                    cx,
+                ),
+            };
+            rows.push(setting_row::<GeneralTab>(
+                &g.p,
+                gpui::SharedString::from(format!("muted-to-come-{index}")),
+                RowSpec::coming_row(index),
+                None,
+                unmute,
+                cx,
+            ));
+        }
+    } else if rows.is_empty() {
         rows.push(setting_row::<GeneralTab>(
             &g.p,
             "muted-none",

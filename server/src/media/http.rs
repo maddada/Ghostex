@@ -18,12 +18,17 @@ use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse
 
 use super::catalog;
 use super::main_computer::forward::{call_main_if_remote, ForwardTarget};
-use super::main_computer::pick;
+use super::main_computer::{pick, READ_SHAPE_OP};
 use super::runner;
 use super::store;
 use super::types::{GenerateInput, MediaKind, MediaProviderId};
 
 pub const READ_MEDIA_GEN_ENDPOINT: &str = "/api/readMediaGen";
+/// How long Settings > Media Gen is, for the app to know before the page is opened: nobody asked for
+/// anything yet, so no saved key is opened.
+///
+/// CDXC:MediaGen 2026-12-30 WHY: opening a key can bring up a Keychain question on a Mac. This is an endpoint of its own, and `READ_SHAPE_OP` an op of its own, not a flag on `/api/readMediaGen`: a gxserver that doesn't know the flag, here or on the main computer, would ignore it and open the keys. One it doesn't know is refused.
+pub(crate) const READ_MEDIA_GEN_SHAPE_ENDPOINT: &str = "/api/readMediaGenShape";
 pub(crate) const SET_MEDIA_GEN_KEY_ENDPOINT: &str = "/api/setMediaGenKey";
 pub const SET_MEDIA_GEN_CONFIG_ENDPOINT: &str = "/api/setMediaGenConfig";
 pub const LIST_MEDIA_MODELS_ENDPOINT: &str = "/api/listMediaModels";
@@ -49,6 +54,7 @@ pub(crate) fn is_media_endpoint(path: &str) -> bool {
     matches!(
         path,
         READ_MEDIA_GEN_ENDPOINT
+            | READ_MEDIA_GEN_SHAPE_ENDPOINT
             | SET_MEDIA_GEN_KEY_ENDPOINT
             | SET_MEDIA_GEN_CONFIG_ENDPOINT
             | LIST_MEDIA_MODELS_ENDPOINT
@@ -83,6 +89,7 @@ pub(crate) async fn handle_media_http(
 
     let result = match path {
         READ_MEDIA_GEN_ENDPOINT => handle_read(&state, params).await,
+        READ_MEDIA_GEN_SHAPE_ENDPOINT => handle_read_shape(&state).await,
         SET_MEDIA_GEN_KEY_ENDPOINT => handle_set_key(&state, params, caller).await,
         SET_MEDIA_GEN_CONFIG_ENDPOINT => handle_set_config(&state, params, caller).await,
         super::main_computer::SET_MEDIA_MAIN_COMPUTER_ENDPOINT => {
@@ -155,6 +162,23 @@ async fn handle_read(
         obj.insert("mediaMain".into(), media_main);
     }
     Ok(payload)
+}
+
+async fn handle_read_shape(state: &AppState) -> Result<Value, DomainStateError> {
+    let asked = json!({});
+    let mut shape = match call_main_if_remote(state, READ_SHAPE_OP, asked, TIMEOUT_SHORT).await? {
+        ForwardTarget::Remote(shape) => shape,
+        ForwardTarget::Local => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || runner::local_read_shape(&paths))
+                .await
+                .map_err(|_| bad("Failed reading Media Gen state."))?
+        }
+    };
+    if let Some(shape) = shape.as_object_mut() {
+        shape.insert("mediaMain".into(), pick::status_json(state));
+    }
+    Ok(shape)
 }
 
 async fn handle_set_key(
@@ -571,6 +595,53 @@ mod tests {
         assert_eq!(limit(), before);
         assert_eq!(raise(None).await, StatusCode::OK);
         assert_eq!(limit(), 80.0);
+    }
+
+    /// The app reads the page's shape by itself, so it must never be what opens a key. The first one
+    /// that is opened makes the vault's key file, here as in a real install without a Keychain.
+    #[tokio::test]
+    async fn the_shape_of_the_page_opens_no_key() {
+        use crate::media::keys;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let state = crate::server::tests::helpers::test_app_state(
+            crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf())),
+        );
+        let saved = state.paths.auth_dir.join("media");
+        std::fs::create_dir_all(&saved).expect("folder");
+        let sealed = "AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA==.AAAA";
+        std::fs::write(saved.join("openrouter.sealed"), sealed).expect("a sealed key");
+        std::fs::write(saved.join("gemini.ref.json"), "{}").expect("a reference");
+        let opened = || state.paths.auth_dir.join("vault.key").is_file();
+        assert!(!opened());
+
+        let path = READ_MEDIA_GEN_SHAPE_ENDPOINT;
+        assert!(is_media_endpoint(path) && crate::protocol::endpoint_for(path).is_some());
+        let caller = Principal::LocalAgent;
+        let id = "shape".to_string();
+        let answer = handle_media_http(state.clone(), path, json!({}), id, &caller).await;
+        assert_eq!(answer.response.status(), StatusCode::OK);
+        let answer = crate::server::tests::helpers::response_json(answer.response).await;
+        let here = &answer["result"];
+        assert_eq!(here["mediaMain"]["thisComputer"], true);
+        // The same for another computer, whose main computer this one is.
+        let there = super::super::main_computer::peer::dispatch_op(
+            state.clone(),
+            READ_SHAPE_OP,
+            Map::new(),
+        );
+        for shape in [here, &there.await.expect("a shape")] {
+            let with_a_key: Vec<&str> = (shape["providers"].as_array().expect("providers").iter())
+                .filter(|known| known["mode"] == "api" && known["configured"] == true)
+                .filter_map(|known| known["id"].as_str())
+                .collect();
+            assert_eq!(with_a_key, ["openrouter", "gemini"]);
+            assert_eq!(shape["madeCount"], 0);
+        }
+        assert!(!opened());
+
+        // One that is opened is seen by that file.
+        assert!(keys::read_key(&state.paths, MediaProviderId::Openrouter).is_err());
+        assert!(opened());
     }
 
     /// The card of a request shows in the chat that made it, whatever chat the request names.

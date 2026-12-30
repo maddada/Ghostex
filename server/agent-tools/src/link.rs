@@ -17,6 +17,7 @@ use ghostex_paths::{loopback_connect, loopback_owner};
 use serde_json::{json, Value};
 
 use crate::claude_daemon::{self, AttachedSession, DaemonResolution, HostedContext};
+use crate::session_token::{self, Held};
 
 pub const PROTOCOL_VERSION: u64 = 1;
 const PROTOCOL_HEADER: &str = "x-gxserver-protocol-version";
@@ -60,6 +61,8 @@ pub struct ResolvedTarget {
     pub ghostex_home: Option<PathBuf>,
     pub dev_port: Option<String>,
     pub token: String,
+    /// The file `token` is in; `None` in a session an older Ghostex started.
+    pub token_file: Option<PathBuf>,
     pub from_claude_daemon: bool,
 }
 
@@ -85,6 +88,7 @@ struct StaticLink {
     auth_token_file: Option<PathBuf>,
     /// The session's own token, replaced when gxserver gave the session a new one.
     token: Mutex<String>,
+    token_file: Option<PathBuf>,
 }
 
 impl StaticLink {
@@ -94,7 +98,10 @@ impl StaticLink {
             .or_else(|| read_env("GHOSTEX_SESSION_ID"))
             .filter(|name| name.bytes().all(|byte| byte.is_ascii_graphic()));
         let zmx_session = read_env("GHOSTEX_SESSION_ID");
-        let token = read_env("GHOSTEX_SESSION_TOKEN").filter(|token| token.starts_with("gxs_"));
+        let (token, token_file) = match session_token::held() {
+            Held::Token { token, file } => (Some(token), file),
+            Held::None | Held::Ended => (None, None),
+        };
         let base_url = read_env("GHOSTEX_GXSERVER_BASE_URL").filter(|_| token.is_some());
         let auth_token_file = read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE").map(PathBuf::from);
         Self {
@@ -107,6 +114,7 @@ impl StaticLink {
             base_url,
             auth_token_file,
             token: Mutex::new(token.unwrap_or_default()),
+            token_file,
         }
     }
 
@@ -142,6 +150,7 @@ impl StaticLink {
             ghostex_home: read_env("GHOSTEX_HOME").map(PathBuf::from),
             dev_port: read_env("GHOSTEX_GXSERVER_DEV_PORT"),
             token,
+            token_file: self.token_file.clone(),
             from_claude_daemon: false,
         })
     }
@@ -234,15 +243,17 @@ fn resolve_attached_target(attached: &AttachedSession) -> Option<ResolvedTarget>
             .then(|| read_env("GHOSTEX_GXSERVER_AUTH_TOKEN_FILE").map(PathBuf::from))
             .flatten()
     });
-    let token = attached.session_token.clone().or_else(|| {
-        auth_token_file.as_deref().and_then(|file| {
-            claude_daemon::read_session_token_from_security_json(
-                file,
+    let (token, token_file) = attached
+        .session_token
+        .clone()
+        .map(|token| (token, attached.session_token_file.clone()))
+        .or_else(|| {
+            claude_daemon::read_saved_session_token(
+                auth_token_file.as_deref()?,
                 &attached.project_id,
                 &attached.session_id,
             )
-        })
-    })?;
+        })?;
     let global_ref = attached.global_ref();
     let zmx_name = attached.zmx_name();
     let dev_port = attached
@@ -266,6 +277,7 @@ fn resolve_attached_target(attached: &AttachedSession) -> Option<ResolvedTarget>
         ghostex_home,
         dev_port,
         token,
+        token_file,
         from_claude_daemon: true,
     })
 }
@@ -864,6 +876,7 @@ mod tests {
             base_url: None,
             auth_token_file: None,
             token: Mutex::new(String::new()),
+            token_file: None,
         }
     }
 
@@ -894,6 +907,7 @@ mod tests {
             base_url: Some("http://127.0.0.1:58921".into()),
             auth_token_file: Some(auth_file),
             token: Mutex::new("gxs_chat1_old".into()),
+            token_file: None,
         };
         let link = Link {
             mode: LinkMode::ClaudeDaemon {
@@ -952,6 +966,7 @@ mod tests {
             ghostex_home: None,
             dev_port: None,
             session_token: None,
+            session_token_file: None,
         };
         assert!(resolve_attached_target(&missing).is_none());
     }
@@ -1023,6 +1038,7 @@ mod tests {
             ghostex_home: None,
             dev_port: Some("58921".into()),
             token: "gxs_chat2_old".into(),
+            token_file: None,
             from_claude_daemon: true,
         };
         assert_eq!(

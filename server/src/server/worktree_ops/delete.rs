@@ -92,6 +92,8 @@ pub(crate) fn prepare_delete_worktree_project_plan(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    // Asked before the folder goes, not only when the project's row does.
+    crate::coordinator_move::check_removal(&db, &params.project_id, None)?;
     let projects = repository.list_projects()?;
     let worktree_project = repository.get_project(&params.project_id)?.ok_or_else(|| {
         DomainStateError::not_found(format!("Project {} does not exist.", params.project_id))

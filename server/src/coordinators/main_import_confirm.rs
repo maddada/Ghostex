@@ -127,6 +127,24 @@ pub fn has_any_pending_tag(db: &Connection, dest: &SessionKey, tag: &str) -> boo
         .any(|p| p.tag.eq_ignore_ascii_case(&upper))
 }
 
+/// The tags of every takeover card of `dest`, dismissed ones too. Their buttons work only on this
+/// computer, so none goes along to another one (joined_chat/open_asks.rs).
+pub(crate) fn pending_tags(
+    db: &Connection,
+    dest: &SessionKey,
+) -> Result<Vec<String>, DomainStateError> {
+    // A failed read is an error here, not "no card".
+    read_metadata(db, &storage_key(dest))?;
+    Ok(read_pending(db, dest).into_iter().map(|p| p.tag).collect())
+}
+
+/// `dest` is on another computer now, so what its cards asked is over.
+pub(crate) fn forget_pending(db: &Connection, dest: &SessionKey) -> Result<(), DomainStateError> {
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage_key(dest)])
+        .map_err(super::records::sql_error)?;
+    Ok(())
+}
+
 /// Restores a dismissed pending takeover record when the user clicks Undo on the Inbox toast.
 pub fn restore_dismissed(db: &Connection, dest: &SessionKey, tag: &str) {
     let upper = tag.trim().to_ascii_uppercase();

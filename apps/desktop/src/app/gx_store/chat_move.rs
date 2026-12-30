@@ -267,7 +267,7 @@ async fn carry(go: Move, source: Remote, target: Remote) -> Result<Moved, Stoppe
 }
 
 impl GhostexGpuiApp {
-    fn gx_store_chat_move_remote(&self, machine: &MachineId) -> Option<Remote> {
+    pub(super) fn gx_store_chat_move_remote(&self, machine: &MachineId) -> Option<Remote> {
         match machine.remote_id() {
             None => Some(None),
             Some(machine_id) => self

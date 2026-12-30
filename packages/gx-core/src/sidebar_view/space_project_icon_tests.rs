@@ -114,6 +114,8 @@ impl List {
         let any = || true;
         assemble(AssembleInput {
             placed: &Default::default(),
+            listed_in: &Default::default(),
+            active_facts: &Default::default(),
             plans: &plans,
             builds: &builds,
             meta: &meta,

@@ -363,7 +363,12 @@ impl NativeChatView {
             .when_some(focus, |this, focus| {
                 this.border_color(p.accent)
                     .bg(p.accent.opacity(0.08))
-                    .child(scroll_into_view(scroll.clone(), focus.tries.clone(), s))
+                    .child(scroll_into_view(
+                        scroll.clone(),
+                        focus.tries.clone(),
+                        0.0,
+                        s,
+                    ))
             })
             .child(
                 div()
@@ -1069,7 +1074,12 @@ impl NativeChatView {
             .when_some(focus, |this, focus| {
                 this.border_color(p.accent)
                     .bg(p.accent.opacity(0.08))
-                    .child(scroll_into_view(scroll.clone(), focus.tries.clone(), s))
+                    .child(scroll_into_view(
+                        scroll.clone(),
+                        focus.tries.clone(),
+                        0.0,
+                        s,
+                    ))
             })
             .child(self.dock_row_look(&dock, look, p, cx))
             .children(self.board_remove_badge(row, &hover_group, p, cx))

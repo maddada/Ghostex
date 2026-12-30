@@ -433,6 +433,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "readAloudVoice",
             "readAloudRate",
             "readAloudUnavailable",
@@ -467,9 +468,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatMessageSpacing",
             "sessionChatFileEditPreviews",
             "sessionChatDetailedView",
-            "chatQuietViewChats",
             "chatQuietViewExpandLast",
-            "chatQuietViewCalm",
             "chatVariedWorkingWords",
             "chatCopyOnSelect",
             "chatTypeToReply",
@@ -867,7 +866,7 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "docsOpenFilesAsTabs",
         ],
     ),
-    ("grokWeb", &["grokWebStartPage", "grokWebLogins"]),
+    ("grokWeb", &["grokWebStartPage"]),
     (
         "browserAgents",
         &["agentPagesOpenWithoutAsking", "agentPreviewBrowser"],
@@ -1057,6 +1056,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatQueueWhileWorking",
             "chatPageOpenTarget",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "readAloudVoice",
             "readAloudRate",
             "readAloudUnavailable",
@@ -1091,9 +1091,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "chatMessageSpacing",
             "sessionChatFileEditPreviews",
             "sessionChatDetailedView",
-            "chatQuietViewChats",
             "chatQuietViewExpandLast",
-            "chatQuietViewCalm",
             "chatVariedWorkingWords",
             "chatCopyOnSelect",
             "chatTypeToReply",
@@ -1304,7 +1302,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "keepAwakeDeactivateOnUserSwitch",
         ],
     ),
-    ("grokWeb", &["grokWebStartPage", "grokWebLogins"]),
+    ("grokWeb", &["grokWebStartPage"]),
 ];
 
 /// CDXC:Settings 2026-08-19:

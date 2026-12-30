@@ -6,6 +6,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::row::{CONTROL_HEIGHT, settings_icon, tooltip_text};
+use super::steady::Off;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -94,7 +95,7 @@ pub(crate) fn settings_sized_button<V: 'static>(
     trailing_icon: Option<&'static str>,
     variant: SizedButtonVariant,
     size: SizedButtonSize,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -107,7 +108,7 @@ pub(crate) fn settings_sized_button<V: 'static>(
         trailing_icon,
         variant,
         size,
-        disabled,
+        disabled.into(),
         disabled_reason,
         bind_press(cx, on_click),
     )
@@ -122,10 +123,11 @@ fn settings_sized_button_bound(
     trailing_icon: Option<&'static str>,
     variant: SizedButtonVariant,
     size: SizedButtonSize,
-    disabled: bool,
+    off: Off,
     disabled_reason: Option<SharedString>,
     on_click: BoundPress,
 ) -> AnyElement {
+    let (disabled, on_click) = (off.dimmed(), off.press(on_click));
     // A button with a text label is always filled (CDXC:AppModal 2026-10-14 on
     // `neutral_button_fills`): `Ghost` renders as `Outline`, matching `settings_button_bound`
     // and `hub_button`.
@@ -197,7 +199,7 @@ pub(crate) fn settings_square_button<V: 'static>(
     variant: SizedButtonVariant,
     size: f32,
     tooltip: Option<SharedString>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     disabled_reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -210,7 +212,7 @@ pub(crate) fn settings_square_button<V: 'static>(
         variant,
         size,
         tooltip,
-        disabled,
+        disabled.into(),
         disabled_reason,
         bind_press(cx, on_click),
     )
@@ -225,10 +227,11 @@ fn settings_square_button_bound(
     variant: SizedButtonVariant,
     size: f32,
     tooltip: Option<SharedString>,
-    disabled: bool,
+    off: Off,
     disabled_reason: Option<SharedString>,
     on_click: BoundPress,
 ) -> AnyElement {
+    let (disabled, on_click) = (off.dimmed(), off.press(on_click));
     let (fills, text) = sized_button_colors(p, variant);
     let icon_size = if size <= 24.0 { 12.0 } else { 16.0 };
     let tip = if disabled {

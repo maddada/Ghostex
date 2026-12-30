@@ -113,6 +113,13 @@ pub(crate) fn with_role(role: Option<String>, said: Option<String>) -> Option<St
     }
 }
 
+/// `said` with one more line at its end.
+pub(crate) fn with_line(said: Option<String>, line: &str) -> String {
+    let said = said.unwrap_or_default();
+    let told = said.strip_suffix(MARK).unwrap_or(&said).trim_end();
+    format!("{told}\n{line}\n{MARK}").trim_start().to_string()
+}
+
 fn quoted(title: &str) -> String {
     format!(
         "\"{}\"",

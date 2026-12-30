@@ -796,7 +796,7 @@ pub fn save_owner_standing_rules(
             });
         }
     }
-    if next_rules.len() > MAX_STANDING_RULES {
+    if next_rules.len() > MAX_STANDING_RULES.max(old_rules.len()) {
         return Err(bad(format!(
             "At most {MAX_STANDING_RULES} standing rules are allowed per coordinator so every rule stays sharp."
         )));
@@ -813,7 +813,12 @@ pub fn save_owner_standing_rules(
 }
 
 /// Validates a draft standing rules list without writing (used by Control Panel `Draft::parse`).
-pub fn validate_standing_rules(incoming: &[StandingRule]) -> Result<Vec<StandingRule>, Error> {
+/// `now` is how many there are: one that came from another computer can have more than fit, with
+/// those its project shared there, and has to stay savable (coordinator_move/records.rs).
+pub fn validate_standing_rules(
+    incoming: &[StandingRule],
+    now: usize,
+) -> Result<Vec<StandingRule>, Error> {
     let mut out = Vec::new();
     for raw in incoming {
         let trimmed = raw.text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -829,7 +834,7 @@ pub fn validate_standing_rules(incoming: &[StandingRule]) -> Result<Vec<Standing
         item.text = trimmed;
         out.push(item);
     }
-    if out.len() > MAX_STANDING_RULES {
+    if out.len() > MAX_STANDING_RULES.max(now) {
         return Err(bad(format!(
             "At most {MAX_STANDING_RULES} standing rules are allowed per coordinator."
         )));
@@ -1172,8 +1177,8 @@ pub fn before_done_checklist(db: &Connection, coord: &SessionKey) -> Vec<String>
 
 /// Parses an optional JSON array of standing rules (from `/api/updateCoordinator` or
 /// `/api/coordinatorControlPanel`).
-pub fn parse_standing_rules_value(raw: &Value) -> Result<Vec<StandingRule>, Error> {
+pub fn parse_standing_rules_value(raw: &Value, now: usize) -> Result<Vec<StandingRule>, Error> {
     let list: Vec<StandingRule> = serde_json::from_value(raw.clone())
         .map_err(|e| bad(format!("Invalid standingRules list: {e}")))?;
-    validate_standing_rules(&list)
+    validate_standing_rules(&list, now)
 }

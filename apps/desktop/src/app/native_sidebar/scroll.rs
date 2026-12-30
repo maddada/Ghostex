@@ -117,6 +117,24 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Glides the list down by `by`, or up when it is negative; Reduce Motion jumps.
+    pub(super) fn glide_native_sidebar_by(&mut self, by: Pixels, cx: &mut gpui::Context<Self>) {
+        let sidebar = &mut self.native_sidebar;
+        let from = sidebar.scroll.offset();
+        let to = Point::new(from.x, (from.y - by).min(px(0.0)));
+        if cx.reduce_motion() {
+            sidebar.pending_scroll_offset = Some(to);
+        } else {
+            sidebar.scroll_animation = Some(SidebarScrollAnimation {
+                from,
+                to,
+                started: Instant::now(),
+                flashes: None,
+            });
+        }
+        cx.notify();
+    }
+
     /// The user's click or key opens or folds a row of the list, which scrolls to show what opens
     /// (opened_into_view.rs). `heading` says the row is pinned to the list's top itself, so it
     /// needs no room for the project header that is.

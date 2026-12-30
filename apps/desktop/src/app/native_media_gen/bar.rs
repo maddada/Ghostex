@@ -4,22 +4,25 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement as _, ObjectFit, ParentElement as _, Pixels, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
+    IntoElement as _, ObjectFit, ParentElement as _, Pixels, RenderImage, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img,
+    px, rgb,
 };
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
+use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::{h_flex, v_flex};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BarMenu {
+    Kind,
     Model,
     Source,
     Sound,
@@ -58,8 +61,6 @@ pub(super) struct BarState {
     pub(super) anchors: Vec<Rc<Cell<Bounds<Pixels>>>>,
     pub(super) shape: Option<&'static str>,
     pub(super) count: u32,
-    /// The gallery's search field is open.
-    pub(super) finds: bool,
     pub(super) width: Rc<Cell<f32>>,
     /// The model list, and whether it still has to show the chosen model.
     pub(super) list: ScrollHandle,
@@ -70,6 +71,9 @@ pub(super) struct BarState {
     set_for: Option<GenKind>,
     /// The pictures to start from.
     pub(super) sources: Vec<GalleryItem>,
+    /// Thumbnail for a source picture chosen from the Library (outside Media Gen's own thumbs),
+    /// keyed by the path it belongs to so typing/pasting another path never shows a stale preview.
+    pub(super) source_thumb: Option<(String, Arc<RenderImage>)>,
 }
 
 impl BarState {
@@ -101,25 +105,15 @@ impl BarState {
             anchors: (0..MENUS).map(|_| Rc::default()).collect(),
             shape: None,
             count: 1,
-            finds: false,
             width: Rc::new(Cell::new(0.0)),
             list: ScrollHandle::new(),
             finds_chosen: Cell::new(false),
             key_at: None,
             set_for: None,
             sources: Vec::new(),
+            source_thumb: None,
         }
     }
-}
-
-/// Typing in the gallery's search looks at once.
-pub(super) fn search_as_typed(search: &Entity<InputState>, cx: &mut Context<MediaGenPage>) {
-    cx.subscribe(search, |this, _, event: &InputEvent, cx| {
-        if matches!(event, InputEvent::Change) {
-            this.reload(cx);
-        }
-    })
-    .detach();
 }
 
 pub(super) fn kind_icon(kind: GenKind) -> &'static str {
@@ -196,12 +190,12 @@ impl MediaGenPage {
             .collect()
     }
 
-    pub(super) fn first_spec(&self, cx: &App) -> Option<String> {
+    pub(super) fn first_spec(&self) -> Option<String> {
         if self.typed_model.is_some() {
             return self.typed_model.clone();
         }
         if self.kind == GenKind::Audio {
-            return self.active_sound_model(cx).map(|model| model.spec.clone());
+            return self.active_sound_model().map(|model| model.spec.clone());
         }
         self.selected_model
             .clone()
@@ -231,16 +225,21 @@ impl MediaGenPage {
         if model.included_in_plan {
             return tr("In your plan").to_string();
         }
+        if model.price_is_a_guess {
+            return tr("Price unknown").to_string();
+        }
         match self.kind {
             GenKind::Video => format!(
                 "~{}",
                 money(model.est_for_video(self.video_duration, self.video_resolution))
             ),
-            GenKind::Audio => self
-                .sound_price_text(model, cx)
-                .replace(" per 1,000 characters", " / 1,000 letters")
-                .replace("about ", "~")
-                .replace(" per ", " / "),
+            GenKind::Audio => {
+                let price = self.sound_price_text(model, cx).replace("about ", "~");
+                match price.strip_suffix(" per 1,000 characters") {
+                    Some(price) => tr_args("{price} / 1,000 letters", &[("price", price)]),
+                    None => price.replace(" per ", " / "),
+                }
+            }
             GenKind::Image | GenKind::Edit => match model.est_cost_usd {
                 Some(usd) => format!("~{}", money(usd * f64::from(count))),
                 None => model.price_label.clone(),
@@ -262,11 +261,38 @@ impl MediaGenPage {
 
     /// The price of what would be made now.
     pub(super) fn price_now(&self, cx: &App) -> Option<String> {
-        let spec = self.first_spec(cx)?;
+        let spec = self.first_spec()?;
         Some(match self.model_of(&spec) {
             Some(model) => self.price_of(model, self.count_now(), cx),
             None => tr("Price unknown").to_string(),
         })
+    }
+
+    /// Whether what would be made now takes today's spending past the user's limit. Their own press is
+    /// never held to it, so the page says it before.
+    ///
+    /// CDXC:MediaGen 2026-12-30 DECISION: User, asked whether Media Gen should warn before their own press passes today's spending limit: "Show the line".
+    fn passes_today(&self, cx: &App) -> bool {
+        let Some(spec) = self.first_spec() else {
+            return false;
+        };
+        let model = self.model_of(&spec);
+        if model.is_some_and(|model| model.included_in_plan) {
+            return false;
+        }
+        let known = model.filter(|model| !model.price_is_a_guess);
+        let usd = known.and_then(|model| match self.kind {
+            GenKind::Video => Some(model.est_for_video(self.video_duration, self.video_resolution)),
+            GenKind::Audio => self.sound_usd(model, cx),
+            GenKind::Image | GenKind::Edit => model
+                .est_cost_usd
+                .map(|usd| usd * f64::from(self.count_now())),
+        });
+        match usd {
+            Some(usd) => usd > 0.0 && self.today_spend_usd + usd > self.daily_cap_usd + 1e-6,
+            // Not known, but it costs something.
+            None => self.today_spend_usd >= self.daily_cap_usd,
+        }
     }
 
     pub(super) fn toggle_menu(
@@ -284,6 +310,10 @@ impl MediaGenPage {
         }
         if opens && menu == BarMenu::Model {
             self.bar.finds_chosen.set(true);
+            // A list can only scroll once it has been drawn, so the first opening draws twice.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            });
             self.bar.search.update(cx, |search, cx| {
                 search.set_value("", window, cx);
                 search.focus(window, cx);
@@ -522,22 +552,35 @@ impl MediaGenPage {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(match thumb {
-                                Some(image) => img(image)
-                                    .size_full()
-                                    .object_fit(ObjectFit::Cover)
+                            .child(
+                                match (
+                                    thumb,
+                                    self.bar
+                                        .source_thumb
+                                        .as_ref()
+                                        .filter(|(p, _)| filled && p == &path)
+                                        .map(|(_, image)| image.clone()),
+                                ) {
+                                    (Some(image), _) => img(image)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element(),
+                                    (None, Some(image)) => img(image)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .into_any_element(),
+                                    (None, None) => modal_icon(
+                                        if filled {
+                                            "titlebar/photo.svg"
+                                        } else {
+                                            "titlebar/plus.svg"
+                                        },
+                                        16.0,
+                                        p.muted,
+                                    )
                                     .into_any_element(),
-                                None => modal_icon(
-                                    if filled {
-                                        "titlebar/photo.svg"
-                                    } else {
-                                        "titlebar/plus.svg"
-                                    },
-                                    16.0,
-                                    p.muted,
-                                )
-                                .into_any_element(),
-                            }),
+                                },
+                            ),
                     )
                     .child(
                         v_flex()
@@ -573,7 +616,22 @@ impl MediaGenPage {
     }
 
     pub(super) fn set_source(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_source_with_thumb(path, None, window, cx);
+    }
+
+    pub(super) fn set_source_with_thumb(
+        &mut self,
+        path: &str,
+        thumb: Option<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = path.to_string();
+        self.bar.source_thumb = if path.is_empty() {
+            None
+        } else {
+            thumb.map(|image| (path.clone(), image))
+        };
         self.ref_image_input
             .update(cx, |input, cx| input.set_value(path, window, cx));
         self.bar.menu = None;
@@ -657,6 +715,7 @@ impl MediaGenPage {
     /// What went wrong, what waits, and the question about a price above the limits.
     pub(super) fn bar_notes(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
+        let mut question = None;
         if self.kind == GenKind::Audio {
             if !self.sound_ready {
                 notes.push(
@@ -670,8 +729,24 @@ impl MediaGenPage {
                         .into_any_element(),
                 );
             }
-            notes.extend(self.render_price_question(p, cx));
+            question = self.render_price_question(p, cx);
         }
+        // The question says it too.
+        if question.is_none() && !self.generating && self.passes_today(cx) {
+            let limit = format!("${:.2}", self.daily_cap_usd);
+            notes.push(
+                div()
+                    .px(px(4.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(p.destructive))
+                    .child(tr_args(
+                        "This goes past today's limit of {limit}.",
+                        &[("limit", &limit)],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        notes.extend(question);
         if let Some((ok, words)) = self.banner.clone() {
             notes.push(
                 div()
@@ -685,13 +760,8 @@ impl MediaGenPage {
         notes
     }
 
-    /// The title line: where it runs, what today cost, and the way to the keys.
-    pub(super) fn page_header(
-        &self,
-        p: &ModalPalette,
-        middle: Option<AnyElement>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// Where it runs, what today cost, and the way to the keys, for the Library's title line.
+    pub(crate) fn render_tools(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let part = if self.daily_cap_usd > 0.0 {
             (self.today_spend_usd / self.daily_cap_usd).clamp(0.0, 1.0) as f32
         } else {
@@ -700,158 +770,75 @@ impl MediaGenPage {
         let tone = if part >= 0.9 { p.destructive } else { p.muted };
         let hover = hsla(p.raised_hover);
         let narrow = self.narrow();
+        let place = (!narrow).then(|| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(hsla(p.muted))
+                .child(tr_args("on {computer}", &[("computer", &self.main_name)]))
+        });
         h_flex()
-            .w_full()
-            .flex_none()
-            .h(px(52.0))
-            .px(px(20.0))
-            .gap(px(10.0))
-            .justify_between()
+            .min_w_0()
+            .gap(px(4.0))
+            .children(place)
             .child(
                 h_flex()
-                    .min_w_0()
+                    .id("mg-spend")
+                    .role(gpui::Role::Button)
+                    .aria_label(tr("Today's spending limit"))
+                    .h(px(28.0))
+                    .px(px(8.0))
                     .gap(px(8.0))
-                    .child(modal_icon("titlebar/photo.svg", 18.0, p.foreground))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(hsla(p.foreground))
-                            .child("Media Gen"),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.muted))
-                            .child(tr_args("on {computer}", &[("computer", &self.main_name)])),
-                    ),
-            )
-            .children(middle)
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap(px(4.0))
-                    .child(
-                        h_flex()
-                            .id("mg-spend")
-                            .role(gpui::Role::Button)
-                            .aria_label(tr("Today's spending limit"))
-                            .h(px(28.0))
-                            .px(px(8.0))
-                            .gap(px(8.0))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .tooltip(|window, cx| {
-                                crate::app::screenshot_mode::tooltip(tr(
-                                    "What Media Gen spent today and your limit. Click to change it.",
-                                ))
-                                .build(window, cx)
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| this.open_media_settings(cx)))
-                            .when(!narrow, |el| {
-                                el.child(
+                    .rounded_full()
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(tr(
+                            "What Media Gen spent today and your limit. Click to change it.",
+                        ))
+                        .build(window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_media_settings(cx)))
+                    .when(!narrow, |el| {
+                        el.child(
+                            div()
+                                .w(px(48.0))
+                                .h(px(4.0))
+                                .rounded_full()
+                                .bg(hsla(p.raised_hover))
+                                .child(
                                     div()
-                                        .w(px(48.0))
-                                        .h(px(4.0))
+                                        .h_full()
+                                        .w(gpui::relative(part))
                                         .rounded_full()
-                                        .bg(hsla(p.raised_hover))
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui::relative(part))
-                                                .rounded_full()
-                                                .bg(hsla(tone)),
-                                        ),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(hsla(tone))
-                                    .whitespace_nowrap()
-                                    .child({
-                                        let spent = format!("${:.2}", self.today_spend_usd);
-                                        let limit = format!("${:.2}", self.daily_cap_usd);
-                                        let spent = [("spent", &*spent), ("limit", &*limit)];
-                                        if narrow {
-                                            tr_args("{spent} of {limit}", &spent)
-                                        } else {
-                                            tr_args("{spent} of {limit} today", &spent)
-                                        }
-                                    }),
-                            ),
-                    )
-                    .child(self.icon_button(
-                        p,
-                        "mg-refresh",
-                        tr("Refresh"),
-                        "titlebar/refresh.svg",
-                        act(|this, _, cx| this.reload(cx)),
-                        cx,
-                    ))
-                    .child(self.icon_button(
-                        p,
-                        "mg-settings",
-                        tr("Providers, keys and limits"),
-                        "titlebar/settings.svg",
-                        act(|this, _, cx| this.open_media_settings(cx)),
-                        cx,
-                    )),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn gallery_search(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        if !self.bar.finds {
-            return self.icon_button(
-                p,
-                "mg-find",
-                tr("Search your gallery"),
-                "titlebar/search.svg",
-                act(|this, window, cx| {
-                    this.bar.finds = true;
-                    this.search_input
-                        .update(cx, |search, cx| search.focus(window, cx));
-                    cx.notify();
-                }),
-                cx,
-            );
-        }
-        h_flex()
-            .w(px(230.0))
-            .h(px(30.0))
-            .pl(px(10.0))
-            .pr(px(2.0))
-            .gap(px(6.0))
-            .rounded_full()
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .child(modal_icon("titlebar/search.svg", 13.0, p.muted))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.search_input)
-                        .with_size(ComponentSize::Small)
-                        .appearance(false)
-                        .bordered(false)
-                        .focus_bordered(false)
-                        .px(px(0.0)),
-                ),
+                                        .bg(hsla(tone)),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(hsla(tone))
+                            .whitespace_nowrap()
+                            .child({
+                                let spent = format!("${:.2}", self.today_spend_usd);
+                                let limit = format!("${:.2}", self.daily_cap_usd);
+                                let spent = [("spent", &*spent), ("limit", &*limit)];
+                                if narrow {
+                                    tr_args("{spent} of {limit}", &spent)
+                                } else {
+                                    tr_args("{spent} of {limit} today", &spent)
+                                }
+                            }),
+                    ),
             )
             .child(self.icon_button(
                 p,
-                "mg-find-off",
-                tr("Close the search"),
-                "titlebar/x.svg",
-                act(|this, window, cx| {
-                    this.bar.finds = false;
-                    this.search_input
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                    this.reload(cx);
-                }),
+                "mg-settings",
+                tr("Providers, keys and limits"),
+                "titlebar/settings.svg",
+                act(|this, _, cx| this.open_media_settings(cx)),
                 cx,
             ))
             .into_any_element()

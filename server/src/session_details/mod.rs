@@ -44,7 +44,9 @@ pub(crate) use background::{
     agent_job_runs, enrich_claude_tasks_latest_activity, stop_support_for_tasks,
 };
 pub(crate) use changes::read_changes;
-pub(crate) use codex::read_codex_running_background_tasks;
+pub(crate) use codex::{
+    read_codex_running_background_tasks, try_read_codex_running_background_tasks,
+};
 pub(crate) use environment::read_environment;
 pub(crate) use gate::claude_task_tools_environment;
 pub(crate) use http::{handle_read_session_details_http, handle_stop_session_background_task_http};

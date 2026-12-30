@@ -1,4 +1,4 @@
-//! State and gxserver RPC calls for the native GPUI Media Gen view (Desktop + Web).
+//! State and gxserver RPC calls of Media Gen (Desktop + Web).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use ghostex_gx_protocol::media_sound::SoundFacts;
 use ghostex_i18n::{tr, tr_args};
-use gpui::{AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, WeakEntity, Window};
+use gpui::{AppContext as _, Context, Entity, Image, ImageFormat, WeakEntity, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
 
@@ -17,6 +17,8 @@ use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout};
 
 pub(super) const GENERATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const THUMBS_AT_ONCE: usize = 24;
+/// The most gxserver answers with (server/src/media/store.rs `list_history`).
+const HISTORY_AT_ONCE: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GenKind {
@@ -65,13 +67,14 @@ pub(super) enum GalleryFilter {
 }
 
 impl GalleryFilter {
-    pub(super) fn kind_param(self) -> Option<&'static str> {
+    /// The Library's kind of file under this tab. An edit starts from any picture, so its tab
+    /// shows them all.
+    pub(super) fn library_kind(self) -> Option<&'static str> {
         match self {
             Self::All => None,
-            Self::Image => Some("image"),
-            Self::Edit => Some("edit"),
-            Self::Video => Some("video"),
-            Self::Audio => Some("audio"),
+            Self::Image | Self::Edit => Some("pictures"),
+            Self::Video => Some("films"),
+            Self::Audio => Some("sounds"),
         }
     }
 }
@@ -85,6 +88,8 @@ pub(super) struct ModelOption {
     pub(super) quality_tier: String,
     pub(super) included_in_plan: bool,
     pub(super) est_cost_usd: Option<f64>,
+    /// The computer doesn't know the price, and the ones here are only a guess.
+    pub(super) price_is_a_guess: bool,
     pub(super) est_cost_per_sec_usd: Option<f64>,
     pub(super) kinds: Vec<String>,
     pub(super) sound: Option<SoundFacts>,
@@ -134,6 +139,11 @@ pub(super) struct GalleryItem {
 }
 
 impl GalleryItem {
+    fn all(answer: &Value) -> Vec<Self> {
+        let rows = answer["items"].as_array().into_iter().flatten();
+        rows.filter_map(Self::from_value).collect()
+    }
+
     fn from_value(v: &Value) -> Option<Self> {
         let id = v.get("id")?.as_str()?.to_string();
         Some(Self {
@@ -169,7 +179,7 @@ impl GalleryItem {
 
     pub(super) fn cost_text(&self) -> String {
         if self.included_in_plan {
-            "Included".to_string()
+            tr("Included").to_string()
         } else {
             let c = self.actual_cost_usd.unwrap_or(self.est_cost_usd);
             format!("${c:.3}")
@@ -179,7 +189,6 @@ impl GalleryItem {
 
 pub(crate) struct MediaGenPage {
     pub(super) app: WeakEntity<GhostexGpuiApp>,
-    pub(crate) focus: FocusHandle,
 
     // Setup snapshot from main computer
     pub(super) main_name: String,
@@ -213,12 +222,13 @@ pub(crate) struct MediaGenPage {
     pub(super) generating: bool,
     pub(super) banner: Option<(bool, String)>,
 
-    // Gallery state
+    // What it made. The Library lists it; the details need more than the Library knows.
     pub(super) filter: GalleryFilter,
-    pub(super) search_input: Entity<InputState>,
     /// Counts the reloads, so that a slow answer never replaces a newer one.
     reloads: u64,
     pub(super) items: Vec<GalleryItem>,
+    /// Something was made or deleted since the Library last asked.
+    pub(super) made: bool,
     pub(super) selected_id: Option<String>,
     pub(super) thumbs: HashMap<String, Arc<Image>>,
     pub(super) thumbs_loading: HashSet<String>,
@@ -237,15 +247,9 @@ impl MediaGenPage {
     ) -> Self {
         let ref_image_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Or paste where it is")));
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search your gallery")));
-
-        super::bar::search_as_typed(&search_input, cx);
-
         Self {
             app,
-            focus: cx.focus_handle(),
-            main_name: "This computer".to_string(),
+            main_name: tr("this computer").to_string(),
             main_state: "here".to_string(),
             pause_message: None,
             today_spend_usd: 0.0,
@@ -272,9 +276,9 @@ impl MediaGenPage {
             generating: false,
             banner: None,
             filter: GalleryFilter::All,
-            search_input,
             reloads: 0,
             items: Vec::new(),
+            made: false,
             selected_id: None,
             thumbs: HashMap::new(),
             thumbs_loading: HashSet::new(),
@@ -290,19 +294,10 @@ impl MediaGenPage {
         let turn = self.reloads;
         self.thumbs_failed.clear();
 
-        let search = self.search_input.read(cx).value().trim().to_string();
-        let kind_param = self.filter.kind_param();
-
         cx.spawn(async move |this, cx| {
             let state_res = gx_rpc(None, "/api/readMediaGen", json!({})).await;
-            let mut hist_params = json!({ "limit": 80 });
-            if let Some(k) = kind_param {
-                hist_params["kind"] = json!(k);
-            }
-            if !search.is_empty() {
-                hist_params["search"] = json!(search);
-            }
-            let hist_res = gx_rpc(None, "/api/listMediaHistory", hist_params).await;
+            let params = json!({ "limit": HISTORY_AT_ONCE });
+            let hist_res = gx_rpc(None, "/api/listMediaHistory", params).await;
 
             let _ = this.update(cx, |page, cx| {
                 if page.reloads != turn {
@@ -313,12 +308,14 @@ impl MediaGenPage {
                 }
                 match hist_res {
                     Ok(hist) => {
-                        let parsed: Vec<GalleryItem> = hist["items"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(GalleryItem::from_value)
-                            .collect();
+                        let mut parsed = GalleryItem::all(&hist);
+                        // An older one that was picked lies further back than this answer goes.
+                        if parsed.len() >= HISTORY_AT_ONCE
+                            && let Some(picked) = page.selected()
+                            && !parsed.iter().any(|item| item.id == picked.id)
+                        {
+                            parsed.push(picked.clone());
+                        }
                         page.items = parsed;
                         if let Some(spend) = hist["todaySpendUsd"].as_f64() {
                             page.today_spend_usd = spend;
@@ -406,6 +403,7 @@ impl MediaGenPage {
                     quality_tier: m["qualityTier"].as_str().unwrap_or("").to_string(),
                     included_in_plan: m["includedInPlan"].as_bool().unwrap_or(false),
                     est_cost_usd: m["estCostUsd"].as_f64(),
+                    price_is_a_guess: m["priceIsAGuess"].as_bool().unwrap_or(false),
                     est_cost_per_sec_usd: m["estCostPerSecUsd"].as_f64(),
                     kinds: m["kinds"]
                         .as_array()
@@ -434,12 +432,61 @@ impl MediaGenPage {
         self.selected_model = None;
         self.typed_model = None;
         self.banner = None;
+        if matches!(kind, GenKind::Edit | GenKind::Video) && self.bar.sources.is_empty() {
+            self.load_sources(cx);
+        }
         cx.notify();
     }
 
     pub(super) fn set_filter(&mut self, filter: GalleryFilter, cx: &mut Context<Self>) {
         self.filter = filter;
-        self.reload(cx);
+        cx.notify();
+    }
+
+    pub(super) fn selected(&self) -> Option<&GalleryItem> {
+        let picked = self.selected_id.as_deref()?;
+        self.items.iter().find(|item| item.id == picked)
+    }
+
+    /// Shows the details of what the Library has as `id`, looking further back in the history
+    /// until it is found.
+    pub(crate) fn select(&mut self, id: String, cx: &mut Context<Self>) {
+        self.copied_note = None;
+        self.selected_id = Some(id.clone());
+        cx.notify();
+        if self.selected().is_some() {
+            self.fetch_missing_thumbs(cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut offset = 0;
+            loop {
+                let params = json!({ "limit": HISTORY_AT_ONCE, "offset": offset });
+                let Ok(answer) = gx_rpc(None, "/api/listMediaHistory", params).await else {
+                    return;
+                };
+                let items = GalleryItem::all(&answer);
+                let more = items.len() >= HISTORY_AT_ONCE;
+                let found = items.into_iter().find(|item| item.id == id);
+                let still = this.update(cx, |page, cx| {
+                    if page.selected_id.as_deref() != Some(id.as_str()) {
+                        return false;
+                    }
+                    let Some(item) = found else {
+                        return more;
+                    };
+                    page.items.push(item);
+                    page.fetch_missing_thumbs(cx);
+                    cx.notify();
+                    false
+                });
+                if !still.unwrap_or(false) {
+                    return;
+                }
+                offset += HISTORY_AT_ONCE;
+            }
+        })
+        .detach();
     }
 
     pub(super) fn generate_now(&mut self, cx: &mut Context<Self>) {
@@ -451,7 +498,7 @@ impl MediaGenPage {
         }
         let prompt = self.prompt_text(cx);
         let source = self.ref_image_input.read(cx).value().trim().to_string();
-        let model = self.first_spec(cx);
+        let model = self.first_spec();
         let missing = if prompt.is_empty() {
             Some(tr("Write what you want first."))
         } else if self.kind == GenKind::Edit && source.is_empty() {
@@ -528,9 +575,14 @@ impl MediaGenPage {
                             if let Some((_, why)) = &mut page.banner {
                                 *why = format!("{so_far} {why}");
                             }
+                            // The next press makes only what is left.
+                            if page.bar.count == count {
+                                page.bar.count = count - made;
+                            }
                         }
-                        // The ones already made stay, also when a later one fails.
-                        if !last || (failed && made > 0) {
+                        // After the last one generation_finished reads the list again.
+                        if !last {
+                            page.made = true;
                             page.reload(cx);
                         }
                     })
@@ -550,6 +602,7 @@ impl MediaGenPage {
     ) {
         let page = self;
         page.generating = false;
+        page.made = true;
         match res {
             Ok(val) => {
                 let new_id = val
@@ -562,24 +615,23 @@ impl MediaGenPage {
                     match fb {
                         Some(why) => match val.get("costNote").and_then(Value::as_str) {
                             Some(note) => note.to_string(),
-                            None => format!(
-                                "The first model couldn't make it, so the second one did: {why}"
+                            None => tr_args(
+                                "The first model couldn't make it, so the second one did: {why}",
+                                &[("why", why)],
                             ),
                         },
-                        None => "Saved in your pictures, videos and sounds.".to_string(),
+                        None => tr("Saved in your pictures, videos and sounds.").to_string(),
                     },
                 ));
                 // In a narrow pane the details would cover the gallery.
                 if let Some(id) = new_id.filter(|_| !page.narrow()) {
                     page.selected_id = Some(id);
                 }
-                page.reload(cx);
             }
-            Err(err) => {
-                page.banner = Some((false, err.to_string()));
-                cx.notify();
-            }
+            Err(err) => page.banner = Some((false, err.to_string())),
         }
+        cx.notify();
+        page.reload(cx);
     }
 
     /// The pictures an edit or a video can start from, whatever the gallery shows now.
@@ -589,11 +641,8 @@ impl MediaGenPage {
             else {
                 return;
             };
-            let sources = answer["items"]
-                .as_array()
+            let sources = GalleryItem::all(&answer)
                 .into_iter()
-                .flatten()
-                .filter_map(GalleryItem::from_value)
                 .filter(|item| item.is_picture() && item.file_path.is_some())
                 .take(24)
                 .collect();
@@ -615,6 +664,7 @@ impl MediaGenPage {
                         page.selected_id = None;
                     }
                     page.thumbs.remove(&id);
+                    page.made = true;
                     crate::app::sound_player::stop_sound(&sound_key(&id), cx);
                     page.reload(cx);
                 }
@@ -646,7 +696,7 @@ impl MediaGenPage {
     fn fetch_missing_thumbs(&mut self, cx: &mut Context<Self>) {
         let room = THUMBS_AT_ONCE.saturating_sub(self.thumbs_loading.len());
         let mut to_fetch: Vec<String> = Vec::new();
-        for item in self.items.iter().chain(&self.bar.sources) {
+        for item in self.selected().into_iter().chain(&self.bar.sources) {
             if to_fetch.len() == room {
                 break;
             }

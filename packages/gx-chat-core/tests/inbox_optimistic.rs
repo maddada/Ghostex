@@ -436,7 +436,7 @@ fn live_page_submit_survives_stale_snapshots_queue_drain_and_reconnect() {
         .contains(&"work-ask:W1:Q10".to_string()));
     assert_eq!(host.ping_count(), 2);
 
-    // Click "Send to agent" on the Live page -> optimistic hide in the exact same frame.
+    // Click "Send" on the Live page -> optimistic hide in the exact same frame.
     host.action(json!({
         "type": "pageSubmitPending",
         "pageId": "page-alpha",
@@ -555,6 +555,56 @@ fn live_page_submit_failure_restores_row_and_emits_error() {
         "failure should emit an error toast, got {:?}",
         host.toasts
     );
+}
+
+/// The page's Send went through while cards on it still wait for the reader: the row comes back with
+/// what the server says next, and nothing is said to have failed.
+#[test]
+fn live_page_sent_with_cards_left_open_keeps_its_row() {
+    let mut host = TestHost::new("local");
+    let row = "dock-questions:page-gamma".to_string();
+    let frame = |version: u64, status: &str| {
+        json!({
+            "inboxVersion": version,
+            "resourceIndex": [page_resource("page-gamma", "Triage", status, false)],
+        })
+    };
+    host.send_snapshot_frame(1, Some("agent-1"), frame(1, "waiting"));
+    host.action(json!({
+        "type": "pageSubmitPending",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "atMs": T0,
+    }));
+    assert!(!host.dock_row_keys().contains(&row), "gone with the press");
+
+    host.action(json!({
+        "type": "pageSubmitSettled",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "leftOpen": true,
+    }));
+    host.send_state_frame(frame(2, "waiting"));
+    assert!(host.dock_row_keys().contains(&row));
+    assert_eq!(host.ping_count(), 1);
+    assert!(host.toasts.is_empty(), "{:?}", host.toasts);
+
+    // The cards left on it are answered later: over for good, also behind an older frame.
+    host.action(json!({
+        "type": "pageSubmitPending",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "atMs": T0 + 1_000,
+    }));
+    host.action(json!({
+        "type": "pageSubmitSettled",
+        "pageId": "page-gamma",
+        "seenOnly": false,
+        "leftOpen": false,
+    }));
+    host.send_state_frame(frame(3, "waiting"));
+    assert!(!host.dock_row_keys().contains(&row));
+    assert_eq!(host.ping_count(), 0);
 }
 
 /// 3. Out-of-order `inboxVersion` updates are rejected, while a gxserver restart (higher `epoch`)

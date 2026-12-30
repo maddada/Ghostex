@@ -24,8 +24,8 @@ pub(crate) fn agents_did() -> Section {
 /// CDXC:Security 2026-11-10 DECISION:
 /// User (Q2140 = B): "add a toggle to require touch id/pin etc for access but disabled by default, add it to security" (since Q795 on Settings > Permissions). Approving what still asks (a new phone or computer, a guest's message, an agent turning Easy Connect on) is a plain Approve; with this on, the approving device first asks for Touch ID or the Mac password, Windows Hello or the Windows password, the Linux password, or the phone's Face ID or fingerprint. gxserver keeps it per computer, so every device approving for that computer follows it (`/api/securityStatus` `requirePresence`).
 ///
-/// "What always asks you": how the user approves, and the read-only list drawn from
-/// `ghostex_gx_protocol::approval::STILL_ASKS` (Q2173).
+/// "What always asks you": how the user approves, and a link to the list in the docs. `stillAsks`
+/// is a search row only, so what asks is still found by name.
 pub(crate) fn always_asks() -> Section {
     section(
         "stillAsks",

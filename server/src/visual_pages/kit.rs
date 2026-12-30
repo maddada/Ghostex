@@ -1,5 +1,8 @@
 //! The question kit every published page carries: an agent writes its questions as markup and the
 //! kit draws them the same way on every page.
+//! Whenever you change `KIT_STYLE` or `KIT_SCRIPT` (or any file included into them), bump
+//! `KIT_REV` in `server/src/visual_pages/builtin.rs` so computers relaying pages from an older
+//! connected computer upgrade them to your fix.
 //!
 //! ```html
 //! <gx-questions>
@@ -242,12 +245,12 @@ gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-pa
 .gx-options{display:grid;gap:14px;align-items:stretch;grid-template-columns:repeat(auto-fit,minmax(max(min(100%,var(--gx-option-min,250px)),calc(50% - 7px)),1fr))}
 gx-wide>.gx-options{width:100%}
 .gx-options>*{min-width:0;margin:0}
-.gx-options>[data-question][data-choice]{display:flex;flex-direction:column;gap:10px}
+.gx-options>[data-question][data-choice]:not([data-gx-solo]){display:flex;flex-direction:column;gap:10px}
 .gx-ribbon,.gx-rec{display:inline-flex;flex:none;align-items:center;gap:4px;font:500 12px/18px var(--font-sans);letter-spacing:0;text-transform:none;color:var(--gx-muted);white-space:nowrap}
 .gx-ribbon::before,.gx-rec::before{content:"\2605";font-size:10px;color:color-mix(in srgb,var(--gx-pick) 75%,transparent)}
 /* A card with no Pick button (`attachPick`, KIT_SCRIPT, gives the others a star) says Recommended on its first line; its neighbours in the row keep the same line empty, so every title starts at the same height. */
 .gx-ribbon{order:-1;align-self:flex-start;line-height:16px}
-.gx-options:has(>*>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
+.gx-options:has(>*:not([data-gx-solo])>.gx-ribbon:not(.gx-starred))>[data-question][data-choice]:not([data-gx-solo]):not(:has(>.gx-ribbon:not(.gx-starred)))::before{content:"";display:block;height:16px;order:-1}
 .gx-chips{display:flex;flex-wrap:wrap;gap:6px}
 .gx-chip{display:inline-flex;flex:none;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;border:1px solid var(--gx-line-strong);background:transparent;color:var(--gx-text);font-size:12px;line-height:1.5;white-space:nowrap}
 .gx-chip b,.gx-stat b{color:var(--gx-fg);font-weight:650}
@@ -256,10 +259,10 @@ gx-wide>.gx-options{width:100%}
 .gx-stat small{display:block;font-size:10px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--gx-muted)}
 .gx-stat b{display:block;font-size:15px;line-height:1.35;text-wrap:balance;font-variant-numeric:tabular-nums}
 /* In an option card the numbers it is judged by are one quiet line under a hairline, not boxed tiles. */
-:is(.gx-options,[data-question][data-choice]) .gx-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:auto;padding-top:9px;border-top:1px solid var(--gx-line)}
-:is(.gx-options,[data-question][data-choice]) .gx-stat{display:inline-flex;align-items:baseline;gap:5px;padding:0;border:0;border-radius:0;background:none}
-:is(.gx-options,[data-question][data-choice]) .gx-stat small{display:inline;font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none}
-:is(.gx-options,[data-question][data-choice]) .gx-stat b{display:inline;font-size:12.5px;line-height:1.5;font-weight:600}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stats{display:flex;flex-wrap:wrap;gap:2px 14px;margin-top:auto;padding-top:9px;border-top:1px solid var(--gx-line)}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat{display:inline-flex;align-items:baseline;gap:5px;padding:0;border:0;border-radius:0;background:none}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat small{display:inline;font-size:12.5px;font-weight:400;letter-spacing:0;text-transform:none}
+:is(.gx-options,[data-question][data-choice]:not([data-gx-solo])) .gx-stat b{display:inline;font-size:12.5px;line-height:1.5;font-weight:600}
 /* An option's trade-offs: one short line each, + for what it gains and − for what it costs. */
 .gx-pc{list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:14px}
 .gx-pc>li{display:flex;gap:8px;margin:0}
@@ -275,7 +278,7 @@ gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(-
 .gx-example-bar>.gx-example-restart{margin-left:auto;height:28px;background:transparent;border-color:transparent;color:var(--gx-muted)}
 .gx-example-bar>.gx-example-restart:hover{color:var(--gx-fg);background:color-mix(in srgb,var(--gx-fg) 6%,transparent)}
 .gx-figure{display:flex;flex-direction:column;gap:10px}
-.gx-figure>img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
+.gx-figure>img{display:block;box-sizing:border-box;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
 .gx-figure figcaption{font-size:13px;line-height:1.5;color:var(--gx-muted)}
 .gx-frame{max-width:100%;overflow-x:auto;padding-bottom:4px}
 /* A mockup narrower than its frame sits in the middle; one that is wider starts at the left edge and scrolls. */
@@ -386,6 +389,36 @@ html[data-gx-theme=light] .gx-change-drawer{background:#fff;box-shadow:0 10px 32
 .gx-change-drawer:focus-within{border-color:color-mix(in srgb,var(--gx-fg) 30%,transparent)}
 /* It shows at once and only hides late: an invisible box cannot take the keyboard. */
 .gx-change-drawer[hidden]{opacity:0;visibility:hidden;transform:translateY(10px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+/* Write notes drawer: desktop wears the reply box look; phone wears a compact 3-line floating text box above the Send bar (CDXC:LivePages 2026-12-30). */
+.gx-notes-drawer{position:fixed;z-index:42;left:max(16px,var(--gx-view-left,0px));right:max(16px,var(--gx-view-right,0px));bottom:max(20px,env(safe-area-inset-bottom,0px));max-width:var(--gx-text-width);max-height:calc(100vh - 70px);margin:0 auto;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--gx-line-strong);border-radius:18px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:0 10px 32px rgba(5,5,5,.32);color:var(--gx-fg);font:13px/1.45 var(--font-sans);transition:opacity .18s ease,transform .18s ease}
+html[data-gx-theme=light] .gx-notes-drawer{background:#fff;box-shadow:0 10px 32px rgba(5,5,5,.16)}
+.gx-notes-drawer:focus-within{border-color:color-mix(in srgb,var(--gx-fg) 30%,transparent)}
+.gx-notes-drawer[hidden]{opacity:0;visibility:hidden;transform:translateY(10px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+.gx-notes-drawer .gx-notes-input.gx-box{width:100%;min-height:56px;max-height:38vh;margin:0;padding:6px 8px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--gx-fg);font:14px/1.5 var(--font-sans);overflow-y:auto;resize:none;outline:none}
+.gx-notes-drawer .gx-notes-input.gx-box.gx-empty::before{top:6px;left:8px;right:8px}
+.gx-notes-x{display:none}
+.gx-notes-foot{display:flex;align-items:center;gap:6px}
+.gx-notes-hint{flex:1;min-width:0;font-size:12px;color:var(--gx-muted);overflow-wrap:anywhere;padding:0 4px}
+.gx-notes-hint.gx-error{color:var(--destructive)}
+.gx-notes-close,.gx-notes-attach,.gx-notes-mic,.gx-notes-done{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;box-sizing:border-box;padding:0;border:0;border-radius:15px;cursor:pointer;flex:none}
+.gx-notes-close,.gx-notes-attach,.gx-notes-mic{background:color-mix(in srgb,var(--gx-fg) 8%,transparent);color:var(--gx-muted)}
+.gx-notes-close:hover:not(:disabled),.gx-notes-attach:hover:not(:disabled),.gx-notes-mic:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent);color:var(--gx-fg)}
+.gx-notes-mic.gx-mic-on,.gx-notes-mic.gx-mic-on:hover:not(:disabled){color:var(--destructive);background:color-mix(in srgb,var(--destructive) 14%,transparent)}
+.gx-notes-mic.gx-mic-busy svg{animation:gx-mic-spin 1s linear infinite}
+.gx-notes-done{background:var(--gx-control);color:var(--gx-bg)}
+.gx-notes-done:hover:not(:disabled){opacity:.9}
+.gx-notes-foot button svg{width:15px;height:15px;pointer-events:none}
+.gx-notes-foot button:focus-visible,.gx-notes-x:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+.gx-notes-foot button[hidden]{display:none}
+html[data-gx-bar=bottom] .gx-notes-drawer{left:calc(var(--gx-view-left,0px) + 12px);right:calc(var(--gx-view-right,0px) + 12px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);padding:6px;border-radius:14px;gap:0}
+html[data-gx-bar=bottom] .gx-notes-drawer .gx-notes-input.gx-box{min-height:76px;max-height:76px;padding:6px 34px 6px 8px;font:15px/21px var(--font-sans);overflow-y:auto}
+html[data-gx-bar=bottom] .gx-notes-drawer .gx-notes-input.gx-box.gx-empty::before{top:6px;left:8px;right:34px}
+html[data-gx-bar=bottom] .gx-notes-x{display:inline-flex;align-items:center;justify-content:center;position:absolute;top:6px;right:6px;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-muted);cursor:pointer;z-index:1}
+html[data-gx-bar=bottom] .gx-notes-x:hover{background:color-mix(in srgb,var(--gx-fg) 15%,transparent);color:var(--gx-fg)}
+html[data-gx-bar=bottom] .gx-notes-x svg{width:14px;height:14px;pointer-events:none}
+html[data-gx-bar=bottom] .gx-notes-foot{display:none}
+html[data-gx-bar=bottom][data-gx-tight] .gx-notes-drawer{bottom:calc(var(--gx-bar-bottom,46px) + var(--gx-keyboard,0px) + 4px);padding:4px}
+html[data-gx-bar=bottom][data-gx-tight] .gx-notes-drawer .gx-notes-input.gx-box{min-height:44px;max-height:calc(100vh - var(--gx-bar-bottom,46px) - var(--gx-keyboard,0px) - 20px)}
 .gx-change-input{width:100%;min-height:52px;box-sizing:border-box;resize:none;field-sizing:content;max-height:40vh;padding:6px 8px;border:0;background:none;color:var(--gx-fg);font:14px/1.5 var(--font-sans);outline:none}
 .gx-change-foot{display:flex;align-items:center;gap:8px}
 .gx-change-hint{flex:1;min-width:0;color:var(--gx-muted);overflow-wrap:anywhere}
@@ -523,8 +556,7 @@ html[data-gx-bar=bottom]{scroll-padding-bottom:calc(var(--gx-bar-bottom,57px) + 
 html[data-gx-bar=top] body{border-top:42px solid transparent}
 html[data-gx-bar=bottom] body{border-bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard-room,0px)) solid transparent}
 html[data-gx-bar] body>.gx-send{position:fixed;left:0;right:0;z-index:40;box-sizing:border-box;flex-wrap:nowrap;gap:6px;margin:0;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--background);font:500 12px/1.3 var(--font-sans);color:var(--gx-text)}
-html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 8px;justify-content:flex-end;border-bottom:1px solid transparent}
-html[data-gx-bar=top][data-gx-controls=right] body>.gx-send{justify-content:flex-start}
+html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 10px;justify-content:flex-start;border-bottom:1px solid transparent}
 html[data-gx-bar=top][data-gx-bar-empty]{--gx-bar-over:0px;scroll-padding-top:12px}
 html[data-gx-bar=top][data-gx-bar-empty] body>.gx-send{visibility:hidden}
 html[data-gx-bar=top][data-gx-scrolled] body>.gx-send{border-bottom-color:var(--gx-line)}
@@ -536,48 +568,65 @@ body>.gx-send>.gx-send-count,body>.gx-send>.gx-send-status{padding:0 2px 0 4px;f
 body>.gx-send>.gx-send-status{display:none}
 body>.gx-send.gx-said>.gx-send-count{display:none}
 body>.gx-send.gx-said>.gx-send-status:not(:empty){display:block}
-body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:26px;margin:0;padding:0 11px;border:0;border-radius:13px;font:500 12px/26px var(--font-sans);white-space:nowrap}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
-html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:rgba(0,0,0,.07)}
-html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-send-button,.gx-bar-more){height:26px;margin:0;padding:0 11px;border:0;border-radius:13px;font:500 12px/26px var(--font-sans);white-space:nowrap}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
+html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more){background:rgba(0,0,0,.07)}
+html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more,.gx-send-button):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
-body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
-/* The count at the left edge, the buttons at the right end, or in the middle on a phone held on its side (`sideways` in kit/send_bar.js), whatever the count says: what happened to a send breaks into lines beside them (its full words stand above the bar). */
-html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto);gap:0}
-html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr)}
-html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:6px}
+html[data-gx-bar=top] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more),html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes){display:none!important}
+/* Unified subtle split button in the top bar (browser / Files view): one smooth pill with an inset 1px divider line. */
+.gx-split{display:none;align-items:center;height:26px;border-radius:13px;background:var(--gx-control);color:var(--gx-bg);overflow:hidden;flex:none;margin-left:auto}
+html[data-gx-bar=top] body>.gx-send>.gx-split{display:inline-flex}
+.gx-split[hidden]{display:none!important}
+.gx-split>.gx-send-button{height:100%;margin:0;padding:0 12px;border:0;border-radius:0;background:transparent;color:inherit;font:500 12px/26px var(--font-sans);white-space:nowrap}
+.gx-split.gx-split-has-menu>.gx-send-button{padding:0 9px 0 12px}
+.gx-split>.gx-send-button:hover:not(:disabled),.gx-split>.gx-split-toggle:hover:not(:disabled),.gx-split>.gx-split-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--gx-bg) 10%,transparent);opacity:1}
+.gx-split-line{width:1px;height:13px;flex:none;border-radius:1px;background:color-mix(in srgb,var(--gx-bg) 18%,transparent)}
+.gx-split-toggle{display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 8px 0 6px;border:0;border-radius:0;background:transparent;color:inherit;cursor:pointer;flex:none}
+.gx-split-toggle>svg{width:12px;height:12px;opacity:.85;pointer-events:none}
+.gx-split-toggle:disabled{opacity:.5;cursor:default}
+.gx-split>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:-2px}
+.gx-split-line[hidden],.gx-split-toggle[hidden]{display:none!important}
+/* The count at the left edge, the ⋯ button and Send at the right end (or in the middle on a phone held on its side, `sideways` in kit/send_bar.js). */
+html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(2,auto);gap:0}
+html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(2,auto) minmax(0,1fr)}
+html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:8px}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){grid-column:1;justify-self:start;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-send-status{padding:0;line-height:13px;white-space:normal}
-html[data-gx-bar=bottom] body>.gx-send>.gx-ask-changes{grid-column:2}
-html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:3}
-html[data-gx-bar=bottom] body>.gx-send>.gx-send-button{grid-column:4;margin-right:0}
-html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
+html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:2}
+html[data-gx-bar=bottom] body>.gx-send>.gx-send-button{grid-column:3;margin-right:0}
+html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
 html[data-gx-bar=bottom][data-gx-tight] body>.gx-send{padding-top:3px;padding-bottom:3px}
-html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:30px;line-height:30px}
+html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>:is(.gx-send-button,.gx-bar-more){height:30px;line-height:30px}
 /* The seam between the window's row and the page, once something scrolled under it. */
 .gx-bar-line{display:none}
 html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:fixed;top:0;left:0;right:0;z-index:40;height:1px;background:var(--gx-line);pointer-events:none}
-/* What opens from the bar: right under it, or right above it on a phone. */
-.gx-bar-panels{position:fixed;z-index:41;top:4px;right:8px;width:min(400px,calc(100% - 16px));display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font:13px/1.45 var(--font-sans)}
+/* What opens from the bar: right under the split button at the top right, or right above the bottom bar on a phone. */
+.gx-bar-panels{position:fixed;z-index:43;top:4px;right:8px;width:min(400px,calc(100% - 16px));display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font:13px/1.45 var(--font-sans)}
 .gx-bar-panels>*{pointer-events:auto;box-sizing:border-box;width:100%;border:1px solid var(--gx-line-strong);border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--gx-text)}
 .gx-bar-panels>[hidden]{display:none}
-html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
-html[data-gx-bar=top] .gx-bar-panels{top:46px}
+html[data-gx-bar=top] .gx-bar-panels{top:46px;left:auto;right:10px;align-items:flex-end}
 html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - var(--gx-view-left,0px) - var(--gx-view-right,0px) - 28px));margin:0 auto;align-items:flex-end}
 /* No room for both: what opened lies over the bar until it closes. */
 html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 3px)}
 .gx-bar-note{padding:10px 14px;overflow-wrap:anywhere}
 .gx-bar-note.gx-error{border-color:color-mix(in srgb,var(--destructive) 45%,transparent);color:var(--gx-fg)}
-.gx-bar-panels>.gx-bar-menu{width:210px;padding:5px;display:flex;flex-direction:column}
+.gx-bar-panels>.gx-bar-menu{width:272px;padding:6px;display:flex;flex-direction:column;gap:2px}
+html[data-gx-bar=bottom] .gx-bar-panels>.gx-bar-menu{width:224px}
 .gx-bar-panels>.gx-bar-menu[hidden]{display:none}
-.gx-bar-menu button{padding:7px 10px;border:0;border-radius:8px;background:none;color:var(--gx-fg);font:13px/1.4 var(--font-sans);text-align:left;cursor:pointer}
+.gx-bar-menu button{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--gx-fg);font:500 13px/1.35 var(--font-sans);text-align:left;cursor:pointer}
+.gx-bar-menu button>svg{width:15px;height:15px;margin-top:1px;flex:none;color:var(--gx-muted)}
+.gx-bar-menu .gx-menu-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gx-bar-menu .gx-menu-sub{font-size:11.5px;font-weight:400;line-height:1.35;color:var(--gx-muted)}
 .gx-bar-menu button:hover,.gx-bar-menu button:focus-visible{outline:none;background:color-mix(in srgb,var(--gx-fg) 10%,transparent)}
 .gx-bar-menu button:disabled{opacity:.5;cursor:default}
-html[data-gx-bar=bottom] .gx-bar-menu button{padding:12px 14px;font-size:15px}
+html[data-gx-bar=bottom] .gx-bar-menu button{align-items:center;padding:12px 14px;font-size:15px}
+html[data-gx-bar=bottom] .gx-bar-menu button>svg{width:17px;height:17px;margin-top:0}
+html[data-gx-bar=bottom] .gx-bar-menu .gx-menu-sub{display:none}
 /* Ask for changes and Submit on a computer: over the page, in the middle of its column (`--gx-float-middle`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
 html{--gx-float-low:max(24px,env(safe-area-inset-bottom,0px));--gx-float-room:calc(var(--gx-float-tall,34px) + var(--gx-float-low) + 24px)}
 .gx-float{position:fixed;z-index:39;left:var(--gx-float-middle,50%);translate:-50% 0;bottom:var(--gx-float-low);display:flex;gap:8px;width:max-content;max-width:calc(100% - 32px);transition:opacity .18s ease,transform .18s ease}
@@ -586,7 +635,7 @@ html[data-gx-asking] .gx-float{opacity:0;visibility:hidden;transform:translateY(
 html[data-gx-asking=app] .gx-float{transition:none}
 /* What the page's own box covers can be scrolled clear of it. */
 html[data-gx-asking=page][data-gx-float=""] body{border-bottom-width:170px}
-@media (prefers-reduced-motion:reduce){html .gx-float,html .gx-change-drawer,html[data-gx-bar=bottom] body>.gx-send{transition:none!important}}
+@media (prefers-reduced-motion:reduce){html .gx-float,html .gx-change-drawer,html .gx-notes-drawer,html[data-gx-bar=bottom] body>.gx-send{transition:none!important}}
 .gx-float[hidden],.gx-float>[hidden],body>.gx-send>[hidden]{display:none!important}
 .gx-float>:is(.gx-ask-changes,.gx-send-button){height:34px;margin:0;padding:0 16px;border:0;border-radius:17px;font:500 13.5px/34px var(--font-sans);white-space:nowrap;box-shadow:0 5px 16px rgba(5,5,5,.28)}
 /* Submit and Seen are as wide, so Ask for changes stands in the same spot beside either. */
@@ -605,7 +654,7 @@ html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:var(--g
 html[data-gx-bar=top] :is(gx-page,body>gx-questions){padding-top:14px}
 html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:14px}
 html[data-gx-bar] :is(gx-page,body>gx-questions){padding-bottom:28px}
-html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer){display:none!important}
+html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer,.gx-notes-drawer){display:none!important}
 html[data-gx-thumbnail] body{border-top:0!important;border-bottom:0!important}
 /* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24).
    CDXC:Sharing 2026-12-26 WHY: the names scroll away with the page's top; pinned, they covered the letters at the questions (people.css), which are there to be clicked. While someone's answers are open they stay, for Back. */
@@ -632,6 +681,7 @@ html[data-gx-controls=left] .gx-outside-bar{left:var(--gx-controls-inset,18px);r
     include_str!("kit/people.css"),
     include_str!("kit/section_numbers.css"),
     include_str!("kit/question_list.css"),
+    include_str!("kit/clear_picks.css"),
     include_str!("kit/print.css"),
     "</style>",
 );
@@ -889,10 +939,9 @@ if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
 var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
 function showTip(target){
-  var label=target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+  var label=target.getAttribute("data-gx-tip"),keys=(target.getAttribute("data-gx-tip-keys")||"").trim();if(!label&&!keys||target.disabled||!document.body)return;
   /* The window draws the bar and its tooltips itself (kit/send_bar.js). */
   if(target.closest(".gx-send")&&document.documentElement.getAttribute("data-gx-bar")==="window")return;
-  var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
   var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
   /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
   if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
@@ -936,8 +985,29 @@ document.addEventListener("keydown",function(e){if(e.key==="Escape")hideTip();},
 window.__ghostexTips={refresh:function(target){if(target&&target===tipFor)showTip(target);}};
 
 function labelText(node){var c=node.cloneNode(true);c.querySelectorAll("small").forEach(function(s){s.remove();});return c.textContent.replace(/\s+/g," ").trim();}
-/* The choices of a question that has mockups tied to it, in the order those mockups appear on the page, so the list below always reads like the variants above it. A mockup matches a choice by its value or label (a bare letter is only known once the choices are lettered, so it cannot rank); choices no mockup names keep their order after the matched ones. A single non-row card tied to one choice is ignored (bindOptions attaches no Pick button to it). */
-function inVariantOrder(els,key,tag){
+/* CDXC:LivePages 2026-12-30 DECISION:
+   User, seeing a star and "Picked" on a Merge-it page ("Again, I see a picker here, even though there's nothing to pick. It just says 'merge,' so why do you show me a picker on this one?"): a question that is only a yes/change verdict (Merge it?, Build it?, Seen, single-choice acknowledgement) never shows Pick, Picked, a star or an option frame at a picture, however the agent wrote the page (one picture, several pictures on the same choice, a tie on "change", or ties on both "approve" and "change"). Exactly one yes choice plus one or more no/change choices (or a single choice alone) counts as a verdict, so competing options like "Ship A / Ship B / Wait" or "Update the header / Change the footer" keep Pick buttons. */
+var LETTERED=/^(?:(?:option|variant|choice|design|idea|proposal)\s+)?([A-Za-z])(?:[.):]|\s+[\u2013\u2014-])(?:\s+|$)(.*)$/i;
+var VERDICT_YES=/^(?:(?:yes|yep|yeah|sure|ok|okay|lgtm|ready|seen|got\s+it|understood|noted|done|looks?\s+(?:good|right)|good\s+to\s+go|approve\w*|accept\w*|merge|ship|land|build|repair|fix|apply|go\s+ahead|proceed|continue|do\s+it|start\s+it|make\s+it|add\s+it|create\s+it|push\s+it|commit\s+it|open\s+it|send|publish|post|deploy|release|enable|turn\s+on|install|update|upgrade|run\s+it|delete\s+it|remove\s+it|close\s+it|reopen)(?:\b|$)|keep(?:\s+(?:it|this|them|the\s+(?:fix|change|changes|new\b)))?$)/i;
+var VERDICT_NO=/^(?:(?:no|nope|not\s+(?:yet|now|quite|ready|right|good)|wait|hold|pause|defer|later|skip|leave|keep\s+(?:(?:it|this)\s+)?as\s+is|keep\s+(?:the\s+)?(?:current|existing|today|old|previous|original)|do\s+nothing|do\s+not|don['\u2019]?t|cancel|stop|abort|decline|reject|revert|undo|roll\s*back|back\s+(?:it\s+)?out|changes|needs?\s+(?:changes?|work|fixes?)|(?:ask|request)\s+(?:for\s+)?changes?|something['\u2019]?s\s+off|discuss|check\s+first|test\s+first|try\s+first)(?:\b|$)|(?:change|edit|revise|tweak|adjust|redo)(?:\s+(?:it|this|something|anything|a\s+bit|a\s+few\s+things))?(?:\s+first)?$)/i;
+function plainChoice(label){var t=(label||"").replace(/\s+/g," ").trim(),m=t.match(LETTERED);return m&&m[2]?m[2].trim():t;}
+function isVerdictLabels(labels,multiple){
+  if(multiple||!labels.length||labels.length>4)return false;
+  if(labels.length===1)return true;
+  var yes=0,no=0;
+  for(var i=0;i<labels.length;i++){
+    var t=plainChoice(labels[i]);
+    if(!t)return false;
+    var y=VERDICT_YES.test(t),n=VERDICT_NO.test(t);
+    if(!y&&!n)return false;
+    if(n)no++;else yes++;
+  }
+  return yes===1&&no>=1;
+}
+function isVerdict(q){return isVerdictLabels(q.choices.map(function(c){return c.label;}),q.multiple);}
+/* The choices of a question that has mockups tied to it, in the order those mockups appear on the page, so the list below always reads like the variants above it. A mockup matches a choice by its value or label (a bare letter is only known once the choices are lettered, so it cannot rank); choices no mockup names keep their order after the matched ones. A single non-row card tied to one choice or any card tied to a verdict question is ignored (bindOptions attaches no Pick button to it). */
+function inVariantOrder(els,key,tag,multiple){
+  if(isVerdictLabels(els.map(labelText),multiple))return els;
   var wanted=[],rows=0,cards=[];
   Array.prototype.forEach.call(document.querySelectorAll("[data-question][data-choice],"+ROW_SEL),function(node){
     if(node.closest("gx-question"))return;
@@ -983,7 +1053,7 @@ function question(qe,index,used,changed){
   function answered(given){if(given)qe.classList.add("gx-answered");else qe.classList.add("gx-unanswered");}
   var choiceEls=[],desc=el("div","gx-q-desc");
   kids(qe).forEach(function(node){if(node.nodeName==="GX-CHOICE")choiceEls.push(node);else desc.append(node);});
-  choiceEls=inVariantOrder(choiceEls,key,(tag||"").trim());
+  choiceEls=inVariantOrder(choiceEls,key,(tag||"").trim(),multiple);
   qe.textContent="";qe.append(head);
   linkText(desc);if(desc.textContent.trim()||desc.querySelector("img,svg,canvas,table,select"))qe.append(desc);
   if(menus){
@@ -1041,7 +1111,7 @@ function question(qe,index,used,changed){
     button.type="button";button.setAttribute("role",multiple?"checkbox":"radio");button.setAttribute("aria-checked","false");
 
     nodes.forEach(function(node){body.append(node);});
-    button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));if(recommended)button.append(star());list.append(button);
+    button.append(el("span","gx-mark"),body);if(recommended)button.append(star());button.append(el("span","gx-letter",letter));list.append(button);
     var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
     button.addEventListener("click",function(){legacyOther=false;var on=!c.on(),left=on&&!multiple?choices.filter(function(o){return o.on();})[0]:null,at=left&&pieceAt(left.button);if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);if(at)slide(left.button,button,at);notify();});
@@ -1104,8 +1174,8 @@ function attachPick(node,heading,c,q){
 /* A mockup tied to a choice (`data-question` + `data-choice`): a Pick button by its title that
    clicks that choice. It has no note box (User 2026-10-30).
    CDXC:LivePages 2026-12-29 DECISION:
-   User, on "Add Antigravity on connected computers" where one screenshot was tied to "Merge it" so only that picture showed a star and "Picked" ("there's no picks here, just merge it, but i see pick it i dont get it"): when only one of a question's choices has a tied drawing, attach no star and no Pick/Picked button so pages already sent look right too. */
-function bindOptions(questions,orphans){
+   User, on "Add Antigravity on connected computers" where one screenshot was tied to "Merge it" so only that picture showed a star and "Picked" ("there's no picks here, just merge it, but i see pick it i dont get it"): when only one of a question's choices has a tied drawing, or the question is only a yes/change verdict (Merge it?, Build it?, Seen), attach no star, no Pick/Picked button and no option card frame so pages already sent look right too, and report the needless ties in `badTies` so `ghostex visual check` tells agents not to write them. */
+function bindOptions(questions,orphans,badTies){
   var matched=[],byQ=[];
   cardNodes().forEach(function(node){
     var asked=(node.getAttribute("data-question")||"").trim(),wanted=(node.getAttribute("data-choice")||"").trim();
@@ -1121,10 +1191,14 @@ function bindOptions(questions,orphans){
     if(!entry){entry={q:q,choices:[]};byQ.push(entry);}
     if(entry.choices.indexOf(c)<0)entry.choices.push(c);
   });
-  var multi=byQ.filter(function(x){return x.choices.length>=2;}).map(function(x){return x.q;});
-  var found=[];
+  var multi=byQ.filter(function(x){return x.choices.length>=2&&!isVerdict(x.q);}).map(function(x){return x.q;});
+  var found=[],flagged=[];
   matched.forEach(function(m){
-    if(multi.indexOf(m.q)<0){m.node.setAttribute("data-gx-solo","");return;}
+    if(multi.indexOf(m.q)<0){
+      m.node.setAttribute("data-gx-solo","");
+      if(badTies&&flagged.indexOf(m.q)<0){flagged.push(m.q);badTies.push({question:m.q.key,tag:m.q.tag,title:m.q.title,verdict:isVerdict(m.q)});}
+      return;
+    }
     found.push(attachPick(m.node,cardHeading(m.node),m.c,m.q));
   });
   return found;
@@ -1133,28 +1207,38 @@ function bindOptions(questions,orphans){
    User, on a question page whose variants were not tied to its choices: "PLEASE for inline htmls we must show the pick button on the top right so i can pick one easily instead of having to pick below". An agent can forget `data-question` / `data-choice`, so the kit ties the variants itself when a question has none: a heading above the question (after the previous question, so only the mockups it asks about) that starts with a choice's letter ("A. Same layout") or reads as its label gets that choice's Pick button, exactly like a tied variant. A heading that already has a Pick, matches nothing or matches two choices (or a choice another heading also matches) stays untouched: a wrong Pick is worse than none. A question under mockups that still gets no Pick is listed in `window.__ghostexKit.untied`, which `ghostex show` and `ghostex visual check` (server/src/ghostex_cli/visual_page_check/) tell the author about.
    2026-11-15: "under mockups" means at least two mockup-sized blocks (160×80px or more, counted innermost) above the question, or a heading lettered like a choice. Any svg, logo or single card used to count, so list pages with icons got the warning and their authors worked around it (CSS-masked logos, questions moved into row cards). */
 /* CDXC:LivePages 2026-12-29 DECISION:
-   User ("Repair both cases", Q3565, #3208; and "Add Antigravity on connected computers"): `ghostex visual build` writes `data-plain` on plain `<gx-question>` choices it lettered itself so the one-picture `combined` rule leaves them alone; `data-gx-no-pick` on a figure or wrapper (such as before-and-after pairs or a report section's own pictures) keeps context pictures out of `inner`; and pictures of finished work above one verdict question about all of them ("Merge it?" / "Change something", Yes / No, "Repair it?" / "Leave it") pass without any Pick button. Real designs to choose between without a Pick button stay refused. */
-var LETTERED=/^(?:(?:option|variant|choice|design|idea|proposal)\s+)?([A-Za-z])(?:[.):]|\s+[\u2013\u2014-])(?:\s+|$)(.*)$/i;
+   User ("Repair both cases", Q3565, #3208; and "Add Antigravity on connected computers"): `ghostex visual build` writes `data-plain` on plain `<gx-question>` choices it lettered itself so the one-picture `combined` rule leaves them alone; `data-gx-no-pick` on a figure or wrapper (such as before-and-after pairs or a report section's own pictures) keeps context pictures out of `inner`; and pictures of finished work above one verdict question about all of them ("Merge it?" / "Change something", Yes / No, "Build it?", "Repair it?" / "Leave it", "Seen") pass without any Pick button. Real designs to choose between without a Pick button stay refused. */
 var MOCKUP_MIN_WIDTH=160,MOCKUP_MIN_HEIGHT=80;
 var MOCKUP="gx-wide,.gx-frame,.gx-figure,figure,img,svg,iframe,canvas,video,[class*=mock i],[class*=variant i],[class*=screen i],[class*=device i]";
 var NO_PICK="[data-gx-no-pick]";
-var VERDICT_YES=/^(?:(?:yes|yep|yeah|sure|ok|okay|lgtm|ready|looks?\s+good|good\s+to\s+go|approve\w*|accept\w*|merge|ship|land|repair|fix|apply|go\s+ahead|proceed|continue|do\s+it|send|publish|post|deploy|release|enable|turn\s+on|install|update|upgrade|run\s+it|delete\s+it|remove\s+it|close\s+it|reopen)(?:\b|$)|keep(?:\s+(?:it|this|them|the\s+(?:fix|change|changes|new\b)))?$)/i;
-var VERDICT_NO=/^(?:no|nope|not\s+(?:yet|now|quite|ready|right|good)|wait|hold|pause|defer|later|skip|leave|keep\s+(?:(?:it|this)\s+)?as\s+is|keep\s+(?:the\s+)?(?:current|existing|today|old|previous|original)|do\s+nothing|do\s+not|don['\u2019]?t|cancel|stop|abort|decline|reject|revert|undo|roll\s*back|back\s+(?:it\s+)?out|change|changes|needs?\s+(?:changes?|work|fixes?)|ask\s+for\s+changes|edit|revise|tweak|adjust|redo|discuss|check\s+first|test\s+first|try\s+first)(?:\b|$)/i;
-function plainChoice(label){var t=(label||"").replace(/\s+/g," ").trim(),m=t.match(LETTERED);return m&&m[2]?m[2].trim():t;}
-function isVerdict(q){
-  if(q.multiple||q.choices.length<2||q.choices.length>4)return false;
-  var yes=0,no=0;
-  for(var i=0;i<q.choices.length;i++){
-    var t=plainChoice(q.choices[i].label);
-    if(!t)return false;
-    var y=VERDICT_YES.test(t),n=VERDICT_NO.test(t);
-    if(!y&&!n)return false;
-    if(n)no++;else yes++;
-  }
-  return yes>=1&&no>=1;
-}
+var BA_BEFORE=/^(?:before|today|current|old|previously)(?:\b|$)/i;
+var BA_AFTER=/^(?:after|new|fixed|repaired|updated|now|with\s+the\s+(?:fix|repair|change))(?:\b|$)/i;
 function norm(text){return(text||"").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();}
-function byLetterAny(m,real){return !!m&&real.some(function(c){return c.letter===m[1].toLowerCase();});}
+function blockLabel(n,before,qe){
+  var fig=n.matches("figure,.gx-figure")?n:n.closest("figure,.gx-figure");
+  var cap=fig&&fig.querySelector("figcaption");
+  if(cap){var t=cap.textContent.replace(/\s+/g," ").trim();if(t)return t;}
+  var p=n;
+  while(p&&p!==document.body){
+    for(var s=p.previousElementSibling;s;s=s.previousElementSibling){
+      if(s===before||s===qe)return "";
+      if(/^H[2-6]$/.test(s.tagName))return s.textContent.replace(/\s+/g," ").trim();
+      if(s.matches(MOCKUP)||s.querySelector(MOCKUP))return "";
+    }
+    p=p.parentElement;
+  }
+  return "";
+}
+function isBeforeAfterPair(inner,before,qe,real){
+  if(inner.length!==2)return false;
+  var b=0,a=0;
+  for(var i=0;i<inner.length;i++){
+    var t=blockLabel(inner[i],before,qe),nt=norm(t);
+    if(!nt||real.some(function(c){return norm(c.label)===nt||norm(c.value)===nt;}))return false;
+    if(BA_BEFORE.test(t))b++;else if(BA_AFTER.test(t))a++;else return false;
+  }
+  return b===1&&a===1;
+}
 function autoTie(questions,explicit){
   var tied=explicit.map(function(o){return o.q;}),options=[],report={auto:[],untied:[]},prev=null;
   var heads=Array.prototype.filter.call(document.querySelectorAll("h2,h3,h4,h5,h6"),function(h){
@@ -1163,14 +1247,14 @@ function autoTie(questions,explicit){
   questions.forEach(function(q){
     var qe=q.el,before=prev;prev=qe;
     var real=q.choices;
-    if(!real.length||tied.indexOf(q)>=0)return;
+    if(!real.length||tied.indexOf(q)>=0||isVerdict(q))return;
     function above(n){return(!before||(before.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING))&&(qe.compareDocumentPosition(n)&Node.DOCUMENT_POSITION_PRECEDING)&&!n.contains(qe);}
-    var hits=[],lettered=false;
+    var hits=[],letteredChoices=[];
     heads.filter(above).forEach(function(h){
       var text=(h.textContent||"").replace(/\s+/g," ").trim(),m=text.match(LETTERED),rest=norm(m?m[2]:text),letter=m?m[1].toLowerCase():"";
-      if(byLetterAny(m,real))lettered=true;
       var byLabel=rest?real.filter(function(c){return norm(c.label)===rest||norm(c.value)===rest;}):[];
       var byLetter=letter?real.filter(function(c){return c.letter===letter;}):[];
+      if(m&&byLetter.length&&letteredChoices.indexOf(byLetter[0])<0)letteredChoices.push(byLetter[0]);
       if(byLabel.length>1||(byLabel.length===1&&byLetter.length&&byLetter[0]!==byLabel[0]))return;
       var c=byLabel[0]||byLetter[0];
       if(c)hits.push({h:h,c:c,text:text});
@@ -1181,15 +1265,16 @@ function autoTie(questions,explicit){
       good.forEach(function(x){options.push(attachPick(x.h,x.h,x.c,q));report.auto.push({question:q.key,heading:x.text,choice:x.c.letter});});
       return;
     }
-    /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo, one picture, context pictures marked `data-gx-no-pick` (such as before-and-after pairs), or pictures of finished work above one verdict question ("Merge it?", Yes/No, "Repair it?") are not choices between variants. */
-    var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
+    /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo, one picture, context pictures marked `data-gx-no-pick` (or an unmarked before-and-after pair), or pictures of finished work above one verdict question ("Merge it?", "Build it?", Yes/No, "Repair it?", "Seen") are not choices between variants. */
+    var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-notes-drawer,.gx-change-drawer,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
     var inner=shown.filter(function(n){return !shown.some(function(o){return o!==n&&n.contains(o);})&&!n.closest(NO_PICK)&&!(n.matches("gx-wide,.gx-figure,figure")&&n.querySelector(NO_PICK));});
     /* 2026-12-06 (Q641): choices lettered like variants ("A. Tabs", "Option B") under one combined picture are variants too, drawn together with no card to pick each from. Choices lettered only by `ghostex visual build` (`data-plain`) and verdict questions are not variants. */
     /* The kit runs before pictures load, so a picture still loading counts as one here (an `<img>` that is not complete has no size yet). */
     var pictures=inner.length||Array.prototype.filter.call(document.querySelectorAll("img"),function(n){return !n.complete&&above(n)&&!n.closest("gx-question,gx-pick,[data-pick],"+NO_PICK);}).length;
-    var verdict=!lettered&&isVerdict(q);
-    var combined=!lettered&&!verdict&&!qe.hasAttribute("data-plain")&&inner.length<2&&pictures>=1&&real.filter(function(c){var m=(c.label||"").replace(/\s+/g," ").trim().match(LETTERED);return !!m&&m[1].toLowerCase()===c.letter;}).length>=2;
-    var under=lettered||(!verdict&&inner.length>=2)||combined;
+    var lettered=letteredChoices.length>=2||(letteredChoices.length>=1&&pictures>=1);
+    var ba=isBeforeAfterPair(inner,before,qe,real);
+    var combined=!lettered&&!qe.hasAttribute("data-plain")&&inner.length<2&&pictures>=1&&real.filter(function(c){var m=(c.label||"").replace(/\s+/g," ").trim().match(LETTERED);return !!m&&m[1].toLowerCase()===c.letter;}).length>=2;
+    var under=lettered||(!ba&&inner.length>=2)||combined;
     if(under)report.untied.push({question:q.key,tag:q.tag,title:q.title,combined:combined});
   });
   return{options:options,report:report};
@@ -1426,9 +1511,11 @@ function tidyCards(questions,ties){
 "#,
     include_str!("kit/send_bar.js"),
     include_str!("kit/steady.js"),
+    include_str!("kit/card_page.js"),
     include_str!("kit/send_one.js"),
     include_str!("kit/people.js"),
     include_str!("kit/question_list.js"),
+    include_str!("kit/clear_picks.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;
@@ -1484,7 +1571,7 @@ function setupTabs(){
     include_str!("kit/mentions.js"),
     include_str!("kit/example.js"),
     include_str!("kit/section_numbers.js"),
-    r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and has the bar every page has (kit/send_bar.js), with Seen where a question page says Submit; it says Send to agent once the reader types a reply, and sends `{"seen": true, "reply": …}` as the answers.
+    r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and has the bar every page has (kit/send_bar.js), with Seen where a question page says Send; it says Send too once the reader types a reply, and sends `{"seen": true, "reply": …}` as the answers.
    CDXC:LivePages 2026-12-27 DECISION: User, of a page without questions, which ended with a wide bar of its own: "i dont like the the experience when the page has this button at the bottom is different than live page that has submit at the bottom pls makje them same / and please show ask for changes in same spot also / and top bar needs to be same between the 2 u know?" So both kinds of page are set up by the same code (`setup`) and share one bar: never give either a bar, a button size or a place of its own. Supersedes the part of the SessionChat 2026-11-11 DECISION (publish.rs) by which the reader scrolls to the end to press it; the reply box stays there.
    CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "One Reply and one Read for a Live page": a Catch up whose own bar has both opens the page with `gx-bar=1`, and the page leaves out its reply box and Seen (`bare`, kit/setup.js) but keeps Ask for changes, which that bar does not have. An older app opens it without, so its page keeps them. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");(document.querySelector("gx-page")||document.body).append(r);setup(r);}

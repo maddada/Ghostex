@@ -45,6 +45,7 @@ pub(super) fn build(
             nesting: Default::default(),
             machine_fold: None,
             thread_of: None,
+            crew_working: false,
         })
         .collect();
     GroupBuild {
@@ -105,6 +106,8 @@ fn view_of(
     let any = || true;
     assemble(AssembleInput {
         placed: &Default::default(),
+        listed_in: &Default::default(),
+        active_facts: &Default::default(),
         plans: &plans,
         builds: &builds,
         meta: &meta,

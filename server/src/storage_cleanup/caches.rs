@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use super::files::{is_older, prune_files_in, prune_tree, remove_file, Since, Tally, DAY};
+use super::files::{is_older, prune_tree, remove_file, Since, Tally, DAY};
 
 /// Screenshots written by `ghostex visual check` into `$TMPDIR/ghostex-visuals` are throwaway
 /// inspection images for agents.
@@ -47,10 +47,15 @@ pub fn visual_checks_dir() -> PathBuf {
     std::env::temp_dir().join("ghostex-visuals")
 }
 
-/// Deletes `ghostex visual check` PNGs in `$TMPDIR/ghostex-visuals` older than
-/// [`VISUAL_CHECK_MAX_AGE`].
+/// Deletes `ghostex visual check` PNGs in `$TMPDIR/ghostex-visuals` (including per-page folders)
+/// older than [`VISUAL_CHECK_MAX_AGE`] and removes any empty folders left behind.
 pub fn prune_visual_checks(now: SystemTime) -> Tally {
-    prune_files_in(&visual_checks_dir(), VISUAL_CHECK_MAX_AGE, now)
+    prune_tree(
+        &visual_checks_dir(),
+        Since::Modified,
+        VISUAL_CHECK_MAX_AGE,
+        now,
+    )
 }
 
 /// Deletes derived chat-mirror files older than [`CHAT_MIRROR_MAX_AGE`]. Never touches any

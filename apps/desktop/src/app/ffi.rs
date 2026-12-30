@@ -255,6 +255,13 @@ pub extern "C" fn GhostexGpuiSparkleUpdateDownloadingChanged(downloading: std::f
     queue_gpui_sparkle_update_downloading_changed(downloading == 1);
 }
 
+/// The user's own check found an update; Ghostex's window shows it, not Sparkle's.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn GhostexGpuiSparkleShowUpdateWindow() {
+    queue_gpui_sparkle_show_update_window();
+}
+
 /// The version of the update Sparkle found, for another device asking this computer (app_update_remote_control.rs).
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
@@ -294,12 +301,14 @@ pub extern "C" fn GhostexGpuiSparkleUnattendedUpdateEvent(
         });
     match kind {
         2 => remote::note_remote_install_failed("Ghostex is already up to date."),
-        3 => remote::note_remote_install_failed(
+        3 => remote::note_sparkle_unattended_failed(
             text.filter(|text| !text.trim().is_empty())
                 .unwrap_or_else(|| "The update failed on this computer.".to_string()),
         ),
         4 => remote::note_remote_install_installing(),
         5 => remote::note_remote_install_ended(),
+        6 => remote::note_auto_install_ready(),
+        7 => remote::clear_auto_install_ready(),
         _ => {}
     }
 }

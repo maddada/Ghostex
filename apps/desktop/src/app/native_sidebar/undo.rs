@@ -26,7 +26,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::{SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
+use ghostex_gx_core::{SessionKey, SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
 use serde_json::{Value, json};
 
 use crate::app::window::toast::{
@@ -129,6 +129,42 @@ impl crate::GhostexGpuiApp {
         self.show_sidebar_undo(id, title, None, Some(row), cx);
     }
 
+    /// Takes the "Closed" notice back when that Close did not happen. A notice that stands for more
+    /// than this one session keeps the rest.
+    pub(crate) fn sidebar_undo_drop_close(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let left = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let pending = state.pending.as_mut()?;
+            let steps = pending.steps.len();
+            pending
+                .steps
+                .retain(|step| step.reopen.as_ref() != Some(session));
+            if pending.steps.len() == steps {
+                return None;
+            }
+            // Only a notice still on screen gets its words again.
+            let shown = pending
+                .shown_at
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(UNDO_SHOWN_MS));
+            let title = sidebar_undo_title(&pending.steps).filter(|_| shown);
+            let row = pending.steps.last().map(|s| s.sidebar_session_id.clone());
+            let id = pending.id;
+            if pending.steps.is_empty() {
+                state.pending = None;
+            }
+            Some((id, title, row))
+        });
+        match left {
+            Some((id, Some(title), row)) => self.show_sidebar_undo(id, title, None, row, cx),
+            Some((_, None, _)) => self.remove_gpui_app_toast(TOAST_ID, cx),
+            None => {}
+        }
+    }
+
     /// The notice for one drop, or a change to Ghostex Flow's lanes: `text` says what changed,
     /// `stays` which chats could not go, and `lanes` is what gxserver knows a change of places by.
     pub(crate) fn selection_undo_record(
@@ -197,24 +233,21 @@ impl crate::GhostexGpuiApp {
         self.show_sidebar_undo(id, text, stays, row, cx);
     }
 
-    /// `row` is the sidebar row the notice sits beside.
+    /// Shows the sidebar Undo toast above the bottom of the sidebar (or beside the rail when the
+    /// sidebar is hidden; CDXC:AppModal 2026-12-30 DECISION, Q3862 A).
     fn show_sidebar_undo(
         &mut self,
         id: u64,
         title: String,
         description: Option<String>,
-        row: Option<String>,
+        _row: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let app = cx.weak_entity();
         let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
             let _ = app.update(cx, |app, cx| app.run_sidebar_undo(Some(id), cx));
         });
-        match row {
-            Some(row) => self.app_toast_rows.insert(TOAST_ID.to_string(), row),
-            None => self.app_toast_rows.remove(TOAST_ID),
-        };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: TOAST_ID.to_string(),
                 level: GpuiAppToastLevel::Success,

@@ -46,6 +46,7 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
             DomainStateError::not_found(format!("Project {} does not exist.", lifecycle.project_id))
         })?;
     let existing_session = require_session(repository, &lifecycle)?;
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // A coordinator's thread whose worktree was cleaned up never runs in the project's folder.
     if let Some(message) = crate::work_mode::cleaned_thread_wake_refusal(&existing_session) {
         return Err(DomainStateError::bad_request(message).into());
@@ -210,6 +211,19 @@ pub(crate) fn create_attach_session_metadata_with_observed_state(
     Ok(Value::Object(attach))
 }
 
+/// Running or not: a coordinator on its way to another computer has no agent here
+/// (coordinator_move/mod.rs `start_refusal`).
+fn refuse_a_moving_coordinator(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+) -> ZmxEndpointResult<()> {
+    let key = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+    match crate::coordinator_move::start_refusal(repository.connection(), &key)? {
+        Some(message) => Err(DomainStateError::bad_request(message).into()),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn wake_requires_session_provider_start(attach: &Value) -> bool {
     attach.get("provider").and_then(Value::as_str) == Some("zmx")
         && attach
@@ -257,6 +271,7 @@ pub(crate) fn start_session_provider_with_observed_state(
     {
         return Err(DomainStateError::bad_request(message).into());
     }
+    refuse_a_moving_coordinator(repository, &lifecycle)?;
     // Never in a folder that is moving (project_folder_move/registry.rs).
     let session_cwd = require_session(repository, &lifecycle)?
         .get("cwd")
@@ -372,15 +387,38 @@ pub(crate) fn start_session_provider_with_observed_state(
     let mut launched_acp: Option<(String, Option<crate::acp::AcpApprovalLevel>)> = None;
     // The start calls this once it is this request's turn: only then is it known whether the session
     // gets a new token (security/session_tokens.rs).
-    let session_token = |launch_env: &[(&'static str, String)], nothing_runs| {
-        crate::security::session_token_for_launch(
+    let api_chat = crate::agents::is_gbot_api_chat(
+        probed_session
+            .get("runtimeSettings")
+            .and_then(Value::as_object),
+    ) || startup_text
+        .as_deref()
+        .is_some_and(crate::agents::starts_in_api_chat_sandbox);
+    let session_token_file = |launch_env: &[(&'static str, String)], nothing_runs| {
+        crate::security::session_token_file_for_launch(
             &lifecycle.project_id,
             &lifecycle.session_id,
             launch_env,
             nothing_runs,
+            api_chat,
+        )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })
+    };
+    // Asked after the token, which it is made from.
+    let channel_secret_file = |nothing_runs| {
+        crate::acp::channel::secret_file_for_launch(
+            &context.auth_token_file,
+            &lifecycle.project_id,
+            &lifecycle.session_id,
+            nothing_runs,
         )
     };
-    let command: Box<dyn FnOnce(bool) -> String> = if should_start_with_startup_text {
+    type StartCommand<'a> = Box<dyn FnOnce(bool) -> ZmxEndpointResult<String> + 'a>;
+    let command: StartCommand<'_> = if should_start_with_startup_text {
         crate::agent_folder_trust::trust_session_folder_before_launch(
             repository,
             &lifecycle.project_id,
@@ -496,17 +534,7 @@ pub(crate) fn start_session_provider_with_observed_state(
                 }
             }
         }
-        if crate::acp::session_is_acp(&probed_session) || launched_acp.is_some() {
-            if let Ok(auth_token) = std::fs::read_to_string(&context.auth_token_file) {
-                if let Some(secret) = crate::acp::channel::channel_secret_for_session(
-                    &auth_token,
-                    &lifecycle.project_id,
-                    &lifecycle.session_id,
-                ) {
-                    launch_env.push((crate::acp::channel::ACP_CHANNEL_SECRET_ENV, secret));
-                }
-            }
-        }
+        let has_host = crate::acp::session_is_acp(&probed_session) || launched_acp.is_some();
         let mut input = ZmxRunCommandInput {
             cwd,
             global_session_ref: string_field(&probed_session, "globalRef"),
@@ -518,11 +546,21 @@ pub(crate) fn start_session_provider_with_observed_state(
             startup_text,
             zmx_executable_path: zmx.executable_path.clone(),
             coordinator_environment: launch_env,
-            session_token: None,
+            session_token_file: None,
         };
         Box::new(move |nothing_runs| {
-            input.session_token = session_token(&input.coordinator_environment, nothing_runs);
-            build_zmx_run_command(input)
+            input.session_token_file =
+                session_token_file(&input.coordinator_environment, nothing_runs)?;
+            if let Some(file) = has_host
+                .then(|| channel_secret_file(nothing_runs))
+                .flatten()
+            {
+                input.coordinator_environment.push((
+                    crate::acp::channel::ACP_CHANNEL_SECRET_FILE_ENV,
+                    file.to_string_lossy().into_owned(),
+                ));
+            }
+            Ok(build_zmx_run_command(input))
         })
     } else {
         let mut input = ZmxShellProviderCommandInput {
@@ -534,16 +572,18 @@ pub(crate) fn start_session_provider_with_observed_state(
             prompt_editor: prompt_editor_mode_from_params(params)?,
             session_name: zmx_name.clone(),
             zmx_executable_path: zmx.executable_path.clone(),
-            session_token: None,
+            session_token_file: None,
         };
         Box::new(move |nothing_runs| {
-            input.session_token = session_token(&[], nothing_runs);
-            build_zmx_shell_provider_command(input)
+            input.session_token_file = session_token_file(&[], nothing_runs)?;
+            Ok(build_zmx_shell_provider_command(input))
         })
     };
     let was_stopped_before_start =
         string_field(&probed_session, "lifecycleState").as_deref() == Some("stopped");
-    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, command) {
+    // Asked again inside the start gate: it may have been packed since this start began.
+    let still_here = || refuse_a_moving_coordinator(repository, &lifecycle);
+    let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, still_here, command) {
         Ok(start) => start,
         Err(error) => {
             crate::telemetry::reliability_error_for_session_at(

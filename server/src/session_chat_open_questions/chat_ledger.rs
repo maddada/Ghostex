@@ -398,7 +398,9 @@ pub(crate) struct OpenForm {
 /// The question forms still open in a chat, oldest first, and the ids of all it ever asked. A
 /// question the user answered in words, one the agent withdrew and one a later form or page asks
 /// again are left out of their form. Blocking: it reads what the transcript added since the ledger
-/// was last here, all of it when it never was ([`index_only`] does that ahead of a lock).
+/// was last here, all of it when it never was ([`index_only`] does that ahead of a lock, and also
+/// refreshes OpenCode's mirror on disk before the write lock; this call never asks OpenCode over
+/// HTTP).
 ///
 /// CDXC:Coordinators 2026-12-28 WHY:
 /// It reads the transcript itself instead of taking the ledger the sweep keeps: the sweep drops the ledger of every chat that is not running, so the forms of a sleeping coordinator were gone in the middle of its move.
@@ -411,7 +413,7 @@ pub(crate) fn open_forms(
     let session_id = session["sessionId"].as_str()?;
     let queued = queued_answers(db, project_id, session_id);
     let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
-    let (agent, path, version) = transcript_of(session)?;
+    let (agent, path, version) = transcript_of(session, false)?;
     let entry = get_or_insert_ledger(crate::server::session_observer_key(project_id, session_id))?;
     let mut ledger = entry.lock().ok()?;
     let saved = saved_ledgers_dir(state);

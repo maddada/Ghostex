@@ -2,13 +2,13 @@
 use super::*;
 use crate::app::native_sidebar::hover_actions::{SESSION_HOVER_BUTTON, SESSION_HOVER_ICON};
 use crate::app::native_sidebar::menu_state::{
-    QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_SEARCH_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT,
-    row_has_arrow, row_has_hover_pin, row_keeps_end_column,
+    QUICK_BUTTON_MIN_WIDTH, SIDEBAR_MENU_FOOT_PADDING, SIDEBAR_MENU_SEARCH_HEIGHT,
+    SIDEBAR_MENU_SEPARATOR_HEIGHT, row_has_arrow, row_has_hover_pin, row_keeps_end_column,
 };
 use crate::app::window::native_modal_kit::modal_typed_filter_field;
 use gpui::FontWeight;
 use gpui::prelude::FluentBuilder;
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::scroll::Scrollbar;
 use gpui_component::{h_flex, v_flex};
 
 /// The hover group of a menu row whose button shows while the pointer is on it.
@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
             let mut foot = v_flex()
                 .flex_shrink_0()
                 .px(px(6.0 * scale))
-                .pb(px(6.0 * scale))
+                .pb(px(SIDEBAR_MENU_FOOT_PADDING * scale))
                 .text_color(foreground)
                 .text_size(px(13.0 * scale));
             let foot_height: f32 = (panel.items.iter())
@@ -139,7 +139,7 @@ impl GhostexGpuiApp {
                 .on_children_prepainted(measure_menu_panel(
                     view.clone(),
                     panel_index,
-                    px((12.0 + search_height + foot_height) * scale + 2.0),
+                    px((12.0 + search_height + foot_height + panel.foot_padding()) * scale + 2.0),
                 ))
                 .id(format!("native-sidebar-menu-panel-{panel_index}"))
                 .map(|content| {
@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
                                 .border_1()
                                 .border_color(gpui::Rgba { a: 0.45, ..amber })
                         })
-                        .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
+                        .when(!disabled && !heading && !primary, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled && !says_why, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {
@@ -997,9 +997,8 @@ impl GhostexGpuiApp {
             if searchable {
                 content = self.native_space_menu_list(content, panel_index, scale, cx);
             }
-            // The bar shows only while the rows scroll, like the agent picker's (new_thread_picker.rs).
             let scrollbar = Scrollbar::vertical(&panel.scroll)
-                .mode(ScrollbarMode::Scrolling)
+                .mode(panel.scrollbar_mode(bounds.size, scale))
                 .thickness(px(crate::app::consts::TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH));
             layers = layers.child(
                 div()

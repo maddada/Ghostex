@@ -232,6 +232,11 @@ impl RemoteClients {
         &self.tabs
     }
 
+    /// The computers this app is or was connected to in this run.
+    pub(super) fn machine_ids(&self) -> impl Iterator<Item = &String> {
+        self.clients.keys()
+    }
+
     pub(super) fn client(&self, machine_id: &str) -> Option<&GxClient> {
         self.clients
             .get(machine_id)
@@ -326,6 +331,7 @@ impl GxStoreHost {
         // sidebar and HUD.
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         let sidebar_changed = !sidebar_changes.is_empty();
         if sidebar_changed {
@@ -548,6 +554,7 @@ impl GhostexGpuiApp {
             }
             self.gx_store_seed_last_seen_machine(machine_id, cx);
         }
+        let mut came = false;
         for (machine_id, (port, token)) in &connected {
             let running = self
                 .gx_store
@@ -568,6 +575,10 @@ impl GhostexGpuiApp {
                 continue;
             }
             self.start_gx_store_remote_client(machine_id, *port, token, cx);
+            came = true;
+        }
+        if came {
+            self.finish_coordinator_moves(cx);
         }
 
         let tabs = self.remote_machine_tabs(&ordered);

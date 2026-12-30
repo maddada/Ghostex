@@ -63,7 +63,7 @@ impl ExtensionsTab {
             rows.push(toggle_field_with(
                 p,
                 shown(&key),
-                RowSpec::new(name),
+                RowSpec::named(name),
                 on,
                 None,
                 move |page: &mut Self, on, _, cx| {
