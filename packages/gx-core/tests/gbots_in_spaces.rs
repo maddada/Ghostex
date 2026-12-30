@@ -206,6 +206,26 @@ fn a_bot_nobody_placed_is_at_home_and_nowhere_else() {
     assert_eq!(setup.drawn(OTHER_SPACE_ID), ["loose"]);
 }
 
+/// Another computer sends its bots whether GBots are on here or not.
+#[test]
+fn no_list_has_a_bot_while_gbots_are_off_here() {
+    let core = Setup {
+        spaces: spaces(&["shop", "ada"]),
+        ..Setup::default()
+    }
+    .core();
+    for space in [HOME_SPACE_ID, WORK, OTHER_SPACE_ID] {
+        let mut inputs = inputs(space);
+        inputs.settings.gbots_enabled = false;
+        let view = SidebarViewModel::build_from_scratch(&core, &inputs, NOW_MS);
+        let bots = view
+            .order
+            .iter()
+            .filter(|item| item.id.ends_with(":ada") || item.id.ends_with(":bo"));
+        assert_eq!(bots.count(), 0, "{space}");
+    }
+}
+
 #[test]
 fn a_placed_bot_is_in_its_space_alone_and_home_again_once_that_is_gone() {
     let mut setup = Setup {
@@ -308,7 +328,7 @@ fn dropped(setup: &Setup, project: &str, space: &str) -> Option<(Value, Vec<Stri
     let mut order = Vec::new();
     for write in plan.writes {
         match write {
-            ProjectWrite::EditSpaces { document: spaces } => document = Some(spaces.to_json()),
+            ProjectWrite::EditSpaces { document: spaces } => document = Some(spaces.to_wire_json()),
             ProjectWrite::GroupOrder { group_ids } => {
                 let message = json!({ "type": "syncGroupOrder", "groupIds": group_ids });
                 let saved = WorkspaceGroupsDocument::default();

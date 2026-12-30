@@ -91,8 +91,9 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     // Main Hub's row (`chief.rs`).
     let mut home_groups: BTreeSet<&str> = BTreeSet::new();
     // Autopilot's supervisor system projects: never drawn as standalone project groups; their
-    // sessions are lifted into Main Hub's Autopilot section while Main Hub is on.
-    let mut autopilot_groups: BTreeSet<&str> = BTreeSet::new();
+    // sessions are lifted into Main Hub's Autopilot section while Main Hub is on. Nor, while GBots
+    // are off here, the GBots another computer sends all the same.
+    let mut unlisted_groups: BTreeSet<&str> = BTreeSet::new();
     // GBots' groups, in list order (gbots.rs).
     let mut gbot_groups: Vec<&str> = Vec::new();
     let mut gbot_looks: BTreeMap<&str, &ghostex_gx_protocol::presentation::PresentationGbotsBot> =
@@ -110,13 +111,16 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 at_home.push(plan.group_id.as_str());
             }
             if project.is_autopilot && plan.kind == GroupKind::Project {
-                autopilot_groups.insert(plan.group_id.as_str());
+                unlisted_groups.insert(plan.group_id.as_str());
             }
             if let Some(gbot) = project
                 .gbot
                 .as_ref()
                 .filter(|_| plan.kind == GroupKind::Project)
             {
+                if !input.settings.gbots_enabled {
+                    unlisted_groups.insert(plan.group_id.as_str());
+                }
                 gbot_groups.push(plan.group_id.as_str());
                 gbot_looks.insert(plan.group_id.as_str(), gbot);
             }
@@ -218,10 +222,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let autopilot_mode = input.autopilot.mode;
     let is_bot_group = |group_id: &str| bot_groups.contains(group_id);
     let is_gbot_group = |group_id: &str| gbot_groups.contains(&group_id);
-    let is_autopilot_group = |group_id: &str| {
-        autopilot_groups.contains(group_id)
+    let is_unlisted_group = |group_id: &str| {
+        unlisted_groups.contains(group_id)
             || owner_project_group_id(group_id)
-                .is_some_and(|owner| autopilot_groups.contains(owner.as_str()))
+                .is_some_and(|owner| unlisted_groups.contains(owner.as_str()))
     };
 
     // A section has a Space row only when its machine has Spaces on and its daemon published a
@@ -253,7 +257,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     if active_projects_on {
         let mut groups: Vec<ActiveGroup<'_>> = Vec::new();
         for plan in input.plans {
-            if is_autopilot_group(&plan.group_id) {
+            if is_unlisted_group(&plan.group_id) {
                 continue;
             }
             let Some(build) = input.builds.get(&plan.group_id) else {
@@ -299,7 +303,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     };
     // Hermes' bots and Autopilot system projects belong to no Space.
     let shows_group = |selection: &SpaceSelection, group_id: &str| -> bool {
-        if is_bot_group(group_id) || is_autopilot_group(group_id) {
+        if is_bot_group(group_id) || is_unlisted_group(group_id) {
             return false;
         }
         if selection.is_active_projects() {
@@ -322,7 +326,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     });
     let active_space_id = match (&selection, active_group_id) {
         (Some(selection), Some(group_id))
-            if !is_bot_group(group_id) && !is_autopilot_group(group_id) =>
+            if !is_bot_group(group_id) && !is_unlisted_group(group_id) =>
         {
             let project = space_project_of_group(group_id);
             Some(space_for_group(&spaces_state, selection, project.as_ref()))
@@ -489,7 +493,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     };
     let mut left_out: Vec<GroupView> = Vec::new();
     for plan in input.plans {
-        if is_autopilot_group(&plan.group_id) {
+        if is_unlisted_group(&plan.group_id) {
             continue;
         }
         let Some(build) = input.builds.get(&plan.group_id) else {
@@ -817,7 +821,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
     let mut machine_summary = MachineSummary::default();
     for build in group_ids
         .iter()
-        .filter(|group_id| !is_autopilot_group(group_id))
+        .filter(|group_id| !is_unlisted_group(group_id))
         .filter(|group_id| counts_here(group_id))
         .filter_map(|group_id| input.builds.get(group_id))
     {
