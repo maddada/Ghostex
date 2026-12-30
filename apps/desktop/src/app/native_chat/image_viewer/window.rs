@@ -43,13 +43,8 @@ pub(super) struct ImageViewerWindow {
     /// the same header again. One entry: the viewer paints one picture at a time.
     pub(super) measured: Option<(u64, Option<gpui::Size<gpui::Pixels>>)>,
     pub(super) stage: super::pan::PictureStage,
-    /// The side the pointer is near, whose step arrow shows: -1 left, 1 right, 0 neither.
-    pub(super) edge: isize,
-    /// The side whose arrow is fading out since the pointer left it.
-    pub(super) fading: Option<isize>,
-    /// Bumped whenever the pointer changes side, naming the arrows' fade animations so each change
-    /// fades from the start.
-    pub(super) arrow_generation: u64,
+    /// The small pictures and the arrows around it.
+    pub(super) gallery: super::gallery::Gallery,
     /// The picture painted last, so stepping to another one starts it fitted.
     pub(super) shown_index: usize,
     _subscription: Subscription,
@@ -125,14 +120,23 @@ impl NativeChatView {
 
     /// Next or previous picture in the list the viewer opened on; nothing past either end.
     pub(super) fn step_image_viewer(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(request) = &self.image_viewer.request else {
+            return;
+        };
+        if let Some(next) = request.index.checked_add_signed(delta) {
+            self.show_viewer_picture(next, cx);
+        }
+    }
+
+    /// Another picture of the list the viewer opened on.
+    pub(super) fn show_viewer_picture(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(request) = &mut self.image_viewer.request else {
             return;
         };
-        let next = request.index as isize + delta;
-        if next < 0 || next >= request.images.len() as isize || next == request.index as isize {
+        if index >= request.images.len() || index == request.index {
             return;
         }
-        request.index = next as usize;
+        request.index = index;
         request.completed = None;
         cx.notify();
     }
@@ -257,9 +261,7 @@ impl NativeChatView {
                                         focus,
                                         measured: None,
                                         stage: Default::default(),
-                                        edge: 0,
-                                        fading: None,
-                                        arrow_generation: 0,
+                                        gallery: Default::default(),
                                         shown_index: 0,
                                         _subscription: subscription,
                                     }

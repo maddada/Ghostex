@@ -1,7 +1,7 @@
 mod actions;
+pub(crate) mod gallery;
 pub(crate) mod pan;
 pub(crate) mod render;
-mod step_arrows;
 mod unavailable;
 mod window;
 

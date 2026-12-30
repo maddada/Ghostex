@@ -263,6 +263,7 @@ impl Render for DocsPictureViewer {
                     .into_any_element()
             },
             |this: &mut Self| &mut this.stage,
+            |_, _, _| (),
             |this, cx| this.close(cx),
             cx,
         );

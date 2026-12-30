@@ -263,7 +263,7 @@ pub(crate) struct ChatImageCache {
     /// Cover-cropped copies keyed by the picture's `source_id` and the device pixels it is painted
     /// at, so a zoom change rasterizes once more, scrolling never resizes anything, and a tile is
     /// drawn from its copy even after the picture's bytes have been let go.
-    thumbnails: RefCell<HashMap<(u64, u32), Kept<ChatImageThumbnail>>>,
+    thumbnails: RefCell<HashMap<(u64, u32, u32), Kept<ChatImageThumbnail>>>,
     /// Filmstrip copies at the picture's own shape, keyed like `thumbnails` by the strip's height
     /// and widest frame.
     strip: RefCell<HashMap<(u64, u32, u32), Kept<ChatStripPicture>>>,
@@ -672,12 +672,12 @@ fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
     Some(decoded)
 }
 
-/// Shrinks one picture to the square it is painted in, off the UI thread.
+/// Shrinks one picture to the box it is painted in, off the UI thread.
 ///
 /// The crop is centred, which is what React's `object-fit: cover` does, and the sampling averages
 /// every source pixel that lands in a tile pixel instead of picking one of them, which is the
 /// difference between a readable screenshot and noise.
-fn build_thumbnail(picture: &gpui::Image, pixels: u32) -> Option<RenderImage> {
+fn build_thumbnail(picture: &gpui::Image, to_width: u32, to_height: u32) -> Option<RenderImage> {
     if picture.format == ImageFormat::Svg {
         return None;
     }
@@ -693,17 +693,25 @@ fn build_thumbnail(picture: &gpui::Image, pixels: u32) -> Option<RenderImage> {
     }
     let decoded = decode_upright(&picture.bytes)?;
     let (width, height) = (decoded.width(), decoded.height());
-    let side = width.min(height);
-    let square = decoded
-        .crop_imm((width - side) / 2, (height - side) / 2, side, side)
+    // The largest part of the picture with the box's shape.
+    let scale = (width as f32 / to_width as f32).min(height as f32 / to_height as f32);
+    let part_width = ((to_width as f32 * scale).round() as u32).clamp(1, width);
+    let part_height = ((to_height as f32 * scale).round() as u32).clamp(1, height);
+    let part = decoded
+        .crop_imm(
+            (width - part_width) / 2,
+            (height - part_height) / 2,
+            part_width,
+            part_height,
+        )
         .into_rgba8();
-    let mut data = if side >= pixels {
-        image::imageops::thumbnail(&square, pixels, pixels)
+    let mut data = if part_width >= to_width && part_height >= to_height {
+        image::imageops::thumbnail(&part, to_width, to_height)
     } else {
         image::imageops::resize(
-            &square,
-            pixels,
-            pixels,
+            &part,
+            to_width,
+            to_height,
             image::imageops::FilterType::Triangle,
         )
     };
@@ -855,8 +863,36 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> ChatImageTile {
+        let side = thumbnail_pixels(p);
+        self.chat_image_cropped(image, side, side, cx)
+    }
+
+    /// The preview's small picture, `width` x `height` points; nothing while it is on its way.
+    pub(super) fn chat_image_small(
+        &self,
+        image: &Value,
+        (width, height): (f32, f32),
+        cx: &Context<Self>,
+    ) -> Option<gpui::Img> {
+        let device = |side: f32| (side * THUMBNAIL_PIXEL_RATIO).ceil().max(1.0) as u32;
+        match self.chat_image_cropped(image, device(width), device(height), cx) {
+            ChatImageTile::Uri(url) => Some(img(url)),
+            ChatImageTile::Thumbnail(picture) => Some(img(picture)),
+            ChatImageTile::Whole(bytes) => Some(img(bytes)),
+            ChatImageTile::Loading | ChatImageTile::Unavailable(_) => None,
+        }
+    }
+
+    /// The picture shrunk once to `width` x `height` device pixels, its middle filling them.
+    fn chat_image_cropped(
+        &self,
+        image: &Value,
+        width: u32,
+        height: u32,
+        cx: &Context<Self>,
+    ) -> ChatImageTile {
         // A shrunk copy is drawn without the picture's bytes, which the cache may have let go.
-        let key = image_source_id(image).map(|id| (id, thumbnail_pixels(p)));
+        let key = image_source_id(image).map(|id| (id, width, height));
         let shrunk = key.and_then(|key| {
             drawn(&self.images.thumbnails, &key, |thumbnail| match thumbnail {
                 ChatImageThumbnail::Ready(thumbnail) => {
@@ -889,7 +925,7 @@ impl NativeChatView {
         let source = picture.clone();
         let task = cx
             .background_executor()
-            .spawn(async move { build_thumbnail(&source, key.1).map(Arc::new) });
+            .spawn(async move { build_thumbnail(&source, key.1, key.2).map(Arc::new) });
         cx.spawn(async move |this, cx| {
             let thumbnail = task.await;
             let _ = this.update(cx, |this, cx| {
