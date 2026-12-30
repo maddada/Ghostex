@@ -185,6 +185,7 @@ pub(crate) fn run_download_and_swap(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let channel = windows_channel(std::env::consts::ARCH).ok_or_else(|| {
         DowngradeError::ReleaseAssetMissing {
@@ -310,7 +311,7 @@ pub(crate) fn run_download_and_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup = match create_data_backup(THIS_VERSION, version, cancel) {
+    let backup = match create_data_backup(THIS_VERSION, version, cancel, server_stopped) {
         Ok(backup) => backup,
         Err(error) => {
             let _ = fs::remove_dir_all(&app_partial);
