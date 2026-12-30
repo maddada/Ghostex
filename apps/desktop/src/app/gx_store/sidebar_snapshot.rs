@@ -613,9 +613,8 @@ fn more_menu(
             continue;
         }
         group.core.group_id.hash(&mut hasher);
-        group.nothing_to_unfold.hash(&mut hasher);
-        any_expanded |=
-            !group.nothing_to_unfold && !input.collapsed_groups.contains(&group.core.group_id);
+        group.can_fold().hash(&mut hasher);
+        any_expanded |= group.can_fold() && !input.collapsed_groups.contains(&group.core.group_id);
     }
     let identity = (
         hasher.finish(),
