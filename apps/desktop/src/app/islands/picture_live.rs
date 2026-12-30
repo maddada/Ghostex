@@ -39,6 +39,8 @@ use crate::app::screenshot_mode::screenshot_mode_on;
 const FRESH: Duration = Duration::from_millis(250);
 /// How long after a picture could not be drawn it is tried once more.
 const ONCE_MORE: Duration = Duration::from_secs(1);
+/// How long chats may take to draw themselves in a new look. No picture from that time is kept.
+const NEW_LOOK: Duration = Duration::from_secs(1);
 /// How far out the zoom is when the chats that were not on screen get their pictures.
 const ALL_BUT_OUT: f32 = 0.97;
 /// How much of a view its card's border covers, which its picture can do without.
@@ -260,6 +262,7 @@ pub(super) struct Unsaved {
 pub(super) struct Pictures {
     /// What the pictures were taken with.
     looks: Option<Looks>,
+    looks_changed: Option<Instant>,
     kept: HashMap<ContentId, Picture>,
     /// Those that may not show any more. The states of their chats are kept with them until there
     /// are new ones.
@@ -341,7 +344,8 @@ impl Pictures {
         let looks = Some(Looks::now());
         if self.looks != looks {
             // Not shown any more: the new ones look as the chats do now.
-            self.looks = looks;
+            let before = std::mem::replace(&mut self.looks, looks);
+            self.looks_changed = before.map(|_| Instant::now());
             self.put_away.extend(self.kept.drain());
             self.live.clear();
         }
@@ -401,7 +405,8 @@ impl Pictures {
                     .for_each(|image| cx.drop_image(image, None))
             });
         }
-        if std::mem::replace(&mut self.slid, sliding) || self.opened {
+        let slid = std::mem::replace(&mut self.slid, sliding);
+        if slid || self.opened || !self.is_in_its_look(Instant::now()) {
             return;
         }
         let stays = |id: ContentId| coming.iter().any(|coming| coming.id == id);
@@ -441,12 +446,20 @@ impl Pictures {
             self.watched.clear();
             self.owed.clear();
             if std::mem::take(&mut self.opened) {
-                self.kept.retain(|_, picture| picture.is_there());
+                let mut kept = std::mem::take(&mut self.kept);
+                kept.retain(|_, picture| picture.is_there() && self.is_in_its_look(picture.taken));
+                self.kept = kept;
                 let kept = self.kept.values_mut();
                 kept.for_each(|picture| picture.rest(scale));
             }
         }
         self.due
+    }
+
+    /// Whether a chat pictured then had surely drawn itself as chats look now.
+    fn is_in_its_look(&self, taken: Instant) -> bool {
+        let changed = self.looks_changed;
+        changed.is_none_or(|changed| taken.saturating_duration_since(changed) > NEW_LOOK)
     }
 
     /// Lets go of the pictures of what is no island any more.
