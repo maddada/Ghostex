@@ -13,6 +13,9 @@ pub(crate) struct NativeSidebarState {
     /// What only Ghostex Flow has in it (native_sidebar/flow/).
     #[cfg(not(ghostex_web))]
     pub(crate) flow: super::flow::FlowListState,
+    /// Starting with Spaces (native_sidebar/space_start/).
+    #[cfg(not(ghostex_web))]
+    pub(crate) space_start: super::space_start::SpaceStart,
     /// A dragged project header is over this group, and below its middle when `true`.
     pub(crate) unified_drop_target: Option<(String, bool)>,
     /// Redraws the Unified sidebar once a second while a card shows a running timer.

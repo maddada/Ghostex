@@ -66,6 +66,10 @@ impl GhostexGpuiApp {
             // 2026-11-21 on `toggle_gpui_titlebar_notifications_popup_at`).
             let anchor = self.native_sidebar.more_button_bounds.get();
             self.toggle_gpui_titlebar_notifications_popup_at(anchor, window, cx);
+        } else if action.command["action"] == ghostex_gx_core::NEW_SPACE_ACTION
+            || (action.command["type"] == "editSpace" && action.command["spaceId"].is_null())
+        {
+            self.open_new_space(window, cx);
         } else if action.command["type"] == "removeActiveProjects" {
             // The Active projects star's menu (active_projects.rs).
             self.remove_native_active_projects(cx);

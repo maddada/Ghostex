@@ -187,6 +187,8 @@ mod sidebar_ui_storage;
 mod space_editor;
 mod space_hide;
 mod space_sleep;
+#[cfg(not(ghostex_web))]
+mod space_start;
 mod space_switch;
 pub(crate) mod terminal_lifecycle;
 pub(crate) mod unified_new_session;
