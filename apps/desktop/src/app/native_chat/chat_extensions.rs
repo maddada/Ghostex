@@ -114,7 +114,8 @@ fn key_label(chord: &str) -> String {
 }
 
 /// A chat notice's title and detail in the app's language: the ones an extension's refused or failed
-/// action raises (gx-chat-core `extras/chat_extensions.rs`). Anything else stays as it came.
+/// action raises (gx-chat-core `extras/chat_extensions.rs`), and any other the app has a translation for.
+/// The rest stays as it came.
 pub(super) fn translated_notice(title: String, detail: String) -> (String, String) {
     // A long action title leaves the whole message in the title (`toast_title_and_detail`).
     let (title, detail) = match title.split_once(" didn't finish. ") {
@@ -127,7 +128,8 @@ pub(super) fn translated_notice(title: String, detail: String) -> (String, Strin
         Some(extension) => {
             ghostex_i18n::tr_args("{extension} didn't finish", &[("extension", extension)])
         }
-        None => title,
+        // The toast of a press that came too late (gx-chat-core `composer/queue_early.rs`).
+        None => ghostex_i18n::tr(&title).to_owned(),
     };
     let detail = ghostex_i18n::tr(&detail).to_owned();
     (title, detail)
