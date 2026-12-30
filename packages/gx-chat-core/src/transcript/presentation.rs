@@ -20,6 +20,7 @@ use crate::transcript::background_rows::background_task_source;
 use crate::transcript::file_changes::{split_file_changes, FileChange};
 use crate::transcript::foreign::{
     is_pending_message_id, is_terminal_tool_message, is_working, terminal_tool_activity,
+    STREAMING_ID,
 };
 use crate::transcript::images::{image_source, ImageRef};
 use crate::transcript::jsstr::js_trim;
@@ -203,8 +204,41 @@ pub fn session_supports_rewind(
 /// cuts its saved JSONL at that message (server/src/agents/fork_claude_at.rs), and every other
 /// agent starts a fresh session of the same agent seeded with the handover export up to that
 /// message (server/src/agents/fork_handover.rs).
-pub fn agent_supports_fork_from_message(agent: Option<&str>) -> bool {
+fn agent_supports_fork_from_message(agent: Option<&str>) -> bool {
     agent.is_some_and(|agent| !agent.trim().is_empty())
+}
+
+/// Whether this chat offers Fork from here at all. Left out where gxserver refuses the fork: on a
+/// Ghostex Collab guest's page, on a computer reached only over its link (`/api/forkSession` is not
+/// in server/src/connected_computers/scope.rs), and for a session that runs in a box, whose
+/// conversation is inside it (`refuse_for_agentbox_session`).
+pub fn fork_from_message_available(state: &ChatState) -> bool {
+    let over_link = state
+        .session
+        .computer
+        .computer
+        .as_ref()
+        .is_some_and(|computer| computer.session_only);
+    let in_box = state
+        .extras
+        .where_pill
+        .data
+        .as_ref()
+        .and_then(|data| data.pointer("/location/kind"))
+        .is_some_and(|kind| kind == "box");
+    agent_supports_fork_from_message(state.session.agent.as_deref())
+        && !crate::extras::collab::is_guest(state)
+        && !over_link
+        && !in_box
+}
+
+/// Whether the message with this id is one the agent's conversation holds, not a row only the chat
+/// draws: a prompt's local echo, the reply as it is being written, or a failed call the agent kept
+/// no record of.
+pub fn message_in_conversation(id: &str) -> bool {
+    !is_pending_message_id(id)
+        && id != STREAMING_ID
+        && id != crate::transcript::api_errors::UNRECORDED_FAILURE_ID
 }
 
 /// The message's own wire keys, which the projection spreads before it adds its own.

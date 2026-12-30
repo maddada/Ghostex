@@ -174,8 +174,9 @@ impl NativeChatView {
     }
 
     /// What a final reply's ⋯ menu offers: Copy, Reply by Annotating (in the app, for a reply that
-    /// can be annotated), Save to Markdown (where it can be saved) and Read aloud or Stop reading
-    /// (while Read aloud is on and this computer has a voice), the actions its row of buttons held.
+    /// can be annotated), Save to Markdown (where it can be saved), Fork from here (where the chat
+    /// can be forked) and Read aloud or Stop reading (while Read aloud is on and this computer has
+    /// a voice).
     ///
     /// CDXC:VoiceMode 2026-10-21 DECISION:
     /// User (Q24): the desktop's Read aloud action goes last among the reply's actions. It reads Stop reading on the reply being read; the core decides both (packages/gx-chat-core/src/read_aloud/actions.rs), and it shows only while Read aloud is on and this computer has a voice (`readAloud.available`).
@@ -216,8 +217,11 @@ impl NativeChatView {
                 "command":{"type":"markdownSaveOpen","markdown":markdown},
             }));
         }
-        // CDXC:SessionChat 2026-11-19 DECISION:
-        // User: "i dont think fork from here makes sense on agent's message?? it only makes sense on my messages so remove it from their messages 3 dots". Fork from here stays on your own prompts' ⋯ menu only (`user_menu_rows`).
+        // CDXC:SessionChat 2026-12-31 DECISION:
+        // User, on #3526 (Fork from here missing under the agent's replies): "Bring it back". The last reply of a turn offers Fork from here again, after Save to Markdown and before Read aloud as on the phone; the new chat ends with that reply. Supersedes the 2026-11-19 decision that kept it on your own prompts only.
+        if let Some(row) = self.fork_from_here_row(&id) {
+            rows.push(row);
+        }
         let read_aloud = &self.snapshot["readAloud"];
         if read_aloud["available"] == true {
             let reading = read_aloud["speakingId"] == message["id"];
@@ -511,11 +515,14 @@ impl NativeChatView {
     }
 
     /// Fork from here (#362 / Q5402): a new session of the same agent whose conversation ends at
-    /// this message, opened beside this one. Offered where the core says the agent supports it
-    /// (`forkFromMessageAvailable`), never in a subagent's transcript, which is not the session's
-    /// own conversation.
+    /// this message, opened beside this one. Offered where the core says the chat can be forked
+    /// (`forkFromMessageAvailable`) and the message is in the agent's conversation, never in a
+    /// subagent's transcript, which is not the session's own conversation.
     fn fork_from_here_row(&self, id: &str) -> Option<Value> {
-        (!self.in_subagent && self.snapshot["forkFromMessageAvailable"] == true).then(|| {
+        let offered = !self.in_subagent
+            && self.snapshot["forkFromMessageAvailable"] == true
+            && ghostex_gx_chat_core::transcript::presentation::message_in_conversation(id);
+        offered.then(|| {
             json!({
                 "label":"Fork from here","iconPath":"titlebar/git-branch.svg",
                 "command":{"type":"host","action":"forkFromMessage","messageId":id},
