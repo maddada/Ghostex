@@ -92,7 +92,8 @@ pub(crate) fn bring_back_fork_message(
 ) -> Option<String> {
     let mut lines = Vec::new();
     for (prompt, reply) in turns {
-        let prompt = compact(prompt);
+        // `bring-back-fork` also takes a side chat, whose first question carries Ghostex's note.
+        let prompt = compact(without_side_chat_note(prompt));
         if !prompt.is_empty() {
             lines.push(format!("User: {prompt}"));
         }

@@ -184,11 +184,6 @@ impl GhostexGpuiApp {
             self.gx_store_place_session(&command, cx);
             return;
         }
-        // Bring back a fork to its parent chat (bring_back_fork.rs, Q5394).
-        if command["type"] == "command" && command["message"]["type"] == "bringBackFork" {
-            self.bring_back_native_sidebar_fork(&command["message"], cx);
-            return;
-        }
         // Mark Unread on a session row or multi-selection (Q5425): sets the unseen attention dot
         // locally and reports `markUnread` to the session's daemon.
         if command["type"] == "command" && command["message"]["type"] == "markSessionUnread" {

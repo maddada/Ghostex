@@ -9,6 +9,7 @@
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+- **Bring Back to Parent is now Send to Original Chat, and only in Branches.** Open a fork, then **⋯ > Branches**: the last row sends what is new there to the chat it was forked from. It no longer fills the other chat menus, on the computer or the phone.
 
 ### 🌊 Ghostex Flow
 

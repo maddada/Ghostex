@@ -190,8 +190,13 @@ pub fn fork_branch_rows(branches: &[ForkBranch], now_ms: f64) -> Option<Vec<Fork
 /// `NativeForkBranches.project()`: the `forkBranches` document key, or `null`.
 ///
 /// Ready-made `option_menu` rows: the heading, then one row per branch with the lifecycle dot the
-/// branch list paints beside its title.
-pub fn fork_branches_projection(branches: &[ForkBranch], now_ms: f64) -> Value {
+/// branch list paints beside its title. A fork's list ends with Send to Original Chat.
+///
+/// CDXC:SessionFork 2026-12-30 DECISION:
+/// User (Q3836, Q3837): Bring Back to Parent stood in every session menu; it is only here now, on
+/// the desktop and the phone, and is named "Send to Original Chat". A side chat (`side_chat`)
+/// leaves it out: its bar has its own Bring back.
+pub fn fork_branches_projection(branches: &[ForkBranch], side_chat: bool, now_ms: f64) -> Value {
     let Some(rows) = fork_branch_rows(branches, now_ms) else {
         return Value::Null;
     };
@@ -226,14 +231,15 @@ pub fn fork_branches_projection(branches: &[ForkBranch], now_ms: f64) -> Value {
         );
         menu.push(Value::Object(item));
     }
-    if branches
-        .iter()
-        .any(|branch| branch.current && branch.forked_from_session_id.is_some())
+    if !side_chat
+        && branches
+            .iter()
+            .any(|branch| branch.current && branch.forked_from_session_id.is_some())
     {
         menu.push(json!({ "separator": true }));
         menu.push(json!({
             "id": "fork-bring-back",
-            "label": "Bring back to parent",
+            "label": "Send to Original Chat",
             "iconPath": "titlebar/arrow-back-up.svg",
             "command": { "type": "bringBackFork" },
         }));

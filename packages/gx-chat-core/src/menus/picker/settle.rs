@@ -276,7 +276,7 @@ fn settle_fork_branches(state: &mut ChatState, request_id: u64, outcome: &RpcOut
 }
 
 /// Settles `/api/bringBackFork` triggered from the Branches menu (Q5394): reports success or
-/// failure with a toast matching side chat Bring back.
+/// failure with a toast.
 fn settle_fork_bring_back(
     state: &mut ChatState,
     request_id: u64,
@@ -289,11 +289,11 @@ fn settle_fork_bring_back(
     Some(match outcome {
         RpcOutcome::Ok { .. } => Effect::Toast {
             level: "info".to_string(),
-            message: "Brought back. Its new messages are in the chat it came from now.".to_string(),
+            message: "Sent. Its new messages are in the original chat now.".to_string(),
         },
         RpcOutcome::Err { message, .. } => Effect::Toast {
             level: "error".to_string(),
-            message: crate::session::error_card::failure_toast_message("Not brought back", message),
+            message: crate::session::error_card::failure_toast_message("Not sent", message),
         },
     })
 }
