@@ -322,6 +322,37 @@ func TestStopEndsDialsThatHaveNotEnded(t *testing.T) {
 	}
 }
 
+func TestConnectionThatStaysKeepsItsTunnel(t *testing.T) {
+	first, second := newLab(t, 927), newLabOn(t, 928, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "kept"))
+	echo(t, old, 10*time.Second)
+	stays := currentForward(t, "kept")
+	beside := dialEcho(t, mustStart(t, second, "kept"))
+	echo(t, beside, 10*time.Second)
+	goes := currentForward(t, "kept")
+	if goes == stays {
+		t.Fatal("the dial did not use the other address")
+	}
+	mu.Lock()
+	leaving := len(retired["kept"])
+	mu.Unlock()
+	if leaving != 0 {
+		t.Fatal("the tunnel of the old connection is on its way out while that is open")
+	}
+	// The old connection answered after all, so the new one is ended.
+	beside.Close()
+	select {
+	case <-goes.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tunnel of the dial stayed")
+	}
+	if currentForward(t, "kept") != stays {
+		t.Fatal("the machine does not use the tunnel of the connection that stayed")
+	}
+	echo(t, old, 10*time.Second)
+}
+
 func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {
 	address := addressOn("relay.test", 0)
 	keepRelay("relay.test", relayIPs{})

@@ -118,6 +118,8 @@ type forward struct {
 	// through the tunnel. Both guarded by the package's mu.
 	waiters int
 	conns   int
+	// ssh are those of conns that carry SSH, which the tunnel is there for.
+	ssh int
 	// asked is the last dial that wanted this tunnel, chosen the last one that
 	// made it the tunnel in use (Dial.turn). Both guarded by the package's mu.
 	asked  int
@@ -754,7 +756,7 @@ func ensureForward(d *Dial, token string, remotePort int) (f *forward, port int,
 	// Beside the new address the machine keeps the tunnel it connected through
 	// last and any still connecting; an older settled one goes.
 	for _, other := range forwards[id] {
-		if other != current[id] && other.settled() {
+		if other != current[id] && other.settled() && !other.staysBeside(token) {
 			retireLocked(other, token)
 		}
 	}
@@ -802,16 +804,51 @@ func connected(d *Dial, f *forward) bool {
 		retireLocked(f, used.token)
 		return false
 	}
-	current[id] = f
 	f.chosen = max(f.chosen, d.turn)
-	close(moved)
-	moved = make(chan struct{})
+	useLocked(f)
 	for _, other := range forwards[id] {
-		if other != f && other.settled() {
+		if other != f && other.settled() && !other.staysBeside(f.token) {
 			retireLocked(other, f.token)
 		}
 	}
 	return true
+}
+
+// useLocked makes f its machine's tunnel in use.
+func useLocked(f *forward) {
+	current[f.id] = f
+	close(moved)
+	moved = make(chan struct{})
+}
+
+// staysBeside reports whether f still carries the machine's SSH connection and
+// a tunnel to address leaves it alone. Callers hold mu.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// The app dials beside a connection that does not answer and keeps the old one when it speaks up after all. The dial may have come through over another relay by then, and the tunnel under the connection that stayed was closed 30 s later. Which of the two goes is known only once one of the SSH connections ends (sshEndedLocked).
+func (f *forward) staysBeside(address string) bool {
+	return f.ssh > 0 && relayName(f.token) != relayName(address)
+}
+
+// sshEndedLocked follows the end of f's last SSH connection: the machine's
+// tunnel is the one that still carries one, and f goes unless it is in use.
+func sshEndedLocked(f *forward) {
+	if forwards[f.id][f.key()] != f {
+		return
+	}
+	used := current[f.id]
+	for _, other := range forwards[f.id] {
+		if other != f && other.ssh > 0 && (used == f || used == nil || other.chosen > used.chosen) {
+			used = other
+		}
+	}
+	if used == nil || used == f {
+		return
+	}
+	if current[f.id] != used {
+		useLocked(used)
+	}
+	retireLocked(f, used.token)
 }
 
 // forwardLogf attributes the tailcat library's own log lines to one machine.
@@ -893,12 +930,18 @@ func closeRetiredLocked(f *forward) {
 
 // connEnded counts a connection through f out and closes a retired tunnel after
 // its last one.
-func (f *forward) connEnded() {
+func (f *forward) connEnded(isSSH bool) {
 	mu.Lock()
 	defer mu.Unlock()
 	f.conns--
 	if f.conns == 0 {
 		closeRetiredLocked(f)
+	}
+	if isSSH {
+		f.ssh--
+		if f.ssh == 0 {
+			sshEndedLocked(f)
+		}
 	}
 }
 
@@ -933,10 +976,14 @@ func serveConn(f *forward, local net.Conn, remotePort int) {
 	// The first dial on a fresh client performs DERP rendezvous and can take
 	// several seconds; later dials reuse the established tunnel and are fast.
 	start := time.Now()
+	isSSH := remotePort == f.remotePort
 	mu.Lock()
 	f.conns++
+	if isSSH {
+		f.ssh++
+	}
 	mu.Unlock()
-	defer f.connEnded()
+	defer f.connEnded(isSSH)
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
 	remote, err := f.client.DialTCPPort(ctx, uint16(remotePort))
