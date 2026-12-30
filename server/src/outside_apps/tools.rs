@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::door::Runtime;
 use super::service::now_ms;
 use super::store::{Level, OutsideApp};
-use super::{act, look, send};
+use super::{act, events, look, send};
 use crate::server::AppState;
 
 const WITHIN: Duration = Duration::from_secs(45);
@@ -56,7 +56,10 @@ const TOOLS: &[Tool] = &[
         description: "The open chats with their agents: id, title, project, agent, state (working, waiting on a question or an approval, idle, sleeping) and what waits for the user there. Those that wait for the user come first.",
         takes: || {
             let waiting = json!({ "type": "boolean", "description": "Only chats where something waits for the user." });
-            vec![("project", project(), false), ("only_waiting", waiting, false)]
+            vec![
+                ("project", project(), false),
+                ("only_waiting", waiting, false),
+            ]
         },
     },
     Tool {
@@ -67,6 +70,17 @@ const TOOLS: &[Tool] = &[
         takes: || {
             let how_many = count("How many messages, 10 when left out.", look::MESSAGES_MAX);
             vec![("chat", chat(), true), ("count", how_many, false)]
+        },
+    },
+    Tool {
+        name: "wait_for_chat",
+        title: "Wait for a chat",
+        level: Level::Look,
+        description: "Waits until the agent is done with the message you sent, or something waits for the user there, and says how the chat and your message stand then. When `over` is false it isn't done yet: call this again. Name the message; with only the chat, it is about your newest message there, or how the chat stands.",
+        takes: || {
+            let seconds = json!({ "type": "integer", "minimum": 1, "maximum": 40, "description": "How long to wait at most, 40 when left out." });
+            let message = string("The message's id, as send_message, answer_question or start_chat gave it.");
+            vec![("message", message, false), ("chat", chat(), false), ("seconds", seconds, false)]
         },
     },
     Tool {
@@ -238,6 +252,10 @@ async fn dispatch(
     name: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
+    // It waits far longer than it looks.
+    if name == "wait_for_chat" {
+        return events::wait_for_chat(state, &app, arguments).await;
+    }
     // One look at a time for each app. One that takes too long keeps its turn until it is done.
     let turn = state.outside_apps.runtime.turn_to_look(&app.id);
     let turn = match level_of(name) {

@@ -7,6 +7,7 @@
 mod act;
 mod apps;
 mod door;
+mod events;
 mod http;
 mod label;
 mod look;
@@ -21,6 +22,7 @@ mod store;
 mod tools;
 
 pub(crate) use door::is_door_port;
+pub(crate) use events::{chat_failed, observe_activity};
 pub(crate) use http::{handle_outside_apps_http, OUTSIDE_APPS_ENDPOINT};
 pub(crate) use send::{
     approved, denied, is_moot, left_in_box, may_go_on, native_takes, terminal_takes,

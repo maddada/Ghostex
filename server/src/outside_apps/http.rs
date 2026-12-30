@@ -48,6 +48,25 @@ fn may_open(caller: &Principal) -> bool {
     matches!(caller, Principal::Owner { .. } | Principal::Device { .. })
 }
 
+/// Whether the caller may give an app more: this computer's switch "Require Touch ID or your
+/// password to approve" is off, or the caller says its user passed that check just now.
+///
+/// CDXC:OutsideApps 2026-12-30 WHY: the check itself is the approving device's, as for every plain approval (ai/security-tokens-and-approvals.md), so this can't prove it. It refuses a desktop or phone app that doesn't know the switch and would let the yes through without asking (security review).
+/// SEE-ALSO: apps/desktop/src/app/connect_app_lifecycle.rs and the phone's src/settings/outsideApps.ts, which ask and send `confirmed`.
+fn confirmed(service: &Service, params: &Value) -> Result<(), Not> {
+    if flag(params, "confirmed")? == Some(true) {
+        return Ok(());
+    }
+    match service.runtime.state() {
+        Some(state) if crate::server::approvals_require_presence(&state) => Err(Not(
+            StatusCode::FORBIDDEN,
+            "presenceRequired",
+            "This computer asks for Touch ID, Face ID or the password before a yes.".into(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) async fn handle_outside_apps_http(
     state: Arc<AppState>,
     caller: &Principal,
@@ -247,6 +266,7 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
         }
         "pick" => {
             let kind = params["kind"].as_str().map(str::to_string);
+            confirmed(service, params)?;
             if kind.as_deref().is_some_and(|id| !super::apps::is_kind(id)) {
                 return Err(bad("Unknown app."));
             }
@@ -326,6 +346,7 @@ fn not_opened(why: NotOpened) -> Not {
             "The tunnel's service no longer knows this computer's address. A new address works, but every app has to be connected again.".into(),
         ),
         NotOpened::Failed(reason) => failed(reason),
+                confirmed(service, params)?;
     }
 }
 
@@ -489,3 +510,6 @@ async fn set_app(service: &Service, caller: &Principal, params: &Value) -> Answe
 #[cfg(test)]
 #[path = "http_tests.rs"]
 mod tests;
+    if more {
+        confirmed(service, params)?;
+    }

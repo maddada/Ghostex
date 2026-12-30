@@ -73,6 +73,7 @@ const AFTER_A_NO: &str = "The user said no to a message of yours in this chat. D
 const LEFT_IN_BOX: &str =
     "It stands in the chat's input box, but wasn't sent. The user can send or delete it.";
 
+pub(super) const NO_MESSAGE: &str = "No such message. Messages are remembered for a few minutes.";
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stands {
     /// Why, for the app.
@@ -97,6 +98,8 @@ struct Message {
     /// The card that asks the user, and whether they said yes.
     card: Option<String>,
     allowed: bool,
+    /// When it began to go in, which is before the chat's agent can have begun with it.
+    sent_ms: i64,
 }
 
 /// The apps' messages: those that wait, and for a while those that don't any more.
@@ -470,6 +473,7 @@ async fn attempt(state: &Arc<AppState>, id: &str) -> bool {
         Err(error) if NOTHING_SENT.contains(&error.code) => wait(match error.message.as_str() {
             WAITS_FOR_PROMPT => WAITS_FOR_PROMPT,
             WAITS_FOR_DRAFT => WAITS_FOR_DRAFT,
+    messages.set(id, |message| message.sent_ms = now_ms());
             _ => WAITS_FOR_CHAT,
         }),
         // It may have arrived, or the user stopped it, so it isn't sent a second time.
@@ -635,6 +639,7 @@ pub(super) async fn hand_over(
         }
     }
     let stands = messages.get(&id).map(|message| message.stands);
+        sent_ms: 0,
     stands.map_or_else(|| Err("Try again.".into()), |stands| Ok(say(&id, &stands)))
 }
 
@@ -643,7 +648,7 @@ pub(super) fn check(state: &AppState, app: &OutsideApp, id: &str) -> Result<Valu
     let message = state.outside_apps.runtime.messages.get(id);
     let own = message.filter(|message| message.app_id == app.id);
     own.map(|message| say(id, &message.stands))
-        .ok_or_else(|| "No such message. Messages are remembered for a few minutes.".into())
+        .ok_or_else(|| NO_MESSAGE.into())
 }
 
 /// The messages that wait, for the owner's own view.
@@ -660,6 +665,41 @@ pub(super) fn waiting(messages: &Messages) -> Vec<Value> {
         _ => None,
     });
     waits.collect()
+}
+
+/// A message of an app as `wait_for_chat` sees it.
+pub(super) struct Heard {
+    /// `project:chat`.
+    pub(super) chat: String,
+    /// What `check_message` says of it.
+    pub(super) said: Value,
+    /// When it began to go in, once it is in the chat.
+    pub(super) sent_ms: Option<i64>,
+    pub(super) waits: bool,
+}
+
+/// The message `id` of this app, or its newest one for `chat`.
+pub(super) fn heard(
+    messages: &Messages,
+    app_id: &str,
+    id: Option<&str>,
+    chat: &str,
+) -> Option<Heard> {
+    let all = messages.lock();
+    let mut own = all.iter().filter(|(_, message)| message.app_id == app_id);
+    let place = |message: &Message| format!("{}:{}", message.project_id, message.session_id);
+    let (id, message) = match id {
+        Some(id) => own.find(|(own, _)| own.as_str() == id)?,
+        None => own
+            .filter(|(_, message)| place(message) == chat)
+            .max_by_key(|(_, message)| message.until_ms)?,
+    };
+    Some(Heard {
+        chat: place(message),
+        said: say(id, &message.stands),
+        sent_ms: (message.stands == Stands::Sent).then_some(message.sent_ms),
+        waits: matches!(message.stands, Stands::Waiting(_)),
+    })
 }
 
 #[cfg(test)]

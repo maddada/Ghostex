@@ -172,6 +172,7 @@ impl Service {
     }
 
     pub(super) fn changed(&self) {
+        self.runtime.events.wake();
         if let Some(state) = self.state.get().and_then(Weak::upgrade) {
             broadcast(&state);
         }

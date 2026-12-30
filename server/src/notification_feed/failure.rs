@@ -168,6 +168,7 @@ pub(crate) fn observe_program_error(state: &AppState, result: &Value) {
         .pointer("/activity/attentionEventId")
         .and_then(Value::as_str)
         .map(str::to_string);
+    crate::outside_apps::chat_failed(state, session);
     let outcome = open_repository(state).and_then(|(db, server_id)| {
         let repository = DomainRepository::new(&db, server_id);
         match worker_failure(&repository, session, false) {
@@ -261,6 +262,7 @@ pub(crate) fn store_failure_notice(
         Ok(()) => {
             let wrote_row = committed_row.is_some();
             if own_transaction {
+                crate::outside_apps::chat_failed(state, session);
                 match committed_row {
                     Some(row) => announce_failed_row(state, repository, session, &row, route),
                     None => crate::push::announce_worker_event(

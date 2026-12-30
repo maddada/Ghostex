@@ -13,13 +13,13 @@ use crate::server::AppState;
 
 struct Rig {
     state: Option<Arc<AppState>>,
-    runtime: Runtime,
+    runtime: Arc<Runtime>,
     folder: tempfile::TempDir,
 }
 
 fn rig(level: Level, projects: Projects) -> Rig {
     let folder = tempfile::tempdir().unwrap();
-    let runtime = Runtime::new(Store::load(folder.path()), Box::new(|_| {}));
+    let runtime = Arc::new(Runtime::new(Store::load(folder.path()), Box::new(|_| {})));
     let app = json!({
         "id": "app-1", "name": "Claude", "returnHost": "claude.ai", "clientId": "client",
         "level": level, "enabled": true, "connectedAtMs": 1, "projects": projects,

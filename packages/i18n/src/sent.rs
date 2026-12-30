@@ -405,6 +405,7 @@ const SENT: &[&str] = &[
     "That code isn't right. 1 try left.",
     "That code isn't right. {left} tries left.",
     "Pick a project first.",
+    "This computer asks for Touch ID, Face ID or the password before a yes.",
     "This app isn't connected any more.",
     "{count} apps are connected, and that is the most. Remove one you don't use, then go on here.",
     "Apps come in by your own address. Change that one instead.",

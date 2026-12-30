@@ -67,6 +67,7 @@ impl Rig {
             words: words.into(),
             until_ms: now_ms() + WAITS_MS,
             stands: Stands::Waiting(WAITS_FOR_CHAT),
+            sent_ms: 0,
             card: None,
             allowed: false,
         };

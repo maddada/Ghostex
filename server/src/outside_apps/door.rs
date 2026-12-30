@@ -111,6 +111,7 @@ pub(crate) struct Runtime {
     counts: Mutex<Counts>,
     tell: Box<dyn Fn(Note) + Send + Sync>,
     pub(super) messages: super::send::Messages,
+    pub(super) events: super::events::Log,
     /// Each app's turn to read something (`turn_to_look`).
     turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The gxserver the tools work in, once it runs.
@@ -131,6 +132,7 @@ impl Runtime {
             counts: Mutex::new(Counts::default()),
             tell,
             messages: super::send::Messages::default(),
+            events: super::events::Log::default(),
             turns: Mutex::default(),
             state: OnceLock::new(),
         }

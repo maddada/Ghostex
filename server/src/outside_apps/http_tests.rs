@@ -451,3 +451,50 @@ async fn a_full_list_is_said_before_the_yes() {
         assert!(refused.2.contains("Remove one"), "{op}: {}", refused.2);
     }
 }
+
+#[tokio::test]
+async fn with_the_touch_id_switch_on_no_yes_counts_without_the_check() {
+    let rig = rig();
+    let app = rig.connected("look", json!(["shop"])).await;
+    let paths = crate::paths::get_gxserver_paths(Some(rig.folder.path().join("ghostex")));
+    let state = crate::server::tests::helpers::test_app_state(paths);
+    rig.service.runtime.work_in(&state);
+    let switch = |on: bool| {
+        let folder = &state.paths.app_config_dir;
+        std::fs::create_dir_all(folder).unwrap();
+        let settings = json!({ "approvalsRequirePresence": on, "of": "a test" });
+        let file = folder.join(crate::shared_settings_file::SETTINGS_FILE_NAME);
+        std::fs::write(file, settings.to_string()).unwrap();
+    };
+    let refused = |answer: Result<Value, (u16, String, String)>| {
+        answer.is_err_and(|(status, code, _)| (status, code.as_str()) == (403, "presenceRequired"))
+    };
+    switch(true);
+
+    let more = json!({ "op": "setApp", "appId": app, "level": "start" });
+    let window = rig.window().await;
+    let pick = json!({ "op": "pick", "windowId": window, "level": "look", "projects": ["shop"] });
+    rig.ask(&phone(), pick).await.unwrap();
+    let (code, _) = rig.begun();
+    let yes = json!({ "op": "decide", "windowId": window, "code": code, "yes": true });
+    for caller in [owner(), phone()] {
+        for asked in [&more, &yes, &json!({ "op": "switchOn" })] {
+            assert!(refused(rig.ask(&caller, asked.clone()).await), "{asked}");
+            let mut said = asked.clone();
+            said["confirmed"] = json!(false);
+            assert!(refused(rig.ask(&caller, said).await), "{asked}");
+        }
+    }
+    assert_eq!(rig.app()["level"], "look");
+
+    // Taking away never asks, and a yes with the check counts.
+    let less = json!({ "op": "setApp", "appId": app, "projects": [] });
+    rig.ask(&phone(), less).await.unwrap();
+    let mut said = more.clone();
+    said["confirmed"] = json!(true);
+    rig.ask(&phone(), said).await.unwrap();
+    assert_eq!(rig.app()["level"], "start");
+    let mut said = yes.clone();
+    said["confirmed"] = json!(true);
+    rig.ask(&phone(), said).await.unwrap();
+}

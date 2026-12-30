@@ -381,7 +381,7 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::GxserverRpc {
                 path,
-                params,
+                mut params,
                 timeout,
                 reply,
             } => {
@@ -397,7 +397,8 @@ impl GhostexGpuiApp {
                         .spawn(async move {
                             if path == crate::app::connect_app_lifecycle::OUTSIDE_APPS {
                                 crate::app::connect_app_lifecycle::presence_for_more(
-                                    &params, timeout,
+                                    &mut params,
+                                    timeout,
                                 )?;
                             }
                             gpui_gxserver_rpc_result(&path, &params, timeout)

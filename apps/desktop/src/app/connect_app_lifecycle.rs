@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 pub(crate) const OUTSIDE_APPS: &str = "/api/outsideApps";
+/// The user passed Touch ID, Windows Hello or the password just now, or this computer doesn't ask.
+const CONFIRMED: &str = "confirmed";
 
 fn refusal(code: Option<String>, message: String) -> ConnectAppRefusal {
     ConnectAppRefusal {
@@ -16,9 +18,10 @@ fn refusal(code: Option<String>, message: String) -> ConnectAppRefusal {
     }
 }
 
-/// Settings > Devices > Apps giving an app more asks for the same as Approve does. BLOCKING.
+/// Settings > Devices > Apps giving an app more asks for the same as Approve does, and says so in
+/// `params`: gxserver refuses it otherwise where the switch is on. BLOCKING.
 pub(crate) fn presence_for_more(
-    params: &Value,
+    params: &mut Value,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
     use ghostex_gx_core::outside_apps::gives_more;
@@ -32,15 +35,18 @@ pub(crate) fn presence_for_more(
         return Ok(());
     }
     let reason = || "let another app do more in Ghostex on this computer".to_string();
-    crate::app::owner_security::presence_when_asked_for(reason)
+    crate::app::owner_security::presence_when_asked_for(reason)?;
+    params[CONFIRMED] = json!(true);
+    Ok(())
 }
 
-async fn call(params: Value) -> Result<Value, ConnectAppRefusal> {
+async fn call(mut params: Value) -> Result<Value, ConnectAppRefusal> {
     // Blocks until the prompt is answered, on a thread of the background executor.
     if params["op"] == "decide" && params["yes"] == true {
         let reason = || "let another app use Ghostex on this computer".to_string();
         crate::app::owner_security::presence_when_asked_for(reason)
             .map_err(|message| refusal(None, message))?;
+        params[CONFIRMED] = json!(true);
     }
     let answer = gx_rpc(None, OUTSIDE_APPS, params).await;
     answer.map_err(|error| refusal(error.code, error.message))
