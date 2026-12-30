@@ -11849,7 +11849,6 @@
  "it ended.": "已结束。",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS 尚未允许 GhostexScreen 使用{permission}。",
  "signs in over SSH": "通过 SSH 登录",
- "the other computer": "另一台电脑",
  "until stopped": "直到停止",
  "virtual microphone": "虚拟麦克风",
  "{count} entries": "{count} 条记录",
@@ -12292,5 +12291,7 @@
  "Only the team's owners can change it.": "只有团队的所有者可以更改。",
  "It is set for the whole team.": "对整个团队生效。",
  "Not picked yet, so Linear (a Linear key is set).": "尚未选择，因此使用 Linear（已设置 Linear 密钥）。",
- "Not picked yet, so GitHub (no Linear key is set).": "尚未选择，因此使用 GitHub（未设置 Linear 密钥）。"
+ "Not picked yet, so GitHub (no Linear key is set).": "尚未选择，因此使用 GitHub（未设置 Linear 密钥）。",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "请在另一台电脑上批准这台电脑。确认它显示相同的 PIN：",
+ "Approve this computer on the other computer. Check it shows the same words:": "请在另一台电脑上批准这台电脑。确认它显示相同的词语："
 }

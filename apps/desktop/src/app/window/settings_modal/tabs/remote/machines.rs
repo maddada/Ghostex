@@ -257,7 +257,7 @@ impl RemoteTab {
                             computer: value
                                 .get("computerName")
                                 .and_then(Value::as_str)
-                                .unwrap_or(ghostex_i18n::tr("the other computer"))
+                                .unwrap_or_default()
                                 .to_string(),
                         }
                     }
@@ -1016,16 +1016,24 @@ fn computer_pairing_panel(t: &RemoteTokens, pairing: &ComputerPairing) -> AnyEle
                 .gap(px(8.0))
                 .child(detail(
                     t,
-                    if has_pin {
-                        ghostex_i18n::tr_args(
+                    match (has_pin, computer.trim().is_empty()) {
+                        (true, false) => ghostex_i18n::tr_args(
                             "Approve this computer on {computer}. Check it shows the same PIN:",
                             &[("computer", &computer)],
-                        )
-                    } else {
-                        ghostex_i18n::tr_args(
+                        ),
+                        (false, false) => ghostex_i18n::tr_args(
                             "Approve this computer on {computer}. Check it shows the same words:",
                             &[("computer", &computer)],
+                        ),
+                        // The other computer didn't say its name.
+                        (true, true) => ghostex_i18n::tr(
+                            "Approve this computer on the other computer. Check it shows the same PIN:",
                         )
+                        .to_string(),
+                        (false, true) => ghostex_i18n::tr(
+                            "Approve this computer on the other computer. Check it shows the same words:",
+                        )
+                        .to_string(),
                     },
                     true,
                 ))

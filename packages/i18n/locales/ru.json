@@ -11846,7 +11846,6 @@
  "it ended.": "связь завершилась.",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS пока не даёт GhostexScreen разрешение: {permission}.",
  "signs in over SSH": "входит по SSH",
- "the other computer": "другом компьютере",
  "until stopped": "до остановки",
  "virtual microphone": "виртуальный микрофон",
  "{count} entries": "Записей: {count}",
@@ -12289,5 +12288,7 @@
  "Only the team's owners can change it.": "Изменить это могут только владельцы команды.",
  "It is set for the whole team.": "Действует для всей команды.",
  "Not picked yet, so Linear (a Linear key is set).": "Пока не выбрано, поэтому Linear (ключ Linear задан).",
- "Not picked yet, so GitHub (no Linear key is set).": "Пока не выбрано, поэтому GitHub (ключ Linear не задан)."
+ "Not picked yet, so GitHub (no Linear key is set).": "Пока не выбрано, поэтому GitHub (ключ Linear не задан).",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "Подтвердите этот компьютер на другом компьютере. Проверьте, что там показан тот же PIN:",
+ "Approve this computer on the other computer. Check it shows the same words:": "Подтвердите этот компьютер на другом компьютере. Проверьте, что там показаны те же слова:"
 }

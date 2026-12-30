@@ -11842,7 +11842,6 @@
  "it ended.": "sudah berakhir.",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS belum mengizinkan {permission} untuk GhostexScreen.",
  "signs in over SSH": "masuk lewat SSH",
- "the other computer": "komputer lain",
  "until stopped": "sampai dihentikan",
  "virtual microphone": "mikrofon virtual",
  "{count} entries": "{count} entri",
@@ -12285,5 +12284,7 @@
  "Only the team's owners can change it.": "Hanya pemilik tim yang bisa mengubahnya.",
  "It is set for the whole team.": "Ini berlaku untuk seluruh tim.",
  "Not picked yet, so Linear (a Linear key is set).": "Belum dipilih, jadi Linear (kunci Linear sudah diatur).",
- "Not picked yet, so GitHub (no Linear key is set).": "Belum dipilih, jadi GitHub (kunci Linear belum diatur)."
+ "Not picked yet, so GitHub (no Linear key is set).": "Belum dipilih, jadi GitHub (kunci Linear belum diatur).",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "Setujui komputer ini di komputer lain. Pastikan PIN yang ditampilkan sama:",
+ "Approve this computer on the other computer. Check it shows the same words:": "Setujui komputer ini di komputer lain. Pastikan kata-kata yang ditampilkan sama:"
 }

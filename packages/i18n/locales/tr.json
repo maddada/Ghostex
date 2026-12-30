@@ -11844,7 +11844,6 @@
  "it ended.": "sona erdi.",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS henüz GhostexScreen için {permission} izni vermiyor.",
  "signs in over SSH": "SSH üzerinden oturum açar",
- "the other computer": "diğer bilgisayar",
  "until stopped": "durdurulana kadar",
  "virtual microphone": "sanal mikrofon",
  "{count} entries": "{count} kayıt",
@@ -12287,5 +12286,7 @@
  "Only the team's owners can change it.": "Bunu yalnızca ekibin sahipleri değiştirebilir.",
  "It is set for the whole team.": "Tüm ekip için geçerlidir.",
  "Not picked yet, so Linear (a Linear key is set).": "Henüz seçilmedi, bu yüzden Linear (bir Linear anahtarı ayarlı).",
- "Not picked yet, so GitHub (no Linear key is set).": "Henüz seçilmedi, bu yüzden GitHub (Linear anahtarı ayarlı değil)."
+ "Not picked yet, so GitHub (no Linear key is set).": "Henüz seçilmedi, bu yüzden GitHub (Linear anahtarı ayarlı değil).",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "Bu bilgisayarı diğer bilgisayar üzerinde onaylayın. Aynı PIN'i gösterdiğini kontrol edin:",
+ "Approve this computer on the other computer. Check it shows the same words:": "Bu bilgisayarı diğer bilgisayar üzerinde onaylayın. Aynı kelimeleri gösterdiğini kontrol edin:"
 }

@@ -11844,7 +11844,6 @@
  "it ended.": "ha caducado.",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS aún no permite {permission} para GhostexScreen.",
  "signs in over SSH": "inicia sesión por SSH",
- "the other computer": "el otro equipo",
  "until stopped": "hasta que se detenga",
  "virtual microphone": "micrófono virtual",
  "{count} entries": "{count} entradas",
@@ -12287,5 +12286,7 @@
  "Only the team's owners can change it.": "Solo los propietarios del equipo pueden cambiarlo.",
  "It is set for the whole team.": "Se define para todo el equipo.",
  "Not picked yet, so Linear (a Linear key is set).": "Aún no se ha elegido, así que Linear (hay una clave de Linear).",
- "Not picked yet, so GitHub (no Linear key is set).": "Aún no se ha elegido, así que GitHub (no hay clave de Linear)."
+ "Not picked yet, so GitHub (no Linear key is set).": "Aún no se ha elegido, así que GitHub (no hay clave de Linear).",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "Aprueba este equipo en el otro equipo. Comprueba que muestra el mismo PIN:",
+ "Approve this computer on the other computer. Check it shows the same words:": "Aprueba este equipo en el otro equipo. Comprueba que muestra las mismas palabras:"
 }

@@ -11847,7 +11847,6 @@
  "it ended.": "終了しました。",
  "macOS doesn't allow {permission} for GhostexScreen yet.": "macOS はまだ GhostexScreen に{permission}を許可していません。",
  "signs in over SSH": "SSH でサインイン",
- "the other computer": "もう一方のコンピューター",
  "until stopped": "停止するまで",
  "virtual microphone": "仮想マイク",
  "{count} entries": "記録{count}件",
@@ -12290,5 +12289,7 @@
  "Only the team's owners can change it.": "変更できるのはチームのオーナーだけです。",
  "It is set for the whole team.": "チーム全体に適用されます。",
  "Not picked yet, so Linear (a Linear key is set).": "まだ選ばれていないため、Linear です(Linear のキーが設定されています)。",
- "Not picked yet, so GitHub (no Linear key is set).": "まだ選ばれていないため、GitHub です(Linear のキーは設定されていません)。"
+ "Not picked yet, so GitHub (no Linear key is set).": "まだ選ばれていないため、GitHub です(Linear のキーは設定されていません)。",
+ "Approve this computer on the other computer. Check it shows the same PIN:": "もう一方のコンピューターでこのコンピューターを承認してください。同じ PIN が表示されていることを確認してください:",
+ "Approve this computer on the other computer. Check it shows the same words:": "もう一方のコンピューターでこのコンピューターを承認してください。同じ言葉が表示されていることを確認してください:"
 }
