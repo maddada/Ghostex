@@ -94,7 +94,7 @@ fn always_use_view_row(level: &str) -> Option<Value> {
         return None;
     }
     Some(json!({
-        "label":"Always use this view","toggle":true,"checked":always,
+        "label":ghostex_i18n::tr("Always use this view"),"toggle":true,"checked":always,
         "command":{
             "type":ALWAYS_USE_VIEW,"level":level,
             "opensIn":if always { NORMAL } else { level },

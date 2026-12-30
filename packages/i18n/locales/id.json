@@ -559,6 +559,7 @@
  "Always ask before posting release notes.": "Selalu tanya sebelum memposting catatan rilis.",
  "Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.": "Selalu dilindungi: format pesan Ghostex (<ghostex-system>, <ghostex-page-answers>, header pengirim) dan kompatibilitas ponsel (11.2.1+) tetap aktif di setiap mode.",
  "Always show new session on headers": "Selalu tampilkan sesi baru di header",
+ "Always use this view": "Selalu gunakan tampilan ini",
  "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.": "Selalu, Hanya saat saya pergi, atau Tidak pernah, untuk komputer ini dan setiap komputer terhubung yang agennya dibagikan. Selama Anda memakai komputer yang diatur ke Hanya saat saya pergi, hanya membaca dan menulis yang boleh dimulai di sana, dan pekerjaan yang sudah berjalan melambat.",
  "Always: docs, artifacts, ai, tmp": "Selalu: docs, artifacts, ai, tmp",
  "Amp CLI": "Amp CLI",

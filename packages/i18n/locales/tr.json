@@ -559,6 +559,7 @@
  "Always ask before posting release notes.": "Sürüm notlarını yayınlamadan önce her zaman sor.",
  "Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.": "Her zaman korunur: Ghostex mesaj çerçevelemesi (<ghostex-system>, <ghostex-page-answers>, gönderen üstbilgileri) ve telefon uyumluluğu (11.2.1+) her modda etkin kalır.",
  "Always show new session on headers": "Yeni oturumu başlıklarda her zaman göster",
+ "Always use this view": "Her zaman bu görünümü kullan",
  "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.": "Bu bilgisayar ve ajanları paylaşılan her bağlı bilgisayar için Her zaman, Yalnızca ben uzaktayken veya Asla. Yalnızca ben uzaktayken olarak ayarlı bir bilgisayarı kullanırken orada yalnızca okuma ve yazma işleri başlayabilir ve zaten çalışan işler yavaşlar.",
  "Always: docs, artifacts, ai, tmp": "Her zaman: docs, artifacts, ai, tmp",
  "Amp CLI": "Amp CLI",

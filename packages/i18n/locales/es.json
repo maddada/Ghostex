@@ -559,6 +559,7 @@
  "Always ask before posting release notes.": "Pregunta siempre antes de publicar las notas de la versión.",
  "Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.": "Siempre protegido: el formato de mensajes de Ghostex (<ghostex-system>, <ghostex-page-answers>, encabezados de remitente) y la compatibilidad con el teléfono (11.2.1+) siguen activos en todos los modos.",
  "Always show new session on headers": "Mostrar siempre Nueva sesión en los encabezados",
+ "Always use this view": "Usar siempre esta vista",
  "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.": "Siempre, Solo cuando estoy ausente o Nunca, para este equipo y cada equipo conectado cuyos agentes se comparten. Mientras usas un equipo configurado en Solo cuando estoy ausente, ahí solo se puede iniciar trabajo de lectura y escritura, y el que ya está en marcha se ralentiza.",
  "Always: docs, artifacts, ai, tmp": "Siempre: docs, artifacts, ai, tmp",
  "Amp CLI": "CLI de Amp",
