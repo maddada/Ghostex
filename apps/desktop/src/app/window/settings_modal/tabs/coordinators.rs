@@ -340,8 +340,9 @@ impl CoordinatorsTab {
                     // A browser page cannot open a file on the computer that runs gxserver.
                     #[cfg(ghostex_web)]
                     let _ = this.update(cx, |page, cx| {
-                        page.error = Some(format!(
-                            "Open {path} on the computer to read how coordinators work."
+                        page.error = Some(ghostex_i18n::tr_args(
+                            "Open {path} on the computer to read how coordinators work.",
+                            &[("path", &path)],
                         ));
                         cx.notify();
                     });
@@ -535,7 +536,10 @@ impl CoordinatorsTab {
                 .iter()
                 .map(|agent| {
                     option(
-                        format!("{}, matched by kind", agent_name(text(agent, "name"))),
+                        ghostex_i18n::tr_args(
+                            "{agent}, matched by kind",
+                            &[("agent", &agent_name(text(agent, "name")))],
+                        ),
                         text(agent, "agentId"),
                     )
                 })
@@ -593,7 +597,7 @@ impl CoordinatorsTab {
             };
             let allowed = computer["allowed"] != false;
             let label = if computer["local"] == true {
-                format!("{name} (this computer)")
+                ghostex_i18n::tr_args("{name} (this computer)", &[("name", &name)])
             } else {
                 name.clone()
             };
@@ -657,7 +661,9 @@ impl CoordinatorsTab {
             .as_u64()
             .filter(|_| waits && search.row_visible("computers", "coordinatorAwayAfter"))
         {
-            let options = number_options(&[5, 10, 15, 30, 60], minutes, |n| format!("{n} minutes"));
+            let options = number_options(&[5, 10, 15, 30, 60], minutes, |n| {
+                ghostex_i18n::tr_args("{count} minutes", &[("count", &n.to_string())])
+            });
             rows.push(select_field(
                 self,
                 p,
@@ -709,7 +715,7 @@ impl CoordinatorsTab {
             };
             let options = number_options(&choices, now, |n| match n {
                 0 => "Nothing".to_string(),
-                n => format!("{n} GB"),
+                n => ghostex_i18n::tr_args("{size} GB", &[("size", &n.to_string())]),
             });
             rows.push(select_field(
                 self,
@@ -1023,7 +1029,7 @@ impl Render for CoordinatorsTab {
             if playbook {
                 blocks.push(PageBlock::plain(static_note(
                     &p,
-                    format!("The Playbook settings are kept by each computer. Change them in Settings on {name}."),
+                    ghostex_i18n::tr_args("The Playbook settings are kept by each computer. Change them in Settings on {name}.", &[("name", &name)]),
                     false,
                 )));
             }

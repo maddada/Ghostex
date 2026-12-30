@@ -133,9 +133,9 @@ impl CliMethod {
     /// `agentCliPrerequisiteSuffix`.
     pub(super) fn prerequisite_suffix(&self) -> Option<String> {
         match self.prerequisite.as_deref()? {
-            "node" => Some("installs Node.js first".into()),
-            "homebrew" => Some("installs Homebrew first".into()),
-            "mise" => Some("installs mise first".into()),
+            "node" => Some(ghostex_i18n::tr("installs Node.js first").into()),
+            "homebrew" => Some(ghostex_i18n::tr("installs Homebrew first").into()),
+            "mise" => Some(ghostex_i18n::tr("installs mise first").into()),
             "systemTools" => {
                 let tools: Vec<&str> = if self.system_tools.is_empty() {
                     vec!["curl"]
@@ -151,7 +151,10 @@ impl CliMethod {
                         })
                         .collect()
                 };
-                Some(format!("installs {} first", tools.join(", ")))
+                Some(ghostex_i18n::tr_args(
+                    "installs {tools} first",
+                    &[("tools", &tools.join(", "))],
+                ))
             }
             _ => None,
         }
@@ -229,9 +232,11 @@ pub(super) struct SwitchFields {
 impl SwitchFields {
     fn parse(value: &Value) -> Self {
         Self {
-            name: nonempty(value, "name").unwrap_or_else(|| "the agent".to_string()),
+            name: nonempty(value, "name")
+                .unwrap_or_else(|| ghostex_i18n::tr("the agent").to_string()),
             manager: nonempty(value, "manager").unwrap_or_else(|| "system".to_string()),
-            folder: nonempty(value, "folder").unwrap_or_else(|| "your home folder".to_string()),
+            folder: nonempty(value, "folder")
+                .unwrap_or_else(|| ghostex_i18n::tr("your home folder").to_string()),
         }
     }
 }
@@ -706,13 +711,16 @@ impl AgentsTab {
             self.cli_install_finished(
                 slot,
                 agent_id,
-                Some(format!(
-                    "No install method is available on {}. Follow the install docs.",
-                    if self.shown_machine.is_some() {
-                        self.cli_machine_label()
-                    } else {
-                        crate::host_name::local_computer_name()
-                    }
+                Some(ghostex_i18n::tr_args(
+                    "No install method is available on {computer}. Follow the install docs.",
+                    &[(
+                        "computer",
+                        &if self.shown_machine.is_some() {
+                            self.cli_machine_label()
+                        } else {
+                            crate::host_name::local_computer_name()
+                        },
+                    )],
                 )),
                 cx,
             );
@@ -914,7 +922,10 @@ impl AgentsTab {
                     .and_then(CliState::default_install_method)
                     .map(CliMethod::tooltip)
                     .unwrap_or_else(|| {
-                        format!("Install {} with its official installer", definition.binary)
+                        ghostex_i18n::tr_args(
+                            "Install {binary} with its official installer",
+                            &[("binary", &definition.binary)],
+                        )
                     })
             });
             return Some(cli_titled_button(
@@ -938,9 +949,9 @@ impl AgentsTab {
             .and_then(|state| state.path_directory.clone())
         {
             let title = error.clone().unwrap_or_else(|| {
-                format!(
-                    "Add {directory} to your PATH so new terminals find {}",
-                    definition.binary
+                ghostex_i18n::tr_args(
+                    "Add {directory} to your PATH so new terminals find {binary}",
+                    &[("directory", &directory), ("binary", &definition.binary)],
                 )
             });
             return Some(cli_titled_button(
@@ -970,10 +981,13 @@ impl AgentsTab {
         }
         let title = error.clone().unwrap_or_else(|| {
             let update = match &state.latest_version {
-                Some(latest) => format!("Update {} to {latest}.", definition.binary),
+                Some(latest) => ghostex_i18n::tr_args(
+                    "Update {binary} to {latest}.",
+                    &[("binary", &definition.binary), ("latest", &latest)],
+                ),
                 None => format!(
-                    "Update {}. {}",
-                    definition.binary,
+                    "{} {}",
+                    ghostex_i18n::tr_args("Update {name}.", &[("name", &definition.binary)]),
                     state.update_summary.clone().unwrap_or_default()
                 ),
             };
@@ -1363,14 +1377,21 @@ impl AgentsTab {
                     && let Some(newer) = state.newer_release()
                 {
                     if state.update_held_back.is_some() {
-                        text.push_str(&format!(" · {newer} held back by mise"));
+                        text.push_str(&ghostex_i18n::tr_args(
+                            " · {newer} held back by mise",
+                            &[("newer", &newer)],
+                        ));
                     } else if state.latest_version.is_some() {
-                        text.push_str(&format!(" · {newer} available"));
+                        text.push_str(&ghostex_i18n::tr_args(
+                            " · {newer} available",
+                            &[("newer", &newer)],
+                        ));
                     } else {
                         text.push_str(&format!(" · {newer}"));
                     }
                 } else if state.update_checking {
-                    text.push_str(" · checking for updates…");
+                    text.push_str(" · ");
+                    text.push_str(ghostex_i18n::tr("checking for updates…"));
                 }
                 text
             }
@@ -1392,7 +1413,7 @@ impl AgentsTab {
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(hsla(color))
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
                 .into_any_element()
         };
         let docs_url = definition.docs_url.clone();
@@ -1515,10 +1536,7 @@ impl AgentsTab {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(muted))
-                            .child(format!(
-                                "New terminals will not find {}: {directory} is not on your PATH.",
-                                definition.binary
-                            )),
+                            .child(ghostex_i18n::tr_args("New terminals will not find {binary}: {directory} is not on your PATH.", &[("binary", &definition.binary), ("directory", &directory)])),
                     )
                     .child(settings_button_sized(
                         p,
@@ -1716,7 +1734,10 @@ impl AgentsTab {
         }
         if let Some(version_error) = state.as_ref().and_then(|state| state.version_error.clone()) {
             body = body.child(small(
-                format!("Version check failed: {version_error}"),
+                ghostex_i18n::tr_args(
+                    "Version check failed: {version_error}",
+                    &[("version_error", &version_error)],
+                ),
                 muted,
             ));
         }
@@ -1874,7 +1895,7 @@ fn cli_icon_button(
     h_flex()
         .id(id)
         .role(gpui::Role::Button)
-        .aria_label(label)
+        .aria_label(crate::app::window::native_modal_kit::tr_text(label))
         .flex_shrink_0()
         .h(px(28.0))
         .pl(px(8.0))
@@ -1898,7 +1919,7 @@ fn cli_icon_button(
                 .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(icon)
-        .child(label)
+        .child(crate::app::window::native_modal_kit::tr_text(label))
         .into_any_element()
 }
 

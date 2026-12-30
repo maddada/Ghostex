@@ -35,7 +35,7 @@ fn coming_parked_row(p: &SettingsPalette, index: usize) -> AnyElement {
         Some(ListItemStatus::Warning),
         None,
         "Session",
-        Some(div().child("Note").into_any_element()),
+        Some(div().child(ghostex_i18n::tr("Note")).into_any_element()),
         None,
     );
     skeleton_item(p, index, true, false, likely).into_any_element()

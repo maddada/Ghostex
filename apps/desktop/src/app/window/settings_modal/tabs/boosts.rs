@@ -222,7 +222,7 @@ impl BoostsTab {
                 focus: cx.focus_handle(),
                 id: Some(id.to_string()),
                 builtin: true,
-                title: format!("{} Boost", text(&row, "label")),
+                title: ghostex_i18n::tr_args("{label} Boost", &[("label", &text(&row, "label"))]),
                 label: text(&row, "label"),
                 icon: text(&row, "iconPath"),
                 prompt: text(&row, "prompt"),

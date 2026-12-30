@@ -313,7 +313,7 @@ impl AgentsTab {
         let card = NoticeCard::new(
             "agents-hooks-older-remote",
             "titlebar/download.svg",
-            format!("Update Ghostex on {machine}"),
+            ghostex_i18n::tr_args("Update Ghostex on {computer}", &[("computer", &machine)]),
         )
         .body("It needs a newer Ghostex to set hooks from here.");
         crate::app::remote_conn::app_update::with_remote_update_action(

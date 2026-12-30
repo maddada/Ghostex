@@ -81,7 +81,7 @@ impl AgentsTab {
                     .to_string();
                 let input = cx.new(|cx| {
                     InputState::new(window, cx)
-                        .placeholder(placeholder)
+                        .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
                         .default_value(shown)
                 });
                 let input_id = id.clone();

@@ -324,14 +324,19 @@ impl AutopilotTab {
         let on = config["enabled"].as_bool() == Some(true);
         let covered = view["watching"]["covered"].as_u64().unwrap_or(0);
         let status = if on {
-            format!(
-                "On since {}, keeping {} going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
-                when(config["enabledAt"].as_str()),
-                match covered {
-                    1 => "1 session".to_string(),
-                    count => format!("{count} sessions"),
-                }
-            )
+            match covered {
+                1 => ghostex_i18n::tr_args(
+                    "On since {when}, keeping 1 session going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
+                    &[("when", &when(config["enabledAt"].as_str()))],
+                ),
+                count => ghostex_i18n::tr_args(
+                    "On since {when}, keeping {count} sessions going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
+                    &[
+                        ("when", &when(config["enabledAt"].as_str())),
+                        ("count", &count.to_string()),
+                    ],
+                ),
+            }
         } else {
             "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. It also answers approval cards, which you can turn off here once Autopilot is on. The hard limits it keeps to are under Settings > Agent Permissions.".to_string()
         };
@@ -515,10 +520,7 @@ impl AutopilotTab {
             RowSpec::new("When it asks a question").coming(coming).held(held).description(match question.as_str() {
                 "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
                 "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
-                minutes => format!(
-                    "After {minutes} {} without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.",
-                    if minutes == "1" { "minute" } else { "minutes" }
-                ),
+                minutes => if minutes == "1" { ghostex_i18n::tr("After 1 minute without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.").to_string() } else { ghostex_i18n::tr_args("After {count} minutes without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.", &[("count", minutes)]) },
             }),
             None,
             &[
@@ -540,10 +542,7 @@ impl AutopilotTab {
             RowSpec::new("When it shows a Live page").coming(coming).held(held).description(match live_pages.as_str() {
                 "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
                 "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
-                minutes => format!(
-                    "After {minutes} {} without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).",
-                    if minutes == "1" { "minute" } else { "minutes" }
-                ),
+                minutes => if minutes == "1" { ghostex_i18n::tr("After 1 minute without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).").to_string() } else { ghostex_i18n::tr_args("After {count} minutes without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).", &[("count", minutes)]) },
             }),
             None,
             &[
@@ -734,11 +733,17 @@ impl AutopilotTab {
             // User, on the old "It hasn't been needed yet" line: "why has this never been
             // needed??" It wakes only for what the rules can't settle, so the line says which.
             None => format!(
-                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, Open supervisor here opens its chat.{}",
+                "{}{}",
+                ghostex_i18n::tr(
+                    "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (unless When it asks a question is on Wait for me) a question with no recommended choice. Until then the rules handle everything. Once started, Open supervisor here opens its chat."
+                ),
                 if question_choice(&config) == "wait" {
-                    " Questions wait for you, so they stay with you."
+                    format!(
+                        " {}",
+                        ghostex_i18n::tr("Questions wait for you, so they stay with you.")
+                    )
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             Some(agent) => {
@@ -752,20 +757,41 @@ impl AutopilotTab {
                     .unwrap_or_else(|| {
                         if agent == "codex" { "Codex" } else { "Claude" }.to_string()
                     });
-                format!(
-                    "Runs on {label}. Woken {} time{}{}{}.",
-                    wakes,
-                    if wakes == 1 { "" } else { "s" },
-                    supervisor["lastWakeAt"]
-                        .as_str()
-                        .map(|at| format!(", last at {}", when(Some(at))))
-                        .unwrap_or_default(),
+                {
+                    let woken = match (supervisor["lastWakeAt"].as_str(), wakes) {
+                        (Some(at), 1) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken 1 time, last at {when}.",
+                            &[("label", &label), ("when", &when(Some(at)))],
+                        ),
+                        (Some(at), count) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken {count} times, last at {when}.",
+                            &[
+                                ("label", &label),
+                                ("count", &count.to_string()),
+                                ("when", &when(Some(at))),
+                            ],
+                        ),
+                        (None, 1) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken 1 time.",
+                            &[("label", &label)],
+                        ),
+                        (None, count) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken {count} times.",
+                            &[("label", &label), ("count", &count.to_string())],
+                        ),
+                    };
                     if waiting > 0 {
-                        format!("; {waiting} waiting for it")
+                        format!(
+                            "{woken} {}",
+                            ghostex_i18n::tr_args(
+                                "{count} waiting for it.",
+                                &[("count", &waiting.to_string())]
+                            )
+                        )
                     } else {
-                        String::new()
-                    },
-                )
+                        woken
+                    }
+                }
             }
         };
         let status = padded_text(p, &[(status.as_str(), false)]);
@@ -967,7 +993,9 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
     // Plain text alone wraps inside the row (a long one in the flex row below stays on one line,
     // cut off at the right edge).
     if parts.iter().all(|(_, code)| !code) {
-        let text: String = parts.iter().map(|(part, _)| *part).collect();
+        let text: String = (parts.iter())
+            .map(|(part, _)| ghostex_i18n::tr(part))
+            .collect();
         return div()
             .w_full()
             .px(px(ROW_PADDING_X))
@@ -995,7 +1023,9 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
                 chip.into_any_element()
             }
         } else {
-            div().child(part.to_string()).into_any_element()
+            div()
+                .child(ghostex_i18n::tr(part).to_string())
+                .into_any_element()
         });
     }
     div()
@@ -1044,16 +1074,20 @@ pub(super) fn text(value: &Value, key: &str) -> String {
 /// A time as the page says it: "14:02" today, "Mon 14:02" this week, else the date.
 pub(super) fn when(at: Option<&str>) -> String {
     let Some(at) = at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) else {
-        return "now".to_string();
+        return ghostex_i18n::tr("now").to_string();
     };
     let local = at.with_timezone(&chrono::Local);
     let now = chrono::Local::now();
     if local.date_naive() == now.date_naive() {
         local.format("%H:%M").to_string()
     } else if (now - local).num_days() < 6 {
-        local.format("%a %H:%M").to_string()
+        format!(
+            "{} {}",
+            crate::app::window::settings_modal::fields::dates::weekday(local),
+            local.format("%H:%M")
+        )
     } else {
-        local.format("%b %-d, %H:%M").to_string()
+        crate::app::window::settings_modal::fields::dates::date(local, "%b %-d, %H:%M")
     }
 }
 

@@ -176,7 +176,7 @@ impl AgentsTab {
         match step {
             TurnOnStep::InstallCli => {
                 body = body
-                    .child(title(format!("{name} isn't installed on this computer")))
+                    .child(title(ghostex_i18n::tr_args("{name} isn't installed on this computer", &[("name", &name)])))
                     .child(note(
                         "Ghostex can run the CLI's own installer. You can also install it yourself; the row updates once Ghostex finds it.",
                     ));
@@ -215,7 +215,7 @@ impl AgentsTab {
                 let later_agent = agent_id.clone();
                 let auto = self.store.read(cx).values().bool(AUTO_INSTALL_HOOKS);
                 body = body
-                    .child(title(format!("Turn on session resume for {name}?")))
+                    .child(title(ghostex_i18n::tr_args("Turn on session resume for {name}?", &[("name", &name)])))
                     .child(note(
                         "The hook lets Ghostex reopen the exact conversation after sleep, reload or restart. It only writes session ids into Ghostex's own files.",
                     ))
@@ -276,9 +276,12 @@ impl AgentsTab {
             TurnOnStep::Installed => {
                 let hook_on = hook_agent_id(agent).is_some();
                 body = body.child(title(if hook_on {
-                    format!("{name} is installed; its session resume hook is being turned on")
+                    ghostex_i18n::tr_args(
+                        "{name} is installed; its session resume hook is being turned on",
+                        &[("name", &name)],
+                    )
                 } else {
-                    format!("{name} is installed")
+                    ghostex_i18n::tr_args("{name} is installed", &[("name", &name)])
                 }));
             }
         }

@@ -183,13 +183,17 @@ fn ago(at_ms: i64) -> String {
         .unwrap_or(at_ms);
     let seconds = ((now - at_ms) / 1000).max(0);
     match seconds {
-        0..=59 => "just now".to_string(),
-        60..=3599 => format!("{} min ago", seconds / 60),
-        3600..=86_399 => format!("{} h ago", seconds / 3600),
-        _ => format!(
-            "{} ago",
-            ghostex_gx_protocol::plural(seconds / 86_400, "day", "days")
-        ),
+        0..=59 => ghostex_i18n::tr("just now").to_string(),
+        60..=3599 => {
+            ghostex_i18n::tr_args("{count} min ago", &[("count", &(seconds / 60).to_string())])
+        }
+        3600..=86_399 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(seconds / 3600).to_string())])
+        }
+        _ => match seconds / 86_400 {
+            1 => ghostex_i18n::tr("1 day ago").to_string(),
+            count => ghostex_i18n::tr_args("{count} days ago", &[("count", &count.to_string())]),
+        },
     }
 }
 
@@ -263,7 +267,11 @@ impl GrokBotTab {
     fn new(store: Entity<SettingsStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://… (POST to)"));
-        let key = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Key"));
+        let key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Key"))
+        });
         let refresh = cx.spawn(async move |page, cx| {
             loop {
                 cx.background_executor().timer(REFRESH_EVERY).await;
@@ -587,13 +595,19 @@ impl GrokBotTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(if *bad { p.destructive } else { p.muted }))
-                .child(crate::app::screenshot_mode::masked_string(words))
+                .child(crate::app::screenshot_mode::masked_string(
+                    ghostex_i18n::tr(words),
+                ))
                 .into_any_element()
         })
     }
 
     fn detail(words: impl Into<SharedString>) -> Option<AnyElement> {
-        Some(div().child(words.into()).into_any_element())
+        Some(
+            div()
+                .child(crate::app::window::native_modal_kit::tr_text(words))
+                .into_any_element(),
+        )
     }
 
     fn switch_row(&mut self, p: &SettingsPalette, on: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -642,7 +656,9 @@ impl GrokBotTab {
         };
         let spec = RowSpec::new("Send to Grok Bot")
             .description(format!(
-                "{what} Notes sent within a minute of each other arrive as one summary."
+                "{} {}",
+                ghostex_i18n::tr(what),
+                ghostex_i18n::tr("Notes sent within a minute of each other arrive as one summary.")
             ))
             .keyed(&values, SENDS_KEY)
             .marker_after_label();
@@ -1090,13 +1106,17 @@ impl GrokBotTab {
         let busy = self.holds_presses(cx);
         let mut rows = Vec::new();
         let sent = match setup.last_sent_at {
-            Some(at) => format!(
-                "{} {} sent · last one {}",
-                setup.sent,
-                if setup.sent == 1 { "note" } else { "notes" },
-                ago(at)
-            ),
-            None => "No note sent yet".to_string(),
+            Some(at) => {
+                if setup.sent == 1 {
+                    ghostex_i18n::tr_args("1 note sent · last one {ago}", &[("ago", &ago(at))])
+                } else {
+                    ghostex_i18n::tr_args(
+                        "{count} notes sent · last one {ago}",
+                        &[("count", &setup.sent.to_string()), ("ago", &ago(at))],
+                    )
+                }
+            }
+            None => ghostex_i18n::tr("No note sent yet").to_string(),
         };
         let (status, detail) = match &setup.last_error {
             // From the last visit, which keeps only that there was one.
@@ -1105,7 +1125,8 @@ impl GrokBotTab {
                 ListItemStatus::Warning,
                 // The problem's text may name an address or a key.
                 crate::app::screenshot_mode::masked_string(format!(
-                    "{sent} · Last problem: {error}"
+                    "{sent} · {}",
+                    ghostex_i18n::tr_args("Last problem: {error}", &[("error", error)])
                 )),
             ),
             None => (ListItemStatus::Success, sent),
@@ -1142,7 +1163,10 @@ impl GrokBotTab {
             if setup.url.is_empty() {
                 Some(waiting_bar(p, 260.0, DETAIL_LINE).into_any_element())
             } else {
-                Self::detail(format!("{} · key saved", short_url(&setup.url)))
+                Self::detail(ghostex_i18n::tr_args(
+                    "{short_url} · key saved",
+                    &[("short_url", &short_url(&setup.url))],
+                ))
             },
             (!self.changing).then(|| {
                 settings_button(
@@ -1344,7 +1368,7 @@ impl Render for GrokBotTab {
                     } else {
                         3
                     };
-                    description = Some(format!("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.").into());
+                    description = Some(ghostex_i18n::tr_args("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.", &[("step", &step.to_string())]).into());
                     rows = self.checklist(&p, setup, window, cx);
                     self.remember_rows(0, rows.len(), cx);
                 }

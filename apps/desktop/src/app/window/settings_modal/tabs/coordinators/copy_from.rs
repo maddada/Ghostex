@@ -45,7 +45,7 @@ fn worded(error: String) -> String {
     if error.contains("older Ghostex") {
         error
     } else {
-        format!("Couldn't copy: {error}")
+        ghostex_i18n::tr_args("Couldn't copy: {error}", &[("error", &error)])
     }
 }
 
@@ -139,10 +139,14 @@ impl CoordinatorsTab {
                     .unwrap_or_default();
                 page.copy.preview = None;
                 page.copy.can_undo = answer["canUndo"] == true;
-                page.copy.done = Some(format!(
-                    "Copied {count} setting{} from {name}.",
-                    if count == 1 { "" } else { "s" }
-                ));
+                page.copy.done = Some(if count == 1 {
+                    ghostex_i18n::tr_args("Copied 1 setting from {name}.", &[("name", &name)])
+                } else {
+                    ghostex_i18n::tr_args(
+                        "Copied {count} settings from {name}.",
+                        &[("count", &count.to_string()), ("name", &name)],
+                    )
+                });
                 page.reload(cx);
             },
             cx,
@@ -206,13 +210,16 @@ impl CoordinatorsTab {
                     return Some(settings_button(
                         p,
                         "coordinator-copy-main",
-                        format!("{name} is offline"),
+                        ghostex_i18n::tr_args("{name} is offline", &[("name", &name)]),
                         None,
                         ButtonVariant::Outline,
                         true,
                         Some(
-                            format!("Connect to {name} in Settings > Devices to copy from it.")
-                                .into(),
+                            ghostex_i18n::tr_args(
+                                "Connect to {name} in Settings > Devices to copy from it.",
+                                &[("name", &name)],
+                            )
+                            .into(),
                         ),
                         |_: &mut Self, _, _| {},
                         cx,
@@ -221,7 +228,7 @@ impl CoordinatorsTab {
                 Some(settings_button(
                     p,
                     "coordinator-copy-main",
-                    format!("Copy from {name}"),
+                    ghostex_i18n::tr_args("Copy from {name}", &[("name", &name)]),
                     None,
                     ButtonVariant::Outline,
                     busy,
@@ -294,7 +301,11 @@ impl CoordinatorsTab {
                 div()
                     .px(px(16.0))
                     .py(px(10.0))
-                    .child(static_note(p, format!("Reading {name}'s settings…"), false))
+                    .child(static_note(
+                        p,
+                        ghostex_i18n::tr_args("Reading {name}'s settings…", &[("name", &name)]),
+                        false,
+                    ))
                     .into_any_element(),
             );
         }
@@ -308,9 +319,15 @@ impl CoordinatorsTab {
                 .map(str::to_string)
                 .collect();
             let heading = if changes.is_empty() {
-                format!("This computer already has {name}'s settings.")
+                ghostex_i18n::tr_args(
+                    "This computer already has {name}'s settings.",
+                    &[("name", &name)],
+                )
             } else {
-                format!("Copying from {name} changes {}:", changes.len())
+                ghostex_i18n::tr_args(
+                    "Copying from {name} changes {count}:",
+                    &[("name", &name), ("count", &changes.len().to_string())],
+                )
             };
             rows.push(
                 div()
@@ -368,11 +385,13 @@ impl CoordinatorsTab {
                 buttons = buttons.child(settings_button(
                     p,
                     "coordinator-copy-apply",
-                    format!(
-                        "Copy {} setting{}",
-                        changes.len(),
-                        if changes.len() == 1 { "" } else { "s" }
-                    ),
+                    match changes.len() {
+                        1 => ghostex_i18n::tr("Copy 1 setting").to_string(),
+                        count => ghostex_i18n::tr_args(
+                            "Copy {count} settings",
+                            &[("count", &count.to_string())],
+                        ),
+                    },
                     None,
                     ButtonVariant::Primary,
                     self.copy.busy,

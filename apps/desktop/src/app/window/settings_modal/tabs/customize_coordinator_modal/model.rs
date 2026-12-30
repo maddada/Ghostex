@@ -187,10 +187,14 @@ impl CustomizeLoaded {
                 if mode == CoordinatorModeKind::Custom {
                     "Custom Coordinator · All projects".to_string()
                 } else if overridden > 0 {
-                    format!(
-                        "Ghostex Coordinator v2 · {overridden} section{} edited",
-                        if overridden == 1 { "" } else { "s" }
-                    )
+                    if overridden == 1 {
+                        ghostex_i18n::tr("Ghostex Coordinator v2 · 1 section edited").to_string()
+                    } else {
+                        ghostex_i18n::tr_args(
+                            "Ghostex Coordinator v2 · {count} sections edited",
+                            &[("count", &overridden.to_string())],
+                        )
+                    }
                 } else if !extra_rules.is_empty() {
                     "Ghostex Coordinator v2 · extra rules".to_string()
                 } else {

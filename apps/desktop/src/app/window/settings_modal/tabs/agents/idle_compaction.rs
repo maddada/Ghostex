@@ -138,7 +138,10 @@ impl AgentsTab {
             .unwrap_or(shared);
         let mut options = catalog.options(module::SETTINGS, "AGENT_IDLE_COMPACT_ABOVE_OPTIONS");
         if let Some(inherit) = options.iter_mut().find(|option| option.value == "inherit") {
-            inherit.label = format!("Inherit ({shared_label})");
+            inherit.label = ghostex_i18n::tr_args(
+                "Inherit ({shared_label})",
+                &[("shared_label", &shared_label)],
+            );
         }
         let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
         let current = values.choice(size_key, &allowed);

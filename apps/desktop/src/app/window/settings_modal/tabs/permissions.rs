@@ -623,9 +623,10 @@ impl PermissionsTab {
                                 ghostex_owner_keys::KeyError::Cancelled => {
                                     "The confirmation was cancelled.".to_string()
                                 }
-                                other => {
-                                    format!("This computer could not confirm it's you ({other}).")
-                                }
+                                other => ghostex_i18n::tr_args(
+                                    "This computer could not confirm it's you ({reason}).",
+                                    &[("reason", &other.to_string())],
+                                ),
                             },
                         );
                     }
@@ -876,13 +877,9 @@ impl PermissionsTab {
             .border_1()
             .border_color(hsla(p.hairline));
         if folders.is_empty() {
-            list = list.child(
-                div()
-                    .px_3()
-                    .py(px(14.0))
-                    .text_color(hsla(p.muted))
-                    .child("No folders yet. Add one, and Autopilot may clean it up."),
-            );
+            list = list.child(div().px_3().py(px(14.0)).text_color(hsla(p.muted)).child(
+                ghostex_i18n::tr("No folders yet. Add one, and Autopilot may clean it up."),
+            ));
         }
         for (index, folder) in folders.iter().enumerate() {
             let remove_folder = folder.clone();
@@ -959,7 +956,7 @@ impl PermissionsTab {
             div()
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
-                .child("Keys, logins and settings files stay protected inside these folders. Only you can add a folder; agents can't.")
+                .child(ghostex_i18n::tr("Keys, logins and settings files stay protected inside these folders. Only you can add a folder; agents can't."))
                 .into_any_element(),
         );
         let focus = self.allowed_folders_focus.clone();
@@ -1061,7 +1058,7 @@ impl PermissionsTab {
                 .description(
                     v_flex()
                         .gap_3()
-                        .child(lead)
+                        .child(crate::app::window::native_modal_kit::tr_text(lead))
                         .child(
                             v_flex()
                                 .gap_2()
@@ -1082,7 +1079,7 @@ impl PermissionsTab {
                                     "Pairing a phone or computer, Easy Connect, Collab shares, and private secret cards.",
                                 )),
                         )
-                        .child("Turning this on asks for Touch ID, Windows Hello, or your password once.")
+                        .child(ghostex_i18n::tr("Turning this on asks for Touch ID, Windows Hello, or your password once."))
                         .when_some(failed, |this, why| this.child(why))
                         .into_any_element(),
                 ),

@@ -125,7 +125,7 @@ pub(super) fn render_guards_and_features<V: HasCustomizeCoordinator>(
                         .text_size(px(14.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child("Opt-in Ghostex features"),
+                        .child(ghostex_i18n::tr("Opt-in Ghostex features")),
                 )
                 .child(
                     v_flex()
@@ -315,7 +315,7 @@ pub(super) fn render_guards_and_features<V: HasCustomizeCoordinator>(
                     .text_size(px(14.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
-                    .child("Guards & limits"),
+                    .child(ghostex_i18n::tr("Guards & limits")),
             )
             .child(
                 v_flex()
@@ -343,7 +343,7 @@ pub(super) fn render_guards_and_features<V: HasCustomizeCoordinator>(
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child("Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.")
+                .child(ghostex_i18n::tr("Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode."))
                 .into_any_element(),
         );
     }

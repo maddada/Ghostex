@@ -156,13 +156,26 @@ fn format_activity_line(activity: &Value) -> String {
     if runs == 0 && last_error.is_none() {
         return "No runs yet today".to_string();
     }
-    let run_word = if runs == 1 { "run" } else { "runs" };
+    let today = if runs == 1 {
+        ghostex_i18n::tr("1 run today").to_string()
+    } else {
+        ghostex_i18n::tr_args("{count} runs today", &[("count", &runs.to_string())])
+    };
     match (last_error, last_error_job) {
         (Some(error), Some(job)) => {
-            format!("{runs} {run_word} today · Last error ({job}): {error}")
+            format!(
+                "{today} · {}",
+                ghostex_i18n::tr_args(
+                    "Last error ({job}): {error}",
+                    &[("job", job), ("error", &error)]
+                )
+            )
         }
-        (Some(error), None) => format!("{runs} {run_word} today · Last error: {error}"),
-        (None, _) => format!("{runs} {run_word} today · No errors"),
+        (Some(error), None) => format!(
+            "{today} · {}",
+            ghostex_i18n::tr_args("Last error: {error}", &[("error", &error)])
+        ),
+        (None, _) => format!("{today} · {}", ghostex_i18n::tr("No errors")),
     }
 }
 
@@ -175,14 +188,23 @@ fn format_test_outcome(outcome: &TestOutcome) -> String {
         } => {
             let secs = (*duration_ms as f64) / 1000.0;
             if *fallback_used {
-                format!("Working · {secs:.1}s (via {agent_label})")
+                ghostex_i18n::tr_args(
+                    "Working · {seconds}s (via {agent})",
+                    &[("seconds", &format!("{secs:.1}")), ("agent", &agent_label)],
+                )
             } else {
-                format!("Working · {secs:.1}s")
+                ghostex_i18n::tr_args(
+                    "Working · {seconds}s",
+                    &[("seconds", &format!("{secs:.1}"))],
+                )
             }
         }
-        TestOutcome::Err(error) => format!(
-            "Test failed: {}",
-            crate::app::screenshot_mode::mask_for_screen(error)
+        TestOutcome::Err(error) => ghostex_i18n::tr_args(
+            "Test failed: {error}",
+            &[(
+                "error",
+                &crate::app::screenshot_mode::mask_for_screen(error),
+            )],
         ),
     }
 }
@@ -605,15 +627,27 @@ impl BackgroundModelTab {
             let summary = "Runs small automatic and on-demand jobs: naming sessions & coordinators, Generate name, Git commit messages, Catch Me Up, untitled board items, GBot memory reflection and script extensions.";
             let mode_description = if is_off {
                 format!(
-                    "{summary}\n\nOff: sessions keep the names their agents give them, and on-demand jobs ask you to turn Background model back on."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Off: sessions keep the names their agents give them, and on-demand jobs ask you to turn Background model back on."
+                    )
                 )
             } else if is_auto {
                 format!(
-                    "{summary}\n\nAuto picks the first enabled and installed supported agent on each computer."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Auto picks the first enabled and installed supported agent on each computer."
+                    )
                 )
             } else if is_custom {
                 format!(
-                    "{summary}\n\nCustom command runs Custom background command with the prompt on stdin."
+                    "{}\n\n{}",
+                    ghostex_i18n::tr(summary),
+                    ghostex_i18n::tr(
+                        "Custom command runs Custom background command with the prompt on stdin."
+                    )
                 )
             } else {
                 summary.to_string()
@@ -691,7 +725,10 @@ impl BackgroundModelTab {
 
                 let command = resolve_title_generation_command(&agent, &agents, &custom);
                 let preview = title_generation_preview(&agent, command.as_deref(), &model, &effort);
-                let model_description = format!("Command Ghostex sends:\n{preview}");
+                let model_description = ghostex_i18n::tr_args(
+                    "Command Ghostex sends:\n{preview}",
+                    &[("preview", &preview)],
+                );
 
                 let fallback_message = known
                     .as_ref()
@@ -822,8 +859,11 @@ impl BackgroundModelTab {
         let value = values.string(CUSTOM_COMMAND);
         let description = if ghostex_gx_core::title_command_runs_agy(&value) {
             format!(
-                "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer.\n\n{}",
-                ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL
+                "{}\n\n{}",
+                ghostex_i18n::tr(
+                    "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer."
+                ),
+                ghostex_i18n::tr(ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL)
             )
         } else {
             "Run this command with the prompt on stdin when Background model is set to Custom command. It should print only the answer."

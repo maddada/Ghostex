@@ -305,9 +305,9 @@ pub(super) fn permission_mode_options(
         option(
             "Same for every agent",
             "inherit",
-            format!(
-                "{} now. Set it on Settings > Agent Permissions.",
-                ghostex_i18n::tr(every_agent)
+            ghostex_i18n::tr_args(
+                "{level} now. Set it on Settings > Agent Permissions.",
+                &[("level", &ghostex_i18n::tr(every_agent))],
             ),
         ),
         option(
@@ -427,7 +427,7 @@ pub(super) fn preferred_interface_override_options(global: &str) -> Vec<SettingO
         .map(|option| option.label.clone())
         .unwrap_or_else(|| global.to_string());
     let mut all = vec![SettingOption {
-        label: format!("Inherit ({inherited})"),
+        label: ghostex_i18n::tr_args("Inherit ({inherited})", &[("inherited", &inherited)]),
         value: inherit_value(),
     }];
     all.extend(options);

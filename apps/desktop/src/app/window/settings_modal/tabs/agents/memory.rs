@@ -68,7 +68,10 @@ fn list(labels: &[String]) -> String {
     match labels {
         [] => String::new(),
         [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
     }
 }
 
@@ -199,15 +202,17 @@ impl AgentsTab {
             "claude" => (
                 "claudeMemory",
                 "Memory",
-                format!(
-                    "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {machine}, also outside Ghostex."
+                ghostex_i18n::tr_args(
+                    "Claude keeps notes about you and your projects and reads them at the start of every new chat. Old or wrong notes can steer it off course.\n\nThe switch counts for every Claude account on {computer}, also outside Ghostex.",
+                    &[("computer", &machine)],
                 ),
             ),
             _ => (
                 "codexMemory",
                 "Memory",
-                format!(
-                    "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {machine}, also outside Ghostex."
+                ghostex_i18n::tr_args(
+                    "Codex keeps notes about you and your projects and reads them in new chats. Old or wrong notes can steer it off course.\n\nThe switch counts for every Codex account on {computer}, also outside Ghostex.",
+                    &[("computer", &machine)],
                 ),
             ),
         };
@@ -288,7 +293,10 @@ impl AgentsTab {
                     RowCardTone::Error,
                     "Couldn't read memory settings",
                 )
-                .body(format!("Ghostex couldn't read them on {machine}."))
+                .body(ghostex_i18n::tr_args(
+                    "Ghostex couldn't read them on {computer}.",
+                    &[("computer", &machine)],
+                ))
                 .detail(Some(error))
                 .action(
                     NoticeAction::primary(
@@ -372,7 +380,10 @@ impl AgentsTab {
             title = if folders.len() > 1 && on.len() == folders.len() {
                 "Memory is on for every account".to_string()
             } else {
-                format!("Memory is on for {}", list(&labels(&on)))
+                ghostex_i18n::tr_args(
+                    "Memory is on for {names}",
+                    &[("names", &list(&labels(&on)))],
+                )
             };
             let forced: Vec<&Value> = on
                 .iter()
@@ -380,10 +391,7 @@ impl AgentsTab {
                 .filter(|folder| folder.get("why").and_then(Value::as_str) == Some("env"))
                 .collect();
             if agent == "claude" && !forced.is_empty() {
-                detail.push(format!(
-                    "The settings of {} set CLAUDE_CODE_DISABLE_AUTO_MEMORY=0, which turns it on whatever the switch says.",
-                    list(&labels(&forced))
-                ));
+                detail.push(ghostex_i18n::tr_args("The settings of {names} set CLAUDE_CODE_DISABLE_AUTO_MEMORY=0, which turns it on whatever the switch says.", &[("names", &list(&labels(&forced)))]));
             }
         }
         let projects: Vec<String> = status
@@ -406,17 +414,22 @@ impl AgentsTab {
             if title.is_empty() {
                 title = "A project turns memory on".to_string();
             }
-            detail.push(format!(
-                "{} turn{} it back on with {} own {file}.",
-                list(&projects),
-                if projects.len() == 1 { "s" } else { "" },
-                if projects.len() == 1 { "its" } else { "their" },
-            ));
+            detail.push(match projects.as_slice() {
+                [project] => ghostex_i18n::tr_args(
+                    "{project} turns it back on with its own {file}.",
+                    &[("project", project), ("file", file)],
+                ),
+                _ => ghostex_i18n::tr_args(
+                    "{projects} turn it back on with their own {file}.",
+                    &[("projects", &list(&projects)), ("file", file)],
+                ),
+            });
         }
         detail.extend(errors.iter().cloned());
         let name = if agent == "claude" { "Claude" } else { "Codex" };
-        let why = format!(
-            "{name} saves notes from past chats and reads them back in new ones, and old or wrong notes can steer agents off course. Turning it off also applies to {name} outside Ghostex."
+        let why = ghostex_i18n::tr_args(
+            "{name} saves notes from past chats and reads them back in new ones, and old or wrong notes can steer agents off course. Turning it off also applies to {name} outside Ghostex.",
+            &[("name", &name)],
         );
         let can_turn_off = on
             .iter()
