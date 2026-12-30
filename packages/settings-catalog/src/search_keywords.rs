@@ -700,6 +700,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "todo",
             "reply form",
         ],
+        "chatAnswerTap" => &[
+            "one-click answers",
+            "question card",
+            "send answers",
+            "answer pill",
+            "collect answers",
+            "tap",
+            "click",
+        ],
         "chatEnterSends" => &[
             "enter sends",
             "return sends",

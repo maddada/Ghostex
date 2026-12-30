@@ -10,6 +10,7 @@ pub mod answer_pills;
 pub mod approval_text;
 pub mod async_answers;
 pub mod async_controller;
+pub mod box_answers;
 pub mod content;
 pub mod dialog_rows;
 pub mod dictation;

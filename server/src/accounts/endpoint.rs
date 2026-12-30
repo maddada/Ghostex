@@ -1253,6 +1253,35 @@ fn register_discovered(
     Ok(())
 }
 
+/// `session`'s runtime and launch settings with `command` as its account's, so its next start uses
+/// that and no plan made before.
+pub(super) fn relaunched(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    account: &SavedAccount,
+    command: String,
+) -> Result<(Map<String, Value>, Map<String, Value>), DomainStateError> {
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    launch::assign(&mut runtime, account, command)?;
+    let mut settings = session["launchSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
+        settings.remove(key);
+    }
+    if super::drafts::needs_fresh_launch(session) {
+        let project = repository
+            .get_project(session["projectId"].as_str().unwrap_or(""))?
+            .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
+        super::drafts::rebuild_launch(repository, &project, session, &mut runtime, &mut settings)?;
+    }
+    Ok((runtime, settings))
+}
+
 /// Gives every session on `account` its launch command again, after its slot or flags changed.
 /// Returns the sessions it changed.
 fn reassign_sessions(
@@ -1266,30 +1295,7 @@ fn reassign_sessions(
         if session["runtimeSettings"]["accountId"].as_str() != Some(account.id.as_str()) {
             continue;
         }
-        let mut runtime = session["runtimeSettings"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        launch::assign(&mut runtime, account, command.clone())?;
-        let mut settings = session["launchSettings"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
-            settings.remove(key);
-        }
-        if super::drafts::needs_fresh_launch(&session) {
-            let project = repository
-                .get_project(session["projectId"].as_str().unwrap_or(""))?
-                .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-            super::drafts::rebuild_launch(
-                repository,
-                &project,
-                &session,
-                &mut runtime,
-                &mut settings,
-            )?;
-        }
+        let (runtime, settings) = relaunched(repository, &session, account, command.clone())?;
         repository.update_session(json!({"projectId":session["projectId"],"sessionId":session["sessionId"],"runtimeSettings":runtime,"launchSettings":settings}).as_object().unwrap())?;
         changed.push(session);
     }

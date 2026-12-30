@@ -818,6 +818,13 @@ pub(crate) async fn handle_read_session_chat_http(
         "inboxReplyInChat".to_string(),
         json!(settings.get("chatInboxReplyArrow").and_then(Value::as_str) == Some("chat")),
     );
+    // Tapping an answer rides every read too: the phone follows the computer's value, and only a
+    // gxserver that writes it queues what stood in the chat box already paused, so with an older one
+    // a tapped answer is sent (gx-chat-core `questions/box_answers.rs`).
+    result.insert(
+        "answerTapInChat".to_string(),
+        json!(settings.get("chatAnswerTap").and_then(Value::as_str) == Some("chat")),
+    );
     // Picking a model rides every read too, so the phone's model picker makes a pick the default
     // or keeps it to this chat as the computer's does. Older phones ignore the field.
     result.insert(
