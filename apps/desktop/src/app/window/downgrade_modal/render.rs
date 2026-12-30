@@ -180,6 +180,7 @@ impl DowngradeModalWindow {
         };
         let accent = p.primary;
         modal_panel(&p)
+            .id("downgrade-versions")
             .role(gpui::Role::RadioGroup)
             .children(rows.iter().enumerate().map(|(index, row)| {
                 let picked = self.picked.as_deref() == Some(row.version.as_str());

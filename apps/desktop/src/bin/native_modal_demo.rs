@@ -134,19 +134,12 @@ mod delete_worktree_modal;
 mod downgrade_demo;
 #[path = "../app/window/downgrade_modal/mod.rs"]
 mod downgrade_modal;
-/// The parts of Send Bug / Feedback the downgrade window's report shares.
-mod feedback_modal {
-    #[path = "../../app/window/feedback_modal/images.rs"]
-    mod images;
-    #[path = "../../app/window/feedback_modal/username.rs"]
-    mod username;
-    pub(crate) use images::{AttachedImages, TakesImages};
-    pub(crate) use username::github_username;
-}
 #[path = "../app/window/easy_fallback.rs"]
 mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
 mod extension_menu_demo;
+#[path = "native_modal_demo/feedback_parts.rs"]
+mod feedback_modal;
 #[path = "native_modal_demo/flow_hello.rs"]
 mod flow_hello_demo;
 #[path = "../app/window/flow_hello_modal/mod.rs"]
