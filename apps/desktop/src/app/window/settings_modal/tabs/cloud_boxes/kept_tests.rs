@@ -301,6 +301,105 @@ fn what_an_earlier_visit_knew_waits_for_a_read_that_works(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_first_visit_waits_in_the_shape_of_the_last_one(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    store.update(cx, |store, cx| store.set_cloud_services_on(&["boat"], cx));
+    let page = open(&store, cx);
+    let shape = |cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| {
+            let new_here = page.first_visit(cx);
+            page.cloud.first_visit = Some(new_here);
+            let groups = page.service_groups(&["instabox", "boat"], cx);
+            (new_here, groups.on, page.to_come("providers", cx))
+        })
+    };
+    assert_eq!(shape(cx), (false, vec!["boat"], true));
+    let providers = |instabox: &str, boat: &str| {
+        let service = |id: &str, state: &str| {
+            json!({
+                "id": id, "label": id, "state": state,
+                "connectMethods": ["browser"], "available": true,
+            })
+        };
+        Ok(json!({ "providers": [service("instabox", instabox), service("boat", boat)] }))
+    };
+    let read = "cloudBoxes providers";
+    // The first answer still sorts them; a later one leaves the rows where they are.
+    requests.answer(read, providers("connected", "notConnected"), cx);
+    assert_eq!(shape(cx), (false, vec!["instabox"], false));
+    page.update(cx, |page, cx| page.load_cloud_all(cx));
+    requests.answer(read, providers("connected", "connected"), cx);
+    assert_eq!(shape(cx), (false, vec!["instabox"], false));
+}
+
+#[gpui::test]
+fn how_long_the_lists_are_is_remembered(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let rows = |list: &'static str, cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| page.rows_to_come(list, 9, cx))
+    };
+    let runs = json!({ "boxes": [
+        { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+    ] });
+    requests.answer("cloudBoxes runs", Ok(runs), cx);
+    assert_eq!(rows(last_answers::AWAKE_BOXES, cx), 9);
+    requests.answer("cloudBoxes list", Ok(json!({ "boxes": [] })), cx);
+    assert_eq!(rows(last_answers::AWAKE_BOXES, cx), 1);
+    assert_eq!(rows(last_answers::ASLEEP_BOXES, cx), 0);
+
+    let logins = json!({ "logins": [
+        { "accountId": "main", "agent": "claude", "state": "off" },
+        { "accountId": "work", "agent": "codex", "state": "off" },
+    ] });
+    requests.answer("cloudBoxes agentLogins", Ok(logins), cx);
+    assert_eq!(rows(last_answers::ACCOUNTS, cx), 2);
+
+    // Without AgentBox its group of boxes isn't there at all.
+    let list = json!({ "boxes": [{ "name": "shop" }] });
+    requests.answer("agentbox list", Ok(list), cx);
+    let status = |installed: bool| Ok(json!({ "supported": true, "installed": installed }));
+    requests.answer("agentbox status", status(true), cx);
+    assert_eq!(rows(AGENTBOX_ROWS, cx), 2);
+    page.update(cx, |page, cx| page.load_status(false, cx));
+    requests.answer("agentbox status", status(false), cx);
+    assert_eq!(rows(AGENTBOX_ROWS, cx), 0);
+}
+
+#[gpui::test]
+fn what_could_not_be_read_is_still_to_come(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let to_come = |read: &'static str, cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| page.to_come(read, cx))
+    };
+    let failed = || Err("no answer".to_string());
+    for read in ["runLimit", "spend", "sizes", "agentLogins"] {
+        assert!(to_come(read, cx));
+        requests.answer(&format!("cloudBoxes {read}"), failed(), cx);
+        assert!(to_come(read, cx));
+    }
+
+    // Chat boxes that are known show, also when the ones for commands couldn't be read.
+    requests.answer("cloudBoxes list", Ok(json!({ "boxes": [] })), cx);
+    requests.answer("cloudBoxes runs", failed(), cx);
+    assert!(to_come("list", cx));
+    let runs = json!({ "boxes": [
+        { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+    ] });
+    page.update(cx, |page, cx| page.load_cloud_all(cx));
+    requests.answer("cloudBoxes list", failed(), cx);
+    requests.answer("cloudBoxes runs", Ok(runs), cx);
+    assert!(!to_come("list", cx));
+}
+
+#[gpui::test]
 fn a_link_that_waits_for_the_page_ends_when_the_user_leaves(cx: &mut TestAppContext) {
     let (store, _host) = settings(cx);
     let cx = cx.add_empty_window();

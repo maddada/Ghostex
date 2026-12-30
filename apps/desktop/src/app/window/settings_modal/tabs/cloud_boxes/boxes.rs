@@ -2,14 +2,15 @@
 //! Web App, Stop and Destroy (after a confirmation row, since it deletes the box's work).
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_note_row,
-    settings_section,
+    settings_section, skeleton, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::cloud_state::AGENTBOX_BOXES;
+use super::last_answers::AGENTBOX_ROWS;
 use super::model::{BoxRow, agent_label, provider_label, state_label};
 use super::rows::stale_note;
-use super::{CloudBoxesTab, info_row};
+use super::{CloudBoxesTab, info_row, info_row_of};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
@@ -112,7 +113,7 @@ impl CloudBoxesTab {
                     };
                     match result {
                         Ok(answer) if answer["ok"] != false => {
-                            page.show_changed_box(&name, action);
+                            page.show_changed_box(&name, action, cx);
                             page.toast("success", &format!("{name} {done}"), "", cx)
                         }
                         Ok(answer) => page.toast(
@@ -136,7 +137,7 @@ impl CloudBoxesTab {
 
     /// What a `stop` or `destroy` that worked did shows at once: the list that says so too can take
     /// AgentBox many seconds.
-    fn show_changed_box(&mut self, name: &str, action: &str) {
+    fn show_changed_box(&mut self, name: &str, action: &str, cx: &mut Context<Self>) {
         let Some(boxes) = self.boxes.as_mut() else {
             return;
         };
@@ -145,7 +146,7 @@ impl CloudBoxesTab {
         } else if let Some(row) = boxes.iter_mut().find(|row| row.name == name) {
             row.state = Some("stopped".to_string());
         }
-        self.remember_answers();
+        self.remember_answers(cx);
     }
 
     pub(super) fn boxes_section(
@@ -169,27 +170,17 @@ impl CloudBoxesTab {
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
-        // Rows from before stay, with why they are old beside the heading.
-        let stale = (self.boxes_error.as_ref())
-            .filter(|_| self.boxes.is_some())
-            .map(|error| {
-                let why = format!("Ghostex could not read your boxes: {error}");
-                stale_note(p, "cloud-boxes-list-stale", why)
-            });
-        match (&self.boxes, &self.boxes_error) {
-            (None, Some(error)) => rows.push(info_row(
-                p,
-                "boxes-error",
-                Some(ListItemStatus::Warning),
-                ICON_BOX,
-                "Boxes",
-                format!("Ghostex could not read your boxes: {error}"),
-                Some(format!("Ghostex could not read your boxes: {error}")),
-                Vec::new(),
-            )),
-            // Without a title and an icon: those of the boxes stand elsewhere, after their dot.
-            (None, None) => rows.push(settings_note_row(p, "Reading your boxes…")),
-            (Some(boxes), _) if boxes.is_empty() => rows.push(info_row(
+        // Rows from before, or their skeletons, stay, with why beside the heading.
+        let stale = self.boxes_error.as_ref().map(|error| {
+            let why = format!("Ghostex could not read your boxes: {error}");
+            stale_note(p, "cloud-boxes-list-stale", why)
+        });
+        match &self.boxes {
+            None if !self.rpc_available(cx) => {
+                rows.push(settings_note_row(p, "Server not reachable"))
+            }
+            None => rows.extend(self.agentbox_rows_to_come(p, cx)),
+            Some(boxes) if boxes.is_empty() => rows.push(info_row(
                 p,
                 "boxes-empty",
                 None,
@@ -199,7 +190,7 @@ impl CloudBoxesTab {
                 None,
                 Vec::new(),
             )),
-            (Some(boxes), _) => {
+            Some(boxes) => {
                 for row in boxes.clone() {
                     let confirming = self.confirm_destroy.as_deref() == Some(row.name.as_str());
                     rows.push(self.box_row(p, &row, cx));
@@ -217,6 +208,52 @@ impl CloudBoxesTab {
         let actions = Some(actions.into_any_element());
         settings_section(p, "Your agentbox boxes", None, actions, rows)
             .map(IntoElement::into_any_element)
+    }
+
+    /// As many rows as there were the last time, or the one that says there are none.
+    fn agentbox_rows_to_come(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let boxes = self.rows_to_come(AGENTBOX_ROWS, 0, cx).saturating_sub(1);
+        if boxes == 0 {
+            let title = waiting_bar(p, 90.0, 18.9).into_any_element();
+            let id = "boxes-to-come";
+            return vec![info_row_of(p, id, None, ICON_BOX, title, None, Vec::new())];
+        }
+        (0..boxes)
+            .map(|index| {
+                let id = format!("boxes-to-come-{index}");
+                let mut button = |label: &'static str, icon: &'static str| {
+                    let button = settings_button(
+                        p,
+                        SharedString::from(format!("{id}-{label}")),
+                        label,
+                        Some(icon),
+                        ButtonVariant::Outline,
+                        false,
+                        None,
+                        |_: &mut Self, _, _| {},
+                        cx,
+                    );
+                    skeleton(p, button).into_any_element()
+                };
+                let controls = vec![
+                    button("Open Web App", ICON_EXTERNAL),
+                    button("Destroy", ICON_TRASH),
+                ];
+                info_row_of(
+                    p,
+                    &id,
+                    Some(ListItemStatus::Neutral),
+                    ICON_BOX,
+                    waiting_name(p, index, 18.9).into_any_element(),
+                    Some(waiting_bar(p, 200.0, 18.2).into_any_element()),
+                    controls,
+                )
+            })
+            .collect()
     }
 
     fn box_row(&mut self, p: &SettingsPalette, row: &BoxRow, cx: &mut Context<Self>) -> AnyElement {
