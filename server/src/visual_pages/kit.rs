@@ -892,10 +892,9 @@ if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
 var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
 function showTip(target){
-  var label=target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+  var label=target.getAttribute("data-gx-tip"),keys=(target.getAttribute("data-gx-tip-keys")||"").trim();if(!label&&!keys||target.disabled||!document.body)return;
   /* The window draws the bar and its tooltips itself (kit/send_bar.js). */
   if(target.closest(".gx-send")&&document.documentElement.getAttribute("data-gx-bar")==="window")return;
-  var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
   var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
   /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
   if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
