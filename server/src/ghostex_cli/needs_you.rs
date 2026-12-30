@@ -340,6 +340,16 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("title"),
             text("reason"),
         ),
+        "status" | "answer"
+            if answer["awaitsPullRequest"] == true && answer["lookOnly"] == true =>
+        {
+            println!(
+                "{} added to {} Inbox (\"{}\"), only to look at: under Review until its pull request is merged, then under Finished. The user is not asked whether to merge it.",
+                text("id"),
+                if answer["coordinator"] == true { "your coordinator's" } else { "the" },
+                text("title"),
+            )
+        }
         "status" | "answer" if answer["awaitsPullRequest"] == true => println!(
             "{} added to {} Inbox (\"{}\"). Once its pull request is ready and the user may merge it, Ghostex asks them under Pings whether to, and their answer reaches you as a message: don't ask again yourself. Until then it is under Review, and once merged under Finished.",
             text("id"),
