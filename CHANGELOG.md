@@ -31,6 +31,7 @@
 - **The permission button is back beside the model.** It shows in every chat that still asks you before it acts, on the computer and the phone. Chats on Skip permissions stay without it.
 - **Media Gen shows your pictures first.** The box where you say what to make now stays at the bottom, on the phone too. It has the model with its price, the shape and how many, or the voice, and the button shows the price before you press it. Edits and videos can start from any picture in your gallery ([#3247](https://github.com/maddada/Ghostex/pull/3247)).
 - **Empty new chats close by themselves after a restart too.** One that was open when you quit stayed under Drafts for good. Now it goes once you go to another project or close its pane, if there is still nothing in it and you never opened it on your phone, on another computer or as a terminal.
+- **A recent session alone in its row stands in the middle.** In a project with nothing open, a single card stood on the left while everything around it was centered.
 
 ### 🎨 Themes
 
