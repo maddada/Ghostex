@@ -187,8 +187,12 @@ pub(crate) fn record_gpui_app_launched_telemetry(background: &gpui::BackgroundEx
         if let Some(desktop) = env("XDG_CURRENT_DESKTOP").or_else(|| env("XDG_SESSION_DESKTOP")) {
             properties["linux_desktop"] = serde_json::Value::String(desktop);
         }
-        let session = env("XDG_SESSION_TYPE")
-            .or_else(|| env("WAYLAND_DISPLAY").map(|_| "wayland".to_string()));
+        #[cfg(target_os = "linux")]
+        let inherited_wayland =
+            crate::linux_inherited_wayland_display().map(|_| "wayland".to_string());
+        #[cfg(not(target_os = "linux"))]
+        let inherited_wayland: Option<String> = None;
+        let session = env("XDG_SESSION_TYPE").or(inherited_wayland);
         if let Some(session) = session {
             properties["linux_session"] = serde_json::Value::String(session);
         }
