@@ -744,16 +744,17 @@ impl Render for ExtensionsTab {
         {
             blocks.push(PageBlock::section("morePages", section));
         }
-        // Their installed cards are locked while the list can't be read. The line that says so
-        // comes late, so it stands at the end, where it moves nothing.
-        if matches!(tab, page_tabs::PageTab::StaffPicks | page_tabs::PageTab::On)
+        // The installed cards here are locked while the list can't be read. There is no line above
+        // them that could say so, so it stands at the end, where it moves nothing (`say_unread`).
+        if tab == page_tabs::PageTab::StaffPicks
             && !searching
             && self.browser.outdated()
-            && let Some(line) = self.render_error(&p, cx)
+            && let Some(unread) = self.render_unread_line(&p, cx)
         {
+            let line = div().w_full().text_size(px(13.0)).line_height(px(18.85));
             blocks.push(PageBlock {
-                margin_top: 12.0,
-                ..PageBlock::plain(line)
+                margin_top: 16.0,
+                ..PageBlock::plain(line.child(unread))
             });
         }
         if let Some(dialog) = self.render_arrange_dialog(&p, window, cx) {
