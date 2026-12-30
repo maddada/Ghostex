@@ -659,7 +659,7 @@ pub(crate) async fn run_commit_message_generation_agent(
     }
     let output = tokio::time::timeout(
         Duration::from_millis(GXSERVER_COMMIT_MESSAGE_GENERATION_TIMEOUT_MS),
-        process.wait_with_output(),
+        crate::platform::child_output::wait_with_output(process),
     )
     .await
     .map_err(|_| DomainStateError {
