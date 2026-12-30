@@ -535,6 +535,13 @@ pub(super) fn comes_back(name: &str) -> String {
     )
 }
 
+pub(super) fn nobody_approved(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Nobody pressed Approve on {name}. Try again.",
+        &[("name", name)],
+    )
+}
+
 pub(super) fn approve_there(name: &str, pin: &str) -> String {
     ghostex_i18n::tr_args(
         "Press Approve on {name}. PIN: {pin}",
@@ -586,10 +593,7 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                     &[("name", name)],
                 )
             } else if elsewhere && e.message.starts_with(ASK_EXPIRED) {
-                ghostex_i18n::tr_args(
-                    "Nobody pressed Approve on {name}. Try again.",
-                    &[("name", name)],
-                )
+                nobody_approved(name)
             } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
                 no_answer(name)
             } else if elsewhere && e.message.starts_with(NOT_OWNER) {
@@ -1503,7 +1507,7 @@ impl GhostexGpuiApp {
                 }
                 if confirmed {
                     let targets = app.collect_pair_remote_targets();
-                    Self::finish_joins(targets, false, cx);
+                    Self::finish_joins(targets, false, vec![], cx);
                 }
                 cx.notify();
             });

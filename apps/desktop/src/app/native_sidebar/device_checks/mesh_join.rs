@@ -9,6 +9,7 @@
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{
     Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back, look,
+    nobody_approved,
 };
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
@@ -116,7 +117,7 @@ impl GhostexGpuiApp {
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         cx: &mut Context<Self>,
     ) {
-        Self::finish_joins(targets, true, cx);
+        Self::finish_joins(targets, true, vec![], cx);
     }
 
     /// `target`'s computer just let this app in: what waited for that is finished now, not at the
@@ -141,10 +142,12 @@ impl GhostexGpuiApp {
     }
 
     /// Brings in the wanted computers that are connected. Only a click's own round
-    /// (`background` off) may put an ask on that computer.
+    /// (`background` off) may put an ask on that computer, and not on the servers in `unanswered`:
+    /// their ask ended without an answer since that click.
     pub(super) fn finish_joins(
         targets: Vec<(String, GpuiRemoteGxserverRequestTarget)>,
         background: bool,
+        unanswered: Vec<String>,
         cx: &mut Context<Self>,
     ) {
         static ONE_AT_A_TIME: LazyLock<futures::lock::Mutex<()>> = LazyLock::new(Default::default);
@@ -191,6 +194,14 @@ impl GhostexGpuiApp {
                 let Some((server, target)) = targets.iter().find(its_own).cloned() else {
                     continue;
                 };
+                if unanswered.contains(&want.server) {
+                    joined.push(Joined {
+                        done: Err(nobody_approved(&want.name)),
+                        server: want.server,
+                        machine: target.machine_id,
+                    });
+                    continue;
+                }
                 let port = target.local_port;
                 let mut new = Candidate {
                     server: want.server.clone(),
@@ -571,7 +582,7 @@ impl GhostexGpuiApp {
             }
             .await;
             let _ = this.update(cx, |app, cx| match wanted {
-                Ok(_) => Self::finish_joins(vec![(server, target)], false, cx),
+                Ok(_) => Self::finish_joins(vec![(server, target)], false, vec![], cx),
                 // The card lists the computers, so its button answers that question too.
                 Err(error) if error == UNCONFIRMED => app.main_card_due(cx),
                 Err(error) => app.connect_window_joined(
