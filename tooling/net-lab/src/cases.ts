@@ -256,6 +256,17 @@ const cases: Record<string, Case> = {
     await goneDirect(phone);
     lab.dropAbove(1280);
   }, 'easyConnect', (lab) => lab.fitTcp(1280)),
+  '15s': {
+    title: 'Cold start over Tailscale, which signs in and from then on loses UDP packets above 1280 bytes',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      lab.fitTcp(1280);
+      const times = coldStart(lab, phone, sent);
+      await phone.event('connected', 30);
+      lab.dropAbove(1280);
+      return times;
+    },
+  },
   '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', udpLimit),
   '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280)),
   '16': otherChat('Another chat opened while connected', () => undefined),
