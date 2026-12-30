@@ -54,9 +54,9 @@ struct Made {
 
 fn made(db: &Connection, move_id: &str) -> Result<Vec<Made>> {
     let kept = coordinators::read_metadata(db, &made_key(move_id))?;
-    match kept.is_null() {
-        true => Ok(Vec::new()),
-        false => serde_json::from_value(kept).map_err(internal),
+    match kept.get("folders") {
+        None => Ok(Vec::new()),
+        Some(folders) => serde_json::from_value(folders.clone()).map_err(internal),
     }
 }
 
@@ -351,7 +351,7 @@ fn make_folders(state: &AppState, db: &Connection, row: &Move, load: &Load) -> R
             before,
         });
         // After each: a computer that goes off here finds what to clean up.
-        coordinators::write_metadata(db, &made_key(&row.id), &json!(all))?;
+        coordinators::write_metadata(db, &made_key(&row.id), &json!({ "folders": all }))?;
     }
     Ok(all.into_iter().map(|made| made.now).collect())
 }

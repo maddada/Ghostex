@@ -66,8 +66,10 @@ pub(crate) struct OwnWork {
     /// Repositories it worked in that were there before, besides the project's own.
     pub(crate) visited: BTreeSet<PathBuf>,
     pub(crate) branches: BTreeSet<String>,
-    /// It made commits, wherever.
-    pub(crate) committed: bool,
+    /// Repositories named in a commit command.
+    pub(crate) committed_in: BTreeSet<PathBuf>,
+    /// It ran a commit command that named no known repository (so its own folder, or a visited one).
+    pub(crate) committed_unnamed: bool,
     /// By repository that others use too: a file there that isn't committed and may be its own.
     pub(crate) open: Vec<(PathBuf, String)>,
     /// Every file that isn't committed in the project's own folder.
@@ -102,7 +104,11 @@ pub(crate) fn own_work(asked: &Asked<'_>) -> std::result::Result<OwnWork, String
         worktrees.extend(all);
     }
 
-    let mut reading = Reading::new(&worktrees, &shared)?;
+    let mut shared_roots: Vec<&Path> = shared.iter().map(|(root, _)| root.as_path()).collect();
+    if !shared_roots.contains(&asked.main) {
+        shared_roots.push(asked.main);
+    }
+    let mut reading = Reading::new(&worktrees, &shared, shared_roots)?;
     let mut extractor = TranscriptExtractor::default();
     conversations.each_line(|agent, line| {
         extractor.read(line);
@@ -141,7 +147,7 @@ pub(crate) fn own_work(asked: &Asked<'_>) -> std::result::Result<OwnWork, String
         others.extend((!files.is_empty()).then(|| (root.clone(), files)));
     }
     if !others.is_empty() {
-        let mut reading = Reading::new(&[], &others)?;
+        let mut reading = Reading::new(&[], &others, Vec::new())?;
         conversations.each_line(|agent, line| reading.read(agent, line))?;
         open.append(&mut reading.open);
     }
@@ -150,7 +156,8 @@ pub(crate) fn own_work(asked: &Asked<'_>) -> std::result::Result<OwnWork, String
         named,
         visited,
         branches: made.branches,
-        committed: reading.committed,
+        committed_in: reading.committed_in,
+        committed_unnamed: reading.committed_unnamed,
         open: open.into_iter().collect(),
         uncommitted,
     })
@@ -372,10 +379,13 @@ struct Reading<'a> {
     worktrees: Names<&'a Path>,
     /// Open files by their bare name: the repository and the whole name in it.
     files: Names<(&'a Path, &'a str)>,
+    /// Shared repositories whose full paths count when a commit command names one.
+    shared_roots: Vec<&'a Path>,
     written: BTreeSet<PathBuf>,
     named: BTreeSet<PathBuf>,
     open: std::collections::BTreeMap<PathBuf, String>,
-    committed: bool,
+    committed_in: BTreeSet<PathBuf>,
+    committed_unnamed: bool,
     has_helpers: bool,
 }
 
@@ -383,6 +393,7 @@ impl<'a> Reading<'a> {
     fn new(
         worktrees: &'a [(PathBuf, String)],
         open: &'a [(PathBuf, Vec<String>)],
+        shared_roots: Vec<&'a Path>,
     ) -> std::result::Result<Self, String> {
         let bare = |file: &str| file.rsplit('/').next().unwrap_or(file).to_string();
         let files = open.iter().flat_map(|(root, files)| {
@@ -393,18 +404,19 @@ impl<'a> Reading<'a> {
         Ok(Self {
             worktrees: Names::new(worktrees.map(|(at, name)| (name.clone(), at.as_path())))?,
             files: Names::new(files)?,
+            shared_roots,
             written: BTreeSet::new(),
             named: BTreeSet::new(),
             open: Default::default(),
-            committed: false,
+            committed_in: BTreeSet::new(),
+            committed_unnamed: false,
             has_helpers: false,
         })
     }
 
     fn read(&mut self, agent: Agent, line: &str) {
         self.has_helpers |= line.contains("spawn_agent");
-        let may_commit =
-            !self.committed && line.contains("git") && COMMITS.iter().any(|it| line.contains(it));
+        let may_commit = line.contains("git") && COMMITS.iter().any(|it| line.contains(it));
         if !may_commit && !self.worktrees.any(line) && !self.files.any(line) {
             return;
         }
@@ -420,14 +432,30 @@ impl<'a> Reading<'a> {
     fn read_text(&mut self, line: &str, does: bool) {
         let text = plain_text(line);
         let commits = does && git_does(&text, COMMITS);
-        self.committed |= commits;
         let writes = commits
             || (does
                 && (WRITES.iter().any(|mark| line.contains(mark))
                     || git_does(&text, CHANGES)
                     || shell_writes(&text, |file| self.worktrees.any(file))));
-        let found = self.worktrees.found(&text);
-        let found = found.map(|(_, folder)| folder.to_path_buf());
+        let found: Vec<PathBuf> = self
+            .worktrees
+            .found(&text)
+            .map(|(_, folder)| folder.to_path_buf())
+            .collect();
+        if commits {
+            let shared: Vec<PathBuf> = self
+                .shared_roots
+                .iter()
+                .filter(|root| names_folder(&text, root))
+                .map(|root| root.to_path_buf())
+                .collect();
+            if found.is_empty() && shared.is_empty() {
+                self.committed_unnamed = true;
+            } else {
+                self.committed_in.extend(found.iter().cloned());
+                self.committed_in.extend(shared);
+            }
+        }
         match writes {
             true => self.written.extend(found),
             false => self.named.extend(found),
@@ -438,6 +466,20 @@ impl<'a> Reading<'a> {
             }
         }
     }
+}
+
+/// Whether `text` names `folder` as its own path, not as the start of another (`shop` vs `shop-door`).
+fn names_folder(text: &str, folder: &Path) -> bool {
+    let Some(needle) = folder.to_str().filter(|needle| !needle.is_empty()) else {
+        return false;
+    };
+    let part_of_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
+    text.match_indices(needle).any(|(at, _)| {
+        let before_ok = !text[..at].ends_with(|c: char| part_of_name(c) || matches!(c, '/' | '\\'));
+        let after = &text[at + needle.len()..];
+        let after_ok = !after.starts_with(part_of_name);
+        before_ok && after_ok
+    })
 }
 
 /// What a line of a history is.

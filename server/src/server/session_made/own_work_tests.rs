@@ -64,9 +64,10 @@ fn a_bare_name_is_a_file_of_the_project_unless_its_path_is_elsewhere() {
 /// whether they name the open file src/lamp.txt.
 fn read(agent: Agent, lines: &[Value]) -> (bool, bool, bool, bool) {
     let folder = PathBuf::from("/x/shop-door");
+    let main = PathBuf::from("/x/shop");
     let worktrees = [(folder.clone(), "shop-door".to_string())];
-    let open = [(PathBuf::from("/x/shop"), vec!["src/lamp.txt".to_string()])];
-    let mut reading = Reading::new(&worktrees, &open).expect("reading");
+    let open = [(main.clone(), vec!["src/lamp.txt".to_string()])];
+    let mut reading = Reading::new(&worktrees, &open, vec![main.as_path()]).expect("reading");
     for line in lines {
         reading.read(agent, &line.to_string());
     }
@@ -74,9 +75,34 @@ fn read(agent: Agent, lines: &[Value]) -> (bool, bool, bool, bool) {
     (
         written.contains(&folder),
         named.contains(&folder),
-        reading.committed,
+        reading.committed_unnamed || !reading.committed_in.is_empty(),
         !reading.open.is_empty(),
     )
+}
+
+#[test]
+fn commits_in_a_worktree_do_not_blame_the_main_folder() {
+    let folder = PathBuf::from("/x/shop-door");
+    let main = PathBuf::from("/x/shop");
+    let worktrees = [(folder.clone(), "shop-door".to_string())];
+    let open = [(main.clone(), Vec::new())];
+    let runs = |command: &str| {
+        let call = json!([{ "type": "tool_use", "name": "Bash", "input": { "command": command } }]);
+        json!({ "type": "assistant", "message": { "content": call } }).to_string()
+    };
+
+    let mut reading = Reading::new(&worktrees, &open, vec![main.as_path()]).expect("reading");
+    reading.read(Agent::Claude, &runs("cd /x/shop-door && git commit -qam x"));
+    assert!(reading.committed_in.contains(&folder));
+    assert!(!reading.committed_in.contains(&main));
+    assert!(!reading.committed_unnamed);
+
+    reading.read(Agent::Claude, &runs("cd /x/shop && git commit -qm Lamp"));
+    assert!(reading.committed_in.contains(&main));
+
+    let mut plain = Reading::new(&worktrees, &open, vec![main.as_path()]).expect("reading");
+    plain.read(Agent::Claude, &runs("git commit -qm Plain"));
+    assert!(plain.committed_unnamed);
 }
 
 #[test]

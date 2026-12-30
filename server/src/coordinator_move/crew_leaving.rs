@@ -300,7 +300,9 @@ fn code_of(
     let began = crate::server::chat_began(session);
     for root in shared {
         let its_branch = code::branch_of(root).is_some_and(|it| made.branches.contains(&it));
-        if !made.committed && !its_branch {
+        let may_have_committed = made.committed_in.contains(*root)
+            || (made.committed_unnamed && (*root == own || made.visited.contains(*root)));
+        if !may_have_committed && !its_branch {
             continue;
         }
         match code::only_here(root, began, &code.places) {

@@ -304,7 +304,7 @@ fn name(coordinator: &Key) -> String {
 
 fn read(db: &Connection, coordinator: &Key) -> Result<Option<Crew>> {
     let kept = coordinators::read_metadata(db, &name(coordinator))?;
-    match kept.is_null() {
+    match kept.as_object().is_none_or(|map| map.is_empty()) {
         true => Ok(None),
         false => serde_json::from_value(kept).map(Some).map_err(internal),
     }

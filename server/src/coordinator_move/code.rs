@@ -876,6 +876,9 @@ pub(super) fn bring_to(here: &Here, place: &Place) -> std::result::Result<Here, 
         ..here.clone()
     };
     if head == place.head && place.kept == here.kept && tree == here.tree {
+        if tree_since(&folder, &place.kept)? != place.tree {
+            return Err("its files don't fit this computer's disk".to_string());
+        }
         return Ok(now);
     }
     if head != here.head || tree != here.tree {
