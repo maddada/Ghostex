@@ -42,7 +42,8 @@ impl FieldStates {
                     .auto_grow(rows.0.max(1), rows.1.max(rows.0.max(1)))
                     .default_value(value.to_string());
                 match placeholder {
-                    Some(placeholder) => input.placeholder(placeholder),
+                    Some(placeholder) => input
+                        .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder)),
                     None => input,
                 }
             });

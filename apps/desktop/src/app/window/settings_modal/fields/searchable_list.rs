@@ -75,7 +75,10 @@ impl SearchableList {
         cx: &mut Context<V>,
     ) -> Self {
         let placeholder = placeholder.to_string();
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
+        });
         let subscription = cx.subscribe_in(
             &search,
             window,

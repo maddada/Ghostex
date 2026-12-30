@@ -109,7 +109,7 @@ fn quiet(p: &SettingsPalette, text: impl Into<SharedString>) -> gpui::Div {
         .flex_shrink_0()
         .text_size(px(13.0))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 /// The box alone, for `spent_of_limit`.

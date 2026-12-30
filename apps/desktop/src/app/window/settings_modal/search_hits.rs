@@ -403,14 +403,14 @@ impl GpuiSettingsModalWindow {
         let label = format!(
             "{count} {}{}",
             if count == 1 {
-                "match in extensions"
+                ghostex_i18n::tr("match in extensions")
             } else {
-                "matches in extensions"
+                ghostex_i18n::tr("matches in extensions")
             },
             if hidden_actions.len() == count {
-                " · off"
+                format!(" · {}", ghostex_i18n::tr("off"))
             } else {
-                ""
+                String::new()
             }
         );
         let fold = h_flex()
@@ -748,7 +748,7 @@ impl GpuiSettingsModalWindow {
             let text = if show_all {
                 "Show fewer".to_string()
             } else {
-                format!("Show {extra_count} more")
+                ghostex_i18n::tr_args("Show {count} more", &[("count", &extra_count.to_string())])
             };
             settings_sized_button(
                 p,

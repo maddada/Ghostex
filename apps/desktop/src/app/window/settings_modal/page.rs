@@ -592,7 +592,7 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(SharedString::from(text)),
+                .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .into_any_element()
 }

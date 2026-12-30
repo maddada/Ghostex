@@ -365,7 +365,7 @@ fn note(text: String, p: &SettingsPalette) -> gpui::Div {
         .flex_shrink_0()
         .text_size(px(12.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 /// The keys of the focused dropdown: it opens on Enter, Space or an arrow; open, the arrows move,

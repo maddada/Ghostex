@@ -283,7 +283,11 @@ impl ModelPickerField {
     }
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search models…"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Search models…",
+            ))
+        });
         let subscription = cx.subscribe_in(
             &search,
             window,
@@ -1141,7 +1145,7 @@ impl ModelPickerField {
         let hover = tones.ink(0.05);
         let label = format!(
             "{} ({})",
-            legacy["label"].as_str().unwrap_or("Legacy models"),
+            ghostex_i18n::tr(legacy["label"].as_str().unwrap_or("Legacy models")),
             legacy["count"].as_u64().unwrap_or(0)
         );
         div()
@@ -1396,91 +1400,90 @@ impl ModelPickerField {
                         crate::app::screenshot_mode::tooltip(tip_label.clone()).build(window, cx)
                     })
                 });
-            let button = if is_single {
-                base.child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            svg()
-                                .path(glyph)
-                                .size(px(14.0))
-                                .flex_shrink_0()
-                                .text_color(tones.muted),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(tones.muted)
-                                .child(label),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(tones.text)
-                                .child(value),
-                        )
-                        .when(!disabled, |right| {
-                            right.child(
+            let button =
+                if is_single {
+                    base.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
                                 svg()
-                                    .path(place.chevron())
-                                    .size(px(12.0))
+                                    .path(glyph)
+                                    .size(px(14.0))
                                     .flex_shrink_0()
                                     .text_color(tones.muted),
                             )
-                        }),
-                )
-            } else if is_dual {
-                base.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(5.0))
-                        .child(
-                            svg()
-                                .path(glyph)
-                                .size(px(13.0))
-                                .flex_shrink_0()
-                                .text_color(tones.muted),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(tones.muted)
-                                .child(short_label),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(tones.text)
-                        .child(value),
-                )
-            } else {
-                base.child(
-                    svg()
-                        .path(glyph)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(tones.muted),
-                )
-                .child(div().truncate().child(value))
-            };
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(tones.muted)
+                                    .child(label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(tones.text)
+                                    .child(value),
+                            )
+                            .when(!disabled, |right| {
+                                right.child(
+                                    svg()
+                                        .path(place.chevron())
+                                        .size(px(12.0))
+                                        .flex_shrink_0()
+                                        .text_color(tones.muted),
+                                )
+                            }),
+                    )
+                } else if is_dual {
+                    base.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(
+                                svg()
+                                    .path(glyph)
+                                    .size(px(13.0))
+                                    .flex_shrink_0()
+                                    .text_color(tones.muted),
+                            )
+                            .child(
+                                div().min_w_0().truncate().text_color(tones.muted).child(
+                                    crate::app::window::native_modal_kit::tr_text(short_label),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(tones.text)
+                            .child(value),
+                    )
+                } else {
+                    base.child(
+                        svg()
+                            .path(glyph)
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(tones.muted),
+                    )
+                    .child(div().truncate().child(value))
+                };
             tray = tray.child(button);
         }
         tray.into_any_element()

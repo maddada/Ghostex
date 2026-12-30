@@ -115,8 +115,10 @@ impl FieldStates {
         cx: &mut Context<V>,
     ) -> Entity<InputState> {
         if page.field_states().ignored_ports.is_none() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 9229 or 24678-24680"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(ghostex_i18n::tr("e.g. 9229 or 24678-24680"))
+            });
             let subscription = cx.subscribe_in(
                 &input,
                 window,

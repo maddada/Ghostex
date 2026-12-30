@@ -86,7 +86,8 @@ impl FieldStates {
     ) -> Entity<InputState> {
         if page.field_states().home_secret_folders.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder("e.g. ~/.kube or ~/Documents/Taxes")
+                InputState::new(window, cx)
+                    .placeholder(ghostex_i18n::tr("e.g. ~/.kube or ~/Documents/Taxes"))
             });
             let subscription = cx.subscribe_in(
                 &input,
@@ -155,8 +156,8 @@ pub(crate) fn home_secret_folders_field<V: SettingsPage>(
         });
     let summary = match folders.len() {
         0 => "No folders".to_string(),
-        1 => "1 folder".to_string(),
-        count => format!("{count} folders"),
+        1 => ghostex_i18n::tr("1 folder").to_string(),
+        count => ghostex_i18n::tr_args("{count} folders", &[("count", &count.to_string())]),
     };
     let toggle = settings_button(
         p,

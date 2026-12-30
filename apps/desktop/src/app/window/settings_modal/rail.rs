@@ -351,7 +351,7 @@ pub(crate) fn rail_page(
                 .items_center()
                 .rounded(px(6.0))
                 .cursor_pointer()
-                .text_size(px(13.0))
+                .text_size(px(page_name_size(ghostex_i18n::tr(title))))
                 .line_height(px(18.0))
                 .text_color(hsla(if active { p.foreground } else { resting }))
                 .when(active, |this| this.font_weight(FontWeight::MEDIUM))
@@ -369,6 +369,17 @@ pub(crate) fn rail_page(
                 ),
             p,
         ))
+}
+
+/// The letters of a page's name in the list: a little smaller for a word that would break in two at
+/// the list's width (German "Benachrichtigungen").
+fn page_name_size(name: &str) -> f32 {
+    let long = |word: &str| word.chars().count() >= 18;
+    if name.split([' ', '-']).any(long) {
+        12.0
+    } else {
+        13.0
+    }
 }
 
 /// How many full-width letters fit on one line of the page list.
@@ -438,7 +449,10 @@ fn render_page(
                     tab.id()
                 )))
                 .role(gpui::Role::Button)
-                .aria_label(format!("{} sections", tab.title()))
+                .aria_label(ghostex_i18n::tr_args(
+                    "{title} sections",
+                    &[("title", &tab.title())],
+                ))
                 .aria_expanded(expanded)
                 .flex_shrink_0()
                 .size(px(32.0))
@@ -532,7 +546,10 @@ fn render_page(
                                     "rail-section-disclosure-{section_key}"
                                 )))
                                 .role(gpui::Role::Button)
-                                .aria_label(format!("{} subsections", section.title))
+                                .aria_label(ghostex_i18n::tr_args(
+                                    "{title} subsections",
+                                    &[("title", &section.title)],
+                                ))
                                 .aria_expanded(sub_expanded)
                                 .flex_shrink_0()
                                 .size(px(28.0))
@@ -1077,7 +1094,14 @@ pub(crate) fn render_no_matches(
 
 #[cfg(test)]
 mod tests {
-    use super::page_name_lines;
+    use super::{page_name_lines, page_name_size};
+
+    #[test]
+    fn only_a_word_too_long_for_the_list_is_smaller() {
+        assert_eq!(page_name_size("Benachrichtigungen"), 12.0);
+        assert_eq!(page_name_size("Agent-Berechtigungen"), 13.0);
+        assert_eq!(page_name_size("Notifications"), 13.0);
+    }
 
     #[test]
     fn a_long_japanese_name_breaks_between_words() {

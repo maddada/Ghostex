@@ -439,8 +439,15 @@ impl FieldStates {
         if page.field_states().tag_list.is_some() {
             return;
         }
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tag name"));
-        let picker_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search icons"));
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Tag name"))
+        });
+        let picker_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Search icons",
+            ))
+        });
         let name_subscription = cx.subscribe_in(
             &name_input,
             window,
@@ -1179,10 +1186,13 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
             let grip = div()
                 .id(("tag-list-grip", index))
                 .role(gpui::Role::Button)
-                .aria_label(format!(
-                    "Move {label}, position {} of {}",
-                    place + 1,
-                    listed.len()
+                .aria_label(ghostex_i18n::tr_args(
+                    "Move {label}, position {place} of {count}",
+                    &[
+                        ("label", &label),
+                        ("place", &(place + 1).to_string()),
+                        ("count", &listed.len().to_string()),
+                    ],
                 ))
                 .flex_shrink_0()
                 .size(px(32.0))
@@ -1390,7 +1400,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                 let menu = v_flex()
                     .id(("tag-list-move-options", index))
                     .role(gpui::Role::Group)
-                    .aria_label(format!("Move {label}"))
+                    .aria_label(ghostex_i18n::tr_args("Move {label}", &[("label", &label)]))
                     .mt(px(4.0))
                     .ml(px(40.0))
                     .p(px(8.0))
@@ -1407,7 +1417,10 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(format!("{label} · position {}", place + 1)),
+                            .child(ghostex_i18n::tr_args(
+                                "{label} · position {place}",
+                                &[("label", &label), ("place", &(place + 1).to_string())],
+                            )),
                     )
                     .child(action("tag-list-move-up", "Move Up", HandleMove::Up, cx))
                     .child(action(

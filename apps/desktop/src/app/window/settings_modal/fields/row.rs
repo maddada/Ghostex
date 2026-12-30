@@ -32,6 +32,16 @@ const CONTROL_GAP: f32 = 8.0;
 /// The least room the label of a [`setting_row`] keeps beside its control (a short label only what
 /// it needs); with less, the control takes a line of its own.
 const LABEL_ROOM: f32 = 120.0;
+/// [`LABEL_ROOM`] for this label. It never breaks inside a word ("Testbenachrichtigungen"): 24px are
+/// the info icon and its gap.
+fn label_room(label: &str) -> f32 {
+    let room = |letters: usize| letters as f32 * 8.0 + 24.0;
+    let longest = label.split_whitespace().map(|word| word.chars().count());
+    LABEL_ROOM
+        .max(room(longest.max().unwrap_or_default()))
+        .min(room(label.chars().count()))
+}
+
 /// The same for the text of a [`settings_list_item`], whose detail stays on one line, and of a
 /// section's heading.
 const LIST_ITEM_TEXT_ROOM: f32 = 150.0;
@@ -888,12 +898,10 @@ fn setting_row_bound(
         }
     });
     // Under each other (`wide`) the room is a height, which the text has of itself.
-    // 24px: the info icon and its gap.
-    let label_length = match spec.coming {
-        Some(Coming::Row(_) | Coming::Name(_)) => 16,
-        _ => ghostex_i18n::tr(&spec.label).chars().count(),
+    let label_room = match spec.coming {
+        Some(Coming::Row(_) | Coming::Name(_)) => LABEL_ROOM,
+        _ => label_room(ghostex_i18n::tr(&spec.label)),
     };
-    let label_room = LABEL_ROOM.min(label_length as f32 * 8.0 + 24.0);
     let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
@@ -1234,7 +1242,7 @@ pub(crate) fn settings_list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1246,7 +1254,7 @@ pub(crate) fn settings_list_item(
 /// Security's approvals switch, CDXC:Security 2026-11-10 in tabs/security.rs).
 pub(crate) fn settings_list_item_wrapped(
     p: &SettingsPalette,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1258,7 +1266,7 @@ pub(crate) fn settings_list_item_wrapped(
 pub(crate) fn settings_list_item_wrapped_with_status(
     p: &SettingsPalette,
     status: ListItemStatus,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
@@ -1270,22 +1278,33 @@ pub(crate) fn settings_list_item_wrapped_with_status(
 pub(crate) fn settings_list_item_wrapped_with_icon(
     p: &SettingsPalette,
     icon: AnyElement,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: AnyElement,
     controls: Option<AnyElement>,
 ) -> AnyElement {
     list_item(p, None, Some(icon), title, Some(detail), controls, true)
 }
 
+/// A title written in the code is Ghostex's own and asks for its translation here. A `String` or a
+/// `SharedString` may be a person's or an agent's name, which never changes (words.rs in the modal
+/// kit), so its caller translates what is ours in it.
+fn list_item_title(title: impl IntoElement + 'static) -> AnyElement {
+    match (&title as &dyn std::any::Any).downcast_ref::<&'static str>() {
+        Some(own) => tr_text(*own).into_any_element(),
+        None => title.into_any_element(),
+    }
+}
+
 fn list_item(
     p: &SettingsPalette,
     status: Option<ListItemStatus>,
     icon: Option<AnyElement>,
-    title: impl IntoElement,
+    title: impl IntoElement + 'static,
     detail: Option<AnyElement>,
     controls: Option<AnyElement>,
     wrap: bool,
 ) -> AnyElement {
+    let title = list_item_title(title);
     let leading = status.map_or(0.0, |_| LIST_ITEM_DOT + ROW_GAP)
         + icon.as_ref().map_or(0.0, |_| LIST_ITEM_ICON + ROW_GAP);
     h_flex()
@@ -1416,4 +1435,16 @@ pub(crate) fn row_id(key: &str) -> SharedString {
 /// Wraps a stateful element in the settings tooltip, the `AppTooltip` of the React fields.
 pub(crate) fn with_tooltip(element: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
     element.tooltip(tooltip_text(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LABEL_ROOM, label_room};
+
+    #[test]
+    fn a_label_keeps_room_for_its_longest_word() {
+        assert_eq!(label_room("Copy sound"), 104.0);
+        assert_eq!(label_room("What a new chat starts with"), LABEL_ROOM);
+        assert_eq!(label_room("Testbenachrichtigungen"), 200.0);
+    }
 }

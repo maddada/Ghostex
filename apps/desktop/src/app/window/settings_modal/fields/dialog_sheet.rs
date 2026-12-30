@@ -278,7 +278,7 @@ fn dialog_sheet<V: 'static>(
                 .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
-                .child(title.into()),
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
         )
         .children(description.map(|description| {
             div()

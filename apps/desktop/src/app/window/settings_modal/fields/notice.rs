@@ -77,7 +77,7 @@ pub(crate) fn service_unreachable_state<V: 'static>(
                 .line_height(px(19.0))
                 .text_color(hsla(p.muted))
                 .child(
-                    "This page comes from Ghostex's background service, which isn't answering. It usually comes back by itself.",
+                    ghostex_i18n::tr("This page comes from Ghostex's background service, which isn't answering. It usually comes back by itself."),
                 ),
         )
         .child(div().mt(px(8.0)).child(settings_button(

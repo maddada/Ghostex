@@ -375,7 +375,10 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
     let modified = normalized != normalized_original;
     let label = if recording {
         match &reserved {
-            Some(reserved) => format!("{} is reserved", format_hotkey_label(reserved)),
+            Some(reserved) => ghostex_i18n::tr_args(
+                "{hotkey} is reserved",
+                &[("hotkey", &format_hotkey_label(reserved))],
+            ),
             None => "Press Shortcut".to_string(),
         }
     } else {
@@ -456,7 +459,10 @@ pub(crate) fn hotkey_recorder_field<V: HotkeyRecorderHost>(
         chips.push(
             chip(p, ElementId::Name(format!("hotkey-{id}-reset").into()))
                 .px(px(8.0))
-                .tooltip(tooltip_text(format!("Reset to {original_description}")))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args(
+                    "Reset to {keys}",
+                    &[("keys", &original_description)],
+                )))
                 .on_click(
                     cx.listener(move |page: &mut V, _: &ClickEvent, _window, cx| {
                         cx.stop_propagation();
