@@ -56,10 +56,10 @@ pub(super) const SPACING: &str = "dictateInsertSpacing";
 
 /// How many rows (of Hex's, how many lines) the engine had the last time, for their skeletons
 /// (`SettingsStore::skeleton_rows`).
-const HEX_LINES: &str = "dictation/hexLines";
+pub(crate) const HEX_LINES: &str = "dictation/hexLines";
 const KEY_ROWS: &str = "dictation/keyRows";
 const LANGUAGE_ROWS: &str = "dictation/languageRows";
-const REMOVE_ROWS: &str = "dictation/removeRows";
+pub(crate) const REMOVE_ROWS: &str = "dictation/removeRows";
 /// Which engines the picker had beside OpenAI and xAI: they make it wider.
 const HEX_CHOICES: &str = "dictation/hexChoices";
 const SUPERWHISPER_CHOICES: &str = "dictation/superwhisperChoices";

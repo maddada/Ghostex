@@ -59,8 +59,8 @@ const REQUESTS: &str = "secretRequests";
 
 /// The 1Password accounts, and the notice under them, as the last visit had them
 /// (`SettingsStore::skeleton_rows`).
-const ACCOUNT_ROWS: &str = "secrets/accounts";
-const NOTICE: &str = "secrets/notice";
+pub(crate) const ACCOUNT_ROWS: &str = "secrets/accounts";
+pub(crate) const NOTICE: &str = "secrets/notice";
 const NO_NOTICE: usize = 0;
 const NO_ACCOUNT: usize = 1;
 const NO_CLI: usize = 2;

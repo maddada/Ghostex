@@ -24,9 +24,9 @@ const PAGE: &str = "cloudBoxes";
 const KEY: &str = "answers";
 
 /// The lists that remember how many rows they had (`SettingsStore::skeleton_rows`).
-pub(super) const AWAKE_BOXES: &str = "cloudBoxes/awake";
-pub(super) const ASLEEP_BOXES: &str = "cloudBoxes/asleep";
-pub(super) const ACCOUNTS: &str = "cloudBoxes/accounts";
+pub(crate) const AWAKE_BOXES: &str = "cloudBoxes/awake";
+pub(crate) const ASLEEP_BOXES: &str = "cloudBoxes/asleep";
+pub(crate) const ACCOUNTS: &str = "cloudBoxes/accounts";
 /// With the group's heading: 0 without AgentBox, which has no such group.
 pub(super) const AGENTBOX_ROWS: &str = "cloudBoxes/agentbox";
 pub(super) const SERVERS: &str = "cloudBoxes/servers";

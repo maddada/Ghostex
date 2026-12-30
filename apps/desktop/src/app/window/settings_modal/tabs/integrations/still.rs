@@ -6,8 +6,8 @@ use super::*;
 /// Lists of this computer (`SettingsStore::skeleton_rows`): the agents under its skills, its Tools,
 /// and a tool's own rows: one when it is installed, two with the install command under it, none
 /// where it can't run.
-const SKILL_AGENTS: &str = "integrations/skillAgents";
-const TOOLS: &str = "integrations/tools";
+pub(crate) const SKILL_AGENTS: &str = "integrations/skillAgents";
+pub(crate) const TOOLS: &str = "integrations/tools";
 const FAST_COMPUTER_USE: &str = "integrations/fastComputerUse";
 const SPACEO: &str = "integrations/spaceo";
 /// Whether the notice about Windows' links stood above the page.

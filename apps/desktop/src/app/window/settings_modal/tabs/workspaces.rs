@@ -59,7 +59,7 @@ const LINEAR_KEY_TIMEOUT: Duration = Duration::from_secs(30);
 const NAME_SAVE_DELAY: Duration = Duration::from_millis(600);
 const DEFAULT_WORKSPACE_ID: &str = "personal";
 /// The list of the workspaces themselves, for `SettingsStore::remember_rows`.
-const WORKSPACES: &str = "workspaces/list";
+pub(crate) const WORKSPACES: &str = "workspaces/list";
 
 /// The workspace colors offered (the Spaces palette).
 const WORKSPACE_COLORS: [&str; 12] = [

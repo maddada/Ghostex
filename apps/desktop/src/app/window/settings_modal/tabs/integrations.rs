@@ -52,7 +52,7 @@ mod trycua_info;
 mod updates;
 
 use still::controls_to_come;
-pub(crate) use still::skill_rows_of;
+pub(crate) use still::{SKILL_AGENTS, TOOLS, skill_rows_of};
 pub(crate) use tools::tool_rows_of;
 
 const SKILLS_MODULE: &str = super::super::catalog::module::AGENT_SKILLS;

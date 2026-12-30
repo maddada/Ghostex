@@ -54,7 +54,7 @@ use std::time::Duration;
 const ANSWERS: &str = "media-gen";
 /// How many cards the page had the last time: which of its two pages it was, before the first
 /// answer (`SettingsStore::skeleton_rows`).
-const CARDS: &str = "mediaGen/cards";
+pub(crate) const CARDS: &str = "mediaGen/cards";
 /// The start page's, and the usual page's.
 const START_CARDS: usize = 3;
 const USUAL_CARDS: usize = 6;
