@@ -324,6 +324,8 @@ impl GhostexGpuiApp {
                 live_pages_takeover: None,
                 #[cfg(not(ghostex_web))]
                 pending_open_reading_restore: None,
+                #[cfg(not(ghostex_web))]
+                pending_inbox_run_ui_restore: None,
                 sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),

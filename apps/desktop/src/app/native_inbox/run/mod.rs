@@ -169,9 +169,16 @@ impl InboxPage {
 
     /// Captures scroll position, ticked choices, full-page mode, and any non-secret reply/comment
     /// draft for the currently open Inbox item (for reopening at the same spot after a restart).
+    /// Takes `run` and `floats` directly from the caller (`GhostexGpuiApp`) so calling this during
+    /// `flush_gpui_quit_persistence` never re-entrantly reads `GhostexGpuiApp` while it is being
+    /// updated.
     #[cfg(not(ghostex_web))]
-    pub(crate) fn open_run_ui_snapshot(&self, cx: &gpui::App) -> InboxRunUiSnapshot {
-        let floats = self.run_floats(cx);
+    pub(crate) fn open_run_ui_snapshot(
+        &self,
+        run: &InboxRun,
+        floats: bool,
+        cx: &gpui::App,
+    ) -> InboxRunUiSnapshot {
         let scroll_y = if floats {
             (-f32::from(self.run_view.card_scroll.offset().y)).max(0.0)
         } else {
@@ -180,9 +187,7 @@ impl InboxPage {
         let (reply_write, reply_text) = if let Some(reply) = &self.run_view.reply {
             let text = reply.input.read(cx).value().to_string();
             (Some(reply.write), Some(text))
-        } else if let Some(run) = self.run(cx)
-            && let Some(InboxStepId(key)) = run.current()
-        {
+        } else if let Some(InboxStepId(key)) = run.current() {
             // Also keep an unsent draft put aside for the current item, if any.
             let found = [InboxWrite::Reply, InboxWrite::Comment]
                 .into_iter()
@@ -201,8 +206,7 @@ impl InboxPage {
             (None, None)
         };
         let tick_labels = self
-            .run(cx)
-            .and_then(|run| self.run_item(&run))
+            .run_item(run)
             .map(|(_, row)| self.run_picks(&row))
             .unwrap_or_default();
         InboxRunUiSnapshot {

@@ -327,8 +327,8 @@ impl GhostexGpuiApp {
             {
                 return None;
             }
-            let ui = inbox.read(cx).open_run_ui_snapshot(cx);
             let floats = self.inbox_run_floats();
+            let ui = inbox.read(cx).open_run_ui_snapshot(&run, floats, cx);
             let for_agents = self.inbox_run_for_agents(&step.id.0);
             return Some(SavedReading::InboxRunItem {
                 item_key: step.id.0,
@@ -421,6 +421,7 @@ impl GhostexGpuiApp {
     /// surface themselves.
     pub(crate) fn cancel_pending_open_reading_restore(&mut self) {
         self.pending_open_reading_restore = None;
+        self.pending_inbox_run_ui_restore = None;
     }
 
     /// Starts one-shot restoration of whatever Live page or Inbox card was open and in front when
@@ -730,6 +731,8 @@ impl GhostexGpuiApp {
                 page.stage_run_ui_restore(restore);
                 cx.notify();
             });
+        } else {
+            self.pending_inbox_run_ui_restore = Some(restore);
         }
     }
 

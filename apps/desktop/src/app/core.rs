@@ -422,6 +422,11 @@ pub struct GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) pending_open_reading_restore:
         Option<crate::app::reopen_open_reading::PendingReadingRestore>,
+    /// Deferred Inbox item UI restore (scroll, reply text, ticks, full-page mode) when Classic
+    /// mode's `inbox_takeover` has not been created yet on cold startup.
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_inbox_run_ui_restore:
+        Option<crate::app::native_inbox::PendingInboxRunUiRestore>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).

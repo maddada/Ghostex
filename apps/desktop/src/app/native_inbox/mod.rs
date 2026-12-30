@@ -81,6 +81,10 @@ impl GhostexGpuiApp {
         let weak = cx.entity().downgrade();
         let folds = self.gx_store.inbox.folds.clone();
         let view = cx.new(|cx| InboxPage::new(weak, folds, cx));
+        #[cfg(not(ghostex_web))]
+        if let Some(restore) = self.pending_inbox_run_ui_restore.take() {
+            view.update(cx, |page, _| page.stage_run_ui_restore(restore));
+        }
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.inbox_takeover = Some(view.clone());
