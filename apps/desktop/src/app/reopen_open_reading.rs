@@ -123,6 +123,81 @@ pub(crate) enum SavedReading {
 pub(crate) struct PendingReadingRestore {
     pub(crate) reading: SavedReading,
     pub(crate) deadline: Instant,
+    /// True while an async check (`page_answers_wait_on_disk` + `/api/readVisualPageSource`) is
+    /// still confirming that an Inbox Live page was not answered, retired, or withdrawn while
+    /// Ghostex was closed.
+    pub(crate) awaiting_page_check: bool,
+}
+
+/// Checks persisted pending answers and asks the owning gxserver whether `page_id` is still open
+/// (unanswered, unretired, not withdrawn, and still present) before reopening it on startup.
+async fn wait_for_open_visual_page(
+    this: &gpui::WeakEntity<GhostexGpuiApp>,
+    cx: &mut gpui::AsyncApp,
+    page_id: String,
+    remote_machine_id: Option<String>,
+    deadline: Instant,
+) -> bool {
+    let disk_check_id = page_id.clone();
+    let disk_check_machine = remote_machine_id.clone();
+    let waiting_on_disk = cx
+        .background_executor()
+        .spawn(async move {
+            crate::app::pending_actions::page_answers_wait_on_disk(
+                &disk_check_id,
+                disk_check_machine.as_deref(),
+            )
+        })
+        .await;
+    if waiting_on_disk {
+        return false;
+    }
+
+    // Wait until the owning gxserver (local or remote tunnel) answers within `deadline`,
+    // refreshing the remote tunnel target on every attempt in case its port changed.
+    loop {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        let Ok(still_wanted) = this.read_with(cx, |app, _| {
+            app.pending_open_reading_restore.is_some()
+                && app.native_app_modal.is_none()
+                && app.inbox_run().is_none()
+        }) else {
+            return false;
+        };
+        if !still_wanted {
+            return false;
+        }
+        let remote_target = if let Some(machine_id) = remote_machine_id.as_deref() {
+            let target = this
+                .read_with(cx, |app, _| {
+                    app.gpui_remote_gxserver_request_target(machine_id)
+                })
+                .ok()
+                .flatten();
+            let Some(target) = target else {
+                cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
+                continue;
+            };
+            Some(target)
+        } else {
+            None
+        };
+        match gx_rpc(
+            remote_target,
+            "/api/readVisualPageSource",
+            json!({ "pageId": page_id }),
+        )
+        .await
+        {
+            Ok(status) => return visual_page_is_still_open(&status),
+            Err(_) if Instant::now() < deadline => {
+                cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 fn inbox_write_to_str(write: InboxWrite) -> &'static str {
@@ -436,6 +511,7 @@ impl GhostexGpuiApp {
                 self.pending_open_reading_restore = Some(PendingReadingRestore {
                     reading: reading.clone(),
                     deadline,
+                    awaiting_page_check: false,
                 });
                 self.spawn_visual_page_restore(reading, deadline, cx);
             }
@@ -445,45 +521,45 @@ impl GhostexGpuiApp {
                 ..
             } => {
                 if let Some(pid) = page_id.clone() {
-                    // Check persisted pending actions on a background thread before staging the
-                    // Inbox restore, so a Live page submitted during the Unsend window or while
-                    // offline can never reopen and double-send.
+                    // Confirm on gxserver (and in persisted pending actions) that this Inbox Live
+                    // page is still unanswered, unretired, and present before letting Catch up
+                    // reopen it — even if `/api/inboxList` still includes it during answer delivery.
                     let machine = machine_id.clone();
+                    self.pending_open_reading_restore = Some(PendingReadingRestore {
+                        reading,
+                        deadline,
+                        awaiting_page_check: true,
+                    });
                     cx.spawn(async move |this, cx| {
-                        let waiting_on_disk = cx
-                            .background_executor()
-                            .spawn(async move {
-                                crate::app::pending_actions::page_answers_wait_on_disk(
-                                    &pid,
-                                    machine.as_deref(),
-                                )
-                            })
-                            .await;
-                        if waiting_on_disk {
-                            return;
-                        }
+                        let open =
+                            wait_for_open_visual_page(&this, cx, pid, machine, deadline).await;
                         let _ = this.update(cx, |app, cx| {
-                            if Instant::now() >= deadline
-                                || app.native_app_modal.is_some()
-                                || app.inbox_run().is_some()
-                            {
+                            if !open {
+                                app.cancel_pending_open_reading_restore();
                                 return;
                             }
-                            app.pending_open_reading_restore =
-                                Some(PendingReadingRestore { reading, deadline });
+                            if let Some(pending) = app.pending_open_reading_restore.as_mut() {
+                                pending.awaiting_page_check = false;
+                            }
                             app.try_restore_open_inbox_reading(cx);
                         });
                     })
                     .detach();
                 } else {
-                    self.pending_open_reading_restore =
-                        Some(PendingReadingRestore { reading, deadline });
+                    self.pending_open_reading_restore = Some(PendingReadingRestore {
+                        reading,
+                        deadline,
+                        awaiting_page_check: false,
+                    });
                     self.try_restore_open_inbox_reading(cx);
                 }
             }
             SavedReading::ChatDockCard { .. } => {
-                self.pending_open_reading_restore =
-                    Some(PendingReadingRestore { reading, deadline });
+                self.pending_open_reading_restore = Some(PendingReadingRestore {
+                    reading,
+                    deadline,
+                    awaiting_page_check: false,
+                });
             }
         }
     }
@@ -511,72 +587,15 @@ impl GhostexGpuiApp {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let disk_check_id = id.clone();
-            let disk_check_machine = remote_machine_id.clone();
-            let waiting_on_disk = cx
-                .background_executor()
-                .spawn(async move {
-                    crate::app::pending_actions::page_answers_wait_on_disk(
-                        &disk_check_id,
-                        disk_check_machine.as_deref(),
-                    )
-                })
-                .await;
-            if waiting_on_disk {
-                let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
-                return;
-            }
-
-            // Wait until the owning gxserver (local or remote tunnel) answers within `deadline`,
-            // refreshing the remote tunnel target on every attempt in case its port changed.
-            let status = loop {
-                if Instant::now() >= deadline {
-                    let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
-                    return;
-                }
-                let Ok(still_wanted) = this.read_with(cx, |app, _| {
-                    app.pending_open_reading_restore.is_some()
-                        && app.native_app_modal.is_none()
-                        && app.inbox_run().is_none()
-                }) else {
-                    return;
-                };
-                if !still_wanted {
-                    return;
-                }
-                let remote_target = if let Some(machine_id) = remote_machine_id.as_deref() {
-                    let target = this
-                        .read_with(cx, |app, _| {
-                            app.gpui_remote_gxserver_request_target(machine_id)
-                        })
-                        .ok()
-                        .flatten();
-                    let Some(target) = target else {
-                        cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
-                        continue;
-                    };
-                    Some(target)
-                } else {
-                    None
-                };
-                match gx_rpc(
-                    remote_target,
-                    "/api/readVisualPageSource",
-                    json!({ "pageId": id }),
-                )
-                .await
-                {
-                    Ok(status) => break status,
-                    Err(_) if Instant::now() < deadline => {
-                        cx.background_executor().timer(RESTORE_POLL_INTERVAL).await;
-                    }
-                    Err(_) => {
-                        let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
-                        return;
-                    }
-                }
-            };
-            if !visual_page_is_still_open(&status) {
+            let open = wait_for_open_visual_page(
+                &this,
+                cx,
+                id.clone(),
+                remote_machine_id.clone(),
+                deadline,
+            )
+            .await;
+            if !open {
                 let _ = this.update(cx, |app, _| app.cancel_pending_open_reading_restore());
                 return;
             }
@@ -662,6 +681,9 @@ impl GhostexGpuiApp {
         let Some(pending) = &self.pending_open_reading_restore else {
             return;
         };
+        if pending.awaiting_page_check {
+            return;
+        }
         if Instant::now() >= pending.deadline {
             self.pending_open_reading_restore = None;
             return;
@@ -746,6 +768,9 @@ impl GhostexGpuiApp {
         let Some(pending) = &self.pending_open_reading_restore else {
             return;
         };
+        if pending.awaiting_page_check {
+            return;
+        }
         if Instant::now() >= pending.deadline {
             self.pending_open_reading_restore = None;
             return;
