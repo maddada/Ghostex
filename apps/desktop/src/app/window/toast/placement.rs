@@ -549,7 +549,9 @@ impl ToastPlacement {
         let mut main_bounds = None;
         if let Some(main) = self.main {
             let (mut stack, mut size) = Self::laid_out(main.clone(), card_width, window, cx);
-            let preferred = gpui::point(centred_x(size.width), bottom - size.height);
+            let closed = Self::closed_height(&main, size, card_width, window, cx);
+            let y = grown_down(bottom - closed, size.height, viewport);
+            let preferred = gpui::point(centred_x(size.width), y);
             let mut origin = preferred;
             if !occlusions.is_empty() && overlaps_any(Bounds { origin, size }, &occlusions) {
                 if let Some(dodged) = dodge_main_non_top(preferred, size, viewport, &occlusions) {
@@ -614,7 +616,9 @@ impl ToastPlacement {
             // Beside the collapsed rail the card has room for the word Undo.
             view.read(cx).set_compact_sidebar(false);
             let (mut stack, mut size) = Self::laid_out(view.clone(), width, window, cx);
-            let mut origin = beside_origin(area, edge, size, card_shift);
+            let closed = Self::closed_height(&view, size, width, window, cx);
+            let mut origin = beside_origin(area, edge, gpui::size(size.width, closed), card_shift);
+            origin.y = grown_down(origin.y, size.height, viewport);
             // Never over the chat's own toasts.
             if let Some(main) = main_bounds
                 && main.intersects(&Bounds { origin, size })
@@ -714,6 +718,24 @@ impl ToastPlacement {
         });
     }
 
+    /// How tall the stack, `size` now, is with every toast closed: an opened one grows downwards
+    /// from there, so its first line and its buttons stay under the pointer.
+    fn closed_height(
+        view: &gpui::Entity<GpuiAppToastWindow>,
+        size: gpui::Size<Pixels>,
+        card_width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pixels {
+        if view.read(cx).open.is_empty() {
+            return size.height;
+        }
+        view.read(cx).measured_closed.set(true);
+        let (_, closed) = Self::laid_out(view.clone(), card_width, window, cx);
+        view.read(cx).measured_closed.set(false);
+        closed.height
+    }
+
     /// `view`'s stack with cards `card_width` wide, laid out at its natural height.
     fn laid_out(
         view: gpui::Entity<GpuiAppToastWindow>,
@@ -733,6 +755,11 @@ impl ToastPlacement {
         );
         (stack, size)
     }
+}
+
+/// Where a stack whose top belongs at `top` starts, moved up as far as it would leave the window.
+fn grown_down(top: Pixels, height: Pixels, viewport: Bounds<Pixels>) -> Pixels {
+    top.min(viewport.bottom() - height).max(viewport.top())
 }
 
 /// How wide the cards of `view` have to be to show their titles whole beside an Undo button.
@@ -906,8 +933,13 @@ impl GpuiAppToastWindow {
                 hovered_switch_button: None,
                 above: Default::default(),
                 over_settings: false,
+                drawn_in: None,
+                open: Vec::new(),
+                cut: Default::default(),
+                measured_closed: Default::default(),
+                escape: None,
+                keyboard: Default::default(),
                 compact_sidebar: Default::default(),
-                expanded_toast_ids: Default::default(),
             }));
         }
         cx.notify();

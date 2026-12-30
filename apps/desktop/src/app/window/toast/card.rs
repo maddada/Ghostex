@@ -106,9 +106,11 @@ pub(super) fn toast_detail_line(colors: &GpuiAppToastColors) -> gpui::Div {
         .text_color(colors.description)
 }
 
-/// The dot, the lines and the word at the end, side by side.
+/// The dot, the lines and the word at the end, side by side. `press` lies behind the lines when they
+/// can be opened.
 pub(super) fn toast_row(
     indicator: AnyElement,
+    press: Option<AnyElement>,
     title: gpui::Div,
     detail: Option<gpui::Div>,
     action: Option<AnyElement>,
@@ -119,16 +121,148 @@ pub(super) fn toast_row(
         .gap(px(10.0))
         .child(indicator)
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
-                .flex_1()
-                .min_w_0()
-                .child(title)
-                .children(detail),
+            div().relative().flex_1().min_w_0().children(press).child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                    .child(title)
+                    .children(detail),
+            ),
         )
         .children(action)
+}
+
+/// The whole text of an open toast. What is taller than `most` scrolls.
+fn open_lines(
+    toast_id: &str,
+    title: gpui::Div,
+    detail: Option<gpui::Div>,
+    most: gpui::Pixels,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(format!("ghostex-gpui-app-toast-text-{toast_id}"))
+        .relative()
+        .flex()
+        .flex_col()
+        .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+        .max_h(most)
+        .overflow_y_scroll()
+        .child(title.flex_shrink_0())
+        .children(detail.map(|detail| detail.flex_shrink_0()))
+}
+
+/// A [`toast_row`] that shows its whole text, `most` tall at most. What it shows closed stays in its
+/// place, so it only grows downwards.
+pub(super) fn open_toast_row(
+    toast_id: &str,
+    indicator: AnyElement,
+    press: AnyElement,
+    title: gpui::Div,
+    detail: Option<gpui::Div>,
+    action: Option<AnyElement>,
+    most: gpui::Pixels,
+) -> gpui::Div {
+    let word = GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0;
+    let mut lines = GPUI_APP_TOAST_TITLE_LINE_HEIGHT;
+    if detail.is_some() {
+        lines += GPUI_APP_TOAST_CONTENT_GAP + GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT;
+    }
+    let closed = if action.is_some() {
+        lines.max(word)
+    } else {
+        lines
+    };
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.0))
+        .child(indicator)
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .mt(px((closed - lines) / 2.0))
+                .child(press)
+                .child(open_lines(toast_id, title, detail, most)),
+        )
+        .children(action.map(|action| {
+            div()
+                .flex_shrink_0()
+                .mt(px((closed - word) / 2.0))
+                .child(action)
+        }))
+}
+
+/// What a click on a toast's lines lands on: a faint shade behind them while the pointer or the
+/// keyboard is there, half as strong as the one behind a [`toast_word`].
+pub(super) fn text_press(id: String, light: bool) -> gpui::Stateful<gpui::Div> {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    let shade = ink.opacity(0.045);
+    div()
+        .id(id)
+        .absolute()
+        .top(px(-4.0))
+        .bottom(px(-4.0))
+        .left(px(-6.0))
+        .right(px(-6.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .hover(move |style| style.bg(shade))
+        .focus(move |style| style.bg(shade))
+}
+
+const ARROW_ROOM: char = '\u{a0}';
+
+/// `words` with room for a [`more_arrow`] after them. The spaces don't break, so the arrow never
+/// stands alone on a line.
+pub(super) fn more_room(words: &str) -> String {
+    let room = std::iter::repeat_n(ARROW_ROOM, 5);
+    words.chars().chain(room).collect()
+}
+
+/// The small arrow after a toast's cut `text`, in the room [`more_room`] left: down, and up while
+/// the toast is open. A picture only, the click lands on [`text_press`].
+pub(super) fn more_arrow(
+    text: gpui::TextLayout,
+    open: bool,
+    colors: &GpuiAppToastColors,
+) -> AnyElement {
+    let ink = colors.title.opacity(0.8);
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let words = text.text();
+            let end = words.trim_end_matches(ARROW_ROOM).len();
+            let Some(at) = text.position_for_index(end) else {
+                return;
+            };
+            let size = px(12.0);
+            let top = (text.line_height() - size) / 2.0 + px(1.0);
+            let bounds = gpui::Bounds::new(at + gpui::point(px(3.0), top), gpui::size(size, size));
+            let mut turn = gpui::TransformationMatrix::unit();
+            if open {
+                let middle = bounds.center().scale(window.scale_factor());
+                turn = turn
+                    .translate(middle)
+                    .rotate(gpui::percentage(0.5).into())
+                    .translate(middle.map(|side| side * -1.0));
+            }
+            let _ = window.paint_svg(
+                bounds,
+                "files-view/l-chevron-down-275.svg".into(),
+                None,
+                turn,
+                ink,
+                cx,
+            );
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
 }
 
 /// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
@@ -155,6 +289,20 @@ pub(super) fn toast_word(
         .text_color(colors.title)
         .whitespace_nowrap()
         .child(label.into())
+}
+
+/// A [`toast_word`] that can't be pressed any more, in the same place.
+pub(super) fn toast_word_over(label: String, colors: &GpuiAppToastColors) -> gpui::Div {
+    div()
+        .h(px(GPUI_APP_TOAST_TITLE_LINE_HEIGHT + 4.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .text_size(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.description.opacity(0.6))
+        .whitespace_nowrap()
+        .child(label)
 }
 
 pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors) -> AnyElement {
@@ -237,96 +385,28 @@ pub(super) fn toast_countdown(clock: &UndoClock, light: bool, compact: bool) -> 
     clock.bar(px(toast_radius(compact) - 1.0), ink)
 }
 
-/// Visible expand/collapse chevron pill on the right of compact sidebar toasts whose details or
-/// overflowed title are hidden until clicked (CDXC:AppModal 2026-12-30 DECISION: User: "Make the
-/// toast never longer than 2. If I click on the toast, it expands, but we need to indicate this
-/// when I hover, or even without hovering. We need to indicate that this can expand so I can click
-/// on it to expand it."). Stays on the right so the countdown has the card's bottom edge.
-pub(super) fn sidebar_toast_expand_button(
-    id: impl Into<gpui::ElementId>,
-    expanded: bool,
-    toast_hovered: bool,
-    colors: &GpuiAppToastColors,
-    light: bool,
-) -> gpui::Stateful<gpui::Div> {
-    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
-    let icon = if expanded {
-        "titlebar/chevron-up.svg"
-    } else {
-        "titlebar/chevron-down.svg"
-    };
-    let rest_bg = ink.opacity(if toast_hovered {
-        if light { 0.12 } else { 0.16 }
-    } else if light {
-        0.06
-    } else {
-        0.08
-    });
-    let rest_border = ink.opacity(if toast_hovered {
-        if light { 0.22 } else { 0.26 }
-    } else if light {
-        0.12
-    } else {
-        0.14
-    });
-    let icon_color = if toast_hovered {
-        colors.title
-    } else {
-        colors.title.opacity(0.84)
-    };
-    div()
-        .id(id)
-        .flex_shrink_0()
-        .map(|button| {
-            if expanded {
-                button.self_start()
-            } else {
-                button.self_center()
-            }
-        })
-        .w(px(22.0))
-        .h(px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0))
-        .border_1()
-        .border_color(rest_border)
-        .bg(rest_bg)
-        .hover(move |style| {
-            style
-                .bg(ink.opacity(if light { 0.16 } else { 0.20 }))
-                .border_color(ink.opacity(if light { 0.28 } else { 0.32 }))
-        })
-        .active(move |style| style.bg(ink.opacity(if light { 0.22 } else { 0.26 })))
-        .cursor_pointer()
-        .child(gpui::svg().path(icon).size(px(12.0)).text_color(icon_color))
-}
-
-/// Compact sidebar toast row: left column (dot, or Undo in its place), full-width
-/// clickable text column, and optional expand/collapse chevron on the right.
+/// Compact sidebar toast row: left column (dot, or Undo in its place) and the lines, with `press`
+/// behind them when they can be opened. An open one has `most`, how tall it gets.
+///
+/// CDXC:AppModal 2026-12-30 DECISION:
+/// User: "Make the toast never longer than 2. If I click on the toast, it expands, but we need to indicate this when I hover, or even without hovering. We need to indicate that this can expand so I can click on it to expand it." The same day they turned down a button for it on the other toasts and picked a small arrow after the text there (`GpuiAppToastWindow::set_open`), so these have that arrow too, not a bordered button on the right.
 pub(super) fn sidebar_toast_row(
+    toast_id: &str,
     left: AnyElement,
+    press: Option<AnyElement>,
     title: gpui::Div,
     detail: Option<gpui::Div>,
-    expand: Option<AnyElement>,
+    most: Option<gpui::Pixels>,
 ) -> gpui::Div {
-    div()
-        .flex()
-        .items_start()
-        .gap(px(8.0))
-        .child(left)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
-                .flex_1()
-                .min_w_0()
-                .child(title)
-                .children(detail),
-        )
-        .children(expand)
+    let lines = match most {
+        Some(most) => open_lines(toast_id, title, detail, most).into_any_element(),
+        None => title.into_any_element(),
+    };
+    div().flex().items_start().gap(px(8.0)).child(left).child(
+        (div().relative().flex_1().min_w_0())
+            .children(press)
+            .child(div().relative().child(lines)),
+    )
 }
 
 /// A notice that stands where it is drawn, as wide as a toast or as its place leaves it: what was
@@ -370,6 +450,7 @@ pub(crate) fn standing_toast(
         .occlude()
         .child(toast_row(
             toast_dot(GpuiAppToastLevel::Success, light).into_any_element(),
+            None,
             title,
             detail,
             undo,
@@ -442,6 +523,7 @@ pub(crate) fn pressable_toast(toast: PressableToast) -> gpui::Stateful<gpui::Div
         })
         .child(toast_row(
             toast_dot(GpuiAppToastLevel::Info, light).into_any_element(),
+            None,
             title,
             detail,
             Some(close),

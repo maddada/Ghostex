@@ -1,7 +1,7 @@
 //! How long an Undo can still be pressed, and the bar that shows it.
 //!
 //! CDXC:AppModal 2026-12-30 DECISION:
-//! User, of the toast with Undo: "let's please show the timer here on this toast that has undo", then of the ring that stood there first: "remove the circle around the undo. Make it just a bar at the bottom, and only show the undo icon button if I hover over". On the Live page "Sidebar Undo toast: a bar instead of the circle" they picked the bar for every Undo that runs out, also in both Catch ups and on the phone. With the pointer on the toast the countdown stops and goes on from the same second when it leaves (picked before, as "pause"). What goes out or becomes final at the end never waits for the pointer, so its bar keeps running (`UndoClock::on_time`). Unsend keeps its ring with seconds (native_chat/unsend.rs).
+//! User, of the toast with Undo: "let's please show the timer here on this toast that has undo", then of the ring that stood there first: "remove the circle around the undo. Make it just a bar at the bottom, and only show the undo icon button if I hover over". On the Live page "Sidebar Undo toast: a bar instead of the circle" they picked the bar for every Undo that runs out, also in both Catch ups and on the phone. With the pointer on the toasts the countdown stops and goes on from the same second when it leaves (picked before, as "pause"); it stops on every toast then, as none leaves (window/toast/stay.rs). What goes out or becomes final at the end never waits for the pointer, so its bar keeps running (`UndoClock::on_time`). Unsend keeps its ring with seconds (native_chat/unsend.rs).
 //!
 //! SEE-ALSO: apps/mobile/app/src/components/common/CountdownBar.tsx draws the same bar on the phone.
 
@@ -67,6 +67,16 @@ impl UndoClock {
         let time = self.time.get();
         let gone = time.since.map_or(Duration::ZERO, |since| since.elapsed());
         time.left.saturating_sub(gone)
+    }
+
+    /// Whether it is too late now, for an Undo that ends on time.
+    pub(crate) fn is_over(&self) -> bool {
+        self.on_time && !self.time.get().total.is_zero() && self.left().is_zero()
+    }
+
+    /// Whether it runs on under the pointer.
+    pub(crate) fn runs_on(&self) -> bool {
+        self.on_time && !self.is_over()
     }
 
     /// Stops it while the pointer is on its toast, unless it ends on time.
