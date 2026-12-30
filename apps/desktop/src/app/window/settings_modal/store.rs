@@ -43,8 +43,7 @@ thread_local! {
     static REMEMBERED_TAB: Cell<Option<SettingsTabId>> = const { Cell::new(None) };
     /// `rememberedSettingsModalScrollTopByTab`.
     static REMEMBERED_SCROLL_TOPS: RefCell<HashMap<SettingsTabId, f32>> = RefCell::new(HashMap::new());
-    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own,
-    /// which saves no memory, so the Settings window saves theirs with its own when it closes.
+    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own.
     static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -2073,14 +2072,38 @@ impl SettingsStore {
         Some(Value::Object(memory))
     }
 
+    /// Saves the numbers of rows alone. The host adds them to the memory as it is saved by then:
+    /// this store's copy can be old, since the open pages aren't told of a save that changes only
+    /// the memory (modals/settings_save.rs).
+    fn save_list_rows(&mut self, cx: &mut Context<Self>) {
+        let memory = self.value("settingsModalNavigation");
+        let rows: Map<String, Value> = REMEMBERED_ROWS.with_borrow(|known| {
+            let saved = &memory["listRows"];
+            let new = known
+                .iter()
+                .filter(|(list, rows)| saved[list.as_str()] != **rows);
+            new.map(|(list, rows)| (list.clone(), json!(rows)))
+                .collect()
+        });
+        if rows.is_empty() {
+            return;
+        }
+        let memory = with_list_rows(&memory, &rows);
+        self.settings.set("settingsModalNavigation", memory);
+        self.setup_view_cache.borrow_mut().take();
+        (self.host)(SettingsModalCommand::SaveListRows(rows), cx);
+    }
+
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when
     /// either changed, as one patch.
     pub(crate) fn persist_navigation(&mut self, cx: &mut Context<Self>) {
         self.navigation_task = None;
         self.pending_patch_task = None;
         let pending = self.pending_patch.take();
-        // The page the app draws for Devices saves its edits, never where Settings reopens.
+        // The page the app draws for Devices saves its edits and how many rows it has, never where
+        // Settings reopens.
         let next = if self.request.leaves_no_memory() {
+            self.save_list_rows(cx);
             self.value("settingsModalNavigation")
         } else {
             self.navigation_state()
@@ -2491,6 +2514,15 @@ fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
     );
 }
 
+/// `saved`, the `settingsModalNavigation` of the settings, with these numbers of rows in it.
+pub(crate) fn with_list_rows(saved: &Value, rows: &Map<String, Value>) -> Value {
+    let mut memory = saved.as_object().cloned().unwrap_or_default();
+    let mut lists = saved["listRows"].as_object().cloned().unwrap_or_default();
+    lists.extend(rows.clone());
+    memory.insert("listRows".to_string(), Value::Object(lists));
+    Value::Object(memory)
+}
+
 /// Creates the store entity.
 pub(crate) fn new_settings_store(
     host: SettingsModalHost,
@@ -2692,6 +2724,58 @@ mod tests {
         let saved = saved.expect("nothing was known");
         assert_eq!(saved["cloudServices"], json!({ "on": ["instabox"] }));
         assert_eq!(saved["listRows"]["cloudBoxes/awake"], 2);
+    }
+
+    /// The Devices pages' own store isn't told where the Settings window went meanwhile.
+    #[gpui::test]
+    fn the_devices_pages_save_their_rows_but_not_where_settings_reopens(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| match command {
+            SettingsModalCommand::SaveListRows(rows) => seen.borrow_mut().push(rows),
+            SettingsModalCommand::SavePatch { patch, .. } => panic!("{patch:?} is saved"),
+            _ => {}
+        });
+        let memory = json!({ "activeTab": "chat", "listRows": { "devices/phones": 1 } });
+        let request = SettingsOpenRequest {
+            drawn_by_app: true,
+            ..Default::default()
+        };
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                request,
+                json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        // What is saved already, a new number, and the same again.
+        for rows in [1, 2, 2] {
+            store.update(cx, |store, cx| {
+                store.remember_rows("devices/phones", rows, cx);
+                store.schedule_navigation_persist(cx);
+            });
+            cx.executor().advance_clock(NAVIGATION_SCROLL_DEBOUNCE);
+            cx.run_until_parked();
+        }
+        let told = told.take();
+        assert_eq!(told.len(), 1);
+        assert_eq!(json!(told[0]), json!({ "devices/phones": 2 }));
+
+        let saved = json!({
+            "activeTab": "accounts", "listRows": { "devices/phones": 1, "accounts/claude": 3 },
+        });
+        assert_eq!(
+            with_list_rows(&saved, &told[0]),
+            json!({
+                "activeTab": "accounts", "listRows": { "devices/phones": 2, "accounts/claude": 3 },
+            })
+        );
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
     }
 
     /// They are drawn from the first frame as the last answer left them, not all and then fewer.

@@ -728,6 +728,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             SettingsModalCommand::SwitchToGxMax => eprintln!("switch to Gx Max"),
             SettingsModalCommand::OpenAccounts => eprintln!("open accounts"),
             SettingsModalCommand::SaveOpenForms(stored) => eprintln!("open forms: {stored:?}"),
+            SettingsModalCommand::SaveListRows(rows) => eprintln!("list rows: {rows:?}"),
         }
     });
     let open_message = match state.as_str() {

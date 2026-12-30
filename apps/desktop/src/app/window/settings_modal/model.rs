@@ -999,6 +999,9 @@ pub(crate) enum SettingsModalCommand {
         settings: Map<String, Value>,
         source: String,
     },
+    /// How many rows some lists have, for `listRows` in the `settingsModalNavigation` as it is saved
+    /// now (`store::with_list_rows`): from a page that never saves where Settings reopens.
+    SaveListRows(Map<String, Value>),
     /// A message the React modal posted with `vscode.postMessage` (it reached the app as
     /// `{ type: "sidebarCommand", message }`), handled exactly as that message is.
     PostMessage(Value),

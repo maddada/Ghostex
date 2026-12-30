@@ -9,7 +9,9 @@ use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
-    THEME_EDITOR_WIDTH, model::SettingsTabId, store::SETTINGS_WINDOW_MEMORY_KEYS,
+    THEME_EDITOR_WIDTH,
+    model::SettingsTabId,
+    store::{SETTINGS_WINDOW_MEMORY_KEYS, with_list_rows},
 };
 
 /// The sentence a command answers with when only the app can do it.
@@ -267,6 +269,13 @@ impl GhostexGpuiApp {
             } => {
                 self.save_web_settings_patch(patch, source, cx);
                 cx.refresh_windows();
+            }
+            SettingsModalCommand::SaveListRows(rows) => {
+                let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+                let saved = settings.object().get("settingsModalNavigation");
+                let memory = with_list_rows(saved.unwrap_or(&Value::Null), &rows);
+                let patch = Map::from_iter([("settingsModalNavigation".to_string(), memory)]);
+                self.save_web_settings_patch(patch, "settings:navigation".to_string(), cx);
             }
             // The desktop's bridge wraps it as `{ type: "sidebarCommand", message }` for its
             // handler, which needs the page's own window.
