@@ -57,6 +57,7 @@ const GXSERVER_RUNTIME_KEYS: &[&str] = &[
     crate::joined_chat::record::JOINED_CHAT_KEY,
     crate::project_chat::PROJECT_CHAT_KEY,
     crate::no_project::GOES_TO_KEY,
+    crate::agents::own_terminal::OPENED_BY_CHAT_KEY,
     crate::session_chat_send::sender_mark::LAST_USER_MESSAGE_AT_KEY,
 ];
 

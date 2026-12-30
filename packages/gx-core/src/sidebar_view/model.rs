@@ -21,6 +21,7 @@ use crate::core::Core;
 use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
+use super::active_projects::ActiveFacts;
 use super::assemble::{assemble, empty_state_deadline_ms, AssembleInput};
 use super::collections::CollectionsState;
 use super::groups::{
@@ -645,6 +646,21 @@ impl SidebarViewModel {
             (Some(previous), false) => std::mem::take(&mut previous.rows),
             _ => BTreeMap::new(),
         };
+        // An agent's terminal names the chat that opened it, so it is rebuilt with that chat's row.
+        let opened: Vec<(&str, &str)> = store
+            .loaded(&machine)
+            .into_iter()
+            .flat_map(|loaded| loaded.server_sessions())
+            .filter(|session| {
+                session
+                    .opened_by_project_id
+                    .as_deref()
+                    .zip(session.opened_by_session_id.as_deref())
+                    .is_some_and(|opener| dirty_rows.contains(&opener))
+            })
+            .map(|session| (session.project_id.as_str(), session.session_id.as_str()))
+            .collect();
+        dirty_rows.extend(opened);
         for (project_id, session_id) in &dirty_rows {
             if let Some(sessions) = rows.get_mut(*project_id) {
                 sessions.remove(*session_id);
@@ -933,6 +949,8 @@ impl SidebarViewModel {
         // A worktree's sessions under its parent project (`worktree_fold.rs`); the Unified
         // sidebar groups them by repository itself.
         let mut drawn_focus = state.focus.clone();
+        // The groups no longer drawn, with the one that lists their sessions.
+        let mut listed_in: BTreeMap<String, String> = BTreeMap::new();
         if effective.settings.worktree_sessions_in_project && !effective.settings.unified_sidebar {
             let mut previous_marked = previous
                 .as_mut()
@@ -953,6 +971,7 @@ impl SidebarViewModel {
             {
                 drawn_focus.active_group_id = Some(parent.clone());
             }
+            listed_in = folded_into;
         }
 
         // Chief of Staff's row, Ask Ghostex AI's chats, and Autopilot's supervisor sessions join
@@ -993,6 +1012,7 @@ impl SidebarViewModel {
             }) {
                 drawn_focus.active_group_id = Some(to.clone());
             }
+            listed_in.extend(outcome.merged_into);
             project_copies = outcome.copies;
             merged_project_rows = outcome.rows;
         }
@@ -1214,11 +1234,17 @@ impl SidebarViewModel {
         let spaces = merged_documents
             .0
             .map(|spaces| super::home_space::without_home_only(store, effective, &machine, spaces));
+        let active_facts = match effective.settings.active_projects {
+            true => ActiveFacts::from_store(store),
+            false => ActiveFacts::default(),
+        };
         let active_until_ms;
         (state.view, state.left_out, active_until_ms) = assemble(AssembleInput {
             tag_filter_labels,
             plans: &plans,
             placed: &placed,
+            listed_in: &listed_in,
+            active_facts: &active_facts,
             builds: &builds,
             meta: &meta,
             ui: &effective.ui,
@@ -1261,6 +1287,7 @@ impl SidebarViewModel {
             super::chief::machines_with_home(store, effective, &state.view.chiefs);
         state.view.project_copies = project_copies;
         state.view.merged_project_rows = merged_project_rows;
+        state.view.active_facts = Arc::new(active_facts);
         // A project leaves Active projects once its hours are up, with no store change.
         state.next_deadline_ms = min_deadline(state.next_deadline_ms, active_until_ms);
         // The waiting copy of an empty sidebar moves with the clock alone.

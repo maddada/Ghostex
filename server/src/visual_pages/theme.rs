@@ -1,3 +1,8 @@
+//! Theme tokens, page bootstrap and `window.ghostex` page API injected into every Live page.
+//! Whenever you change `THEME_STYLE`, `PAGE_BOOTSTRAP` or `PAGE_API`, bump `KIT_REV` in
+//! `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up
+//! the change even within the same release version.
+
 /// CDXC:SessionChat 2026-12-24 WHY:
 /// The page's frame in the web app has no origin of its own, so the app can't put the picture in the page's style as the desktop does (apps/desktop/src/app/window/visual_page_modal/glass.rs). It posts `ghostexHostGlass` instead: the picture (a JPEG data URL, sent again only when it changes), its size and place in the page's pixels and the tint over it; or `flat`, one colour, when the theme has no picture. Only the frame's own parent is heard, and every value is checked before it reaches the page's style.
 /// SEE-ALSO: apps/gpui-web/www/src/catch-up-page.js (`postGlass`).
@@ -298,7 +303,7 @@ var pressedAt=-1e9;
 function sawPress(e){
   var t=e.target&&e.target.closest?e.target:null;if(!e.isTrusted)return;
   if(e.type==="keydown"){if(e.key!=="Enter"||e.isComposing)return;if(e.ctrlKey||e.metaKey){pressedAt=performance.now();return;}if(t&&t.closest("textarea,[contenteditable]"))return;}
-  if(t&&t.closest("gx-question,.gx-pick,.gx-row,.gx-row-group,[data-question][data-choice]")&&!t.closest(".gx-one-foot,.gx-one-line"))return;
+  if(t&&t.closest("gx-question,.gx-pick,.gx-row,.gx-row-group,[data-question][data-choice]:not([data-gx-solo])")&&!t.closest(".gx-one-foot,.gx-one-line"))return;
   pressedAt=performance.now();
 }
 addEventListener("click",sawPress,true);addEventListener("keydown",sawPress,true);
@@ -318,16 +323,20 @@ function mountSharedName(){if(!sh||!sh.answerable||!document.body||document.getE
 function layoutNotice(){if(ex||sh||!st||!st.oldLayout||st.noticeDismissed||!document.body||document.getElementById("gx-layout-notice"))return;var b=document.createElement("div");b.id="gx-layout-notice";b.setAttribute("role","status");var t=document.createElement("span");t.innerHTML="<b>Made with an older Ghostex visuals guide.</b> This page uses the old layout. Agents read the current guide from Ghostex, so the agent&#39;s next page gets the new look.";var x=document.createElement("button");x.type="button";x.textContent="\u00d7";x.setAttribute("aria-label","Close this notice");x.setAttribute("data-gx-tip","Close");x.addEventListener("click",function(){b.remove();st.noticeDismissed=true;fetch(base+"/notice",{method:"POST",body:"{}",keepalive:true}).catch(function(){});});b.append(t,x);document.body.insertBefore(b,document.body.firstChild);}
 function body(){return JSON.stringify({draft:draft,editedAt:edited});}
 function beaconFits(b){try{return new Blob([b]).size<=65536;}catch(e){return b.length*3<=65536;}}
+/* The last edit here came after the answers were sent on another device: Ghostex refused it, so it is nowhere but on this page. */
+var late=false;
+/* Whether a reload would lose something of the reader's: an edit Ghostex doesn't have, or words in Ask for changes, which no draft keeps. */
+function unkept(){var box=document.querySelector(".gx-change-input");return dirty||posting||late||writing()||document.documentElement.hasAttribute("data-gx-asking")||!!(box&&box.value.trim());}
 function settled(status){return status>=200&&status<300||status===404||status===409;}
 function due(){timer=0;post();}
 function retry(){pause=later(pause);clearTimeout(timer);timer=setTimeout(due,pause);}
 function post(leaving){if(previewing||!dirty||(st&&st.answered))return;if(ex||sh){clearTimeout(timer);timer=0;try{localStorage.setItem(exKey,body());}catch(e){}dirty=false;return;}if(leaving){var b=body();if(!(navigator.sendBeacon&&beaconFits(b)&&navigator.sendBeacon(base+"/draft",b)))fetch(base+"/draft",{method:"POST",body:b}).catch(function(){});return;}if(posting)return;clearTimeout(timer);timer=0;posting=true;var at=changes;
-reach({method:"POST",body:body()}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;pause=0;if(x.r.ok&&x.j.kept===false)ahead(at);else if(changes===at||!x.r.ok)dirty=false;else post();}).catch(function(){posting=false;retry();});}
+reach({method:"POST",body:body()}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;pause=0;if(x.r.ok&&x.j.kept===false)ahead(at);else if(changes===at||!x.r.ok){dirty=false;late=!x.r.ok;}else post();}).catch(function(){posting=false;retry();});}
 function reach(opts){var ctl=window.AbortController?new AbortController():null,hung=setTimeout(function(){if(ctl)ctl.abort();},30000);if(ctl)opts.signal=ctl.signal;return fetch(base+"/draft",opts).then(function(r){return r.json().catch(function(){return{};}).then(function(j){clearTimeout(hung);return{r:r,j:j};});},function(e){clearTimeout(hung);throw e;});}
-function ahead(at){posting=true;reach({}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;if(x.r.ok&&x.j.editedAt>Date.now()){edited=Math.max(edited,x.j.editedAt+1);post();}else if(changes===at||!x.r.ok||x.j.answered)dirty=false;else post();}).catch(function(){posting=false;retry();});}
+function ahead(at){posting=true;reach({}).then(function(x){posting=false;if(!settled(x.r.status))throw x.r;if(x.r.ok&&x.j.editedAt>Date.now()){edited=Math.max(edited,x.j.editedAt+1);post();}else if(changes===at||!x.r.ok||x.j.answered){dirty=false;late=!x.r.ok||!!x.j.answered;}else post();}).catch(function(){posting=false;retry();});}
 function save(part,value){if(window.__gxReadOnly||previewing||(st&&st.answered))return;if(value==null)delete draft[part];else draft[part]=value;changes++;edited=Math.max(Date.now(),edited+1);dirty=true;if(!timer&&!posting)timer=setTimeout(due,250);}
 function sync(method,data){var x=new XMLHttpRequest();x.open(method,base+"/draft",false);x.send(data);var j={};try{j=JSON.parse(x.responseText)||{};}catch(e){}return{status:x.status,j:j};}
-function flush(){if(previewing||!dirty||(st&&st.answered))return true;if(ex||sh){post();return true;}clearTimeout(timer);timer=0;try{var x=sync("POST",body());if(x.status===200&&x.j.kept===false){var g=sync("GET",null);if(!settled(g.status))throw g;if(g.status===200&&g.j.editedAt>Date.now()){edited=Math.max(edited,g.j.editedAt+1);x=sync("POST",body());}else x={status:200,j:{}};}if(settled(x.status)&&x.j.kept!==false){dirty=false;pause=0;return true;}}catch(e){}retry();return false;}
+function flush(){if(previewing||!dirty||(st&&st.answered))return true;if(ex||sh){post();return true;}clearTimeout(timer);timer=0;try{var x=sync("POST",body());if(x.status===200&&x.j.kept===false){var g=sync("GET",null);if(!settled(g.status))throw g;if(g.status===200&&g.j.editedAt>Date.now()){edited=Math.max(edited,g.j.editedAt+1);x=sync("POST",body());}else x={status:200,j:{}};}if(settled(x.status)&&x.j.kept!==false){dirty=false;late=x.status>=400;pause=0;return true;}}catch(e){}retry();return false;}
 /* Whether everything typed so far is with Ghostex, without `flush`'s wait, during which the page stands still. */
 function saved(){return new Promise(function(done){var end=Date.now()+8000,tried=false;(function look(){if(!dirty||previewing||(st&&st.answered))return done(true);if(tried&&pause&&!posting||Date.now()>end)return done(false);if(!posting){tried=true;post();}setTimeout(look,40);})();});}
 function noticeStyle(){if(document.getElementById("gx-carry-style"))return;var c=document.createElement("style");c.id="gx-carry-style";c.textContent="\x23gx-replaced,\x23gx-carried,\x23gx-taken-back,\x23gx-updating,\x23gx-withdrawn{display:flex;align-items:center;gap:10px;box-sizing:border-box;width:min(100% - 32px,720px);margin:12px auto;padding:8px 8px 8px 14px;border-radius:10px;font:400 13px/1.45 var(--font-sans);color:var(--gx-text);background:var(--gx-card);border:1px solid var(--gx-card-border);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}\x23gx-replaced{position:sticky;top:calc(8px + var(--gx-bar-top,0px));z-index:30;background:color-mix(in srgb,var(--gx-warn) 12%,var(--gx-bg));border-color:color-mix(in srgb,var(--gx-warn) 32%,transparent)}\x23gx-updating{border-color:color-mix(in srgb,var(--gx-pick) 38%,transparent)}\x23gx-replaced>span,\x23gx-carried>span,\x23gx-taken-back>span,\x23gx-updating>span,\x23gx-withdrawn>span{flex:1;min-width:0}\x23gx-replaced b,\x23gx-carried b,\x23gx-taken-back b,\x23gx-updating b,\x23gx-withdrawn b{color:var(--gx-fg);font-weight:600}.gx-n-btn{flex:none;height:26px;padding:0 10px;border-radius:7px;border:1px solid var(--gx-line-strong);background:var(--gx-raised);color:var(--gx-fg);font:500 12.5px/24px var(--font-sans);cursor:pointer}.gx-n-btn:hover{background:color-mix(in srgb,var(--gx-fg) 12%,transparent)}.gx-n-x{flex:none;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--gx-muted);font:16px/24px var(--font-sans);cursor:pointer}.gx-n-x:hover{color:var(--gx-fg);background:color-mix(in srgb,var(--gx-fg) 8%,transparent)}";document.head.appendChild(c);}
@@ -343,9 +352,10 @@ function showNotices(){var r=st.replacedBy;if(r&&r.id&&!document.getElementById(
 var typedAt=-1e9,wording=null;function writing(){if(wording&&(document.activeElement!==wording||wording.getAttribute("contenteditable")==="false"))wording=null;return !!wording||performance.now()-typedAt<4000;}
 document.addEventListener("input",function(e){if(e.isTrusted)typedAt=performance.now();},true);
 document.addEventListener("compositionstart",function(e){wording=e.target;},true);document.addEventListener("compositionend",function(){wording=null;typedAt=performance.now();},true);
-var lastRefresh=0;function refresh(){if(previewing||ex||sh||(st&&st.answered)||Date.now()-lastRefresh<1500)return;lastRefresh=Date.now();fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||(st&&st.answered))return;if(st){if(j.replacedBy)st.replacedBy=j.replacedBy;if(j.withdrawn)st.withdrawn=j.withdrawn;if(j.changeRequest){st.changeRequest=j.changeRequest;changing=0;}else if(!changeUnderWay()&&st.changeRequest){delete st.changeRequest;var up=document.getElementById("gx-updating");if(up)up.remove();}if(j.changeUnsent){st.changeUnsent=j.changeUnsent;changing=0;}else delete st.changeUnsent;if(j.target)st.target=j.target;if("sentCards" in j)st.sentCards=j.sentCards;if(j.carried&&!st.carried&&!writing()&&j.editedAt>edited)st.carried=j.carried;}if(!dirty&&!posting&&!writing()&&j.editedAt>edited){draft=j.draft&&typeof j.draft==="object"?j.draft:{};edited=servedAt=j.editedAt;restoreFields();document.dispatchEvent(new Event("gx-draft"));}notices();document.dispatchEvent(new Event("gx-page-meta"));}).catch(function(){});} addEventListener("focus",refresh); document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")refresh();}); setInterval(function(){if(document.visibilityState==="visible")refresh();},30000);
+var lastRefresh=0;function refresh(){if(previewing||ex||sh||(st&&st.answered)||Date.now()-lastRefresh<1500)return;lastRefresh=Date.now();fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||(st&&st.answered))return;if(j.answered===true&&!sending){if(!unkept())showStored();return;}if(st){if(j.replacedBy)st.replacedBy=j.replacedBy;if(j.withdrawn)st.withdrawn=j.withdrawn;if(j.changeRequest){st.changeRequest=j.changeRequest;changing=0;}else if(!changeUnderWay()&&st.changeRequest){delete st.changeRequest;var up=document.getElementById("gx-updating");if(up)up.remove();}if(j.changeUnsent){st.changeUnsent=j.changeUnsent;changing=0;}else delete st.changeUnsent;if(j.target)st.target=j.target;if("sentCards" in j)st.sentCards=j.sentCards;if(j.carried&&!st.carried&&!writing()&&j.editedAt>edited)st.carried=j.carried;}if(!dirty&&!posting&&!writing()&&j.editedAt>edited){draft=j.draft&&typeof j.draft==="object"?j.draft:{};edited=servedAt=j.editedAt;restoreFields();document.dispatchEvent(new Event("gx-draft"));}notices();document.dispatchEvent(new Event("gx-page-meta"));}).catch(function(){});} addEventListener("focus",refresh); document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")refresh();}); setInterval(function(){if(document.visibilityState==="visible")refresh();},30000);
 /* An answered page whose answers are taken back, and one put back, here or on another device, shows it by itself (take_back.rs): it can stand in the Inbox, a Catch up, the phone or a browser tab, and none of those has to know. `stored` is false while answers handed to the app are not at gxserver yet, unless they were taken back since the page went out (`backAt`). */
-var stored=false;function reopened(){if(previewing||sending||ex||sh||!st||document.visibilityState!=="visible"||!(st.answered||st.takenBack))return;fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||sending||!st)return;var now=j.answered===true;if(st.answered?now||!(stored||j.takenBackAt>st.backAt):!now){stored=stored||now;return;}try{flush();if(document.documentElement.hasAttribute("data-gx-floating"))history.replaceState(history.state,"",location.pathname+location.search+"\x23gx-floating=1");}catch(e){}location.reload();}).catch(function(){});}
+var stored=false;function reopened(){if(previewing||sending||ex||sh||!st||document.visibilityState!=="visible"||!(st.answered||st.takenBack))return;fetch(base+"/draft").then(function(r){return r.ok?r.json():null;}).then(function(j){if(!j||previewing||sending||!st)return;var now=j.answered===true;if(st.answered?now||!(stored||j.takenBackAt>st.backAt):!now){stored=stored||now;return;}if(!st.answered&&unkept())return;showStored();}).catch(function(){});}
+function showStored(){try{flush();if(document.documentElement.hasAttribute("data-gx-floating"))history.replaceState(history.state,"",location.pathname+location.search+"\x23gx-floating=1");}catch(e){}location.reload();}
 setInterval(reopened,/[?&]gx-surface=(web_)?catch_up(&|$)/i.test(location.search)?1000:4000);
 /* People who answer the page's share link show on the open page by themselves (people.rs; kit/setup.js takes `gx-people`).
    CDXC:Sharing 2026-12-29 DECISION: User: "issue with share link for live page is that when someone answers i have to close and open it to see that answers came". So the open page asks for new answers and takes them in where it stands: never a reload, which would lose the reader's place, a playing film and a half-typed note. It asks often only while it is on screen and shared or already answered by someone.
@@ -418,10 +428,13 @@ function retryDelivery(id){
     if(st&&(sh||id==="owner")){st.deliveryPending=true;note();}
   });});
 }
+var coming=false;
 function sharedReceipt(){
   if(!sh)return;
   var id;try{id=localStorage.getItem(exKey+":receipt");}catch(e){}
   if(!id)return;
+  /* Until this is back nobody knows whether the visitor answered, so nothing says that they did not (kit/question_list.js `waiting`). */
+  coming=true;var known=function(){if(!coming)return;coming=false;document.dispatchEvent(new Event("gx-answers-known"));};setTimeout(known,8000);
   sharedPost({checkDeliveryId:id}).then(function(r){return r.ok?r.json():null;}).then(function(j){
     if(!j||!j.ok||(st&&st.answered))return;
     st={answered:true,answers:j.answers,answeredAt:j.answeredAt,by:j.by,deliveryPending:j.deliveryPending,waitsHere:!!j.waitsHere,left:!!j.left,refused:j.refused||"",
@@ -429,13 +442,13 @@ function sharedReceipt(){
     var name=document.getElementById("gx-shared-name");if(name)name.disabled=true;
     note();
     document.dispatchEvent(new Event("gx-answers-restored"));
-  }).catch(function(){});
+  }).catch(function(){}).then(known);
 }
 /* The app a framed page tells what the reader asked for. `ghostex web` runs on a port of its own on this computer, so the page's own origin would never reach it; any other site that frames a page hears nothing, since the message carries the reader's words. */
 function frameOrigin(){var o="";try{o=location.ancestorOrigins&&location.ancestorOrigins[0]||new URL(document.referrer).origin;}catch(e){}return /^http:[/][/](127[.]0[.]0[.]1|localhost)(:[0-9]+)?$/.test(o)?o:location.origin;}
 /* Where the reader answers, for the answers log. */
 function pageMeta(){var m=/[?&]gx-surface=([a-z0-9_-]{1,32})(&|$)/i.exec(location.search),s=m?m[1].toLowerCase():"";if(s==="catch_up")return{sender:"desktop",surface:"catch_up"};if(s==="web_catch_up")return{sender:"web",surface:"catch_up"};if(s==="files_view")return{sender:"desktop",surface:"files_view"};if(s)return{sender:"desktop",surface:s};if(document.documentElement.hasAttribute("data-gx-floating"))return{sender:"desktop",surface:"visual_page_window"};if(window.parent!==window)return{sender:"web",surface:"web_frame"};return{sender:"browser",surface:"browser_tab"};}
-window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get kept(){return st&&st.waitsHere?"Saved in this browser":st&&st.left?"Your answers were sent":st&&st.refused?"Not taken":"";},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return people.list||(st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[]);},
+window.ghostex={get exported(){return ex;},get shared(){return sh;},get answered(){return!!(st&&st.answered);},get answersComing(){return coming;},get kept(){return st&&st.waitsHere?"Saved in this browser":st&&st.left?"Your answers were sent":st&&st.refused?"Not taken":"";},get awaitsSeen(){return!!(st&&st.awaitsSeen);},get answers(){return st&&st.answered?st.answers:null;},get outsideAnswers(){return people.list||(st&&Array.isArray(st.outsideAnswers)?st.outsideAnswers:[]);},
 /* Opened from the notice about new answers: the kit goes to them (the app calls it, `gx-answers=1` in the address does). */
 __showNew:function(){people.show=performance.now()+8000;askPeople();document.dispatchEvent(new CustomEvent("gx-people",{detail:{since:people.since}}));},get __showsNew(){return performance.now()<people.show;},__shownNew:function(){people.show=0;},
 get changeRequest(){return st&&st.changeRequest||null;},get changePending(){return changeUnderWay();},get changeUnsent(){return st&&!st.answered&&st.changeUnsent||null;},get withdrawn(){return st&&st.withdrawn||null;},get takenBack(){return st&&!st.answered&&st.takenBack||null;},get target(){return st&&st.target||null;},
@@ -549,6 +562,18 @@ mod tests {
             "function settled(status){return status>=200&&status<300||status===404||status===409;}"
         ));
         assert!(PAGE_API.contains("if(!settled(x.r.status))throw x.r;"));
+    }
+
+    /// An open page shows answers sent on another device only while it holds nothing that would be
+    /// lost: a save refused after they were sent (409) keeps the page as it stands.
+    #[test]
+    fn a_page_with_a_refused_edit_is_never_reloaded_for_answers_from_elsewhere() {
+        assert!(PAGE_API.contains("if(j.answered===true&&!sending){if(!unkept())showStored();"));
+        assert!(PAGE_API.contains("return dirty||posting||late||writing()||"));
+        // The same for a page whose answers were taken back and then sent again elsewhere.
+        assert!(PAGE_API.contains("if(!st.answered&&unkept())return;showStored();"));
+        assert!(PAGE_API.contains("{dirty=false;late=!x.r.ok;}"));
+        assert!(PAGE_API.contains("dirty=false;late=x.status>=400;"));
     }
 
     #[test]

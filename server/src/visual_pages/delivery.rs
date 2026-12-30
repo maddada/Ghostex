@@ -420,10 +420,8 @@ async fn thread_target(
     tokio::task::spawn_blocking(move || {
         let server_id = state.metadata.server_id.as_str();
         let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-        let reply_to = record["replyToSessionRef"]
-            .as_str()
-            .map(str::trim)
-            .filter(|r| !r.is_empty() && r.starts_with(&format!("{server_id}:")));
+        let reply_to = super::store::reply_session_ref(&record)
+            .filter(|r| r.starts_with(&format!("{server_id}:")));
         let (thread, coordinator, is_lead) = match reply_to {
             Some(worker_ref) => {
                 let (Some(project), Some(session)) =
@@ -485,6 +483,17 @@ async fn thread_target(
     .await
     .ok()
     .flatten()
+}
+
+#[cfg(test)]
+pub(crate) async fn thread_target_session_for_test(
+    state: &Arc<AppState>,
+    record: &Value,
+    owner_ref: &str,
+) -> Option<(String, String)> {
+    thread_target(state, record, owner_ref)
+        .await
+        .map(|target| target.thread)
 }
 
 /// Types the answers into the thread (or lead worker). For coordinator threads, reopens when
@@ -748,7 +757,7 @@ fn notice_words(key: &str, reason: &str, unkept: Option<&str>) -> (&'static str,
     }
     (
         "Page answers not sent",
-        format!("{reason} Your answers are saved and you can choose Send again on the page."),
+        format!("{reason} Your answers are saved and you can send them again from the page."),
     )
 }
 
