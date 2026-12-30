@@ -367,7 +367,8 @@ fn a_failed_check_of_agentbox_alone_can_be_tried_again(cx: &mut TestAppContext) 
     let read = "agentbox status";
     let failed = |cx: &mut VisualTestContext| {
         page.read_with(cx, |page, _| {
-            page.agentbox_check_failed(&status_summary(page.status.as_ref()))
+            let summary = status_summary(page.status.as_ref());
+            page.agentbox_error(&summary).is_some()
         })
     };
     assert!(!failed(cx), "it is still on its way");

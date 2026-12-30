@@ -5,7 +5,7 @@
 //! then shows a 6-digit code to type on Boat's page.
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, MenuRow, MoreMenu, settings_button, settings_more_menu,
-    settings_section, settings_text_input, skeleton,
+    settings_section_unread, settings_text_input, skeleton, unread_line,
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
@@ -108,7 +108,7 @@ impl CloudBoxesTab {
         let mut rows = Vec::new();
         // Without a service to show, the line under the page's title says it.
         let known = self.cloud.providers.is_some();
-        let failed = (self.cloud.providers_error.as_ref())
+        let mut failed = (self.cloud.providers_error.as_ref())
             .filter(|_| known)
             .map(|error| {
                 ghostex_i18n::tr_args(
@@ -116,7 +116,6 @@ impl CloudBoxesTab {
                     &[("error", error)],
                 )
             });
-        let mut agentbox_failed = false;
         let mut rest = Vec::new();
         let mut rest_count = 0;
         for (id, label) in services {
@@ -138,7 +137,12 @@ impl CloudBoxesTab {
             }
             let row = if id == "agentbox" {
                 let summary = status_summary(self.status.as_ref());
-                agentbox_failed = self.agentbox_check_failed(&summary);
+                // Its row says only that the check failed. Not a word for the translators: a name
+                // and what the server said.
+                failed = failed.or_else(|| {
+                    let error = self.agentbox_error(&summary)?;
+                    Some(["AgentBox", error].join(": "))
+                });
                 self.status_row(p, &summary, window, cx)
             } else {
                 self.cloud_provider_row(p, id, label, window, cx)
@@ -156,17 +160,14 @@ impl CloudBoxesTab {
             rows.push(self.rest_heading(p, rest_count, groups.rest_open, searching, cx));
             rows.extend(rest);
         }
-        // Rows from before wait for a read that works: the line over them says so, with the button
-        // beside it. AgentBox says it in its row.
-        let retry = (failed.is_some() || agentbox_failed).then(|| {
-            settings_button(
+        // Rows from before wait for a read that works. The reason takes the room of the line over
+        // them, so nothing under it moves, however long it is.
+        let unread = failed.map(|failed| {
+            unread_line(
                 p,
-                "cloud-providers-retry",
-                "Try Again",
-                None,
-                ButtonVariant::Outline,
+                "cloud-providers-unread",
+                &failed,
                 self.cloud.loading.contains("providers") || self.status_loading,
-                None,
                 |page: &mut Self, _window, cx| {
                     page.cloud.regroup = true;
                     page.refresh_all(cx);
@@ -183,25 +184,16 @@ impl CloudBoxesTab {
             )
         };
         let all_prices = self.prices_button(p, cx);
-        let actions = match retry {
-            Some(retry) => Some(
-                h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(retry)
-                    .children(all_prices)
-                    .into_any_element(),
-            ),
-            None => all_prices,
-        };
-        let description = failed.map_or_else(|| description.into(), SharedString::from);
-        settings_section(p, title, Some(description), actions, rows)
+        settings_section_unread(p, title, Some(description.into()), unread, all_prices, rows)
             .map(IntoElement::into_any_element)
     }
 
-    /// Whether AgentBox's last check failed: gxserver didn't answer, or AgentBox reported it.
-    pub(super) fn agentbox_check_failed(&self, summary: &StatusSummary) -> bool {
-        self.status_error.is_some() || (summary.installed == Some(true) && summary.error.is_some())
+    /// Why AgentBox's last check failed: gxserver didn't answer, or AgentBox reported it.
+    pub(super) fn agentbox_error<'a>(&'a self, summary: &'a StatusSummary) -> Option<&'a str> {
+        let reported = summary.error.as_ref();
+        (self.status_error.as_ref())
+            .or(reported.filter(|_| summary.installed == Some(true)))
+            .map(String::as_str)
     }
 
     /// The services of the page, in order.
