@@ -60,7 +60,9 @@ pub(crate) struct BrowserState {
     pub(crate) pending: HashSet<String>,
     /// One of the two lists is on its way.
     pub(crate) loading: bool,
-    list_loading: bool,
+    pub(super) list_loading: bool,
+    /// The installed list couldn't be read; stays until it is.
+    list_failed: bool,
     catalog_loading: bool,
     /// `installed` is this visit's own answer: a form may be filled from it.
     pub(crate) fresh: bool,
@@ -132,9 +134,13 @@ impl BrowserState {
                         .collect();
                     sort_installed(&mut self.installed);
                     self.fresh = true;
+                    if std::mem::take(&mut self.list_failed) {
+                        self.error = None;
+                    }
                 }
                 Err(error) => {
                     self.error = Some(failed(error));
+                    self.list_failed = true;
                     if first {
                         // On its own the catalog would offer what is installed.
                         answers.catalog = None;
@@ -166,7 +172,13 @@ impl BrowserState {
 
     /// gxserver didn't answer, so what the page shows is from an earlier visit.
     pub(crate) fn outdated(&self) -> bool {
-        !self.fresh && !self.list_loading
+        !self.fresh && self.list_failed
+    }
+
+    /// The page was opened: what it shows until its read answers is from an earlier visit.
+    pub(crate) fn begin_visit(&mut self) {
+        self.fresh = false;
+        self.list_failed = false;
     }
 
     /// Nothing can be changed on `id` now.
@@ -244,6 +256,18 @@ impl ExtensionsTab {
     /// `load()`: the installed registry and the catalog, together.
     pub(crate) fn load_browser(&mut self, cx: &mut Context<Self>) {
         self.browser.error = None;
+        self.read_lists(cx);
+    }
+
+    /// Reads again after the list couldn't be read. A page that knows its cards stays as it is,
+    /// locked and with what went wrong, until the answer comes.
+    pub(crate) fn try_again(&mut self, cx: &mut Context<Self>) {
+        if self.browser.list_loading {
+            return;
+        }
+        if self.browser.catalog.is_none() {
+            self.browser.error = None;
+        }
         self.read_lists(cx);
     }
 
@@ -818,5 +842,14 @@ mod tests {
         answer(&host, LIST, Err(String::new()), cx);
         assert!(page.read_with(cx, |page, _| page.browser.locked("notes")));
         assert!(page.read_with(cx, |page, _| page.browser.error.is_some()));
+
+        // Trying again changes nothing until it worked.
+        page.update(cx, |page, cx| page.try_again(cx));
+        assert!(page.read_with(cx, |page, _| page.browser.locked("notes")));
+        assert!(page.read_with(cx, |page, _| page.browser.error.is_some()));
+        answer(&host, LIST, list(false), cx);
+        assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
+        assert!(page.read_with(cx, |page, _| page.browser.error.is_none()));
+        assert!(!is_on(&page, cx));
     }
 }

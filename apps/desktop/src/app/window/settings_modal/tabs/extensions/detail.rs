@@ -41,9 +41,7 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.browser.error.clone() {
-            children.push(super::sections::error_banner(p, error));
-        }
+        children.extend(self.render_error(p, cx));
         children.extend(self.render_download_failure(p, cx));
         if let Some(extension) = self.browser.selected_installed().cloned() {
             children.push(self.render_installed_detail(p, &extension, window, cx));

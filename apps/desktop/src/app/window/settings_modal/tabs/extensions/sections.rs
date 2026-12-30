@@ -631,6 +631,47 @@ impl ExtensionsTab {
         plain_section(p, title, description, None, body)
     }
 
+    fn try_again_button(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        settings_sized_button(
+            p,
+            "extensions-try-again",
+            "Try again",
+            Some("modals/settings/refresh.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            self.browser.list_loading,
+            None,
+            |page: &mut Self, _window, cx| page.try_again(cx),
+            cx,
+        )
+    }
+
+    /// What went wrong, with Try again beside it while the cards are from an earlier visit and
+    /// locked for that. Without cards the empty state has that button.
+    pub(super) fn render_error(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let locked = self.browser.outdated() && self.browser.catalog.is_some();
+        let error = self.browser.error.clone().or_else(|| {
+            let unread = ghostex_i18n::tr("Extensions could not be loaded.");
+            locked.then(|| unread.to_string())
+        });
+        let banner = error_banner(p, error?);
+        if !locked {
+            return Some(banner);
+        }
+        let line = h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(12.0))
+            .child(div().flex_1().min_w_0().child(banner))
+            .child(div().flex_shrink_0().child(self.try_again_button(p, cx)));
+        Some(line.into_any_element())
+    }
+
     fn render_store_list(
         &mut self,
         p: &SettingsPalette,
@@ -638,9 +679,7 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.browser.error.clone() {
-            children.push(error_banner(p, error));
-        }
+        children.extend(self.render_error(p, cx));
         children.extend(self.render_download_failure(p, cx));
         if self.browser.loading && self.browser.catalog.is_none() {
             children.push(empty_state(
@@ -653,19 +692,7 @@ impl ExtensionsTab {
         } else if let (Some(error), None) =
             (self.browser.error.clone(), self.browser.catalog.as_ref())
         {
-            let retry = settings_sized_button(
-                p,
-                "extensions-try-again",
-                "Try again",
-                Some("modals/settings/refresh.svg"),
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.load_browser(cx),
-                cx,
-            );
+            let retry = self.try_again_button(p, cx);
             children.push(empty_state(
                 p,
                 "modals/settings/puzzle.svg",

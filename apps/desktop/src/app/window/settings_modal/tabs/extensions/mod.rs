@@ -157,9 +157,16 @@ impl SettingsPage for ExtensionsTab {
 impl ExtensionsTab {
     pub(crate) fn new(
         store: Entity<SettingsStore>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Back at Ghostex after the list couldn't be read: gxserver may answer again.
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() && page.was_active && page.browser.outdated() {
+                page.try_again(cx);
+            }
+        })
+        .detach();
         // The page view outlives a switch to another page, which is when it closes and reopens.
         cx.observe(&store, |page, _, cx| {
             page.sync_active(cx);
@@ -343,7 +350,7 @@ impl ExtensionsTab {
         self.browser.selected_installed = None;
         self.browser.selected_store = None;
         self.browser.consent = None;
-        self.browser.fresh = false;
+        self.browser.begin_visit();
         self.load_browser(cx);
         super::machine_picker::request_machine_states(&self.store, cx);
         // Back on the page with a machine picked: read its switches afresh (the first read is
@@ -736,6 +743,18 @@ impl Render for ExtensionsTab {
             && let Some(section) = self.render_more_pages_section(&p, cx)
         {
             blocks.push(PageBlock::section("morePages", section));
+        }
+        // Their installed cards are locked while the list can't be read. The line that says so
+        // comes late, so it stands at the end, where it moves nothing.
+        if matches!(tab, page_tabs::PageTab::StaffPicks | page_tabs::PageTab::On)
+            && !searching
+            && self.browser.outdated()
+            && let Some(line) = self.render_error(&p, cx)
+        {
+            blocks.push(PageBlock {
+                margin_top: 12.0,
+                ..PageBlock::plain(line)
+            });
         }
         if let Some(dialog) = self.render_arrange_dialog(&p, window, cx) {
             blocks.push(PageBlock::plain(dialog));
