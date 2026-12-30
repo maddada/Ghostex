@@ -61,11 +61,13 @@ pub(crate) struct BrowserState {
     /// One of the two lists is on its way.
     pub(crate) loading: bool,
     pub(super) list_loading: bool,
-    /// The installed list couldn't be read; stays until it is.
-    list_failed: bool,
+    /// Why the installed list and the catalog couldn't be read; each stays until it was.
+    list_error: Option<String>,
+    catalog_error: Option<String>,
     catalog_loading: bool,
     /// `installed` is this visit's own answer: a form may be filled from it.
     pub(crate) fresh: bool,
+    /// What went wrong with something that was pressed here.
     pub(crate) error: Option<String>,
     /// An install whose payload download failed, shown as a card with why and Try again
     /// (download_failure.rs).
@@ -134,13 +136,10 @@ impl BrowserState {
                         .collect();
                     sort_installed(&mut self.installed);
                     self.fresh = true;
-                    if std::mem::take(&mut self.list_failed) {
-                        self.error = None;
-                    }
+                    self.list_error = None;
                 }
                 Err(error) => {
-                    self.error = Some(failed(error));
-                    self.list_failed = true;
+                    self.list_error = Some(failed(error));
                     if first {
                         // On its own the catalog would offer what is installed.
                         answers.catalog = None;
@@ -160,10 +159,9 @@ impl BrowserState {
                             .collect(),
                         url: catalog["url"].as_str().unwrap_or_default().to_string(),
                     });
+                    self.catalog_error = None;
                 }
-                Err(error) => {
-                    self.error.get_or_insert_with(|| failed(error));
-                }
+                Err(error) => self.catalog_error = Some(failed(error)),
             }
         }
         self.loading = self.list_loading || self.catalog_loading;
@@ -172,13 +170,25 @@ impl BrowserState {
 
     /// gxserver didn't answer, so what the page shows is from an earlier visit.
     pub(crate) fn outdated(&self) -> bool {
-        !self.fresh && self.list_failed
+        !self.fresh && self.list_error.is_some()
     }
 
     /// The page was opened: what it shows until its read answers is from an earlier visit.
     pub(crate) fn begin_visit(&mut self) {
         self.fresh = false;
-        self.list_failed = false;
+        self.list_error = None;
+        self.catalog_error = None;
+    }
+
+    /// What couldn't be read is on its way again. The installed list doesn't wait for a slow
+    /// catalog.
+    pub(crate) fn reading_again(&self) -> bool {
+        self.list_loading || (self.catalog_loading && self.list_error.is_none())
+    }
+
+    /// Why the lists couldn't be read.
+    pub(crate) fn read_error(&self) -> Option<&String> {
+        self.list_error.as_ref().or(self.catalog_error.as_ref())
     }
 
     /// Nothing can be changed on `id` now.
@@ -188,7 +198,7 @@ impl BrowserState {
 
     /// Neither list was ever read: they are on their way, or they can't be read.
     pub(crate) fn unread(&self) -> bool {
-        self.catalog.is_none() && (self.loading || self.error.is_some())
+        self.catalog.is_none() && (self.loading || self.read_error().is_some())
     }
 
     pub(crate) fn catalog_entries(&self) -> &[CatalogEntry] {
@@ -262,13 +272,32 @@ impl ExtensionsTab {
     /// Reads again after the list couldn't be read. A page that knows its cards stays as it is,
     /// locked and with what went wrong, until the answer comes.
     pub(crate) fn try_again(&mut self, cx: &mut Context<Self>) {
-        if self.browser.list_loading {
+        if self.browser.reading_again() {
             return;
         }
         if self.browser.catalog.is_none() {
-            self.browser.error = None;
+            self.browser.begin_visit();
         }
         self.read_lists(cx);
+    }
+
+    /// Says once over the window that the cards are locked, where the page has no line that could
+    /// say so (`render_unread_line`).
+    fn say_unread(&self, cx: &mut Context<Self>) {
+        let on_staff_picks = self.page_tab(cx) == super::page_tabs::PageTab::StaffPicks
+            && !self.store.read(cx).is_searching()
+            && !self.browser.detail_open()
+            && self.shown_machine.is_none();
+        if !on_staff_picks || self.browser.catalog.is_none() {
+            return;
+        }
+        let Some(error) = self.browser.read_error().cloned() else {
+            return;
+        };
+        let title = "Extensions could not be loaded.";
+        let detail = if error == title { "" } else { error.as_str() };
+        self.store
+            .update(cx, |store, cx| store.toast("error", title, detail, cx));
     }
 
     /// Something was changed on the page. A list still on its way may be from before that and
@@ -296,7 +325,11 @@ impl ExtensionsTab {
             move |cx: &mut gpui::App| {
                 let _ = this.update(cx, |page, cx| {
                     if page.browser.load_generation == generation {
+                        let knew = page.browser.outdated();
                         page.browser.receive(&mut answers.borrow_mut());
+                        if !knew && page.browser.outdated() {
+                            page.say_unread(cx);
+                        }
                         cx.notify();
                     }
                 });
@@ -786,6 +819,7 @@ mod tests {
         assert!(is_on(&page, cx));
         answer(&host, CATALOG, Err("no network".to_string()), cx);
         assert!(is_on(&page, cx));
+        assert!(page.read_with(cx, |page, _| page.browser.read_error().is_some()));
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
     }
 
@@ -841,15 +875,20 @@ mod tests {
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
         answer(&host, LIST, Err(String::new()), cx);
         assert!(page.read_with(cx, |page, _| page.browser.locked("notes")));
-        assert!(page.read_with(cx, |page, _| page.browser.error.is_some()));
+        assert!(page.read_with(cx, |page, _| page.browser.read_error().is_some()));
+        // Staff picks has no line that could say so, and says it once.
+        assert_eq!(host.borrow().told.len(), 1);
 
         // Trying again changes nothing until it worked.
         page.update(cx, |page, cx| page.try_again(cx));
+        answer(&host, LIST, Err("still no answer".to_string()), cx);
+        assert_eq!(host.borrow().told.len(), 1);
+        page.update(cx, |page, cx| page.try_again(cx));
         assert!(page.read_with(cx, |page, _| page.browser.locked("notes")));
-        assert!(page.read_with(cx, |page, _| page.browser.error.is_some()));
+        assert!(page.read_with(cx, |page, _| page.browser.read_error().is_some()));
         answer(&host, LIST, list(false), cx);
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
-        assert!(page.read_with(cx, |page, _| page.browser.error.is_none()));
+        assert!(page.read_with(cx, |page, _| page.browser.read_error().is_none()));
         assert!(!is_on(&page, cx));
     }
 }

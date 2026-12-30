@@ -41,7 +41,7 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        children.extend(self.render_error(p, cx));
+        children.extend(self.render_error(p));
         children.extend(self.render_download_failure(p, cx));
         if let Some(extension) = self.browser.selected_installed().cloned() {
             children.push(self.render_installed_detail(p, &extension, window, cx));
@@ -79,6 +79,8 @@ impl ExtensionsTab {
             on_back,
             cx,
         );
+        let description = div().child(description).into_any_element();
+        let description = self.said_or_unread(p, description, cx);
         h_flex()
             .w_full()
             .items_start()
