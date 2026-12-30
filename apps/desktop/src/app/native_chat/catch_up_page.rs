@@ -280,14 +280,27 @@ impl NativeChatView {
         if page.failed || page.making {
             return None;
         }
-        let Some(parent) = self.drawn_page_parent else {
+        if self.drawn_page_parent.is_none() {
             return None;
-        };
+        }
         page.making = true;
         // Made on the next turn of the loop: making a browser waits for Chromium, and this runs
         // while the card is drawn. Reads the latest `load_url` when it runs so rapid stepping
-        // before creation finishes opens the current card directly.
+        // before creation finishes opens the current card directly. Also waits for CEF context
+        // initialization on cold start (for example when reopening a card after a restart).
         cx.spawn(async move |this, cx| {
+            if !crate::cef::context_initialized() && !crate::cef::init_permanently_failed() {
+                crate::cef::request_runtime();
+                while !crate::cef::context_initialized() && !crate::cef::init_permanently_failed()
+                {
+                    if this.upgrade().is_none() {
+                        return;
+                    }
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(50))
+                        .await;
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.board.catch_up_page;
                 if !page.making || page.hidden || page.load_url.is_empty() {
@@ -295,6 +308,9 @@ impl NativeChatView {
                     return;
                 }
                 page.making = false;
+                let Some(parent) = this.drawn_page_parent else {
+                    return;
+                };
                 let load = page.load_url.clone();
                 page.broadcast_loaded = crate::app::screenshot_mode::screenshot_mode_on();
                 let remote_project_cell = page.remote_project.clone();
