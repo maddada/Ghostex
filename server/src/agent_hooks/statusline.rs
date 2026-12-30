@@ -606,9 +606,10 @@ pub fn cursor_statusline_payload_path(
 }
 
 /// The stored statusLine payload for a Claude session: the raw object Claude
-/// piped, plus when it was stored.
+/// piped, the account id of the running Claude process when known, plus when it was stored.
 pub struct ClaudeStatuslinePayload {
     pub payload: Map<String, Value>,
+    pub account_id: Option<String>,
     pub updated_at: String,
     pub modified: Option<SystemTime>,
 }
@@ -638,6 +639,11 @@ pub fn read_statusline_payload_file(path: &Path) -> Option<ClaudeStatuslinePaylo
     let text = fs::read_to_string(path).ok()?;
     let data = read_json_object(&text);
     let payload = data.get("payload")?.as_object()?.clone();
+    let account_id = data
+        .get("accountId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_string);
     let updated_at = data
         .get("updatedAt")
         .and_then(Value::as_str)
@@ -646,6 +652,7 @@ pub fn read_statusline_payload_file(path: &Path) -> Option<ClaudeStatuslinePaylo
     let modified = fs::metadata(path).and_then(|meta| meta.modified()).ok();
     Some(ClaudeStatuslinePayload {
         payload,
+        account_id,
         updated_at,
         modified,
     })
@@ -984,7 +991,10 @@ fn store_and_render_statusline(
                     super::statusline_command::keep_stored_line(&previous.payload, &mut payload);
                 }
             }
-            store_statusline_payload(path, &payload, late_since)?;
+            let account_id = matches!(agent, StatuslineAgent::Claude)
+                .then(current_claude_statusline_account_id)
+                .flatten();
+            store_statusline_payload(path, &payload, account_id.as_deref(), late_since)?;
         }
     }
     if render {
@@ -1012,10 +1022,35 @@ fn render_agent_line(agent: StatuslineAgent, input: &str) -> String {
     render_agent_payload_line(agent, &payload)
 }
 
+/// Resolves the Claude account id (`claude-<sha256>`) of the running Claude process from its own
+/// environment (`CLAUDE_CONFIG_DIR`, or the default `~/.claude` when unset). Runs inside the
+/// statusLine hook spawned by Claude itself, so `--share-history` sessions still identify their
+/// own slot's profile rather than the shared `~/.claude/projects` transcript folder.
+fn current_claude_statusline_account_id() -> Option<String> {
+    if std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|value| !value.is_empty()) {
+        return None;
+    }
+    let home = ghostex_paths::user_home_dir();
+    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ghostex_paths::agent_homes::claude_default_home(&home));
+    let identity = crate::accounts::session_identity::login_identity(
+        crate::accounts::model::Provider::Claude,
+        &config_dir,
+        &home,
+    )?;
+    Some(crate::accounts::endpoint::id_of(
+        crate::accounts::model::Provider::Claude,
+        &identity,
+    ))
+}
+
 /// `dated`: the modified time the stored file gets, instead of now.
 pub(super) fn store_statusline_payload(
     path: &Path,
     payload: &Map<String, Value>,
+    account_id: Option<&str>,
     dated: Option<SystemTime>,
 ) -> Result<(), DomainStateError> {
     let Some(parent) = path.parent() else {
@@ -1028,11 +1063,14 @@ pub(super) fn store_statusline_payload(
         chrono::DateTime::<chrono::Utc>::from(dated)
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     });
-    let data = json!({
+    let mut data = json!({
         "version": 1,
         "updatedAt": updated_at,
         "payload": payload,
     });
+    if let Some(account_id) = account_id.filter(|id| !id.is_empty()) {
+        data["accountId"] = json!(account_id);
+    }
     let text = serde_json::to_string(&data).map_err(|error| {
         DomainStateError::corrupt_state(format!("statusline payload is not serializable: {error}"))
     })?;
