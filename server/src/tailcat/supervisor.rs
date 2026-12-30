@@ -262,6 +262,7 @@ impl TailcatRuntime {
         if !state.enabled {
             if let Ok(mut inner) = self.inner.lock() {
                 inner.pairing_open_until = None;
+                inner.relay_reachable = None;
             }
             self.stop_because("turnedOff");
             self.set_last_error(TailcatLane::Public, None);
@@ -292,6 +293,7 @@ impl TailcatRuntime {
         if saved.is_empty() && !self.pairing_window_open() {
             if let Ok(mut inner) = self.inner.lock() {
                 inner.relay_host = state.relay.relay_host();
+                inner.relay_reachable = None;
             }
             self.stop_because("noPairedDevices");
             self.set_last_error(TailcatLane::Public, None);
@@ -1262,7 +1264,10 @@ mod tests {
             "adding a paired device should start Public and Relay helpers"
         );
 
-        // Removing the last paired device returns Easy Connect to standby.
+        // Removing the last paired device returns Easy Connect to standby and clears stale relay reachability.
+        if let Ok(mut inner) = runtime.inner.lock() {
+            inner.relay_reachable = Some((GHOSTEX_EASY_CONNECT_RELAY_HOST.to_string(), false));
+        }
         apply_tailcat_state_update(
             &paths,
             &db,
@@ -1278,6 +1283,33 @@ mod tests {
                 !snap.running && !snap.relay.running
             }),
             "removing the last paired device should return Easy Connect to standby"
+        );
+        assert_eq!(runtime.snapshot().relay_reachable, None);
+    }
+
+    #[test]
+    fn wait_for_public_address_does_not_block_on_missing_relay_token() {
+        let runtime = TailcatRuntime::new();
+        let dummy_spec = |lane| TailcatServeSpec {
+            lane,
+            addr_file: PathBuf::from("/tmp/unused"),
+            allowed_client_keys: Vec::new(),
+            binary_path: PathBuf::from("/tmp/unused"),
+            key_file: PathBuf::from("/tmp/unused"),
+            ports: vec![22],
+        };
+        {
+            let mut inner = runtime.inner.lock().unwrap();
+            inner.public.spec = Some(dummy_spec(TailcatLane::Public));
+            inner.public.token = Some("tcPUBLIC".to_string());
+            inner.relay.spec = Some(dummy_spec(TailcatLane::Relay));
+            inner.relay.token = None;
+        }
+        let started = Instant::now();
+        runtime.wait_for_public_address(Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "wait_for_public_address should return immediately when Public has a token"
         );
     }
 }

@@ -140,11 +140,13 @@ pub(crate) async fn handle_remote_access_http(
                 let door = if show_code {
                     let deadline = std::time::Instant::now() + DOOR_READY_TIMEOUT;
                     hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
-                    let door = tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT);
-                    // When Easy Connect woke from unpaired standby, Public and Relay started
-                    // alongside the door: wait for their addresses too so Copy as text and
-                    // `ghostex computer-code` get them on the first ask.
-                    tailcat_runtime.wait_for_main_addresses(
+                    let door = tailcat_runtime.wait_for_open_door(
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    // When Easy Connect woke from unpaired standby, Public started alongside the
+                    // door: wait for its address (not Relay's, which may be unreachable) so Copy
+                    // as text and `ghostex computer-code` get it on the first ask.
+                    tailcat_runtime.wait_for_public_address(
                         deadline.saturating_duration_since(std::time::Instant::now()),
                     );
                     door
