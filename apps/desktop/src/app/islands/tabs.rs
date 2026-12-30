@@ -39,7 +39,7 @@ const GAP: f32 = 6.0;
 /// The place of the dot, and of the close button instead of it under the pointer.
 const CLOSE: f32 = 16.0;
 /// The least of a tab: its icon.
-const LEAST: f32 = 2.0 * PAD + ICON;
+pub(super) const LEAST: f32 = 2.0 * PAD + ICON;
 /// Between two tabs.
 pub(super) const BETWEEN: f32 = WORKAREA_VIEW_TAB_GAP;
 /// About three letters and the "…". A title that is longer and has less room than this is left out.

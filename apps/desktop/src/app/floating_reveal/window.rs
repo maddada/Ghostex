@@ -630,6 +630,7 @@ impl GhostexGpuiApp {
             self.floating_reveal.requested_until = None;
             return;
         };
+        self.floating_reveal.closed_at = Some(std::time::Instant::now());
         let hosted_agents_column = panel.content.agents_column;
         set_floating_reveal_glass_window(None);
         self.dispose_floating_reveal_host(&panel);
