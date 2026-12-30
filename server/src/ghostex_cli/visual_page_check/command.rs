@@ -129,6 +129,9 @@ pub fn check_page_command(
             println!("  - {warning}");
         }
     }
+    if let Some(hint) = still_example(&source) {
+        println!("Example (hint):\n  - {hint}");
+    }
     let videos = super::show::video_lines(&prepared.media);
     let media = super::visual_page_media::media_warnings(&prepared.html);
     if !videos.is_empty() || !media.is_empty() {

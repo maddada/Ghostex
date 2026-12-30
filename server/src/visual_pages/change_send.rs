@@ -59,7 +59,8 @@ pub(super) fn already_taken(record: &Value, id: Option<&str>) -> bool {
     taken.iter().any(|known| known.as_str() == Some(id))
 }
 
-/// Puts the request's job on the page's record, in the write that saves the request itself.
+/// Puts the request's job on the page's record, in the write that saves the request itself. A request
+/// without an id gets its time as one, so that the page remembers it was asked for changes.
 pub(super) fn add_job(
     record: &mut Value,
     requested_at_ms: i64,
@@ -69,14 +70,13 @@ pub(super) fn add_job(
 ) {
     let mut job = Delivery::new(message, true);
     job.change_note = Some(note.to_string());
-    job.change_id = id.map(str::to_string);
+    let id = id.map_or_else(|| requested_at_ms.to_string(), str::to_string);
+    let mut taken = record["changeIds"].as_array().cloned().unwrap_or_default();
+    taken.push(json!(id));
+    let from = taken.len().saturating_sub(REMEMBERED_IDS);
+    record["changeIds"] = json!(taken[from..]);
+    job.change_id = Some(id);
     record["answerDeliveries"][job_key(requested_at_ms)] = json!(job);
-    if let Some(id) = id {
-        let mut taken = record["changeIds"].as_array().cloned().unwrap_or_default();
-        taken.push(json!(id));
-        let from = taken.len().saturating_sub(REMEMBERED_IDS);
-        record["changeIds"] = json!(taken[from..]);
-    }
     if let Some(fields) = record.as_object_mut() {
         fields.remove("changeUnsent");
     }
@@ -145,7 +145,26 @@ pub(super) async fn attempt(
     .flatten()
     .ok_or_else(|| "The original chat is closed.".to_string())?;
     let title = record["title"].as_str().unwrap_or("Live page");
-    deliver_change_once(state, id, title, &target, &job.message, requested_at(key)).await
+    let ms = requested_at(key);
+    deliver_change_once(state, id, title, &target, &job.message, ms).await?;
+    // The thread may be gone since the request was made, and its coordinator got it instead: the
+    // page waits for the one that has it.
+    if record["changeRequest"]["targetRef"] != json!(target.target_ref()) {
+        let (dir, id) = (state.paths.root_dir.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || {
+            update_record(&dir, &id, |record| {
+                let request = record.get_mut("changeRequest")?;
+                if request["requestedAtMs"].as_i64() != Some(ms) {
+                    return None;
+                }
+                request["targetRef"] = json!(target.target_ref());
+                request["targetTitle"] = json!(target.title);
+                Some(())
+            })
+        })
+        .await;
+    }
+    Ok(())
 }
 
 /// The agent has the request: the page's card stops saying it waits for a computer or a wake.

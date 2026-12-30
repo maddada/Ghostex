@@ -13,8 +13,7 @@ const STEP_TIMEOUT_MS: u64 = 60_000;
 /// Short-lived pooled `state.db` access that drops its checkout before every internal loopback
 /// HTTP call so outer requests can never deadlock waiting on the pool's active-checkout gate.
 pub(super) struct PooledRestoreDb<'a> {
-    pub(super) paths: &'a crate::paths::GxserverPaths,
-    pub(super) server_id: &'a str,
+    pub(super) state: &'a AppState,
 }
 
 impl RestoreDbAccess for PooledRestoreDb<'_> {
@@ -25,12 +24,24 @@ impl RestoreDbAccess for PooledRestoreDb<'_> {
             &rusqlite::Connection,
         ) -> std::result::Result<R, DomainStateError>,
     ) -> std::result::Result<R, DomainStateError> {
-        let db = open_gxserver_database(self.paths).map_err(|error| DomainStateError {
+        let db = open_gxserver_database(&self.state.paths).map_err(|error| DomainStateError {
             code: "internalError",
             message: format!("SQLite gxserver state error: {error}"),
         })?;
-        let repository = DomainRepository::new(&db, self.server_id);
+        let repository = DomainRepository::new(&db, self.state.metadata.server_id.as_str());
         f(&repository, &db)
+    }
+
+    fn carried(&self, restored: &crate::coordinators::SessionKey) {
+        let _ = self.with_db(|repository, db| {
+            schedule_presentation_session_delta(
+                self.state,
+                db,
+                repository,
+                &restored.0,
+                &restored.1,
+            )
+        });
     }
 }
 
@@ -57,8 +68,7 @@ pub(crate) async fn handle_open_conversation_http(
         let outcome = OpenConversationRequest::read(&params).and_then(|request| {
             let token = worker_state.auth_token.clone();
             let db_access = PooledRestoreDb {
-                paths: &worker_state.paths,
-                server_id: worker_state.metadata.server_id.as_str(),
+                state: &worker_state,
             };
             open_conversation_with_db(&request, &db_access, is_user_device, &|path, params| {
                 loopback(&token, path, params)

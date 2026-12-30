@@ -35,10 +35,11 @@ pub fn is_sleep_inactive_session(session: &Value) -> bool {
 }
 
 /// Whether a session is one of this orchestrator's own threads (not a thread of one of its
-/// threads, and never the orchestrator itself).
+/// threads, never the orchestrator itself, and not one it only stands in for: left_workers.rs).
 fn is_thread_of(session: &Value, coordinator: &SessionKey) -> bool {
     let text = |key: &str| session.get(key).and_then(Value::as_str);
-    text("coordinatorProjectId") == Some(coordinator.0.as_str())
+    session.get("coordinatorStandsIn").and_then(Value::as_bool) != Some(true)
+        && text("coordinatorProjectId") == Some(coordinator.0.as_str())
         && text("coordinatorSessionId") == Some(coordinator.1.as_str())
         && !(text("projectId") == Some(coordinator.0.as_str())
             && text("sessionId") == Some(coordinator.1.as_str()))

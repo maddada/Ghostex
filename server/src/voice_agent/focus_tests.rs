@@ -68,6 +68,7 @@ fn state_in(temp: &tempfile::TempDir, live: bool) -> Arc<AppState> {
     );
     let live_activity = crate::server::tests::helpers::closed_live_activity(&paths, "S1");
     Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: if live {
             crate::ghostex_cli::rpc::read_local_gxserver_auth_token().expect("gxserver token")
