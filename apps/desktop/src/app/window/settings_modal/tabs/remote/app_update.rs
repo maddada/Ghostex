@@ -54,6 +54,19 @@ fn view_text<'a>(view: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
+/// What the button says, in the app's language. The app sends "Update to 15.0.0" finished.
+fn action_label(action: Option<&Value>) -> String {
+    let label = action
+        .and_then(|action| view_text(action, "label"))
+        .unwrap_or("Update");
+    match label.split_once(" to ") {
+        Some(("Update", version)) => {
+            ghostex_i18n::tr_args("Update to {version}", &[("version", &version.to_string())])
+        }
+        _ => ghostex_i18n::tr(label).to_string(),
+    }
+}
+
 /// The tile's second line: the version, then what is happening or available.
 pub(super) fn tile_update_line(tab: &RemoteTab, machine_id: &str) -> Option<String> {
     let view = tab.app_updates.get(machine_id)?;
@@ -102,11 +115,7 @@ pub(super) fn tile_update_button(
     if view.get("updateAvailable").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let label = view
-        .get("action")
-        .and_then(|action| view_text(action, "label"))
-        .unwrap_or("Update")
-        .to_string();
+    let label = action_label(view.get("action"));
     let id = machine_id.to_string();
     Some(settings_icon_button(
         &t.p,
@@ -148,13 +157,14 @@ pub(super) fn dialog_update_section(
     ]
     .into_iter()
     .flatten()
+    .map(ghostex_i18n::tr_sent)
     .collect::<Vec<_>>()
     .join(" · ");
     let action = view
         .get("action")
         .filter(|action| !action.is_null())
         .map(|action| {
-            let label = view_text(action, "label").unwrap_or("Update").to_string();
+            let label = action_label(Some(action));
             let op = view_text(action, "op").unwrap_or("refresh").to_string();
             let enabled = action.get("enabled").and_then(Value::as_bool) != Some(false);
             let id = machine_id.to_string();

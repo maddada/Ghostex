@@ -12377,5 +12377,22 @@
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Die Notizen Ihrer anderen Konten zu einem Projekt bleiben. Die dieses Kontos liegen in {folder}.",
  "Login {count}": "Login {count}",
  "Workspace": "Workspace",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Seine Anmeldung wird gelöscht, daher antwortet ein Chat, der noch darauf läuft, nicht mehr. Der Verlauf bleibt."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Seine Anmeldung wird gelöscht, daher antwortet ein Chat, der noch darauf läuft, nicht mehr. Der Verlauf bleibt.",
+ "running": "läuft",
+ "unreachable": "nicht erreichbar",
+ "Install failed": "Installation fehlgeschlagen",
+ "Restart required": "Neustart erforderlich",
+ "Uninstalled": "Deinstalliert",
+ "Verifying…": "Wird überprüft…",
+ "Finishing…": "Wird abgeschlossen…",
+ "{key} sends · Enter adds a line": "{key} sendet · Enter fügt eine Zeile hinzu",
+ "Tab queues": "Tab reiht ein",
+ "Update to {version}": "Auf {version} aktualisieren",
+ "Ghostex updated": "Ghostex aktualisiert",
+ "{name} now runs Ghostex {version}.": "Auf {name} läuft jetzt Ghostex {version}.",
+ "Update did not finish": "Update nicht abgeschlossen",
+ "Updating {name}": "{name} wird aktualisiert",
+ "Check {name} for updates": "{name} auf Updates prüfen",
+ "New chats can use it.": "Neue Chats können es verwenden.",
+ "Only used when you choose it.": "Nur verwendet, wenn Sie es wählen."
 }

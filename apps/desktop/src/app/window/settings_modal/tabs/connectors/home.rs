@@ -555,6 +555,8 @@ impl ConnectorsTab {
                 });
             }
         }
+        // Each is a text of its own; the joined line is none.
+        let parts: Vec<&str> = parts.into_iter().map(ghostex_i18n::tr).collect();
         parts.join(" · ")
     }
 }

@@ -283,7 +283,7 @@ pub(super) fn provider_label(provider: &str) -> String {
         return label.to_string();
     }
     match provider {
-        "remote-docker" => "Your server".to_string(),
+        "remote-docker" => ghostex_i18n::tr("Your server").to_string(),
         other => other
             .strip_prefix("docker:")
             .map(str::to_string)

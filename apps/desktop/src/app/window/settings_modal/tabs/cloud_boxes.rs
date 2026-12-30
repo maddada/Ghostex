@@ -619,16 +619,16 @@ impl CloudBoxesTab {
             let clouds = !state.is_empty();
             if !clouds {
                 match summary.docker_ready {
-                    Some(true) => state.push("Docker running".to_string()),
-                    Some(false) => state.push("Docker not running".to_string()),
+                    Some(true) => state.push(ghostex_i18n::tr("Docker running").to_string()),
+                    Some(false) => state.push(ghostex_i18n::tr("Docker not running").to_string()),
                     None => {}
                 }
-                state.push("No cloud set up".to_string());
+                state.push(ghostex_i18n::tr("No cloud set up").to_string());
             }
             let mut full = String::new();
             let error = self.status_error.as_ref().or(summary.error.as_ref());
             if let Some(error) = error {
-                state.push("Last check failed".to_string());
+                state.push(ghostex_i18n::tr("Last check failed").to_string());
                 full =
                     ghostex_i18n::tr_args("The last check failed: {error}", &[("error", &error)]);
             }

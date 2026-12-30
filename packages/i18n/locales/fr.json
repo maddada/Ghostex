@@ -12378,5 +12378,22 @@
  "Some notes were different": "Certaines notes étaient différentes",
  "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Les notes de vos autres comptes sur un projet restent. Celles de ce compte sont conservées dans {folder}.",
  "Login {count}": "Connexion {count}",
- "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Sa connexion est supprimée : un chat qui l'utilise encore ne répond plus. L'historique reste."
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Sa connexion est supprimée : un chat qui l'utilise encore ne répond plus. L'historique reste.",
+ "running": "en marche",
+ "unreachable": "inaccessible",
+ "Install failed": "Échec de l'installation",
+ "Restart required": "Redémarrage requis",
+ "Uninstalled": "Désinstallé",
+ "Verifying…": "Vérification…",
+ "Finishing…": "Finalisation…",
+ "{key} sends · Enter adds a line": "{key} envoie · Enter ajoute une ligne",
+ "Tab queues": "Tab met en file d'attente",
+ "Update to {version}": "Mettre à jour vers {version}",
+ "Ghostex updated": "Ghostex mis à jour",
+ "{name} now runs Ghostex {version}.": "{name} utilise maintenant Ghostex {version}.",
+ "Update did not finish": "La mise à jour ne s'est pas terminée",
+ "Updating {name}": "Mise à jour de {name}",
+ "Check {name} for updates": "Rechercher des mises à jour pour {name}",
+ "New chats can use it.": "Les nouveaux chats peuvent l'utiliser.",
+ "Only used when you choose it.": "Utilisé seulement quand vous le choisissez."
 }

@@ -426,17 +426,17 @@ fn composer(ink: &Ink, state: &PreviewState, min_lines: usize) -> AnyElement {
 /// The line under the chat box naming the keys that send and add a line.
 fn send_hint(ink: &Ink, state: &PreviewState, mod_key: &str) -> AnyElement {
     let words = if state.shows(Part::ModEnterSends) {
-        format!("{mod_key} sends · Enter adds a line")
+        ghostex_i18n::tr_args("{key} sends · Enter adds a line", &[("key", mod_key)])
     } else {
-        "Enter sends · Shift+Enter adds a line".to_string()
+        ghostex_i18n::tr("Enter sends · Shift+Enter adds a line").to_string()
     };
     let words = crate::hotkey_label::text_with_key_icons(&words);
     let tab = if state.shows(Part::QueuedMessage) {
-        " · Tab queues"
+        format!(" · {}", ghostex_i18n::tr("Tab queues"))
     } else if state.shows(Part::TabIndents) {
-        " · Tab indents"
+        format!(" · {}", ghostex_i18n::tr("Tab indents"))
     } else {
-        ""
+        String::new()
     };
     h_flex()
         .px(z(4.0))

@@ -535,7 +535,7 @@ impl SecretsTab {
             let detail = if detail.is_empty() {
                 account
             } else {
-                format!("{account} · {detail}")
+                format!("{account} · {}", ghostex_i18n::tr(detail))
             };
             let id = provider.id.clone();
             let controls = settings_icon_button(

@@ -931,7 +931,7 @@ impl ExtensionsTab {
                 meta: [
                     extension.author(),
                     format!("v{}", extension.version()),
-                    extension.placement_label(),
+                    ghostex_i18n::tr(&extension.placement_label()).to_string(),
                 ]
                 .join(" · ")
                 .into(),
@@ -1343,7 +1343,7 @@ fn runtime_meta(runtime: &Value) -> String {
         .as_str()
         .filter(|label| !label.is_empty())
     {
-        parts.push(label.to_string());
+        parts.push(super::super::general::web_runtime::component_status(label).to_string());
     }
     // A build id (the VS Code view's code-server) shows as its version number or not at all; the
     // card's info tooltip has it whole (long_value.rs).

@@ -78,7 +78,7 @@ pub(super) fn plan_text(provider: &CloudProvider) -> Option<String> {
     // saved by an older Ghostex can be out of date.
     if let Some(limits) = &provider.limits {
         if limits.max_boxes == Some(1) {
-            parts.push("One box at a time".to_string());
+            parts.push(ghostex_i18n::tr("One box at a time").to_string());
         } else if let Some(hours) = (limits.max_box_run_seconds)
             .map(|seconds| seconds / 3600)
             .filter(|hours| *hours > 0)

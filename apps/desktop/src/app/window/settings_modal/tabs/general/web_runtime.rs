@@ -67,13 +67,26 @@ pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS
 
 /// The row's detail line: the status label, the version, a change waiting for the next launch, and
 /// the last error.
+/// How it stands with a part Ghostex downloads (plugins_modal.rs), in the app's language.
+pub(crate) fn component_status(label: &str) -> &str {
+    match label {
+        "Install failed" => ghostex_i18n::tr("Install failed"),
+        "Restart required" => ghostex_i18n::tr("Restart required"),
+        "Uninstalled" => ghostex_i18n::tr("Uninstalled"),
+        "Verifying…" => ghostex_i18n::tr("Verifying…"),
+        "Finishing…" => ghostex_i18n::tr("Finishing…"),
+        // Installed, Not installed, Checking…, Downloading…, Installing…: other pages say them too.
+        other => ghostex_i18n::tr(other),
+    }
+}
+
 fn detail(runtime: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(label) = runtime["statusLabel"]
         .as_str()
         .filter(|label| !label.is_empty())
     {
-        parts.push(label.to_string());
+        parts.push(component_status(label).to_string());
     }
     // A build string shows as its version number; the whole one is on hover (long_value.rs).
     if let Some(version) = runtime["version"].as_str().and_then(short_version) {
@@ -81,12 +94,16 @@ fn detail(runtime: &Value) -> String {
     }
     match runtime["pendingChange"].as_str() {
         Some("uninstall") => parts.push(
-            "Removed when Ghostex next starts; links already open in your default browser"
-                .to_string(),
+            ghostex_i18n::tr(
+                "Removed when Ghostex next starts; links already open in your default browser",
+            )
+            .to_string(),
         ),
-        Some("reinstall") => parts.push("Reinstalled when Ghostex next starts".to_string()),
+        Some("reinstall") => {
+            parts.push(ghostex_i18n::tr("Reinstalled when Ghostex next starts").to_string())
+        }
         _ if runtime["removed"].as_bool() == Some(true) => {
-            parts.push("Links open in your default browser".to_string())
+            parts.push(ghostex_i18n::tr("Links open in your default browser").to_string())
         }
         _ => {}
     }
