@@ -42,9 +42,39 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut Context<Self>,
     ) {
-        let toasts = &mut self.web_host.toasts;
-        toasts.id_counter = toasts.id_counter.wrapping_add(1);
-        let id = format!("gpui-app-toast-{}", toasts.id_counter);
+        self.raise_gpui_workspace_action_toast(None, level, title, description, cx);
+    }
+
+    /// The desktop's twin (modals/modal_messages_and_toasts.rs): it takes the place of the toast
+    /// that says `words` already.
+    pub(crate) fn dispatch_gpui_workspace_action_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let mut shown = self.web_host.toasts.toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_workspace_action_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_workspace_action_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            let toasts = &mut self.web_host.toasts;
+            toasts.id_counter = toasts.id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", toasts.id_counter)
+        });
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,
