@@ -24,7 +24,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
-use super::backup::{SPACE_MARGIN_BYTES, create_data_backup, directory_bytes, free_bytes_at};
+use super::backup::{
+    DAMAGED_NOTICE_PAUSE, SPACE_MARGIN_BYTES, create_data_backup, directory_bytes, free_bytes_at,
+    wait_damaged_notice_cancellable,
+};
 use super::downgrade::{
     DowngradeError, DowngradeEvent, DowngradeInstallMethod, DowngradeStage, InstallKind,
     UnavailableReason, download_to_file_cancellable,
@@ -320,14 +323,26 @@ pub(crate) fn run_download_and_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    if let Err(error) = create_data_backup(THIS_VERSION, version, cancel) {
-        let _ = fs::remove_dir_all(&same_vol_stage);
-        return Err(error);
-    }
+    let backup = match create_data_backup(THIS_VERSION, version, cancel) {
+        Ok(backup) => backup,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&same_vol_stage);
+            return Err(error);
+        }
+    };
 
     if cancel.load(Ordering::Acquire) {
         let _ = fs::remove_dir_all(&same_vol_stage);
         return Err(DowngradeError::Cancelled);
+    }
+
+    let damaged = !backup.damaged.is_empty();
+    let _ = events.send(DowngradeEvent::Stage(DowngradeStage::DataCopied {
+        damaged,
+    }));
+    if damaged && let Err(error) = wait_damaged_notice_cancellable(cancel, DAMAGED_NOTICE_PAUSE) {
+        let _ = fs::remove_dir_all(&same_vol_stage);
+        return Err(error);
     }
 
     // Point of no return: sleep incompatible Native chats (if target < 15.1), neutralize Sparkle
@@ -525,7 +540,7 @@ fn stop_sparkle_helpers_for_bundle(running_bundle: &Path) {
         .to_string_lossy()
         .into_owned();
     let Ok(output) = Command::new("/bin/ps")
-        .args(["-axo", "pid=,args="])
+        .args(["-axww", "-o", "pid=,args="])
         .output()
     else {
         return;
