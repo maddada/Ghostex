@@ -12351,5 +12351,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "As contas deste provedor mudaram enquanto você entrava. Tente adicioná-la de novo.",
  "This account was already added or changed while you were signing in. Try again.": "Esta conta já foi adicionada ou alterada enquanto você entrava. Tente de novo.",
  "This sign-in belongs to another window.": "Este login pertence a outra janela.",
- "This account has no sign-in of its own on this computer.": "Esta conta não tem um login próprio neste computador."
+ "This account has no sign-in of its own on this computer.": "Esta conta não tem um login próprio neste computador.",
+ "Ghostex found no copy of this login on this computer to restore.": "O Ghostex não encontrou neste computador nenhuma cópia deste login para restaurar.",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "O Ghostex encontrou só a cópia salva deste login, e ela também está desconectada.",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "O Ghostex restaurou a cópia mais nova deste login que encontrou, e ela também está desconectada.",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "Uma cópia mais nova deste login está em uso por um Claude em execução; o Ghostex a restaura quando esse Claude parar."
 }

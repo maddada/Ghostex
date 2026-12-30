@@ -12357,5 +12357,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "你登录期间此提供商的账户发生了变更。请尝试重新添加。",
  "This account was already added or changed while you were signing in. Try again.": "你登录期间此账户已被添加或变更。请重试。",
  "This sign-in belongs to another window.": "此登录属于另一个窗口。",
- "This account has no sign-in of its own on this computer.": "此账户在此电脑上没有自己的登录信息。"
+ "This account has no sign-in of its own on this computer.": "此账户在此电脑上没有自己的登录信息。",
+ "Ghostex found no copy of this login on this computer to restore.": "Ghostex 在此电脑上没有找到可恢复的此登录副本。",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "Ghostex 只找到此登录的已保存副本，而它也已退出登录。",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "Ghostex 恢复了找到的较新的此登录副本，而它也已退出登录。",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "此登录的较新副本正被运行中的 Claude 使用；该 Claude 停止后，Ghostex 会将其恢复。"
 }

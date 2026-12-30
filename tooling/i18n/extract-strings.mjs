@@ -143,8 +143,10 @@ function extract() {
       }
     }
   }
-  const sent = drawnText(SENT).match(/const SENT[^=]*= &\[([\s\S]*?)\n\];/)[1];
-  for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
+  // Its two lists: the sentences, and what stands behind one of them.
+  for (const [, sent] of drawnText(SENT).matchAll(/const (?:SENT|ADDED)[^=]*= &?\[([\s\S]*?)\n\];/g)) {
+    for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
+  }
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

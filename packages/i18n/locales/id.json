@@ -12350,5 +12350,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "Akun untuk penyedia ini berubah saat Anda sedang masuk. Coba tambahkan lagi.",
  "This account was already added or changed while you were signing in. Try again.": "Akun ini sudah ditambahkan atau berubah saat Anda sedang masuk. Coba lagi.",
  "This sign-in belongs to another window.": "Proses masuk ini milik jendela lain.",
- "This account has no sign-in of its own on this computer.": "Akun ini tidak punya login sendiri di komputer ini."
+ "This account has no sign-in of its own on this computer.": "Akun ini tidak punya login sendiri di komputer ini.",
+ "Ghostex found no copy of this login on this computer to restore.": "Ghostex tidak menemukan salinan login ini di komputer ini untuk dipulihkan.",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "Ghostex hanya menemukan salinan tersimpan dari login ini, dan itu juga sudah keluar.",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "Ghostex memulihkan salinan login ini yang lebih baru yang ditemukannya, dan itu juga sudah keluar.",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "Salinan login ini yang lebih baru sedang dipakai oleh Claude yang berjalan; Ghostex memulihkannya setelah Claude itu berhenti."
 }

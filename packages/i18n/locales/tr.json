@@ -12352,5 +12352,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "Siz oturum açarken bu sağlayıcının hesapları değişti. Tekrar eklemeyi deneyin.",
  "This account was already added or changed while you were signing in. Try again.": "Siz oturum açarken bu hesap zaten eklendi veya değişti. Tekrar deneyin.",
  "This sign-in belongs to another window.": "Bu oturum açma başka bir pencereye ait.",
- "This account has no sign-in of its own on this computer.": "Bu hesabın bu bilgisayarda kendine ait bir girişi yok."
+ "This account has no sign-in of its own on this computer.": "Bu hesabın bu bilgisayarda kendine ait bir girişi yok.",
+ "Ghostex found no copy of this login on this computer to restore.": "Ghostex bu bilgisayarda bu girişin geri yüklenecek bir kopyasını bulamadı.",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "Ghostex yalnızca bu girişin kayıtlı kopyasını buldu ve onun da oturumu kapalı.",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "Ghostex bu girişin bulduğu daha yeni kopyasını geri yükledi ve onun da oturumu kapalı.",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "Bu girişin daha yeni bir kopyası çalışan bir Claude tarafından kullanılıyor; Ghostex, o Claude durunca geri yükler."
 }

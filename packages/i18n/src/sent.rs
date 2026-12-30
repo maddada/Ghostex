@@ -717,6 +717,15 @@ const SENT: &[&str] = &[
     "{size} at Hetzner",
 ];
 
+/// What gxserver writes behind another sentence of [`SENT`]: whether the login of an account that
+/// needs to sign in could be restored (server/src/accounts/restore.rs `notice`).
+const ADDED: [&str; 4] = [
+    "Ghostex found no copy of this login on this computer to restore.",
+    "Ghostex found only the saved copy of this login, and it is signed out too.",
+    "Ghostex restored the newer copy of this login it found, and that one is signed out too.",
+    "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.",
+];
+
 /// `message` in the current language when it is one of [`SENT`], else as it came.
 pub fn tr_sent(message: &str) -> String {
     tr_sent_with(message, |_, words| words.to_owned())
@@ -728,6 +737,17 @@ pub fn tr_sent_with(message: &str, place: impl Fn(&str, &str) -> String) -> Stri
     if language() == Language::English {
         return message.to_owned();
     }
+    for added in ADDED {
+        match message.strip_suffix(added).map(str::trim_end) {
+            Some("") => return tr(added).to_owned(),
+            Some(first) => return format!("{} {}", one_sent(first, &place), tr(added)),
+            None => {}
+        }
+    }
+    one_sent(message, &place)
+}
+
+fn one_sent(message: &str, place: &impl Fn(&str, &str) -> String) -> String {
     if SENT.contains(&message) {
         return tr(message).to_owned();
     }

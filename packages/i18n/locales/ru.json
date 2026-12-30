@@ -12354,5 +12354,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "Аккаунты этого провайдера изменились, пока вы входили. Попробуйте добавить его снова.",
  "This account was already added or changed while you were signing in. Try again.": "Этот аккаунт уже был добавлен или изменён, пока вы входили. Повторите попытку.",
  "This sign-in belongs to another window.": "Этот вход относится к другому окну.",
- "This account has no sign-in of its own on this computer.": "У этого аккаунта нет собственного входа на этом компьютере."
+ "This account has no sign-in of its own on this computer.": "У этого аккаунта нет собственного входа на этом компьютере.",
+ "Ghostex found no copy of this login on this computer to restore.": "Ghostex не нашёл на этом компьютере копии этого входа для восстановления.",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "Ghostex нашёл только сохранённую копию этого входа, и она тоже недействительна.",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "Ghostex восстановил найденную более новую копию этого входа, и она тоже недействительна.",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "Более новую копию этого входа использует запущенный Claude; Ghostex восстановит её, когда этот Claude остановится."
 }

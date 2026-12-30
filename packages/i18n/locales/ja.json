@@ -12355,5 +12355,9 @@
  "Accounts for this provider changed while you were signing in. Try adding it again.": "サインイン中にこのプロバイダーのアカウントが変更されました。もう一度追加してみてください。",
  "This account was already added or changed while you were signing in. Try again.": "サインイン中に、このアカウントはすでに追加または変更されました。もう一度お試しください。",
  "This sign-in belongs to another window.": "このサインインは別のウィンドウのものです。",
- "This account has no sign-in of its own on this computer.": "このアカウントには、このコンピューター専用のサインインがありません。"
+ "This account has no sign-in of its own on this computer.": "このアカウントには、このコンピューター専用のサインインがありません。",
+ "Ghostex found no copy of this login on this computer to restore.": "このコンピューターには、復元できるこのログインのコピーが見つかりませんでした。",
+ "Ghostex found only the saved copy of this login, and it is signed out too.": "見つかったのはこのログインの保存済みコピーだけで、それもサインアウトしています。",
+ "Ghostex restored the newer copy of this login it found, and that one is signed out too.": "見つかった新しいほうのコピーを復元しましたが、それもサインアウトしています。",
+ "A newer copy of this login is in use by a running Claude; Ghostex restores it once that Claude stops.": "このログインの新しいコピーは実行中の Claude が使用中です。その Claude が終了すると、Ghostex が復元します。"
 }

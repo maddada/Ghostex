@@ -66,3 +66,18 @@ fn a_sentence_with_names_in_it_is_said_in_german() {
         "fatal: not a git repository"
     );
 }
+
+#[test]
+fn a_reason_with_a_second_sentence_behind_it_is_said_whole() {
+    let words = german();
+    let first = "A session on this account reported that its one-year sign-in no longer works. Approve it again on {computer}.";
+    let second = "Ghostex found no copy of this login on this computer to restore.";
+    let sent = format!("{} {second}", first.replace("{computer}", "Studio"));
+    let said = format!(
+        "{} {}",
+        words[first].replace("{computer}", "Studio"),
+        words[second]
+    );
+    assert_eq!(tr_sent(&sent), said);
+    assert_eq!(tr_sent(second), words[second]);
+}
