@@ -555,7 +555,6 @@ pub(super) fn snapshot_from_view(
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,
         autopilot_mode: view.autopilot_mode,
-        gbots_available: view.gbots_available,
         gbots_mode: view.gbots_mode,
         autopilot_needs_you: view.autopilot_counts.approval_count
             + view.autopilot_counts.question_count

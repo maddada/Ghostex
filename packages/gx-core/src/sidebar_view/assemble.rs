@@ -893,7 +893,6 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         autopilot_available: input.autopilot.available,
         autopilot_mode,
         autopilot_counts: input.autopilot.counts,
-        gbots_available: input.settings.gbots_enabled,
         gbots_mode,
         // Bot automations is Hermes' cron feed.
         automations_row: bots_mode && input.settings.bot_automations_enabled,
