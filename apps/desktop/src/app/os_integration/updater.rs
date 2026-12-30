@@ -225,18 +225,14 @@ impl GhostexGpuiApp {
         let _ = cx;
     }
 
-    /// Titlebar update-button click and app-menu Check for Updates (macOS
-    /// `showUpdateDialogFromTitlebar` / `checkForUpdates` parity): the click is
-    /// the consent boundary; hand off to Sparkle's standard flow so release
-    /// notes, signature validation, download, and install stay on the
-    /// supported path. Ignored while a download runs, matching the disabled
-    /// React titlebar button.
-    // The window stays in the signature for parity with the Windows updater,
-    // which opens its own update modal; Sparkle owns its own panels here.
+    /// Titlebar update-button click and app-menu Check for Updates. An update that is known opens
+    /// Ghostex's own window; otherwise Sparkle checks, and what it finds opens that window too
+    /// (`GhostexGpuiSparkleShowUpdateWindow`). Signature validation, download and install stay
+    /// Sparkle's. Ignored while a download runs.
     #[cfg(target_os = "macos")]
     pub(crate) fn check_for_gpui_updates(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.update_downloading {
@@ -262,7 +258,39 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        if unsafe { GhostexGpuiSparkleOwnWindowPossible() } == 1
+            && self.open_mac_update_modal(Some(window), cx)
+        {
+            return;
+        }
         unsafe { GhostexGpuiSparkleCheckForUpdates() };
+    }
+
+    /// The update window for the version Sparkle found; false when none is known.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn open_mac_update_modal(
+        &mut self,
+        source_window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(version) = self.app_update_available_version() else {
+            return false;
+        };
+        let open_message = serde_json::json!({
+            "modal": GpuiAppModalKind::UpdateAvailable.modal_id(),
+            "portable": false,
+            "state": "available",
+            "type": "open",
+            "version": version,
+        });
+        self.open_gpui_app_modal_window(
+            GpuiAppModalKind::UpdateAvailable,
+            open_message,
+            serde_json::Value::Null,
+            source_window,
+            cx,
+        );
+        true
     }
 
     #[cfg(target_os = "windows")]

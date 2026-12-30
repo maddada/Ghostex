@@ -1,11 +1,14 @@
 //! Preview of the native Ghostex Update dialog. States: `ready`, `ready-ends`, `ready-ends-one`
 //! and `ready-ends-unknown` (Windows, where the update ends what runs), `portable`,
-//! `nonotes`, `notify` (a Linux tarball: the download page only), `notify-command` (a Linux
+//! `nonotes` (only fixes: the changelog alone), `offline` (the changelog the updater has), `notify` (a Linux tarball: the download page only), `notify-command` (a Linux
 //! package: its update command with Copy command, and Release page); the default shows an available update with real release notes
 //! read from the repository CHANGELOG.
 use super::update_available_modal::*;
+use super::whats_new::{news_between, version};
+use super::whats_new_demo::{changelog, picture_loader, releases};
 use gpui::{App, AppContext as _};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A slice of CHANGELOG.md under the H1 the release feed carries, plus the
 /// bold, quote and link constructs real notes contain.
@@ -38,8 +41,21 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         cx.quit();
     });
+    let offline = demo.state == "offline";
+    let fixes = demo.state == "nonotes";
+    let load_news: NewsLoader = Arc::new(move |to| {
+        if offline {
+            return Err("no internet".to_string());
+        }
+        let releases = if fixes { Vec::new() } else { releases() };
+        let to = version(to).ok_or("no version")?;
+        Ok(news_between(Some((15, 0, 2)), to, &changelog(), &releases))
+    });
     let config = UpdateAvailableModalConfig {
-        version: "9.6.0".to_string(),
+        load_news,
+        load_picture: picture_loader(false),
+        show_big: Rc::new(|_, index, _| eprintln!("show picture {index} big")),
+        version: "15.1.0".to_string(),
         state,
         notes_markdown: if demo.state == "nonotes" {
             String::new()

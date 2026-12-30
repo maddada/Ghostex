@@ -27,6 +27,8 @@ extern void GhostexGpuiSparkleUpdateDownloadingChanged(int32_t downloading);
 extern void GhostexGpuiSparkleUpdateDownloadProgressChanged(int32_t hasProgress,
                                                             double progress);
 extern void GhostexGpuiSparkleUpdateVersionFound(const char *version);
+/* The user's own check found an update: show Ghostex's window for it. */
+extern void GhostexGpuiSparkleShowUpdateWindow(void);
 extern void GhostexGpuiSparkleUnattendedUpdateEvent(int32_t kind,
                                                     const char *text);
 /* go_back/keep.rs: keeps the running app so the user can go back to it. */
@@ -56,7 +58,18 @@ static const NSInteger GhostexGpuiSparkleChoiceInstall = 1;
 /* SPUUserUpdateChoiceSkip: at ready to install it cancels the update, and later
  checks still offer that version. */
 static const NSInteger GhostexGpuiSparkleChoiceSkip = 0;
+/* SPUUserUpdateChoiceDismiss. */
+static const NSInteger GhostexGpuiSparkleChoiceDismiss = 2;
 static BOOL gGhostexGpuiSparkleUnattended = NO;
+/*
+ CDXC:Updates 2026-12-30 DECISION:
+ User: the Update button shows the notice of What's New, on every system. So
+ Ghostex's own window (update_available_modal.rs) takes the place of Sparkle's
+ release-notes window. Download update there sets this flag for one session,
+ which answers Sparkle's update-found question; the signature checks, the
+ download, Install and Relaunch and every error stay Sparkle's own.
+*/
+static BOOL gGhostexGpuiSparkleChosen = NO;
 static BOOL gGhostexGpuiSparkleAutoHold = NO;
 static void (^gGhostexGpuiSparkleHeldReply)(NSInteger) = nil;
 /* What Sparkle's own "ready to install" window will answer with, while it is open. */
@@ -94,6 +107,20 @@ static NSString *GhostexGpuiSparkleItemVersion(id item) {
   } @catch (NSException *exception) {
   }
   return nil;
+}
+
+/*
+ Whether Ghostex's own window can ask about this update: not for one that Sparkle
+ has already unpacked, whose Install restarts at once, nor for one it can only
+ link to.
+*/
+static BOOL GhostexGpuiSparkleOwnWindowFits(id item, id state) {
+  @try {
+    return [[state valueForKey:@"stage"] integerValue] < 2 &&
+           ![[item valueForKey:@"informationOnlyUpdate"] boolValue];
+  } @catch (NSException *exception) {
+    return NO;
+  }
 }
 
 static void GhostexGpuiSparkleEmitUnattended(int32_t kind, NSString *text) {
@@ -199,7 +226,7 @@ static void GhostexGpuiSparkleShowExtractionReceivedProgress(id self, SEL _cmd,
 
 static void GhostexGpuiSparkleShowUserInitiatedCheck(id self, SEL _cmd,
                                                     id cancellation) {
-  if (gGhostexGpuiSparkleUnattended) {
+  if (gGhostexGpuiSparkleUnattended || gGhostexGpuiSparkleChosen) {
     return;
   }
   ((void (*)(id, SEL, id))GhostexGpuiSparkleSuperIMP(_cmd))(self, _cmd,
@@ -218,12 +245,26 @@ static void GhostexGpuiSparkleShowUpdateFound(id self, SEL _cmd, id item,
     ((void (^)(NSInteger))reply)(GhostexGpuiSparkleChoiceInstall);
     return;
   }
+  if (GhostexGpuiSparkleOwnWindowFits(item, state)) {
+    if (gGhostexGpuiSparkleChosen) {
+      ((void (^)(NSInteger))reply)(GhostexGpuiSparkleChoiceInstall);
+      return;
+    }
+    GhostexGpuiSparkleUpdateAvailableChanged(1);
+    // Ends this session, and with it Sparkle's "Checking for updates" window.
+    ((void (^)(NSInteger))reply)(GhostexGpuiSparkleChoiceDismiss);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      GhostexGpuiSparkleShowUpdateWindow();
+    });
+    return;
+  }
+  gGhostexGpuiSparkleChosen = NO;
   ((void (*)(id, SEL, id, id, id))GhostexGpuiSparkleSuperIMP(_cmd))(
       self, _cmd, item, state, reply);
 }
 
 static void GhostexGpuiSparkleShowReleaseNotes(id self, SEL _cmd, id data) {
-  if (gGhostexGpuiSparkleUnattended) {
+  if (gGhostexGpuiSparkleUnattended || gGhostexGpuiSparkleChosen) {
     return;
   }
   ((void (*)(id, SEL, id))GhostexGpuiSparkleSuperIMP(_cmd))(self, _cmd, data);
@@ -231,7 +272,7 @@ static void GhostexGpuiSparkleShowReleaseNotes(id self, SEL _cmd, id data) {
 
 static void GhostexGpuiSparkleShowReleaseNotesFailed(id self, SEL _cmd,
                                                      id error) {
-  if (gGhostexGpuiSparkleUnattended) {
+  if (gGhostexGpuiSparkleUnattended || gGhostexGpuiSparkleChosen) {
     return;
   }
   ((void (*)(id, SEL, id))GhostexGpuiSparkleSuperIMP(_cmd))(self, _cmd, error);
@@ -321,6 +362,7 @@ static void GhostexGpuiSparkleShowReadyToInstall(id self, SEL _cmd,
 }
 
 static void GhostexGpuiSparkleDismissInstallation(id self, SEL _cmd) {
+  gGhostexGpuiSparkleChosen = NO;
   gGhostexGpuiSparkleWindowReply = nil;
   if (gGhostexGpuiSparkleUnattended) {
     gGhostexGpuiSparkleUnattended = NO;
@@ -639,6 +681,45 @@ void GhostexGpuiSparkleCheckForUpdates(void) {
       }
       [gGhostexGpuiSparkleUpdater checkForUpdates];
     });
+  }
+}
+
+/*
+ Whether the Update button can open Ghostex's own window: 0 while a Sparkle
+ session is open or an update is held ready to install, whose window is
+ Sparkle's.
+*/
+int32_t GhostexGpuiSparkleOwnWindowPossible(void) {
+  @autoreleasepool {
+    __block int32_t result = 0;
+    GhostexGpuiSparkleRunOnMain(^{
+      if (gGhostexGpuiSparkleUpdater == nil ||
+          !gGhostexGpuiSparkleUnattendedSupported ||
+          gGhostexGpuiSparkleHeldReply != nil) {
+        return;
+      }
+      @try {
+        result = [gGhostexGpuiSparkleUpdater sessionInProgress] ? 0 : 1;
+      } @catch (NSException *exception) {
+        result = 0;
+      }
+    });
+    return result;
+  }
+}
+
+/* Download update in Ghostex's own window. */
+void GhostexGpuiSparkleInstallChosen(void) {
+  @autoreleasepool {
+    if (GhostexGpuiSparkleOwnWindowPossible() == 1) {
+      GhostexGpuiSparkleRunOnMain(^{
+        gGhostexGpuiSparkleChosen = YES;
+        [gGhostexGpuiSparkleUpdater checkForUpdates];
+      });
+    } else {
+      // Something started meanwhile: Sparkle shows what.
+      GhostexGpuiSparkleCheckForUpdates();
+    }
   }
 }
 

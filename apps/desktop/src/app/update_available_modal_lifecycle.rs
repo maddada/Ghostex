@@ -32,7 +32,15 @@ impl GhostexGpuiApp {
             Some("notify") => UpdateAvailableState::Notify,
             _ => return,
         };
+        let app = cx.weak_entity();
         let config = UpdateAvailableModalConfig {
+            load_news: Arc::new(crate::whats_new::coming::news),
+            load_picture: Arc::new(crate::whats_new::pictures::load),
+            show_big: std::rc::Rc::new(move |pictures, index, cx| {
+                let _ = app.update(cx, |app, cx| {
+                    app.open_whats_new_picture(pictures, index, cx);
+                });
+            }),
             version,
             state,
             notes_markdown: message
@@ -86,10 +94,15 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = GpuiAppModalKind::UpdateAvailable;
+        self.close_whats_new_picture(cx);
         self.release_native_app_modal_window(kind, cx);
         match command {
             UpdateAvailableModalCommand::Cancel => {}
             UpdateAvailableModalCommand::Download => {
+                #[cfg(target_os = "macos")]
+                unsafe {
+                    crate::app::helpers::GhostexGpuiSparkleInstallChosen()
+                };
                 #[cfg(target_os = "windows")]
                 self.download_windows_update(cx);
                 #[cfg(target_os = "linux")]
@@ -114,7 +127,5 @@ impl GhostexGpuiApp {
                 self.gx_store_open_shown_command_terminal(None, command_id, None, cx);
             }
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        let _ = cx;
     }
 }
