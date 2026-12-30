@@ -9,7 +9,7 @@ function cardPages(lend){
   /* The page is served without its chat and hears of it from Ghostex a moment later (`meet`: with sendOne's first look, or a refresh); until then, and for a page without a chat, there is no button. A page that was just sent names its chat no more, and the cards are still drawn once. */
   var chat=api.target||null;
   function target(){return api.target||chat||{};}
-  function meet(t){if(!t)return;var first=!chat;chat=t;if(first)lend.draw();}
+  function meet(t){if(!t)return;var news=!chat||chat.title!==t.title||chat.canAskForChanges!==t.canAskForChanges;chat=t;if(news)lend.draw();}
   document.addEventListener("gx-page-meta",function(){meet(api.target);});
   var known=api.cardPages,going={},errors={},queue=Promise.resolve();
   function keyOf(fold){return fold.qs[0].key;}
