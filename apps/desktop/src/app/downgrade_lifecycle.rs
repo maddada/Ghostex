@@ -48,9 +48,14 @@ pub(crate) struct DowngradeUnderWay {
 }
 
 impl GhostexGpuiApp {
-    /// Opens the report that comes before a downgrade.
+    /// Opens the report that comes before a downgrade, or the versions when this run of Ghostex
+    /// has sent or kept one already: nobody writes the same report twice.
     pub(crate) fn open_downgrade(&mut self, from_whats_new: bool, cx: &mut Context<Self>) {
-        self.open_downgrade_at(DowngradeStep::Report { sending: false }, from_whats_new, cx);
+        let step = match self.downgrade.note {
+            Some(note) => DowngradeStep::Version(Some(note)),
+            None => DowngradeStep::Report { sending: false },
+        };
+        self.open_downgrade_at(step, from_whats_new, cx);
     }
 
     fn open_downgrade_at(
@@ -64,7 +69,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let facts = facts.await;
             let _ = this.update(cx, |app, cx| {
-                app.downgrade = DowngradeUnderWay::default();
+                app.downgrade.unsent = None;
                 let private = crate::app::feedback_modal_lifecycle::feedback_scrub_context();
                 let config = DowngradeModalConfig {
                     palette,

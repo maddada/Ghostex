@@ -9591,7 +9591,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Chat dan proyek Anda tetap ada. Yang berjalan di chat Anda terus berlanjut.",
  "Your data couldn't be copied first.": "Data Anda tidak dapat disalin terlebih dahulu.",
  "Your data is copied": "Data Anda sudah disalin",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "Data Anda sudah disalin. Jalankan perintah ini di terminal, lalu tutup Ghostex dan buka lagi.",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Data Anda sudah disalin. Jalankan perintah ini di terminal. Setelah itu Ghostex terbuka lagi sendiri.",
  "Your report couldn't be sent": "Laporan Anda tidak dapat dikirim",
  "Your report is kept, and goes out later by itself.": "Laporan Anda disimpan, dan dikirim nanti sendiri.",
  "name or @name": "nama atau @nama",

@@ -376,7 +376,7 @@ impl DowngradeModalWindow {
                 &p,
                 self.tr("Going back to {version}", to),
                 Some(
-                    "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.",
+                    "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.",
                 ),
             ),
             modal_raised_box(&p)

@@ -9597,7 +9597,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "你的聊天和项目会保留。聊天中正在运行的内容会继续。",
  "Your data couldn't be copied first.": "未能先复制你的数据。",
  "Your data is copied": "你的数据已复制",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "你的数据已复制。在终端中运行此命令，然后关闭 Ghostex 并重新打开。",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "你的数据已复制。在终端中运行此命令。之后 Ghostex 会自动重新打开。",
  "Your report couldn't be sent": "无法发送你的报告",
  "Your report is kept, and goes out later by itself.": "你的报告已保存，稍后会自动发送。",
  "name or @name": "name 或 @name",

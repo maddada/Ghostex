@@ -9591,7 +9591,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Sohbetleriniz ve projeleriniz kalır. Sohbetlerinizde çalışanlar devam eder.",
  "Your data couldn't be copied first.": "Verileriniz önce kopyalanamadı.",
  "Your data is copied": "Verileriniz kopyalandı",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "Verileriniz kopyalandı. Bu komutu bir terminalde çalıştırın, ardından Ghostex'i kapatıp yeniden açın.",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Verileriniz kopyalandı. Bu komutu bir terminalde çalıştırın. Ardından Ghostex kendiliğinden yeniden açılır.",
  "Your report couldn't be sent": "Raporunuz gönderilemedi",
  "Your report is kept, and goes out later by itself.": "Raporunuz saklandı ve daha sonra kendiliğinden gönderilir.",
  "name or @name": "ad veya @ad",

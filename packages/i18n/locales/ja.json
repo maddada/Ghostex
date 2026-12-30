@@ -9595,7 +9595,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "チャットとプロジェクトは残ります。チャットで実行中のものも続きます。",
  "Your data couldn't be copied first.": "先にデータをコピーできませんでした。",
  "Your data is copied": "データをコピーしました",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "データをコピーしました。ターミナルでこのコマンドを実行してから、Ghostex を閉じて開き直してください。",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "データをコピーしました。ターミナルでこのコマンドを実行してください。そのあと Ghostex が自動で開き直します。",
  "Your report couldn't be sent": "レポートを送信できませんでした",
  "Your report is kept, and goes out later by itself.": "レポートは保存され、あとで自動で送信されます。",
  "name or @name": "name または @name",

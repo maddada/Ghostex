@@ -9591,7 +9591,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Twoje czaty i projekty zostają. To, co działa w czatach, działa dalej.",
  "Your data couldn't be copied first.": "Nie udało się najpierw skopiować Twoich danych.",
  "Your data is copied": "Twoje dane są skopiowane",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "Twoje dane są skopiowane. Uruchom to polecenie w terminalu, potem zamknij Ghostex i otwórz go ponownie.",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Twoje dane są skopiowane. Uruchom to polecenie w terminalu. Potem Ghostex sam otworzy się ponownie.",
  "Your report couldn't be sent": "Nie udało się wysłać zgłoszenia",
  "Your report is kept, and goes out later by itself.": "Zgłoszenie jest zachowane i później wyśle się samo.",
  "name or @name": "nazwa lub @nazwa",

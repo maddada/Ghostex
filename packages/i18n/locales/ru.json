@@ -9594,7 +9594,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Ваши чаты и проекты останутся. То, что выполняется в чатах, продолжится.",
  "Your data couldn't be copied first.": "Не удалось заранее скопировать ваши данные.",
  "Your data is copied": "Ваши данные скопированы",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "Ваши данные скопированы. Выполните эту команду в терминале, затем закройте Ghostex и откройте его снова.",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Ваши данные скопированы. Выполните эту команду в терминале. Затем Ghostex откроется снова сам.",
  "Your report couldn't be sent": "Не удалось отправить отчёт",
  "Your report is kept, and goes out later by itself.": "Отчёт сохранён и позже отправится сам.",
  "name or @name": "имя или @имя",

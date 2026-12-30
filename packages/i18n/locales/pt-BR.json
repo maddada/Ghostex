@@ -9591,7 +9591,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Seus chats e projetos ficam. O que está rodando nos seus chats continua.",
  "Your data couldn't be copied first.": "Não foi possível copiar seus dados antes.",
  "Your data is copied": "Seus dados foram copiados",
- "Your data is copied. Run this command in a terminal, then close Ghostex and open it again.": "Seus dados foram copiados. Execute este comando em um terminal, depois feche o Ghostex e abra-o de novo.",
+ "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Seus dados foram copiados. Execute este comando em um terminal. Depois o Ghostex abre de novo sozinho.",
  "Your report couldn't be sent": "Não foi possível enviar seu relatório",
  "Your report is kept, and goes out later by itself.": "Seu relatório fica guardado e é enviado mais tarde sozinho.",
  "name or @name": "nome ou @nome",
