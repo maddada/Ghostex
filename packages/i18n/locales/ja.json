@@ -13190,7 +13190,7 @@
   "Chat deleted": "チャットを削除しました",
   "Couldn't bring the chat back": "チャットを元に戻せませんでした",
   "Couldn't delete the chat": "チャットを削除できませんでした",
-  "Delete? Its threads stay": "削除しますか？スレッドは残ります",
+  "Delete? Its threads stay": "スレッドを残して削除？",
   "Deleted {count} chats": "{count} 件のチャットを削除しました",
   "Deleted “{title}”": "「{title}」を削除しました",
   "Stop and delete? Threads stay": "停止して削除しますか？スレッドは残ります",

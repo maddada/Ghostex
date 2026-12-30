@@ -13189,7 +13189,7 @@
   "Chat deleted": "Чат удалён",
   "Couldn't bring the chat back": "Не удалось вернуть чат",
   "Couldn't delete the chat": "Не удалось удалить чат",
-  "Delete? Its threads stay": "Удалить? Потоки останутся",
+  "Delete? Its threads stay": "Удалить без потоков?",
   "Deleted {count} chats": "Удалено чатов: {count}",
   "Deleted “{title}”": "Чат «{title}» удалён",
   "Stop and delete? Threads stay": "Остановить и удалить? Потоки останутся",

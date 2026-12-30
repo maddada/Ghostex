@@ -13186,7 +13186,7 @@
   "Chat deleted": "Chat supprimé",
   "Couldn't bring the chat back": "Impossible de rétablir le chat",
   "Couldn't delete the chat": "Impossible de supprimer le chat",
-  "Delete? Its threads stay": "Supprimer ? Ses fils restent",
+  "Delete? Its threads stay": "Supprimer sans ses fils ?",
   "Deleted {count} chats": "{count} chats supprimés",
   "Deleted “{title}”": "« {title} » supprimé",
   "Stop and delete? Threads stay": "Arrêter et supprimer ? Les fils restent",
