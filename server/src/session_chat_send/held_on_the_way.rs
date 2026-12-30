@@ -30,43 +30,56 @@ fn ways() -> std::sync::MutexGuard<'static, HashMap<String, Way>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn way(note: &Value) -> Option<Way> {
-    ways().get(note[MARK].as_str()?).copied()
+/// A stored row, split by one look at the marks. A send can end at any moment, so what a change
+/// takes for waiting and what it leaves alone have to come from the same look: asked a second
+/// time, a message could be in neither part and be written over.
+#[derive(Default)]
+pub(super) struct Row {
+    /// What waits for the session's next message, without old marks.
+    pub(super) waiting: Vec<Value>,
+    /// What a send is taking along, as stored: every write keeps it. Should that send have failed
+    /// by then, its mark means nothing any more and the message waits again.
+    going: Vec<Value>,
+    /// The marks of the messages the agent has. A write leaves these messages out.
+    went_in: Vec<String>,
 }
 
-/// The stored messages that wait for the session's next one, without their old marks.
-pub(super) fn waiting(stored: Vec<Value>) -> Vec<Value> {
-    stored
-        .into_iter()
-        .filter(|note| way(note).is_none())
-        .map(|mut note| {
-            if let Some(fields) = note.as_object_mut() {
-                fields.remove(MARK);
+impl Row {
+    pub(super) fn new(stored: Vec<Value>) -> Self {
+        let ways = ways();
+        let mut row = Self::default();
+        for mut note in stored {
+            let mark = note[MARK].as_str().map(str::to_string);
+            match mark.as_ref().and_then(|mark| ways.get(mark)).copied() {
+                Some(Way::Going) => row.going.push(note),
+                Some(Way::WentIn) => row.went_in.extend(mark),
+                None => {
+                    if let Some(fields) = note.as_object_mut() {
+                        fields.remove(MARK);
+                    }
+                    row.waiting.push(note);
+                }
             }
-            note
-        })
-        .collect()
-}
-
-/// The stored messages a send is taking along now, as stored: every write keeps them.
-pub(super) fn going(stored: Vec<Value>) -> Vec<Value> {
-    stored
-        .into_iter()
-        .filter(|note| way(note) == Some(Way::Going))
-        .collect()
-}
-
-pub(super) fn any_went_in(stored: &[Value]) -> bool {
-    stored.iter().any(|note| way(note) == Some(Way::WentIn))
-}
-
-/// Once the messages that went in are deleted for good, their marks need no remembering.
-pub(super) fn forget_went_in(stored: &[Value]) {
-    let mut ways = ways();
-    for mark in stored.iter().filter_map(|note| note[MARK].as_str()) {
-        if ways.get(mark) == Some(&Way::WentIn) {
-            ways.remove(mark);
         }
+        row
+    }
+
+    /// What to store so that `waiting` is what waits, after what a send is taking along.
+    pub(super) fn with(&self, waiting: &[Value]) -> Vec<Value> {
+        [self.going.as_slice(), waiting].concat()
+    }
+
+    pub(super) fn went_in(&self) -> &[String] {
+        &self.went_in
+    }
+}
+
+/// Forgets the marks of messages that are deleted for good. Only of these: another one may have
+/// gone in since the row was read, and is still stored.
+pub(super) fn forget(deleted: &[String]) {
+    let mut ways = ways();
+    for mark in deleted {
+        ways.remove(mark);
     }
 }
 
