@@ -52,7 +52,10 @@ fn names_line(names: &[String]) -> String {
         .join(", ");
     match names.len().saturating_sub(NAMED_OTHERS) {
         0 => named,
-        more => format!("{named} and {more} more"),
+        more => ghostex_i18n::tr_args(
+            "{names} and {count} more",
+            &[("names", &named), ("count", &more.to_string())],
+        ),
     }
 }
 
@@ -240,15 +243,24 @@ impl AgentsTab {
         if !saved.is_empty() && !facts.others.is_empty() {
             let count = facts.others.len();
             let title = match (facts.others_are_spaces, count) {
-                (false, 1) => "1 project starts another agent".to_string(),
-                (false, _) => format!("{count} projects start another agent"),
-                (true, 1) => "1 Space starts another agent".to_string(),
-                (true, _) => format!("{count} Spaces start another agent"),
+                (false, 1) => ghostex_i18n::tr("1 project starts another agent").to_string(),
+                (false, _) => ghostex_i18n::tr_args(
+                    "{count} projects start another agent",
+                    &[("count", &count.to_string())],
+                ),
+                (true, 1) => ghostex_i18n::tr("1 Space starts another agent").to_string(),
+                (true, _) => ghostex_i18n::tr_args(
+                    "{count} Spaces start another agent",
+                    &[("count", &count.to_string())],
+                ),
             };
             let button = settings_button(
                 p,
                 "default-agent-use-everywhere",
-                format!("Use {} everywhere", agent_name(agents, &saved)),
+                ghostex_i18n::tr_args(
+                    "Use {agent} everywhere",
+                    &[("agent", &agent_name(agents, &saved))],
+                ),
                 None,
                 ButtonVariant::Outline,
                 false,
@@ -261,9 +273,9 @@ impl AgentsTab {
             rows.push(setting_row(
                 p,
                 "default-agent-others",
-                RowSpec::new(title).dependent().hint(format!(
-                    "You picked one there: {}.",
-                    names_line(&facts.others)
+                RowSpec::new(title).dependent().hint(ghostex_i18n::tr_args(
+                    "You picked one there: {names}.",
+                    &[("names", &names_line(&facts.others))],
                 )),
                 None,
                 button,

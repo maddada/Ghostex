@@ -11,7 +11,7 @@ use super::model::SettingsTabId;
 use super::store::{SettingsStore, store_gxserver_rpc};
 use ghostex_settings_catalog::Platform;
 use ghostex_settings_catalog::built_in_extensions as built_in;
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::time::Duration;
@@ -32,6 +32,13 @@ const SET_UP_PAGES: &[SettingsTabId] = &[
     SettingsTabId::Sync,
     SettingsTabId::VoiceAgent,
 ];
+
+/// Names page `tab` for `SettingsStore::remember_rows`: 1 when the last answer had it in the rail,
+/// 0 when not. So the rail is complete from the first frame after a start too, before gxserver
+/// answers.
+pub(super) fn rail_list(tab: SettingsTabId) -> String {
+    format!("rail/{}", tab.id())
+}
 
 thread_local! {
     /// gxserver's last answer in this app run, so the next Settings window opens with its rail
@@ -55,9 +62,11 @@ impl SettingsStore {
     pub(crate) fn page_exists_here(&self, tab: SettingsTabId) -> bool {
         built_in::page_available_on(tab.id(), Platform::current())
             && match tab {
-                // While nobody has said yet, only for whoever asked for it.
+                // While nobody has said yet, only for whoever asked for it or had it the last time.
                 SettingsTabId::Collab => {
-                    self.collab_installed() || (!self.collab_known() && tab == self.active_tab())
+                    self.collab_installed()
+                        || (!self.collab_known()
+                            && (tab == self.active_tab() || self.was_in_rail(tab) == Some(true)))
                 }
                 SettingsTabId::MacPermissions => {
                     super::tabs::mac_permissions::mac_permissions_listed(self)
@@ -110,23 +119,40 @@ impl SettingsStore {
         in_use || self.page_has_changed_setting(tab)
     }
 
-    /// gxserver's word on page `tab` (server/src/settings_pages_in_use.rs). Until it answers the
-    /// page is left out; a gxserver that can't say (an older one, a failed read) leaves out none.
+    /// Whether the last answer about page `tab` had it in the rail, also one before this start.
+    fn was_in_rail(&self, tab: SettingsTabId) -> Option<bool> {
+        self.known_rows(&rail_list(tab)).map(|rows| rows > 0)
+    }
+
+    /// gxserver's word on page `tab` (server/src/settings_pages_in_use.rs). Until it answers, and
+    /// when it can't say (an older one, a failed read), the last answer about the page holds.
+    /// Without any the page is left out until then, and stays when it can't say.
     pub(super) fn set_up_here(&self, tab: SettingsTabId) -> bool {
         // The user may just have set it up on the page they are leaving: it stays until the read
         // that follows answers.
         if self.optional_page_left() == Some(tab) {
             return true;
         }
+        let before = || self.was_in_rail(tab);
         let set_up = |answer: &Value| {
-            answer["pages"]
-                .get(tab.id())
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
+            let said = answer["pages"].get(tab.id()).and_then(Value::as_bool);
+            said.or_else(before).unwrap_or(true)
         };
         match self.host_payload(PAGES_IN_USE_PAYLOAD) {
             Some(answer) => set_up(answer),
-            None => LAST_ANSWER.with(|last| last.borrow().as_ref().is_some_and(set_up)),
+            None => LAST_ANSWER
+                .with(|last| last.borrow().as_ref().map(set_up))
+                .or_else(before)
+                .unwrap_or(false),
+        }
+    }
+
+    /// Keeps what gxserver said of each page for the next start.
+    fn remember_pages_in_use(&mut self, answer: &Value, cx: &mut Context<Self>) {
+        for tab in SET_UP_PAGES {
+            if let Some(in_use) = answer["pages"].get(tab.id()).and_then(Value::as_bool) {
+                self.remember_rows(&rail_list(*tab), usize::from(in_use), cx);
+            }
         }
     }
 
@@ -165,8 +191,7 @@ pub(crate) fn refresh_pages_in_use(store: &Entity<SettingsStore>, cx: &mut App) 
         json!({}),
         Duration::from_secs(10),
         move |result, cx| {
-            // A failed read keeps the last answer; without one it answers for no page, which lists
-            // them all.
+            // A failed read keeps the last answer; without one it says nothing of any page.
             let mut answer = result
                 .ok()
                 .filter(|answer| answer["pages"].is_object())
@@ -174,8 +199,129 @@ pub(crate) fn refresh_pages_in_use(store: &Entity<SettingsStore>, cx: &mut App) 
                 .unwrap_or_else(|| json!({ "pages": {} }));
             LAST_ANSWER.with(|last| *last.borrow_mut() = Some(answer.clone()));
             answer["type"] = json!(PAGES_IN_USE_PAYLOAD);
-            let _ = weak.update(cx, |store, cx| store.receive_host_payload(answer, cx));
+            let _ = weak.update(cx, |store, cx| {
+                store.remember_pages_in_use(&answer, cx);
+                store.receive_host_payload(answer, cx);
+            });
         },
         cx,
     );
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::native_modal_kit::ModalPalette;
+    use super::super::fields::forget_answers;
+    use super::super::model::{SettingsModalCommand, SettingsModalHost, SettingsOpenRequest};
+    use super::super::palette::SettingsPalette;
+    use super::super::restore::OpenFormMemory;
+    use super::super::store::{COLLAB_COMPONENT_PAYLOAD, forget_remembered_rows};
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use std::rc::Rc;
+
+    /// Settings as it opens after a start of the app, with `memory` as saved before.
+    fn opened(
+        memory: Value,
+        host: SettingsModalHost,
+        cx: &mut TestAppContext,
+    ) -> Entity<SettingsStore> {
+        forget_answers();
+        forget_remembered_rows();
+        LAST_ANSWER.with(|last| *last.borrow_mut() = None);
+        cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest {
+                    gxserver_rpc_available: true,
+                    ..Default::default()
+                },
+                json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                OpenFormMemory::default(),
+            )
+        })
+    }
+
+    fn listed(store: &Entity<SettingsStore>, tab: SettingsTabId, cx: &TestAppContext) -> bool {
+        store.read_with(cx, |store, _| store.page_listed(tab))
+    }
+
+    fn saved(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Value {
+        store.update(cx, |store, cx| {
+            store.persist_navigation(cx);
+            store.value("settingsModalNavigation")
+        })
+    }
+
+    /// Whether the rail has Share Links before and after gxserver's `answer`, and what is saved.
+    fn visit(
+        memory: Value,
+        answer: Result<Value, String>,
+        cx: &mut TestAppContext,
+    ) -> (bool, bool, Value) {
+        let asked = Rc::new(RefCell::new(None));
+        let seen = asked.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| {
+            if let SettingsModalCommand::GxserverRpc { reply, .. } = command {
+                *seen.borrow_mut() = Some(reply);
+            }
+        });
+        let store = opened(memory, host, cx);
+        let before = listed(&store, SettingsTabId::Sharing, cx);
+        cx.update(|cx| refresh_pages_in_use(&store, cx));
+        let reply = asked.borrow_mut().take().expect("gxserver is asked");
+        cx.update(|cx| reply(answer, cx));
+        let after = listed(&store, SettingsTabId::Sharing, cx);
+        (before, after, saved(&store, cx))
+    }
+
+    #[gpui::test]
+    fn the_rail_begins_as_the_last_answer_before_the_start_left_it(cx: &mut TestAppContext) {
+        let says = |in_use: bool| Ok(json!({ "pages": { "sharing": in_use } }));
+        let (before, after, memory) = visit(json!({}), says(true), cx);
+        assert_eq!((before, after), (false, true));
+        assert_eq!(memory["listRows"]["rail/sharing"], 1);
+
+        // The app's next start: it is there before any answer, and the answer takes it out.
+        let (before, after, memory) = visit(memory, says(false), cx);
+        assert_eq!((before, after), (true, false));
+        assert_eq!(memory["listRows"]["rail/sharing"], 0);
+        let (before, after, _) = visit(memory, says(false), cx);
+        assert_eq!((before, after), (false, false));
+    }
+
+    #[gpui::test]
+    fn a_failed_read_changes_nothing_in_the_rail(cx: &mut TestAppContext) {
+        let failed = || Err("no answer".to_string());
+        for in_use in [true, false] {
+            let kept = json!({ "listRows": { "rail/sharing": usize::from(in_use) } });
+            let (before, after, memory) = visit(kept.clone(), failed(), cx);
+            assert_eq!((before, after), (in_use, in_use));
+            assert_eq!(memory["listRows"], kept["listRows"]);
+        }
+        // Nothing was ever said: no page is hidden for good, and nothing is kept.
+        let (before, after, memory) = visit(json!({}), failed(), cx);
+        assert_eq!((before, after), (false, true));
+        assert!(memory["listRows"]["rail/sharing"].is_null());
+    }
+
+    #[gpui::test]
+    fn shared_chats_is_in_the_rail_from_the_first_frame(cx: &mut TestAppContext) {
+        let quiet = || -> SettingsModalHost { Rc::new(|_, _| {}) };
+        let says = |store: &Entity<SettingsStore>, installed: bool, cx: &mut TestAppContext| {
+            let answer = json!({ "type": COLLAB_COMPONENT_PAYLOAD, "installed": installed });
+            store.update(cx, |store, cx| store.receive_host_payload(answer, cx));
+        };
+        let store = opened(json!({}), quiet(), cx);
+        assert!(!listed(&store, SettingsTabId::Collab, cx));
+        says(&store, true, cx);
+        let memory = saved(&store, cx);
+
+        let store = opened(memory, quiet(), cx);
+        assert!(listed(&store, SettingsTabId::Collab, cx));
+        says(&store, false, cx);
+        assert!(!listed(&store, SettingsTabId::Collab, cx));
+        assert_eq!(saved(&store, cx)["listRows"]["rail/collab"], 0);
+    }
 }

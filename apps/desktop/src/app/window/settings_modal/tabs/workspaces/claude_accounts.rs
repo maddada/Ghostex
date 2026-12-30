@@ -166,7 +166,9 @@ pub(super) fn parse_accounts(result: &Value, of: AccountsOf) -> Vec<WorkspaceAcc
                 .into_iter()
                 .map(|value| value.trim().to_string())
                 .find(|value| !value.is_empty())
-                .unwrap_or_else(|| format!("Account {slot}"));
+                .unwrap_or_else(|| {
+                    ghostex_i18n::tr_args("Account {slot}", &[("slot", &slot.to_string())])
+                });
             let user_disabled = account.get("userDisabled").and_then(Value::as_bool) == Some(true);
             let eligible = account.get("eligible").and_then(Value::as_bool) != Some(false);
             let status = text(account, "status");
@@ -459,10 +461,12 @@ impl WorkspacesTab {
         } else if selected_ids.len() == 1 {
             ghostex_i18n::tr(of.one_pinned()).to_string()
         } else {
-            format!(
-                "{} {} accounts in rotation for this workspace (ranked by your Accounts rule)",
-                selected_ids.len(),
-                of.label()
+            ghostex_i18n::tr_args(
+                "{count} {agent} accounts in rotation for this workspace (ranked by your Accounts rule)",
+                &[
+                    ("count", &selected_ids.len().to_string()),
+                    ("agent", &of.label()),
+                ],
             )
         };
 
@@ -476,7 +480,7 @@ impl WorkspacesTab {
         let summary = div()
             .text_size(px(11.5))
             .text_color(hsla(muted))
-            .child(summary);
+            .child(crate::app::window::native_modal_kit::tr_text(summary));
         let workspace_unknown = is_stand_in(workspace_id);
         // With no active account, `claude_accounts_rows` shows its notice card instead.
         let control = {
@@ -655,17 +659,23 @@ impl WorkspacesTab {
                 "Slack and Linear last seen connected on the 1 account in this workspace."
                     .to_string()
             } else {
-                format!(
-                    "Slack and Linear last seen connected on all {} accounts in this workspace.",
-                    shown_accounts.len()
+                ghostex_i18n::tr_args(
+                    "Slack and Linear last seen connected on all {count} accounts in this workspace.",
+                    &[("count", &shown_accounts.len().to_string())],
                 )
             }
         } else {
-            format!(
-                "{} of {} missing Slack or Linear on claude.ai.",
-                missing_count,
-                ghostex_gx_protocol::plural(shown_accounts.len(), "account", "accounts")
-            )
+            match shown_accounts.len() {
+                1 => ghostex_i18n::tr("1 of 1 account missing Slack or Linear on claude.ai.")
+                    .to_string(),
+                count => ghostex_i18n::tr_args(
+                    "{missing} of {count} accounts missing Slack or Linear on claude.ai.",
+                    &[
+                        ("missing", &missing_count.to_string()),
+                        ("count", &count.to_string()),
+                    ],
+                ),
+            }
         };
 
         let good_color = if p.light {
@@ -717,7 +727,7 @@ impl WorkspacesTab {
                         } else {
                             p.muted
                         }))
-                        .child(header_note),
+                        .child(crate::app::window::native_modal_kit::tr_text(header_note)),
                 ))
                 .child(settings_button(
                     p,
@@ -808,12 +818,12 @@ impl WorkspacesTab {
                 );
             }
             if other_apps.len() > shown_other {
-                badges = badges.child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(hsla(p.muted))
-                        .child(format!("+{} more", other_apps.len() - shown_other)),
-                );
+                badges = badges.child(div().text_size(px(11.0)).text_color(hsla(p.muted)).child(
+                    ghostex_i18n::tr_args(
+                        "+{count} more",
+                        &[("count", &(other_apps.len() - shown_other).to_string())],
+                    ),
+                ));
             }
 
             let open_id = account.id.clone();
@@ -951,7 +961,7 @@ impl WorkspacesTab {
         setting_row(
             p,
             format!("workspace-claude-connectors-{workspace_id}"),
-            RowSpec::new("claude.ai connectors")
+            RowSpec::new(ghostex_i18n::tr("claude.ai connectors"))
                 .description(
                     "Slack, Linear and other apps connected at some point on claude.ai per Claude account (read from each account's local Claude profile; disconnecting in claude.ai may not show here until Claude refreshes its profile). No Linear API key or company Slack bot needed.",
                 )
@@ -1000,7 +1010,7 @@ fn connector_pill(
                 .text_size(px(11.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(fg))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .into_any_element()
 }
@@ -1010,6 +1020,6 @@ fn guide_line(p: &SettingsPalette, text: &'static str) -> AnyElement {
         .text_size(px(11.5))
         .line_height(px(16.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }

@@ -81,6 +81,7 @@ fn helper_missing(
             .install_progress
             .clone()
             .unwrap_or_else(|| "Starting…".to_string());
+        let step = ghostex_i18n::tr_sent(&step);
         return v_flex()
             .w_full()
             .gap(px(4.0))
@@ -171,7 +172,7 @@ pub(super) fn ssh_off_line(
     let failed = tab
         .ssh_attempt
         .as_ref()
-        .and_then(|attempt| attempt.message.clone());
+        .and_then(|attempt| attempt.message.as_deref().map(ghostex_i18n::tr_sent));
     let run_in_terminal = tab
         .ssh_attempt
         .as_ref()

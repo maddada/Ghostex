@@ -24,6 +24,15 @@ use super::*;
 const MAX_STEPS: usize = 20;
 const MAX_LABEL_CHARS: usize = 40;
 
+/// `source` when the team's server didn't answer and the default steps stand in for its own.
+const UNREACHABLE: &str = "teamError";
+
+/// Whether an answer of `/api/readTeamFlow` has the default steps because the team's server didn't
+/// answer.
+pub(super) fn stand_in_for_the_teams(answer: &Value) -> bool {
+    answer["source"] == UNREACHABLE
+}
+
 /// One workspace's steps as edited here.
 #[derive(Clone, Default)]
 pub(crate) struct FlowStepsState {
@@ -65,9 +74,9 @@ impl FlowStepsState {
         self.loaded
     }
 
-    /// How many there are, unless they are being edited here.
+    /// How many there are, unless they are being edited here or aren't the team's own.
     pub(super) fn saved_steps(&self) -> Option<usize> {
-        (!self.dirty).then_some(self.steps.len())
+        (!self.dirty && self.source != UNREACHABLE).then_some(self.steps.len())
     }
 
     /// As it was read: the steps being edited here are not saved yet.
@@ -326,7 +335,7 @@ impl WorkspacesTab {
         let title = if workspace_name.is_empty() {
             "Team-flow steps".to_string()
         } else {
-            format!("{workspace_name} · Team-flow steps")
+            ghostex_i18n::tr_args("{name} · Team-flow steps", &[("name", &workspace_name)])
         };
         settings_section(
             p,
@@ -379,9 +388,14 @@ impl WorkspacesTab {
         let rule = step.get("rule").cloned().unwrap_or_default();
         let detail = self.flow_step_detail(workspace_id, &rule);
         let optional = if step_is_optional(step) {
-            " Optional: a question mark until it is done, and the next step doesn't wait for it."
+            format!(
+                " {}",
+                ghostex_i18n::tr(
+                    "Optional: a question mark until it is done, and the next step doesn't wait for it."
+                )
+            )
         } else {
-            ""
+            String::new()
         };
         setting_row(
             p,
@@ -391,7 +405,13 @@ impl WorkspacesTab {
             } else {
                 RowSpec::new(format!("{}. {}", index + 1, text(step, "label")))
                     .readout(detail.clone())
-                    .description(format!("Done when this rule holds: {detail}.{optional}"))
+                    .description(format!(
+                        "{}{optional}",
+                        ghostex_i18n::tr_args(
+                            "Done when this rule holds: {detail}.",
+                            &[("detail", &detail)]
+                        )
+                    ))
             },
             None,
             div().into_any_element(),
@@ -658,7 +678,10 @@ impl WorkspacesTab {
                 ButtonVariant::Outline,
                 full || param_missing || new_rule.is_empty(),
                 full.then(|| {
-                    SharedString::from(format!("A team flow has at most {MAX_STEPS} steps."))
+                    SharedString::from(ghostex_i18n::tr_args(
+                        "A team flow has at most {count} steps.",
+                        &[("count", &MAX_STEPS.to_string())],
+                    ))
                 }),
                 move |page: &mut Self, _window, cx| page.add_flow_step(add_workspace.clone(), cx),
                 cx,
@@ -668,10 +691,7 @@ impl WorkspacesTab {
             format!("flow-step-add-row-{workspace_id}"),
             RowSpec::new("Add a step")
                 .description(match param {
-                    Some((what, _)) => format!(
-                        "Pick the rule that says the step is done. This rule needs the {}; separate several with commas.",
-                        what.to_lowercase()
-                    ),
+                    Some((what, _)) => ghostex_i18n::tr_args("Pick the rule that says the step is done. This rule also needs: {what}. Separate several with commas.", &[("what", ghostex_i18n::tr(what))]),
                     None => "Pick the rule that says the step is done, and name the step.".to_string(),
                 })
                 .wide(),

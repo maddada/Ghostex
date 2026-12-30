@@ -347,7 +347,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.destructive))
-                    .child(message)
+                    .child(ghostex_i18n::tr_sent(&message))
                     .into_any_element(),
             );
             if let Some(said) = job["errorDetail"].as_str().filter(|said| !said.is_empty()) {
@@ -415,7 +415,10 @@ impl AccountsTab {
             } else if starting || status == "starting" {
                 (
                     "Opening your browser…".to_string(),
-                    format!("Ghostex is starting the {label} sign-in."),
+                    ghostex_i18n::tr_args(
+                        "Ghostex is starting the {label} sign-in.",
+                        &[("label", &label)],
+                    ),
                 )
             } else if status == "saving" {
                 (
@@ -520,11 +523,15 @@ impl AccountsTab {
                 children.push(
                     v_flex()
                         .gap(px(6.0))
-                        .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
-                            job["note"].as_str().map(str::to_string).unwrap_or_else(|| {
-                                "Paste the code here if your browser shows one.".to_string()
-                            }),
-                        ))
+                        .child(
+                            div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                                ghostex_i18n::tr_sent(
+                                    job["note"].as_str().unwrap_or(
+                                        "Paste the code here if your browser shows one.",
+                                    ),
+                                ),
+                            ),
+                        )
                         .child(
                             h_flex()
                                 .gap(px(8.0))
@@ -1034,7 +1041,7 @@ fn antigravity_one_account_note(p: &SettingsPalette, note: String) -> AnyElement
         .text_size(px(12.0))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
-        .child(note)
+        .child(crate::app::window::native_modal_kit::tr_text(note))
         .into_any_element()
 }
 

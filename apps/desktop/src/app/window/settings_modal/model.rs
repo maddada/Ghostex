@@ -153,6 +153,15 @@ pub(crate) enum RailTier {
     About,
 }
 
+/// A group's name in the rail. Other languages say it with another word than the same English
+/// elsewhere (an agent's state "Working", the theme "System"), so it has a text of its own.
+fn group_name(english: &'static str, own: &'static str) -> &'static str {
+    match ghostex_i18n::tr(own) {
+        words if words == own => english,
+        words => words,
+    }
+}
+
 impl RailTier {
     /// The rail's entries in order.
     pub(crate) const ALL: [RailTier; 12] = [
@@ -206,12 +215,12 @@ impl RailTier {
                 self.single_page().map_or("", SettingsTabId::title)
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connect",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }
@@ -223,12 +232,12 @@ impl RailTier {
                 self.short_label()
             }
             RailTier::Interface => "Interface",
-            RailTier::Working => "Working",
+            RailTier::Working => group_name("Working", "Working (group of Settings pages)"),
             RailTier::Input => "Input",
             RailTier::AgentsAccounts => "Agents",
             RailTier::Devices => "Devices",
             RailTier::Connections => "Connections",
-            RailTier::System => "System",
+            RailTier::System => group_name("System", "System (group of Settings pages)"),
             RailTier::Extensions => "Extensions",
         }
     }
@@ -749,6 +758,9 @@ pub(crate) struct SettingsOpenRequest {
     /// key / Check key (`native_chat/dictation.rs` `open_voice_agent_key`).
     pub(crate) initial_voice_agent_key: Option<String>,
     pub(crate) initial_custom_view_id: Option<String>,
+    /// The computer Sync asks about on arrival, as if it was picked in its Main computer row: a
+    /// pick from the GBots list that changes settings elsewhere (native_sidebar/gbots_main_card.rs).
+    pub(crate) initial_main_computer: Option<String>,
     /// The Extensions page tab to open on (`initialExtensionsTab`, a `PageTab` id such as
     /// `panelsMenus`): the header ⋯ menu's Customize header buttons row.
     pub(crate) initial_extensions_tab: Option<String>,
@@ -881,6 +893,7 @@ impl SettingsOpenRequest {
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
                 .filter(|provider| provider == "xai" || provider == "openai"),
             initial_custom_view_id: optional_text(message, "initialCustomViewId"),
+            initial_main_computer: optional_text(message, "initialMainComputer"),
             initial_extensions_tab: optional_text(message, "initialExtensionsTab")
                 .filter(|tab| super::tabs::extensions::page_tabs::PageTab::from_id(tab).is_some()),
             initial_view_scope_key: optional_text(message, "initialViewScopeKey"),
@@ -986,6 +999,9 @@ pub(crate) enum SettingsModalCommand {
         settings: Map<String, Value>,
         source: String,
     },
+    /// How many rows some lists have, for `listRows` in the `settingsModalNavigation` as it is saved
+    /// now (`store::with_list_rows`): from a page that never saves where Settings reopens.
+    SaveListRows(Map<String, Value>),
     /// A message the React modal posted with `vscode.postMessage` (it reached the app as
     /// `{ type: "sidebarCommand", message }`), handled exactly as that message is.
     PostMessage(Value),

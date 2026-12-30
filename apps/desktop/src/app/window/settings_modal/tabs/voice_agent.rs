@@ -24,6 +24,7 @@ use super::super::fields::{
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
+use super::super::saves::{Call, Notice, send};
 use super::super::store::{
     SettingsStore, SettingsValues, store_gxserver_rpc, store_machine_gxserver_rpc,
 };
@@ -38,6 +39,7 @@ use serde_json::json;
 use std::time::Duration;
 
 mod remote;
+pub(crate) mod shape;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Saving checks the key with the provider first, after 1Password unlocks for a reference.
@@ -66,7 +68,12 @@ const KEY_BUTTONS: [(Provider, &str); 2] = [
     (Provider::OpenAi, "voiceAgent/keyButtons/openai"),
 ];
 const SIGN_IN_BUTTON: &str = "voiceAgent/signInButton";
-const FORGET_BUTTON: &str = "voiceAgent/forgetButton";
+pub(crate) const FORGET_BUTTON: &str = "voiceAgent/forgetButton";
+
+/// Save, or Replace and Remove.
+fn key_buttons(has_key: bool) -> usize {
+    if has_key { 2 } else { 1 }
+}
 
 const DICTATION_HISTORY: &str = "voiceAgentDictationHistory";
 
@@ -260,7 +267,7 @@ impl VoiceAgentTab {
                 input: cx.new(|cx| {
                     InputState::new(window, cx)
                         .masked(true)
-                        .placeholder(placeholder)
+                        .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
                 }),
                 configured: None,
                 unreadable: false,
@@ -302,8 +309,9 @@ impl VoiceAgentTab {
             language: None,
             languages: Vec::new(),
             turn_words: serde_json::Value::Null,
-            turn_words_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("reply, over, go ahead")),
+            turn_words_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(ghostex_i18n::tr("reply, over, go ahead"))
+            }),
             turn_words_shown: None,
             turn_words_filled: String::new(),
             turn_words_sent: None,
@@ -347,6 +355,12 @@ impl VoiceAgentTab {
         if machine != self.keys_machine {
             // Another computer: nothing of the last one's keys stays on screen.
             self.forget_status();
+            // Nor does what is still being saved there hold up this one.
+            self.xai.busy = false;
+            self.openai.busy = false;
+            self.remote_busy = false;
+            self.language_busy = false;
+            self.memory_busy = false;
             self.keys_machine = machine.clone();
             self.read_error = None;
             self.wait = Wait::begin(cx);
@@ -504,7 +518,7 @@ impl VoiceAgentTab {
         let keys = KEY_BUTTONS.map(|(provider, list)| {
             let field = self.key(provider);
             let removes = field.configured == Some(true) || field.unreadable;
-            (list, if removes { 2 } else { 1 })
+            (list, key_buttons(removes))
         });
         let signs_in = self.chatgpt_signin_available && !self.openai.chatgpt_signin;
         let forgets = self.memory_pending || self.memory.as_ref().is_some_and(|m| m.is_object());
@@ -544,52 +558,39 @@ impl VoiceAgentTab {
         input.update(cx, |input, cx| input.set_value("", window, cx));
         // Only a reference (not a secret) is kept to show where the key is read from.
         let typed_reference = key.starts_with("op://").then(|| key.clone());
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
         let removed = match self.keys_machine_name(cx) {
-            Some(name) => format!("Removed from {name}."),
+            Some(name) => ghostex_i18n::tr_args("Removed from {name}.", &[("name", &name)]),
             None => "Removed from this computer.".to_string(),
         };
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentKey",
             json!({ "provider": provider.id(), "apiKey": key }),
             SAVE_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
+            (!remove).then_some("The key wasn't saved"),
+            move |page, result, _| {
+                let field = page.key(provider);
+                field.busy = false;
+                match result {
+                    Ok(answer) => {
+                        let configured = answer["configured"].as_bool().unwrap_or(!remove);
+                        let from_reference = answer["reference"] == true;
+                        field.configured = Some(configured);
+                        field.unreadable = false;
+                        field.reference = typed_reference.clone().filter(|_| from_reference);
+                        field.chatgpt_signin = false;
+                        field.note = Some((
+                            true,
+                            if from_reference {
+                                ghostex_i18n::tr_args("Saved. {label} accepted the key 1Password gave; it is read from 1Password each time.", &[("label", &provider.label())])
+                            } else if configured {
+                                ghostex_i18n::tr_args("Saved. {label} accepted the key.", &[("label", &provider.label())])
+                            } else {
+                                removed.clone()
+                            },
+                        ));
                     }
-                    let field = page.key(provider);
-                    field.busy = false;
-                    match result {
-                        Ok(answer) => {
-                            let configured = answer["configured"].as_bool().unwrap_or(!remove);
-                            let from_reference = answer["reference"] == true;
-                            field.configured = Some(configured);
-                            field.unreadable = false;
-                            field.reference = typed_reference.clone().filter(|_| from_reference);
-                            field.chatgpt_signin = false;
-                            field.note = Some((
-                                true,
-                                if from_reference {
-                                    format!(
-                                        "Saved. {} accepted the key 1Password gave; it is read from 1Password each time.",
-                                        provider.label()
-                                    )
-                                } else if configured {
-                                    format!("Saved. {} accepted the key.", provider.label())
-                                } else {
-                                    removed.clone()
-                                },
-                            ));
-                        }
-                        Err(error) => field.note = Some((false, error)),
-                    }
-                    cx.notify();
-                });
+                    Err(error) => field.note = Some((false, error)),
+                }
             },
             cx,
         );
@@ -604,65 +605,86 @@ impl VoiceAgentTab {
         field.note = None;
         let input = field.input.clone();
         input.update(cx, |input, cx| input.set_value("", window, cx));
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentKey",
             json!({ "provider": Provider::OpenAi.id(), "chatgptSignIn": true }),
             SAVE_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
+            None,
+            |page, result, _| {
+                let field = page.key(Provider::OpenAi);
+                field.busy = false;
+                match result {
+                    Ok(_) => {
+                        field.configured = Some(true);
+                        field.unreadable = false;
+                        field.reference = None;
+                        field.chatgpt_signin = true;
+                        field.note = Some((
+                            true,
+                            "Saved. OpenAI accepted your ChatGPT sign-in; Ghostex reads it from Codex each time.".to_string(),
+                        ));
                     }
-                    let field = page.key(Provider::OpenAi);
-                    field.busy = false;
-                    match result {
-                        Ok(_) => {
-                            field.configured = Some(true);
-                            field.unreadable = false;
-                            field.reference = None;
-                            field.chatgpt_signin = true;
-                            field.note = Some((
-                                true,
-                                "Saved. OpenAI accepted your ChatGPT sign-in; Ghostex reads it from Codex each time.".to_string(),
-                            ));
-                        }
-                        Err(error) => field.note = Some((false, error)),
-                    }
-                    cx.notify();
-                });
+                    Err(error) => field.note = Some((false, error)),
+                }
             },
             cx,
         );
         cx.notify();
     }
 
+    /// Sends a change to the computer the page shows. `answered` gets the answer while it still
+    /// shows that one; a change that failed is said in any case (saves.rs), as a notice under
+    /// `title` or the page's name.
+    fn save(
+        &mut self,
+        path: &str,
+        params: serde_json::Value,
+        timeout: Duration,
+        title: Option<&'static str>,
+        answered: impl FnOnce(&mut Self, Result<serde_json::Value, String>, &mut Context<Self>)
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let machine = self.keys_machine.clone();
+        let notice = Notice::new(&self.store, machine.as_deref(), cx);
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path,
+            params,
+            timeout,
+            notice: Some(match title {
+                Some(title) => notice.titled(title),
+                None => notice,
+            }),
+        };
+        let shown = machine.clone();
+        send(
+            cx.entity().downgrade(),
+            call,
+            move |page| page.keys_machine == shown,
+            answered,
+            cx,
+        );
+    }
+
     fn forget_memory(&mut self, cx: &mut Context<Self>) {
         self.memory_busy = true;
         self.memory_error = None;
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            self.keys_machine.clone().as_deref(),
+        self.save(
             "/api/forgetVoiceAgentMemory",
             json!({}),
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    page.memory_busy = false;
-                    match result {
-                        Ok(_) => {
-                            page.memory = Some(serde_json::Value::Null);
-                            page.memory_pending = false;
-                        }
-                        Err(error) => page.memory_error = Some(error),
+            None,
+            |page, result, _| {
+                page.memory_busy = false;
+                match result {
+                    Ok(_) => {
+                        page.memory = Some(serde_json::Value::Null);
+                        page.memory_pending = false;
                     }
-                    cx.notify();
-                });
+                    Err(error) => page.memory_error = Some(error),
+                }
             },
             cx,
         );
@@ -683,9 +705,10 @@ impl VoiceAgentTab {
                     .as_str()
                     .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                     .map(|at| {
-                        at.with_timezone(&chrono::Local)
-                            .format("%-d %b, %H:%M")
-                            .to_string()
+                        crate::app::window::settings_modal::fields::dates::date(
+                            at.with_timezone(&chrono::Local),
+                            "%-d %b, %H:%M",
+                        )
                     })
                     .unwrap_or_default();
                 format!("{when}: {}", memory["gist"].as_str().unwrap_or_default())
@@ -713,9 +736,12 @@ impl VoiceAgentTab {
                     .text_size(px(12.5))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
                     .child(if coming {
-                        h_flex().child(skeleton(p, div().child(status)))
+                        h_flex().child(skeleton(
+                            p,
+                            div().child(crate::app::window::native_modal_kit::tr_text(status)),
+                        ))
                     } else {
-                        div().child(status)
+                        div().child(crate::app::window::native_modal_kit::tr_text(status))
                     }),
             )
             .when(can_forget, |this| {
@@ -822,7 +848,7 @@ impl VoiceAgentTab {
         let busy = field.busy;
         let note = field.note.clone();
         let saved_on = match self.keys_machine_name(cx) {
-            Some(name) => format!("A key is saved on {name}."),
+            Some(name) => ghostex_i18n::tr_args("A key is saved on {name}.", &[("name", &name)]),
             None => "A key is saved on this computer.".to_string(),
         };
         // CDXC:VoiceMode 2026-11-16 DECISION: GitHub #629, picked by the user: OpenAI voice can use
@@ -842,7 +868,11 @@ impl VoiceAgentTab {
         let status: SharedString = match (busy, configured) {
             // Only its room: what is saved is still to come.
             _ if coming => saved_on.into(),
-            (true, _) => format!("Checking the key with {}…", provider.label()).into(),
+            (true, _) => ghostex_i18n::tr_args(
+                "Checking the key with {label}…",
+                &[("label", &provider.label())],
+            )
+            .into(),
             (false, _) if unreadable => {
                 "This saved key can't be read anymore. Paste it again.".into()
             }
@@ -850,7 +880,11 @@ impl VoiceAgentTab {
                 "Using your ChatGPT sign-in from Codex.".into()
             }
             (false, Some(true)) => match &reference {
-                Some(reference) => format!("Read from 1Password: {reference}").into(),
+                Some(reference) => ghostex_i18n::tr_args(
+                    "Read from 1Password: {reference}",
+                    &[("reference", &reference)],
+                )
+                .into(),
                 None => saved_on.into(),
             },
             (false, Some(false)) => "No key yet.".into(),
@@ -870,7 +904,9 @@ impl VoiceAgentTab {
             div()
                 .text_size(px(12.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let hint_block = if hint.likely {
@@ -1005,7 +1041,7 @@ impl VoiceAgentTab {
         Some(
             super::machine_picker::machine_status(self.store.read(cx), machine)
                 .map(|(name, _)| name)
-                .unwrap_or_else(|| "the remote machine".to_string()),
+                .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string()),
         )
     }
 
@@ -1322,28 +1358,23 @@ impl VoiceAgentTab {
         self.language_note = None;
         self.turn_words_note = None;
         let sent = turn_words.then(|| self.turn_words_input.read(cx).value().to_string());
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            self.keys_machine.clone().as_deref(),
+        self.save(
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    page.language_busy = false;
-                    match result {
-                        Ok(_) => {
-                            if sent.is_some() {
-                                page.turn_words_sent = sent;
-                            }
-                            page.read_status(cx);
+            None,
+            move |page, result, cx| {
+                page.language_busy = false;
+                match result {
+                    Ok(_) => {
+                        if sent.is_some() {
+                            page.turn_words_sent = sent;
                         }
-                        Err(error) if turn_words => page.turn_words_note = Some(error),
-                        Err(error) => page.language_note = Some(error),
+                        page.read_status(cx);
                     }
-                    cx.notify();
-                });
+                    Err(error) if turn_words => page.turn_words_note = Some(error),
+                    Err(error) => page.language_note = Some(error),
+                }
             },
             cx,
         );
@@ -1416,11 +1447,12 @@ impl VoiceAgentTab {
         }
         let label = self.language_label(&code);
         let which = if self.language.as_deref() == Some(DEVICE_LANGUAGE) {
-            format!(
-                "Words for {label}, this computer's language; a phone in another language uses that language's words."
+            ghostex_i18n::tr_args(
+                "Words for {label}, this computer's language; a phone in another language uses that language's words.",
+                &[("label", &label)],
             )
         } else {
-            format!("Words for {label}.")
+            ghostex_i18n::tr_args("Words for {label}.", &[("label", &label)])
         };
         let failed = self.read_error.is_some();
         let unread = self.wait.off(self.own_status, failed, cx);
@@ -1464,15 +1496,7 @@ impl VoiceAgentTab {
                         busy,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            let words: Vec<String> = page
-                                .turn_words_input
-                                .read(cx)
-                                .value()
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|word| !word.is_empty())
-                                .map(str::to_string)
-                                .collect();
+                            let words = typed_words(&page.turn_words_input.read(cx).value());
                             page.save_language_settings(
                                 json!({ "turnWordsLanguage": &save_code, "turnWords": words }),
                                 true,
@@ -1562,9 +1586,27 @@ fn refills_words(same_language: bool, in_field: &str, filled: &str, words: &str)
     !same_language || (in_field == filled && words != filled)
 }
 
+/// The words in the turn words' field, separated by the comma of the keyboard they were typed on:
+/// "," or "、" (Japanese) or "，" (Chinese).
+fn typed_words(field: &str) -> Vec<String> {
+    field
+        .split([',', '、', '，'])
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::refills_words;
+    use super::{refills_words, typed_words};
+
+    #[test]
+    fn turn_words_split_at_every_keyboards_comma() {
+        assert_eq!(typed_words("over, and out,"), ["over", "and out"]);
+        assert_eq!(typed_words("どうぞ、以上"), ["どうぞ", "以上"]);
+        assert_eq!(typed_words("完毕，请说， "), ["完毕", "请说"]);
+    }
 
     #[test]
     fn an_answer_leaves_typed_turn_words_alone() {
@@ -1573,5 +1615,92 @@ mod tests {
         assert!(!refills_words(true, "over, and out", "over", "over"));
         assert!(!refills_words(true, "over, and out", "over", "over, done"));
         assert!(refills_words(false, "over, and out", "over", "fertig"));
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod save_tests {
+    use super::super::sync::tests::settings;
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn a_key_the_last_computer_did_not_take_is_said(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::VoiceAgent, cx)
+        });
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| voice_agent_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Voice Agent page");
+        };
+        cx.run_until_parked();
+        host.borrow_mut().asked.clear();
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                let input = page.xai.input.clone();
+                input.update(cx, |input, cx| input.set_value("a-key", window, cx));
+                page.save_key(Provider::Xai, false, window, cx);
+                assert!(page.xai.busy);
+            });
+        });
+        let asked = host.borrow_mut().asked.pop();
+        let Some((path, reply)) = asked else {
+            panic!("nothing was saved");
+        };
+        assert_eq!(path, "/api/setVoiceAgentKey");
+
+        store.update(cx, |store, cx| {
+            store.set_picked_machine(Some("b".to_string()), cx)
+        });
+        page.update(cx, |page, cx| {
+            page.sync_keys_machine(cx);
+            assert!(!page.xai.busy);
+        });
+        cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
+        page.read_with(cx, |page, _| assert!(page.xai.note.is_none()));
+        assert_eq!(host.borrow().told, ["This computer: no answer"]);
+    }
+
+    #[gpui::test]
+    fn the_buttons_are_known_before_the_page_was_ever_opened(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, _host) = settings(cx);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| voice_agent_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Voice Agent page");
+        };
+        let key = |configured: bool, unreadable: bool| json!({ "configured": configured, "unreadable": unreadable });
+        let signed_in = json!({ "configured": true, "unreadable": false, "chatgptSignIn": true });
+        for (own, beforehand) in [
+            (
+                json!({ "keys": { "xai": key(true, false), "openai": key(false, false) },
+                    "chatgptSignInAvailable": true, "memory": { "gist": "a" } }),
+                json!({ "keys": { "xai": true, "openai": false },
+                    "offersSignIn": true, "remembers": true }),
+            ),
+            (
+                json!({ "keys": { "xai": key(false, true), "openai": signed_in },
+                    "chatgptSignInAvailable": true, "memory": null }),
+                json!({ "keys": { "xai": true, "openai": true },
+                    "offersSignIn": false, "remembers": false }),
+            ),
+        ] {
+            page.update(cx, |page, cx| {
+                page.take_status(&own);
+                page.remember_buttons(cx);
+            });
+            let shape = shape::shape(&beforehand);
+            assert_eq!(shape.len(), 4);
+            store.read_with(cx, |store, _| {
+                for (list, rows) in shape {
+                    assert_eq!(store.skeleton_rows(list, 9), rows, "{list}: {own}");
+                }
+            });
+        }
+        assert!(shape::shape(&serde_json::Value::Null).is_empty());
     }
 }

@@ -13,7 +13,7 @@ pub(super) struct RecordingPlayer(std::cell::RefCell<std::process::Child>);
 impl RecordingPlayer {
     pub(super) fn start(path: &Path) -> Result<Self, String> {
         if !path.is_file() {
-            return Err(GONE.to_string());
+            return Err(gone());
         }
         std::process::Command::new("/usr/bin/afplay")
             .arg(path)
@@ -30,7 +30,7 @@ impl RecordingPlayer {
         match self.0.borrow_mut().try_wait() {
             Ok(None) => None,
             Ok(Some(status)) if status.success() => Some(Ok(())),
-            Ok(Some(_)) => Some(Err(UNREADABLE.to_string())),
+            Ok(Some(_)) => Some(Err(unreadable())),
             Err(error) => Some(Err(error.to_string())),
         }
     }
@@ -46,9 +46,13 @@ impl Drop for RecordingPlayer {
 }
 
 #[cfg(not(ghostex_web))]
-const GONE: &str = "its audio file is gone.";
+fn gone() -> String {
+    ghostex_i18n::tr("its audio file is gone.").to_string()
+}
 #[cfg(not(ghostex_web))]
-const UNREADABLE: &str = "its audio file couldn't be read.";
+fn unreadable() -> String {
+    ghostex_i18n::tr("its audio file couldn't be read.").to_string()
+}
 
 /// The thread that owns the audio output, and what it is told and tells.
 #[cfg(all(any(target_os = "windows", target_os = "linux"), not(ghostex_web)))]
@@ -64,7 +68,7 @@ struct Playing {
 #[cfg(all(any(target_os = "windows", target_os = "linux"), not(ghostex_web)))]
 impl RecordingPlayer {
     pub(super) fn start(path: &Path) -> Result<Self, String> {
-        let file = std::fs::File::open(path).map_err(|_| GONE.to_string())?;
+        let file = std::fs::File::open(path).map_err(|_| gone())?;
         let playing = std::sync::Arc::new(Playing::default());
         let thread = playing.clone();
         std::thread::Builder::new()
@@ -95,9 +99,9 @@ impl Drop for RecordingPlayer {
 #[cfg(all(any(target_os = "windows", target_os = "linux"), not(ghostex_web)))]
 fn play(file: std::fs::File, stop: &std::sync::atomic::AtomicBool) -> Result<(), String> {
     // From the file itself, so the decoder knows its length: an .m4a can't be read without it.
-    let source = rodio::Decoder::try_from(file).map_err(|_| UNREADABLE.to_string())?;
+    let source = rodio::Decoder::try_from(file).map_err(|_| unreadable())?;
     let mut device = rodio::DeviceSinkBuilder::open_default_sink()
-        .map_err(|_| "no speakers or headphones were found.".to_string())?;
+        .map_err(|_| ghostex_i18n::tr("no speakers or headphones were found.").to_string())?;
     device.log_on_drop(false);
     let player = rodio::Player::connect_new(device.mixer());
     player.append(source);
@@ -120,7 +124,7 @@ pub(super) struct RecordingPlayer;
 )))]
 impl RecordingPlayer {
     pub(super) fn start(_path: &Path) -> Result<Self, String> {
-        Err("open Settings in the Ghostex app to play it.".to_string())
+        Err(ghostex_i18n::tr("open Settings in the Ghostex app to play it.").to_string())
     }
 
     pub(super) fn ended(&self) -> Option<Result<(), String>> {

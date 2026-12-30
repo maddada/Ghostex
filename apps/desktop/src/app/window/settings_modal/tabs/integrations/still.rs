@@ -6,8 +6,8 @@ use super::*;
 /// Lists of this computer (`SettingsStore::skeleton_rows`): the agents under its skills, its Tools,
 /// and a tool's own rows: one when it is installed, two with the install command under it, none
 /// where it can't run.
-const SKILL_AGENTS: &str = "integrations/skillAgents";
-const TOOLS: &str = "integrations/tools";
+pub(crate) const SKILL_AGENTS: &str = "integrations/skillAgents";
+pub(crate) const TOOLS: &str = "integrations/tools";
 const FAST_COMPUTER_USE: &str = "integrations/fastComputerUse";
 const SPACEO: &str = "integrations/spaceo";
 /// Whether the notice about Windows' links stood above the page.
@@ -31,6 +31,40 @@ pub(super) fn controls_to_come(
         .into_iter()
         .map(|control| skeleton(p, control).flex_shrink_0().into_any_element())
         .collect()
+}
+
+/// How many agents stand under the skills that are `installed`, by a `/api/machineIntegrations`
+/// answer.
+fn agents_under_skills(answer: &Value, installed: impl Fn(&Skill) -> bool) -> usize {
+    visible_skills()
+        .iter()
+        .filter(|skill| installed(skill))
+        .map(|skill| skill_agents(Some(answer), &skill.skill_name).len())
+        .sum()
+}
+
+/// What this computer's `/api/machineIntegrations` answer says about the page's lists, for
+/// `remember_rows`: nothing when it has no skills.
+pub(crate) fn skill_rows_of(answer: &Value) -> Vec<(&'static str, usize)> {
+    let Some(skills) = answer["skills"].as_array() else {
+        return Vec::new();
+    };
+    let installed = |skill: &Skill| {
+        skills.iter().any(|known| {
+            known["skillName"].as_str() == Some(skill.skill_name.as_str())
+                && known["installed"] == true
+        })
+    };
+    let mut lists = vec![(SKILL_AGENTS, agents_under_skills(answer, installed))];
+    if cfg!(target_os = "windows") {
+        let can_link = super::super::windows_link_notice::can_create_symlinks(answer);
+        lists.push((LINK_NOTICE, usize::from(!can_link)));
+    }
+    lists
+}
+
+pub(super) fn tools_to_remember(rows: usize) -> Vec<(&'static str, usize)> {
+    vec![(TOOLS, rows)]
 }
 
 impl IntegrationsTab {
@@ -84,13 +118,9 @@ impl IntegrationsTab {
                 FAST_COMPUTER_USE,
                 rows("cuaDriverInstalled", "cuaDriverInstallCommand"),
             ));
-            if answer.is_some() {
-                let agents = visible_skills()
-                    .iter()
-                    .filter(|skill| skill_installed(&skill.id, status))
-                    .map(|skill| skill_agents(answer, &skill.skill_name).len())
-                    .sum();
-                lists.push((SKILL_AGENTS, agents));
+            if let Some(answer) = answer {
+                let installed = |skill: &Skill| skill_installed(&skill.id, status);
+                lists.push((SKILL_AGENTS, agents_under_skills(answer, installed)));
             }
         }
         if let Some(can_link) = self.remote.can_create_symlinks()
@@ -104,7 +134,7 @@ impl IntegrationsTab {
     /// The same for its Tools.
     pub(super) fn remember_tools(&self, rows: usize, cx: &mut Context<Self>) {
         if self.shown_machine.is_none() {
-            self.keep_lists(vec![(TOOLS, rows)], cx);
+            self.keep_lists(tools_to_remember(rows), cx);
         }
     }
 
@@ -202,6 +232,36 @@ mod tests {
             page.shown_machine = None;
             assert_eq!(page.tools_to_come(cx), 5);
         });
+    }
+
+    /// Whoever reads the answers without the page gets the numbers the page would keep.
+    #[gpui::test]
+    fn an_answer_alone_says_how_long_the_lists_are(cx: &mut TestAppContext) {
+        let agent = |id: &str| json!({ "id": id, "name": id, "canSee": true });
+        let answer = |installed: bool| {
+            json!({ "skills": [
+                { "skillName": "ghostex", "installed": installed, "agents": [agent("a"), agent("b")] },
+                { "skillName": "not-listed", "installed": true, "agents": [agent("a")] },
+            ] })
+        };
+        let agents = |answer: &Value| {
+            let lists = skill_rows_of(answer);
+            lists.into_iter().find(|(list, _)| *list == SKILL_AGENTS)
+        };
+        assert_eq!(agents(&answer(true)), Some((SKILL_AGENTS, 2)));
+        assert_eq!(agents(&answer(false)), Some((SKILL_AGENTS, 0)));
+        assert_eq!(skill_rows_of(&json!({ "platform": "linux" })), vec![]);
+
+        let (store, _host) = settings(cx);
+        let tool = |id: &str, supported: bool| json!({ "id": id, "supported": supported });
+        let answer = json!({ "tools": [
+            tool("gh", true), tool("uv", true), tool("hex", false), tool("powershell", true),
+        ] });
+        let tools = |answer: &Value, cx: &mut TestAppContext| {
+            store.read_with(cx, |store, _| tool_rows_of(store, answer))
+        };
+        assert_eq!(tools(&answer, cx), vec![(TOOLS, 2)]);
+        assert_eq!(tools(&json!({}), cx), vec![]);
     }
 
     /// The likely status only sizes skeletons: a tool that wasn't installed the last time gets its

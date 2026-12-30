@@ -210,7 +210,9 @@ fn shown_login_name(login: &GrokLogin) -> String {
         return login.name.clone();
     }
     match saved_logins().iter().position(|saved| saved.id == login.id) {
-        Some(index) => format!("Login {}", index + 1),
+        Some(index) => {
+            ghostex_i18n::tr_args("Login {count}", &[("count", &(index + 1).to_string())])
+        }
         None => "Login".to_string(),
     }
 }

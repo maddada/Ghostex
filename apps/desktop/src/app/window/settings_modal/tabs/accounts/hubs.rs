@@ -225,7 +225,7 @@ fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
         .text_size(px(12.5))
         .line_height(px(18.0))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -333,9 +333,15 @@ impl AccountsTab {
             let detail = match hub.status().as_str() {
                 "unavailable" => "Can't be read right now".to_string(),
                 "loading" => "Reading its accounts…".to_string(),
-                "noManagementKey" => format!("{} · picks its own account", hub.host()),
-                _ if accounts.len() == 1 => "1 account".to_string(),
-                _ => format!("{} accounts", accounts.len()),
+                "noManagementKey" => ghostex_i18n::tr_args(
+                    "{host} · picks its own account",
+                    &[("host", &hub.host())],
+                ),
+                _ if accounts.len() == 1 => ghostex_i18n::tr("1 account").to_string(),
+                _ => ghostex_i18n::tr_args(
+                    "{count} accounts",
+                    &[("count", &accounts.len().to_string())],
+                ),
             };
             let select_id = id.clone();
             children.push(list_item(
@@ -820,11 +826,20 @@ impl AccountsTab {
         let summary = if accounts.is_empty() {
             "No Claude or Codex accounts signed in yet".to_string()
         } else if cooling_count > 0 {
-            format!("{ready_count} ready · {cooling_count} cooling down")
+            ghostex_i18n::tr_args(
+                "{ready} ready · {cooling} cooling down",
+                &[
+                    ("ready", &ready_count.to_string()),
+                    ("cooling", &cooling_count.to_string()),
+                ],
+            )
         } else if ready_count == 1 {
-            "1 account ready".to_string()
+            ghostex_i18n::tr("1 account ready").to_string()
         } else {
-            format!("{ready_count} accounts ready")
+            ghostex_i18n::tr_args(
+                "{count} accounts ready",
+                &[("count", &ready_count.to_string())],
+            )
         };
 
         let oauth_busy = self.hub_oauth.as_ref().is_some_and(|flow| {
@@ -1152,9 +1167,7 @@ impl AccountsTab {
             ),
         };
         let description = match (hub.session_affinity(), strategy) {
-            (Some(_), Some(strategy)) => format!(
-                "Keeps each conversation on one account until it hits a limit so prompt caching stays warm (hub strategy: {strategy}). On by default."
-            ),
+            (Some(_), Some(strategy)) => ghostex_i18n::tr_args("Keeps each conversation on one account until it hits a limit so prompt caching stays warm (hub strategy: {strategy}). On by default.", &[("strategy", &strategy)]),
             (Some(_), None) => "Keeps each conversation on one account until it hits a limit so prompt caching stays warm. On by default.".to_string(),
             (None, _) if hub.status() == "loading" => "Reading routing settings from this hub…".to_string(),
             (None, _) => "Upgrade CLIProxyAPI to v8 to read and toggle session affinity from Ghostex.".to_string(),
@@ -1471,10 +1484,22 @@ impl AccountsTab {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
                         .child(match status.as_str() {
-                            "starting" => format!("Starting {label} sign-in on hub…"),
-                            "ok" => format!("{label} account added to hub"),
-                            "error" => format!("{label} sign-in failed"),
-                            _ => format!("Sign in to {label} in your browser"),
+                            "starting" => ghostex_i18n::tr_args(
+                                "Starting {label} sign-in on hub…",
+                                &[("label", &label)],
+                            ),
+                            "ok" => ghostex_i18n::tr_args(
+                                "{label} account added to hub",
+                                &[("label", &label)],
+                            ),
+                            "error" => ghostex_i18n::tr_args(
+                                "{label} sign-in failed",
+                                &[("label", &label)],
+                            ),
+                            _ => ghostex_i18n::tr_args(
+                                "Sign in to {label} in your browser",
+                                &[("label", &label)],
+                            ),
                         }),
                 )
                 .into_any_element(),
@@ -1483,8 +1508,9 @@ impl AccountsTab {
         if status == "waiting" {
             let port = if provider == "claude" { 54545 } else { 1455 };
             let note = if is_local {
-                format!(
-                    "Finish signing in to {label} in your browser. Ghostex is listening on 127.0.0.1:{port} for up to 5 minutes and will forward the sign-in to the hub automatically."
+                ghostex_i18n::tr_args(
+                    "Finish signing in to {label} in your browser. Ghostex is listening on 127.0.0.1:{port} for up to 5 minutes and will forward the sign-in to the hub automatically.",
+                    &[("label", &label), ("port", &port.to_string())],
                 )
             } else {
                 "Finish signing in in your browser. When the browser redirects to localhost and shows an error page, copy the full URL from your browser address bar and paste it below so Ghostex can send it to your remote hub.".to_string()
@@ -1806,9 +1832,15 @@ impl AccountsTab {
         let can_manage = hub_account_can_manage(account);
         let cooling = account.status() == "coolingDown";
         let subtitle = if can_manage {
-            format!("{provider_name} · on {}", hub.label())
+            ghostex_i18n::tr_args(
+                "{agent} · on {hub}",
+                &[("agent", &provider_name), ("hub", &hub.label())],
+            )
         } else {
-            format!("{provider_name} · on {} · read only", hub.label())
+            ghostex_i18n::tr_args(
+                "{agent} · on {hub} · read only",
+                &[("agent", &provider_name), ("hub", &hub.label())],
+            )
         };
         let mut blocks: Vec<AnyElement> = vec![
             h_flex()

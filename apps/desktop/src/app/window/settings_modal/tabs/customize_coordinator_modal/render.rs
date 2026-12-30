@@ -17,8 +17,9 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::super::new_coordinator_modal::old_copies_note;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, icon, settings_button, settings_dialog_sheet, settings_dialog_sheet_close_shown,
-    settings_segmented, settings_select_in_dialog, settings_textarea, skeleton,
+    ButtonVariant, Options, icon, settings_button, settings_dialog_sheet,
+    settings_dialog_sheet_close_shown, settings_segmented, settings_select_in_dialog,
+    settings_textarea, skeleton,
 };
 use super::super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
@@ -46,7 +47,7 @@ pub(super) fn rail_group_label(
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
-        .child(label)
+        .child(crate::app::window::native_modal_kit::tr_text(label))
         .into_any_element()
 }
 
@@ -163,14 +164,14 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
         .map(|l| l.customized_project_ids.clone())
         .unwrap_or_default();
     let mut scope_options = vec![SettingOption {
-        label: "All projects (default)".to_string(),
+        label: ghostex_i18n::tr("All projects (default)").to_string(),
         value: ALL_PROJECTS_VALUE.to_string(),
     }];
     for (pid, name) in &projects {
         let suffix = if customized_ids.iter().any(|c| c == pid) {
-            " · Edited"
+            format!(" · {}", ghostex_i18n::tr("Edited"))
         } else {
-            ""
+            String::new()
         };
         scope_options.push(SettingOption {
             label: format!("{name}{suffix}"),
@@ -184,7 +185,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
         page,
         p,
         "customize-coord-scope",
-        &scope_options,
+        Options::said(&scope_options),
         &scope_value,
         Some(248.0),
         loading || saving,
@@ -235,7 +236,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.muted))
-                        .child("Scope"),
+                        .child(ghostex_i18n::tr("Scope")),
                 )
                 .child(scope_select),
         )
@@ -387,7 +388,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 .py(px(24.0))
                 .text_size(px(13.5))
                 .text_color(hsla(p.muted))
-                .child("Loading coordinator configuration...")
+                .child(ghostex_i18n::tr("Loading coordinator configuration..."))
                 .into_any_element(),
         );
     } else {
@@ -428,7 +429,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                             div()
                                 .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
-                                .child(status),
+                                .child(crate::app::window::native_modal_kit::tr_text(status)),
                         ),
                 );
                 if let Some(ref sec) = sec {
@@ -485,7 +486,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(hsla(p.muted))
-                                        .child("Shipped Ghostex v2 default"),
+                                        .child(ghostex_i18n::tr("Shipped Ghostex v2 default")),
                                 )
                                 .child(
                                     MarkdownBox::new(
@@ -501,7 +502,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 }
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 230.0, false, saving, window, cx,
+                        p, input, 230.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -509,7 +510,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Replaces only this section in this scope. Untouched sections continue receiving Ghostex Coordinator v2 updates.")
+                        .child(ghostex_i18n::tr("Replaces only this section in this scope. Untouched sections continue receiving Ghostex Coordinator v2 updates."))
                         .into_any_element(),
                 );
             }
@@ -520,7 +521,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(14.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child("Extra rules"),
+                        .child(ghostex_i18n::tr("Extra rules")),
                 );
                 if !draft.extra_rules.trim().is_empty() {
                     header = header.child(settings_button(
@@ -544,7 +545,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -552,7 +553,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Appended after Ghostex's playbook and ranked above it. Leave blank for no extra rules.")
+                        .child(ghostex_i18n::tr("Appended after Ghostex's playbook and ranked above it. Leave blank for no extra rules."))
                         .into_any_element(),
                 );
             }
@@ -563,7 +564,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(14.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
-                        .child("Worker rules"),
+                        .child(ghostex_i18n::tr("Worker rules")),
                 );
                 if !draft.worker_rules.trim().is_empty() {
                     header = header.child(settings_button(
@@ -587,7 +588,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -595,7 +596,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Appended to the brief of every worker thread started by coordinators in this scope.")
+                        .child(ghostex_i18n::tr("Appended to the brief of every worker thread started by coordinators in this scope."))
                         .into_any_element(),
                 );
             }
@@ -618,7 +619,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                             .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Coordinator prompt"),
+                            .child(ghostex_i18n::tr("Coordinator prompt")),
                     )
                     .child(settings_button(
                         p,
@@ -674,7 +675,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -682,7 +683,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Replaces Ghostex's shipped coordinator workflow for this scope. Leave blank to use the minimal starter.")
+                        .child(ghostex_i18n::tr("Replaces Ghostex's shipped coordinator workflow for this scope. Leave blank to use the minimal starter."))
                         .into_any_element(),
                 );
             }
@@ -701,7 +702,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                             .text_size(px(14.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child("Worker prompt"),
+                            .child(ghostex_i18n::tr("Worker prompt")),
                     )
                     .child(settings_button(
                         p,
@@ -740,7 +741,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -748,7 +749,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                         .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child("Replaces Ghostex's default worker-thread brief rules in Custom mode. Leave blank for no extra worker rules.")
+                        .child(ghostex_i18n::tr("Replaces Ghostex's default worker-thread brief rules in Custom mode. Leave blank for no extra worker rules."))
                         .into_any_element(),
                 );
             }
@@ -766,18 +767,17 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child("Effective guide preview"),
+                                .child(ghostex_i18n::tr("Effective guide preview")),
                         )
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .text_color(hsla(p.muted))
-                                .child(format!(
-                                    "~{} words · {} chars",
-                                    with_commas(live_words),
-                                    with_commas(live_chars)
-                                )),
-                        )
+                        .child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
+                            ghostex_i18n::tr_args(
+                                "~{words} words · {characters} chars",
+                                &[
+                                    ("words", &with_commas(live_words)),
+                                    ("characters", &with_commas(live_chars)),
+                                ],
+                            ),
+                        ))
                         .into_any_element(),
                 );
                 right_children.push(
@@ -925,9 +925,12 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
     }
 
     let scope_status = if loaded.as_ref().is_some_and(|l| l.inherits_mode) {
-        format!("~{} words · Inheriting default", with_commas(live_words))
+        ghostex_i18n::tr_args(
+            "~{words} words · Inheriting default",
+            &[("words", &with_commas(live_words))],
+        )
     } else {
-        format!("~{} words", with_commas(live_words))
+        ghostex_i18n::tr_args("~{words} words", &[("words", &with_commas(live_words))])
     };
     let close_btn = settings_button(
         p,
@@ -975,7 +978,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
     let title = "Customize coordinator";
     let description = Some(
         div()
-            .child("Use Ghostex Coordinator v2 with section overrides, or switch to a Custom Coordinator. Changes apply per project or across all projects.")
+            .child(ghostex_i18n::tr("Use Ghostex Coordinator v2 with section overrides, or switch to a Custom Coordinator. Changes apply per project or across all projects."))
             .into_any_element(),
     );
     let on_close = |page: &mut V, _window: &mut Window, cx: &mut Context<V>| close_sheet(page, cx);

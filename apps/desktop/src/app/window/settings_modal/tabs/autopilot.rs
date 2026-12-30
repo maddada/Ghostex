@@ -28,6 +28,8 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
+pub(crate) use super::autopilot_log::SUMMARY_ROWS;
+use super::autopilot_log::summary_rows;
 use super::machine_picker;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
@@ -51,8 +53,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(15);
 pub(super) const LOG_PAGE: u64 = 50;
 /// How many rows stood there the last time, for their skeletons (`SettingsStore::skeleton_rows`):
 /// under the switch (none while Autopilot is off), and under the supervisor's settings.
-const SCOPE_ROWS: &str = "autopilot/scope";
-const SUPERVISOR_LINES: &str = "autopilot/supervisorLines";
+pub(crate) const SCOPE_ROWS: &str = "autopilot/scope";
+pub(crate) const SUPERVISOR_LINES: &str = "autopilot/supervisorLines";
 
 pub(crate) fn autopilot_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| AutopilotTab::new(store.clone(), cx)).into()
@@ -324,14 +326,19 @@ impl AutopilotTab {
         let on = config["enabled"].as_bool() == Some(true);
         let covered = view["watching"]["covered"].as_u64().unwrap_or(0);
         let status = if on {
-            format!(
-                "On since {}, keeping {} going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
-                when(config["enabledAt"].as_str()),
-                match covered {
-                    1 => "1 session".to_string(),
-                    count => format!("{count} sessions"),
-                }
-            )
+            match covered {
+                1 => ghostex_i18n::tr_args(
+                    "On since {when}, keeping 1 session going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
+                    &[("when", &when(config["enabledAt"].as_str()))],
+                ),
+                count => ghostex_i18n::tr_args(
+                    "On since {when}, keeping {count} sessions going. Turn it off here, from a coordinator's chat, or with ghostex autopilot off.",
+                    &[
+                        ("when", &when(config["enabledAt"].as_str())),
+                        ("count", &count.to_string()),
+                    ],
+                ),
+            }
         } else {
             "Turn it on when you go to sleep or step away. It carries on a session that stopped while its background job finished or mid-task, interrupts one stuck on a hung command, reloads one that stays frozen, moves one at a usage limit to an account with room, and restarts one whose terminal ended. It also answers approval cards, which you can turn off here once Autopilot is on. The hard limits it keeps to are under Settings > Agent Permissions.".to_string()
         };
@@ -350,9 +357,6 @@ impl AutopilotTab {
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): while Autopilot is off its page is
         // this one choice (and what it did); every choice under it shows once it is on.
         if !on {
-            if !coming {
-                self.remember(SCOPE_ROWS, 0, cx);
-            }
             return settings_section(p, "", None, None, rows);
         }
         let scope = config["scope"].as_str().unwrap_or("all").to_string();
@@ -377,12 +381,7 @@ impl AutopilotTab {
             |page: &mut Self, value, _, cx| page.set(json!({ "scope": value }), cx),
             cx,
         ));
-        // Projects I pick lists every project with its switch; Every session lists only the ones
-        // taken out (CDXC:Autopilot 2026-11-14 on `left_out_note`).
-        let projects: Vec<Value> = list(view, "projects")
-            .into_iter()
-            .filter(|project| scope == "projects" || (scope == "all" && project["in"] == false))
-            .collect();
+        let projects = listed_projects(view);
         let named = |name: &str| {
             list(view, "projects")
                 .iter()
@@ -394,7 +393,7 @@ impl AutopilotTab {
             let name = text(project, "name");
             let inside = project["in"].as_bool() == Some(true);
             let id = row_id(format!("autopilot-project-{project_id}"));
-            let mut spec = RowSpec::new(name.clone()).dependent().held(held);
+            let mut spec = RowSpec::named(name.clone()).dependent().held(held);
             // Two projects with one name ("Ghostex", "ghostex") show their folders.
             if named(&name) > 1 {
                 spec = spec.description(home_relative(&text(project, "path")));
@@ -420,7 +419,7 @@ impl AutopilotTab {
             rows.push(toggle_field_with(
                 p,
                 id,
-                RowSpec::new(format!(
+                RowSpec::named(format!(
                     "{} ({})",
                     text(&session, "title"),
                     text(&session, "project")
@@ -461,9 +460,6 @@ impl AutopilotTab {
                     cx,
                 ));
             }
-        } else {
-            // Without the switch itself.
-            self.remember(SCOPE_ROWS, rows.len() - 1, cx);
         }
         settings_section(p, "", None, None, rows)
     }
@@ -515,10 +511,7 @@ impl AutopilotTab {
             RowSpec::new("When it asks a question").coming(coming).held(held).description(match question.as_str() {
                 "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
                 "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
-                minutes => format!(
-                    "After {minutes} {} without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.",
-                    if minutes == "1" { "minute" } else { "minutes" }
-                ),
+                minutes => if minutes == "1" { ghostex_i18n::tr("After 1 minute without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.").to_string() } else { ghostex_i18n::tr_args("After {count} minutes without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.", &[("count", minutes)]) },
             }),
             None,
             &[
@@ -540,10 +533,7 @@ impl AutopilotTab {
             RowSpec::new("When it shows a Live page").coming(coming).held(held).description(match live_pages.as_str() {
                 "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
                 "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
-                minutes => format!(
-                    "After {minutes} {} without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).",
-                    if minutes == "1" { "minute" } else { "minutes" }
-                ),
+                minutes => if minutes == "1" { ghostex_i18n::tr("After 1 minute without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).").to_string() } else { ghostex_i18n::tr_args("After {count} minutes without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).", &[("count", minutes)]) },
             }),
             None,
             &[
@@ -716,7 +706,7 @@ impl AutopilotTab {
             cx,
         ));
         if coming {
-            let last_time = self.store.read(cx).skeleton_rows(SUPERVISOR_LINES, 1);
+            let last_time = self.store.read(cx).skeleton_rows(SUPERVISOR_LINES, 2);
             for index in 0..last_time {
                 rows.push(
                     div()
@@ -734,11 +724,17 @@ impl AutopilotTab {
             // User, on the old "It hasn't been needed yet" line: "why has this never been
             // needed??" It wakes only for what the rules can't settle, so the line says which.
             None => format!(
-                "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (with Answer questions on) a question with no recommended choice (when it answers questions). Until then the rules handle everything. Once started, Open supervisor here opens its chat.{}",
+                "{}{}",
+                ghostex_i18n::tr(
+                    "Not started yet. It wakes only for what Autopilot's rules can't settle: a session still frozen after an interrupt and a reload, or (unless When it asks a question is on Wait for me) a question with no recommended choice. Until then the rules handle everything. Once started, Open supervisor here opens its chat."
+                ),
                 if question_choice(&config) == "wait" {
-                    " Questions wait for you, so they stay with you."
+                    format!(
+                        " {}",
+                        ghostex_i18n::tr("Questions wait for you, so they stay with you.")
+                    )
                 } else {
-                    ""
+                    String::new()
                 }
             ),
             Some(agent) => {
@@ -752,20 +748,41 @@ impl AutopilotTab {
                     .unwrap_or_else(|| {
                         if agent == "codex" { "Codex" } else { "Claude" }.to_string()
                     });
-                format!(
-                    "Runs on {label}. Woken {} time{}{}{}.",
-                    wakes,
-                    if wakes == 1 { "" } else { "s" },
-                    supervisor["lastWakeAt"]
-                        .as_str()
-                        .map(|at| format!(", last at {}", when(Some(at))))
-                        .unwrap_or_default(),
+                {
+                    let woken = match (supervisor["lastWakeAt"].as_str(), wakes) {
+                        (Some(at), 1) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken 1 time, last at {when}.",
+                            &[("label", &label), ("when", &when(Some(at)))],
+                        ),
+                        (Some(at), count) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken {count} times, last at {when}.",
+                            &[
+                                ("label", &label),
+                                ("count", &count.to_string()),
+                                ("when", &when(Some(at))),
+                            ],
+                        ),
+                        (None, 1) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken 1 time.",
+                            &[("label", &label)],
+                        ),
+                        (None, count) => ghostex_i18n::tr_args(
+                            "Runs on {label}. Woken {count} times.",
+                            &[("label", &label), ("count", &count.to_string())],
+                        ),
+                    };
                     if waiting > 0 {
-                        format!("; {waiting} waiting for it")
+                        format!(
+                            "{woken} {}",
+                            ghostex_i18n::tr_args(
+                                "{count} waiting for it.",
+                                &[("count", &waiting.to_string())]
+                            )
+                        )
                     } else {
-                        String::new()
-                    },
-                )
+                        woken
+                    }
+                }
             }
         };
         let status = padded_text(p, &[(status.as_str(), false)]);
@@ -829,9 +846,35 @@ impl AutopilotTab {
                 ],
             ));
         }
-        self.remember(SUPERVISOR_LINES, 1 + usize::from(!notes.is_empty()), cx);
         settings_section(p, "Supervisor", None, None, rows)
     }
+}
+
+/// The projects under Which sessions: Projects I pick lists every project with its switch; Every
+/// session lists only the ones taken out (CDXC:Autopilot 2026-11-14 on `left_out_note`).
+fn listed_projects(view: &Value) -> Vec<Value> {
+    let scope = view["config"]["scope"].as_str().unwrap_or("all");
+    list(view, "projects")
+        .into_iter()
+        .filter(|project| scope == "projects" || (scope == "all" && project["in"] == false))
+        .collect()
+}
+
+/// How many rows an `/api/autopilot` answer gives the page's lists; nothing of one that doesn't say
+/// whether Autopilot is on. The app also asks before the page was ever opened (first_shapes.rs).
+pub(crate) fn rows_of(view: &Value) -> Option<[(&'static str, usize); 3]> {
+    let scope = if view["config"]["enabled"].as_bool()? {
+        // Which sessions, and what is listed under it.
+        1 + listed_projects(view).len() + list(view, "sessions").len()
+    } else {
+        0
+    };
+    let notes = !text(&view["supervisor"], "notesDir").is_empty();
+    Some([
+        (SCOPE_ROWS, scope),
+        (SUPERVISOR_LINES, 1 + usize::from(notes)),
+        (SUMMARY_ROWS, summary_rows(view)),
+    ])
 }
 
 /// What the page draws of an answer, for the next visit. A note says what Autopilot saw, which can be
@@ -967,7 +1010,9 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
     // Plain text alone wraps inside the row (a long one in the flex row below stays on one line,
     // cut off at the right edge).
     if parts.iter().all(|(_, code)| !code) {
-        let text: String = parts.iter().map(|(part, _)| *part).collect();
+        let text: String = (parts.iter())
+            .map(|(part, _)| ghostex_i18n::tr(part))
+            .collect();
         return div()
             .w_full()
             .px(px(ROW_PADDING_X))
@@ -995,7 +1040,9 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
                 chip.into_any_element()
             }
         } else {
-            div().child(part.to_string()).into_any_element()
+            div()
+                .child(ghostex_i18n::tr(part).to_string())
+                .into_any_element()
         });
     }
     div()
@@ -1044,16 +1091,20 @@ pub(super) fn text(value: &Value, key: &str) -> String {
 /// A time as the page says it: "14:02" today, "Mon 14:02" this week, else the date.
 pub(super) fn when(at: Option<&str>) -> String {
     let Some(at) = at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()) else {
-        return "now".to_string();
+        return ghostex_i18n::tr("now").to_string();
     };
     let local = at.with_timezone(&chrono::Local);
     let now = chrono::Local::now();
     if local.date_naive() == now.date_naive() {
         local.format("%H:%M").to_string()
     } else if (now - local).num_days() < 6 {
-        local.format("%a %H:%M").to_string()
+        format!(
+            "{} {}",
+            crate::app::window::settings_modal::fields::dates::weekday(local),
+            local.format("%H:%M")
+        )
     } else {
-        local.format("%b %-d, %H:%M").to_string()
+        crate::app::window::settings_modal::fields::dates::date(local, "%b %-d, %H:%M")
     }
 }
 
@@ -1176,6 +1227,11 @@ impl Render for AutopilotTab {
             return settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx);
         }
         let (view, coming) = self.view_or_likely(cx);
+        if !coming {
+            for (list, rows) in rows_of(&view).into_iter().flatten() {
+                self.remember(list, rows, cx);
+            }
+        }
         let enabled = view["config"]["enabled"].as_bool() == Some(true);
         let shown = |section: &str| {
             let result = search.section(section);
@@ -1282,6 +1338,36 @@ mod tests {
             page.view = Some(answer.clone());
             assert_eq!(page.view_or_likely(cx), (answer, false));
         });
+    }
+
+    #[test]
+    fn an_answer_gives_the_rows_the_page_draws() {
+        let answer = |enabled: bool, scope: &str| {
+            json!({
+                "config": { "enabled": enabled, "scope": scope },
+                "projects": [{ "in": true }, { "in": false }, { "in": true }],
+                "sessions": [{ "on": true }],
+                "supervisor": { "notesDir": "/notes" },
+                "summary": { "parked": [{}, {}] },
+                "log": [{}],
+            })
+        };
+        let rows = |scope: usize, supervisor: usize, summary: usize| {
+            Some([
+                (SCOPE_ROWS, scope),
+                (SUPERVISOR_LINES, supervisor),
+                (SUMMARY_ROWS, summary),
+            ])
+        };
+        assert_eq!(rows_of(&answer(true, "projects")), rows(5, 2, 3));
+        // Every session lists only the project taken out.
+        assert_eq!(rows_of(&answer(true, "all")), rows(3, 2, 3));
+        assert_eq!(rows_of(&answer(true, "sessions")), rows(2, 2, 3));
+        // Off, with something done in the last day, and never used.
+        assert_eq!(rows_of(&answer(false, "all")), rows(0, 2, 3));
+        let never = json!({ "config": { "enabled": false } });
+        assert_eq!(rows_of(&never), rows(0, 1, 0));
+        assert_eq!(rows_of(&json!({})), None);
     }
 
     fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<AutopilotTab> {

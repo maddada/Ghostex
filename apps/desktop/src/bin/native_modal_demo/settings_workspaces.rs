@@ -347,7 +347,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Valu
             "projectId": params.get("projectId").cloned().unwrap_or(Value::Null),
             "account": { "name": "Yahia", "organization": "ShortPoint" },
         }),
-        "/api/agentAccounts" => demo_claude_accounts(),
+        "/api/agentAccounts" | "/api/readAccountShape" => demo_claude_accounts(),
         // The Work workspace uses GitHub as its team's tracker, and `gh` cannot read GitHub
         // Projects yet; Personal never picked one and has a Linear key.
         "/api/readWorkTracker"

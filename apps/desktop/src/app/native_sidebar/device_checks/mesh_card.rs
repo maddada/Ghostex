@@ -22,7 +22,9 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     own_ask_is_pin, switch_row_wash,
 };
-use crate::app::window::settings_modal::fields::steady::{skeleton, waiting_name, waiting_words};
+use crate::app::window::settings_modal::fields::steady::{
+    skeleton, unseen, waiting_name, waiting_words,
+};
 use crate::app::window::settings_modal::palette::SettingsPalette;
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use crate::app::window::settings_modal::tabs::remote::your_devices::{
@@ -1311,7 +1313,11 @@ impl GhostexGpuiApp {
             }
             None => (
                 skeleton(&p, icon_tile(div().into_any_element())).flex_none(),
-                waiting_name(&p, index, 22.),
+                // As high as a real name, which is laid out for it and never drawn.
+                div()
+                    .relative()
+                    .child(unseen(title("Computer".to_owned())))
+                    .child(waiting_name(&p, index, 20.).absolute().top_0().left_0()),
                 line_to_come(),
                 None,
             ),

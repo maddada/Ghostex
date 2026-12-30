@@ -5,6 +5,7 @@
 //!
 //! CDXC:ManagedTools 2026-09-29 SEE-ALSO: the React twin above carries the user's decision (one
 //! click installs, the Install tooltip says how); server/src/managed_tools/endpoint.rs answers.
+use super::super::super::fields::action_words::{done_words, failed_words, running_words};
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, Off, SizedButtonSize, SizedButtonVariant, Wait, keep_answer,
     last_answer, locked_cover, run_in_terminal_button, settings_button, settings_icon,
@@ -12,7 +13,8 @@ use super::super::super::fields::{
     skeleton, tooltip_text, unread_line, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
+use super::super::super::saves::{JobEnd, Notice, ask_tools, job_end, job_runs};
+use super::super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
 use super::{IntegrationsTab, PAGE};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -129,14 +131,16 @@ fn icon(tool: &str) -> &'static str {
     }
 }
 
-/// `MANAGED_TOOL_ACTION_WORDS`: (running, done, failed).
-fn words(operation: &str) -> (&'static str, &'static str, &'static str) {
+/// An operation with no words of its own is an install.
+fn tool_action(operation: &str) -> &str {
     match operation {
-        "update" => ("Updating", "updated", "update failed"),
-        "reinstall" => ("Reinstalling", "reinstalled", "reinstall failed"),
-        "uninstall" => ("Uninstalling", "uninstalled", "uninstall failed"),
-        _ => ("Installing", "installed", "install failed"),
+        "update" | "reinstall" | "uninstall" => operation,
+        _ => "install",
     }
+}
+
+fn managed_running_words(operation: &str, name: &str) -> String {
+    running_words(tool_action(operation), name)
 }
 
 pub(super) fn text<'a>(tool: &'a Value, key: &str) -> Option<&'a str> {
@@ -180,7 +184,11 @@ fn sort(mut tools: Vec<Value>) -> Vec<Value> {
 fn install_tooltip(tool: &Value) -> String {
     let plan = text(tool, "installPlan").unwrap_or_default().to_string();
     if tool["needsPassword"] == true && !plan.to_lowercase().contains("password") {
-        format!("{plan} Asks for your password.")
+        format!(
+            "{} {}",
+            ghostex_i18n::tr(&plan),
+            ghostex_i18n::tr("Asks for your password.")
+        )
     } else {
         plan
     }
@@ -194,19 +202,22 @@ fn uninstall_detail(tool: &Value) -> String {
                 .into()
         }
         "uv" => "Tools uv installed, such as Claude Swap, keep working.".into(),
-        _ => format!("Removes Ghostex's copy of {}.", label(tool)),
+        _ => ghostex_i18n::tr_args(
+            "Removes Ghostex's copy of {name}.",
+            &[("name", &label(tool))],
+        ),
     }
 }
 
 /// `rowDetail`.
 fn row_detail(tool: &Value) -> String {
     let name = label(tool);
-    let description = text(tool, "description").unwrap_or_default();
+    let description = ghostex_i18n::tr_sent(text(tool, "description").unwrap_or_default());
     if let Some(job) = active_job(tool) {
         if job["status"] == "queued" {
             return "Waiting for another install to finish…".into();
         }
-        let (running, _, _) = words(job["operation"].as_str().unwrap_or_default());
+        let running = managed_running_words(job["operation"].as_str().unwrap_or_default(), &name);
         let progress = job["output"].as_str().and_then(|output| {
             output
                 .lines()
@@ -219,43 +230,62 @@ fn row_detail(tool: &Value) -> String {
                 .next_back()
         });
         return match progress {
-            Some(progress) => format!("{running} {name}… {progress}"),
-            None => format!("{running} {name}…"),
+            Some(progress) => format!("{running} {progress}"),
+            None => running,
         };
     }
     if let Some(reason) = text(tool, "notAnswering") {
-        return format!("{name} isn't answering. {reason}");
+        return ghostex_i18n::tr_args(
+            "{name} isn't answering. {reason}",
+            &[("name", &name), ("reason", &ghostex_i18n::tr_sent(reason))],
+        );
     }
     if tool["installed"] != true {
         return match text(tool, "detail") {
-            Some(detail) => format!("{description} {detail}"),
-            None => description.to_string(),
+            Some(detail) => format!("{description} {}", ghostex_i18n::tr_sent(detail)),
+            None => description,
         };
     }
     if id(tool) == "systemTools"
         && let Some(detail) = text(tool, "detail")
     {
-        return detail.to_string();
+        return ghostex_i18n::tr_sent(detail);
     }
     // An installed Fast Computer Use or SpaceO still waiting for its macOS grants.
     if let Some(note) = text(tool, "permissionNote") {
         return match text(tool, "version") {
-            Some(version) => format!("Version {version}. {note}"),
-            None => note.to_string(),
+            Some(version) => format!(
+                "{} {}",
+                ghostex_i18n::tr_args("Version {version}.", &[("version", version)]),
+                ghostex_i18n::tr_sent(note)
+            ),
+            None => ghostex_i18n::tr_sent(note),
         };
     }
-    let owner = if text(tool, "source") == Some("ghostex") {
-        "installed by Ghostex"
-    } else {
-        "installed by you"
-    };
+    let by_ghostex = text(tool, "source") == Some("ghostex");
     match text(tool, "version") {
-        Some(version) => format!("{description} Version {version} · {owner}."),
-        None => {
-            let mut owner = owner.to_string();
-            owner[..1].make_ascii_uppercase();
-            format!("{description} {owner}.")
-        }
+        Some(version) => format!(
+            "{description} {}",
+            if by_ghostex {
+                ghostex_i18n::tr_args(
+                    "Version {version} · installed by Ghostex.",
+                    &[("version", version)],
+                )
+            } else {
+                ghostex_i18n::tr_args(
+                    "Version {version} · installed by you.",
+                    &[("version", version)],
+                )
+            }
+        ),
+        None => format!(
+            "{description} {}",
+            ghostex_i18n::tr(if by_ghostex {
+                "Installed by Ghostex."
+            } else {
+                "Installed by you."
+            })
+        ),
     }
 }
 
@@ -295,6 +325,30 @@ fn tool_to_come(
         Some(waiting_bar(p, 280.0, 18.2).into_any_element()),
         Some(skeleton(p, install).into_any_element()),
     )
+}
+
+/// The `tools` with a row in the Tools section.
+fn listed<'a>(
+    store: &SettingsStore,
+    tools: impl Iterator<Item = &'a Value>,
+) -> impl Iterator<Item = &'a Value> {
+    let beads_on =
+        store.built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+    tools.filter(move |tool| {
+        let tool_id = id(tool);
+        tool["supported"] == true
+            && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
+            && (beads_on || tool_id != "beads")
+    })
+}
+
+/// What this computer's `/api/managedTools` list says about the Tools section, for
+/// `remember_rows`: nothing when it has no list.
+pub(crate) fn tool_rows_of(store: &SettingsStore, answer: &Value) -> Vec<(&'static str, usize)> {
+    let Some(tools) = answer["tools"].as_array() else {
+        return Vec::new();
+    };
+    super::still::tools_to_remember(listed(store, tools.iter()).count())
 }
 
 impl IntegrationsTab {
@@ -367,23 +421,33 @@ impl IntegrationsTab {
             }
             let name = label(tool);
             let operation = job["operation"].as_str().unwrap_or_default();
-            let (_, done, failed) = words(operation);
             match job["status"].as_str() {
                 Some("succeeded") => {
                     let description = if operation == "uninstall" {
-                        format!("Ghostex removed its copy of {name}.")
+                        ghostex_i18n::tr_args(
+                            "Ghostex removed its copy of {name}.",
+                            &[("name", &name)],
+                        )
                     } else if let Some(note) = text(tool, "permissionNote") {
                         note.to_string()
                     } else if let Some(version) = text(tool, "version") {
-                        format!("Version {version} is installed.")
+                        ghostex_i18n::tr_args(
+                            "Version {version} is installed.",
+                            &[("version", &version)],
+                        )
                     } else {
-                        format!("{name} is ready.")
+                        ghostex_i18n::tr_args("{name} is ready.", &[("name", &name)])
                     };
-                    self.managed_toast("success", &format!("{name} {done}"), &description, cx);
+                    self.managed_toast(
+                        "success",
+                        &done_words(tool_action(operation), &name),
+                        &description,
+                        cx,
+                    );
                 }
                 Some("failed") => self.managed_toast(
                     "error",
-                    &format!("{name} {failed}"),
+                    &failed_words(tool_action(operation), &name),
                     text(job, "error").unwrap_or("The install did not finish."),
                     cx,
                 ),
@@ -463,48 +527,62 @@ impl IntegrationsTab {
         }
         self.managed.starting = Some((tool.clone(), operation.to_string()));
         cx.notify();
-        let this = cx.weak_entity();
         let machine = self.shown_machine.clone();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            machine.clone().as_deref(),
-            "/api/managedTools",
-            json!({ "action": "start", "tool": tool, "operation": operation }),
-            TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if page.shown_machine != machine {
-                        return;
+        let mut tools = self.managed.tools.iter().flatten();
+        let name = tools
+            .find(|existing| id(existing) == tool)
+            .map(label)
+            .unwrap_or_else(|| tool.clone());
+        let failed = failed_words(tool_action(operation), &name);
+        let notice = Notice::new(&self.store, machine.as_deref(), cx)
+            .titled(failed.clone())
+            .when_the_page_cannot();
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let start = json!({ "action": "start", "tool": tool, "operation": operation });
+            let answer = ask_tools(&store, machine.as_deref(), start, cx).await;
+            let running = answer
+                .as_ref()
+                .ok()
+                .filter(|state| job_runs(state))
+                .cloned();
+            let failure = answer.as_ref().err().cloned();
+            let on_page = this.update(cx, |page, cx| {
+                if page.shown_machine != machine {
+                    return false;
+                }
+                page.managed.starting = None;
+                match answer {
+                    Ok(state) => page.merge_managed_tool(state, cx),
+                    Err(error) => {
+                        let error = match error.as_str() {
+                            "" => "The install could not start.",
+                            error => error,
+                        };
+                        page.managed_toast("error", &failed, error, cx);
+                        cx.notify();
                     }
-                    page.managed.starting = None;
-                    match result {
-                        Ok(state) => page.merge_managed_tool(state, cx),
-                        Err(error) => {
-                            let name = page
-                                .managed
-                                .tools
-                                .iter()
-                                .flatten()
-                                .find(|existing| id(existing) == tool)
-                                .map(label)
-                                .unwrap_or_else(|| tool.clone());
-                            page.managed_toast(
-                                "error",
-                                &format!("{name} {}", words(operation).2),
-                                if error.is_empty() {
-                                    "The install could not start."
-                                } else {
-                                    &error
-                                },
-                                cx,
-                            );
-                            cx.notify();
-                        }
-                    }
-                });
-            },
-            cx,
-        );
+                }
+                true
+            });
+            if let Some(error) = failure {
+                cx.update(|cx| notice.say_unless_seen(on_page.unwrap_or(false), &error, cx));
+                return;
+            }
+            // The page follows it too, while it shows this computer (`sync_managed_poll`).
+            let Some(state) = running else {
+                return;
+            };
+            match job_end(&store, machine.as_deref(), &tool, state, cx).await {
+                JobEnd::Worked => {}
+                JobEnd::Failed(error) => {
+                    let on_page = this.update(cx, |page, _| page.shown_machine == machine);
+                    cx.update(|cx| notice.say_unless_seen(on_page.unwrap_or(false), &error, cx));
+                }
+                JobEnd::Unknown(error) => cx.update(|cx| notice.say_unknown(&name, &error, cx)),
+            }
+        })
+        .detach();
     }
 
     /// `checkAgain(tool)`: a fresh read and its toast.
@@ -535,28 +613,49 @@ impl IntegrationsTab {
                             match state["updateAvailable"].as_bool() {
                                 _ if text(&state, "notAnswering").is_some() => page.managed_toast(
                                     "warning",
-                                    &format!("{name} isn't answering"),
+                                    &ghostex_i18n::tr_args(
+                                        "{name} isn't answering",
+                                        &[("name", &name)],
+                                    ),
                                     text(&state, "notAnswering").unwrap_or_default(),
                                     cx,
                                 ),
                                 Some(true) => page.managed_toast(
                                     "info",
-                                    &format!("{name} update available"),
-                                    &format!(
-                                        "Version {} is available; {version} is installed.",
-                                        text(&state, "latestVersion").unwrap_or_default()
+                                    &ghostex_i18n::tr_args(
+                                        "{name} update available",
+                                        &[("name", &name)],
+                                    ),
+                                    &ghostex_i18n::tr_args(
+                                        "Version {latest} is available; {version} is installed.",
+                                        &[
+                                            (
+                                                "latest",
+                                                &text(&state, "latestVersion").unwrap_or_default(),
+                                            ),
+                                            ("version", &version),
+                                        ],
                                     ),
                                     cx,
                                 ),
                                 Some(false) => page.managed_toast(
                                     "success",
-                                    &format!("{name} is up to date"),
-                                    &format!("Version {version} is the latest release."),
+                                    &ghostex_i18n::tr_args(
+                                        "{name} is up to date",
+                                        &[("name", &name)],
+                                    ),
+                                    &ghostex_i18n::tr_args(
+                                        "Version {version} is the latest release.",
+                                        &[("version", &version)],
+                                    ),
                                     cx,
                                 ),
                                 None => page.managed_toast(
                                     "warning",
-                                    &format!("Couldn't check for {name} updates"),
+                                    &ghostex_i18n::tr_args(
+                                        "Couldn't check for {name} updates",
+                                        &[("name", &name)],
+                                    ),
                                     text(&state, "checkError").unwrap_or("Try again in a moment."),
                                     cx,
                                 ),
@@ -643,20 +742,8 @@ impl IntegrationsTab {
     /// The tools with a row in this section. PowerShell 7 has its own in General > Terminal; a
     /// remote machine's Fast Computer Use and SpaceO have theirs in their own sections.
     fn listed_tools(&self, cx: &gpui::App) -> Vec<Value> {
-        let beads_on = self
-            .store
-            .read(cx)
-            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
         let tools = self.managed.tools.iter().flatten();
-        tools
-            .filter(|tool| {
-                let tool_id = id(tool);
-                tool["supported"] == true
-                    && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
-                    && (beads_on || tool_id != "beads")
-            })
-            .cloned()
-            .collect()
+        listed(self.store.read(cx), tools).cloned().collect()
     }
 
     /// Why the tools couldn't be read.
@@ -774,7 +861,7 @@ impl IntegrationsTab {
             Some(ListItemStatus::Warning),
             None,
             super::super::machine_picker::question_naming(
-                &format!("Uninstall {}?", label(tool)),
+                &ghostex_i18n::tr_args("Uninstall {name}?", &[("name", &label(tool))]),
                 "from",
                 super::super::machine_picker::changed_computer(self.store.read(cx)).as_deref(),
             ),
@@ -818,13 +905,20 @@ impl IntegrationsTab {
         let held = self.managed.off(cx);
         let checking = self.managed.checking.as_deref() == Some(key.as_str());
         let busy_reason: SharedString = match &running {
-            Some(operation) => format!("{} {name}…", words(operation).0).into(),
-            None => format!("{name} isn't available here.").into(),
+            Some(operation) => managed_running_words(operation, &name).into(),
+            None => {
+                ghostex_i18n::tr_args("{name} isn't available here.", &[("name", &name)]).into()
+            }
         };
         let version = text(tool, "version").map(str::to_string);
         let installed_suffix = version
             .as_deref()
-            .map(|version| format!(" (installed v{version})"))
+            .map(|version| {
+                format!(
+                    " {}",
+                    ghostex_i18n::tr_args("(installed v{version})", &[("version", &version)])
+                )
+            })
             .unwrap_or_default();
         // GitHub #336: a tool whose check didn't answer in time gets a Retry and nothing else.
         let not_answering = !busy && text(tool, "notAnswering").is_some();
@@ -853,7 +947,9 @@ impl IntegrationsTab {
                 }),
                 ButtonVariant::Outline,
                 held.or(checking),
-                checking.then(|| format!("Checking {name} again…").into()),
+                checking.then(|| {
+                    ghostex_i18n::tr_args("Checking {name} again…", &[("name", &name)]).into()
+                }),
                 move |page: &mut Self, _window, cx| {
                     page.check_managed_tool(click_key.clone(), cx);
                 },
@@ -867,11 +963,17 @@ impl IntegrationsTab {
             let reason: SharedString = if busy {
                 busy_reason.clone()
             } else if remote_terminal {
-                format!("Install {name} from a terminal on that machine.").into()
+                ghostex_i18n::tr_args(
+                    "Install {name} from a terminal on that machine.",
+                    &[("name", &name)],
+                )
+                .into()
             } else {
                 text(tool, "unavailableReason")
                     .map(str::to_string)
-                    .unwrap_or_else(|| format!("{name} can't be installed here."))
+                    .unwrap_or_else(|| {
+                        ghostex_i18n::tr_args("{name} can't be installed here.", &[("name", &name)])
+                    })
                     .into()
             };
             let installing = running.as_deref() == Some("install");
@@ -923,32 +1025,51 @@ impl IntegrationsTab {
                         Some(rgb(SKY_400)),
                         match text(tool, "latestVersion") {
                             Some(latest) => {
-                                format!("Update {name} to v{latest}{installed_suffix}")
+                                format!(
+                                    "{}{installed_suffix}",
+                                    ghostex_i18n::tr_args(
+                                        "Update {name} to v{version}",
+                                        &[("name", &name), ("version", latest)]
+                                    )
+                                )
                             }
-                            None => format!("Update {name}{installed_suffix}"),
+                            None => format!(
+                                "{}{installed_suffix}",
+                                ghostex_i18n::tr_args("Update {name}", &[("name", &name)])
+                            ),
                         },
                         true,
                     ),
                     Some(false) => (
                         "modals/settings/circle-check.svg",
                         Some(p.muted),
-                        format!(
-                            "{name}{} is up to date. Click to check again.",
-                            version
-                                .as_deref()
-                                .map(|version| format!(" v{version}"))
-                                .unwrap_or_default()
-                        ),
+                        match version.as_deref() {
+                            Some(version) => ghostex_i18n::tr_args(
+                                "{name} v{version} is up to date. Click to check again.",
+                                &[("name", &name), ("version", version)],
+                            ),
+                            None => ghostex_i18n::tr_args(
+                                "{name} is up to date. Click to check again.",
+                                &[("name", &name)],
+                            ),
+                        },
                         false,
                     ),
                     None => (
                         "modals/settings/cloud-search.svg",
                         None,
                         match text(tool, "checkError") {
-                            Some(error) => format!(
-                                "Couldn't check for {name} updates: {error} Click to try again."
+                            Some(error) => ghostex_i18n::tr_args(
+                                "Couldn't check for {name} updates: {error} Click to try again.",
+                                &[("name", &name), ("error", error)],
                             ),
-                            None => format!("Check for {name} updates{installed_suffix}"),
+                            None => format!(
+                                "{}{installed_suffix}",
+                                ghostex_i18n::tr_args(
+                                    "Check for {name} updates",
+                                    &[("name", &name)]
+                                )
+                            ),
                         },
                         false,
                     ),
@@ -969,7 +1090,11 @@ impl IntegrationsTab {
                     held.or(busy || checking),
                     (busy || checking).then(|| {
                         if checking {
-                            format!("Checking for {name} updates…").into()
+                            ghostex_i18n::tr_args(
+                                "Checking for {name} updates…",
+                                &[("name", &name)],
+                            )
+                            .into()
                         } else {
                             busy_reason.clone()
                         }
@@ -997,7 +1122,16 @@ impl IntegrationsTab {
                     None,
                     SizedButtonVariant::Ghost,
                     32.0,
-                    Some(format!("Reinstall the latest {name}{installed_suffix}").into()),
+                    Some(
+                        format!(
+                            "{}{installed_suffix}",
+                            ghostex_i18n::tr_args(
+                                "Reinstall the latest {name}",
+                                &[("name", &name)]
+                            )
+                        )
+                        .into(),
+                    ),
                     held.or(busy),
                     busy.then(|| busy_reason.clone()),
                     move |page: &mut Self, _window, cx| {
@@ -1019,7 +1153,7 @@ impl IntegrationsTab {
                     None,
                     SizedButtonVariant::Ghost,
                     32.0,
-                    Some(format!("Uninstall {name}").into()),
+                    Some(ghostex_i18n::tr_args("Uninstall {name}", &[("name", &name)]).into()),
                     held.or(busy),
                     busy.then_some(busy_reason),
                     move |page: &mut Self, _window, cx| {

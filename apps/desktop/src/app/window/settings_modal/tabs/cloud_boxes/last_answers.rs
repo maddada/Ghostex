@@ -10,6 +10,7 @@ use super::CloudBoxesTab;
 use super::cloud_limit::DailyLimit;
 use super::cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS, CloudState};
 use super::model::{BoxRow, ProviderKind, provider_rows, status_summary};
+use super::shape::listed_accounts;
 use ghostex_gx_protocol::cloud_box::{
     CloudAgentLogin, CloudBox, CloudBoxSessionRow, CloudBoxSize, CloudPrices, CloudProvider,
     CloudRunBox, CloudSpend, ServiceAbout,
@@ -23,9 +24,9 @@ const PAGE: &str = "cloudBoxes";
 const KEY: &str = "answers";
 
 /// The lists that remember how many rows they had (`SettingsStore::skeleton_rows`).
-pub(super) const AWAKE_BOXES: &str = "cloudBoxes/awake";
-pub(super) const ASLEEP_BOXES: &str = "cloudBoxes/asleep";
-pub(super) const ACCOUNTS: &str = "cloudBoxes/accounts";
+pub(crate) const AWAKE_BOXES: &str = "cloudBoxes/awake";
+pub(crate) const ASLEEP_BOXES: &str = "cloudBoxes/asleep";
+pub(crate) const ACCOUNTS: &str = "cloudBoxes/accounts";
 /// With the group's heading: 0 without AgentBox, which has no such group.
 pub(super) const AGENTBOX_ROWS: &str = "cloudBoxes/agentbox";
 pub(super) const SERVERS: &str = "cloudBoxes/servers";
@@ -178,11 +179,6 @@ impl CloudBoxesTab {
                 .filter(|row| row.kind == ProviderKind::RemoteDocker);
             servers.count()
         };
-        let accounts = |logins: &Vec<CloudAgentLogin>| {
-            let listed =
-                |login: &&CloudAgentLogin| matches!(login.agent.as_str(), "claude" | "codex");
-            logins.iter().filter(listed).count()
-        };
         let agentbox = self.status.as_ref().and_then(|status| {
             let summary = status_summary(Some(status));
             if !summary.supported || summary.installed == Some(false) {
@@ -193,7 +189,7 @@ impl CloudBoxesTab {
         let lists = [
             (AWAKE_BOXES, awake),
             (ASLEEP_BOXES, asleep),
-            (ACCOUNTS, cloud.logins.as_ref().map(accounts)),
+            (ACCOUNTS, cloud.logins.as_deref().map(listed_accounts)),
             (AGENTBOX_ROWS, agentbox),
             (SERVERS, self.status.as_ref().map(servers)),
         ];

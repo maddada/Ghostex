@@ -1097,6 +1097,11 @@ pub(crate) async fn handle_remote_access_http(
             })
             .await
         }
+        "/api/readDevicesShape" => {
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || Ok(super::devices_shape::devices_shape(&state)?))
+                .await
+        }
         super::server_links::SERVER_LINKS_ENDPOINT => {
             let state = state.clone();
             let caller = caller.clone();

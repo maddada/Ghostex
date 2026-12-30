@@ -6,12 +6,14 @@
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead
 //! of offering an install.
 use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
+use super::super::super::fields::action_words::failed_words;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, Off, Wait, say_unread, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
-use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
+use super::super::super::saves::{Call, Notice, send};
+use super::super::super::store::post_store_message;
 use super::tool_sections::{self, SkillHome, skill_home};
 use super::{
     ICON_DOWNLOAD, ICON_REFRESH, ICON_TERMINAL, ICON_TRASH, IntegrationsTab, RowTitle,
@@ -112,40 +114,42 @@ impl RemoteIntegrations {
 }
 
 impl IntegrationsTab {
+    /// `failed` is the notice's title when this can't be told any more; `None` for a read.
     pub(super) fn remote_request(
         &mut self,
         params: Value,
+        failed: Option<String>,
         on_done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let machine = self.shown_machine.clone();
         self.remote.loading = true;
         cx.notify();
-        let this = cx.weak_entity();
-        store_machine_gxserver_rpc(
-            &self.store.clone(),
-            machine.clone().as_deref(),
-            ENDPOINT,
+        let notice = |title: String| {
+            Notice::new(&self.store, machine.as_deref(), cx)
+                .titled(title)
+                .when_the_page_cannot()
+        };
+        let call = Call {
+            store: &self.store,
+            machine: machine.as_deref(),
+            path: ENDPOINT,
             params,
-            TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if page.shown_machine != machine {
-                        return;
-                    }
-                    if let Ok(status) = &result {
-                        super::keep_answer(
-                            super::PAGE,
-                            machine.as_deref(),
-                            "status",
-                            status.clone(),
-                        );
-                    }
-                    page.remote.take(result);
-                    page.remember_lists(cx);
-                    on_done(page, cx);
-                    cx.notify();
-                });
+            timeout: TIMEOUT,
+            notice: failed.map(notice),
+        };
+        let (shown, asked) = (machine.clone(), machine.clone());
+        send(
+            cx.weak_entity(),
+            call,
+            move |page| page.shown_machine == shown,
+            move |page, result, cx| {
+                if let Ok(status) = &result {
+                    super::keep_answer(super::PAGE, asked.as_deref(), "status", status.clone());
+                }
+                page.remote.take(result);
+                page.remember_lists(cx);
+                on_done(page, cx);
             },
             cx,
         );
@@ -158,7 +162,7 @@ impl IntegrationsTab {
         if !self.remote.loading {
             self.remote.wait = Wait::begin(cx);
         }
-        self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
+        self.remote_request(json!({ "action": "status" }), None, |_, _| {}, cx);
     }
 
     fn remote_skill_action(
@@ -170,26 +174,32 @@ impl IntegrationsTab {
     ) {
         self.remote.busy_skill = Some(skill.clone());
         let machine = self.shown_machine_label();
+        let failed = match action {
+            "installSkill" => failed_words("install", &name),
+            _ => failed_words("uninstall", &name),
+        };
         self.remote_request(
             json!({ "action": action, "skillName": skill }),
+            Some(failed.clone()),
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match (&page.remote.error, action) {
-                    (Some(error), "installSkill") => {
-                        ("warning", format!("{name} install failed"), error.clone())
-                    }
-                    (Some(error), _) => {
-                        ("warning", format!("{name} uninstall failed"), error.clone())
-                    }
+                    (Some(error), _) => ("warning", failed, error.clone()),
                     (None, "installSkill") => (
                         "success",
-                        format!("{name} installed"),
-                        format!("Agents on {machine} can use it now."),
+                        ghostex_i18n::tr_args("{name} installed", &[("name", &name)]),
+                        ghostex_i18n::tr_args(
+                            "Agents on {computer} can use it now.",
+                            &[("computer", &machine)],
+                        ),
                     ),
                     (None, _) => (
                         "success",
-                        format!("{name} uninstalled"),
-                        format!("Removed from {machine}."),
+                        ghostex_i18n::tr_args("{name} uninstalled", &[("name", &name)]),
+                        ghostex_i18n::tr_args(
+                            "Removed from {computer}.",
+                            &[("computer", &machine)],
+                        ),
                     ),
                 };
                 page.store
@@ -202,7 +212,7 @@ impl IntegrationsTab {
     pub(super) fn shown_machine_label(&self) -> String {
         self.shown_machine_name
             .clone()
-            .unwrap_or_else(|| "the remote machine".to_string())
+            .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string())
     }
 
     /// The sections of a picked remote machine, before its Tools.
@@ -246,10 +256,14 @@ impl IntegrationsTab {
                 description: if coming {
                     "Checking…".to_string()
                 } else if installed {
-                    format!("New terminals on {machine} run {path}.")
+                    ghostex_i18n::tr_args(
+                        "New terminals on {computer} run {path}.",
+                        &[("computer", &machine), ("path", &path)],
+                    )
                 } else {
-                    format!(
-                        "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
+                    ghostex_i18n::tr_args(
+                        "New terminals on {computer} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again.",
+                        &[("computer", &machine)],
                     )
                 },
                 badge: None,
@@ -283,11 +297,11 @@ impl IntegrationsTab {
             let card = NoticeCard::new(
                 "remote-desktop-control-old",
                 "titlebar/download.svg",
-                format!("Update Ghostex on {machine}"),
+                ghostex_i18n::tr_args("Update Ghostex on {computer}", &[("computer", &machine)]),
             )
-            .body(format!(
-                "Its Ghostex is too old to install {} or SpaceO from here.",
-                trycua_name()
+            .body(ghostex_i18n::tr_args(
+                "Its Ghostex is too old to install {name} or SpaceO from here.",
+                &[("name", &trycua_name())],
             ));
             // Without the machine's id there is nothing to send an update to: the card only says why.
             let card = match self.shown_machine.clone() {
@@ -315,8 +329,9 @@ impl IntegrationsTab {
             .render(&settings_notice_colors(p));
             sections.push(("remoteGhostexOld", card));
         }
-        let grants_note = format!(
-            "Only someone at {machine} can allow Accessibility and Screen Recording after an install. Macs only."
+        let grants_note = ghostex_i18n::tr_args(
+            "Only someone at {computer} can allow Accessibility and Screen Recording after an install. Macs only.",
+            &[("computer", &machine)],
         );
         trycua_rows.extend(self.remote_skill_rows(
             p,
@@ -413,7 +428,10 @@ impl IntegrationsTab {
                     SharedString::from(format!("remote-skill-uninstall-{}", skill.id)),
                     ICON_TRASH,
                     p.foreground,
-                    format!("Uninstall {} from {machine}", skill.name),
+                    ghostex_i18n::tr_args(
+                        "Uninstall {name} from {computer}",
+                        &[("name", &skill.name), ("computer", &machine)],
+                    ),
                     busy,
                     "Wait for the current change to finish.".to_string(),
                     move |page, _window, cx| {
@@ -488,9 +506,9 @@ impl IntegrationsTab {
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
                 pill: unavailable.or_else(|| {
-                    skill
-                        .requires_cua_driver
-                        .then(|| format!("Needs {} there", trycua_name()))
+                    skill.requires_cua_driver.then(|| {
+                        ghostex_i18n::tr_args("Needs {name} there", &[("name", &trycua_name())])
+                    })
                 }),
             },
             controls,
@@ -515,8 +533,12 @@ impl IntegrationsTab {
             "Agent skills",
             Some(
                 format!(
-                    "Installed for every agent on {machine}. {}",
-                    tool_sections::TOOL_SKILLS_POINTER
+                    "{} {}",
+                    ghostex_i18n::tr_args(
+                        "Installed for every agent on {computer}.",
+                        &[("computer", &machine)]
+                    ),
+                    ghostex_i18n::tr(tool_sections::TOOL_SKILLS_POINTER)
                 )
                 .into(),
             ),

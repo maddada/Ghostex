@@ -12,6 +12,7 @@
 //! Every connected computer's own items come from its gxserver through its tunnel (remote.rs), and
 //! the list is grouped by computer, this one first.
 //! SEE-ALSO: app/window/settings_modal/tabs/updates/ (the page), app/titlebar/updates_menu.rs.
+mod first_shapes;
 mod go_back;
 mod items;
 mod notification;
@@ -134,7 +135,8 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
 /// cards of Settings > Extensions, with the catalog gxserver read last: nothing is downloaded. And
 /// every agent for Settings > Agents, also the ones that are off.
 ///
-/// Each app window then reads what its own Settings opens with (`app_modal_hydrate.rs`).
+/// Each app window then reads what its own Settings opens with (`app_modal_hydrate.rs`), and a
+/// little later how long the pages are that were never opened here (`first_shapes.rs`).
 fn ask_for_settings_rail(
     app: gpui::WeakEntity<GhostexGpuiApp>,
     cx: &gpui::AsyncApp,
@@ -145,7 +147,9 @@ fn ask_for_settings_rail(
     cx.spawn(async move |cx| {
         if !first {
             let _ = app.update(cx, |app, cx| app.read_app_modal_hydrate_ahead(cx));
-        } else if !read_settings_rail(&app, cx).await && !gxserver_answered {
+        } else if read_settings_rail(&app, cx).await {
+            first_shapes::read_first_shapes(&app, cx).await;
+        } else if !gxserver_answered {
             // A gxserver that took too long to start is asked once more when it answers.
             ASKED.store(false, Ordering::Relaxed);
         }

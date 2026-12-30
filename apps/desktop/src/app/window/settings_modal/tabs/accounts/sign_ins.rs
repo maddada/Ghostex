@@ -121,7 +121,10 @@ impl AccountsTab {
         let detail = match &signin {
             Some(Some(email)) => {
                 let email = super::widgets::account_text(email, self.hide_emails(cx));
-                format!("Signed in as {email}. Its cloud chats open here.")
+                ghostex_i18n::tr_args(
+                    "Signed in as {email}. Its cloud chats open here.",
+                    &[("email", &email)],
+                )
             }
             Some(None) => "Not signed in. Needed for its cloud chats.".to_string(),
             None => "Not checked yet. Needed for its cloud chats.".to_string(),
@@ -179,8 +182,12 @@ impl AccountsTab {
             p,
             None,
             None,
-            "claude.ai website",
-            Some(div().child(detail).into_any_element()),
+            ghostex_i18n::tr("claude.ai website"),
+            Some(
+                div()
+                    .child(crate::app::window::native_modal_kit::tr_text(detail))
+                    .into_any_element(),
+            ),
             Some(
                 h_flex()
                     .gap(px(8.0))
