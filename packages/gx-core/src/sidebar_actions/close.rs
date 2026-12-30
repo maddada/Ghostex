@@ -603,7 +603,7 @@ mod tests {
     use crate::core::{Core, Event, Intent};
     use crate::sidebar_view::SidebarViewModel;
     use crate::unified_sidebar::{
-        build_unified_sidebar, UnifiedFilter, UnifiedFolds, UnifiedMachine, UnifiedSettings,
+        build_unified_sidebar, UnifiedFilter, UnifiedMachineInput, UnifiedSettings,
     };
 
     fn session(session_id: &str, extra: Value) -> Value {
@@ -667,19 +667,17 @@ mod tests {
     }
 
     fn top_level_ids(core: &Core) -> Vec<String> {
-        let mut model = SidebarViewModel::new();
         let inputs = crate::SidebarInputs::default();
-        model.update(core, &inputs, 10_000);
+        let sidebar = SidebarViewModel::build_from_scratch(core, &inputs, 10_000);
         let view = build_unified_sidebar(
-            &[UnifiedMachine {
+            &[UnifiedMachineInput {
                 machine: MachineId::Local,
                 label: "Local".to_string(),
-                view: model.view(),
-                inputs: &inputs,
+                view: &sidebar,
+                spaces: None,
             }],
-            &UnifiedFolds::default(),
-            &UnifiedFilter::default(),
             UnifiedSettings::default(),
+            &UnifiedFilter::default(),
             10_000,
         );
         view.drafts
@@ -689,7 +687,7 @@ mod tests {
             .chain(&view.working)
             .chain(&view.snoozed)
             .chain(&view.parked)
-            .map(|row| row.session.row.session_id.clone())
+            .filter_map(|row| row.session.row.key.as_ref().map(|k| k.session_id.clone()))
             .collect()
     }
 
