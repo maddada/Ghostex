@@ -23,9 +23,7 @@ const PILL_FACE: f32 = 18.0;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_gx_air_header(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
-        let update = self.update_available
-            || self.update_downloading
-            || !self.updates_badge_items().is_empty();
+        let update = self.titlebar_update_button_shown();
         let side = || {
             h_flex()
                 .flex_1()
@@ -55,6 +53,9 @@ impl GhostexGpuiApp {
                     .children(self.render_approvals_waiting_pill(compact, cx))
                     .when(update, |side| {
                         side.child(self.render_titlebar_update_button(cx))
+                    })
+                    .when(crate::whats_new::seen::button_due(), |side| {
+                        side.child(self.render_whats_new_button(!compact, 1.0, cx))
                     }),
             )
             .into_any_element()

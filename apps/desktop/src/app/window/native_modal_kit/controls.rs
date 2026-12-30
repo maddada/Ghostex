@@ -435,6 +435,28 @@ pub(crate) fn modal_wide_action_button<V: 'static>(
     )
 }
 
+/// [`modal_action_button`] as wide as its label, for one that stands alone or beside words.
+pub(crate) fn modal_natural_action_button<V: 'static>(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    modal_action_button_bound(
+        p,
+        id,
+        tr_text(label),
+        None,
+        tone,
+        false,
+        bind_press(cx, on_click),
+        None,
+        ButtonFit::Natural,
+    )
+}
+
 /// [`modal_action_button`] that is a keyboard stop: it takes focus through `focus` and shows the
 /// focus ring whenever it has focus (not only after a key press, so a keyboard-only user sees
 /// where they are as soon as the dialog opens). With `keys_press`, GPUI presses it on Enter or

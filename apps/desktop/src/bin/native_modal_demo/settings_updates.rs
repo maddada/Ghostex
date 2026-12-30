@@ -24,20 +24,20 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         "updates" => json!({
             "updates/cards": 12, "updates/tallRows": 1, "updates/moreLines": 1,
             "updates/bareRows": 1, "updates/filter": 4, "updates/currentLines": 2,
-            "updates/currentRows": 1, "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/currentRows": 1, "updates/missingLines": 0,
         }),
         "updates-done" | "updates-checks" => json!({
             "updates/cards": 0, "updates/filter": 1, "updates/currentLines": 2,
-            "updates/currentRows": 1, "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/currentRows": 1, "updates/missingLines": 0,
         }),
         "updates-linux" => json!({
             "updates/cards": 1, "updates/tallRows": 1, "updates/moreLines": 6,
             "updates/filter": 2, "updates/currentLines": 2, "updates/currentRows": 1,
-            "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/missingLines": 0,
         }),
         "updates-computers" => json!({
             "updates/cards": 2, "updates/filter": 3, "updates/currentLines": 1,
-            "updates/currentRows": 0, "updates/missingLines": 1, "updates/goBack": 1,
+            "updates/currentRows": 0, "updates/missingLines": 1,
         }),
         _ => Value::Null,
     };
@@ -696,14 +696,7 @@ pub(super) fn answers(state: &str, message: &Value) -> Vec<Value> {
         "checkedAt": chrono::Utc::now().timestamp_millis() - 4 * 60_000,
         "unchecked": if state == "updates-checks" { json!(["extensions"]) } else { json!([]) },
         "computers": computers,
-        // Settings > Updates > Go back (`updates-go-back-command`: a deb install's command).
-        "goBack": if state == "updates-go-back-command" {
-            json!({
-                "current": "11.8.2", "previous": "11.7.1", "how": "command",
-                "command": "curl -fLo /tmp/ghostex_11.7.1_amd64.deb https://github.com/maddada/Ghostex/releases/download/v11.7.1/ghostex_11.7.1_amd64.deb && sudo apt install --allow-downgrades -y /tmp/ghostex_11.7.1_amd64.deb",
-            })
-        } else {
-            json!({ "current": "11.8.2", "previous": "11.7.1", "how": "swap" })
-        },
+        // This version (`updates-own-build`: a build of one's own, which can't go back).
+        "thisApp": { "version": "15.2.0", "canDowngrade": state != "updates-own-build" },
     })]
 }

@@ -3,13 +3,11 @@
 //! on the page stands from the first frame.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, ROW_PADDING_X, settings_button_sized, settings_list_item_wrapped,
-    settings_section, skeleton, waiting_bar, waiting_name, waiting_words,
+    ROW_PADDING_X, settings_section, skeleton, waiting_bar, waiting_name, waiting_words,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::extensions::cards::{GRID_GAP, GridCell, card_grid};
 use super::card::PILL_HEIGHT;
-use super::go_back::muted;
 use super::{GROUPS, THIS_COMPUTER, UpdatesTab, computer_of, installing, on_card};
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
@@ -32,7 +30,6 @@ pub(super) const CURRENT_LINES: &str = "updates/currentLines";
 const CURRENT_ROWS: &str = "updates/currentRows";
 /// Not installed: the lines its pills take.
 pub(super) const MISSING_LINES: &str = "updates/missingLines";
-const GO_BACK: &str = "updates/goBack";
 
 /// The gap between two pills, also between two lines of them.
 pub(super) const PILL_GAP: f32 = 8.0;
@@ -95,7 +92,7 @@ impl UpdatesTab {
         let Some(payload) = store.host_payload("updatesState") else {
             return;
         };
-        let mut lists = vec![(GO_BACK, usize::from(payload["goBack"].is_object()))];
+        let mut lists = Vec::new();
         if !list_unknown(Some(payload)) {
             let items: Vec<&Value> = (payload["items"].as_array().into_iter().flatten())
                 .filter(|item| computer_of(item) == THIS_COMPUTER)
@@ -194,39 +191,6 @@ impl UpdatesTab {
         })
         .children(rows)
         .into_any_element()
-    }
-
-    /// Go back's own row while the app hasn't said yet whether there is a version to go back to.
-    pub(super) fn go_back_to_come(
-        &self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.store.read(cx).skeleton_rows(GO_BACK, 0) == 0 {
-            return None;
-        }
-        let likely = ghostex_i18n::tr_args(
-            "The version you had before {current}, if something isn't working right. Your chats, projects and settings stay as they are.",
-            &[("current", env!("GHOSTEX_BUILD_MARKETING_VERSION"))],
-        );
-        let button = settings_button_sized(
-            p,
-            "updates-go-back",
-            "Go back…",
-            None,
-            ButtonVariant::Default,
-            ButtonSize::Sm,
-            false,
-            None,
-            |_: &mut Self, _, _| {},
-            cx,
-        );
-        Some(settings_list_item_wrapped(
-            p,
-            waiting_bar(p, 116.0, 18.9),
-            waiting_words(p, muted(p, likely), 420.0, 18.2).into_any_element(),
-            Some(skeleton(p, button).into_any_element()),
-        ))
     }
 }
 
