@@ -5,6 +5,7 @@
 //! CDXC:Docs 2026-10-24 SEE-ALSO:
 //! The chat's viewer (apps/desktop/src/app/native_chat/image_viewer/) belongs to a chat pane and reads its pictures through the session, so Files draws the same viewer here on the same stage (`PictureStage` in its pan.rs): the picture opens centred, the wheel or a pinch zooms, dragging moves it, and Escape, the close button or a click anywhere closes it. Its copy buttons are the chat's Copy path and Copy image. A change to how the chat's viewer looks belongs in both.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ use gpui_component::Root;
 
 use crate::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
-use crate::app::native_chat::image_viewer::gallery::Gallery;
+use crate::app::native_chat::image_viewer::gallery::{Gallery, small_of};
 use crate::app::native_chat::image_viewer::pan::PictureStage;
 
 /// A picture of the list the viewer goes through.
@@ -32,40 +33,60 @@ pub(crate) struct GalleryPicture {
     pub(crate) computer: Option<String>,
     /// Its download, `None` where none is offered.
     pub(crate) download: Option<super::download::DocsDownload>,
-    /// What stands for it in the row at the bottom.
+    /// What stands for it in the row at the bottom. `None`: the viewer reads the picture and
+    /// shrinks it itself once it comes into sight.
     pub(crate) small: Option<gpui::ImageSource>,
 }
 
 /// Reads the picture at that place in the list, wherever it is. Asked for the shown one and the one
-/// on each side; an error is a sentence for the user.
+/// on each side; an error is a sentence for the user. A picture it has at hand (the task is ready
+/// at once) stays the caller's to free, any other is the viewer's.
 pub(crate) type PictureReader =
     Rc<dyn Fn(usize, &mut App) -> Task<Result<Arc<gpui::Image>, String>>>;
 
 enum Loaded {
     Reading(#[expect(dead_code, reason = "dropping it ends the reading")] Task<()>),
-    Ready(Arc<gpui::Image>, Option<Size<Pixels>>),
+    Ready {
+        picture: Arc<gpui::Image>,
+        natural: Option<Size<Pixels>>,
+        /// Read for this viewer, which then frees what was decoded to draw it.
+        own: bool,
+    },
     Failed(String),
 }
 
-impl From<Result<Arc<gpui::Image>, String>> for Loaded {
-    fn from(read: Result<Arc<gpui::Image>, String>) -> Self {
+impl Loaded {
+    fn new(read: Result<Arc<gpui::Image>, String>, own: bool) -> Self {
         match read {
-            Ok(picture) => {
-                let natural = super::picture_zoom::natural_size(&picture);
-                Self::Ready(picture, natural)
-            }
+            Ok(picture) => Self::Ready {
+                natural: super::picture_zoom::natural_size(&picture),
+                picture,
+                own,
+            },
             Err(error) => Self::Failed(error),
         }
     }
 }
 
+enum Small {
+    Reading(#[expect(dead_code, reason = "dropping it ends the reading")] Task<()>),
+    Done(Option<gpui::ImageSource>),
+}
+
+/// How many small pictures are read at the same time.
+const SMALLS_AT_ONCE: usize = 4;
+/// Past this many, those out of sight are let go.
+const SMALLS_KEPT: usize = 300;
+
 pub(crate) struct DocsPictureViewer {
     app: WeakEntity<GhostexGpuiApp>,
-    pictures: Vec<GalleryPicture>,
+    pictures: Rc<Vec<GalleryPicture>>,
     index: usize,
     read: PictureReader,
     /// The shown picture and the one on each side.
     loaded: BTreeMap<usize, Loaded>,
+    /// The small ones the list came without, read as they come into sight.
+    smalls: Rc<RefCell<BTreeMap<usize, Small>>>,
     gallery: Gallery,
     stage: PictureStage,
     completed: Option<&'static str>,
@@ -96,7 +117,10 @@ impl super::picture_zoom::DocsPictureHost for GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// Opens `path`'s picture in the full-window viewer.
+    /// Opens `path`'s picture in the full-window viewer, to go through its folder's pictures.
+    ///
+    /// CDXC:Docs 2026-12-30 DECISION:
+    /// User: "in the big preview wish i got the thumbnails at the bottom always in ghostex everywhere", so a picture opened from Files goes through the pictures of its folder, in the tree's order. A folder with thousands must open just as fast: the picture is there already, the list is the tree's, and only the small pictures in sight are read (`read_smalls`). A folder the tree has not listed yet fills in once it is.
     pub(crate) fn native_docs_open_picture_viewer(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some(picture) = self
             .native_docs
@@ -105,29 +129,91 @@ impl GhostexGpuiApp {
         else {
             return;
         };
-        let full_path = {
-            let file = std::path::Path::new(path);
-            match &self.native_docs.project {
-                Some(project) if !file.is_absolute() => {
-                    project.absolute_path(file).to_string_lossy().into_owned()
-                }
-                _ => path.to_string(),
+        let beside = self.native_docs_pictures_beside(path);
+        // A file outside the project stands alone, on another computer for its chat only.
+        let lists = beside.is_none() && !Self::native_docs_is_outside_file(path);
+        let list = beside.unwrap_or_else(|| vec![path.to_string()]);
+        let (pictures, index, read) = self.native_docs_picture_list(path, picture.clone(), list);
+        self.open_picture_gallery(pictures, index, read, cx);
+        if !lists {
+            return;
+        }
+        let opened = path.to_string();
+        self.native_docs_list_pictures_beside(path, cx, move |this, list, cx| {
+            if !list.contains(&opened) {
+                return;
             }
-        };
-        let computer = self.native_docs_remote_target().and_then(|(reference, _)| {
+            let (pictures, index, read) = this.native_docs_picture_list(&opened, picture, list);
+            let Some(viewer) = this.native_docs.picture_viewer else {
+                return;
+            };
+            let _ = viewer.update(cx, |root, _, cx| {
+                if let Ok(viewer) = root.view().clone().downcast::<DocsPictureViewer>() {
+                    viewer.update(cx, |viewer, cx| {
+                        // Another picture may have been opened by now.
+                        if viewer.current().path == pictures[index].path {
+                            viewer.take_list(pictures, index, read, cx);
+                        }
+                    });
+                }
+            });
+        });
+    }
+
+    /// `list` as the viewer takes it, the place of `opened` in it, and how one is read.
+    fn native_docs_picture_list(
+        &self,
+        opened: &str,
+        picture: Arc<gpui::Image>,
+        list: Vec<String>,
+    ) -> (Vec<GalleryPicture>, usize, PictureReader) {
+        let index = list.iter().position(|path| path == opened).unwrap_or(0);
+        let other = self
+            .native_docs_remote_target()
+            .map(|(reference, _)| reference);
+        let computer = other.as_ref().and_then(|reference| {
             self.coordinator_remote_computer_name(&ghostex_gx_core::MachineId::Remote(
-                reference.remote_machine_id,
+                reference.remote_machine_id.clone(),
             ))
         });
-        let download = self.native_docs_download_of(path);
-        let picture_of_file = GalleryPicture {
-            path: full_path,
-            computer,
-            download,
-            small: None,
-        };
-        let read: PictureReader = Rc::new(move |_, _| Task::ready(Ok(picture.clone())));
-        self.open_picture_gallery(vec![picture_of_file], 0, read, cx);
+        let pictures = list
+            .iter()
+            .map(|path| {
+                let file = std::path::Path::new(path);
+                GalleryPicture {
+                    path: match &self.native_docs.project {
+                        Some(project) if !file.is_absolute() => {
+                            project.absolute_path(file).to_string_lossy().into_owned()
+                        }
+                        _ => path.clone(),
+                    },
+                    computer: computer.clone(),
+                    download: self.native_docs_download_from(path, other.as_ref()),
+                    small: None,
+                }
+            })
+            .collect();
+        let scope = self.manage_docs_resource_scope();
+        let read: PictureReader = Rc::new(move |at, cx| {
+            if at == index {
+                return Task::ready(Ok(picture.clone()));
+            }
+            let (scope, path) = (scope.clone(), list[at].clone());
+            cx.background_executor().spawn(async move {
+                scope
+                    .and_then(|scope| {
+                        crate::app::helpers::manage_docs_resources::read_manage_docs_resource(
+                            &scope, &path,
+                        )
+                    })
+                    .map(|bytes| {
+                        let format = super::documents::docs_image_format(&path);
+                        Arc::new(gpui::Image::from_bytes(format, bytes))
+                    })
+                    .ok_or_else(|| "This image couldn't be read.".to_string())
+            })
+        });
+        (pictures, index, read)
     }
 
     /// Opens a list of pictures large, over the whole window, at `index`.
@@ -212,14 +298,17 @@ impl GhostexGpuiApp {
                                 cx.on_release(|this: &mut DocsPictureViewer, cx| {
                                     let loaded = std::mem::take(&mut this.loaded);
                                     this.release(loaded.into_values(), cx);
+                                    let smalls = std::mem::take(&mut *this.smalls.borrow_mut());
+                                    DocsPictureViewer::release_smalls(smalls.into_values(), cx);
                                 })
                                 .detach();
                                 let mut viewer = DocsPictureViewer {
                                     app,
-                                    pictures,
+                                    pictures: Rc::new(pictures),
                                     index,
                                     read,
                                     loaded: BTreeMap::new(),
+                                    smalls: Rc::default(),
                                     gallery: Gallery::default(),
                                     stage: PictureStage::default(),
                                     completed: None,
@@ -283,11 +372,11 @@ impl DocsPictureViewer {
             }
             let mut reading = (self.read)(at, cx);
             let loaded = match (&mut reading).now_or_never() {
-                Some(read) => read.into(),
+                Some(read) => Loaded::new(read, false),
                 None => Loaded::Reading(cx.spawn(async move |this, cx| {
                     let read = reading.await;
                     let _ = this.update(cx, |this, cx| {
-                        this.loaded.insert(at, read.into());
+                        this.loaded.insert(at, Loaded::new(read, true));
                         cx.notify();
                     });
                 })),
@@ -296,16 +385,93 @@ impl DocsPictureViewer {
         }
     }
 
-    /// Frees what was decoded to draw these. A picture opened alone is drawn by its opener too.
+    /// Frees what was decoded to draw these.
     fn release(&self, gone: impl Iterator<Item = Loaded>, cx: &mut App) {
-        if self.pictures.len() < 2 {
-            return;
-        }
         for loaded in gone {
-            if let Loaded::Ready(picture, _) = loaded {
+            if let Loaded::Ready {
+                picture, own: true, ..
+            } = loaded
+            {
                 cx.defer(move |cx| picture.remove_asset(cx));
             }
         }
+    }
+
+    fn release_smalls(gone: impl Iterator<Item = Small>, cx: &mut App) {
+        for small in gone {
+            match small {
+                Small::Done(Some(gpui::ImageSource::Render(small))) => {
+                    cx.defer(move |cx| cx.drop_image(small, None));
+                }
+                Small::Done(Some(small)) => cx.defer(move |cx| small.remove_asset(cx)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads the small pictures `in_sight` that the list came without, a few at a time: each one
+    /// that is done draws the viewer again, which asks for the next.
+    fn read_smalls(&mut self, in_sight: &[usize], cx: &mut Context<Self>) {
+        let smalls = self.smalls.clone();
+        let mut smalls = smalls.borrow_mut();
+        if smalls.len() > SMALLS_KEPT {
+            let (near, gone): (BTreeMap<_, _>, BTreeMap<_, _>) = std::mem::take(&mut *smalls)
+                .into_iter()
+                .partition(|(at, _)| in_sight.contains(at));
+            *smalls = near;
+            Self::release_smalls(gone.into_values(), cx);
+        }
+        let reading = |small: &&Small| matches!(small, Small::Reading(_));
+        let mut free = SMALLS_AT_ONCE.saturating_sub(smalls.values().filter(reading).count());
+        for &at in in_sight {
+            if free == 0 {
+                return;
+            }
+            if self.pictures[at].small.is_some() || smalls.contains_key(&at) {
+                continue;
+            }
+            free -= 1;
+            let picture = match self.loaded.get(&at) {
+                Some(Loaded::Ready { picture, .. }) => Task::ready(Ok(picture.clone())),
+                _ => (self.read)(at, cx),
+            };
+            let task = cx.spawn(async move |this, cx| {
+                let small = match picture.await {
+                    Ok(picture) if picture.format == gpui::ImageFormat::Svg => Some(picture.into()),
+                    Ok(picture) => cx
+                        .background_executor()
+                        .spawn(async move { small_of(&picture) })
+                        .await
+                        .map(|small| Arc::new(small).into()),
+                    Err(_) => None,
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.smalls.borrow_mut().insert(at, Small::Done(small));
+                    cx.notify();
+                });
+            });
+            smalls.insert(at, Small::Reading(task));
+        }
+    }
+
+    /// The whole list, once it is known, for a viewer that opened on one picture alone.
+    fn take_list(
+        &mut self,
+        pictures: Vec<GalleryPicture>,
+        index: usize,
+        read: PictureReader,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pictures.len() > 1 || index >= pictures.len() {
+            return;
+        }
+        let shown = self.loaded.remove(&self.index);
+        self.pictures = Rc::new(pictures);
+        self.index = index;
+        self.read = read;
+        self.loaded.extend(shown.map(|shown| (index, shown)));
+        self.load(cx);
+        cx.notify();
     }
 
     /// Shows another picture of the list.
@@ -382,7 +548,9 @@ impl Render for DocsPictureViewer {
         )
         .fill;
         let (picture, natural, note) = match self.loaded.get(&self.index) {
-            Some(Loaded::Ready(picture, natural)) => (Some(picture.clone()), *natural, None),
+            Some(Loaded::Ready {
+                picture, natural, ..
+            }) => (Some(picture.clone()), *natural, None),
             Some(Loaded::Failed(error)) => (None, None, Some(error.clone())),
             _ => (None, None, Some(ghostex_i18n::tr("Loading…").to_string())),
         };
@@ -426,21 +594,27 @@ impl Render for DocsPictureViewer {
             |this, cx| this.close(cx),
             cx,
         );
-        let smalls: Vec<_> = self
-            .pictures
-            .iter()
-            .map(|each| each.small.clone())
-            .collect();
+        let (pictures, smalls) = (self.pictures.clone(), self.smalls.clone());
+        let in_sight = Rc::new(RefCell::new(Vec::new()));
+        let asked = in_sight.clone();
         let gallery = self.gallery.draw(
             index,
             count,
             viewport,
             &p,
-            move |at, _| smalls.get(at)?.clone().map(img),
+            move |at, _| {
+                asked.borrow_mut().push(at);
+                let small = match (&pictures[at].small, smalls.borrow().get(&at)) {
+                    (Some(small), _) | (None, Some(Small::Done(Some(small)))) => small.clone(),
+                    _ => return None,
+                };
+                Some(img(small))
+            },
             |this: &mut Self| &mut this.gallery,
             Self::go,
             cx,
         );
+        self.read_smalls(&in_sight.take(), cx);
         let surface_hover =
             surface.blend(crate::app::helpers::titlebar_popup_menu_foreground().opacity(0.1));
         let completed = self.completed;
@@ -503,7 +677,7 @@ impl Render for DocsPictureViewer {
                 &p,
                 cx,
                 |this, cx| {
-                    let Some(Loaded::Ready(picture, _)) = this.loaded.get(&this.index) else {
+                    let Some(Loaded::Ready { picture, .. }) = this.loaded.get(&this.index) else {
                         return;
                     };
                     // The tick only for a copy that landed; a failed one says so itself.

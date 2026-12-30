@@ -27,6 +27,14 @@ const ARROW_FADE: Duration = Duration::from_millis(160);
 
 /// A small picture's size.
 pub(crate) const SMALL: (f32, f32) = (76.0, 52.0);
+
+/// `picture` cropped and shrunk to `SMALL`, for the background; `None` for shapes (SVG), which are
+/// drawn as they are, and what can't be read.
+pub(crate) fn small_of(picture: &gpui::Image) -> Option<gpui::RenderImage> {
+    let device = |side: f32| (side * 2.0) as u32;
+    super::super::images::build_thumbnail(picture, device(SMALL.0), device(SMALL.1))
+}
+
 const SMALL_GAP: f32 = 8.0;
 const SMALL_RADIUS: f32 = 9.0;
 /// The ring around the shown one, and the room for it around the row.

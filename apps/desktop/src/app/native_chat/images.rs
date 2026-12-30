@@ -677,7 +677,11 @@ fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
 /// The crop is centred, which is what React's `object-fit: cover` does, and the sampling averages
 /// every source pixel that lands in a tile pixel instead of picking one of them, which is the
 /// difference between a readable screenshot and noise.
-fn build_thumbnail(picture: &gpui::Image, to_width: u32, to_height: u32) -> Option<RenderImage> {
+pub(super) fn build_thumbnail(
+    picture: &gpui::Image,
+    to_width: u32,
+    to_height: u32,
+) -> Option<RenderImage> {
     if picture.format == ImageFormat::Svg {
         return None;
     }
