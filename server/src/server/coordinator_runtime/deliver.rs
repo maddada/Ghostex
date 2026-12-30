@@ -1441,7 +1441,10 @@ pub(super) async fn deliver(
                         &state,
                         &memory,
                         &key,
-                        coordinators::ASK_FOR_A_WORD,
+                        &coordinators::ask_for_a_word(matches!(
+                            report.kind,
+                            ReportKind::WithoutAWord { .. }
+                        )),
                         ledger_key.clone(),
                     )
                     .await
@@ -1458,10 +1461,13 @@ pub(super) async fn deliver(
                 (asked, None)
             }
             Some(coordinators::TurnEnd::Silent) => {
-                extra_wake_notes.push(
-                    "It stopped without telling you anything, also after Ghostex asked it once."
-                        .to_string(),
-                );
+                // A report without a new turn shows what it wrote last already.
+                let wrote_before = report.thread.last_report.as_deref();
+                let shown = match &report.kind {
+                    ReportKind::WithoutAWord { .. } => wrote_before,
+                    _ => finished_text.as_deref(),
+                };
+                extra_wake_notes.push(coordinators::silent_note(wrote_before, shown));
                 (false, None)
             }
             Some(coordinators::TurnEnd::Owed) => (false, None),

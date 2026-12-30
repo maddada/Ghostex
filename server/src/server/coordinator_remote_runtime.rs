@@ -1728,6 +1728,7 @@ async fn settle_remote_turn(
 
 /// Asks a worker there for a word, when Ghostex may write to this coordinator's threads by itself.
 async fn ask_remote_worker(state: &Arc<AppState>, report: &PendingRemoteReport) -> bool {
+    let wait_is_over = matches!(report.kind, RemoteReport::WithoutAWord { .. });
     let (state, computer, thread) = (
         state.clone(),
         report.computer.clone(),
@@ -1740,7 +1741,7 @@ async fn ask_remote_worker(state: &Arc<AppState>, report: &PendingRemoteReport) 
         let params = json!({
             "projectId": thread.project_id,
             "sessionId": thread.session_id,
-            "text": crate::coordinators::ASK_FOR_A_WORD,
+            "text": crate::coordinators::ask_for_a_word(wait_is_over),
             "sendRequestId": format!(
                 "remote-ask-word:{}:{}:{}:{}",
                 thread.server_id,
@@ -2490,9 +2491,15 @@ async fn deliver(
         true
     } else {
         let body = match turn_end {
-            Some(crate::coordinators::TurnEnd::Silent) => format!(
-                "{body}\n\nIt stopped without telling you anything, also after Ghostex asked it once."
-            ),
+            Some(crate::coordinators::TurnEnd::Silent) => {
+                let wrote_before = report.thread.last_report.as_deref();
+                let shown = match &report.kind {
+                    RemoteReport::WithoutAWord { .. } => wrote_before,
+                    _ => Some(excerpt.as_str()),
+                };
+                let note = crate::coordinators::silent_note(wrote_before, shown);
+                format!("{body}\n\n{note}")
+            }
             _ => body,
         };
         let message = agent_message(&sender, &body);

@@ -467,13 +467,38 @@ pub fn remote_tells(db: &Connection, key: &(String, String, String)) -> bool {
     })
 }
 
-/// What a worker is asked when it stops, or its wait is over, without a word.
-pub const ASK_FOR_A_WORD: &str = "Ghostex: you stopped without telling your coordinator anything. Are you done, waiting or stuck? Done: `ghostex coordinator item done \"<summary>\" --landed <where>`. Waiting: `ghostex coordinator tell waiting \"<for what>\" --for <30m|2h>`. Stuck, a question or something to start: `ghostex coordinator tell stuck|question|start \"<one or two sentences>\"`. Run one of them, or carry on if there is work left. Nobody reads your final message by itself.";
+const STOPPED_WITHOUT_A_WORD: &str =
+    "Ghostex: you stopped without telling your coordinator anything.";
+const WAIT_IS_OVER: &str = "Ghostex: the time you gave for your wait is over.";
+
+/// What a worker is asked when it stopped without a word, or when the time of its wait is over.
+/// SEE-ALSO: packages/gx-chat-core/src/transcript/internal_wake.rs knows both by their words.
+pub fn ask_for_a_word(wait_is_over: bool) -> String {
+    let why = if wait_is_over {
+        WAIT_IS_OVER
+    } else {
+        STOPPED_WITHOUT_A_WORD
+    };
+    format!("{why} Are you done, waiting or stuck? Done: `ghostex coordinator item done \"<summary>\" --landed <where>`. Waiting: `ghostex coordinator tell waiting \"<for what>\" --for <30m|2h>`. Stuck, a question or something to start: `ghostex coordinator tell stuck|question|start \"<one or two sentences>\"`. Run one of them, or carry on if there is work left. Nobody reads your final message by itself.")
+}
 
 /// Whether a prompt is that question.
 pub fn is_ask_for_a_word(text: &str) -> bool {
-    text.trim_start()
-        .starts_with("Ghostex: you stopped without telling your coordinator anything.")
+    let text = text.trim_start();
+    text.starts_with(STOPPED_WITHOUT_A_WORD) || text.starts_with(WAIT_IS_OVER)
+}
+
+/// What a coordinator reads about a worker that said nothing after that question either. Its
+/// report shows `shown`; what it wrote before it was asked usually says more.
+pub fn silent_note(wrote_before: Option<&str>, shown: Option<&str>) -> String {
+    let note = "It has not told you how it stands, also after Ghostex asked it.";
+    match wrote_before.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) if shown.map(str::trim) != Some(text) => {
+            let text: String = text.chars().take(WORKER_WORD_MAX_CHARS).collect();
+            format!("{note} Before that it wrote:\n\n{text}")
+        }
+        _ => note.to_string(),
+    }
 }
 
 #[cfg(test)]

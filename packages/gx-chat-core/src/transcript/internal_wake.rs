@@ -33,6 +33,10 @@ const NOTICES: &[&[&str]] = &[
         "Nobody reads your final message by itself.",
     ],
     &[
+        "Ghostex: the time you gave for your wait is over.",
+        "Nobody reads your final message by itself.",
+    ],
+    &[
         "Ghostex active pipeline check: open item(s) have no active owner:",
         "close the item, or park/wait it explicitly.",
     ],

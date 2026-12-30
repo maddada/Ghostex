@@ -404,7 +404,7 @@ fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
     }
     super::ask_before_stop(ctx.db, &thread, chrono::Utc::now().timestamp_millis())
         .unwrap_or(false)
-        .then(|| super::ASK_FOR_A_WORD.to_string())
+        .then(|| super::ask_for_a_word(false))
 }
 
 /// The newest prompt the session took.
