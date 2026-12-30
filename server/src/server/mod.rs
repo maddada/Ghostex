@@ -158,6 +158,7 @@ mod coordinator_copy;
 mod coordinator_held_cards;
 mod coordinator_open_http;
 mod coordinator_remote_note;
+pub(crate) use coordinator_remote_note::unsent_words_of;
 mod coordinator_remote_runtime;
 mod coordinator_work_menu;
 mod machine_settings;

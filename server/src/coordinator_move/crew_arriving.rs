@@ -486,6 +486,17 @@ fn put_in(
     records::name_worker(db, &coordinator, &its, &row.key)?;
     // The brief it starts with here (joined_chat/role.rs `thread_brief`) holds today's rules.
     coordinators::record_thread_rules(db, &row.key, &coordinator, true)?;
+    let later = coordinators::words_follow(
+        db,
+        &coordinators::remote_words_key(&its),
+        &row.key,
+        &load.unsent,
+    )?;
+    for words in later {
+        let title = &load.chat.title;
+        let text = format!("From your worker “{title}”, before it moved here:\n\n{words}");
+        crew::put_last(db, &coordinator, &text)?;
+    }
     if let Some(role) = &load.standing_role {
         crate::agents::standing_role::write_standing_role(db, &row.key, role, None)?;
     }

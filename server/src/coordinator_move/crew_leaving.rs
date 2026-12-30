@@ -68,6 +68,8 @@ pub(super) struct Load {
     pub(super) stopped: Stopped,
     /// Its last words, which its coordinator may not have heard yet.
     pub(super) reply: Option<String>,
+    /// What it told its coordinator and couldn't be sent yet.
+    pub(super) unsent: Vec<Value>,
 }
 
 /// The code of a worker, before anything of it is read into a commit.
@@ -660,6 +662,7 @@ pub(super) fn wrap(
         bundles,
         stopped,
         reply,
+        unsent: crate::server::unsent_words_of(db, &found.key),
         chat,
     };
     let counts = json!({
