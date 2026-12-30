@@ -25,19 +25,19 @@ pub(crate) fn level_name(level: &str) -> &'static str {
     }
 }
 
-/// "Asked because this chat is set to “Ask for risky things”.": what is set to it, and where to
-/// change it. `computer` is the chat's computer when it is another one, `agent` its agent's name.
+/// "Asked because this chat is set to Ask for risky things.": what is set to it, and where to
+/// change it. The apps draw the level's name in bold (`levelName`). `computer` is the chat's computer when it is another one, `agent` its agent's name.
 pub(crate) fn reason_line(why: &Value, computer: Option<&str>, agent: Option<&str>) -> String {
     let level = level_name(text(why, "level"));
     let here = computer.unwrap_or("this computer");
     match text(why, "from") {
-        "computer" => format!("Asked because {here} is set to \u{201c}{level}\u{201d}."),
-        "project" => format!("Asked because this project is set to \u{201c}{level}\u{201d}."),
+        "computer" => format!("Asked because {here} is set to {level}."),
+        "project" => format!("Asked because this project is set to {level}."),
         "agent" => format!(
-            "Asked because {} is set to \u{201c}{level}\u{201d} in Settings > Agents.",
+            "Asked because {} is set to {level} in Settings > Agents.",
             agent.unwrap_or("this agent")
         ),
-        _ => format!("Asked because this chat is set to \u{201c}{level}\u{201d}."),
+        _ => format!("Asked because this chat is set to {level}."),
     }
 }
 
@@ -100,7 +100,7 @@ struct Shown<'a> {
     thread: bool,
 }
 
-/// `{text, stopLabel?, stopCommand?, settingsLabel?, settingsCommand?, notice?}`, the notice being
+/// `{text, level, levelName, stopLabel?, stopCommand?, settingsLabel?, settingsCommand?, notice?}`, the notice being
 /// `{title, text, confirmLabel, confirmCommand, cancelLabel, cancelCommand}`.
 fn document(state: &ChatState, shown: Shown) -> Value {
     // The user's own Claude rule asked: the card's reason says so, and this opens their rules.
@@ -123,8 +123,12 @@ fn document(state: &ChatState, shown: Shown) -> Value {
         },
         reason_line(shown.why, shown.computer, shown.agent.as_deref()),
     );
-    let mut card =
-        json!({ "text": if shown.thread { line.replace("this chat", "that chat") } else { line } });
+    let level = text(shown.why, "level");
+    let mut card = json!({
+        "text": if shown.thread { line.replace("this chat", "that chat") } else { line },
+        "level": level,
+        "levelName": level_name(level),
+    });
     if shown.elsewhere {
         card["text"] = json!(format!(
             "{} Change it on {}, or on your phone.",
@@ -262,11 +266,66 @@ pub fn act(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     Vec::new()
 }
 
-/// What to say when the request was allowed but the chat still asks.
+/// What to say when the request was allowed but the chat still asks, or stops only later.
 pub(crate) fn still_asks(result: &Value) -> Option<Effect> {
     let message = result.get("message").and_then(Value::as_str)?;
+    // Saved, but the agent was busy: the chat stops asking once it is ready.
+    let stops = result.get("stopped") == Some(&Value::Bool(true));
     Some(Effect::Toast {
-        level: "warning".to_string(),
+        level: if stops { "info" } else { "warning" }.to_string(),
         message: message.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::{assemble_with, AssembleCache};
+    use crate::state::ChatContext;
+
+    /// The Inbox keeps its rows until one of their inputs changes: the notice is one of them.
+    #[test]
+    fn the_notice_shows_on_the_inbox_row_and_goes_again() {
+        let mut state = ChatState::default();
+        state.identity.project_id = "p1".into();
+        state.identity.session_id = "s1".into();
+        state.session.agent = Some("claude".into());
+        state.session.prompt = Some(json!({
+            "kind": "approval", "tool": "Bash", "summary": "git push", "toolUseId": "t1",
+            "why": { "level": "auto", "from": "chat", "canStop": true, "counts": "now", "deletesChecked": false },
+        }));
+        let press = |state: &mut ChatState, op: &str| {
+            let mut action = UserAction::new(crate::action::ActionKind::StopAsking);
+            action.params.insert("op".into(), json!(op));
+            action.params.insert("id".into(), json!("t1"));
+            act(state, &action);
+        };
+        let context = ChatContext::default();
+        let mut cache = AssembleCache::default();
+        let mut row = |state: &ChatState| {
+            let document =
+                serde_json::to_value(assemble_with(state, &context, &mut cache)).unwrap();
+            fn find(value: &Value) -> Option<Value> {
+                match value {
+                    Value::Object(entries) => match entries.get("approvalWhy") {
+                        Some(why) if entries.get("commandLines") == Some(&json!(true)) => {
+                            Some(why.clone())
+                        }
+                        _ => entries.values().find_map(find),
+                    },
+                    Value::Array(items) => items.iter().find_map(find),
+                    _ => None,
+                }
+            }
+            find(&document["workDock"]).expect("the approval has a row in the Inbox")
+        };
+        assert_eq!(row(&state)["stopLabel"], "Stop asking in this chat");
+        press(&mut state, "open");
+        assert!(
+            row(&state)["notice"].is_object(),
+            "a press on the row's button shows the notice"
+        );
+        press(&mut state, "back");
+        assert!(row(&state)["notice"].is_null());
+    }
 }

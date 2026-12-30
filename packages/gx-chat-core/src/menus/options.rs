@@ -90,9 +90,8 @@ pub struct OptionLabels {
 /// SEE-ALSO: apps/desktop/src/app/native_chat/option_pills.rs, apps/mobile/app/src/chat/native/composer/OptionPills.tsx.
 fn shows_mode_button(mode_value: Option<&str>, has_modes: bool) -> bool {
     has_modes
-        && mode_value.is_some_and(|value| {
-            !matches!(value, "" | "full-access" | "bypass" | "always-approve")
-        })
+        && mode_value
+            .is_some_and(|value| !matches!(value, "" | "full-access" | "bypass" | "always-approve"))
 }
 
 /// The bot a Hermes session talks to (`Harry`, `session_chat_hermes_status.rs`), drawn as a chip

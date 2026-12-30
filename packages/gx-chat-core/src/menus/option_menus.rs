@@ -404,7 +404,11 @@ pub fn native_option_menus(
                 Some(agent) => format!("When {agent} asks you, in this chat"),
                 None => mode.label.clone(),
             });
-            heading.description = mode.description.clone();
+            // The button's own heading says it all.
+            heading.description = match &params.asks_agent {
+                Some(_) => None,
+                None => mode.description.clone(),
+            };
             let mut items = vec![heading];
             for item in rows(mode) {
                 // Under a greyed mode a restart can bring, its switch (menus/mode_restart.rs).

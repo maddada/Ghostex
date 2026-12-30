@@ -39,7 +39,12 @@ fn the_line_names_the_level_and_what_set_it() {
     };
     assert_eq!(
         line("chat"),
-        "Asked because this chat is set to \u{201c}Ask for risky things\u{201d}."
+        "Asked because this chat is set to Ask for risky things."
+    );
+    let card = approval_why::project(&waiting("t1", why("chat"))).unwrap();
+    assert_eq!(
+        (&card["level"], &card["levelName"]),
+        (&json!("auto"), &json!("Ask for risky things"))
     );
     assert!(line("computer").starts_with("Asked because this computer is set to"));
     assert!(line("project").starts_with("Asked because this project is set to"));
@@ -52,10 +57,16 @@ fn the_notice_comes_before_anything_is_sent() {
     let card = approval_why::project(&state).unwrap();
     assert_eq!(card["stopLabel"], "Stop asking in this chat");
     assert!(card["notice"].is_null());
-    assert!(press(&mut state, "confirm", "t1").is_empty(), "no notice was read yet");
+    assert!(
+        press(&mut state, "confirm", "t1").is_empty(),
+        "no notice was read yet"
+    );
     assert!(press(&mut state, "open", "t1").is_empty());
     let notice = approval_why::project(&state).unwrap()["notice"].clone();
-    assert!(notice["text"].as_str().unwrap().contains("includes delete commands"));
+    assert!(notice["text"]
+        .as_str()
+        .unwrap()
+        .contains("includes delete commands"));
     let sent = press(&mut state, "confirm", "t1");
     match sent.as_slice() {
         [Effect::SendRpc { method, params, .. }] => {

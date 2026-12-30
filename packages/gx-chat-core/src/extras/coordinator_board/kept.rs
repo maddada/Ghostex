@@ -42,6 +42,8 @@ pub struct BoardInputs {
     command_runs: std::collections::BTreeMap<String, Value>,
     pub(super) askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     pub(super) questions: crate::questions::forms::QuestionsInputs,
+    /// The card whose notice is open: its row here carries the notice.
+    stop_asking_open: Option<String>,
     pub(super) resource_index: Stamped<crate::questions::resource_index::ResourceIndex>,
     queue_prompts: Stamped<Option<Vec<Value>>>,
     later_question_ids: Stamped<Vec<String>>,
@@ -113,6 +115,7 @@ impl BoardInputs {
             command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
+            stop_asking_open: state.questions.stop_asking_open.clone(),
             resource_index: state.session.resource_index.clone(),
             queue_prompts: state.session.queue_prompts.clone(),
             later_question_ids: state.session.later_question_ids.clone(),
@@ -165,6 +168,7 @@ impl BoardInputs {
             later_question_until,
             removed_question_ids,
             opened_page_ids,
+            stop_asking_open,
             reminded_question_ids,
             turns: mark,
             work_mode,
@@ -183,6 +187,7 @@ impl BoardInputs {
             && later_question_ids.same_as(&state.session.later_question_ids)
             && *later_question_until == state.session.later_question_until
             && removed_question_ids.same_as(&state.session.removed_question_ids)
+            && *stop_asking_open == state.questions.stop_asking_open
             && *opened_page_ids == state.session.opened_page_ids
             && *reminded_question_ids == state.session.reminded_question_ids;
         if !base_same {

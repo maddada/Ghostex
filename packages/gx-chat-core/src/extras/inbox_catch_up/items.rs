@@ -299,7 +299,8 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     let level = [&approval["approvalWhy"], &row["approvalWhy"]]
         .into_iter()
         .find_map(|why| why["text"].as_str().map(|line| (line, why)));
-    if let (Some((line, why)), true) = (level, allows.is_object() && text(&allows, "why").is_empty())
+    if let (Some((line, why)), true) =
+        (level, allows.is_object() && text(&allows, "why").is_empty())
     {
         allows["why"] = json!(match why["stopLabel"].is_string() {
             true => format!("{line} Open the chat to stop the asking."),
