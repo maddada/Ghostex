@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 use crate::app::core::*;
 use crate::app::element::cef_surface::*;
+use crate::app::extensions::page_context::SidebarPagePlace;
 use crate::app::extensions::page_look::SidebarPageLook;
 use crate::app::extensions::types::*;
 use crate::app::helpers::chrome_palette::*;
@@ -48,6 +49,10 @@ impl WebBlockKey {
             self.surface,
             self.block_id.clone(),
         )
+    }
+
+    fn is_sidebar_page(&self) -> bool {
+        self.block_id == CUSTOM_SIDEBAR_PAGE_BLOCK_ID
     }
 }
 
@@ -85,6 +90,8 @@ struct WebBlockFrame {
     /// The sidebar's look when it last drew a full-height page, and whether that one is news.
     look: Option<SidebarPageLook>,
     look_changed: bool,
+    /// The open chat and Space the full-height pages were last told of.
+    place: Option<SidebarPagePlace>,
 }
 
 #[derive(Default)]
@@ -130,6 +137,10 @@ impl GhostexGpuiApp {
             .iter()
             .map(|(key, page)| (key.clone(), page.surface.clone()))
             .collect();
+        let place = surfaces
+            .iter()
+            .any(|(key, _)| key.is_sidebar_page())
+            .then(|| self.sidebar_page_place());
         let app = cx.entity().downgrade();
         gpui::canvas(
             move |_, window, cx| {
@@ -144,15 +155,20 @@ impl GhostexGpuiApp {
                 let wanted = std::mem::take(&mut frame.wanted);
                 let resumed = std::mem::take(&mut frame.resumed_sidebars);
                 let look_changed = std::mem::take(&mut frame.look_changed);
+                let place_changed = place.is_some() && frame.place != place;
+                frame.place = place;
                 drop(frame);
                 if changed {
                     window.refresh();
                 }
-                if !wanted.is_empty() || !resumed.is_empty() || look_changed {
+                if !wanted.is_empty() || !resumed.is_empty() || look_changed || place_changed {
                     cx.defer(move |cx| {
                         let _ = app.update(cx, |app, cx| {
                             if look_changed {
                                 app.send_sidebar_page_look(cx);
+                            }
+                            if place_changed {
+                                app.send_context_to_extension_web_blocks(cx);
                             }
                             if !wanted.is_empty() {
                                 app.create_extension_web_blocks(wanted, cx);
@@ -612,13 +628,22 @@ impl GhostexGpuiApp {
                 &self.extension_surface_context(GpuiExtensionPlacement::View),
             ),
         );
-        let surfaces: Vec<Entity<CefSurface>> = self
+        let pages: Vec<(Entity<CefSurface>, serde_json::Value)> = self
             .extension_web_blocks
             .pages
-            .values()
-            .map(|page| page.surface.clone())
+            .iter()
+            .map(|(key, page)| {
+                let message = if key.is_sidebar_page() {
+                    cef::sidebar_bridge_manifest::extension_bridge_context_changed_message(
+                        self.sidebar_page_context(&key.extension_id),
+                    )
+                } else {
+                    message.clone()
+                };
+                (page.surface.clone(), message)
+            })
             .collect();
-        for surface in surfaces {
+        for (surface, message) in pages {
             surface.update(cx, |surface, _| {
                 surface.dispatch_extension_bridge_message(&message);
             });
@@ -884,6 +909,7 @@ impl GhostexGpuiApp {
             foreground
                 .spawn(async move {
                     let _ = app.update_in(&mut async_cx, |this, window, cx| {
+                        let is_sidebar_page = key.is_sidebar_page();
                         let response_app = cx.entity().downgrade();
                         let response_async_cx = cx.to_async();
                         let response_foreground = cx.foreground_executor().clone();
@@ -914,7 +940,10 @@ impl GhostexGpuiApp {
                         });
                         this.handle_extension_bridge_event_in_window(
                             event,
-                            this.extension_surface_context(GpuiExtensionPlacement::View),
+                            GpuiExtensionSurfaceContext {
+                                is_sidebar_page,
+                                ..this.extension_surface_context(GpuiExtensionPlacement::View)
+                            },
                             responder,
                             None,
                             window,

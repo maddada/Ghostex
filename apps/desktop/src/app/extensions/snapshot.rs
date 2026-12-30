@@ -464,7 +464,7 @@ fn text(value: Option<&serde_json::Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-fn copy_details_from_presentation_session(
+pub(super) fn copy_details_from_presentation_session(
     value: &serde_json::Value,
     projects: &HashMap<String, GpuiExtensionProjectMetadata>,
 ) -> Option<(String, serde_json::Value)> {

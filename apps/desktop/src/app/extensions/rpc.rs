@@ -122,7 +122,11 @@ impl GhostexGpuiApp {
         match request.method.as_str() {
             "context" => responder(success_response(
                 &request.request_id,
-                self.extension_context_payload(&surface_context),
+                if surface_context.is_sidebar_page {
+                    self.sidebar_page_context(&event.extension_id)
+                } else {
+                    self.extension_context_payload(&surface_context)
+                },
             )),
             "settings.get" => responder(success_response(
                 &request.request_id,

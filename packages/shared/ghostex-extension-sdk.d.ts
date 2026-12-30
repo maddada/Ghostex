@@ -24,6 +24,10 @@ export interface GhostexSessionDetails {
   lastActive?: string;
 }
 
+/**
+ * A page that fills the sidebar gets only what the user allowed: `activeSession` with
+ * `sessions.read`, `activeSpaceId` with `spaces.read`, `project` and `worktree` with `projects.read`.
+ */
 export interface GhostexExtensionContext {
   activeSession?: GhostexSessionDetails;
   activeSpaceId?: string | null;

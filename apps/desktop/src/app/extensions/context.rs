@@ -42,6 +42,7 @@ impl GhostexGpuiApp {
             placement,
             start_session: self.active_extension_session_details(),
             is_view: false,
+            is_sidebar_page: false,
         }
     }
 
