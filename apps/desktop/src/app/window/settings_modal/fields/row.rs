@@ -908,12 +908,18 @@ fn setting_row_bound(
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
     // 2026-09-09 rule of no subtitle text.
     let hint = spec.hint.clone().map(|hint| {
+        let language = ghostex_i18n::language();
+        let translated = (language != ghostex_i18n::Language::English)
+            .then(|| ghostex_i18n::lookup(language, &hint))
+            .flatten()
+            .map(SharedString::new_static)
+            .unwrap_or_else(|| SharedString::from(ghostex_i18n::tr_sent(&hint)));
         let line = div()
             .min_w_0()
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(p.muted))
-            .child(SharedString::from(ghostex_i18n::tr_sent(&hint)));
+            .child(translated);
         if spec.hint_coming {
             waiting_words(p, line, 260.0, 16.0)
         } else {

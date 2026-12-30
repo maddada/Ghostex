@@ -310,7 +310,9 @@ pub(super) fn server_links_section(
     } else {
         // Nothing where there was none the last time.
         let count = tab.store.read(cx).skeleton_rows(LINKED, 0);
-        let likely = read_rows(&json!({ "links": [{ "state": "linked" }] }));
+        let likely = read_rows(&json!({
+            "links": [{ "serverId": "waiting", "state": "linked" }]
+        }));
         likely
             .iter()
             .cycle()
@@ -329,7 +331,7 @@ pub(super) fn server_links_section(
     devices_section(
         t,
         "Paired computers",
-        Some(links_help("this computer").into()),
+        Some(links_help(ghostex_i18n::tr("this computer")).into()),
         None,
         rows,
     )
