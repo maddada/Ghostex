@@ -201,6 +201,19 @@ node_pty_prebuild_platform_dir() {
 	esac
 }
 
+# First-use recipes name Intel macOS darwin-x64. GHOSTEX_MACOS_ARCH=x86_64 is the
+# build switch, so map it here. arm64 stays darwin-arm64.
+first_use_macos_platform() {
+	case "$GHOSTEX_MACOS_ARCH" in
+	x86_64)
+		printf 'darwin-x64\n'
+		;;
+	*)
+		printf 'darwin-%s\n' "$GHOSTEX_MACOS_ARCH"
+		;;
+	esac
+}
+
 normalize_node_pty_prebuilds() {
 	local root="$1"
 	local keep_platform node_pty_root prebuild_dir release_dir
@@ -555,7 +568,7 @@ build_screen_helper() {
 	cargo_target="$(gxserver_rust_cargo_target)"
 	stage_dir="$BUILD_CACHE_DIR/screen-helper"
 	SCREEN_HELPER_BIN=""
-	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out screen-helper "darwin-$GHOSTEX_MACOS_ARCH"; then
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out screen-helper "$(first_use_macos_platform)"; then
 		rm -rf "$stage_dir"
 		return 0
 	fi
@@ -582,7 +595,7 @@ build_screen_helper() {
 build_video_converter() {
 	local stage_dir="$BUILD_CACHE_DIR/video-converter"
 	VIDEO_CONVERTER_BIN=""
-	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out video-converter "darwin-$GHOSTEX_MACOS_ARCH"; then
+	if node "$REPO_ROOT/tooling/first-use-parts/parts.mjs" left-out video-converter "$(first_use_macos_platform)"; then
 		rm -rf "$stage_dir"
 		return 0
 	fi
@@ -590,7 +603,7 @@ build_video_converter() {
 	(
 		unset GHOSTEX_COMPONENT_SIGNING_KEY
 		CARGO="$(resolve_gxserver_rust_cargo)" \
-			"$REPO_ROOT/tooling/first-use-parts/recipes/video-converter.sh" "darwin-$GHOSTEX_MACOS_ARCH" "$stage_dir"
+			"$REPO_ROOT/tooling/first-use-parts/recipes/video-converter.sh" "$(first_use_macos_platform)" "$stage_dir"
 	)
 	VIDEO_CONVERTER_BIN="$stage_dir/ghostex-video-convert"
 }

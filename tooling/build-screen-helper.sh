@@ -62,6 +62,11 @@ if [[ "$PROFILE" == "release" ]]; then
 fi
 if [[ -n "$TARGET_TRIPLE" ]]; then
 	CARGO_ARGS+=(--target "$TARGET_TRIPLE")
+	# Cargo treats --target as a cross build even when the libraries are already
+	# the target architecture. pkg-config refuses that unless cross mode is allowed.
+	# A native arm64 build passes aarch64-apple-darwin, where host and target match
+	# and this flag does not change which libraries pkg-config selects.
+	export PKG_CONFIG_ALLOW_CROSS=1
 fi
 
 # Ensure repo-local esbuild is discoverable by voxl-server's build.rs.

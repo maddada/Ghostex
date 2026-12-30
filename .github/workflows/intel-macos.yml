@@ -1,0 +1,71 @@
+name: Ghostex Intel macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    env:
+      GHOSTEX_MACOS_ARCH: x86_64
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.24.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.5.0
+      - name: Install native toolchain
+        timeout-minutes: 25
+        run: |
+          test "$(uname -m)" = x86_64
+          df -h .
+          xcrun --sdk macosx --find metal || xcodebuild -downloadComponent MetalToolchain
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
+          rustup target add x86_64-apple-darwin
+          brew install --skip-post-install x264 opus nasm cmake ninja xcodegen
+          mise install zig@0.17.1
+          echo "$HOME/.local/share/mise/installs/zig/0.17.1/bin" >> "$GITHUB_PATH"
+          nasm -v
+          zig version
+          pkg-config --modversion x264 opus
+      - name: Fetch desktop dependencies
+        run: |
+          git submodule update --init --depth=1 --jobs=4 -- .dependencies/{ghostty,zed,gpui-component,cef-rs,zmx,agentation,codex-swap,claude-swap,disktree,code-server}
+          git -C .dependencies/code-server submodule update --init --depth=1 -- lib/vscode
+          bun install --frozen-lockfile
+      - name: Build GhosttyKit
+        working-directory: .dependencies/ghostty
+        run: |
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export GHOSTTY_METAL_DEVELOPER_DIR="$DEVELOPER_DIR"
+          zig build -Demit-xcframework -Dxcframework-target=universal -Demit-macos-app=false -Doptimize=ReleaseSafe -Dversion-string=1.4.1-dev
+      - name: Package Intel desktop
+        run: cargo xtask start --build-only --optimized --verbose
+      - name: Verify Intel architecture and signature
+        run: |
+          app=apps/desktop/build/macos.noindex/Ghostex.app
+          exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          for binary in "$app/Contents/MacOS/$exe" "$app/Contents/Resources/Web/gxserver/bin/gxserver" "$app/Contents/Resources/Web/bin/zmx"; do
+            file "$binary"
+            lipo "$binary" -verify_arch x86_64
+          done
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" Ghostex-intel-macos.zip
+          shasum -a 256 Ghostex-intel-macos.zip
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Ghostex-intel-macos
+          path: Ghostex-intel-macos.zip
+          compression-level: 0
+          retention-days: 7

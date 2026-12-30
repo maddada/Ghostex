@@ -13,6 +13,11 @@ darwin-arm64)
 	"$root/tooling/build-screen-helper.sh" --target aarch64-apple-darwin --dest "$built"
 	"$root/apps/desktop/scripts/package-macos-gxserver-bundles.sh" --screen-only "$stage" "$built/ghostex-screen" "$(cut -d- -f1,2 <<<"$version" | tr - .)"
 	;;
+darwin-x64)
+	built="$root/build/first-use-parts/screen-helper-$platform"
+	"$root/tooling/build-screen-helper.sh" --target x86_64-apple-darwin --dest "$built"
+	"$root/apps/desktop/scripts/package-macos-gxserver-bundles.sh" --screen-only "$stage" "$built/ghostex-screen" "$(cut -d- -f1,2 <<<"$version" | tr - .)"
+	;;
 linux-*)
 	# Nothing but the C library is loaded: it runs on every distribution (CDXC:RemoteScreen 2026-12-17
 	# in tooling/build-screen-helper.sh).

@@ -12,6 +12,10 @@ darwin-arm64)
 	GHOSTEX_EDITOR_ARCH=arm64 bash apps/editor/scripts/build-editor-app.sh
 	ditto apps/editor/dist/GhostexEditor.app "$stage/GhostexEditor.app"
 	;;
+darwin-x64)
+	GHOSTEX_EDITOR_ARCH=x86_64 bash apps/editor/scripts/build-editor-app.sh
+	ditto apps/editor/dist/GhostexEditor.app "$stage/GhostexEditor.app"
+	;;
 windows-*)
 	bash apps/editor/scripts/build-editor-desktop.sh
 	cp -R apps/editor/dist/desktop/. "$stage/"
