@@ -195,7 +195,11 @@ impl AccountsTab {
 pub(super) fn stands_unread(pane: &Pane) -> bool {
     matches!(
         pane,
-        Pane::Account(_) | Pane::AddWizard | Pane::AddUsage(_) | Pane::HubWizard
+        Pane::Account(_)
+            | Pane::AddWizard
+            | Pane::AddUsage(_)
+            | Pane::HubWizard
+            | Pane::GrokLogin(_)
     )
 }
 

@@ -67,7 +67,7 @@ impl AccountsTab {
         let providers = self.sign_in_providers(cx);
         let pane = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers))
+            .and_then(|data| self.effective_pane(data, providers, cx))
             .filter(|pane| !matches!(pane, Pane::Rules(_)))
             .filter(|pane| !unread || super::to_come::stands_unread(pane));
         if let (Some(pane), Some(data)) = (pane, &data) {
