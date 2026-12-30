@@ -252,7 +252,12 @@ impl Target {
 
     /// Why `caller_is_user` may not write `value` back, when only the user may: a setting the API
     /// never raises, whoever changed it.
-    pub(super) fn write_refusal(&self, value: &Value, caller_is_user: bool) -> Option<String> {
+    pub(super) fn write_refusal(
+        &self,
+        state: &Arc<AppState>,
+        value: &Value,
+        caller_is_user: bool,
+    ) -> Option<String> {
         let Self::Settings { keys } = self else {
             return None;
         };
@@ -264,11 +269,21 @@ impl Target {
         let refused =
             crate::settings_agent_writable::refused_keys_for_caller(&patch, caller_is_user, false);
         // The feature switches agents turn on and off here are not settings of their own.
-        let refused: Vec<String> = refused
+        let mut refused: Vec<String> = refused
             .into_iter()
             .filter(|key| super::controls::feature_of_switch(key).is_none())
             .collect();
+        // One that was never saved goes back to its default, which may be on.
+        let all: Map<String, Value> = keys
+            .iter()
+            .map(|key| (key.clone(), value[key.as_str()].clone()))
+            .collect();
+        refused.extend(crate::settings_agent_writable::sync_switches_refused(
+            state,
+            &all,
+            caller_is_user,
+        ));
         (!refused.is_empty())
-            .then(|| crate::settings_agent_writable::refusal_message(&refused, patch.len()))
+            .then(|| crate::settings_agent_writable::refusal_message(&refused, all.len()))
     }
 }
