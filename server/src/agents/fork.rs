@@ -525,6 +525,7 @@ pub(crate) fn build_agent_fork_plan(
             fam,
             source_is_coordinator,
             thread_marked_handovers,
+            source_acp_level,
             fork_workspace_note.as_ref(),
         );
         crate::acp::spec::AcpLaunchProfile {

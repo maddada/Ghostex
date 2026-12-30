@@ -11136,5 +11136,6 @@
  "Reuse prompt": "テキストを再利用",
  "Saved in your pictures, videos and sounds.": "画像、動画、サウンドに保存しました。",
  "{price} / 1,000 letters": "{price} / 1,000文字",
- "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。"
+ "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "コンピューターに接続できません。電源が入っているか確認してください。入っている場合は、「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Ghostex をオンにしてください。"
 }

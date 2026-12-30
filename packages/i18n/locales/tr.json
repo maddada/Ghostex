@@ -11133,5 +11133,6 @@
  "Reuse prompt": "Metni yeniden kullan",
  "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
  "{price} / 1,000 letters": "{price} / 1.000 harf",
- "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar."
+ "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın."
 }

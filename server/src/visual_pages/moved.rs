@@ -151,6 +151,22 @@ pub(crate) fn carry_to_restored_chat(
                     moved = true;
                 }
             }
+            if let Some(server) = record
+                .pointer("/fromThread/globalRef")
+                .and_then(Value::as_str)
+                .and_then(|chat| chat.strip_suffix(&closed))
+                .map(str::to_string)
+            {
+                if let Some(from) = record.get_mut("fromThread").and_then(Value::as_object_mut) {
+                    from.insert(
+                        "globalRef".to_string(),
+                        json!(format!("{server}{restored}")),
+                    );
+                    from.insert("projectId".to_string(), json!(to.0));
+                    from.insert("sessionId".to_string(), json!(to.1));
+                    moved = true;
+                }
+            }
             moved
         };
         edit_record(state_dir, &entry.id, point_at_restored);

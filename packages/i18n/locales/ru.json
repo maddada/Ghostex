@@ -11135,5 +11135,6 @@
  "Reuse prompt": "Использовать текст снова",
  "Saved in your pictures, videos and sounds.": "Сохранено в ваших картинках, видео и звуках.",
  "{price} / 1,000 letters": "{price} / 1000 знаков",
- "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}."
+ "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Не удаётся связаться с компьютером. Проверьте, что он включён. Если да, включите Ghostex в разделе Системные настройки > Конфиденциальность и безопасность > Локальная сеть."
 }

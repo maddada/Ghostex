@@ -52,6 +52,25 @@ pub(crate) fn cancel_all(state: &AppState) {
     }
 }
 
+/// Whether a Settings or chat-card sign-in for `account_id` (or currently saving a sign-in for its
+/// provider) is in flight, so the recovery pass leaves running chats on that account to that
+/// sign-in's own restart.
+pub(crate) fn active_for_account(state: &AppState, account_id: &str, provider: Provider) -> bool {
+    state.accounts.setup_jobs.lock().is_ok_and(|jobs| {
+        jobs.values().any(|job| {
+            job.lock().is_ok_and(|job| {
+                let status = job.view["status"].as_str();
+                if matches!(status, Some("signingIn" | "saving"))
+                    && job.view["accountId"].as_str() == Some(account_id)
+                {
+                    return true;
+                }
+                status == Some("saving") && job.view["provider"] == json!(provider)
+            })
+        })
+    })
+}
+
 fn response(jobs: Vec<Value>) -> Value {
     json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"setupJobs":jobs})
 }
