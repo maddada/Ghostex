@@ -25,7 +25,7 @@ use super::{
 
 pub(super) type Files = BTreeMap<(Provider, PathBuf), CachedFile>;
 /// Files as they were kept, by [`name`], until a scan finds them again.
-pub(super) type Waiting = HashMap<(Provider, String), CachedFile>;
+pub(super) type Waiting = BTreeMap<(Provider, String), CachedFile>;
 
 /// Raise it when `Parser` counts Claude's or Codex's records differently or this format changes:
 /// numbers counted the old way are then read again.
