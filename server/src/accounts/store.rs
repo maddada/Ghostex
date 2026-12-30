@@ -117,6 +117,10 @@ fn stored(db: &Connection, key: &str) -> Result<Option<Registry>, DomainStateErr
     raw.map(|s| serde_json::from_str(&s).map_err(error))
         .transpose()
 }
+/// Whether Grok's accounts can be saved: not while their record can't be read ([`write`]).
+pub(super) fn keeps_grok(db: &Connection) -> bool {
+    stored(db, GROK_KEY).is_ok()
+}
 /// Splits Grok's part off `registry`, which keeps the rest.
 fn take_grok(registry: &mut Registry) -> Registry {
     let (grok, others) = std::mem::take(&mut registry.accounts)
@@ -305,6 +309,7 @@ mod tests {
             .push(account(Provider::Claude, "claude-a"));
         write(&db, &registry).unwrap();
         assert_eq!(read(&db).unwrap().accounts.len(), 1);
+        assert!(!keeps_grok(&db));
         registry.accounts.push(account(Provider::Grok, "grok_b"));
         assert!(write(&db, &registry).is_err());
         let raw: String = db
