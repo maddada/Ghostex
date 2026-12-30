@@ -1,0 +1,68 @@
+//! Sentences gxserver sends finished, read in German with the real language file.
+
+use ghostex_i18n::{install_table, set_language, string_key, tr_sent, Language};
+use std::collections::BTreeMap;
+
+fn german() -> BTreeMap<String, String> {
+    let words: BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../locales/de.json")).expect("the German words");
+    let table: BTreeMap<String, &String> = words
+        .iter()
+        .map(|(english, own)| (string_key(english), own))
+        .collect();
+    let table = serde_json::to_string(&table).expect("the table");
+    install_table(Language::German, "test", &table).expect("the German table");
+    set_language(Language::German);
+    words
+}
+
+#[test]
+fn a_sentence_with_names_in_it_is_said_in_german() {
+    let words = german();
+    // Sentence as sent, its entry in the word list, what stands in it.
+    for (sent, english, filled) in [
+        (
+            "Its updater stops running Codex sessions, so it waits until they're idle.",
+            "Its updater stops running {name} sessions, so it waits until they're idle.",
+            vec![("{name}", "Codex")],
+        ),
+        (
+            "Update asks for your password, then pacman installs codex 1.2.0 from the extra repository.",
+            "Update asks for your password, then {manager} installs {package} from the {repository} repository.",
+            vec![("{manager}", "pacman"), ("{package}", "codex 1.2.0"), ("{repository}", "extra")],
+        ),
+        (
+            "mise holds back 2.1.301 until 2027-01-03 because of your mise minimum_release_age setting (7d). Update again after that; Ghostex does not change this setting.",
+            "mise holds back {release} until {date} because of your mise minimum_release_age setting ({age}). Update again after that; Ghostex does not change this setting.",
+            vec![("{release}", "2.1.301"), ("{date}", "2027-01-03"), ("{age}", "7d")],
+        ),
+        (
+            "Theme is on from Studio, replacing off from Laptop.",
+            "{what} is {value} from {computer}, replacing {old} from {other}.",
+            vec![
+                ("{what}", "Theme"),
+                ("{value}", "on"),
+                ("{computer}", "Studio"),
+                ("{old}", "off"),
+                ("{other}", "Laptop"),
+            ],
+        ),
+        (
+            "Studio now manages Laptop",
+            "{name} now manages {computer}",
+            vec![("{name}", "Studio"), ("{computer}", "Laptop")],
+        ),
+    ] {
+        let mut expected = words[english].clone();
+        for (place, value) in filled {
+            expected = expected.replace(place, value);
+        }
+        assert_eq!(tr_sent(sent), expected, "{sent}");
+        assert_ne!(tr_sent(sent), sent);
+    }
+    // A message that is on no list, as an error can be, shows as it came.
+    assert_eq!(
+        tr_sent("fatal: not a git repository"),
+        "fatal: not a git repository"
+    );
+}

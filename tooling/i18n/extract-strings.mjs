@@ -37,6 +37,8 @@ const SOURCES = [
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-core/src/sidebar_rail.rs',
   'packages/gx-core/src/sidebar_rail_off.rs',
+  'packages/gx-core/src/sidebar_view/machine_connection.rs',
+  'packages/gx-protocol/src/download_failure.rs',
   'packages/gx-protocol/src/freefall.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
@@ -50,8 +52,8 @@ const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core
 const SENT = 'packages/i18n/src/sent.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
-/** Drawn words that look like an identifier: the unit after a number box. */
-const LOWER_CASE_WORDS = ['seconds'];
+/** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
+const LOWER_CASE_WORDS = ['seconds', 'machine username'];
 /** Each language's own name is never translated (the Language row lists them as they are). */
 const NATIVE_NAMES = new Set([
   'English',
