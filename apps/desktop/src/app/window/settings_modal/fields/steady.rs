@@ -12,7 +12,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SectionTracker;
-use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X, tooltip_text};
+use super::row::{
+    CONTROL_HEIGHT, LIST_ITEM_DOT, LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X, tooltip_text,
+};
 use super::sized_button::{SizedButtonSize, SizedButtonVariant, settings_sized_button};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Element, ElementId, Global, GlobalElementId,
@@ -165,6 +167,41 @@ pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElem
                     .rounded(px(MODAL_RADIUS_CONTROL)),
             ),
     )
+}
+
+/// [`skeleton_row`] for a `settings_list_item` without an icon: with room for its status `dot`, and
+/// for its control when it has one.
+pub(crate) fn skeleton_item(
+    p: &SettingsPalette,
+    index: usize,
+    dot: bool,
+    control: bool,
+    row: impl IntoElement,
+) -> Div {
+    let name = NAME_WIDTHS[index % NAME_WIDTHS.len()];
+    let block = || div().flex_shrink_0().bg(hsla(p.foreground_alpha(0.07)));
+    let mut line = h_flex()
+        .absolute()
+        .inset_0()
+        .items_center()
+        .px(px(ROW_PADDING_X))
+        .gap(px(ROW_GAP));
+    if dot {
+        line = line.child(block().size(px(LIST_ITEM_DOT)).rounded_full());
+    }
+    line = line.child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(waiting_bar(p, name, 18.9))
+            .child(waiting_bar(p, name + 108.0, 18.2)),
+    );
+    if control {
+        let button = block().w(px(96.0)).h(px(CONTROL_HEIGHT));
+        line = line.child(button.rounded(px(MODAL_RADIUS_CONTROL)));
+    }
+    div().relative().w_full().child(unseen(row)).child(line)
 }
 
 /// Why the page being drawn couldn't be read, for its head ([`say_unread`]).

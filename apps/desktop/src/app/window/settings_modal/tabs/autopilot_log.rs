@@ -1,9 +1,9 @@
 //! Settings > Autopilot's summary (what it did since it went on) and its log (every decision,
 //! newest first, in a dialog from the Log row's Open log), from the same `/api/autopilot` answer as the rest of the page (autopilot.rs).
 use super::super::fields::{
-    ButtonVariant, ListItemStatus, ROW_PADDING_X, open_log_dialog, settings_button,
-    settings_list_item, settings_log_dialog, settings_log_row, settings_log_row_coming,
-    settings_section, skeleton, unseen, waiting_bar, waiting_name,
+    ButtonVariant, ListItemStatus, open_log_dialog, settings_button, settings_list_item,
+    settings_log_dialog, settings_log_row, settings_log_row_coming, settings_section, skeleton,
+    skeleton_item,
 };
 use super::super::palette::SettingsPalette;
 use super::autopilot::{AutopilotTab, LOG_PAGE, list, padded_text, text, when};
@@ -37,20 +37,7 @@ fn coming_parked_row(p: &SettingsPalette, index: usize) -> AnyElement {
         Some(div().child("Note").into_any_element()),
         None,
     );
-    let bars = v_flex()
-        .absolute()
-        .inset_0()
-        .justify_center()
-        .px(px(ROW_PADDING_X))
-        .gap(px(4.0))
-        .child(waiting_name(p, index, 18.9))
-        .child(waiting_bar(p, 240.0, 18.2));
-    div()
-        .relative()
-        .w_full()
-        .child(unseen(likely))
-        .child(bars)
-        .into_any_element()
+    skeleton_item(p, index, true, false, likely).into_any_element()
 }
 
 impl AutopilotTab {
