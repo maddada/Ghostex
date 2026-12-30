@@ -133,6 +133,7 @@ impl GhostexGpuiApp {
         let list = build(
             &sources,
             spaces.as_deref(),
+            crate::app::native_sidebar::gbots_rows::gbots_on(),
             now,
             reading.as_deref(),
             archive_after_days(),

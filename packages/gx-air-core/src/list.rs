@@ -322,6 +322,8 @@ fn bots(sources: &[AirSource<'_>]) -> Vec<AirProject> {
 fn ai_chats(sources: &[AirSource<'_>]) -> Vec<AirChat> {
     let mut chats: Vec<AirChat> = sources
         .iter()
+        // Another computer's Ghostex AI has no row here, so its older chats have none either.
+        .filter(|source| source.group.remote_machine.is_none())
         .filter_map(|source| Some((source, source.group.project_context.as_ref()?)))
         .filter(|(_, own)| own.is_home || own.is_no_project)
         .flat_map(|(source, own)| source.rows.iter().map(move |row| (own, row)))
@@ -415,11 +417,13 @@ fn groups(spaces: Option<&[(String, String)]>) -> Vec<AirGroup> {
 
 /// `sources`: every project of every computer, in the sidebar's order.
 /// `spaces`: the id and name of every Space that shows, in order; `None` while Spaces are off.
+/// `gbots`: whether GBots are on here; another computer sends its own either way.
 /// `reading` is the project on screen: it doesn't go under Archived until the user leaves it.
 /// `archive_after_days`: `None` archives nothing.
 pub fn build(
     sources: &[AirSource<'_>],
     spaces: Option<&[(String, String)]>,
+    gbots: bool,
     now_ms: i64,
     reading: Option<&str>,
     archive_after_days: Option<i64>,
@@ -461,7 +465,10 @@ pub fn build(
             ..chat(row)
         }),
         ai_chats: ai_chats(sources),
-        bots: bots(sources),
+        bots: match gbots {
+            true => bots(sources),
+            false => Vec::new(),
+        },
         groups: groups(spaces),
         ..AirList::default()
     };
