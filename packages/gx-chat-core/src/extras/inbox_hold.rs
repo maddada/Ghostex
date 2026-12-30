@@ -61,7 +61,7 @@ pub fn held_places<'a>(
     (shown, waiting)
 }
 
-/// A Statuses section's bulk presses (Queue all, Dismiss all, Clear all, Approve all) reach only the
+/// A Statuses section's bulk presses (Queue all, Dismiss all, Clear all, Mark all seen) reach only the
 /// rows it draws (`drawn`): one that waits behind the pill stays.
 pub fn only_drawn<'a>(section: &mut Value, drawn: impl IntoIterator<Item = &'a Value>) {
     let (mut statuses, mut pages) = (HashSet::new(), HashSet::new());

@@ -25,6 +25,17 @@ pub(crate) const VISUAL_PAGE_ANSWERS_SUFFIX: &str = "/answers";
 /// 1 MiB is about 19 hours of nonstop dictation or 36 hours of typing into one page, so no reader reaches it, while a runaway page still cannot grow a record without end. The 64 KiB it replaced was reached by a page of long notes: the draft stopped saving and Send was refused (CDXC:SessionChat 2026-12-05 DECISION in theme.rs).
 pub(crate) const ANSWERS_BODY_MAX_BYTES: usize = 1024 * 1024;
 
+/// What the reader is told when the page still holds unsent words in Ask for changes
+/// (`changeUnsent`, change_send.rs).
+///
+/// CDXC:LivePages 2026-12-30 WHY:
+/// Issue #3505: undoing "Ask for changes" on an earlier version moves those words onto its
+/// replacement's `changeUnsent`, and sending regular answers from an already-open tab of the
+/// replacement (or from another device) answered the page and silently erased `changeUnsent`.
+/// Answering is refused with 422 (never 409, which apps treat as "already answered elsewhere")
+/// until the reader sends or explicitly discards those words.
+const UNSENT_CHANGE_REFUSAL: &str =
+    "You have unsent words in Ask for changes. Send or discard them before answering.";
 /// What the reader is told when the message their answers make is longer than a send can type
 /// into the agent.
 pub(super) const ANSWERS_TOO_LONG: &str =
@@ -233,12 +244,16 @@ async fn submit_inner(
             .is_autopilot()
             .then(|| origin.autopilot_label().to_string());
         tokio::task::spawn_blocking(move || {
-            let (mut unchanged, mut touched) = (false, false);
+            let (mut unchanged, mut touched, mut has_unsent_change) = (false, false, false);
             let compose = |record: &mut Value| {
                 if sent_from != id
                     && !super::draft_carry::takes_answers_of(&state_dir, &sent_from, &id)
                 {
                     touched = true;
+                    return None;
+                }
+                if super::change_send::unsent_words(record).is_some() {
+                    has_unsent_change = true;
                     return None;
                 }
                 if seen_only {
@@ -304,15 +319,25 @@ async fn submit_inner(
             };
             // Answered there meanwhile, by Autopilot or on another device.
             touched |= sent_from != id && matches!(stored, Err(StoreAnswersError::AlreadyAnswered(_)));
-            (stored, unchanged, touched)
+            (stored, unchanged, touched, has_unsent_change)
         })
         .await
     };
     let (stored, unchanged) = match stored {
-        Ok((_, _, true)) => {
+        Ok((_, _, true, _)) => {
             return submit_again(state, path, headers, bytes, explicit_origin).await
         }
-        Ok((stored, unchanged, false)) => (Ok(stored), unchanged),
+        Ok((_, _, false, true)) => {
+            return reply(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({
+                    "ok": false,
+                    "error": UNSENT_CHANGE_REFUSAL,
+                    "unsentChange": true,
+                }),
+            )
+        }
+        Ok((stored, unchanged, false, false)) => (Ok(stored), unchanged),
         Err(error) => (Err(error), false),
     };
     let record = match stored {
@@ -437,11 +462,6 @@ async fn submit_inner(
     let wait_for_idle =
         crate::session_chat_catch_up::chat_setting_enabled(&state.paths, "chatAnswersWaitForIdle");
     delivery::start(state.clone(), id.clone(), delivery::OWNER.to_string());
-    // A change request that was not sent is let go with the page: its notice asks for nothing now.
-    if record.get("changeUnsent").is_some() {
-        let (worker, page) = (state.clone(), id.clone());
-        tokio::task::spawn_blocking(move || super::change_send::forget_unsent(&worker, &page));
-    }
     let handed_from = (sent_from != id).then_some(sent_from);
     refresh_after_answers_with_source(state, record, answers, id, handed_from);
     // Existing clients use ok/answeredAt to close the page. deliveryPending describes where

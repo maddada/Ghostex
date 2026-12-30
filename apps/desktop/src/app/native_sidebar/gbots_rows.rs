@@ -125,28 +125,14 @@ impl NativeSidebarGroup {
     }
 }
 
-/// The small "Chief" tag after the title of a GBot chat Chief of Staff opened, in the muted text
-/// a Cloud Box row names its box with.
-pub(crate) fn opened_by_chief_tag(
-    session: &super::model::NativeSidebarSession,
-    appearance: &SidebarAppearance,
-) -> Option<AnyElement> {
-    if session.details.get("openedByChief") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    let scale = appearance.scale;
-    Some(
-        div()
-            .flex_shrink_0()
-            .px(px(4.0 * scale))
-            .rounded(px(4.0 * scale))
-            .border_1()
-            .border_color(appearance.muted.opacity(0.35))
-            .text_size(px(11.0 * scale))
-            .text_color(appearance.muted)
-            .child(ghostex_i18n::tr("Chief"))
-            .into_any_element(),
-    )
+/// The session is a chat of a GBot.
+pub(crate) fn is_gbots_chat(session: &super::model::NativeSidebarSession) -> bool {
+    session.details.get("isGbotsChat") == Some(&Value::Bool(true))
+}
+
+/// The session is a chat of a GBot that Ghostex AI opened.
+pub(crate) fn opened_by_ghostex_ai(session: &super::model::NativeSidebarSession) -> bool {
+    session.details.get("openedByChief") == Some(&Value::Bool(true))
 }
 
 /// Whether GBots are on in this computer's settings (server/src/gbots/feature.rs reads the same

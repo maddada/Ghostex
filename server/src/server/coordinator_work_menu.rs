@@ -8,7 +8,7 @@
 //! - `op: "menu"`: `kind` (`large`, `focused` or `simple`), the view the client keeps (`tab`,
 //!   `query`, `legacyOpen`) and its starred models (`favorites`); answers `{ menu }`.
 //! - `op: "pick"`: the same, plus `key` (a row of the open tab, with `effort` when the keyboard or
-//!   the Reasoning list moved one) or `trait: { id, value }` (Reasoning or Context Window); saves
+//!   the slider moved one) or `trait: { id, value }` (Reasoning or Context Window); saves
 //!   it and answers `{ pick, menu, page }` (`page` is `/api/setCoordinatorSettings`'s answer, so
 //!   the page's buttons read the new pick).
 //!

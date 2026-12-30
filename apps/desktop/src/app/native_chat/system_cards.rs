@@ -59,6 +59,7 @@ impl NativeChatView {
             }
             "advisor" => self.advisor_card(id, card, p, cx),
             "autopilot-run" => self.autopilot_run_card(id, card, p, cx),
+            "inbox-delivery" => self.inbox_delivery_card(id, message, p, cx),
             _ => self.system_marker_row(card, p),
         }
     }

@@ -33,12 +33,28 @@ impl GhostexGpuiApp {
         };
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
         let is_coord = super::threads::is_coordinator(session);
-        let crown_tooltip = (((is_coord && !session.is_chief) || (!is_coord && fold.is_some()))
+        // A GBot's chat wears no crown (icons.rs): the flower says who opened it, an agent's logo
+        // only what a click does while it folds threads.
+        let gbot_chat = super::gbots_rows::is_gbots_chat(session);
+        let from_ghostex_ai = super::gbots_rows::opened_by_ghostex_ai(session);
+        let named = (is_coord && !gbot_chat) || from_ghostex_ai;
+        let crown_tooltip = (!session.is_chief
+            && (named || fold.is_some())
             && !(delayed || closing)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none()
             && !cx.has_active_drag())
         .then(|| {
+            if gbot_chat {
+                return match (from_ghostex_ai, fold) {
+                    (true, Some(true)) => "Opened by Ghostex AI: click to show its threads",
+                    (true, Some(false)) => "Opened by Ghostex AI: click to hide its threads",
+                    (true, None) => "Opened by Ghostex AI",
+                    (false, Some(true)) => "Click to show its threads",
+                    (false, _) => "Click to hide its threads",
+                }
+                .to_string();
+            }
             if !is_coord {
                 return match fold {
                     Some(true) => "Lead: click to show its workers".to_string(),
@@ -118,6 +134,7 @@ impl GhostexGpuiApp {
             })
             .when_some(crown_tooltip, |identity, tooltip| {
                 let scale = appearance.scale;
+                let tooltip = ghostex_i18n::tr(&tooltip).to_string();
                 identity.managed_discrete_tooltip_with_placement(
                     tooltip_span.placement(),
                     appearance.tooltip_delay,

@@ -1284,9 +1284,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste or attach images), and adds
-  the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone (above the keyboard while the reader types). On a computer Submit floats at the
-  bottom, in line with the cards' right edge, and the page ends above it, so leave no space for them and put nothing fixed there. Nothing is preselected
+  the send bar: on a computer a row at the top that says how much is answered, and Send in the
+  page's bottom right corner; on a phone both flat on the bottom edge (above the keyboard while the
+  reader types). The page ends above them, so leave no space for them and put nothing fixed there. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your

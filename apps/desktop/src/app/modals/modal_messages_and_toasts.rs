@@ -338,6 +338,7 @@ impl GhostexGpuiApp {
         }
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
+        toast.start_undo_clock();
         let auto_dismiss =
             (!toast.persistent).then(|| (toast.id.clone(), toast.epoch, toast.shown_ms()));
         if let Some(existing) = self
@@ -345,35 +346,16 @@ impl GhostexGpuiApp {
             .iter_mut()
             .find(|existing| existing.id == toast.id)
         {
-            *existing = toast;
+            self.app_toast_times.replace(existing, toast);
         } else {
-            self.app_toasts.push(toast);
-        }
-        let max_visible = if sidebar {
-            GPUI_SIDEBAR_TOAST_MAX_VISIBLE
-        } else {
-            GPUI_APP_TOAST_MAX_VISIBLE
-        };
-        while self
-            .app_toasts
-            .iter()
-            .filter(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
-            .count()
-            > max_visible
-        {
-            if let Some(oldest) = self
-                .app_toasts
-                .iter()
-                .position(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
-            {
-                let removed = self.app_toasts.remove(oldest);
-                self.sidebar_toast_ids.remove(&removed.id);
-            } else {
-                break;
-            }
+            self.app_toast_times
+                .insert(&mut self.app_toasts, toast, &self.sidebar_toast_ids);
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
             self.schedule_gpui_app_toast_auto_dismiss(toast_id, epoch, duration_ms, cx);
+        }
+        if self.app_toast_times.is_held() {
+            self.pause_gpui_switch_request_toast(cx);
         }
         self.sync_gpui_app_toast_window(cx);
     }

@@ -29,6 +29,9 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let flags = &parsed.flags;
     let subcommand = parsed.rest.first().map(String::as_str).unwrap_or("list");
+    if !matches!(subcommand, "add" | "remove") {
+        super::computers::refuse_other_computer(args, &format!("ghostex link {subcommand}"))?;
+    }
     let target = parsed.rest.get(1).cloned();
     let (mut params, own_session) = session_params(flags)?;
     match subcommand {

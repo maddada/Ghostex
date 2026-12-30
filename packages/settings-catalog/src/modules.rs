@@ -591,10 +591,6 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 WORKER_NOTIFICATIONS_OPTIONS.to_json(),
             ),
             (
-                "COORDINATOR_BOARD_VIEW_OPTIONS",
-                COORDINATOR_BOARD_VIEW_OPTIONS.to_json(),
-            ),
-            (
                 "CHAT_MESSAGE_LAYOUT_OPTIONS",
                 CHAT_MESSAGE_LAYOUT_OPTIONS.to_json(),
             ),

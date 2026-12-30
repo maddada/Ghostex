@@ -160,6 +160,8 @@ SENDER BLOCK
   body. Queued messages retain the original sender block. A body that starts
   with / or ! keeps the block first instead, so the recipient never runs your
   first line as a slash or shell command; agents send has no way to send one.
+  A body that is only /compact or /clear is refused: use ghostex
+  compact-command <ref> or ghostex clear-command <ref>.
   Run from an agent session, send-session-chat-message, queue-session-chat-prompt
   and send-message to another session attach the same block, so a message
   between agents never reads as the user's own words.

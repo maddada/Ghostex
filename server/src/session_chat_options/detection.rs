@@ -369,6 +369,10 @@ pub(crate) fn acp_terminal_notice(
             // instead of switching. The words are now the ones the transcript scan calls a limit.
             // CDXC:SessionChat 2026-12-24 WHY:
             // A reply a safety check stopped is no temporary error. As an `agentError` it was drawn twice, and account recovery sent "Continue the unfinished task" a few minutes later, past a stop only the user may answer (Q2705).
+            // Only these agents' errors are retried by account recovery, which acts on it.
+            let refused = matches!(family, "claude" | "openclaude" | "codex")
+                .then(|| crate::session_chat_notice::classify_refused_request(code, message))
+                .flatten();
             let (kind, title, detail) = if lower_code
                 == ghostex_gx_chat_core::transcript::api_errors::REFUSAL_API_ERROR_CODE
             {
@@ -423,6 +427,12 @@ pub(crate) fn acp_terminal_notice(
                     rejected.title,
                     rejected.detail,
                 )
+            } else if refused.is_some_and(crate::session_chat_notice::RefusedRequest::chat_full) {
+                (
+                    crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
+                    crate::session_chat_notice::CHAT_FULL_TITLE.to_string(),
+                    "Compact it to go on, or start a new chat.".to_string(),
+                )
             } else {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR,
@@ -447,6 +457,9 @@ pub(crate) fn acp_terminal_notice(
                 )
                 .with_detail(detail)
                 .with_details(Some(message.to_string()))
+                .with_refused(refused.filter(|_| {
+                    kind == crate::session_chat_notice::SESSION_CHAT_NOTICE_AGENT_ERROR
+                }))
                 .with_actions(actions)
                 .with_input_blocking(false),
             );
@@ -1080,6 +1093,9 @@ pub fn detect_session_chat_terminal_state(
             crate::session_chat_account_sign_in::enrich_notice(
                 repository, project_id, session_id, notice,
             );
+            crate::accounts::refused_request::enrich_notice(
+                repository, project_id, session_id, notice,
+            );
         }
         /*
         CDXC:SessionStatus 2026-11-28 WHY:
@@ -1465,6 +1481,9 @@ pub fn detect_session_chat_terminal_state(
                 crate::session_chat_account_sign_in::enrich_notice(
                     repository, project_id, session_id, notice,
                 );
+                crate::accounts::refused_request::enrich_notice(
+                    repository, project_id, session_id, notice,
+                );
             }
             detection.notice = notice;
             if family == "antigravity" {
@@ -1679,6 +1698,7 @@ pub fn detect_session_chat_terminal_state(
         crate::session_chat_account_sign_in::enrich_notice(
             repository, project_id, session_id, notice,
         );
+        crate::accounts::refused_request::enrich_notice(repository, project_id, session_id, notice);
     }
     if let (Some(notice), Some(styled)) = (notice.as_mut(), styled_screen.as_deref()) {
         crate::session_chat_claude_panel::enrich_claude_panel_notice(

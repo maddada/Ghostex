@@ -24,6 +24,7 @@ fn whole() -> Vec<String> {
         "Ghostex closed while you were working. Carry on where you left off, or say you're finished.",
         "Ghostex sent this automatically after the usage limit reset. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit. Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.",
         "Continue the unfinished task from the last confirmed progress after the temporary error or usage limit. Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.",
+        "Ghostex compacted this chat because it was full and sent this automatically. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit. Check the current state first and do not repeat completed actions. If the task is already complete, report that and stop.",
         "Ghostex restarted this chat for Ghostex AI after its sign-in expired, on the same conversation. Check where you were and carry on.",
         "Ghostex Autopilot, wake 12. First read /a/README.md and /a/notes.md, then the session notes it names, then handle /a/wake-12.json. Run Ghostex's CLI as `/opt/ghostex/ghostex` (where the notes say `ghostex`): it is the one this Ghostex ships.",
         "Your memory or instructions changed; run `ghostex gbots brief` before you go on.",

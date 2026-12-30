@@ -101,7 +101,7 @@ pub(super) async fn flush_post_compaction_batch(
             })
             .collect();
         let combined = format!(
-            "Ghostex batched {count} thread updates that arrived while you were compacting:\n\n{}",
+            "Ghostex batched {count} thread updates that arrived while you were busy:\n\n{}",
             sections.join("\n\n")
         );
         let ledger_key = (coordinator.clone(), combined.clone());
@@ -192,6 +192,9 @@ pub(super) async fn flush_post_compaction_batch(
                 let _ = tokio::task::spawn_blocking(move || {
                     let mut any_auto_resolved = false;
                     for (thread, finished_text, auto_resolve_thread, gbots_finished) in to_settle {
+                        if let Ok(db) = open_gxserver_database(&settle_state.paths) {
+                            coordinators::note_report_sent(&db, &thread.key(), true);
+                        }
                         settle_report(
                             &settle_state,
                             &thread,
@@ -274,6 +277,16 @@ pub(super) async fn flush_post_compaction_batch(
                     })),
                 },
             );
+            for entry in &items {
+                if let BatchedPostCompactionItem::FinishedReport { report, .. } = entry {
+                    change_words(state, &report.thread.key(), |db, key| {
+                        if coordinators::thread_was_told(db, key, coordinators::TELL_COMMAND) {
+                            coordinators::note_report_sent(db, key, false);
+                        }
+                    })
+                    .await;
+                }
+            }
             for entry in items {
                 match entry {
                     BatchedPostCompactionItem::Note(note) => unattempted_notes.push(note),

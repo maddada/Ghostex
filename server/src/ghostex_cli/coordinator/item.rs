@@ -726,6 +726,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if let Some(what) = super::super::needs_you::review_flag(args)? {
                         params.insert("review".into(), json!(what));
                     }
+                    if switch(parsed, "lookOnly", &mut words) {
+                        params.insert("lookOnly".into(), json!(true));
+                    }
                     // `--link-purpose "<purpose>=<Live page url>"`, repeated: links the page like
                     // `--link` and says what it is, so the Finished card's button names it
                     // (server/src/coordinators/link_purpose.rs).

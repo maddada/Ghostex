@@ -132,8 +132,7 @@ pub fn takes_tool_burst(role: &ChatRole) -> bool {
 /// but not the agent's: the calls after it are a row of their own (the user's decision on
 /// `late_results.rs`).
 pub fn takes_tool_burst_row(message: &ChatMessage) -> bool {
-    (takes_tool_burst(&message.role)
-        && !crate::transcript::published_pages::is_published_page_row(message))
+    (takes_tool_burst(&message.role) && !crate::transcript::step_lines::is_placed_row(message))
         || crate::transcript::background_rows::is_background_task_row(message)
 }
 

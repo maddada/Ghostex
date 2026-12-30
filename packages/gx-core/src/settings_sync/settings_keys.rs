@@ -144,8 +144,6 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "sidebarSessionTagListItems",
 ];
 
-const COORDINATOR_KEYS: &[&str] = &["coordinatorBoardView"];
-
 /// This computer's system, as the Keybindings keys name it.
 pub fn os_name() -> &'static str {
     match Platform::current() {
@@ -184,7 +182,6 @@ pub fn category_setting_keys(prefix: &str) -> Vec<&'static str> {
         "keybindings" => std::iter::once("hotkeys")
             .chain(swipe_keys::SETTING_KEYS)
             .collect(),
-        "coordinator" => COORDINATOR_KEYS.to_vec(),
         super::EVERYTHING_ELSE_CATEGORY => super::everything_else::everything_else_keys().to_vec(),
         "spaces" => SIDEBAR_ORGANIZATION_KEYS.to_vec(),
         super::ALWAYS_CATEGORY => ALWAYS_SYNCED_KEYS.to_vec(),

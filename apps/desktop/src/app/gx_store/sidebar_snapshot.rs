@@ -1173,13 +1173,20 @@ fn build_session(
         "isGeneratingFirstPromptTitle".to_string(),
         Value::Bool(row.is_generating_first_prompt_title),
     );
-    // A GBot chat Chief of Staff opened: the row's "Chief" tag (native_sidebar/gbots_rows.rs).
+    // A GBot's chat, and whether Ghostex AI opened it: the row's icon (native_sidebar/icons.rs).
+    if row.is_gbots_chat {
+        details.insert("isGbotsChat".to_string(), Value::Bool(true));
+    }
     if row.opened_by_chief {
         details.insert("openedByChief".to_string(), Value::Bool(true));
     }
     // Its GBot's main chat and what the bot said last (native_sidebar/gbots_rows.rs).
     if row.gbots_main {
         details.insert("gbotsMain".to_string(), Value::Bool(true));
+    }
+    if row.gbots_opened_by_user {
+        let created = row.timing.created_ms.unwrap_or_default();
+        details.insert("gbotsUserOpenedMs".to_string(), Value::from(created));
     }
     if let Some((text, at)) = &row.gbots_last_message {
         details.insert("gbotsLastMessage".to_string(), Value::String(text.clone()));

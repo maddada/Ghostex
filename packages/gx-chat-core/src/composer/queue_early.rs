@@ -109,7 +109,7 @@ pub(crate) fn key(state: &ChatState, row: &QueuedPrompt) -> String {
 /// Whether gxserver can pause a row, as far as its rows tell. An empty queue does not say.
 pub(crate) fn can_pause(state: &ChatState) -> bool {
     state.composer.transport.update_queued_prompt
-        && rows(state).iter().all(|row| row.get("paused").is_some())
+        && (state.session.queue_paused || rows(state).iter().all(|row| row.get("paused").is_some()))
 }
 
 fn press_on(state: &ChatState, name: &str) -> Option<Press> {
@@ -218,7 +218,7 @@ pub(crate) fn press(
         }
         ActionKind::RemoveQueue if action.param("edit") == Some(&Value::Bool(true)) => {
             // As on a row gxserver has (`actions::remove_queue`).
-            if has_pictures {
+            if has_pictures && !state.session.queue_paused {
                 state
                     .core
                     .fail(crate::composer::actions::PICTURES_NOT_EDITED, None);

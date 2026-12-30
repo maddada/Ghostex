@@ -370,8 +370,15 @@ pub(crate) fn session_row(
         },
         None => tooltip,
     };
-    // An agent's terminal names the chat that opened it, on the card's last line.
-    let tooltip = match opened_by_title(session, &key.machine, context.store) {
+    let opened_by_chief = session
+        .gbots_chat
+        .as_ref()
+        .is_some_and(|chat| chat.opened_by == "chief");
+    // An agent's terminal names the chat that opened it, on the card's last line, and a GBot's
+    // chat says when Ghostex AI opened it.
+    let opener = opened_by_title(session, &key.machine, context.store)
+        .or_else(|| opened_by_chief.then(|| super::chief::CHIEF_TITLE.to_string()));
+    let tooltip = match opener {
         Some(title) => format!("{tooltip}\nOpened by {title}"),
         None => tooltip,
     };
@@ -460,10 +467,13 @@ pub(crate) fn session_row(
         is_autopilot_supervisor: false,
         muted: false,
         named_by_computer: false,
-        opened_by_chief: session
+        is_gbots_chat: session.gbots_chat.is_some(),
+        opened_by_chief,
+        // A computer that names no opener predates the others: the user opened it.
+        gbots_opened_by_user: session
             .gbots_chat
             .as_ref()
-            .is_some_and(|chat| chat.opened_by == "chief"),
+            .is_some_and(|chat| matches!(chat.opened_by.as_str(), "" | "user")),
         gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
         gbots_last_message: session
             .gbots_chat
@@ -617,12 +627,6 @@ pub(crate) fn session_row(
             .filter(|_| show_links)
             .map(super::links::SessionLinks::from_presentation)
             .filter(|links| !links.is_empty()),
-        forked_from_session_id: session
-            .forked_from_session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string),
         key: Some(key),
     }
 }

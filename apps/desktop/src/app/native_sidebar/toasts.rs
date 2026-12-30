@@ -8,7 +8,8 @@
 //! dot): sidebar toasts float 8px above the bottom items, inset by the sidebar's 10px side margins
 //! (so cards align with the account usage strip and bottom notice cards while the × close button
 //! hangs over its corner inside the margin), using compact vertical padding, click-to-expand
-//! descriptions, and an Undo icon button beneath the status dot so titles keep full sidebar width.
+//! descriptions (a small arrow after the text shows it, `sidebar_toast_row` in window/toast/card.rs),
+//! and an Undo icon button beneath the status dot so titles keep full sidebar width.
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, px,
