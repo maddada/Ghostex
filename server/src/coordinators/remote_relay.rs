@@ -15,8 +15,8 @@ use serde_json::{json, Map, Value};
 use super::records::SessionKey;
 use super::remote_threads::RemoteThreadKey;
 use super::state::{
-    classify_thread_session, thread_needs_user_approval, thread_wait_info, ThreadProgress,
-    ThreadState,
+    classify_thread_session, thread_needs_user_approval, thread_wait_info, turn_is_over,
+    ThreadProgress, ThreadState,
 };
 use crate::domain::{DomainRepository, DomainStateError};
 
@@ -135,7 +135,7 @@ pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, bool) {
     let card = (state == ThreadState::Waiting)
         .then(|| super::relay::relay_card(session))
         .flatten();
-    (card, state == ThreadState::Finished)
+    (card, turn_is_over(session, state))
 }
 
 /*
@@ -243,6 +243,7 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         );
     json!({
         "state": state.as_str(),
+        "turnIsOver": turn_is_over(session, state),
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,

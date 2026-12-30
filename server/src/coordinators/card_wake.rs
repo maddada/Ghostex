@@ -63,7 +63,7 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
 pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, read: Option<Value>) {
     let card = (read.as_ref()).and_then(|read| read.get("card").filter(|card| card.is_object()));
     let card = card.cloned();
-    let turn_is_over = (read.as_ref()).is_some_and(|read| read["state"] == "finished");
+    let turn_is_over = (read.as_ref()).is_some_and(|read| read["turnIsOver"] == true);
     // First: a pass that starts after this must not find the old card in the last read.
     super::note_remote_thread_read(thread, read);
     if show_card(thread, card.as_ref(), turn_is_over) {

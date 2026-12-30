@@ -316,6 +316,16 @@ fn answered_since_it_rang(session: &Value) -> Option<bool> {
     (answered_ms >= rang.timestamp_millis()).then_some(goes_on)
 }
 
+/// Whether the turn of the session's agent is known to be over, right after its card ended. That it
+/// is `state` finished is not enough: opening a chat that asks turns its activity to idle, and what
+/// was allowed there still runs.
+pub(super) fn turn_is_over(session: &Value, state: ThreadState) -> bool {
+    state == ThreadState::Finished
+        && (crate::acp::session_is_acp(session)
+            || attention_source(session).as_deref() == Some(TURN_COMPLETE_ATTENTION_SOURCE)
+            || answered_since_it_rang(session) == Some(false))
+}
+
 fn session_has_seen_working(session: &Value) -> bool {
     session
         .pointer("/runtimeSettings/agentActivity/hasSeenWorking")
