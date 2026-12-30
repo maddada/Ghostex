@@ -400,12 +400,14 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
         let call_timeout = remaining.min(Duration::from_secs(2));
         // Omit `sleepTrigger` so gxserver treats this as an explicit sleep (does not decline on
         // keep-awake leases, queued prompts, or never-prompted rows) while preserving history and
-        // queued prompts in `state.db`.
+        // queued prompts in `state.db`. Those would wake the chat right away: `holdQueueSeconds`
+        // leaves them to the older version (server/src/session_chat_queue_hold.rs).
         if crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
             "/api/sleepSession",
             &serde_json::json!({
                 "projectId": project_id,
                 "sessionId": session_id,
+                "holdQueueSeconds": 300,
             }),
             call_timeout,
         )

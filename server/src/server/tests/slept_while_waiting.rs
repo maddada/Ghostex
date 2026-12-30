@@ -85,3 +85,63 @@ async fn a_chat_ghostex_put_to_sleep_goes_on_once_its_limit_is_over() {
     // The user's own sleep stays one.
     assert!(wakes_after_sleep(false).is_null());
 }
+
+/// Whether the queue takes a waiting message up, and by that wakes its sleeping chat, after a sleep
+/// asked for with `params`.
+async fn message_wakes_after_sleep(params: Value) -> bool {
+    let chat = Chat::new("claude", json!({}));
+    crate::session_chat_queue_hold::note_sleep(
+        params.as_object().unwrap(),
+        &chat.project,
+        &chat.session,
+    );
+    let db = open_gxserver_database(&chat.state.paths).unwrap();
+    // No folder to start in: no wake here ever starts an agent, also where zmx is installed.
+    db.execute(
+        "UPDATE sessions SET lifecycleState = 'sleeping', cwd = '/nonexistent/ghostex-test' WHERE sessionId = ?1",
+        [&chat.session],
+    )
+    .unwrap();
+    crate::session_chat_queue::enqueue_session_chat_prompt(
+        &db,
+        &chat.project,
+        &chat.session,
+        "Water the tulips",
+        false,
+    )
+    .unwrap();
+    let _queue = chat.runs_queue();
+    for _ in 0..30 {
+        let waiting = chat.waiting();
+        assert_eq!(waiting.len(), 1);
+        assert!(!waiting[0].paused);
+        if waiting[0].startup_send {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    false
+}
+
+/// A downgrade puts Native chats to sleep, and their waiting messages must not start them again
+/// under the version that is about to go.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_waits_in_a_chat_that_sleeps_for_a_downgrade() {
+    assert!(!message_wakes_after_sleep(json!({ "holdQueueSeconds": 300 })).await);
+    assert!(message_wakes_after_sleep(json!({})).await);
+}
+
+#[test]
+fn the_hold_of_a_downgrade_ends_by_itself_and_with_the_next_sleep() {
+    use crate::session_chat_queue_hold::{held, note_sleep};
+    let sleep = |params: Value| note_sleep(params.as_object().unwrap(), "P-hold", "G-hold");
+    sleep(json!({ "holdQueueSeconds": 1 }));
+    assert!(held("P-hold", "G-hold"));
+    assert!(!held("P-hold", "G-other"));
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(!held("P-hold", "G-hold"));
+    sleep(json!({ "holdQueueSeconds": 300 }));
+    assert!(held("P-hold", "G-hold"));
+    sleep(json!({}));
+    assert!(!held("P-hold", "G-hold"));
+}

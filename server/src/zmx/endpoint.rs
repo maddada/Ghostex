@@ -815,6 +815,11 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 }
             }
             let target_lifecycle = if endpoint_path == "/api/sleepSession" {
+                crate::session_chat_queue_hold::note_sleep(
+                    params,
+                    &lifecycle.project_id,
+                    &lifecycle.session_id,
+                );
                 "sleeping"
             } else {
                 "stopped"
