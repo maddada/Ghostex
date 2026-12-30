@@ -769,12 +769,8 @@ impl NativeChatView {
         }
         let has_error_banner = !maximized && !errors.is_empty();
         // A coordinator's dock (work_cards/), built after errors so it knows whether an error
-        // banner is shown above it: with a dock the status rides on its header bar
-        // (`work_dock_header`) and has no bar of its own.
-        //
-        // CDXC:Coordinators 2026-11-11 DECISION:
-        // User, picking on the chat box bars page: "A. The status joins the dock's quiet line",
-        // always on that bar while the chat has a dock; a chat with no dock keeps its own bar.
+        // banner is shown above it: with a dock the status is a plain line above it
+        // (`render_activity_line`, with the user's decision); a chat with no dock keeps its own bar.
         // A question takes the box's and the Inbox's place (below).
         let inbox_shown = !maximized
             && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
@@ -798,8 +794,11 @@ impl NativeChatView {
         // extras/dock_stack.rs), the one bar above the box.
         let card_above_box = working_card.is_some();
         // The last transcript row's own gap is the space above the card (working_card.rs), when
-        // the working card is the top element in the stack.
-        footer = footer.when(card_above_box && errors.is_empty(), |this| this.pt_0());
+        // the working card, or the Inbox's activity line, is the top element in the stack.
+        footer = footer.when(
+            (card_above_box || dock.is_some()) && errors.is_empty(),
+            |this| this.pt_0(),
+        );
         // The working card joins the stack under the dock (below), so it can sit between the dock
         // and the box.
         let mut working_card = working_card;
@@ -853,21 +852,16 @@ impl NativeChatView {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
-        // which sits above the working card, so the order over the box is: transcript, errors,
-        // dock, working card, interactive cards, then the box. With no dock (none, stepped aside
-        // for a long message, or the Work panel docked beside the chat) the working card stays
-        // below any errors.
-        //
-        // CDXC:Coordinators 2026-11-10 DECISION:
-        // User, of the "Worked for 34s · ... updated" bar above the dock: "please i beg you. move
-        // this bar which shows how long we worked for etc to be below the work items cards
-        // please". The gaps stay the stack's own.
+        // so the order over the box is: transcript, errors, the activity line, dock, interactive
+        // cards, then the box. With no dock the working card stands in its place.
         let dock_shown = dock.is_some();
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
+        let activity = dock_shown.then(|| self.render_activity_line(p, cx));
         footer = footer
             .children(self.card_run_around("chat-errors", errors, p, cx))
             .children(extension_slots)
+            .children(activity)
             .children(dock)
             .children(working_card.take());
         self.sync_files_links_menu(window, cx);

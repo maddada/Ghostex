@@ -36,6 +36,12 @@ pub(super) const WORKING_CARD_GAP: f32 = 9.0;
 /// The line's height (unscaled), the pills' 22px it was sized for, so the bar keeps its height.
 const LINE_HEIGHT: f32 = 22.0;
 
+/// How much of the stack's gap the activity line above the Inbox gives up (unscaled).
+const ACTIVITY_LINE_PULL: f32 = 5.0;
+
+/// What the activity line and its gap take above the Inbox (unscaled; the stack's gap is 8).
+pub(super) const ACTIVITY_LINE_ROOM: f32 = LINE_HEIGHT + 8.0 - ACTIVITY_LINE_PULL;
+
 /// How long a finished turn's "Worked for" line stays, in ms (`worked_line_spent`).
 const WORKED_LINE_MS: i64 = 60_000;
 
@@ -60,10 +66,10 @@ impl NativeChatView {
             && !self.worked_line_spent()
     }
 
-    /// The status the dock's header bar carries instead of the card (work_cards/
-    /// `work_dock_header`): the card's value when it would show above the chat box, `None` when
-    /// it would not.
-    pub(super) fn dock_status_card(&self) -> Option<Value> {
+    /// The status the activity line above the Inbox shows instead of the card
+    /// (`render_activity_line`): the card's value when it would show above the chat box, `None`
+    /// when it would not.
+    fn dock_status_card(&self) -> Option<Value> {
         let card = &self.snapshot["workingCard"];
         (card["visible"] == true && !self.worked_line_spent()).then(|| card.clone())
     }
@@ -177,10 +183,61 @@ impl NativeChatView {
         self.working_line(card, true, p, cx)
     }
 
-    /// The status line as the dock's header bar carries it (work_cards/header.rs `work_dock_header`): the
-    /// capsule's spark and words without the capsule's own padding, cut with an ellipsis before
-    /// anything beside it would be overlapped.
-    pub(super) fn working_line_in_bar(
+    /// The agent's activity on a plain line of its own above the Inbox, always there while the chat
+    /// has one, wherever the Inbox is: the spark and its words while working, the check and "Worked
+    /// for 26s" when done, a circle and "Idle" otherwise. While the Inbox is shut it says "Can't
+    /// reach <computer>" there instead (work_cards/computer_row.rs).
+    ///
+    /// CDXC:Coordinators 2026-12-30 DECISION:
+    /// User, picking on the activity's pages: "The one I like the most I think B [on its own line],
+    /// but Should be above the inbox", then the look "Plain line": no fill, border or button.
+    /// Supersedes 2026-11-11's "The status joins the dock's quiet line" and, for a chat with an
+    /// Inbox, 2026-11-10's "move this bar which shows how long we worked for etc to be below the
+    /// work items cards". A chat with no Inbox keeps its own card (`render_working_card`).
+    pub(super) fn render_activity_line(
+        &self,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let computer = self.computer_row_while_inbox_shut();
+        let status = self.dock_status_card();
+        let label = match (&computer, &status) {
+            (Some(row), _) => text(row, "title"),
+            (None, Some(card)) => text(card, "ariaLabel"),
+            (None, None) => "Idle".to_string(),
+        };
+        let line = match (&computer, &status) {
+            (Some(row), _) => Some(self.computer_line_in_bar(row, p, cx)),
+            (None, Some(card)) => Some(self.working_line_in_bar(card, p, cx)),
+            // A working agent with no line to show yet: it never says Idle.
+            (None, None) if self.snapshot["workingCard"]["working"] == true => None,
+            (None, None) => Some(idle_line_in_bar(p)),
+        };
+        div()
+            .id("chat-activity-line")
+            .role(gpui::Role::Status)
+            .aria_label(label)
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .h(px(LINE_HEIGHT * s))
+            // Closer to the Inbox than the stack's gap, so the two read as one block.
+            .mb(px(-ACTIVITY_LINE_PULL * s))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            // Its mark stands over the Inbox's icon, inside the card's border.
+            .pl(px(1.0 + (12.0 - (VISUAL.spark_box - 14.0) / 2.0) * s))
+            .pr(px(12.0 * s))
+            .text_color(p.card_muted)
+            .children(line)
+            .into_any_element()
+    }
+
+    /// The status line as the activity line above the Inbox shows it (`render_activity_line`): the
+    /// capsule's spark and words without the capsule's own padding, cut with an ellipsis at the end.
+    fn working_line_in_bar(
         &self,
         card: &Value,
         p: &ChatAppearance,
@@ -474,9 +531,9 @@ pub(super) fn working_line_lead(
     }
 }
 
-/// The dock header bar's status while the agent has not started or its "Worked for" minute is up:
-/// the worked line's look with a plain circle and "Idle", so the bar's left side is never empty.
-pub(super) fn idle_line_in_bar(p: &ChatAppearance) -> AnyElement {
+/// The activity line while the agent has not started or its "Worked for" minute is up: the worked
+/// line's look with a plain circle and "Idle", so the line is never empty.
+fn idle_line_in_bar(p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
         .id("chat-working-card-header")
@@ -653,7 +710,7 @@ impl NativeChatView {
     /// no rounded box until the capsule records one.
     ///
     /// CDXC:SessionChat 2026-11-11 WHY:
-    /// Since main's coordinator dock (merged 2026-11-11), the working line also rides on the dock's header bar (`working_line_in_bar`, work_cards/), where nothing rounded clips it: only that bar's status column clips it, square. The lifted spark kept the capsule's rounded box from the last time the capsule drew, so in a dock it would have been placed against a box that was no longer there. The box is forgotten here and only the capsule records it again (`render_working_card`), so in the bar the spark is clipped as it is in place.
+    /// Since main's coordinator dock (merged 2026-11-11), the working line also stands outside its capsule (since 2026-12-30 on `render_activity_line` above the Inbox), where nothing rounded clips it: only that line clips it, square. The lifted spark kept the capsule's rounded box from the last time the capsule drew, so in a dock it would have been placed against a box that was no longer there. The box is forgotten here and only the capsule records it again (`render_working_card`), so on that line the spark is clipped as it is in place.
     pub(super) fn reset_working_lifts(&self) {
         self.indicator_overlay
             .set(indicator_overlay::WORKING_LEAD, None);

@@ -128,8 +128,22 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// The folded Inbox bar's status while the chat's computer can't be reached.
-    pub(super) fn computer_line_in_bar(
+    /// The Inbox's row about the chat's computer while its list is shut, so the activity line above
+    /// it says so instead.
+    pub(in crate::app::native_chat) fn computer_row_while_inbox_shut(&self) -> Option<Value> {
+        if self.board.dock_open_drawn {
+            return None;
+        }
+        (self.snapshot["workDock"]["rows"]
+            .as_array()
+            .into_iter()
+            .flatten())
+        .find(|row| row["kind"] == "computer")
+        .cloned()
+    }
+
+    /// The activity line's words while the chat's computer can't be reached.
+    pub(in crate::app::native_chat) fn computer_line_in_bar(
         &self,
         row: &Value,
         p: &ChatAppearance,
