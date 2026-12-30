@@ -418,7 +418,7 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 ### Updates
 
 - **Update all** `updatesUpdateAll` (Settings UI row without a settings key; use `ghostex settings open`): Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.
-- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
+- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
 - **Check now** `updatesCheckNow` (Settings UI row without a settings key; use `ghostex settings open`): Checks everything for a newer version now (Ghostex, agents, tools and extensions), whatever Checking for updates says.
 ### Up to date
 

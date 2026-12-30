@@ -730,10 +730,11 @@ A much simpler outside for the same Ghostex window: your bots and projects on th
 Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Claude/Codex Swap, Cua Driver, SpaceO, installed tools, Hex, extensions, `code-server`, CEF runtime, and the Easy Connect helper.
 
 - **Open / enable**: **Settings > Updates** (`ghostex settings open --tab updates`) or the down-arrow update button that shows while an update is waiting: in the header in Classic; in Flow at the top right of the pane you are in, left of its three dots (no pane shows it while a full page such as the Inbox is open).
-- **Key capabilities**: Per-category check intervals (`updatesCheckGhostex|Agents|Tools|Extensions`), **Download proxy** (`downloadProxy`, `downloadProxyUrl`), **Machine picker** + **Update all machines**, **Not installed** one-click installer list, **Update all** (restarts updated agents into the same chat once idle; Ghostex updates last without stopping agents), per-card **Auto-update** (off by default), and Linux package-manager agent updates (`pacman`/`apt`/`dnf`, plus **Switch, no more passwords** / `ghostex agent-cli switch-install <agent>`).
+- **Key capabilities**: Per-category check intervals (`updatesCheckGhostex|Agents|Tools|Extensions`), **Download proxy** (`downloadProxy`, `downloadProxyUrl`), **Machine picker** + **Update all machines**, **Not installed** one-click installer list, **Update all** (restarts updated agents into the same chat once idle; Ghostex updates last without stopping agents), per-card **Auto-update** (off by default; Ghostex itself waits until you're away and no agent is working), and Linux package-manager agent updates (`pacman`/`apt`/`dnf`, plus **Switch, no more passwords** / `ghostex agent-cli switch-install <agent>`).
 - **CLI & settings**: `ghostex app-update status|check|install|auto|restart`, `ghostex agent-cli update|switch-install <agent>`. Settings: `updatesCheck*`, `downloadProxy`, `downloadProxyUrl`.
 - **Gotchas**:
   - Disabled agents and Hex are never auto-updated or installed by **Update all**.
+  - In native Windows (not with WSL) an update of Ghostex ends running terminals and agents; chats, projects and settings stay. At that computer the update window says first how many end.
   - On Linux, system-package agents have no Auto-update switch until switched to the home-folder installer.
 
 ### What's New

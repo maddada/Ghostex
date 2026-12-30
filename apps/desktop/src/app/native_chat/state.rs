@@ -836,6 +836,15 @@ pub(crate) struct NativeChatView {
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
 
 impl NativeChatView {
+    /// Whether this chat currently has an open floating card, question modal, secret request, or
+    /// Catch up panel on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_card_or_question(&self) -> bool {
+        self.board.dock_modal.is_some()
+            || self.inbox_catch_up().is_object()
+            || self.secret_request_open()
+    }
+
     pub(crate) fn new(config: NativeChatConfig, cx: &mut Context<Self>) -> Self {
         super::fonts::register(cx);
         super::keyboard::register(cx);
