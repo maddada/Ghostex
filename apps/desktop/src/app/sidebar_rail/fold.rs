@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, deferred, div, px,
+    AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window, deferred, div,
+    px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{ElementExt as _, h_flex, v_flex};
 
 use super::model::*;
 use super::render::{RAIL_SLOT, rail_drop_slot};
@@ -19,12 +20,13 @@ use crate::app::helpers::*;
 use crate::app::native_sidebar::appearance::SidebarAppearance;
 use crate::app::panel_motion::{PanelFrame, PanelMotion};
 
-/// How long the pointer is off the rail before the opened icons close by themselves.
-const RAIL_FOLD_CLOSE_AFTER: Duration = Duration::from_secs(8);
-/// How often an open fold checks whether it is still in use.
-const RAIL_FOLD_TICK: Duration = Duration::from_millis(250);
+/// How long after the last thing that held them the opened icons close: enough for a slip over the
+/// rail's edge, and for the way to its second column or to a menu.
+const RAIL_FOLD_GRACE: Duration = Duration::from_millis(200);
 /// How long a dragged icon rests on the arrow before the rest opens under it.
 const RAIL_FOLD_DRAG_DWELL: Duration = Duration::from_millis(400);
+/// The arrow's name among the rail's focus handles.
+const RAIL_ARROW: &str = "arrow";
 /// Around the icons of the second column.
 const RAIL_SPILL_PAD: f32 = 4.0;
 
@@ -36,16 +38,81 @@ pub(crate) struct RailFold {
     /// in the window's saved layout).
     pub(super) pinned: bool,
     motion: PanelMotion,
-    /// The pointer is on the rail, or on the second column beside it.
+    /// The rail is hovered, for the hidden sidebar's reveal (host.rs).
     pub(super) rail_hovered: bool,
-    pub(super) spill_hovered: bool,
-    /// Since when nothing has held the fold open.
-    idle_since: Option<web_time::Instant>,
-    /// Counts openings, so the watch of an earlier one ends.
-    watch: u64,
+    /// The pointer is on the rail or on the second column beside it.
+    pointer_on: bool,
+    /// Where the second column is drawn, while it is.
+    pub(super) spill_frame: RailBounds,
+    /// The panel or card opened last from one of the rail's icons, until it is closed.
+    #[cfg(not(ghostex_web))]
+    pub(super) card: Option<super::host::RailCard>,
+    /// The rail button that had the keyboard before the pointer opened the icons: left there, it
+    /// holds nothing.
+    focus_before: Option<FocusHandle>,
+    /// The wait before the opened icons close, while nothing holds them.
+    leaving: Option<Task<()>>,
     /// A dragged icon is on the arrow; the count tells its wait from an earlier one.
     drag_waiting: bool,
     drag_wait: u64,
+}
+
+/// What can hold the opened icons.
+#[derive(Clone, Copy, Default)]
+struct RailFoldHolds {
+    /// A menu of the rail's: any right-click menu, ⋯ and what opens from its rows, Remote screen.
+    menu: bool,
+    /// A panel of ⋯'s, or the Theme editor beside its button.
+    card: bool,
+    drag: bool,
+    window_active: bool,
+    pointer: bool,
+    /// The keyboard is on a button of the rail.
+    focus: bool,
+}
+
+impl RailFoldHolds {
+    /// What belongs to the rail holds in any case (some of it is a window of its own, which takes
+    /// the main window's focus), the pointer and the keyboard only in the window in use.
+    fn any(self) -> bool {
+        self.menu || self.card || self.drag || (self.window_active && (self.pointer || self.focus))
+    }
+}
+
+#[test]
+fn rail_fold_is_held_by_what_belongs_to_it_and_by_use_of_its_window() {
+    let none = RailFoldHolds::default();
+    let active = RailFoldHolds {
+        window_active: true,
+        ..none
+    };
+    assert!(!none.any() && !active.any());
+    for used in [
+        RailFoldHolds {
+            pointer: true,
+            ..none
+        },
+        RailFoldHolds {
+            focus: true,
+            ..none
+        },
+    ] {
+        assert!(!used.any());
+        assert!(
+            RailFoldHolds {
+                window_active: true,
+                ..used
+            }
+            .any()
+        );
+    }
+    for own in [
+        RailFoldHolds { menu: true, ..none },
+        RailFoldHolds { card: true, ..none },
+        RailFoldHolds { drag: true, ..none },
+    ] {
+        assert!(own.any());
+    }
 }
 
 impl RailFold {
@@ -68,8 +135,8 @@ impl RailFold {
 
 impl GhostexGpuiApp {
     /// The hidden sidebar must not float out now: a menu of the rail's is open (its reasons are on
-    /// `hold_sidebar_rail_reveal_for_menu` in host.rs), or the rail's other icons are, for the few
-    /// seconds they stay. Icons pinned open stay for good, so they hold nothing. The panel of what
+    /// `hold_sidebar_rail_reveal_for_menu` in host.rs), or the rail's other icons are, for as long
+    /// as they stay. Icons pinned open stay for good, so they hold nothing. The panel of what
     /// a Space holds (native_sidebar/flow/space_panel.rs) is where the sidebar would come.
     pub(crate) fn sidebar_rail_holds_reveal(&self) -> bool {
         #[cfg(not(ghostex_web))]
@@ -96,7 +163,6 @@ impl GhostexGpuiApp {
         self.hold_sidebar_rail_reveal_for_menu(cx);
         #[cfg(ghostex_web)]
         self.web_close_floating_reveal(cx);
-        self.watch_sidebar_rail_fold(cx);
         cx.notify();
     }
 
@@ -107,8 +173,7 @@ impl GhostexGpuiApp {
         }
         fold.open = false;
         let was_pinned = std::mem::take(&mut fold.pinned);
-        fold.spill_hovered = false;
-        fold.watch += 1;
+        fold.leaving = None;
         if was_pinned {
             self.persist_shell_layout_state();
         }
@@ -117,57 +182,130 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Something was picked on the rail or in ⋯: the opened icons are done, unless pinned open.
-    pub(super) fn sidebar_rail_picked(&mut self, cx: &mut Context<Self>) {
-        if !self.sidebar_rail.fold.pinned {
-            self.close_sidebar_rail_fold(cx);
+    /// Whether something keeps the opened icons out now.
+    fn sidebar_rail_fold_held(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        #[cfg(not(ghostex_web))]
+        let card = self.sidebar_rail_card_open();
+        #[cfg(ghostex_web)]
+        let card = false;
+        let focus = self
+            .sidebar_rail
+            .focused(window)
+            .is_some_and(|focus| self.sidebar_rail.fold.focus_before != Some(focus));
+        RailFoldHolds {
+            menu: self.sidebar_rail_has_menu(),
+            card,
+            drag: cx.has_active_drag(),
+            window_active: window.is_window_active(),
+            pointer: self.sidebar_rail.fold.pointer_on,
+            focus,
         }
+        .any()
     }
 
-    /// Closes the fold once nothing has held it for `RAIL_FOLD_CLOSE_AFTER`: not the pointer on
-    /// it, a drag, or a menu of the rail's.
-    fn watch_sidebar_rail_fold(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_rail.fold.idle_since = None;
-        self.sidebar_rail.fold.watch += 1;
-        let watch = self.sidebar_rail.fold.watch;
-        cx.spawn(async move |app, cx| {
-            loop {
-                cx.background_executor().timer(RAIL_FOLD_TICK).await;
-                let watching = app.update(cx, |app, cx| {
-                    let has_menu = app.sidebar_rail_has_menu();
-                    let fold = &mut app.sidebar_rail.fold;
-                    if fold.watch != watch {
-                        return false;
+    /// Called with every draw of the window and as the pointer comes and goes: all that can hold
+    /// the opened icons redraws the window when it ends. They close `RAIL_FOLD_GRACE` after the
+    /// last of it did, unless something holds them again by then.
+    ///
+    /// CDXC:Sidebar 2026-12-30 DECISION:
+    /// User: "for the stuff here in the rail please keep them expanded as long as i keep hovering on the rail and collapse them right after i stop interacting with the rail or with stuff related to the rail like the context menus or the 3 dots menu there (or if menus about stuff that's below that expand is open we keep it expanded basically) / i hate that rail remains expanded for very long needlessly". So a pick closes nothing while the pointer stays on the rail. Supersedes the close after a pick and the 8 seconds of 2026-12-22 (gx-core `RAIL_KEPT_SETTINGS_KEY`).
+    pub(super) fn settle_sidebar_rail_fold(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let RailFold { open, pinned, .. } = self.sidebar_rail.fold;
+        if !open || pinned || self.sidebar_rail_fold_held(window, cx) {
+            self.sidebar_rail.fold.leaving = None;
+            return;
+        }
+        if self.sidebar_rail.fold.leaving.is_some() {
+            return;
+        }
+        self.sidebar_rail.fold.leaving = Some(cx.spawn_in(window, async move |app, cx| {
+            cx.background_executor().timer(RAIL_FOLD_GRACE).await;
+            let _ = cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.sidebar_rail.fold.leaving = None;
+                    if !app.sidebar_rail.fold.pinned && !app.sidebar_rail_fold_held(window, cx) {
+                        app.close_sidebar_rail_fold(cx);
                     }
-                    if fold.rail_hovered || fold.spill_hovered || has_menu || cx.has_active_drag() {
-                        fold.idle_since = None;
-                        return true;
-                    }
-                    let since = *fold.idle_since.get_or_insert_with(web_time::Instant::now);
-                    if since.elapsed() < RAIL_FOLD_CLOSE_AFTER {
-                        return true;
-                    }
-                    app.close_sidebar_rail_fold(cx);
-                    false
+                })
+            });
+        }));
+    }
+
+    /// Follows the pointer onto and off the rail and its second column.
+    ///
+    /// CDXC:Sidebar 2026-12-30 WHY:
+    /// By its place, not with `on_hover`: that also ends while the pointer rests there, at a key press, over a button that occludes the rail (Toggle sidebar on Windows) and under a menu.
+    pub(super) fn render_sidebar_rail_pointer_watch(&self, cx: &mut Context<Self>) -> AnyElement {
+        let rail = self.sidebar_rail.frame.clone();
+        let spill = self.sidebar_rail.fold.spill_frame.clone();
+        let app = cx.weak_entity();
+        let note = std::rc::Rc::new(
+            move |at: Option<gpui::Point<gpui::Pixels>>,
+                  window: &mut Window,
+                  cx: &mut gpui::App| {
+                let on = at.is_some_and(|at| {
+                    // The rail's column runs on over its frame, to the window's top.
+                    rail.get().is_some_and(|rail| {
+                        (rail.left()..rail.right()).contains(&at.x) && at.y < rail.bottom()
+                    }) || spill.get().is_some_and(|spill| spill.contains(&at))
                 });
-                if !watching.unwrap_or(false) {
-                    return;
-                }
-            }
-        })
-        .detach();
+                let _ = app.update(cx, |app, cx| {
+                    if app.sidebar_rail.fold.pointer_on != on {
+                        app.sidebar_rail.fold.pointer_on = on;
+                        app.settle_sidebar_rail_fold(window, cx);
+                    }
+                });
+            },
+        );
+        gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _| {
+                let left = note.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        note(Some(event.position), window, cx);
+                    }
+                });
+                window.on_mouse_event(move |event: &gpui::MouseExitEvent, phase, window, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        // Windows also reports a leave onto the window's own drag band, which the
+                        // rail's top is.
+                        let at = cfg!(target_os = "windows").then_some(event.position);
+                        left(at, window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
     }
 
     /// The button's press: opens the icons, then pins them open, then folds them.
-    fn press_sidebar_rail_fold(&mut self, cx: &mut Context<Self>) {
-        let fold = &mut self.sidebar_rail.fold;
-        if !fold.open {
+    fn press_sidebar_rail_fold(
+        &mut self,
+        event: &gpui::ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.sidebar_rail.fold.open {
+            self.sidebar_rail.fold.focus_before = None;
+            if matches!(event, gpui::ClickEvent::Keyboard(_)) {
+                // A screen reader presses it without the keyboard on it.
+                self.sidebar_rail
+                    .focus_handle(RAIL_ARROW, cx)
+                    .focus(window, cx);
+            } else {
+                self.sidebar_rail.fold.focus_before = self.sidebar_rail.focused(window);
+            }
             self.open_sidebar_rail_fold(cx);
-        } else if fold.pinned {
+            return;
+        }
+        let fold = &mut self.sidebar_rail.fold;
+        if fold.pinned {
             self.close_sidebar_rail_fold(cx);
         } else {
             fold.pinned = true;
-            fold.watch += 1;
             self.persist_shell_layout_state();
             cx.notify();
         }
@@ -180,7 +318,12 @@ impl GhostexGpuiApp {
     }
 
     /// A dragged icon moved while the arrow shows: resting on it opens the rest.
-    fn sidebar_rail_dragged_over_arrow(&mut self, over: bool, cx: &mut Context<Self>) {
+    fn sidebar_rail_dragged_over_arrow(
+        &mut self,
+        over: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let fold = &mut self.sidebar_rail.fold;
         if fold.drag_waiting == over {
             return;
@@ -191,6 +334,7 @@ impl GhostexGpuiApp {
             return;
         }
         let wait = fold.drag_wait;
+        self.sidebar_rail.fold.focus_before = self.sidebar_rail.focused(window);
         cx.spawn(async move |app, cx| {
             cx.background_executor().timer(RAIL_FOLD_DRAG_DWELL).await;
             let _ = app.update(cx, |app, cx| {
@@ -248,54 +392,58 @@ impl GhostexGpuiApp {
                     .child(titlebar_svg_icon(path, RAIL_ICON, appearance.chrome_icon))
             })
         };
-        let arrow = rail_plain_button("ghostex-gpui-sidebar-rail-arrow", appearance)
-            .role(gpui::Role::Button)
-            .aria_label(label)
-            .aria_expanded(open)
-            .when(pinned, |button| button.bg(selected))
-            .hover(move |button| button.bg(hover))
-            .children(icon("titlebar/chevron-down.svg", 1.0 - opened))
-            .children(icon(
-                if pinned {
-                    "titlebar/pin-filled.svg"
-                } else {
-                    "titlebar/pin-outline.svg"
-                },
-                opened,
-            ))
-            .when(dot && !open, |button| button.child(rail_attention_dot()))
-            .on_click(cx.listener(|app, _, _, cx| {
+        let arrow = rail_plain_button(
+            "ghostex-gpui-sidebar-rail-arrow",
+            &self.sidebar_rail.focus_handle(RAIL_ARROW, cx),
+            appearance,
+        )
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .aria_expanded(open)
+        .when(pinned, |button| button.bg(selected))
+        .hover(move |button| button.bg(hover))
+        .children(icon("titlebar/chevron-down.svg", 1.0 - opened))
+        .children(icon(
+            if pinned {
+                "titlebar/pin-filled.svg"
+            } else {
+                "titlebar/pin-outline.svg"
+            },
+            opened,
+        ))
+        .when(dot && !open, |button| button.child(rail_attention_dot()))
+        .on_click(cx.listener(|app, event, window, cx| {
+            cx.stop_propagation();
+            app.press_sidebar_rail_fold(event, window, cx);
+        }))
+        // Escape folds what is only open for a while; pinned, the press does.
+        .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
+            let fold = &app.sidebar_rail.fold;
+            if event.keystroke.key == "escape" && fold.open && !fold.pinned {
                 cx.stop_propagation();
-                app.press_sidebar_rail_fold(cx);
-            }))
-            // Escape folds what is only open for a while; pinned, the press does.
-            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, _, cx| {
-                let fold = &app.sidebar_rail.fold;
-                if event.keystroke.key == "escape" && fold.open && !fold.pinned {
-                    cx.stop_propagation();
-                    app.close_sidebar_rail_fold(cx);
-                }
-            }))
-            .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .when(!cfg!(ghostex_web), |button| {
-                button.on_drag_move(cx.listener(
-                    |app, event: &gpui::DragMoveEvent<DraggedRailItem>, _, cx| {
-                        let over = event.bounds.contains(&event.event.position);
-                        app.sidebar_rail_dragged_over_arrow(over, cx);
-                    },
-                ))
-            })
-            .rail_tooltip(
-                move |window, cx| {
-                    crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
-                        tooltip.clone(),
-                        window,
-                        cx,
-                    )
+                app.close_sidebar_rail_fold(cx);
+            }
+        }))
+        .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .when(!cfg!(ghostex_web), |button| {
+            button.on_drag_move(cx.listener(
+                |app, event: &gpui::DragMoveEvent<DraggedRailItem>, window, cx| {
+                    let over = event.bounds.contains(&event.event.position);
+                    app.sidebar_rail_dragged_over_arrow(over, window, cx);
                 },
-                cx,
-            )
-            .into_any_element();
+            ))
+        })
+        .rail_tooltip(
+            move |window, cx| {
+                crate::app::native_sidebar::link_chips::sidebar_style_tooltip(
+                    tooltip.clone(),
+                    window,
+                    cx,
+                )
+            },
+            cx,
+        )
+        .into_any_element();
         rail_drop_slot(arrow, Some(drop_target), cx)
     }
 
@@ -309,7 +457,6 @@ impl GhostexGpuiApp {
         top: f32,
         rail_height: f32,
         window: &Window,
-        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if entries.is_empty() {
             return None;
@@ -337,6 +484,7 @@ impl GhostexGpuiApp {
             .min(rail_height - height - RAIL_GAP)
             .max(RAIL_GAP);
         let radius = px(RAIL_BUTTON_RADIUS + RAIL_SPILL_PAD);
+        let spill_frame = self.sidebar_rail.fold.spill_frame.clone();
         let fill = titlebar_popup_menu_background();
         let backdrop = floating_glass_active(window)
             .then(|| {
@@ -364,9 +512,7 @@ impl GhostexGpuiApp {
                     .when(backdrop.is_none(), |spill| spill.bg(fill))
                     .children(backdrop)
                     .child(crate::app::element::page_cover())
-                    .on_hover(cx.listener(|app, hovered: &bool, _, _| {
-                        app.sidebar_rail.fold.spill_hovered = *hovered;
-                    }))
+                    .on_prepaint(move |rect, _, _| spill_frame.set(Some(rect)))
                     .child(
                         h_flex()
                             .items_start()
@@ -386,13 +532,13 @@ impl GhostexGpuiApp {
 /// reach until it is pressed; a click leaves the focus where it was, such as in the chat box.
 fn rail_plain_button(
     id: &'static str,
+    focus: &FocusHandle,
     appearance: &SidebarAppearance,
 ) -> gpui::Stateful<gpui::Div> {
     let ring = appearance.ring;
     div()
         .id(id)
-        .focusable()
-        .tab_stop(true)
+        .track_focus(focus)
         .focus_visible(move |button| {
             button.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
                 ring, 1., true,
