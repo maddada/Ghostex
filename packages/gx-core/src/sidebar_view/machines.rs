@@ -44,6 +44,12 @@ pub(super) fn is_out_of_reach(store: &PresentationStore, machine: &MachineId) ->
 /// User (Q3581, picked "Also when it's finished", issue #3225): Ghostex AI's one row shows the most urgent dot of the Ghostex AIs on the other computers: red, pink, and blue when it has finished. The pill above the chat box and that computer in its list show the same dot, and opening the chat clears it. It keeps the one row of 2026-12-28 (`one_ghostex_ai_row` in chief.rs), which had dropped the other computers' status with their rows.
 /// SEE-ALSO: apps/desktop/src/app/native_chat/where_pill.rs (the pill), apps/mobile/app/src/contract/chief.ts (the phone's twin).
 pub fn ghostex_ai_status(store: &PresentationStore, machine: &MachineId) -> Option<TileStatus> {
+    ghostex_ai_activity(store, machine).filter(|status| *status != TileStatus::Working)
+}
+
+/// [`ghostex_ai_status`] with its work: `Working` while it works, also while its finished turn waits
+/// for its workers. What the pill's list says beside each computer.
+pub fn ghostex_ai_activity(store: &PresentationStore, machine: &MachineId) -> Option<TileStatus> {
     if is_out_of_reach(store, machine) {
         return None;
     }
@@ -72,15 +78,18 @@ pub fn ghostex_ai_status(store: &PresentationStore, machine: &MachineId) -> Opti
         session.activity.as_str(),
         false,
     )
-    .filter(|status| *status != TileStatus::Working)
     // Its finished turn waits for its workers here too, as on its own row (`hold_finished_turn`).
-    .filter(|status| {
+    .map(|status| {
         let key = SessionKey {
             machine: machine.clone(),
             project_id: session.project_id.clone(),
             session_id: session.session_id.clone(),
         };
-        *status != TileStatus::Attention || !finished_turn_waits_for_crew(store, &key, &session)
+        if status == TileStatus::Attention && finished_turn_waits_for_crew(store, &key, &session) {
+            TileStatus::Working
+        } else {
+            status
+        }
     })
 }
 

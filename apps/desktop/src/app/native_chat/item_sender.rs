@@ -223,7 +223,7 @@ impl NativeChatView {
                 .pl(px(7.0 * s))
                 .pr(px(3.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
                 .text_size(px(13.0 * s))

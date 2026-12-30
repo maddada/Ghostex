@@ -220,7 +220,8 @@ pub use crate::sidebar_actions::{
 };
 pub use crate::sidebar_actions::{
     close_confirmation, close_confirmation_for, close_source, coordinator_open_workers,
-    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
+    menu_row_asks_first, sidebar_close_targets, CloseConfirmMode, CloseConfirmation,
+    CONFIRM_SESSION_CLOSE_SETTING_KEY,
 };
 pub use crate::sidebar_actions::{
     delayed_send_seed, group_sessions_by_tags_list, normalize_remote_machine_settings,
@@ -314,7 +315,6 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::ghostex_ai_status;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -361,6 +361,7 @@ pub use crate::sidebar_view::{
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
+pub use crate::sidebar_view::{ghostex_ai_activity, ghostex_ai_status};
 pub use crate::sidebar_view::{
     is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
 };

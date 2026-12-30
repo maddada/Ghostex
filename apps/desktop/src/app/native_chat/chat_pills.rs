@@ -33,6 +33,13 @@ pub(super) const MENU_FOOTER_HEIGHT: f32 = 26.0;
 /// height".
 pub(super) const PILL_HEIGHT: f32 = 25.0;
 
+/// The corner of every pill in the strip above the chat box (unscaled).
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, of the where pill "and for all the other pills": "we want to make them more squarish so they match the border radius of the actual chat box around them". The box's own 12px (`COMPOSER_RADIUS`) would still be fully round on a pill this low, so a pill takes what is left of that curve where it stands: the box's radius less its border and the strip's 5px over a pill. Supersedes the fully round pills of the strip; the count pills inside messages (2026-10-11 in completed_work_row.rs) and the round buttons under the text stay round.
+/// SEE-ALSO: apps/mobile/app/src/chat/native/cards/pillShape.ts.
+pub(super) const PILL_RADIUS: f32 = 6.0;
+
 /// The amber of the ? pill's corner dot and a running pill's (`corner_dot`).
 pub(super) const ATTENTION_COLOR: u32 = 0xf5a524;
 
@@ -350,7 +357,7 @@ pub(super) fn icon_pill(
         .flex_shrink_0()
         .w(px(32.0 * s))
         .py(px(2.0 * s))
-        .rounded_full()
+        .rounded(px(PILL_RADIUS * s))
         .border(px(s))
         .chat_cursor_pointer()
         .focus_visible(|style| style.border_color(p.ring))
@@ -394,7 +401,7 @@ impl NativeChatView {
                 .gap(px(5.0 * s))
                 .px(px(7.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
                 .text_size(px(13.0 * s))
@@ -565,7 +572,7 @@ impl NativeChatView {
             .h(px(PILL_HEIGHT * s))
             .px(px(7.0 * s))
             .py(px(2.0 * s))
-            .rounded_full()
+            .rounded(px(PILL_RADIUS * s))
             .border(px(s))
             .border_color(match alert {
                 Some(alert) => alert.opacity(0.45),
@@ -700,7 +707,7 @@ impl NativeChatView {
                 .pl(px(8.0 * s))
                 .pr(px(4.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(amber.opacity(0.45))
                 .text_size(px(13.0 * s))

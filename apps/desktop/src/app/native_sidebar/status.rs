@@ -181,15 +181,27 @@ pub(crate) fn tile_status_color(status: ghostex_gx_core::TileStatus) -> Hsla {
     }
 }
 
-/// What a screen reader says of a computer's Ghostex AI in the where pill's list.
+/// What the where pill's list says beside a computer's Ghostex AI.
 pub(crate) fn tile_status_words(status: ghostex_gx_core::TileStatus) -> &'static str {
     use ghostex_gx_core::TileStatus;
     match status {
-        TileStatus::Approval => "waiting for approval",
-        TileStatus::Failed => "blocked or failed",
-        TileStatus::Question => "needs an answer",
-        TileStatus::Attention => "finished",
-        TileStatus::Working | TileStatus::BackgroundWork => "working",
+        TileStatus::Approval => "Needs approval",
+        TileStatus::Failed => "Blocked or failed",
+        TileStatus::Question => "Has a question",
+        TileStatus::Attention => "Finished",
+        TileStatus::Working | TileStatus::BackgroundWork => "Working",
+    }
+}
+
+/// What the where pill's dot says: which computer's Ghostex AI wants the user, and why.
+pub(crate) fn computer_status_sentence(name: &str, status: ghostex_gx_core::TileStatus) -> String {
+    use ghostex_gx_core::TileStatus;
+    let name = [("computer", name)];
+    match status {
+        TileStatus::Approval => ghostex_i18n::tr_args("{computer} needs your approval", &name),
+        TileStatus::Failed => ghostex_i18n::tr_args("{computer} is blocked or failed", &name),
+        TileStatus::Question => ghostex_i18n::tr_args("{computer} has a question", &name),
+        _ => ghostex_i18n::tr_args("{computer} finished", &name),
     }
 }
 

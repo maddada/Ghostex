@@ -114,7 +114,7 @@ impl NativeChatView {
             .h(px(super::chat_pills::PILL_HEIGHT * s))
             .px(px(8.0 * s))
             .py(px(2.0 * s))
-            .rounded_full()
+            .rounded(px(super::chat_pills::PILL_RADIUS * s))
             .border(px(s))
             .when(pill.suggested, |pill| pill.border_dashed())
             .border_color(color.opacity(0.45))

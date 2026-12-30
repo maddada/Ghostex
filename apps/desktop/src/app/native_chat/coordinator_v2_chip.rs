@@ -89,7 +89,7 @@ impl NativeChatView {
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .gap(px(5.0 * s))
                 .px(px(9.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(edge)
                 .bg(fill)

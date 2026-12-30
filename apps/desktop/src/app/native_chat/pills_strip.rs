@@ -656,7 +656,7 @@ impl NativeChatView {
                     .gap(px(5.0 * s))
                     .px(px(8.0 * s))
                     .py(px(2.0 * s))
-                    .rounded_full()
+                    .rounded(px(super::chat_pills::PILL_RADIUS * s))
                     // A pill's height (its border included), quieter: a faint fill, no outline.
                     .border(px(s))
                     .border_color(gpui::transparent_black())
@@ -755,7 +755,7 @@ impl NativeChatView {
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .px(px(8.0 * s))
                 .py(px(2.0 * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(s))
                 .border_color(if active {
                     p.foreground.opacity(0.28)
