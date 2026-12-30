@@ -96,7 +96,7 @@ impl AgentsTab {
         if self.shown_machine.is_some() {
             self.cli_machine_label()
         } else {
-            "this computer".to_string()
+            ghostex_i18n::tr("this computer").to_string()
         }
     }
 

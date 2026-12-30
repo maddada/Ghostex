@@ -311,7 +311,13 @@ pub(super) fn server_links_section(
         // Nothing where there was none the last time.
         let count = tab.store.read(cx).skeleton_rows(LINKED, 0);
         let likely = read_rows(&json!({
-            "links": [{ "serverId": "waiting", "state": "linked" }]
+            "links": [{
+                "serverId": "waiting",
+                "name": "Computer",
+                "state": "linked",
+                "outgoing": true,
+                "incoming": true
+            }]
         }));
         likely
             .iter()
