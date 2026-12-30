@@ -176,11 +176,11 @@ async function buildBridge(checkout: string): Promise<string> {
   });
 }
 
-async function buildNative(checkout: string, java: string, bridge: string): Promise<string> {
-  const module = join(checkout, 'apps/mobile/app/modules/ghostex-native/android/src/main/java');
+async function buildNative(app: string, java: string, bridge: string): Promise<string> {
+  const module = join(app, 'modules/ghostex-native/android/src/main/java');
   // The Android Keystore key has a stand-in (android/host/DeviceKey.kt).
   const own = files(module, /\.(kt|java)$/).filter((file) => !file.endsWith('/GhostexDeviceKey.kt'));
-  if (own.length === 0) throw new Error(`net-lab: ${checkout} has no phone app; run: cargo xtask setup-worktree --with apps/mobile/app`);
+  if (own.length === 0) throw new Error(`net-lab: no phone app in ${app}; run: cargo xtask setup-worktree --with apps/mobile/app`);
   const lab = [...files(join(LAB, 'android/kotlin'), /\.kt$/), ...files(join(LAB, 'android/host'), /\.kt$/)];
   const runtime = files(join(LAB, 'android/runtime'), /\.java$/);
   const stubs = files(join(bridge, 'java'), /\.java$/);
@@ -227,12 +227,12 @@ async function buildTools(checkout: string): Promise<string> {
 
 export type Built = { java: string; bridge: string; native: string; classPath: string; tools: string };
 
-export async function build(checkout: string): Promise<Built> {
+export async function build(checkout: string, app = join(checkout, 'apps/mobile/app')): Promise<Built> {
   mkdirSync(MEMORY, { recursive: true, mode: 0o700 });
   if (statSync(MEMORY).uid !== process.getuid?.()) throw new Error(`net-lab: ${MEMORY} belongs to somebody else.`);
   const java = await javaHome();
   const [bridge, tools] = [await buildBridge(checkout), await buildTools(checkout)];
-  const native = await buildNative(checkout, java, bridge);
+  const native = await buildNative(app, java, bridge);
   const classPath = [join(native, 'classes.jar'), join(native, 'runtime.jar'), readFileSync(join(native, 'libraries'), 'utf8')].join(':');
   return { java, bridge: join(bridge, 'bridge'), native, classPath, tools };
 }

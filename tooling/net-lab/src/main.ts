@@ -14,10 +14,11 @@ import { comparison, table, type Results, type Run } from './results';
 
 const USAGE = `net-lab: how long the phone app waits on bad networks, measured with the real app, bridge, SSH code and server.
 
-  bun tooling/net-lab/src/main.ts run [--checkout <folder>] [--server <folder>] [--case 1,2,4a] [--runs 20] [--out <file.json>]
+  bun tooling/net-lab/src/main.ts run [--checkout <folder>] [--server <folder>] [--app <folder>] [--case 1,2,4a] [--runs 20] [--out <file.json>]
       Runs each case that many times and prints a table. --server: a folder with gxserver, ghostex, zmx and tailcat.
+      --app: a phone app other than the checkout's own.
   bun tooling/net-lab/src/main.ts compare <before> <after> [--case …] [--runs 20] [--out <folder>]
-      Two result files, or two checkouts, which then run in turns. A checkout is a folder, or <folder>=<server folder>.
+      Two result files, or two checkouts, which then run in turns. A checkout is a folder, or <folder>=<server folder>,<phone app folder>.
   bun tooling/net-lab/src/main.ts cases
 
 Without --server the checkout's own build is used (server/target/{release,debug}). Everything runs in namespaces of its own:
@@ -26,7 +27,7 @@ no real network, home folder, server or Tailscale is touched. Needs Linux, bun, 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    checkout: { type: 'string' }, server: { type: 'string' }, case: { type: 'string' }, runs: { type: 'string', default: '20' },
+    checkout: { type: 'string' }, server: { type: 'string' }, app: { type: 'string' }, case: { type: 'string' }, runs: { type: 'string', default: '20' },
     out: { type: 'string' }, turns: { type: 'string', default: '200' }, keep: { type: 'boolean', default: false }, 'chat-core': { type: 'string' },
   },
 });
@@ -52,12 +53,14 @@ const wanted = (): string[] => {
   return unknown.length === 0 ? names : fail(`no case ${unknown.join(', ')}; see \`cases\`.`);
 };
 
-async function measure(checkout: string, server: string | undefined, runs: number, out?: string): Promise<Results> {
+type Side = { checkout: string; server?: string; app?: string };
+
+async function measure({ checkout, server, app: ownApp }: Side, runs: number, out?: string): Promise<Results> {
   const programs = serverOf(checkout, server);
-  const app = join(checkout, 'apps/mobile/app');
+  const app = ownApp ?? join(checkout, 'apps/mobile/app');
   if (!existsSync(join(app, 'node_modules'))) fail(`${app} has no packages; run \`bun install --frozen-lockfile\` there.`);
   const chatCore = resolve(values['chat-core'] ?? [join(programs, 'chat-core.html'), join(app, 'assets/chat-core/chat-core.html')].find(existsSync) ?? fail(`no chat-core.html; build it with \`cargo xtask build-mobile-chat-wasm\` or give --chat-core.`));
-  const built = await build(checkout);
+  const built = await build(checkout, app);
   mkdirSync(MEMORY, { recursive: true, mode: 0o700 });
   const folder = mkdtempSync(join(MEMORY, 'run-'));
   const env = { NETLAB_APP: app, NETLAB_CHAT_CORE: chatCore, NETLAB_RENDERER: LAB, NETLAB_DATA: folder, NETLAB_LOG: join(folder, 'bundle'), NETLAB_NATIVE: '{}' };
@@ -106,7 +109,7 @@ switch (positionals[0]) {
     for (const name of NAMES) console.log(`${name.padEnd(4)} ${CASES[name]!.title}`);
     break;
   case 'run': {
-    const results = await measure(resolve(values.checkout ?? join(LAB, '../..')), values.server, Number(values.runs), values.out);
+    const results = await measure({ checkout: resolve(values.checkout ?? join(LAB, '../..')), server: values.server, app: values.app && resolve(values.app) }, Number(values.runs), values.out);
     console.log(table(results));
     break;
   }
@@ -118,10 +121,14 @@ switch (positionals[0]) {
       console.log(comparison(old!, now!));
       break;
     }
-    const sides = [before, after].map((side) => side.split('=') as [string, string?]);
+    const sides = [before, after].map((side): Side => {
+      const [checkout, own = ''] = side.split('=');
+      const [server, app] = own.split(',');
+      return { checkout: resolve(checkout!), server: server || values.server, app: app && resolve(app) };
+    });
     const parts: [Results[], Results[]] = [[], []];
     const half = Math.ceil(Number(values.runs) / 2);
-    for (const side of [0, 1, 1, 0] as const) parts[side].push(await measure(resolve(sides[side]![0]), sides[side]![1], half));
+    for (const side of [0, 1, 1, 0] as const) parts[side].push(await measure(sides[side]!, half));
     const [old, now] = [merged(parts[0]), merged(parts[1])];
     if (values.out !== undefined) {
       mkdirSync(values.out, { recursive: true });

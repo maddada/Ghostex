@@ -21,6 +21,7 @@ const HANDLES: Record<string, string> = {
   deviceKeyPublic: 'src/machines/deviceKey',
   useConnectionHealth: 'src/machines/connectionHealth',
   setUnsendOn: 'src/settingsSync/unsend',
+  'GhostexNative as native': 'modules/ghostex-native/src',
 };
 
 const app = process.env.NETLAB_APP!;

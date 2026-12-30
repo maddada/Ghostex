@@ -77,6 +77,8 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useInventoryStore.subscribe(lookAtList);
     app.useMachinesStore.subscribe(lookAtList);
     say('app.loaded');
+    // As the app hears it: of several dials beside each other, only the end of the connection in use counts.
+    app.native.addListener('onConnectionState', ({ state }: { state: string }) => state.startsWith('connect') || once('drop.noticed'));
     // The saved list is there before the screen that shows it, and no store changes when that comes.
     const looking = setInterval(() => {
       lookAtList();
@@ -160,8 +162,7 @@ const commands: Record<string, (args: any) => unknown> = {
 await loadApp();
 const pids = await prepareNative();
 await startNative();
-// What the app itself hears about its connections: the first word that one ended is when it noticed.
-GhostexNative.addListener('onConnectionState', ({ state }: { state: string }) => once(state === 'connected' ? 'connected' : state === 'connecting' ? 'dialling' : 'drop.noticed'));
+GhostexNative.addListener('onConnectionState', ({ state }: { state: string }) => state.startsWith('connect') && once(state === 'connected' ? 'connected' : 'dialling'));
 say('ready', { pids: [process.pid, ...pids] });
 
 const decoder = new TextDecoder();
