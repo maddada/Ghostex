@@ -270,6 +270,19 @@ pub fn move_queue_row<T: Clone>(queue: &[T], from_index: isize, to_index: isize)
     next
 }
 
+/// The place a row dragged from `from` to `to` drops into, given which rows are paused. gxserver
+/// keeps paused rows under the others whatever order a client sends (`reorder_queue`), so a row
+/// stays among its own kind: past that it would only jump back when the answer came.
+pub fn queue_drop_place(paused: &[bool], from: usize, to: usize) -> usize {
+    let Some(kind) = paused.get(from) else {
+        return from;
+    };
+    let same = |row: &&bool| *row == kind;
+    let above = paused[..from].iter().rev().take_while(same).count();
+    let below = paused[from + 1..].iter().take_while(same).count();
+    to.clamp(from - above, from + below)
+}
+
 /// Both capability gates in one place: the daemon must have reported a `queue` array AND this
 /// host's transport must implement the method. Anything false hides that control outright instead
 /// of offering a button that 404s or silently does nothing.

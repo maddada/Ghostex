@@ -2,25 +2,11 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::{Value, json};
-
-#[derive(Clone)]
-struct QueuedPromptDrag {
-    session: gpui::EntityId,
-    prompt: String,
-    preview: String,
-    appearance: ChatAppearance,
-}
-
-impl Render for QueuedPromptDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        crate::app::helpers::drag_ghost(self.preview.clone(), None, None, self.appearance.scale)
-    }
-}
 
 /// CDXC:SessionChat 2026-09-26 DECISION:
 /// User: an undelivered row shows a small info icon whose tooltip holds the full reason, not a wrapped line of text. The tooltip is the stock chat tooltip (frosted under window glass) with a sensible maximum width, held inside the composer card so it never leaves the chat.
@@ -136,6 +122,7 @@ fn queued_text(
     more_lines: String,
     full_text: String,
     busy: bool,
+    tips: bool,
     composer: gpui::Bounds<gpui::Pixels>,
     p: &ChatAppearance,
 ) -> AnyElement {
@@ -161,14 +148,16 @@ fn queued_text(
         return line.into_any_element();
     }
     let (left, right, max_width) = row_tooltip_bounds(composer);
-    line.managed_tooltip_with_placement(
-        ManagedTooltipPlacement::BelowWithin { left, right },
-        move |window, cx| {
-            crate::app::screenshot_mode::tooltip(full_text.clone())
-                .max_w(max_width)
-                .build(window, cx)
-        },
-    )
+    line.when(tips, |line| {
+        line.managed_tooltip_with_placement(
+            ManagedTooltipPlacement::BelowWithin { left, right },
+            move |window, cx| {
+                crate::app::screenshot_mode::tooltip(full_text.clone())
+                    .max_w(max_width)
+                    .build(window, cx)
+            },
+        )
+    })
     .when(!more_lines.is_empty(), |line| {
         line.child(
             div()
@@ -222,6 +211,43 @@ const ROW_LINE: f32 = 26.0;
 const ROW_GAP: f32 = 4.0;
 const QUEUE_FOOT: f32 = 6.0;
 const QUEUE_MOST: f32 = 156.0;
+/// How strongly a paused row is drawn.
+const PAUSED: f32 = 0.55;
+
+/// The look of the row that is being dragged, `lift` (0 to 1) of the way off the list: the same row
+/// on the chat box's own colour with a little light and shadow, so the ones it passes don't show
+/// through it.
+fn lifted_row(
+    row: gpui::Stateful<gpui::Div>,
+    lift: f32,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
+    let s = p.scale;
+    let fill = p
+        .composer_background_opaque()
+        .blend(p.foreground.opacity(0.07 * lift));
+    let backdrop = p
+        .window_glass
+        .then(|| {
+            crate::app::helpers::floating_glass_backdrop(
+                gpui::Corners::all(px(8.0 * s)),
+                fill,
+                p.light,
+            )
+        })
+        .flatten();
+    row.when(backdrop.is_none(), |row| row.bg(fill))
+        .children(backdrop)
+        .border_color(p.border.blend(p.foreground.opacity(0.14 * lift)))
+        .shadow(vec![
+            gpui::BoxShadow::new(
+                px(0.0),
+                px(2.0 * s),
+                gpui::black().opacity(if p.light { 0.14 } else { 0.4 } * lift),
+            )
+            .blur_radius(px(8.0 * s)),
+        ])
+}
 
 /// The six-dot drag grip, also drawn by the Bot automations feed's channels in Manual order.
 pub(crate) fn grip(p: &ChatAppearance) -> AnyElement {
@@ -293,6 +319,12 @@ impl NativeChatView {
         (all * s + 2.0 * rows).min(QUEUE_MOST * s) + super::composer_rows::ROW_GAP * s
     }
 
+    /// How far one row is from the next, and the room between them in it.
+    pub(super) fn queue_pitch(&self) -> (f32, f32) {
+        let s = ChatAppearance::current(&self.snapshot).scale;
+        ((ROW_LINE + ROW_GAP) * s + 2.0, ROW_GAP * s)
+    }
+
     pub(super) fn render_queue(
         &self,
         p: &ChatAppearance,
@@ -304,22 +336,24 @@ impl NativeChatView {
         }
         let capabilities = &self.snapshot["queue"]["capabilities"];
         let blocked = self.snapshot["sendBlockedReason"].is_string();
-        let can_drag = !blocked && prompts.len() > 1 && capabilities["canReorder"] == true;
+        let can_drag = self.queue_can_reorder();
         let s = p.scale;
-        let session = cx.entity_id();
+        // A held row and the ones that make room for it (queue_drag.rs).
+        let drag = &self.queue_drag;
+        let resting = !drag.running();
+        let (pitch, gap) = self.queue_pitch();
+        let mut over = None;
         let composer = self.composer_bounds.get();
-        let rows = prompts.iter().map(|prompt| {
+        let mut rows = Vec::with_capacity(prompts.len());
+        for (slot, prompt) in prompts.iter().enumerate() {
             let id = text(prompt, "id");
+            let lift = drag.lift(&id);
+            let held = drag.holds(&id);
+            let moves = can_drag && Self::queue_row_moves(prompt);
             let busy = prompt["busy"] == true;
             let failed = prompt["state"] == "failed";
             let paused = prompt["paused"] == true;
             let preview = text(prompt, "preview");
-            let drag = QueuedPromptDrag {
-                session,
-                prompt: id.clone(),
-                preview: preview.clone(),
-                appearance: p.clone(),
-            };
             // CDXC:SessionChat 2026-09-22 WHY: the id is load-bearing. GPUI applies a group-hover refinement at LAYOUT time only from per-element hover state, which exists only for a div with an id; without one the `w_auto` never reaches layout and the buttons stay clipped at width 0 while the row is hovered.
             // CDXC:SessionChat 2026-09-24 DECISION: a row that could not be delivered keeps its controls on screen.
             let mut actions = div()
@@ -327,11 +361,18 @@ impl NativeChatView {
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .when(!failed, |this| {
-                    this.w_0()
-                        .overflow_hidden()
-                        .opacity(0.0)
-                        .group_hover("native-chat-queue-row", |style| style.w_auto().opacity(1.0))
+                // A press on a button is never the start of a drag.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // The held row keeps the buttons it was taken with, wherever the pointer goes.
+                .when(!failed && !held, |this| {
+                    this.w_0().overflow_hidden().opacity(0.0).when(
+                        resting || lift.is_some(),
+                        |this| {
+                            this.group_hover("native-chat-queue-row", |style| {
+                                style.w_auto().opacity(1.0)
+                            })
+                        },
+                    )
                 });
             // Taking queued suggestions out puts them back in the Inbox.
             let remove = match text(prompt, "removeLabel") {
@@ -400,7 +441,6 @@ impl NativeChatView {
                     ));
                 }
             }
-            let source_session = session;
             let failed_color = gpui::Hsla::from(gpui::rgb(0xef9999));
             let line = div()
                 .flex()
@@ -408,6 +448,8 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(px(4.0 * s))
                 .min_h(px(ROW_LINE * s))
+                // Over other rows only the words are dimmed, not what keeps those from showing.
+                .when(paused && lift.is_some(), |this| this.opacity(PAUSED))
                 .child(
                     div()
                         .id(format!("queue-grip:{}", text(prompt, "id")))
@@ -417,10 +459,7 @@ impl NativeChatView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(can_drag && !busy, |this| {
-                            this.cursor_grab()
-                                .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-                        })
+                        .when(moves, |this| this.cursor_grab())
                         .when(!can_drag && !busy, |this| this.opacity(0.35))
                         // The grip moves the row; a click on it opens nothing.
                         .on_click(|_, _, cx| cx.stop_propagation())
@@ -440,6 +479,7 @@ impl NativeChatView {
                     text(prompt, "moreLines"),
                     text(prompt, "fullText"),
                     busy,
+                    resting,
                     composer,
                     p,
                 ))
@@ -498,13 +538,23 @@ impl NativeChatView {
                     ghostex_gx_chat_core::composer::document::QUEUEING_PROMPT_ID_PREFIX,
                 );
             let opened = id.clone();
-            div()
+            let place = drag.place(&id);
+            let row = div()
                 .id(format!("queued-prompt:{id}"))
                 .group("native-chat-queue-row")
                 .when(opens, |this| {
-                    this.chat_cursor_pointer().on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.open_queued_prompt_panel(&opened, cx)
+                    this.chat_cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.queue_drag_dropped() {
+                                this.open_queued_prompt_panel(&opened, cx)
+                            }
+                        }))
+                })
+                .when(moves, |this| {
+                    this.on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, event, _, cx| {
+                            this.press_queue_row(id.clone(), event, cx)
                         }),
                     )
                 })
@@ -519,27 +569,33 @@ impl NativeChatView {
                 .border_color(p.border.opacity(0.58))
                 .text_color(p.muted)
                 // A paused row reads as set aside; its chip says Paused.
-                .when(paused, |this| this.opacity(0.55).border_dashed())
-                .hover(|style| {
-                    let style = style.bg(p.foreground.opacity(0.05));
-                    if failed {
-                        style
-                    } else {
-                        style.border_color(gpui::transparent_black())
-                    }
+                .when(paused, |this| {
+                    this.border_dashed()
+                        .when(lift.is_none(), |this| this.opacity(PAUSED))
                 })
-                .when(can_drag, |this| {
-                    this.on_drop(cx.listener(move |this, drag: &QueuedPromptDrag, _, cx| {
-                        if drag.session == source_session {
-                            this.invoke(
-                                json!({"type":"moveQueue","promptId":drag.prompt,"targetId":id}),
-                                cx,
-                            );
+                .when(resting, |this| {
+                    this.hover(|style| {
+                        let style = style.bg(p.foreground.opacity(0.05));
+                        if failed {
+                            style
+                        } else {
+                            style.border_color(gpui::transparent_black())
                         }
-                    }))
+                    })
                 })
-                .child(line)
-        });
+                .when_some(lift, |this, lift| lifted_row(this, lift, p))
+                .child(line);
+            let home = slot as f32 * pitch;
+            rows.push(match place {
+                // Drawn after the others, so it passes over them; its place in the list stays free.
+                Some(y) if lift.is_some() => {
+                    over = Some(row.absolute().left_0().right_0().top(px(y)));
+                    div().h(px(pitch - gap)).flex_shrink_0().into_any_element()
+                }
+                Some(y) if y != home => row.relative().top(px(y - home)).into_any_element(),
+                _ => row.into_any_element(),
+            });
+        }
         Some(
             div()
                 .id("native-chat-queue")
@@ -550,7 +606,10 @@ impl NativeChatView {
                 .max_h(px(QUEUE_MOST * s))
                 .pb(px(QUEUE_FOOT * s))
                 .overflow_y_scroll()
+                .track_scroll(drag.scroll())
                 .children(rows)
+                .children(over)
+                .children(self.queue_drag_listeners(cx))
                 .into_any_element(),
         )
     }
