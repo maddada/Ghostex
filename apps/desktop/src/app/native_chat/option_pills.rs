@@ -1,9 +1,13 @@
 use super::{
-    account_ring::{ACCOUNT_RING_SIZE, account_mark, has_account_ring},
+    account_bar::{
+        ACCOUNT_BUTTON_PADDING, ACCOUNT_BUTTON_WIDTH, account_mark, has_account_button,
+        has_account_room,
+    },
     appearance::ChatAppearance,
     state::NativeChatView,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
+use crate::app::window::native_modal_kit::LETTERED_MARK_SIZE;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -99,7 +103,7 @@ fn pill(
         .map(str::to_owned);
     let sign_in_note = values["accountSignInNote"]
         .as_str()
-        .filter(|_| kind == "model" && !loading && !has_account_ring(values))
+        .filter(|_| kind == "model" && !loading && !has_account_button(values))
         .map(str::to_owned);
     let name_fits = Rc::new(Cell::new(false));
     let suffix_fits = Rc::new(Cell::new(false));
@@ -121,7 +125,7 @@ fn pill(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(4.0 * scale))
+        .gap(px(PILL_GAP * scale))
         .rounded_full()
         // React's ghost Button carried `aria-expanded:bg-muted`, so an open menu keeps its pill lit.
         .when(open, |item| item.bg(appearance.border))
@@ -152,10 +156,22 @@ fn pill(
         });
     // The account button before the pill carries the logo, when there is one.
     if kind == "model"
-        && !has_account_ring(values)
+        && !has_account_button(values)
         && let Some(mark) = account_mark(values, "chat-model-picker", appearance)
     {
-        item = item.child(mark.mr(px(2.0 * scale)));
+        // In the account button's room the logo and the name already stand where the button puts
+        // them (`LOGO_TO_NAME`), so its arrival moves nothing.
+        item = item.child(if has_account_room(values) {
+            div()
+                .w(px(LETTERED_MARK_SIZE * scale))
+                .mr(px((LOGO_TO_NAME - PILL_GAP) * scale))
+                .flex()
+                .flex_shrink_0()
+                .justify_center()
+                .child(mark)
+        } else {
+            mark.mr(px(2.0 * scale))
+        });
     }
     item = item
         .when(!loading, |item| {
@@ -291,9 +307,11 @@ impl NativeChatView {
             };
             let agent = if kind == "model"
                 && values["agentIcon"].is_string()
-                && !has_account_ring(values)
+                && !has_account_button(values)
             {
-                if values["accountIndicator"]
+                if has_account_room(values) {
+                    LETTERED_MARK_SIZE + LOGO_TO_NAME
+                } else if values["accountIndicator"]
                     .as_str()
                     .is_some_and(|v| !v.is_empty())
                 {
@@ -319,8 +337,8 @@ impl NativeChatView {
             return 0.0;
         }
         let mut width = measure("model");
-        if has_account_ring(values) {
-            width += (ACCOUNT_RING_SIZE + 2.0) * scale;
+        if has_account_button(values) {
+            width += (ACCOUNT_BUTTON_WIDTH + ROW_GAP) * scale;
         }
         if let Some(name) = values["agentChip"]["name"].as_str() {
             width += text_width(name)
@@ -334,16 +352,14 @@ impl NativeChatView {
 
     /// CDXC:SessionChat 2026-12-23 WHY: The first pill's icon sits right under the first letter of the text (`PAD` + `TEXT_INSET`, 14px from the border). The pill carries its own padding (its hover background) before the icon, so the row is pulled left by what that padding has over `TEXT_INSET`. Replaces the 2026-11-14 rule, which lined the icon up with a square Send button the box no longer has.
     fn option_pills_lead_in(&self, values: &Value) -> f32 {
-        // The account's circle is itself the edge that lines up with the text.
-        if has_account_ring(values) && !values["agentChip"]["name"].is_string() {
-            return -super::composer_rows::TEXT_INSET;
-        }
         (self.first_pill_padding(values) - super::composer_rows::TEXT_INSET).max(0.0)
     }
 
     fn first_pill_padding(&self, values: &Value) -> f32 {
         if values["agentChip"]["name"].as_str().is_some() {
             AGENT_CHIP_PADDING
+        } else if has_account_button(values) {
+            ACCOUNT_BUTTON_PADDING
         } else if values["showModel"] == true {
             PILL_PADDING
         } else if values["showOptions"] == true
@@ -373,7 +389,7 @@ impl NativeChatView {
             .ml(px(-self.option_pills_lead_in(values) * appearance.scale))
             .overflow_hidden()
             .items_center()
-            .gap(px(2.0 * appearance.scale))
+            .gap(px(ROW_GAP * appearance.scale))
             .text_size(px(13.0 * appearance.scale))
             .text_color(appearance.primary)
             .when_some(values["agentChip"]["name"].as_str(), |item, name| {
@@ -383,7 +399,7 @@ impl NativeChatView {
                     appearance,
                 ))
             })
-            .children(self.render_account_ring(values, appearance, cx))
+            .children(self.render_account_button(values, appearance, cx))
             .when(values["showModel"] == true, |item| {
                 item.child(pill(
                     "model",
@@ -437,6 +453,11 @@ pub(super) fn agent_accent(icon: &str, appearance: &ChatAppearance) -> u32 {
 const AGENT_CHIP_PADDING: f32 = 8.0;
 /// A pill's inner padding either side of its label.
 const PILL_PADDING: f32 = 10.0;
+/// Between a pill's parts, and between the pills.
+const PILL_GAP: f32 = 4.0;
+const ROW_GAP: f32 = 2.0;
+/// From the logo to the model's name when the logo has the account button's room.
+const LOGO_TO_NAME: f32 = ACCOUNT_BUTTON_PADDING + ROW_GAP + PILL_PADDING;
 const AGENT_TILE: f32 = 14.0;
 const AGENT_CHIP_GAP: f32 = 4.0;
 

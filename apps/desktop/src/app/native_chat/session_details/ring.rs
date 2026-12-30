@@ -30,34 +30,16 @@ pub(crate) fn session_details_ring(
     size: f32,
     room: f32,
 ) -> AnyElement {
-    ring_line(
-        percent,
-        track,
-        ink,
-        room,
-        size * 0.4,
-        (size * 0.125).max(1.5),
-    )
-}
-
-/// [`session_details_ring`] with a radius and a line thickness of its own.
-pub(crate) fn ring_line(
-    percent: f32,
-    track: Hsla,
-    ink: Hsla,
-    room: f32,
-    radius: f32,
-    line: f32,
-) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let center = bounds.center();
+            let radius = size * 0.4;
             for (fraction, color) in [(1.0, track), ((percent / 100.0).clamp(0.0, 1.0), ink)] {
                 if fraction <= 0.0 {
                     continue;
                 }
-                let mut path = gpui::PathBuilder::stroke(px(line));
+                let mut path = gpui::PathBuilder::stroke(px((size * 0.125).max(1.5)));
                 let steps = (fraction * 96.0).ceil() as usize;
                 for step in 0..=steps {
                     let angle = -std::f32::consts::FRAC_PI_2

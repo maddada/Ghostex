@@ -566,7 +566,7 @@ impl NativeChatView {
         agents keep the daemon's switchable-agent rows. Either submenu opens on
         click only, per the 2026-09-12 decision below.
         */
-        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the old account row. Since 2026-12-30 the circle round the logo before the model pill opens the same panel (gx-chat-core menus/account_ring.rs); this row stays.
+        // CDXC:AgentProviders 2026-09-06 DECISION: User requested the Claude and Codex account controls under More actions > Switch Account as a submenu, replacing the old account row. Since 2026-12-30 the logo before the model pill, with the usage bar under it, opens the same panel (gx-chat-core menus/account_bar.rs); this row stays.
         // CDXC:AgentProviders 2026-09-12 DECISION: User: opening Switch Account under the chat's More actions requires a click; hovering must not open either version of the account submenu.
         if self.snapshot["accountPanel"].is_object() {
             return Some(named_row(

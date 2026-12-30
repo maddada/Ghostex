@@ -1,14 +1,15 @@
-//! The account button before the model pill: the agent's logo in a circle filled by the account's
-//! tightest limit (`optionLabels.accountRing`, gx-chat-core menus/account_ring.rs).
+//! The account button before the model pill: the agent's logo with a thin bar under it, filled by
+//! the account's tightest limit (`optionLabels.accountBar`, gx-chat-core menus/account_bar.rs).
 //!
-//! SEE-ALSO: apps/mobile/app/src/chat/native/composer/AccountRing.tsx (the phone's).
+//! SEE-ALSO: apps/mobile/app/src/chat/native/composer/AccountBar.tsx (the phone's).
 
 use super::{
     appearance::ChatAppearance, option_menu::MenuSide, option_pills::agent_accent,
-    session_details::ring_line, state::NativeChatView,
+    state::NativeChatView,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::native_sidebar::{status::corner_dot, tooltips::compact_card_tooltip};
+use crate::app::window::native_modal_kit::{LETTERED_MARK_SIZE, lettered_mark};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -17,10 +18,16 @@ use gpui::{
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc};
 
-/// The circle's side: 19.2px of lettered logo, and room for the line round it.
-pub(super) const ACCOUNT_RING_SIZE: f32 = 26.0;
-const RING_LINE: f32 = 2.0;
-const TRIGGER: &str = "chat-account-ring";
+/// The button's padding beside the logo, which its hover fill covers.
+pub(super) const ACCOUNT_BUTTON_PADDING: f32 = 6.0;
+pub(super) const ACCOUNT_BUTTON_WIDTH: f32 = LETTERED_MARK_SIZE + 2.0 * ACCOUNT_BUTTON_PADDING;
+/// The round buttons' height, so the logo stays in the middle of the row and the bar has its room
+/// under it.
+const HEIGHT: f32 = 30.0;
+const BAR_WIDTH: f32 = 22.0;
+const BAR_HEIGHT: f32 = 2.5;
+const BAR_BOTTOM: f32 = 2.0;
+const TRIGGER: &str = "chat-account-bar";
 
 /// The agent's logo with the account's letters on it, or the plain logo of a chat without a bound
 /// account; `None` while the agent is not known. `group` is the control it sits on, whose hover
@@ -46,7 +53,7 @@ pub(super) fn account_mark(
         .as_str()
         .filter(|letters| !letters.is_empty())
     {
-        Some(letters) => crate::app::window::native_modal_kit::lettered_mark(
+        Some(letters) => lettered_mark(
             logo.size_full(),
             letters.to_owned(),
             if icon == "codex" {
@@ -82,37 +89,55 @@ pub(super) fn account_mark(
     }))
 }
 
-/// Whether the logo is a button of its own before the pill.
-pub(super) fn has_account_ring(values: &Value) -> bool {
+/// Whether the chat's agent is one with accounts, whose logo has the button's room from the start.
+pub(super) fn has_account_room(values: &Value) -> bool {
     values["showModel"] == true
         && values["agentIcon"].is_string()
-        && values["accountRing"].is_object()
+        && values["accountBar"].is_object()
+}
+
+/// Whether the logo is a button of its own before the pill.
+pub(super) fn has_account_button(values: &Value) -> bool {
+    has_account_room(values) && values["accountBar"]["button"] == true
 }
 
 impl NativeChatView {
-    pub(super) fn render_account_ring(
+    pub(super) fn render_account_button(
         &self,
         values: &Value,
         appearance: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !has_account_ring(values) {
+        if !has_account_button(values) {
             return None;
         }
-        let ring = &values["accountRing"];
+        let bar = &values["accountBar"];
         let scale = appearance.scale;
-        let size = px(ACCOUNT_RING_SIZE * scale);
-        let ink = match (ring["tone"].as_str(), appearance.light) {
+        let ink = match (bar["tone"].as_str(), appearance.light) {
             (Some("full"), false) => rgb(0xef4444).into(),
             (Some("full"), true) => rgb(0xdc2626).into(),
             (Some("warn"), false) => rgb(0xfacc15).into(),
             (Some("warn"), true) => rgb(0xca8a04).into(),
             _ => appearance.muted,
         };
-        let label = ring["label"].as_str().unwrap_or_default();
+        let title = bar["title"].as_str().unwrap_or("Accounts").to_owned();
         // Signed out, the reading is old news: the line says only that sending won't work.
-        let detail = values["accountSignInNote"].as_str().unwrap_or(label);
-        let tooltip = format!("Switch account\n{detail}");
+        let detail = values["accountSignInNote"]
+            .as_str()
+            .or_else(|| bar["label"].as_str())
+            .filter(|detail| !detail.is_empty());
+        let tooltip = match detail {
+            Some(detail) => format!("{title}\n{detail}"),
+            None => title.clone(),
+        };
+        let aria = detail.map_or(title.clone(), |detail| format!("{title}, {detail}"));
+        // A start of a percent is still a dot, so a little use never looks like none.
+        let used = bar["percent"].as_f64().unwrap_or(0.0) as f32 / 100.0 * BAR_WIDTH;
+        let used = if used > 0.0 {
+            used.max(BAR_HEIGHT)
+        } else {
+            0.0
+        };
         let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
         let measured = bounds.clone();
         Some(
@@ -121,28 +146,34 @@ impl NativeChatView {
                 .group(TRIGGER)
                 .relative()
                 .flex_shrink_0()
-                .size(size)
-                .rounded_full()
+                .w(px(ACCOUNT_BUTTON_WIDTH * scale))
+                .h(px(HEIGHT * scale))
+                .rounded(px(8.0 * scale))
                 .flex()
                 .items_center()
                 .justify_center()
                 .role(gpui::Role::Button)
-                .aria_label(format!("Switch account, {detail}"))
+                .aria_label(aria)
                 .chat_cursor_pointer()
                 .when(self.chat_menu_is_open(TRIGGER), |item| {
                     item.bg(appearance.border)
                 })
                 .hover(|style| style.bg(appearance.border))
                 .tooltip(move |window, cx| compact_card_tooltip(tooltip.clone(), 260.0, window, cx))
-                .child(div().absolute().inset(px(0.0)).child(ring_line(
-                    ring["percent"].as_f64().unwrap_or(0.0) as f32,
-                    appearance.muted.opacity(0.25),
-                    ink,
-                    size.as_f32(),
-                    (ACCOUNT_RING_SIZE - RING_LINE) / 2.0 * scale,
-                    RING_LINE * scale,
-                )))
                 .children(account_mark(values, TRIGGER, appearance))
+                .when(bar["known"] == true, |item| {
+                    item.child(
+                        div()
+                            .absolute()
+                            .bottom(px(BAR_BOTTOM * scale))
+                            .left(px((ACCOUNT_BUTTON_WIDTH - BAR_WIDTH) / 2.0 * scale))
+                            .w(px(BAR_WIDTH * scale))
+                            .h(px(BAR_HEIGHT * scale))
+                            .rounded_full()
+                            .bg(appearance.muted.opacity(0.25))
+                            .child(div().h_full().w(px(used * scale)).rounded_full().bg(ink)),
+                    )
+                })
                 .child(
                     canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
                         .absolute()
