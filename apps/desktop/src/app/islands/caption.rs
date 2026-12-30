@@ -23,7 +23,7 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::{GhostexGpuiApp, GpuiWindowCaptionControl};
 
 /// A pane's own buttons have icons of this size.
-const ICON: f32 = 15.0;
+pub(super) const ICON: f32 = 15.0;
 /// What the corner has left of its first button.
 const BEFORE: f32 = 6.0;
 
