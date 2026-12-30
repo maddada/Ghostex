@@ -49,19 +49,25 @@ fn repair_one(
     })
 }
 
-/// Whether the chat changed its agent and its current conversation is not in the folder the mark
-/// names. An imported conversation always is, so the mark belongs to an agent that left.
+/// Whether the mark is about an agent that left: the chat changed its agent, and its conversation
+/// now is not in the folder the mark names, where one found outside Ghostex always is.
 fn is_left_over(session: &Value) -> bool {
     let runtime = &session["runtimeSettings"];
-    if runtime[MARK] != true || JoinedChat::of_session(session).is_none() {
-        return false;
-    }
-    let Some(home) = runtime[HOME].as_str() else {
+    // A switch before anybody said anything leaves no record of it, only the time.
+    let changed = JoinedChat::of_session(session).is_some()
+        || runtime[crate::agents::CLAUDE_CONVERSATIONS_SET_ASIDE_AT].is_string();
+    let (true, true, Some(home)) = (runtime[MARK] == true, changed, runtime[HOME].as_str()) else {
         return false;
     };
-    runtime["agentSessionPath"]
-        .as_str()
-        .is_none_or(|path| !is_in(Path::new(path), Path::new(home)))
+    let agent = crate::session_chat_composer::session_chat_composer_agent_id(session);
+    match (agent.as_deref(), runtime["agentSessionPath"].as_str()) {
+        // Their conversations are in a database: the path is Ghostex's copy, outside the folder.
+        (Some("hermes" | "hermes-agent" | "opencode" | "zcode"), _) => false,
+        // Starting fresh takes the path of these away in a chat that is still in its folder.
+        (Some("claude" | "codex"), None) => false,
+        (_, None) => true,
+        (_, Some(path)) => !is_in(Path::new(path), Path::new(home)),
+    }
 }
 
 /// Whether `path` is in the agent folder `home`, also through a linked folder in it (an account
@@ -109,7 +115,7 @@ fn repaired(session: &Value) -> Map<String, Value> {
 mod tests {
     use super::*;
 
-    fn chat(path: Option<&str>, joined: bool) -> Value {
+    fn chat(agent: &str, path: Option<&str>, joined: bool) -> Value {
         let mut runtime = json!({
             "externalSession": true,
             "externalAgentHome": "/accounts/work",
@@ -124,25 +130,31 @@ mod tests {
                 ],
             });
         }
-        json!({ "runtimeSettings": runtime })
+        json!({ "agentId": agent, "runtimeSettings": runtime })
     }
 
     /// GitHub #3522: only a chat whose agent changed loses the mark, and the Codex part gets it back.
     #[test]
     fn the_mark_goes_to_the_agent_it_is_about() {
         let antigravity = Some("/home/.gemini/brain/c/transcript_full.jsonl");
-        assert!(is_left_over(&chat(antigravity, true)));
-        assert!(is_left_over(&chat(None, true)));
-        assert!(!is_left_over(&chat(antigravity, false)));
-        assert!(!is_left_over(&chat(
-            Some("/accounts/work/sessions/b.jsonl"),
-            true
-        )));
+        let codex = Some("/accounts/work/sessions/b.jsonl");
+        assert!(is_left_over(&chat("antigravity", antigravity, true)));
+        assert!(is_left_over(&chat("antigravity", None, true)));
+        assert!(!is_left_over(&chat("antigravity", antigravity, false)));
+        assert!(!is_left_over(&chat("codex", codex, true)));
+        assert!(!is_left_over(&chat("claude", None, true)));
+        let mirror = Some("/home/.local/state/ghostex/mirror/d.jsonl");
+        assert!(!is_left_over(&chat("opencode", mirror, true)));
+        let mut unrecorded = chat("antigravity", antigravity, false);
+        unrecorded["runtimeSettings"][crate::agents::CLAUDE_CONVERSATIONS_SET_ASIDE_AT] =
+            json!("2026-12-30T21:36:36Z");
+        assert!(is_left_over(&unrecorded));
+        assert!(!repaired(&unrecorded).contains_key(MARK));
 
-        let runtime = repaired(&chat(antigravity, true));
+        let runtime = repaired(&chat("antigravity", antigravity, true));
         assert!(!runtime.contains_key(MARK) && !runtime.contains_key(HOME));
         let parts = &runtime["joinedChat"]["parts"];
-        assert_eq!(parts[0]["runtimeSettings"], json!({}));
+        assert!(parts[0]["runtimeSettings"].get(MARK).is_none());
         assert_eq!(
             parts[1]["runtimeSettings"],
             json!({ "externalSession": true, "externalAgentHome": "/accounts/work" })

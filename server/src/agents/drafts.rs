@@ -1258,7 +1258,7 @@ mod first_activity_tests {
 }
 
 /// The runtime settings a draft's agent owns, gone when the draft gets another agent.
-const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
+const DRAFT_AGENT_RUNTIME_KEYS: [&str; 26] = [
     "accountId",
     "accountName",
     "accountColor",
@@ -1288,6 +1288,10 @@ const DRAFT_AGENT_RUNTIME_KEYS: [&str; 24] = [
     // The old agent's model: kept, a Claude draft switched to fx without a model started fx
     // with `--model sonnet`. A model picked for the new agent rides `agentModel`.
     crate::agent_model_pins::SESSION_PIN_KEY,
+    // Where a conversation found outside Ghostex lives: kept, the next agent was started
+    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
+    "externalSession",
+    "externalAgentHome",
 ];
 
 /// The launch settings an agent owns.
@@ -1303,7 +1307,7 @@ pub(crate) const AGENT_OWNED_LAUNCH_KEYS: [&str; 6] = [
 /// What a started conversation adds to a draft's keys: everything on the row that is about the
 /// agent having it, not about the chat. A chat that changes its agent sets these aside
 /// (joined_chat/switch.rs), so a new runtime setting an agent writes about itself belongs here.
-const STARTED_AGENT_RUNTIME_KEYS: [&str; 38] = [
+const STARTED_AGENT_RUNTIME_KEYS: [&str; 36] = [
     "accountSwitchAttempt",
     "accountSwitchQueued",
     "accountSuppressedUsageNotice",
@@ -1340,10 +1344,6 @@ const STARTED_AGENT_RUNTIME_KEYS: [&str; 38] = [
     "importedHandoverPath",
     "importedReadOnly",
     "importedFrom",
-    // Where a conversation found outside Ghostex lives: kept, the next agent was started
-    // Terminal-based in that folder (GitHub #3522, joined_chat/outside_mark.rs).
-    "externalSession",
-    "externalAgentHome",
 ];
 
 /// Whether a runtime setting belongs to the agent that has a chat rather than to the chat.
