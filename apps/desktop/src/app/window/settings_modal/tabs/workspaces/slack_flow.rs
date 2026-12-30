@@ -37,7 +37,7 @@ pub(crate) struct SlackFlowState {
 impl SlackFlowState {
     /// Its rows stand in for the ones still to come, with so many mapped `channels` and `lines` of
     /// instructions.
-    pub(super) fn likely(can_edit: bool, channels: usize, lines: usize) -> Self {
+    pub(super) fn likely(can_edit: bool, channels: usize) -> Self {
         let channels: Vec<Value> = (0..channels)
             .map(|at| json!({ "channelId": format!("coming-{at}") }))
             .collect();
@@ -45,7 +45,6 @@ impl SlackFlowState {
             settings: Some(json!({
                 "canEdit": can_edit,
                 "channelRepos": channels,
-                "instructions": "\n".repeat(lines.saturating_sub(1)),
             })),
             ..Self::default()
         }
@@ -633,6 +632,7 @@ impl WorkspacesTab {
         if !changed && !rows_are_coming() {
             self.remember_lines(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
         }
+        let height = self.box_height(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
         let too_long = shown.chars().count() > MAX_INSTRUCTIONS_CHARS;
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
@@ -641,7 +641,7 @@ impl WorkspacesTab {
             .w_full()
             .gap(px(8.0))
             .child(
-                match settings_textarea(p, &input, 140.0, true, locked, window, cx) {
+                match settings_textarea(p, &input, height, true, locked, window, cx) {
                     input if rows_are_coming() => skeleton(p, input).w_full().into_any_element(),
                     input => input,
                 },

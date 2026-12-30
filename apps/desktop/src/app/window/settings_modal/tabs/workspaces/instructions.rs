@@ -292,13 +292,12 @@ impl WorkspacesTab {
         } else {
             shorten_home_path(&state.path)
         };
-        let input = if unread {
-            let likely = self.likely_box(at, "lines", LINES, window, cx);
-            let likely = settings_textarea(p, &likely, 126.0, true, true, window, cx);
-            skeleton(p, likely).w_full().into_any_element()
-        } else {
-            settings_textarea(p, &input, 126.0, true, state.saving || locked, window, cx)
-        };
+        let height = self.box_height(at, "lines", &input, LINES, cx);
+        let off = state.saving || locked;
+        let mut input = settings_textarea(p, &input, height, true, off, window, cx);
+        if unread {
+            input = skeleton(p, input).w_full().into_any_element();
+        }
         let full_path = state.path.clone();
 
         let control = v_flex()
