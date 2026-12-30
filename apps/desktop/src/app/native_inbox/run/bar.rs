@@ -34,7 +34,7 @@ use crate::app::window::native_modal_kit::{
     ModalFieldSkin, ModalPalette, hsla, modal_text_area_skinned,
 };
 use crate::app::window::toast::{
-    StandingUndo, TOAST_CARD_HEIGHT, standing_toast, standing_toast_corner,
+    StandingUndo, TOAST_CARD_HEIGHT, UndoClock, standing_toast, standing_toast_corner,
 };
 
 const REPLY_ROWS: usize = 7;
@@ -294,6 +294,7 @@ impl InboxPage {
                 key: Some(key_of("catchUpUndo"))
                     .filter(|key| !key.is_empty())
                     .map(|key| key_cap(&key, p).into_any_element()),
+                clock: self.undo_clock(run, cx),
                 press: Box::new(move |window, cx| press(&(), window, cx)),
             }
         });
@@ -315,6 +316,10 @@ impl InboxPage {
         })
     }
 
+    fn undo_clock(&self, run: &InboxRun, cx: &gpui::App) -> Option<UndoClock> {
+        self.app.upgrade()?.read(cx).inbox_run_undo_clock(run, cx)
+    }
+
     /// Whether the page's top row says the newest thing done.
     pub(super) fn has_low_notice(&self, run: &InboxRun) -> bool {
         run.last_done().is_some() && self.run_notice_place(run) == NoticePlace::Top
@@ -333,6 +338,7 @@ impl InboxPage {
         let what = masked_string(ghostex_i18n::tr_sent(&done.what).to_string());
         let undo = run.undoable().is_some().then(|| {
             RunButton::new("Undo")
+                .clock(self.undo_clock(run, cx))
                 .key(key_of("catchUpUndo"))
                 .look(Look::Quiet)
                 .draw("inbox-run-undo", p)
