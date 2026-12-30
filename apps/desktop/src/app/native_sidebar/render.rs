@@ -316,7 +316,7 @@ impl GhostexGpuiApp {
                     app.dismiss_native_sidebar_menu_by_press(event.position, window, cx);
                 }),
             )
-            .on_click(cx.listener(|app, event: &gpui::ClickEvent, _, cx| {
+            .on_click(cx.listener(move |app, event: &gpui::ClickEvent, _, cx| {
                 // A second press dragged sideways far enough to switch Space is not a double-click.
                 let space_drag = match event {
                     gpui::ClickEvent::Mouse(click) => {

@@ -757,16 +757,6 @@ impl GhostexGpuiApp {
             loop {
                 let sent = app
                     .update(cx, |this, cx| {
-                        let Some(health) = this
-                            .extension_web_blocks
-                            .sidebar_health
-                            .get_mut(&extension_id)
-                        else {
-                            return false;
-                        };
-                        if health.watchdog_generation != generation {
-                            return false;
-                        }
                         if this.gx_store_sidebar_mode().extension_id()
                             != Some(extension_id.as_str())
                         {
@@ -780,6 +770,16 @@ impl GhostexGpuiApp {
                         else {
                             return false;
                         };
+                        let Some(health) = this
+                            .extension_web_blocks
+                            .sidebar_health
+                            .get_mut(&extension_id)
+                        else {
+                            return false;
+                        };
+                        if health.watchdog_generation != generation {
+                            return false;
+                        }
                         health.next_ping_id = health.next_ping_id.wrapping_add(1);
                         let ping_id = health.next_ping_id;
                         health.pending_ping_id = Some(ping_id);
@@ -976,7 +976,11 @@ impl GhostexGpuiApp {
         let Some(panels) = self.native_extension_panels() else {
             return keys;
         };
-        let mut add = |id: &str, surface: &'static str, document: &PanelDocument| {
+        let mut add = |id: &str, surface: &'static str, page: bool, document: &PanelDocument| {
+            if page {
+                let page = CUSTOM_SIDEBAR_PAGE_BLOCK_ID.to_string();
+                keys.insert((id.to_string(), surface, page));
+            }
             for block in &document.blocks {
                 if matches!(block.body, PanelBlockBody::Web { .. }) {
                     keys.insert((id.to_string(), surface, block.id.clone()));
@@ -985,19 +989,12 @@ impl GhostexGpuiApp {
         };
         for (id, entry) in &panels.0 {
             if let Some(sidebar) = &entry.sidebar {
-                if sidebar.page.is_some() {
-                    keys.insert((
-                        id.to_string(),
-                        "sidebar",
-                        CUSTOM_SIDEBAR_PAGE_BLOCK_ID.to_string(),
-                    ));
-                }
-                add(id, "sidebar", &sidebar.document);
+                add(id, "sidebar", sidebar.page.is_some(), &sidebar.document);
             }
             if let Some(side_panel) = &entry.side_panel {
-                add(id, "sidePanel", &side_panel.document);
+                add(id, "sidePanel", false, &side_panel.document);
                 for panel in side_panel.sessions.values() {
-                    add(id, "sidePanel", &panel.document);
+                    add(id, "sidePanel", false, &panel.document);
                 }
             }
         }
