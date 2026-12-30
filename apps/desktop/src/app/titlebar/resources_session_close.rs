@@ -44,6 +44,7 @@ impl GhostexGpuiApp {
             }
         });
         let _ = self.gx_store_ask_before_sidebar_close(&close, cx)
+            || self.gx_store_run_sidebar_remote(&close, cx)
             || self.gx_store_run_sidebar_close(&close, cx);
         self.gx_store.close_source = None;
     }

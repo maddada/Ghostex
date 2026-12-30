@@ -122,6 +122,14 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The web build shows no "Closed" notice, so there is none to take back.
+    pub(crate) fn sidebar_undo_drop_close(
+        &mut self,
+        _session: &ghostex_gx_core::SessionKey,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
     /// The web build records no Undo of its own for list actions.
     pub(crate) fn without_sidebar_undo(&mut self, run: impl FnOnce(&mut Self)) {
         run(self);

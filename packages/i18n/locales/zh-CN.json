@@ -9656,6 +9656,8 @@
  "This message is too long to send at once. Split it into smaller parts, or attach it as a file.": "此消息太长，无法一次发送。请拆成几段，或作为文件附加。",
  "To sign in, press the sign-in button on the card above the chat box.": "要登录，请按聊天框上方卡片中的登录按钮。",
  "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.": "你的消息已输入到智能体的输入框，但没有发送。请在终端视图中发送。",
+ "{computer} isn't connected right now. Try again once it is.": "{computer} 目前未连接。连接后请重试。",
+ "The other computer": "另一台电脑",
  "{computer} isn't connected": "{computer} 未连接",
  "{computer} was offline for a day.": "{computer} 已离线一天。",
  "{cost} of ${limit}": "{cost} of ${limit}",
@@ -10060,6 +10062,9 @@
  "Couldn't put the terminal to sleep": "无法让终端休眠",
  "Couldn't wake the chat": "无法唤醒聊天",
  "Couldn't wake the terminal": "无法唤醒终端",
+ "Couldn't close {count} chats": "无法关闭 {count} 个聊天",
+ "Couldn't close {count} terminals": "无法关闭 {count} 个终端",
+ "They're back in the sidebar. Try again, or restart Ghostex if it keeps happening.": "它们已回到侧边栏。请重试；如果一直出现，请重启 Ghostex。",
  "Couldn't close the chat": "无法关闭聊天",
  "Couldn't close the terminal": "无法关闭终端",
  "Couldn't reload the chat": "无法重新加载聊天",
@@ -11112,5 +11117,6 @@
  "Reuse prompt": "再次使用文本",
  "Saved in your pictures, videos and sounds.": "已保存到你的图片、视频和声音中。",
  "{price} / 1,000 letters": "{price} / 1,000 字符",
- "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。"
+ "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。"
 }

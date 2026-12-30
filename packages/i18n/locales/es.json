@@ -9650,6 +9650,8 @@
  "This message is too long to send at once. Split it into smaller parts, or attach it as a file.": "Este mensaje es demasiado largo para enviarlo de una vez. Divídelo en partes más pequeñas o adjúntalo como archivo.",
  "To sign in, press the sign-in button on the card above the chat box.": "Para iniciar sesión, pulsa el botón de inicio de sesión en la tarjeta sobre el cuadro de chat.",
  "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.": "Tu mensaje está escrito en el cuadro de entrada del agente, pero no se envió. Envíalo desde la vista de terminal.",
+ "{computer} isn't connected right now. Try again once it is.": "{computer} no está conectado ahora mismo. Inténtalo de nuevo cuando lo esté.",
+ "The other computer": "El otro equipo",
  "{computer} isn't connected": "{computer} no está conectado",
  "{computer} was offline for a day.": "{computer} estuvo sin conexión durante un día.",
  "{cost} of ${limit}": "{cost} de ${limit}",
@@ -10055,6 +10057,9 @@
  "Couldn't put the terminal to sleep": "No se pudo suspender la terminal",
  "Couldn't wake the chat": "No se pudo despertar el chat",
  "Couldn't wake the terminal": "No se pudo despertar la terminal",
+ "Couldn't close {count} chats": "No se pudieron cerrar {count} chats",
+ "Couldn't close {count} terminals": "No se pudieron cerrar {count} terminales",
+ "They're back in the sidebar. Try again, or restart Ghostex if it keeps happening.": "Están de nuevo en la barra lateral. Inténtalo otra vez o reinicia Ghostex si sigue pasando.",
  "Couldn't close the chat": "No se pudo cerrar el chat",
  "Couldn't close the terminal": "No se pudo cerrar la terminal",
  "Couldn't reload the chat": "No se pudo recargar el chat",
@@ -11107,5 +11112,6 @@
  "Reuse prompt": "Reutilizar el texto",
  "Saved in your pictures, videos and sounds.": "Guardado en tus imágenes, vídeos y sonidos.",
  "{price} / 1,000 letters": "{price} / 1000 letras",
- "This goes past today's limit of {limit}.": "Esto supera el límite de hoy de {limit}."
+ "This goes past today's limit of {limit}.": "Esto supera el límite de hoy de {limit}.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "No se puede acceder al ordenador. Comprueba que esté encendido. Si lo está, activa Ghostex en Ajustes del Sistema > Privacidad y seguridad > Red local."
 }
