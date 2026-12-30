@@ -29,7 +29,7 @@ impl ExtensionsTab {
             toggle_field_with(
                 p,
                 format!("extension-view-{id}"),
-                RowSpec::new(title),
+                RowSpec::named(title),
                 on,
                 None,
                 move |page: &mut Self, on, _, cx| {

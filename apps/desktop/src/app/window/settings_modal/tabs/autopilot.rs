@@ -393,7 +393,7 @@ impl AutopilotTab {
             let name = text(project, "name");
             let inside = project["in"].as_bool() == Some(true);
             let id = row_id(format!("autopilot-project-{project_id}"));
-            let mut spec = RowSpec::new(name.clone()).dependent().held(held);
+            let mut spec = RowSpec::named(name.clone()).dependent().held(held);
             // Two projects with one name ("Ghostex", "ghostex") show their folders.
             if named(&name) > 1 {
                 spec = spec.description(home_relative(&text(project, "path")));
@@ -419,7 +419,7 @@ impl AutopilotTab {
             rows.push(toggle_field_with(
                 p,
                 id,
-                RowSpec::new(format!(
+                RowSpec::named(format!(
                     "{} ({})",
                     text(&session, "title"),
                     text(&session, "project")

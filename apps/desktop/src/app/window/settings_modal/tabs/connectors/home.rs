@@ -4,9 +4,11 @@
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item,
     settings_list_item_wrapped_with_status, settings_note_row, settings_section,
+    settings_section_named,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::super::workspaces::shown_workspace_name;
 use super::ConnectorsTab;
 use super::data::{busy_key, flag, list, text};
 use super::look::{
@@ -72,6 +74,8 @@ impl ConnectorsTab {
     }
 
     /// "<Workspace> · <title>" while Workspaces is on.
+    /// `title`, an app's name or our own words in the app's language, after the workspace's name
+    /// while there are several: for `settings_section_named`.
     pub(super) fn titled(&self, workspace: &Value, title: &str) -> String {
         let enabled = self
             .map
@@ -81,7 +85,7 @@ impl ConnectorsTab {
         if enabled {
             crate::app::screenshot_mode::masked_string(format!(
                 "{} · {title}",
-                text(workspace, "name")
+                shown_workspace_name(&text(workspace, "workspaceId"), &text(workspace, "name"))
             ))
         } else {
             title.to_string()
@@ -359,7 +363,7 @@ impl ConnectorsTab {
             .iter()
             .filter(|row| flag(row, "inHub"))
             .count();
-        settings_section(
+        settings_section_named(
             p,
             self.titled(
                 workspace,
@@ -369,7 +373,7 @@ impl ConnectorsTab {
                         &[("count", &count.to_string())],
                     )
                 } else {
-                    "Shared with all agents".to_string()
+                    ghostex_i18n::tr("Shared with all agents").to_string()
                 },
             ),
             None,
@@ -456,9 +460,9 @@ impl ConnectorsTab {
                 "Claude accounts are hidden because Ghostex cannot read agent sign-ins.",
             ));
         }
-        settings_section(
+        settings_section_named(
             p,
-            self.titled(workspace, "Built into your agents"),
+            self.titled(workspace, ghostex_i18n::tr("Built into your agents")),
             Some("Connectors and servers an agent has in its own settings. They keep working next to the shared ones.".into()),
             None,
             rows,
@@ -499,9 +503,9 @@ impl ConnectorsTab {
             |page, _window, cx| page.set_view(View::SignIns, cx),
             cx,
         ));
-        settings_section(
+        settings_section_named(
             p,
-            self.titled(workspace, "Approvals and sign-ins"),
+            self.titled(workspace, ghostex_i18n::tr("Approvals and sign-ins")),
             None,
             None,
             rows,

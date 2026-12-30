@@ -1,7 +1,7 @@
 //! A workspace's own sign-ins for the GitHub CLI (gh) and the Google Workspace CLI (gws), which
 //! agents started in that workspace use.
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section_named,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -219,7 +219,7 @@ impl ConnectorsTab {
         for (tool, _) in TOOLS {
             rows.extend(self.sign_in_panel(p, &id, &format!("cli-{tool}"), cx));
         }
-        settings_section(
+        settings_section_named(
             p,
             title,
             Some("Agents started in this workspace use these sign-ins, so work and personal accounts stay apart.".into()),

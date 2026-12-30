@@ -148,7 +148,7 @@ fn row(
         move |page: &mut GeneralTab, _, cx| unmute(page, params.clone(), cx),
         cx,
     );
-    let spec = RowSpec::new(name.to_string()).description(note);
+    let spec = RowSpec::named(name.to_string()).description(note);
     setting_row::<GeneralTab>(&g.p, id, spec, None, button, cx)
 }
 

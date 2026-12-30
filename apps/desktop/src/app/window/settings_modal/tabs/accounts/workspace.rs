@@ -4,10 +4,11 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ListItemStatus, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
+    ListItemStatus, Off, Options, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
     settings_list_item, settings_select, settings_sized_button, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::workspaces::shown_workspace_name;
 use super::AccountsTab;
 use super::data::Account;
 use super::editor::DETAIL_CONTROL_WIDTH;
@@ -79,7 +80,13 @@ impl AccountsTab {
             None => return Vec::new(),
         };
         let held = account.workspace_ids();
-        let (options, value) = choices(&workspaces, &held);
+        let (mut options, value) = choices(&workspaces, &held);
+        for option in &mut options {
+            option.label = match option.value.as_str() {
+                NEW_WORK => ghostex_i18n::tr(&option.label).to_string(),
+                id => shown_workspace_name(id, &option.label),
+            };
+        }
         let outside = !held.is_empty() && !held.iter().any(|workspace| workspace == PERSONAL);
         // Grok Build accounts always share their chats (`GROK_SHARES` in gxserver's apart.rs).
         let can_keep_apart = account.provider() != "grok";
@@ -97,7 +104,7 @@ impl AccountsTab {
             self,
             p,
             SharedString::from(format!("account-editor-{id}-workspace")),
-            &options,
+            Options::said(&options),
             &value,
             Some(DETAIL_CONTROL_WIDTH),
             busy,

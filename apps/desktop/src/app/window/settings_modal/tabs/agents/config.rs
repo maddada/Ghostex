@@ -9,7 +9,7 @@
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, fitted_select_width,
+    ButtonVariant, Options, PageAction, RowSpec, SELECT_WIDTH, fitted_select_width,
     home_secret_folders_field, reset_key, select_field, setting_row, settings_icon_button,
     settings_section, settings_select, static_note, toggle_field, toggle_field_with,
 };
@@ -233,7 +233,7 @@ impl AgentsTab {
                         self,
                         p,
                         "defaultPromptAgent",
-                        &options,
+                        Options::said(&options),
                         &selected,
                         Some(width),
                         false,

@@ -669,7 +669,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (account, server) = (account.to_string(), computer.server_id.clone());
-        let mut spec = RowSpec::new(computer.name.clone());
+        let mut spec = RowSpec::named(computer.name.clone());
         if let Some(detail) = &computer.detail {
             spec = spec.hint(detail.clone());
         }

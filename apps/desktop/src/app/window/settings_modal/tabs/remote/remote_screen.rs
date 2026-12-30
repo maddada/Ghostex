@@ -950,7 +950,7 @@ fn approved_device_rows(
         rows.push(editor_row(
             &t.p,
             format!("remote-screen-device-{}", device.device_id),
-            RowSpec::new(on_screen(name)).dependent(),
+            RowSpec::named(on_screen(name)).dependent(),
             row_button(
                 t,
                 format!("remote-screen-remove-{}", device.device_id),

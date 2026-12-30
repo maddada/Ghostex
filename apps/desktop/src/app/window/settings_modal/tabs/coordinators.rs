@@ -625,7 +625,7 @@ impl CoordinatorsTab {
                 let mut spec = if coming {
                     RowSpec::coming_row(index)
                 } else {
-                    RowSpec::new(label)
+                    RowSpec::named(label)
                 };
                 if computer["offline"] == true {
                     spec = spec.description("Not connected now.");
@@ -669,7 +669,7 @@ impl CoordinatorsTab {
                 },
                 cx,
             );
-            rows.push(setting_row(p, id, RowSpec::new(label), None, control, cx));
+            rows.push(setting_row(p, id, RowSpec::named(label), None, control, cx));
         }
         let remote = self.machine.is_some();
         let row_id = |local: &'static str, other: &'static str| if remote { other } else { local };

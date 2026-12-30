@@ -31,8 +31,8 @@ use super::super::fields::notice::{greyed_out, is_service_unreachable, service_u
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
     coming_rows, computer_dropdown, hold_link, rows_are_coming, say_unread, setting_row,
-    settings_button, settings_icon, settings_section, settings_segmented, settings_text_input,
-    skeleton, static_note, switch_control, unread_line,
+    settings_button, settings_icon, settings_section, settings_section_named, settings_segmented,
+    settings_text_input, skeleton, static_note, switch_control, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -585,7 +585,7 @@ impl WorkspacesTab {
         let title = if name.is_empty() {
             workspace_id.clone()
         } else {
-            name.clone()
+            shown_workspace_name(&workspace_id, &name)
         };
         let what = if kind == "work" {
             "Work workspace"
@@ -768,7 +768,8 @@ impl WorkspacesTab {
             let section = settings_section(p, blank(), Some(blank()), None, rows)?;
             return Some(coming::heading_comes(p, at, section.into_any_element()));
         }
-        settings_section(p, title, Some(what.into()), None, rows).map(IntoElement::into_any_element)
+        settings_section_named(p, title, Some(what.into()), None, rows)
+            .map(IntoElement::into_any_element)
     }
 
     fn team_answered(&self, workspace_id: &str) -> bool {
@@ -1336,6 +1337,15 @@ impl Render for WorkspacesTab {
             }
         }
         settings_page(&self.store, SettingsTabId::Workspaces, &p, blocks, cx)
+    }
+}
+
+/// A workspace's name as Settings shows it. The first workspace is called "Personal" by Ghostex
+/// until the user gives it another name, so that word is said in the app's language.
+pub(super) fn shown_workspace_name(id: &str, name: &str) -> String {
+    match (id, name) {
+        ("personal", "Personal") => ghostex_i18n::tr(name).to_string(),
+        _ => name.to_string(),
     }
 }
 

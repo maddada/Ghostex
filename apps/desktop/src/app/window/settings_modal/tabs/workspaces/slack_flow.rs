@@ -10,7 +10,7 @@
 //! `canEdit`); members see the rows read-only with one line saying only owners can change them.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, row_part, rows_are_coming, setting_row, settings_button,
+    ButtonVariant, Options, RowSpec, row_part, rows_are_coming, setting_row, settings_button,
     settings_icon_button, settings_segmented, settings_text_input_with_disabled, settings_textarea,
     skeleton, switch_control,
 };
@@ -564,16 +564,16 @@ impl WorkspacesTab {
         let control = settings_segmented(
             p,
             &format!("team-flow-run-place-{workspace_id}"),
-            &[
+            Options::said(&[
                 SettingOption {
-                    label: "Cloud".into(),
+                    label: ghostex_i18n::tr("Cloud").into(),
                     value: "cloud".into(),
                 },
                 SettingOption {
                     label: crate::host_name::local_computer_name().into(),
                     value: "local".into(),
                 },
-            ],
+            ]),
             Some(place.as_str()),
             move |page: &mut Self, value, _window, cx| {
                 if locked {

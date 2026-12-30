@@ -8,7 +8,7 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, settings_button, settings_icon_button, settings_list_item, settings_note_row,
-    settings_section, settings_segmented, switch_control, toggle_from_row,
+    settings_section, settings_section_named, settings_segmented, switch_control, toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -138,9 +138,9 @@ impl ConnectorsTab {
         if apps.is_empty() {
             rows.push(settings_note_row(p, NOTHING_YET));
         }
-        if let Some(section) = settings_section(
+        if let Some(section) = settings_section_named(
             p,
-            self.titled(workspace, "When agents change something"),
+            self.titled(workspace, ghostex_i18n::tr("When agents change something")),
             Some("Calls that only read never ask.".into()),
             None,
             rows,
@@ -173,7 +173,8 @@ impl ConnectorsTab {
             .iter()
             .filter(|app| is_service(workspace, app, service))
             .filter_map(|app| {
-                let section = self.app_rules_section(p, &id, app, title.to_string(), cx)?;
+                let section =
+                    self.app_rules_section(p, &id, app, ghostex_i18n::tr(title).to_string(), cx)?;
                 Some((format!("app-rules-{}", text(app, "key")), section))
             })
             .collect();
@@ -259,7 +260,7 @@ impl ConnectorsTab {
                 cx,
             )
         });
-        settings_section(
+        settings_section_named(
             p,
             title,
             Some(

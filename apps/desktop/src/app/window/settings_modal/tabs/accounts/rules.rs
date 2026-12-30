@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    Off, OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
+    Off, OpenRow, Options, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
     settings_open_row, settings_section, settings_select, skeleton, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -154,7 +154,7 @@ impl AccountsTab {
         let mut options: Vec<SettingOption> = new_session_rules()
             .iter()
             .map(|(rule, label)| SettingOption {
-                label: label.clone(),
+                label: ghostex_i18n::tr(label).to_string(),
                 value: rule.clone(),
             })
             .collect();
@@ -203,7 +203,7 @@ impl AccountsTab {
             self,
             p,
             SharedString::from(format!("accounts-{provider}-default-account")),
-            &options,
+            Options::said(&options),
             &value,
             Some(width),
             busy,

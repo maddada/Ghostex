@@ -21,6 +21,39 @@ use std::rc::Rc;
 /// Row height inside the popup (`min-height: 2rem`).
 const POPUP_ROW_HEIGHT: f32 = 32.0;
 
+/// What a dropdown or a segmented control offers. The labels are Ghostex's own words and are
+/// translated where they are drawn, unless they are [`Options::said`].
+#[derive(Clone, Copy)]
+pub(crate) struct Options<'a> {
+    pub(super) list: &'a [SettingOption],
+    said: bool,
+}
+
+impl<'a> Options<'a> {
+    /// Options with names among them (a project, a microphone, an account): every label stays as
+    /// it is given, so words of ours come translated.
+    pub(crate) fn said(list: &'a [SettingOption]) -> Self {
+        Self { list, said: true }
+    }
+
+    /// The label of `option` as its list shows it.
+    pub(super) fn shown(&self, option: &SettingOption) -> SharedString {
+        match self.said {
+            true => option.label.clone().into(),
+            false => tr_text(option.label.clone()),
+        }
+    }
+}
+
+impl<'a, T: AsRef<[SettingOption]> + ?Sized> From<&'a T> for Options<'a> {
+    fn from(list: &'a T) -> Self {
+        Self {
+            list: list.as_ref(),
+            said: false,
+        }
+    }
+}
+
 pub(crate) struct SelectState {
     pub(crate) select: ModalSelect,
     pub(crate) focus: FocusHandle,
@@ -79,7 +112,7 @@ pub(crate) fn settings_select<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'_>>,
     value: &str,
     width: Option<f32>,
     disabled: impl Into<Off>,
@@ -112,7 +145,7 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'_>>,
     value: &str,
     width: Option<f32>,
     disabled: impl Into<Off>,
@@ -125,7 +158,7 @@ pub(crate) fn settings_select_in_dialog<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         &[],
         None,
@@ -166,7 +199,7 @@ pub(crate) fn settings_select_described<V: SelectOwner>(
         page,
         p,
         id.into(),
-        &plain,
+        (&plain).into(),
         Some(&descriptions),
         &[],
         None,
@@ -191,7 +224,7 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'_>>,
     unavailable: &[String],
     value: &str,
     width: Option<f32>,
@@ -205,7 +238,7 @@ pub(crate) fn settings_select_with_unavailable<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         unavailable,
         None,
@@ -228,7 +261,7 @@ pub(crate) fn settings_select_with_footer<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: impl Into<SharedString>,
-    options: &[SettingOption],
+    options: impl Into<Options<'_>>,
     footer: SharedString,
     value: &str,
     width: Option<f32>,
@@ -240,7 +273,7 @@ pub(crate) fn settings_select_with_footer<V: SelectOwner>(
         page,
         p,
         id.into(),
-        options,
+        options.into(),
         None,
         &[],
         Some(footer),
@@ -261,7 +294,7 @@ fn settings_select_shared<V: SelectOwner>(
     page: &mut V,
     p: &SettingsPalette,
     id: SharedString,
-    options: &[SettingOption],
+    options: Options<'_>,
     descriptions: Option<&[Option<String>]>,
     unavailable: &[String],
     footer: Option<SharedString>,
@@ -276,14 +309,18 @@ fn settings_select_shared<V: SelectOwner>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let unavailable: Vec<String> = unavailable.to_vec();
-    let selected = options.iter().position(|option| option.value == value);
+    let selected = options.list.iter().position(|option| option.value == value);
     let disabled = off.dimmed();
     if !off.waits() && page.select_fields().pending_open_select.as_ref() == Some(&id) {
         page.select_fields().pending_open_select = None;
         toggle_select(page, &id, selected, window, cx);
     }
     let label = selected
-        .map(|index| ghostex_i18n::tr(&options[index].label).to_string())
+        .map(|index| &options.list[index].label)
+        .map(|label| match options.said {
+            true => label.clone(),
+            false => ghostex_i18n::tr(label).to_string(),
+        })
         .unwrap_or_else(|| value.to_string());
     let is_quiet = quiet.is_some();
     let label = quiet.map_or(label, |quiet| ghostex_i18n::tr(&quiet).to_string());
@@ -299,8 +336,13 @@ fn settings_select_shared<V: SelectOwner>(
     let focused = focus.is_focused(window);
     let p = *p;
     let key_id = id.clone();
-    let key_options: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
+    let key_options: Vec<String> = options
+        .list
+        .iter()
+        .map(|option| option.value.clone())
+        .collect();
     let key_labels: Vec<String> = options
+        .list
         .iter()
         .map(|option| {
             // A hotkey's icons come before its words (the Spaces swipe keys), or are all it has.
@@ -441,7 +483,7 @@ fn settings_select_shared<V: SelectOwner>(
         list.iter()
             .any(|desc| desc.as_deref().is_some_and(|s| !s.is_empty()))
     });
-    let rows = options.iter().enumerate().map(|(index, option)| {
+    let rows = options.list.iter().enumerate().map(|(index, option)| {
         let is_selected = selected == Some(index);
         let highlighted = highlight == Some(index);
         let pickable = !unavailable.contains(&option.value);
@@ -462,7 +504,7 @@ fn settings_select_shared<V: SelectOwner>(
                         .text_size(px(13.5))
                         .line_height(px(18.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(tr_text(option.label.clone())),
+                        .child(options.shown(option)),
                 )
                 .child(
                     div()
@@ -480,13 +522,13 @@ fn settings_select_shared<V: SelectOwner>(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .child(tr_text(option.label.clone()))
+                .child(options.shown(option))
                 .into_any_element()
         };
         div()
             .id((SharedString::from(format!("{id}-option")), index))
             .role(gpui::Role::ListBoxOption)
-            .aria_label(tr_text(option.label.clone()))
+            .aria_label(options.shown(option))
             .aria_selected(is_selected)
             .w_full()
             .flex_shrink_0()
@@ -597,7 +639,7 @@ pub(crate) fn select_field<V: SettingsPage>(
     id: impl Into<SharedString>,
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
-    options: &[SettingOption],
+    options: impl Into<Options<'_>>,
     value: &str,
     width: Option<f32>,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,

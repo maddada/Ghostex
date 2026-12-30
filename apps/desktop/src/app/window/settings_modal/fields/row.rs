@@ -68,6 +68,8 @@ pub(crate) type PageAction<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>
 #[derive(Clone, Default)]
 pub(crate) struct RowSpec {
     pub(crate) label: SharedString,
+    /// See [`RowSpec::named`].
+    named: bool,
     pub(crate) description: Option<SharedString>,
     pub(crate) subtitle: Option<SharedString>,
     pub(crate) experimental: bool,
@@ -169,6 +171,26 @@ impl RowSpec {
             label: label.into(),
             ..Self::default()
         }
+    }
+
+    /// A row that carries a name (a computer, a project, a connector): it stays as it is in every
+    /// language, also when it is one of Ghostex's own words ("Work"). Words of ours beside the name
+    /// come translated.
+    pub(crate) fn named(name: impl Into<SharedString>) -> Self {
+        Self {
+            label: name.into(),
+            named: true,
+            ..Self::default()
+        }
+    }
+
+    /// The label as the row shows it in `language`.
+    fn label_in(&self, language: ghostex_i18n::Language) -> SharedString {
+        let words = match self.named || language == ghostex_i18n::Language::English {
+            true => None,
+            false => ghostex_i18n::lookup(language, &self.label),
+        };
+        words.map_or_else(|| self.label.clone(), SharedString::new_static)
     }
 
     pub(crate) fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -772,10 +794,11 @@ fn setting_row_bound(
     };
     let group: SharedString = format!("settings-row-{id}").into();
     let tooltip = spec.tooltip_text();
+    let words = spec.label_in(ghostex_i18n::language());
     let label = if spec.dependent {
-        format!("    \u{21b3} {}", ghostex_i18n::tr(&spec.label))
+        format!("    \u{21b3} {words}")
     } else {
-        ghostex_i18n::tr(&spec.label).to_string()
+        words.to_string()
     };
     let mut label_line = h_flex()
         .relative()
@@ -900,7 +923,7 @@ fn setting_row_bound(
     // Under each other (`wide`) the room is a height, which the text has of itself.
     let label_room = match spec.coming {
         Some(Coming::Row(_) | Coming::Name(_)) => LABEL_ROOM,
-        _ => label_room(ghostex_i18n::tr(&spec.label)),
+        _ => label_room(&words),
     };
     let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
@@ -1095,12 +1118,36 @@ pub(crate) fn settings_section(
     settings_section_unread(p, title, description, None, actions, rows)
 }
 
+/// [`settings_section`] that carries a name (a workspace, an app), which stays as it is in every
+/// language. Words of ours beside the name come translated.
+pub(crate) fn settings_section_named(
+    p: &SettingsPalette,
+    name: impl Into<SharedString>,
+    description: Option<SharedString>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
+    section_card(p, name.into(), description, None, actions, rows)
+}
+
 /// [`settings_section`] with something else in the room of its description (fields/steady.rs): an
 /// `unread_line` while what its rows show couldn't be read, or a `waiting_bar` while the
 /// description is still to come.
 pub(crate) fn settings_section_unread(
     p: &SettingsPalette,
     title: impl Into<SharedString>,
+    description: Option<SharedString>,
+    unread: Option<AnyElement>,
+    actions: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+) -> Option<Div> {
+    section_card(p, tr_text(title), description, unread, actions, rows)
+}
+
+/// The section itself; `title` is in the app's language already.
+fn section_card(
+    p: &SettingsPalette,
+    title: SharedString,
     description: Option<SharedString>,
     unread: Option<AnyElement>,
     actions: Option<AnyElement>,
@@ -1116,8 +1163,6 @@ pub(crate) fn settings_section_unread(
             .when(index > 0, |this| this.border_t_1().border_color(hairline))
             .child(row)
     });
-    let title: SharedString = tr_text(title);
-    let description = tr_text_opt(description);
     let headed =
         !title.is_empty() || description.is_some() || unread.is_some() || actions.is_some();
     let heading = headed.then(|| section_heading(p, title, description, unread, actions));
@@ -1144,9 +1189,10 @@ pub(crate) fn settings_section_heading(
     description: Option<SharedString>,
     actions: Option<AnyElement>,
 ) -> Div {
-    section_heading(p, title.into(), description, None, actions)
+    section_heading(p, tr_text(title), description, None, actions)
 }
 
+/// `title` is in the app's language already.
 fn section_heading(
     p: &SettingsPalette,
     title: SharedString,
@@ -1154,7 +1200,6 @@ fn section_heading(
     unread: Option<AnyElement>,
     actions: Option<AnyElement>,
 ) -> Div {
-    let title: SharedString = tr_text(title);
     let description = tr_text_opt(description.filter(|_| !p.narrow));
     // The links' element ids: the title, or the description itself when there is no title.
     let link_key = match (&title, &description) {
@@ -1444,7 +1489,34 @@ pub(crate) fn with_tooltip(element: Stateful<Div>, text: impl Into<SharedString>
 
 #[cfg(test)]
 mod tests {
-    use super::{LABEL_ROOM, label_room};
+    use super::{LABEL_ROOM, RowSpec, label_room};
+    use ghostex_i18n::{Language, install_table, string_key};
+
+    #[test]
+    fn a_computer_called_work_keeps_its_name_in_german() {
+        // The two of store.rs's test stand here too: a table replaces the one before it, and the
+        // tests run side by side.
+        let words = [
+            ("Work", "Arbeit"),
+            ("Not saved", "Nicht gespeichert"),
+            ("Try again.", "Versuchen Sie es erneut."),
+        ];
+        let lines = words.map(|(english, german)| (string_key(english), german.into()));
+        let lines = serde_json::Value::Object(lines.into_iter().collect()).to_string();
+        let german = |spec: RowSpec| spec.label_in(Language::German);
+
+        let mut ours = german(RowSpec::new("Work"));
+        for _ in 0..100 {
+            install_table(Language::German, "names", &lines).expect("a readable file");
+            ours = german(RowSpec::new("Work"));
+            if ours == "Arbeit" {
+                break;
+            }
+        }
+        assert_eq!(ours, "Arbeit");
+        assert_eq!(german(RowSpec::named("Work")), "Work");
+        assert_eq!(RowSpec::new("Work").label_in(Language::English), "Work");
+    }
 
     #[test]
     fn a_label_keeps_room_for_its_longest_word() {

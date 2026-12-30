@@ -17,8 +17,9 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::super::new_coordinator_modal::old_copies_note;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, icon, settings_button, settings_dialog_sheet, settings_dialog_sheet_close_shown,
-    settings_segmented, settings_select_in_dialog, settings_textarea, skeleton,
+    ButtonVariant, Options, icon, settings_button, settings_dialog_sheet,
+    settings_dialog_sheet_close_shown, settings_segmented, settings_select_in_dialog,
+    settings_textarea, skeleton,
 };
 use super::super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
@@ -163,7 +164,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
         .map(|l| l.customized_project_ids.clone())
         .unwrap_or_default();
     let mut scope_options = vec![SettingOption {
-        label: "All projects (default)".to_string(),
+        label: ghostex_i18n::tr("All projects (default)").to_string(),
         value: ALL_PROJECTS_VALUE.to_string(),
     }];
     for (pid, name) in &projects {
@@ -184,7 +185,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
         page,
         p,
         "customize-coord-scope",
-        &scope_options,
+        Options::said(&scope_options),
         &scope_value,
         Some(248.0),
         loading || saving,

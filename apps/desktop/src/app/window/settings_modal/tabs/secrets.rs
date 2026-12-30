@@ -305,7 +305,7 @@ impl SecretsTab {
                     rows.push(setting_row(
                         p,
                         SharedString::from(format!("secrets-remote-{}", provider.id)),
-                        RowSpec::new(provider.label.clone())
+                        RowSpec::named(provider.label.clone())
                             .description(format!("{} · {status}", provider.account)),
                         None,
                         div().into_any_element(),

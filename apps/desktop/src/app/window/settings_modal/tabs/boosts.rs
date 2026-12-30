@@ -362,7 +362,7 @@ impl BoostsTab {
             rows.push(setting_row(
                 p,
                 SharedString::from(format!("boost-custom-{id}")),
-                RowSpec::new(text(row, "label"))
+                RowSpec::named(text(row, "label"))
                     .description(first_line)
                     .icon(static_icon(&text(row, "icon"))),
                 None,

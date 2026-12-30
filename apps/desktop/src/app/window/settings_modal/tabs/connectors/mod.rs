@@ -350,7 +350,7 @@ impl Render for ConnectorsTab {
                 && let Some(section) = self.cli_section(
                     &p,
                     workspace,
-                    self.titled(workspace, "Command-line sign-ins"),
+                    self.titled(workspace, ghostex_i18n::tr("Command-line sign-ins")),
                     cx,
                 )
             {

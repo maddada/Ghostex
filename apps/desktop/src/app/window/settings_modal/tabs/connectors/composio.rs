@@ -1,7 +1,7 @@
 //! A workspace's Composio sign-in, on the Sign-ins view. Its apps show on the home list and in
 //! each app's view.
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section_named,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -120,7 +120,7 @@ impl ConnectorsTab {
             rows.push(note_row(p, note));
         }
         rows.extend(self.sign_in_panel(p, &id, "composio", cx));
-        settings_section(
+        settings_section_named(
             p,
             title,
             Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Connect app.".into()),

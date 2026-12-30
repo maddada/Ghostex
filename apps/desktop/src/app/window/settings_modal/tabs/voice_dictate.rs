@@ -20,7 +20,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
+    ButtonVariant, Options, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
     keep_answer, last_answer, row_card, setting_row, settings_button, settings_segmented,
     settings_select, toggle_field_with, with_row_card,
 };
@@ -709,7 +709,7 @@ impl VoiceAgentTab {
         let mut options = vec![SettingOption {
             label: match &default_name {
                 Some(name) => ghostex_i18n::tr_args("System default ({name})", &[("name", &name)]),
-                None => "System default".to_string(),
+                None => ghostex_i18n::tr("System default").to_string(),
             },
             value: String::new(),
         }];
@@ -740,7 +740,7 @@ impl VoiceAgentTab {
             self,
             p,
             "dictate-microphone",
-            &options,
+            Options::said(&options),
             &saved,
             None,
             false,
