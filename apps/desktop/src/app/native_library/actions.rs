@@ -161,6 +161,7 @@ impl LibraryPage {
         if item.is_in_folder() || item.media_id.is_some() {
             let mut delete = row(tr("Delete..."), "trash", "delete");
             delete["danger"] = json!(true);
+            delete["disabled"] = json!(item.gone);
             rows.push(delete);
         } else {
             let removed = self.asked.kind == Some(REMOVED);

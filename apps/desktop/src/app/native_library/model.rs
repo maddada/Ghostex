@@ -172,10 +172,14 @@ pub(crate) struct LibraryPage {
     /// The newest question; an answer to one before it is dropped.
     question: u64,
     asking: Option<Task<()>>,
+    /// The question on its way is for another list than the one shown.
+    other: bool,
     /// Parts of the list on their way.
     coming: HashSet<Wanted>,
     _again: Task<()>,
     pub(super) groups: Vec<Group>,
+    /// What `groups` go by. After a new pick it is still the old one until the answer is here.
+    pub(super) grouped_by: GroupBy,
     /// Every project with files, the one worked in last first.
     pub(super) projects: Vec<(String, u64, i64)>,
     pub(super) laid: Vec<Laid>,
@@ -244,9 +248,11 @@ impl LibraryPage {
             loading: true,
             question: 0,
             asking: None,
+            other: false,
             coming: HashSet::new(),
             _again: Self::keep_looking(cx),
             groups: Vec::new(),
+            grouped_by: GroupBy::default(),
             projects: Vec::new(),
             laid: Vec::new(),
             list_height: 0.0,
@@ -361,6 +367,8 @@ impl LibraryPage {
     /// which begins at its top.
     pub(super) fn ask(&mut self, wait: Duration, other: bool, cx: &mut Context<Self>) {
         self.question += 1;
+        // It takes the place of the question before it, which may have been for another list.
+        self.other |= other;
         self.coming.clear();
         self.asking = Some(cx.spawn(async move |this, cx| {
             if !wait.is_zero() {
@@ -388,6 +396,7 @@ impl LibraryPage {
             let _ = this.update(cx, |page, cx| {
                 page.asking = None;
                 page.loading = false;
+                let other = std::mem::take(&mut page.other);
                 page.take(computers, other);
                 cx.notify();
             });
@@ -444,6 +453,7 @@ impl LibraryPage {
             old.clear();
         }
         let picks = self.picks;
+        self.grouped_by = picks.by;
         self.groups = groups::gather(&answers, old, picks.by, picks.sort, picks.reverse, other);
         self.projects = projects(&answers);
         self.lay_out();

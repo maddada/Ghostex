@@ -109,7 +109,7 @@ impl LibraryPage {
         };
         for (at, group) in self.groups.iter().enumerate() {
             let count = group.count();
-            if self.picks.by != GroupBy::Nothing {
+            if self.grouped_by != GroupBy::Nothing {
                 add(Line::Heading(at), HEADING);
             }
             if self.picks.details {
@@ -737,7 +737,7 @@ impl LibraryPage {
 
     fn group_name(&self, group: usize) -> gpui::SharedString {
         let key = self.groups[group].key.as_str();
-        match self.picks.by {
+        match self.grouped_by {
             GroupBy::Day => day(key).into(),
             GroupBy::Kind => kind(key).0.into(),
             GroupBy::Project | GroupBy::Nothing if key.is_empty() => tr("No project").into(),

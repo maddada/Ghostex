@@ -252,7 +252,7 @@ impl LibraryPage {
 
     /// "Ghostex · Arch · 3h": what neither the heading nor a filter says already.
     fn words_below(&self, item: &Item) -> String {
-        let known = self.picks.by == GroupBy::Project || self.asked.project.is_some();
+        let known = self.grouped_by == GroupBy::Project || self.asked.project.is_some();
         let project = match item.project.as_str() {
             _ if known => "",
             "" => tr("No project"),
