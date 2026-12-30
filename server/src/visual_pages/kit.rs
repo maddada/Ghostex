@@ -651,7 +651,7 @@ html[data-gx-float]{scroll-padding-bottom:calc(var(--gx-float-room) - 12px)}
 html[data-gx-float=""] body{border-bottom:var(--gx-float-room) solid transparent}
 /* Part of it is the padding the page ends with anyway. */
 html[data-gx-float=""] body:has(>gx-page){border-bottom-width:calc(var(--gx-float-room) - 28px)}
-html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:var(--gx-float-room)!important}
+html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:calc(var(--gx-float-room) + var(--gx-float-under,0px))!important}
 /* The row stands in for part of the page's own top padding, so the page starts where it did. */
 html[data-gx-bar=top] :is(gx-page,body>gx-questions){padding-top:14px}
 html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:14px}

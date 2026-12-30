@@ -165,10 +165,13 @@ function sendBar(root,bar,send,label,count,status,panels){
     windowKeys.addEventListener("focusin",function(){tell();});windowKeys.addEventListener("focusout",function(){setTimeout(tell,0);});
   }
   function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}
+  function ownBox(){for(var e=root;e&&e!==document.body&&e!==html;e=e.parentElement)if(/^(auto|scroll)$/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight+1)return e;return null;}
   /* The empty room the page keeps at its end for the button (`--gx-float-room`). `inside`: the questions are in a box that scrolls on its own, which keeps the room itself. */
   function keepRoom(){
     if(float.hidden)return;
-    if(html.getAttribute("data-gx-float")===""&&root.getBoundingClientRect().bottom>document.body.getBoundingClientRect().bottom+1)inside=true,set("data-gx-float","inside");
+    if(html.getAttribute("data-gx-float")===""&&(ownBox()||root.getBoundingClientRect().bottom>document.body.getBoundingClientRect().bottom+1))inside=true,set("data-gx-float","inside");
+    /* A box as tall as the window, under the top row, ends below the window's edge. */
+    var box=inside&&ownBox(),under=box?Math.max(0,Math.round(box.getBoundingClientRect().bottom+scrollY-innerHeight))+"px":"0px";if((html.style.getPropertyValue("--gx-float-under")||"0px")!==under)html.style.setProperty("--gx-float-under",under);
     var tall=float.offsetHeight+"px";if(html.style.getPropertyValue("--gx-float-tall")!==tall)html.style.setProperty("--gx-float-tall",tall);
   }
   if(window.ResizeObserver){var sized=new ResizeObserver(keepRoom);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
