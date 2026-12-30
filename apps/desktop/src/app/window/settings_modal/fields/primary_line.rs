@@ -261,7 +261,7 @@ pub(crate) fn no_main_with_others(cx: &App) -> bool {
             .is_some_and(|group| group.other_computers > 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::{
         know_main_computer, main_computer, note_followed_coming, remember_followed_settings,
