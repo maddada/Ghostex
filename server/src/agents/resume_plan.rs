@@ -328,8 +328,14 @@ pub(crate) fn account_switch_resume_command(
         }
         _ => return None,
     };
-    // A raw shell write must be one input line, including custom command arguments.
-    (!resume.chars().any(char::is_control)).then_some(resume)
+    // A raw shell write must be one input line, including custom command arguments. Grok Build takes
+    // Ghostex's note only as text with line breaks (`--rules`, marked_handovers.rs), so in the
+    // terminal its command goes through a file instead (`accounts::restart::typed_resume_command`).
+    let from_file = !input.acp_mode && input.agent_id.as_deref() == Some("grok");
+    resume
+        .chars()
+        .all(|c| !c.is_control() || (from_file && c == '\n'))
+        .then_some(resume)
 }
 
 /// CDXC:AgentProviders 2026-10-04 WHY:
@@ -1941,6 +1947,26 @@ fn get_omp_session_reference(input: &AgentResumeInput) -> Option<String> {
         }
     }
     Some(id.to_string())
+}
+
+#[cfg(test)]
+mod account_switch_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_grok_in_the_terminal_switches_with_line_breaks_in_its_command() {
+        let project = json!({"path": "/tmp/p", "customAgents": [], "launchSettings": {}});
+        let resume = |agent: &str| {
+            let session = json!({"agentId": agent, "runtimeSettings": {
+                "agentCommand": format!("{agent} --rules 'one\ntwo'"),
+                "agentSessionId": "3b3ced0c-fc12-49be-a39d-ddbeef9feabd",
+            }});
+            account_switch_resume_command(&project, &session, &normalize_agent_settings(None))
+        };
+        assert!(resume("grok").is_some_and(|command| command.contains("'one\ntwo'")));
+        assert_eq!(resume("claude"), None);
+    }
 }
 
 #[cfg(test)]
