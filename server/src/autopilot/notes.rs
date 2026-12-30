@@ -149,6 +149,6 @@ ways the rules don't settle.
 - Give every session in a wake exactly one decision, `--fine` included: a session without one comes
   back to you.
 - Keep each wake short: after the decisions and their notes, end your turn.
-- Ghostex starts your conversation over when a wake comes after a long quiet time, and compacts it
+- Ghostex may start your conversation over when a wake comes after a long quiet time, and compacts it
   when it grows large, so keep what matters in your notes files, not only in the chat.
 "#;

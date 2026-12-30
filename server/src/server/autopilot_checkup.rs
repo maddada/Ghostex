@@ -36,6 +36,8 @@ pub(super) struct Look<'a> {
     pub capped: Option<&'static str>,
     /// When Autopilot last told it to carry on.
     pub carried_on_at: Option<i64>,
+    /// When telling it to carry on last failed, with no later try that worked.
+    pub carry_on_failed_at: Option<i64>,
     /// When the background job it waits on was last seen running.
     pub job_ran_at: Option<i64>,
 }
@@ -113,7 +115,11 @@ pub(super) fn look(
             });
         let changed = match newest {
             Some(newest) => {
-                newest > looked_at || look.carried_on_at.is_some_and(|at| at > looked_at)
+                newest > looked_at
+                    || look
+                        .carried_on_at
+                        .max(look.carry_on_failed_at)
+                        .is_some_and(|at| at > looked_at)
             }
             // Its words can't be dated, so a change can't be seen: the look holds for the hour.
             None => history.judged_at.is_none(),
@@ -153,13 +159,18 @@ pub(super) fn look(
         .filter(|(text, _)| !text.is_empty())
         .collect();
     let newest_words = words.iter().filter_map(|(_, at)| *at).max();
-    // Told to carry on, and nothing written since, a whole check-up later.
+    // Told to carry on, or that failed, and nothing written since, a whole check-up later.
     if !working {
-        if let Some(at) = look.carried_on_at {
+        if let Some(at) = look.carried_on_at.max(look.carry_on_failed_at) {
             if now - at >= period_ms && newest_words.is_none_or(|newest| newest <= at) {
+                let tried = if look.carry_on_failed_at == Some(at) {
+                    "tried to tell it to carry on, which failed,"
+                } else {
+                    "told it to carry on"
+                };
                 return Some(why(
                     &format!(
-                        "Autopilot told it to carry on {} ago and it hasn't written anything since.",
+                        "Autopilot {tried} {} ago and it hasn't written anything since.",
                         minutes(now - at)
                     ),
                     look.gate,

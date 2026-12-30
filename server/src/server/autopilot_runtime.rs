@@ -95,6 +95,9 @@ struct Pilot {
     carried_on: Option<i64>,
     /// When a "carry on" last reached it, for the check-up.
     carried_on_at: Option<i64>,
+    /// When a "carry on" last failed to reach it: that stretch isn't tried again, so the check-up
+    /// takes over.
+    carry_on_failed_at: Option<i64>,
     /// When the background job it waits on was last seen running, in this idle stretch or before.
     job_ran_at: Option<i64>,
     /// The quiet stretch acted on, what was done and when.
@@ -602,6 +605,7 @@ fn checkup(
                 parked_quiet: pilot.quiet_parked.is_some(),
                 capped: pilot.capped.map(Kind::words),
                 carried_on_at: pilot.carried_on_at,
+                carry_on_failed_at: pilot.carry_on_failed_at,
                 job_ran_at: pilot.job_ran_at,
             },
             seen,
@@ -1487,20 +1491,21 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             }
         }
     };
+    let carries_on = matches!(
+        plan.act,
+        Act::Send {
+            interrupt: false,
+            ..
+        }
+    );
     match result {
         Ok(did) => {
             log(&state, &plan, &did, Outcome::Done);
             let quiet = plan.quiet_since;
-            let told = matches!(
-                plan.act,
-                Act::Send {
-                    interrupt: false,
-                    ..
-                }
-            );
             finish(&memory, &key, kind, now, |pilot| {
-                if told {
+                if carries_on {
                     pilot.carried_on_at = Some(now);
+                    pilot.carry_on_failed_at = None;
                 }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
@@ -1532,6 +1537,9 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             // next step is judged by whether the agent wrote anything.
             let quiet = plan.quiet_since;
             finish(&memory, &key, kind, now, |pilot| {
+                if carries_on && !waiting {
+                    pilot.carry_on_failed_at = Some(now);
+                }
                 if let (Some(since), Some(kind @ (Kind::Interrupt | Kind::Reload))) = (quiet, kind)
                 {
                     pilot.quiet = Some((since, kind, now));
