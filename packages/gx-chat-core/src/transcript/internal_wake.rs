@@ -132,6 +132,7 @@ const NOTICES: &[&[&str]] = &[
         "Ghostex sent this automatically after the usage limit reset. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
         CONTINUE_END,
     ],
+    FULL_CHAT_RETRY,
     ERROR_RETRY,
     ERROR_RETRY_BARE,
     &[
@@ -182,6 +183,12 @@ pub const GO_ON_IN_PROJECT: &str = "Ghostex: this chat is in the project now, an
 
 const ERROR_RETRY: &[&str] = &[
     "Ghostex sent this automatically after a temporary error. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
+    CONTINUE_END,
+];
+/// After Ghostex compacted a chat its agent refused to go on with
+/// (`server/src/accounts/refused_request.rs`).
+const FULL_CHAT_RETRY: &[&str] = &[
+    "Ghostex compacted this chat because it was full and sent this automatically. Continue the unfinished task from the last confirmed progress after the temporary error or usage limit.",
     CONTINUE_END,
 ];
 /// The same until 2026-11-14, when it was also sent after a usage limit.
