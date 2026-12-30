@@ -151,6 +151,7 @@ static ACTIVE_CEF_NATIVE_VIEW: AtomicUsize = AtomicUsize::new(0);
 // shell::*`, cef/macos.rs, cef/windows.rs, cef/linux_x11.rs) resolving
 // unchanged.
 mod agent_page_size;
+mod agent_page_wake;
 mod browser;
 mod browser_appearance;
 mod browser_device_emulation;
@@ -187,6 +188,7 @@ mod v8_bridges;
 mod workspace_browser;
 
 pub(crate) use agent_page_size::*;
+pub(crate) use agent_page_wake::*;
 pub(crate) use browser::*;
 pub(crate) use browser_appearance::*;
 pub(crate) use browser_device_emulation::*;

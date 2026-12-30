@@ -20,10 +20,11 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateSolidBrush, DCX_CACHE, DeleteObject,
-    FillRect, GetDCEx, HBRUSH, HRGN, RGN_AND, RGN_DIFF, RGN_OR, ReleaseDC, SetWindowRgn,
+    FillRect, GetDCEx, HBRUSH, HRGN, RGN_AND, RGN_DIFF, RGN_OR, ReleaseDC, ScreenToClient,
+    SetWindowRgn,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
@@ -35,7 +36,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus,
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GWL_EXSTYLE,
-    GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW,
+    GetAncestor, GetClientRect, GetForegroundWindow, GetParent, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HC_ACTION, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, LWA_ALPHA,
     MOUSEHOOKSTRUCT, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetParent, SetWindowLongPtrW,
@@ -821,6 +822,50 @@ pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
         // Revealing a page while the pump was sleeping on a dormant placeholder timer should
         // transition immediately to the active/idle cadence.
         schedule_message_pump_work(0);
+    }
+}
+
+/// Shows a hidden page's window `distance` GPUI logical pixels left of its place, where its parent
+/// window clips it, or hides it and puts it back (cef/shell/agent_page_wake.rs). Moved while
+/// hidden, both ways, so the page is never seen in its place.
+pub(super) fn set_native_view_awake_out_of_sight(
+    native_view: *mut c_void,
+    awake: bool,
+    distance: f64,
+) {
+    let hwnd: HWND = native_view.cast();
+    if hwnd.is_null() {
+        return;
+    }
+    if !awake {
+        set_native_view_visible(native_view, false);
+    }
+    // The scale `set_native_view_frame` places the window with.
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f64 / USER_DEFAULT_SCREEN_DPI as f64;
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let distance = (distance * scale * f64::from(crate::app::app_zoom::app_zoom())).round() as i32;
+    unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return;
+        }
+        let mut origin = POINT {
+            x: rect.left,
+            y: rect.top,
+        };
+        ScreenToClient(GetParent(hwnd), &mut origin);
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            origin.x + if awake { -distance } else { distance },
+            origin.y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    if awake {
+        set_native_view_visible(native_view, true);
     }
 }
 
