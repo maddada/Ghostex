@@ -17,7 +17,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
-use super::state::asked_card_text;
+use super::state::{asked_card_text, TurnAfterCard};
 use crate::connectors::{
     connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
 };
@@ -411,8 +411,10 @@ struct ThreadRelay {
     /// The card the thread itself last said it shows (`None`: none), and when that changed: the truth
     /// for every list and every pass that began before.
     shown: Option<(i64, Option<Value>)>,
-    /// Whether its agent's turn was over when the thread last said so, as after a Deny.
+    /// Its agent's turn is over, as after a Deny.
     turn_is_over: bool,
+    /// Its agent was seen at work since the last card ended, so an idle row is a turn that is over.
+    seen_at_work: bool,
     /// When a pass last listed the thread.
     listed_ms: i64,
 }
@@ -460,6 +462,7 @@ impl ThreadRelay {
         // One that only waited its turn behind another did not end.
         (self.settled)
             .retain(|(_, card)| card["key"] != key.as_str() || card["status"] != "movedOn");
+        (self.turn_is_over, self.seen_at_work) = (false, false);
         let live = self.live.get_or_insert_with(|| LiveCard {
             key,
             card: Value::Null,
@@ -679,14 +682,33 @@ pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
     )
 }
 
-/// `thread` shows the card `current` now, or none. The lists built before follow it from then on
-/// ([`since`]); `false` when it is nothing to them.
-pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>, turn_is_over: bool) -> bool {
+/// `thread` shows the card `current` now, or none, and this is known of its agent's turn. The lists
+/// built before follow it from then on ([`since`]); `false` when it is nothing to them.
+pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>, turn: TurnAfterCard) -> bool {
     let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
     relays.get_mut(thread).is_some_and(|relay| {
-        relay.turn_is_over = turn_is_over;
-        relay.show(current, now_ms())
+        let was_over = relay.turn_is_over;
+        if current.is_some() {
+            // Also one that no list has yet, which `open` does not see.
+            (relay.turn_is_over, relay.seen_at_work) = (false, false);
+        }
+        match turn {
+            TurnAfterCard::Works => (relay.turn_is_over, relay.seen_at_work) = (false, true),
+            TurnAfterCard::Over => relay.turn_is_over = true,
+            TurnAfterCard::Idle => relay.turn_is_over |= relay.seen_at_work,
+            TurnAfterCard::Unknown => {}
+        }
+        let shown = relay.show(current, now_ms());
+        // A No in the terminal is known only after its card has gone.
+        shown || (relay.turn_is_over != was_over && !relay.waits())
     })
+}
+
+/// Whether the card of `thread` ended and no pass has read its row since: until then the lists have
+/// its state from [`show_card`].
+pub(super) fn is_ahead_of_pass(thread: &RelayKey) -> bool {
+    let relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    (relays.get(thread)).is_some_and(|relay| matches!(&relay.shown, Some((_, None))))
 }
 
 /// The thread a row or a card of a coordinator's lists is about.

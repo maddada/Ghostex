@@ -15,8 +15,8 @@ use serde_json::{json, Map, Value};
 use super::records::SessionKey;
 use super::remote_threads::RemoteThreadKey;
 use super::state::{
-    classify_thread_session, thread_needs_user_approval, thread_wait_info, turn_is_over,
-    ThreadProgress, ThreadState,
+    classify_thread_session, thread_needs_user_approval, thread_wait_info, ThreadProgress,
+    ThreadState, TurnAfterCard,
 };
 use crate::domain::{DomainRepository, DomainStateError};
 
@@ -121,8 +121,8 @@ pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
     card_and_turn(session).0
 }
 
-/// [`peer_thread_card`], and whether the turn of the session's agent is over.
-pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, bool) {
+/// [`peer_thread_card`], and what is known of the turn of the session's agent.
+pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, TurnAfterCard) {
     let state = classify_thread_session(
         Some(session),
         ThreadProgress {
@@ -135,7 +135,7 @@ pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, bool) {
     let card = (state == ThreadState::Waiting)
         .then(|| super::relay::relay_card(session))
         .flatten();
-    (card, turn_is_over(session, state))
+    (card, TurnAfterCard::of(session, state))
 }
 
 /*
@@ -243,7 +243,7 @@ pub(crate) fn peer_read(thread: SessionKey, session: &Value) -> Value {
         );
     json!({
         "state": state.as_str(),
-        "turnIsOver": turn_is_over(session, state),
+        "turnIsOver": TurnAfterCard::of(session, state).is_over(),
         "wait": wait,
         "needsApproval": state == ThreadState::Waiting && thread_needs_user_approval(session),
         "card": card,
