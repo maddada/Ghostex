@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 
 use super::{claude_resets::ClaudeSlot, conversation_link, helpers, launch, model::*, store};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -192,6 +192,95 @@ fn codex_home(home: &Path, selector: &str) -> Result<PathBuf, String> {
     read().ok_or_else(|| "Codex Swap's list of accounts can't be read".to_string())
 }
 
+/// The account `session`'s conversation belongs to: the one it runs on, or for a chat without one
+/// (found on disk, Import Chats) the account kept apart whose own history holds it.
+fn owner(
+    ids: &BTreeSet<String>,
+    registry: &Registry,
+    session: &Value,
+    data: &Path,
+) -> Option<String> {
+    let runtime = &session["runtimeSettings"];
+    if let Some(id) = runtime["accountId"].as_str() {
+        return Some(id.to_string());
+    }
+    let transcript = runtime["agentSessionPath"]
+        .as_str()
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .or_else(|| {
+            // The path a switch would find, when the stored one is gone or was never known.
+            let id = runtime["agentSessionId"]
+                .as_str()
+                .filter(|id| conversation_link::is_conversation_id(id))?;
+            let found = crate::agent_transcripts::find_claude_transcript(id)
+                .or_else(|| crate::agent_transcripts::find_codex_transcript(id))?;
+            std::fs::canonicalize(found).ok()
+        })?;
+    let inside = |folder: PathBuf| {
+        std::fs::canonicalize(folder).is_ok_and(|folder| transcript.starts_with(folder))
+    };
+    // A removed Claude account's too.
+    if let Some(id) = ids.iter().find(|id| inside(files::store(data, id))) {
+        return Some(id.clone());
+    }
+    let home = launch::home().ok()?;
+    registry
+        .accounts
+        .iter()
+        .filter(|a| a.provider == Provider::Codex && !a.selector.is_empty() && ids.contains(&a.id))
+        .find(|a| codex_home(&home, &a.selector).is_ok_and(inside))
+        .map(|a| a.id.clone())
+}
+
+/// Gives a chat without an account the account kept apart that its conversation belongs to, so it
+/// starts there instead of in a bare profile folder, which Claude Swap may have deleted.
+///
+/// Whether `runtime` changed.
+pub(crate) fn claim(
+    db: &Connection,
+    runtime: &mut Map<String, Value>,
+) -> Result<bool, DomainStateError> {
+    let ids = kept(db)?;
+    if ids.is_empty() || runtime.get("accountId").is_some_and(Value::is_string) {
+        return Ok(false);
+    }
+    let registry = store::read(db)?;
+    let session = json!({ "runtimeSettings": &*runtime });
+    let Some(id) = owner(&ids, &registry, &session, &data_dir()) else {
+        return Ok(false);
+    };
+    let Some(account) = registry
+        .accounts
+        .iter()
+        .find(|a| a.id == id && !a.selector.is_empty())
+    else {
+        return Ok(false);
+    };
+    if launch::session_uses_own_login(account.provider, &session) {
+        return Ok(false);
+    }
+    let command = launch::command(&launch::home()?, account)?;
+    launch::assign(runtime, account, command)?;
+    // The account's command names the folder now.
+    runtime.remove("externalAgentHome");
+    Ok(true)
+}
+
+/// [`claim`] for a chat that is about to start.
+pub(crate) fn claimed(
+    repository: &DomainRepository<'_>,
+    session: Value,
+) -> Result<Value, DomainStateError> {
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    if !claim(repository.db, &mut runtime)? {
+        return Ok(session);
+    }
+    super::endpoint::update_session_changes(repository, &session, &runtime, Map::new())
+}
+
 /// Refuses to move a conversation off an account kept apart, or onto one.
 pub(super) fn refuse_move(
     db: &Connection,
@@ -211,8 +300,12 @@ pub(super) fn move_refusal(
     session: &Value,
     to: Option<&str>,
 ) -> Result<Option<String>, DomainStateError> {
-    let from = session["runtimeSettings"]["accountId"].as_str();
     let ids = kept(db)?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let owner = owner(&ids, registry, session, &data_dir());
+    let from = owner.as_deref();
     let apart = |id: &&str| ids.contains(*id);
     if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
         return Ok(None);
@@ -276,7 +369,34 @@ pub(super) fn switch(
     for session in &running {
         super::endpoint::cycle(state, repository, session, "/api/sleepSession")?;
     }
-    let brought = match account.provider {
+    // Turning it on, the choice comes first: stopped halfway, the account's next start finishes it
+    // (`ready`). Saved last, the account could already write into its own folder while Ghostex says
+    // its chats are shared. Turning it off, the chats are back before the choice changes.
+    if apart {
+        save(repository.db, &account.id, true)?;
+    }
+    let brought = match switch_history(state, account, apart) {
+        Ok(brought) => brought,
+        Err(refusal) => {
+            if apart && back_to_shared(state, account) {
+                save(repository.db, &account.id, false)?;
+            }
+            return Err(refusal);
+        }
+    };
+    if !apart {
+        save(repository.db, &account.id, false)?;
+    }
+    Ok(Switched::Done(brought))
+}
+
+fn switch_history(
+    state: &AppState,
+    account: &SavedAccount,
+    apart: bool,
+) -> Result<Option<files::Brought>, DomainStateError> {
+    let home = &state.paths.home_dir;
+    Ok(match account.provider {
         Provider::Codex => {
             codex_swap(home, account, apart)?;
             None
@@ -293,17 +413,40 @@ pub(super) fn switch(
                 None
             } else {
                 let store = files::store(&state.paths.app_data_dir, &account.id);
-                let claude = ghostex_paths::agent_homes::claude_default_home(home);
-                files::unsettle(&store, &profile)
-                    .and_then(|()| files::bring_back(&store, &claude))
-                    .map_err(|error| {
-                        refused(format!("Its chats couldn't be shared again ({error}). Nothing is lost: they are still in {}.", store.display()))
-                    })?
+                share_again(home, &store, &profile).map_err(|error| {
+                    refused(format!("Its chats couldn't be shared again ({error}). Nothing is lost: they are still in {}.", store.display()))
+                })?
             }
         }
-    };
-    save(repository.db, &account.id, apart)?;
-    Ok(Switched::Done(brought))
+    })
+}
+
+fn share_again(
+    home: &Path,
+    store: &Path,
+    profile: &Path,
+) -> std::io::Result<Option<files::Brought>> {
+    let claude = ghostex_paths::agent_homes::claude_default_home(home);
+    files::unsettle(store, profile)?;
+    files::bring_back(store, &claude)
+}
+
+/// After turning it on was refused: whether the account shares its chats, with anything done
+/// halfway undone. Otherwise the choice stays on, which is what the account does then.
+fn back_to_shared(state: &AppState, account: &SavedAccount) -> bool {
+    let home = &state.paths.home_dir;
+    match account.provider {
+        Provider::Claude => ClaudeSlot::read(home, &account.selector).is_ok_and(|slot| {
+            let store = files::store(&state.paths.app_data_dir, &account.id);
+            share_again(home, &store, Path::new(&slot.session_dir())).is_ok()
+        }),
+        // Codex Swap undoes its own half; only one that didn't answer in time may have done it.
+        Provider::Codex => codex_home(home, &account.selector).map_or(true, |own| {
+            let sessions = own.join("sessions");
+            super::hub::launch::is_link(&sessions) || !sessions.exists()
+        }),
+        Provider::Grok => true,
+    }
 }
 
 /// Whether `account` can be kept apart on this computer at all.
@@ -348,23 +491,37 @@ fn is_main_codex_login(home: &Path, account: &SavedAccount) -> bool {
         })
 }
 
+/// What Codex Swap says while something still holds the account: a Codex (platform/codex_blockers.rs
+/// there keeps this wording for setup.rs), or on a system that can't name it, anything (fsutil.rs).
+const ACCOUNT_BUSY: [&str; 2] = ["Codex is running (PID", "account or registry is busy"];
+
 /// Codex Swap makes and takes out the links itself, remembers the choice, and refuses while a
 /// Codex runs on the account.
 fn codex_swap(home: &Path, account: &SavedAccount, apart: bool) -> Result<(), DomainStateError> {
     let executable = helpers::executable(home, account.provider.helper())
         .ok_or_else(|| refused("Install Codex Swap in Settings > Accounts first."))?;
-    let mut command = crate::platform::process::background_command(executable);
-    command.args(["run", &account.selector, launch::history_flag(apart)]);
-    if !apart {
-        // Without it, Codex Swap refuses to show an account's own history to the others.
-        command.arg("--merge-history");
-    }
-    command.args(["--", "--version"]);
-    let output = crate::managed_tools::run::output_within(command, Duration::from_secs(60))
-        .map_err(|_| refused("Codex Swap didn't answer. Try again."))?;
-    if output.status.success() {
-        return Ok(());
-    }
+    // A Codex that was just put to sleep takes a moment to end, as `wait_until_quiet` allows a
+    // Claude, and Codex Swap needs the account to itself.
+    let until = Instant::now() + Duration::from_secs(8);
+    let output = loop {
+        let mut command = crate::platform::process::background_command(&executable);
+        command.args(["run", &account.selector, launch::history_flag(apart)]);
+        if !apart {
+            // Without it, Codex Swap refuses to show an account's own history to the others.
+            command.arg("--merge-history");
+        }
+        command.args(["--", "--version"]);
+        let output = crate::managed_tools::run::output_within(command, Duration::from_secs(60))
+            .map_err(|_| refused("Codex Swap didn't answer. Try again."))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        if Instant::now() >= until || !ACCOUNT_BUSY.iter().any(|said| output.stderr.contains(said))
+        {
+            break output;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    };
     let line = output
         .stderr
         .lines()
@@ -389,5 +546,42 @@ fn wait_until_quiet(profile: &Path) -> Result<(), DomainStateError> {
                 )))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Import Chats and the outside-chat list keep no account with a chat they found.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_found_in_an_accounts_own_history_belongs_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let own = files::store(&data, "claude-work").join("projects/p");
+        let shared = dir.path().join("claude/projects/p");
+        let profile = dir.path().join("swap/sessions/2-a");
+        for folder in [&own, &shared, &profile] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(own.join("own.jsonl"), "own\n").unwrap();
+        std::fs::write(shared.join("shared.jsonl"), "shared\n").unwrap();
+        std::os::unix::fs::symlink(own.parent().unwrap(), profile.join("projects")).unwrap();
+
+        let ids = BTreeSet::from(["claude-work".to_string()]);
+        let of = |runtime: Value| {
+            let session = json!({ "runtimeSettings": runtime });
+            owner(&ids, &Registry::default(), &session, &data)
+        };
+        let at = |path: PathBuf| of(json!({ "agentSessionPath": path }));
+        assert_eq!(at(own.join("own.jsonl")).as_deref(), Some("claude-work"));
+        // By the account's profile, which only links there.
+        let linked = profile.join("projects/p/own.jsonl");
+        assert_eq!(at(linked.clone()).as_deref(), Some("claude-work"));
+        assert_eq!(at(shared.join("shared.jsonl")), None);
+        // The account a chat runs on decides, wherever its file lies.
+        let runs_on = json!({ "accountId": "claude-other", "agentSessionPath": linked });
+        assert_eq!(of(runs_on).as_deref(), Some("claude-other"));
     }
 }

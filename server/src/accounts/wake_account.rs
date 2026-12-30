@@ -12,6 +12,7 @@ pub(crate) fn rebind_exhausted(
     project: &Value,
     session: Value,
 ) -> Result<Value, DomainStateError> {
+    let session = super::apart::claimed(repository, session)?;
     let session = rebind(repository, project, session)?;
     super::apart::before_start(repository, &session)?;
     Ok(session)
