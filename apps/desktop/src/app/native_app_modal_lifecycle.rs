@@ -714,6 +714,10 @@ impl GhostexGpuiApp {
         if kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
         }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
+        }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
     }
@@ -799,6 +803,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.
