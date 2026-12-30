@@ -1121,6 +1121,12 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Easy Connect binary** `binary` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Path and version of the Easy Connect binary.
 - **gxserver** `gxserver` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local API the app and phones talk to.
 - **Raw Easy Connect status** `rawStatus` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Raw Easy Connect status JSON for bug reports.
+### Apps
+
+- **Your apps** `outsideApps` (Settings UI row without a settings key; use `ghostex settings open`): Claude, ChatGPT, Grok Bot, Poke, Muse, Instinct, OpenClaw, Hermes Agent or another app with MCP can look at your chats and, if you allow it, send messages and start chats. Each row says what the app may do; change it, switch it off or remove it there.
+- **Let other apps in** `outsideAppsOn` (Settings UI row without a settings key; use `ghostex settings open`): Off closes the address for all connected apps. On again, they come back by themselves.
+- **Address** `outsideAppsWay` (Settings UI row without a settings key; use `ghostex settings open`): How the apps reach this computer: Ghostex's tunnel or your own address.
+- **What apps did** `outsideAppsLog` (Settings UI row without a settings key; use `ghostex settings open`): Every message an app sent, every chat it started and every change to its access is in the activity log.
 ## Sync (tab `sync`)
 
 ### Main computer
