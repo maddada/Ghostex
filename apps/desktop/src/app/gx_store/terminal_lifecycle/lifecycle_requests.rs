@@ -17,8 +17,8 @@ use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
     Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey, SessionPatch,
     cascade_close_sessions, close_keeps_claude_cloud_row, close_source,
-    failed_sessions_from_response, kept_open_sessions_from_response, open_remote_session_terminal,
-    provider_transition_committed, session_is_restorable_on_close,
+    closed_sessions_from_response, failed_sessions_from_response, kept_open_sessions_from_response,
+    open_remote_session_terminal, provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
@@ -320,6 +320,11 @@ impl GhostexGpuiApp {
             } else {
                 Vec::new()
             };
+            let same_machine_cascade: Vec<SessionKey> = cascade_sessions
+                .iter()
+                .filter(|key| key.machine == closed_key.machine)
+                .cloned()
+                .collect();
             let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
                 .iter()
                 .filter(|key| key.machine != closed_key.machine)
@@ -359,6 +364,22 @@ impl GhostexGpuiApp {
                                 kept.push(failed_key);
                             }
                         }
+                        let mut safety_unhide = cross_machine_cascade;
+                        if let Some(closed) =
+                            closed_sessions_from_response(&closed_key.machine, &response)
+                        {
+                            for key in &same_machine_cascade {
+                                if !closed.contains(key) && !kept.contains(key) {
+                                    kept.push(key.clone());
+                                }
+                            }
+                        } else {
+                            for key in same_machine_cascade {
+                                if !safety_unhide.contains(&key) {
+                                    safety_unhide.push(key);
+                                }
+                            }
+                        }
                         let _ = this.update(cx, |this, cx| {
                             if restorable {
                                 this.gx_store_record_closed_session(closed_key);
@@ -366,11 +387,8 @@ impl GhostexGpuiApp {
                             if !kept.is_empty() {
                                 this.gx_store_unhide_sessions_atomically(&kept, cx);
                             }
-                            if !cross_machine_cascade.is_empty() {
-                                this.gx_store_schedule_remote_cascade_unhide(
-                                    cross_machine_cascade,
-                                    cx,
-                                );
+                            if !safety_unhide.is_empty() {
+                                this.gx_store_schedule_remote_cascade_unhide(safety_unhide, cx);
                             }
                         });
                     }

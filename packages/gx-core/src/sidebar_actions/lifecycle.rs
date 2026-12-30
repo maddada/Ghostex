@@ -352,7 +352,7 @@ pub(super) fn replacement_focus_for_transition(
 /// Same as [`replacement_focus_for_transition`], skipping every session in `excluded` (such as a
 /// coordinator's cascade-closing threads or other sessions in a batch close) and also firing when
 /// the focused session is one of the excluded descendants.
-pub(super) fn replacement_focus_excluding(
+pub fn replacement_focus_excluding(
     core: &Core,
     session: &SessionKey,
     focused: Option<&SessionKey>,

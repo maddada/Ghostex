@@ -218,7 +218,8 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
     };
 
     if root_row.coordinator_role.as_deref() == Some("coordinator") {
-        // BFS across coordinator -> open threads -> nested sub-coordinators.
+        // BFS across coordinator -> open threads -> nested sub-coordinators -> local subworkers,
+        // and any connected remote threads/subworkers listed on every node in the closing tree.
         let mut closing_tree: Vec<(SessionKey, PresentationSession)> =
             vec![(root.clone(), root_row.into_owned())];
         let mut cursor = 0;
@@ -245,71 +246,60 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
                     cascade.push(child_key.clone());
                     closing_tree.push((child_key, row.clone()));
                 }
-                // Connected remote threads/subworkers listed on this closing coordinator.
-                if let Some(remote_threads) = parent_row.coordinator_remote_threads.as_ref() {
-                    for remote in remote_threads {
-                        let Some(remote_machine) = core
-                            .presentation()
-                            .machine_for_server_session(
-                                &remote.server_id,
-                                &remote.project_id,
-                                &remote.session_id,
-                            )
-                            .filter(|machine| {
-                                *machine != root.machine
-                                    && core.presentation().loaded_live(machine).is_some()
-                            })
-                        else {
-                            continue;
-                        };
-                        let remote_key = SessionKey {
-                            machine: remote_machine,
-                            project_id: remote.project_id.clone(),
-                            session_id: remote.session_id.clone(),
-                        };
-                        if seen.contains(&remote_key) {
-                            continue;
-                        }
-                        if let Some(remote_row) = core.presentation().session(&remote_key) {
-                            if can_cascade_hide(&remote_key, &remote_row) {
-                                seen.insert(remote_key.clone());
-                                cascade.push(remote_key);
-                            }
+            }
+            // Open local subworkers of any session inside this closing coordinator tree.
+            for row in loaded.server_sessions() {
+                if !row.is_subworker
+                    || row.lead_project_id.as_deref() != Some(parent_key.project_id.as_str())
+                    || row.lead_session_id.as_deref() != Some(parent_key.session_id.as_str())
+                {
+                    continue;
+                }
+                let sw_key = SessionKey {
+                    machine: root.machine.clone(),
+                    project_id: row.project_id.clone(),
+                    session_id: row.session_id.clone(),
+                };
+                if seen.contains(&sw_key) || !can_cascade_hide(&sw_key, row) {
+                    continue;
+                }
+                seen.insert(sw_key.clone());
+                cascade.push(sw_key.clone());
+                closing_tree.push((sw_key, row.clone()));
+            }
+            // Connected remote threads/subworkers listed on this closing node.
+            if let Some(remote_threads) = parent_row.coordinator_remote_threads.as_ref() {
+                for remote in remote_threads {
+                    let Some(remote_machine) = core
+                        .presentation()
+                        .machine_for_server_session(
+                            &remote.server_id,
+                            &remote.project_id,
+                            &remote.session_id,
+                        )
+                        .filter(|machine| {
+                            *machine != root.machine
+                                && core.presentation().loaded_live(machine).is_some()
+                        })
+                    else {
+                        continue;
+                    };
+                    let remote_key = SessionKey {
+                        machine: remote_machine,
+                        project_id: remote.project_id.clone(),
+                        session_id: remote.session_id.clone(),
+                    };
+                    if seen.contains(&remote_key) {
+                        continue;
+                    }
+                    if let Some(remote_row) = core.presentation().session(&remote_key) {
+                        if can_cascade_hide(&remote_key, &remote_row) {
+                            seen.insert(remote_key.clone());
+                            cascade.push(remote_key);
                         }
                     }
                 }
             }
-        }
-        // Open local subworkers under any session in the closing coordinator tree.
-        let tree_keys: HashSet<SessionKey> = closing_tree.into_iter().map(|(k, _)| k).collect();
-        for row in loaded.server_sessions() {
-            if !row.is_subworker {
-                continue;
-            }
-            let (Some(lp), Some(ls)) = (
-                row.lead_project_id.as_deref(),
-                row.lead_session_id.as_deref(),
-            ) else {
-                continue;
-            };
-            let opener = SessionKey {
-                machine: root.machine.clone(),
-                project_id: lp.to_string(),
-                session_id: ls.to_string(),
-            };
-            if !tree_keys.contains(&opener) {
-                continue;
-            }
-            let sw_key = SessionKey {
-                machine: root.machine.clone(),
-                project_id: row.project_id.clone(),
-                session_id: row.session_id.clone(),
-            };
-            if seen.contains(&sw_key) || !can_cascade_hide(&sw_key, row) {
-                continue;
-            }
-            seen.insert(sw_key.clone());
-            cascade.push(sw_key);
         }
         return cascade;
     }
@@ -373,6 +363,36 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
     }
 
     cascade
+}
+
+/// Parses `closedSessions` returned by newer gxserver close endpoints. Returns `None` when the
+/// field is absent (e.g., an older remote daemon that does not report closed sessions so callers
+/// know to schedule a bounded safety unhide for any optimistically hidden same-machine children).
+pub fn closed_sessions_from_response(
+    machine: &MachineId,
+    response: &Value,
+) -> Option<Vec<SessionKey>> {
+    let items = response
+        .get("closedSessions")
+        .or_else(|| response.pointer("/result/closedSessions"))
+        .and_then(Value::as_array)?;
+    Some(
+        items
+            .iter()
+            .filter_map(|item| {
+                let project_id = item.get("projectId")?.as_str()?.trim();
+                let session_id = item.get("sessionId")?.as_str()?.trim();
+                if project_id.is_empty() || session_id.is_empty() {
+                    return None;
+                }
+                Some(SessionKey {
+                    machine: machine.clone(),
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                })
+            })
+            .collect(),
+    )
 }
 
 /// Parses `keptOpenSessions` returned by gxserver's close endpoints so the client can immediately

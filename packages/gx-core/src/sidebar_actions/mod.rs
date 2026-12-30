@@ -65,9 +65,9 @@ pub use bulk::{
 pub(crate) use bulk::{has_busy_threads, MachineBulkSummary};
 pub use close::{
     apply_close_answer, cascade_close_sessions, close_as_claude_cloud_sleep,
-    close_optimistic_follow_ups, close_source, failed_sessions_from_response,
-    kept_open_sessions_from_response, owns_close_message, plan_close_request,
-    sort_sessions_children_first, CloseAnswer, CloseFollowUp, CloseRequest,
+    close_optimistic_follow_ups, close_source, closed_sessions_from_response,
+    failed_sessions_from_response, kept_open_sessions_from_response, owns_close_message,
+    plan_close_request, sort_sessions_children_first, CloseAnswer, CloseFollowUp, CloseRequest,
 };
 pub use close_confirm::{
     close_confirmation, close_confirmation_for, coordinator_open_workers, menu_row_asks_first,
@@ -96,8 +96,9 @@ pub use group_working::{
     SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
 pub use lifecycle::{
-    apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request, FocusOptions,
-    LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest, LIFECYCLE_PATCH_TTL_MS,
+    apply_lifecycle_answer, owns_lifecycle_message, plan_lifecycle_request,
+    replacement_focus_excluding, FocusOptions, LifecycleAnswer, LifecycleCall, LifecycleFollowUp,
+    LifecycleRequest, LIFECYCLE_PATCH_TTL_MS,
 };
 pub use machine_disable::{
     owns_machine_disable_command, plan_machine_disable, MACHINE_DISABLE_SETTINGS_SOURCE,

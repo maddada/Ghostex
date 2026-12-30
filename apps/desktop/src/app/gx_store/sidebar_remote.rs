@@ -25,10 +25,10 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
     RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork, SessionKey,
-    cascade_close_sessions, close_keeps_claude_cloud_row, failed_sessions_from_response,
-    forked_session, is_pending_session_id, kept_open_sessions_from_response,
-    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
-    terminal_lifecycle_fallback_focus,
+    cascade_close_sessions, close_keeps_claude_cloud_row, closed_sessions_from_response,
+    failed_sessions_from_response, forked_session, is_pending_session_id,
+    kept_open_sessions_from_response, owns_remote_session_message, plan_remote_session_action,
+    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -173,6 +173,11 @@ impl GhostexGpuiApp {
             } else {
                 Vec::new()
             };
+        let same_machine_cascade: Vec<SessionKey> = cascade_sessions
+            .iter()
+            .filter(|key| key.machine == plan.session.machine)
+            .cloned()
+            .collect();
         let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
             .iter()
             .filter(|key| key.machine != plan.session.machine)
@@ -226,6 +231,7 @@ impl GhostexGpuiApp {
             let mut any_leg_failed = false;
             let mut close_error = None;
             let mut close_kept_open: Vec<SessionKey> = Vec::new();
+            let mut close_reported_closed: Option<Vec<SessionKey>> = None;
             let outcome = loop {
                 let Some(leg) = plan.legs.get(index) else {
                     break RemoteStep::Done;
@@ -274,6 +280,8 @@ impl GhostexGpuiApp {
                             close_kept_open.push(failed_key);
                         }
                     }
+                    close_reported_closed =
+                        closed_sessions_from_response(&plan.session.machine, answer);
                 }
                 if this
                     .update(cx, |this, cx| {
@@ -333,11 +341,30 @@ impl GhostexGpuiApp {
                     this.gx_store_record_closed_session(plan.session.clone());
                 }
                 if is_close && !any_leg_failed {
-                    if !close_kept_open.is_empty() {
-                        this.gx_store_unhide_sessions_atomically(&close_kept_open, cx);
+                    let mut unhide_now = close_kept_open;
+                    let mut safety_unhide = cross_machine_cascade;
+                    if let Some(closed) = close_reported_closed {
+                        // Newer remote gxserver: immediately unhide any same-machine cascade row
+                        // that was not closed (e.g., guarded subworker or awake cloud child).
+                        for key in &same_machine_cascade {
+                            if !closed.contains(key) && !unhide_now.contains(key) {
+                                unhide_now.push(key.clone());
+                            }
+                        }
+                    } else {
+                        // Older remote gxserver without `closedSessions`: schedule the 3 s safety
+                        // unhide for same-machine cascades too so rows left open never leak hidden.
+                        for key in same_machine_cascade {
+                            if !safety_unhide.contains(&key) {
+                                safety_unhide.push(key);
+                            }
+                        }
                     }
-                    if !cross_machine_cascade.is_empty() {
-                        this.gx_store_schedule_remote_cascade_unhide(cross_machine_cascade, cx);
+                    if !unhide_now.is_empty() {
+                        this.gx_store_unhide_sessions_atomically(&unhide_now, cx);
+                    }
+                    if !safety_unhide.is_empty() {
+                        this.gx_store_schedule_remote_cascade_unhide(safety_unhide, cx);
                     }
                 }
                 if is_close && close_error.is_none() {

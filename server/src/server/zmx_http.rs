@@ -299,13 +299,11 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                 if outcome.closed_threads > 0 {
                     body["closedThreads"] = json!(outcome.closed_threads);
                 }
-                if outcome.closed_sessions.len() > 1 {
-                    body["closedSessions"] = json!(outcome
-                        .closed_sessions
-                        .iter()
-                        .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
-                        .collect::<Vec<_>>());
-                }
+                body["closedSessions"] = json!(outcome
+                    .closed_sessions
+                    .iter()
+                    .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                    .collect::<Vec<_>>());
                 if !outcome.kept_open_sessions.is_empty() {
                     body["keptOpenSessions"] = json!(outcome
                         .kept_open_sessions
