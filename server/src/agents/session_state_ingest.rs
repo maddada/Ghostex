@@ -711,9 +711,11 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
     if !compaction_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&session, &mut activity_update, client_presence);
     }
+    crate::coordinators::keep_answer_unread(&session, &mut activity_update);
     let should_update_activity = should_persist_activity_update(&session, &activity_update);
     if should_update_activity {
         let mut runtime_settings = object_field(&session, "runtimeSettings");
+        crate::coordinators::forget_seen_answer(&mut runtime_settings, &activity_update.activity);
         runtime_settings.insert(
             "agentActivity".to_string(),
             activity_update.activity.clone(),

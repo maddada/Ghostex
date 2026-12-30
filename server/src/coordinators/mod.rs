@@ -102,6 +102,7 @@ mod thread_shelves;
 mod title;
 mod turn_work;
 mod turns;
+mod unread_answer;
 mod user_handoff;
 mod user_lists;
 mod v2_numbers_page;
@@ -239,6 +240,9 @@ pub use thread_rules::*;
 pub use thread_shelves::*;
 pub use title::*;
 pub(crate) use turns::read_turn_starts;
+pub(crate) use unread_answer::{
+    forget_seen_answer, keep_answer_unread, note_send, report_turn_keeps_unread,
+};
 pub use user_lists::*;
 pub use v2_numbers_page::*;
 #[cfg(test)]

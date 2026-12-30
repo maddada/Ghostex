@@ -74,6 +74,7 @@ pub(crate) fn observe_agent_activity_result(
         && next != "attention"
         && !result.get("session").is_some_and(|session| {
             crate::agents::idle_compaction::compaction_turn_keeps_unread(session, previous, next)
+                || crate::coordinators::report_turn_keeps_unread(session, previous, next)
         });
     let explicitly_acknowledged = endpoint_path == "/api/updateAgentActivity"
         && matches!(
@@ -82,7 +83,12 @@ pub(crate) fn observe_agent_activity_result(
         )
         && next != "attention"
         && activity.get("isAcknowledged").and_then(Value::as_bool) == Some(true);
-    if !entered_attention && !left_attention && !explicitly_acknowledged {
+    // A stopped turn may have held the unread row of the answer before it
+    // (coordinators/unread_answer.rs).
+    let stopped = previous == "working"
+        && next == "idle"
+        && activity.get("userInterrupted").and_then(Value::as_bool) == Some(true);
+    if !entered_attention && !left_attention && !explicitly_acknowledged && !stopped {
         return;
     }
     let Some(session) = result
@@ -531,6 +537,13 @@ pub(super) fn session_row_heading(
         .unwrap_or("Chat")
         .to_string();
     Ok((title, subtitle))
+}
+
+/// Marks the session's rows read, as looking at the chat does.
+pub(crate) fn read_rows_of(state: &AppState, session_id: &str) {
+    if record_attention_left(state, session_id, false).is_ok_and(|changed| changed) {
+        broadcast_notification_feed_changed(state);
+    }
 }
 
 fn record_attention_left(
