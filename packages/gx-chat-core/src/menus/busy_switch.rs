@@ -130,7 +130,9 @@ pub fn cards(
             .as_ref()
             .and_then(|data| {
                 let session = data.session.as_ref()?;
-                data.account(session.account_id.as_deref())
+                (!session.account_removed)
+                    .then(|| data.account(session.account_id.as_deref()))
+                    .flatten()
                     .map(|account| account.name.as_str())
                     .or(session.removed_account_name.as_deref())
             })
@@ -292,5 +294,46 @@ pub fn settled(state: &mut ChatState, card: &str, result: &Value, unchanged: boo
     }
     if card == CONFIRM_CARD {
         state.menus.busy_switch = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_switch_card_uses_removed_name_over_unregistered_slot() {
+        let mut state = ChatState::default();
+        state.menus.accounts = Some(json!({
+            "accounts": [{
+                "id": "claude:removed",
+                "provider": "claude",
+                "name": "work@example.com",
+                "email": "work@example.com",
+                "registered": false,
+                "status": "ready"
+            }],
+            "session": {
+                "provider": "claude",
+                "accountId": "claude:removed",
+                "accountRemoved": true,
+                "removedAccountName": "Work"
+            }
+        }));
+        state.menus.busy_switch = Some(BusySwitchPick {
+            account_id: String::new(),
+            use_own_login: true,
+        });
+        let built = cards(&state, |_| false, |_| String::new());
+        assert_eq!(built.len(), 1);
+        let body = built[0]["body"].as_str().unwrap();
+        assert!(
+            body.contains("from Work to this computer's login"),
+            "expected remembered name 'Work', got: {body}"
+        );
+        assert!(
+            !body.contains("work@example.com"),
+            "must not leak unregistered slot email: {body}"
+        );
     }
 }

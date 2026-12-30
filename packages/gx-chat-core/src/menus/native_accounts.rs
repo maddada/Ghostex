@@ -504,7 +504,9 @@ pub fn native_account_panel(
             None,
         );
     };
-    let current = data.account(session.account_id.as_deref());
+    let current = (!session.account_removed)
+        .then(|| data.account(session.account_id.as_deref()))
+        .flatten();
     let policy = session.effective_policy().clone();
     let priority = policy
         .get("priority")
@@ -1169,6 +1171,51 @@ mod tests {
             unnamed.session.unwrap().removed_account_name.as_deref(),
             Some("Removed account")
         );
+    }
+
+    #[test]
+    fn removed_account_ignores_unregistered_slot_with_same_id() {
+        let accounts = AccountsState::from_value(&json!({
+            "accounts": [{
+                "id": "claude:removed",
+                "provider": "claude",
+                "name": "work@example.com",
+                "email": "work@example.com",
+                "registered": false,
+                "status": "ready",
+                "usage": [{ "id": "fiveHour", "label": "5h", "usedPercent": 15 }]
+            }],
+            "session": {
+                "provider": "claude",
+                "accountId": "claude:removed",
+                "accountRemoved": true,
+                "removedAccountName": "Work",
+                "policy": { "enabled": true, "atLimit": "switch", "priority": "leastUsed" },
+                "override": null
+            }
+        }));
+        let panel = serde_json::to_value(native_account_panel(
+            Some(&accounts),
+            None,
+            false,
+            false,
+            &crate::ChatContext::default(),
+        ))
+        .unwrap();
+        assert_eq!(panel["kind"], "panel");
+        let session = &panel["session"];
+        assert_eq!(session["name"], "Work");
+        assert_eq!(session["activeLabel"], Value::Null);
+        assert_eq!(session["accountId"], Value::Null);
+        assert_eq!(session["usage"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            session["problem"]["message"],
+            "Removed from Ghostex. Use this computer's login, or add an account in Settings."
+        );
+        let others = session["others"].as_array().unwrap();
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0]["name"], "This computer's login");
+        assert_eq!(others[0]["useOwnLogin"], true);
     }
 
     #[test]
