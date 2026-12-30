@@ -838,6 +838,15 @@ pub(crate) struct NativeChatView {
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
 
 impl NativeChatView {
+    /// Whether this chat currently has an open floating card, question modal, secret request, or
+    /// Catch up panel on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_card_or_question(&self) -> bool {
+        self.board.dock_modal.is_some()
+            || self.inbox_catch_up().is_object()
+            || self.secret_request_open()
+    }
+
     pub(crate) fn new(config: NativeChatConfig, cx: &mut Context<Self>) -> Self {
         super::fonts::register(cx);
         super::keyboard::register(cx);
@@ -2196,9 +2205,10 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())

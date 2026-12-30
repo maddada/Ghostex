@@ -496,6 +496,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.settle_sidebar_rail_fold(window, cx);
         let key = SidebarRailKey {
             settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
             theme_roles_rev: crate::app::helpers::theme_roles_revision(),
@@ -759,7 +760,6 @@ impl GhostexGpuiApp {
                 icons_top + top_kept_height + RAIL_SLOT + showing_height,
                 rail_height,
                 window,
-                cx,
             );
             if !bottom_tucked.is_empty() {
                 let buttons = bottom_tucked
@@ -775,8 +775,7 @@ impl GhostexGpuiApp {
             }
         }
         if spill.is_none() {
-            // A column that goes away under the pointer never reports its leave.
-            self.sidebar_rail.fold.spill_hovered = false;
+            self.sidebar_rail.fold.spill_frame.set(None);
         }
         let foot_target = end_target(RailSection::Bottom, true);
         // The foot's buttons are in their slots already, so this adds only the drop line, over the
@@ -992,6 +991,7 @@ impl GhostexGpuiApp {
                 )
             })
             .child(foot_slot)
+            .child(self.render_sidebar_rail_pointer_watch(cx))
             .children(spill)
             .children(menu)
             .into_any_element()
@@ -1058,8 +1058,7 @@ impl GhostexGpuiApp {
                 // Preserve Remote's keyboard focus stop and visible ring when moved.
                 let ring = appearance.ring;
                 button
-                    .focusable()
-                    .tab_stop(true)
+                    .track_focus(&self.sidebar_rail.focus_handle("remote", cx))
                     .focus_visible(move |v| {
                         v.shadow(crate::app::native_sidebar::focus_order::sidebar_focus_ring(
                             ring, 1., true,
@@ -1118,10 +1117,6 @@ impl GhostexGpuiApp {
                         ghostex_gx_core::sidebar_rail::rail_extension_pin_id(&key)
                     {
                         app.run_sidebar_rail_extension(id, window, cx);
-                    }
-                    // Remote screen opens a menu beside itself, which is where the pick is made.
-                    if key != "remoteScreen" {
-                        app.sidebar_rail_picked(cx);
                     }
                 })
             })
@@ -1418,7 +1413,6 @@ impl GhostexGpuiApp {
                 } else {
                     app.open_gpui_settings_accounts_page(Some(window), cx);
                 }
-                app.sidebar_rail_picked(cx);
             }))
             // Always there, so it has no menu of its own.
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

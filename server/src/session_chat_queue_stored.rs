@@ -193,6 +193,7 @@ fn read_from_database(
                     version: u64::try_from(version).ok(),
                     paused: row.get(9)?,
                     comes_back: row.get(12)?,
+                    send_request_id: None,
                     compact_reason: row.get(10)?,
                     suggestions: Vec::new(),
                     suggestion_edited: false,

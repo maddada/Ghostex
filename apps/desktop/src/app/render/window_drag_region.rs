@@ -12,15 +12,74 @@ use crate::Instant;
 
 /// Where a left press landed on a drag region that has not moved the window yet. One slot serves
 /// every region: there is one pointer.
-static WINDOW_DRAG_PRESS: Mutex<Option<gpui::Point<gpui::Pixels>>> = Mutex::new(None);
+#[derive(Clone, Copy)]
+struct WindowDragPress {
+    origin: gpui::Point<gpui::Pixels>,
+    child_window: bool,
+}
+
+static WINDOW_DRAG_PRESS: Mutex<Option<WindowDragPress>> = Mutex::new(None);
 
 /// How far the pointer travels before a press becomes a window move, so a click that wobbles on a
 /// control inside a region stays a click.
 const WINDOW_DRAG_THRESHOLD: f32 = 3.0;
 
-fn set_window_drag_press(press: Option<gpui::Point<gpui::Pixels>>) {
+fn set_window_drag_press(press: Option<WindowDragPress>) {
     if let Ok(mut slot) = WINDOW_DRAG_PRESS.lock() {
         *slot = press;
+    }
+}
+
+/// Clears any pending drag press when the pointer is released outside the drag region itself.
+pub(crate) fn clear_window_drag_press() {
+    set_window_drag_press(None);
+}
+
+/// Advances a pending app-owned window drag on pointer motion. Called both on the drag region
+/// itself and on the window root so a fast drag out of a narrow top strip (the 6px top gutter,
+/// the sidebar's top row, or a Flow pane's bar) still hands off to the platform move.
+pub(crate) fn handle_window_drag_move(event: &gpui::MouseMoveEvent, window: &mut gpui::Window) {
+    let Some(press) = WINDOW_DRAG_PRESS.lock().ok().and_then(|slot| *slot) else {
+        return;
+    };
+    #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
+    let _ = press.child_window;
+    if !WINDOW_DRAG_MOVE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log_window_drag(
+            "firstMove",
+            event.position,
+            serde_json::json!({ "leftHeld": event.pressed_button == Some(MouseButton::Left) }),
+        );
+    }
+    // A release that some control swallowed leaves the press behind; without the button
+    // still held there is no drag to hand over.
+    if event.pressed_button != Some(MouseButton::Left) {
+        log_window_drag(
+            "pressDroppedNoButton",
+            event.position,
+            serde_json::json!({}),
+        );
+        set_window_drag_press(None);
+        WINDOW_DRAG_DOUBLE_PRESS.store(false, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
+    if (event.position - press.origin).magnitude() > f64::from(WINDOW_DRAG_THRESHOLD) {
+        log_window_drag("startWindowMove", event.position, serde_json::json!({}));
+        set_window_drag_press(None);
+        WINDOW_DRAG_DOUBLE_PRESS.store(false, std::sync::atomic::Ordering::Relaxed);
+        // A child window glides only off its parent (CDXC:AppModal 2026-11-25 in
+        // GpuiGhostexCapture.m); the main window and popped-out sessions have none.
+        #[cfg(all(target_os = "macos", not(ghostex_web)))]
+        if let Some(native) = press
+            .child_window
+            .then(|| crate::app::helpers::cef_parent_native_view(window).ok())
+            .flatten()
+        {
+            crate::app::ghostex_capture::platform::detach_from_parent_while_dragged(
+                native as usize,
+            );
+        }
+        window.start_window_move();
     }
 }
 
@@ -173,8 +232,6 @@ fn drag_region<E: InteractiveElement>(
     child_window: bool,
     double_click: DoubleClick,
 ) -> E {
-    #[cfg(not(all(target_os = "macos", not(ghostex_web))))]
-    let _ = child_window;
     let on_release = double_click.clone();
     element
         .window_control_area(WindowControlArea::Drag)
@@ -190,8 +247,7 @@ fn drag_region<E: InteractiveElement>(
                 });
             }
             let stayed = window_stayed_since_first_press(window);
-            let on_the_band =
-                event.click_count > 1 && first_click_was_on_the_band(event.position);
+            let on_the_band = event.click_count > 1 && first_click_was_on_the_band(event.position);
             // Windows answers every second press itself, by zooming the window, unless it is taken
             // here. The release still comes, so a button under the pointer has its click.
             #[cfg(all(target_os = "windows", not(ghostex_web)))]
@@ -218,12 +274,15 @@ fn drag_region<E: InteractiveElement>(
                 event.position,
                 serde_json::json!({ "appOwned": app_owned }),
             );
-            set_window_drag_press(app_owned.then_some(event.position));
+            set_window_drag_press(app_owned.then_some(WindowDragPress {
+                origin: event.position,
+                child_window,
+            }));
             WINDOW_DRAG_DOUBLE_PRESS.store(
                 event.click_count == 2
                     && on_the_band
                     && match &double_click {
-                        DoubleClick::Zooms => true,
+                        DoubleClick::Zooms => stayed,
                         DoubleClick::Nothing => false,
                         DoubleClick::Runs(_) => stayed,
                     },
@@ -241,6 +300,7 @@ fn drag_region<E: InteractiveElement>(
             if WINDOW_DRAG_DOUBLE_PRESS.swap(false, std::sync::atomic::Ordering::Relaxed)
                 && event.click_count == 2
             {
+                cx.stop_propagation();
                 match &on_release {
                     DoubleClick::Runs(action) => action(window, cx),
                     _ => window_drag_double_click_action(window),
@@ -248,45 +308,7 @@ fn drag_region<E: InteractiveElement>(
             }
         })
         .on_mouse_move(move |event, window, _| {
-            let Some(press) = WINDOW_DRAG_PRESS.lock().ok().and_then(|slot| *slot) else {
-                return;
-            };
-            if !WINDOW_DRAG_MOVE_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                log_window_drag(
-                    "firstMove",
-                    event.position,
-                    serde_json::json!({ "leftHeld": event.pressed_button == Some(MouseButton::Left) }),
-                );
-            }
-            // A release that some control swallowed leaves the press behind; without the button
-            // still held there is no drag to hand over.
-            if event.pressed_button != Some(MouseButton::Left) {
-                log_window_drag(
-                    "pressDroppedNoButton",
-                    event.position,
-                    serde_json::json!({}),
-                );
-                set_window_drag_press(None);
-                WINDOW_DRAG_DOUBLE_PRESS.store(false, std::sync::atomic::Ordering::Relaxed);
-                return;
-            }
-            if (event.position - press).magnitude() > f64::from(WINDOW_DRAG_THRESHOLD) {
-                log_window_drag("startWindowMove", event.position, serde_json::json!({}));
-                set_window_drag_press(None);
-                WINDOW_DRAG_DOUBLE_PRESS.store(false, std::sync::atomic::Ordering::Relaxed);
-                // A child window glides only off its parent (CDXC:AppModal 2026-11-25 in
-                // GpuiGhostexCapture.m); the main window and popped-out sessions have none.
-                #[cfg(all(target_os = "macos", not(ghostex_web)))]
-                if let Some(native) = child_window
-                    .then(|| crate::app::helpers::cef_parent_native_view(window).ok())
-                    .flatten()
-                {
-                    crate::app::ghostex_capture::platform::detach_from_parent_while_dragged(
-                        native as usize,
-                    );
-                }
-                window.start_window_move();
-            }
+            handle_window_drag_move(event, window);
         })
 }
 
