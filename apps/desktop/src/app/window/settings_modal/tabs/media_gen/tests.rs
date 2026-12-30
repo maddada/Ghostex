@@ -93,8 +93,15 @@ fn the_page_begins_as_it_was_the_last_time(cx: &mut TestAppContext) {
         "mediaMain": { "thisComputer": false, "choices": [] },
     });
     let page = open(&store, cx);
-    answer(&host, READ, Ok(two_keys), cx);
+    answer(&host, READ, Ok(two_keys.clone()), cx);
     host.borrow_mut().asked.clear();
+
+    // The answer alone says the same, without the page.
+    assert_eq!(
+        rows_of(&two_keys),
+        vec![(CARDS, USUAL_CARDS), (KEYS, 2), (COMPUTER_ROW, 1)]
+    );
+    assert_eq!(rows_of(&json!({ "paused": true })), vec![]);
 
     // The app was started again: only the numbers are left.
     forget_answers();

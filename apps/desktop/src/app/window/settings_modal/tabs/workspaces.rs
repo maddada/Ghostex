@@ -20,6 +20,7 @@ mod drafts;
 mod flow_steps;
 mod instructions;
 mod jira;
+pub(crate) mod shape;
 mod slack_flow;
 mod still;
 mod team;
@@ -30,8 +31,8 @@ use super::super::fields::notice::{greyed_out, is_service_unreachable, service_u
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
     coming_rows, computer_dropdown, hold_link, rows_are_coming, say_unread, setting_row,
-    settings_button, settings_icon, settings_section, settings_segmented, settings_text_input,
-    skeleton, static_note, switch_control, unread_line,
+    settings_button, settings_icon, settings_section, settings_section_named, settings_segmented,
+    settings_text_input, skeleton, static_note, switch_control, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -58,7 +59,7 @@ const LINEAR_KEY_TIMEOUT: Duration = Duration::from_secs(30);
 const NAME_SAVE_DELAY: Duration = Duration::from_millis(600);
 const DEFAULT_WORKSPACE_ID: &str = "personal";
 /// The list of the workspaces themselves, for `SettingsStore::remember_rows`.
-const WORKSPACES: &str = "workspaces/list";
+pub(crate) const WORKSPACES: &str = "workspaces/list";
 
 /// The workspace colors offered (the Spaces palette).
 const WORKSPACE_COLORS: [&str; 12] = [
@@ -124,6 +125,34 @@ impl SettingsPage for WorkspacesTab {
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
     }
+}
+
+/// The workspaces of `/api/readWorkspaces`' answer, in their order.
+fn ordered(state: Option<&Value>) -> Vec<Value> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    state
+        .get("order")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| state.get("workspaces")?.get(id).cloned())
+        .collect()
+}
+
+/// Whether a workspace has a Linear key, by `linearKeys` of `/api/readWorkModeStatus`.
+fn linear_key_in(keys: Option<&Value>, workspace_id: &str) -> bool {
+    let Some(keys) = keys else {
+        return false;
+    };
+    if workspace_id == DEFAULT_WORKSPACE_ID {
+        return keys.get("shared").and_then(Value::as_bool) == Some(true);
+    }
+    keys.get("workspaces")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
 }
 
 impl WorkspacesTab {
@@ -391,29 +420,11 @@ impl WorkspacesTab {
     }
 
     fn ordered_workspaces(&self) -> Vec<Value> {
-        let Some(state) = self.workspaces.as_ref() else {
-            return Vec::new();
-        };
-        state
-            .get("order")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter_map(|id| state.get("workspaces")?.get(id).cloned())
-            .collect()
+        ordered(self.workspaces.as_ref())
     }
 
     fn has_linear_key(&self, workspace_id: &str) -> bool {
-        let Some(keys) = self.linear_keys.as_ref() else {
-            return false;
-        };
-        if workspace_id == DEFAULT_WORKSPACE_ID {
-            return keys.get("shared").and_then(Value::as_bool) == Some(true);
-        }
-        keys.get("workspaces")
-            .and_then(Value::as_array)
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
+        linear_key_in(self.linear_keys.as_ref(), workspace_id)
     }
 
     /// The card of the workspace at `at`. What is still to come of it is a skeleton: until
@@ -574,7 +585,7 @@ impl WorkspacesTab {
         let title = if name.is_empty() {
             workspace_id.clone()
         } else {
-            name.clone()
+            shown_workspace_name(&workspace_id, &name)
         };
         let what = if kind == "work" {
             "Work workspace"
@@ -637,7 +648,10 @@ impl WorkspacesTab {
         // A Work workspace's team rows: Convex, Slack and the team's Linear key.
         if kind == "work" && self.team_answered(&workspace_id) {
             let team = self.team_rows(p, &workspace_id, &name, window, cx);
-            self.remember(at, "team", team.len(), cx);
+            let count = self.team.get(&workspace_id).and_then(coming::team_rows_of);
+            if let Some(count) = count {
+                self.remember(at, "team", count, cx);
+            }
             rows.extend(self.hold(&[Read::Workspaces, Read::Team], &workspace_id, team, cx));
         } else if kind == "work" {
             rows.extend(self.coming_team_rows(p, at, &name, window, cx));
@@ -754,7 +768,8 @@ impl WorkspacesTab {
             let section = settings_section(p, blank(), Some(blank()), None, rows)?;
             return Some(coming::heading_comes(p, at, section.into_any_element()));
         }
-        settings_section(p, title, Some(what.into()), None, rows).map(IntoElement::into_any_element)
+        settings_section_named(p, title, Some(what.into()), None, rows)
+            .map(IntoElement::into_any_element)
     }
 
     fn team_answered(&self, workspace_id: &str) -> bool {
@@ -819,6 +834,7 @@ impl WorkspacesTab {
                 blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
             }
             let steps = self.flow_steps.get(&id).filter(|steps| steps.answered());
+            // Steps that only stand in for the team's own don't count.
             let steps = match steps.map(flow_steps::FlowStepsState::saved_steps) {
                 Some(count) => {
                     if let Some(count) = count {
@@ -979,7 +995,7 @@ impl WorkspacesTab {
                                     .text_color(super::super::super::native_modal_kit::hsla(
                                         p.foreground,
                                     ))
-                                    .child(format!("Lives on {machine_label}")),
+                                    .child(ghostex_i18n::tr_args("Lives on {computer}", &[("computer", &machine_label)])),
                             ),
                     )
                     .child(
@@ -987,9 +1003,7 @@ impl WorkspacesTab {
                             .text_size(px(11.5))
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
-                            .child(format!(
-                                "This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
-                            )),
+                            .child(ghostex_i18n::tr_args("This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {computer}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {computer} to edit them.", &[("computer", &machine_label)])),
                     ),
             )
             .child(settings_button(
@@ -1016,7 +1030,10 @@ impl WorkspacesTab {
             p,
             format!("workspace-remote-note-{workspace_id}"),
             RowSpec::new("Instructions & Claude connectors")
-                .readout(format!("On {machine_label}"))
+                .readout(ghostex_i18n::tr_args(
+                    "On {computer}",
+                    &[("computer", &machine_label)],
+                ))
                 .wide(),
             None,
             card.into_any_element(),
@@ -1056,7 +1073,7 @@ impl WorkspacesTab {
                 name => name,
             };
             let on = shown.contains(&other_id);
-            let title = format!("Show {other_name}'s Spaces");
+            let title = ghostex_i18n::tr_args("Show {name}'s Spaces", &[("name", &other_name)]);
             let target = workspace_id.clone();
             let current = shown.clone();
             let toggled = other_id.clone();
@@ -1084,8 +1101,9 @@ impl WorkspacesTab {
             let spec = if rows_are_coming() {
                 RowSpec::coming_row(rows.len())
             } else {
-                RowSpec::new(title).description(format!(
-                    "Mixes {other_name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {other_name}'s accounts and sign-ins."
+                RowSpec::new(title).description(ghostex_i18n::tr_args(
+                    "Mixes {name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {name}'s accounts and sign-ins.",
+                    &[("name", &other_name)],
                 ))
             };
             rows.push(setting_row(
@@ -1152,7 +1170,9 @@ impl WorkspacesTab {
             "Checking the key with Linear…".to_string()
         } else if configured {
             match self.key_accounts.get(workspace_id) {
-                Some(account) => format!("Saved · {account}"),
+                Some(account) => {
+                    ghostex_i18n::tr_args("Saved · {account}", &[("account", &account)])
+                }
                 None => "Saved. Paste a new key to replace it.".to_string(),
             }
         } else if is_default {
@@ -1317,6 +1337,15 @@ impl Render for WorkspacesTab {
             }
         }
         settings_page(&self.store, SettingsTabId::Workspaces, &p, blocks, cx)
+    }
+}
+
+/// A workspace's name as Settings shows it. The first workspace is called "Personal" by Ghostex
+/// until the user gives it another name, so that word is said in the app's language.
+pub(super) fn shown_workspace_name(id: &str, name: &str) -> String {
+    match (id, name) {
+        ("personal", "Personal") => ghostex_i18n::tr(name).to_string(),
+        _ => name.to_string(),
     }
 }
 

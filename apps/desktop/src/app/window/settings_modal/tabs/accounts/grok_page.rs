@@ -93,7 +93,7 @@ fn without(logins: Vec<Login>, id: &str) -> Vec<Login> {
 /// as the bar above the Grok page says.
 fn shown_name(login: &Login, index: usize) -> String {
     if crate::app::screenshot_mode::screenshot_mode_on() {
-        return format!("Login {}", index + 1);
+        return ghostex_i18n::tr_args("Login {count}", &[("count", &(index + 1).to_string())]);
     }
     match login.name.trim() {
         "" => numbered_name(index + 1),

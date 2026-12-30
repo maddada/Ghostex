@@ -548,48 +548,65 @@ mod tests {
 
     /// A page with everything on it: two Claude accounts and a Codex one, long instructions, and a
     /// team that the user owns.
-    fn answer_a_full_page(host: &Shared, cx: &mut TestAppContext) {
-        answer(host, "/api/readWorkspaces", Ok(workspaces()), cx);
-        let keys = json!({ "linearKeys": { "shared": true, "workspaces": [] } });
-        answer(host, "/api/readWorkModeStatus", Ok(keys), cx);
+    fn full_page(path: &str, workspace_id: &str) -> Value {
         let account = |id: &str, provider: &str, seen: bool| {
             json!({
                 "id": id, "provider": provider, "registered": true, "selector": "1", "name": id,
                 "claudeAiConnectors": { "detected": seen, "slack": seen, "linear": seen },
             })
         };
-        let accounts = json!({ "accounts": [
-            account("ada", "claude", true),
-            account("bob", "claude", false),
-            account("cy", "codex", false),
-        ] });
-        answer(host, "/api/agentAccounts", Ok(accounts), cx);
         let lines = |count: usize| vec!["Be kind."; count].join("\n");
-        let instructions = json!({ "workspaces": {
-            "personal": { "content": "", "path": "/tmp/personal.md" },
-            "shop": { "content": lines(8), "path": "/tmp/shop.md" },
-        } });
-        answer(host, "/api/readWorkspaceInstructions", Ok(instructions), cx);
-        let personal = json!({ "tracker": "linear" });
-        answer(host, "/api/readWorkTracker", Ok(personal), cx);
-        let shop = json!({
-            "tracker": "github", "githubProjects": { "access": "missingScope" },
-        });
-        answer(host, "/api/readWorkTracker", Ok(shop), cx);
-        let team = json!({ "connections": [{ "teamName": "Shop", "team": {
-            "me": { "name": "Ada", "role": "owner" },
-            "secrets": { "slackBotToken": true, "slackSigningSecret": true, "linearApiKey": true },
-        } }] });
-        answer(host, "/api/readTeamSyncStatus", Ok(team), cx);
         let step = |id: &str| json!({ "id": id, "label": id, "rule": { "kind": "ticketExists" } });
-        let steps = json!({ "steps": [step("a"), step("b"), step("c")], "team": true });
-        answer(host, "/api/readTeamFlow", Ok(steps), cx);
-        let flow = json!({
-            "canEdit": true,
-            "channelRepos": [{ "channelId": "C1" }, { "channelId": "C2" }],
-            "instructions": lines(9),
-        });
-        answer(host, "/api/readSlackFlowSettings", Ok(flow), cx);
+        match (path, workspace_id) {
+            ("/api/readWorkspaces", _) => workspaces(),
+            ("/api/readWorkModeStatus", _) => {
+                json!({ "linearKeys": { "shared": true, "workspaces": [] } })
+            }
+            ("/api/agentAccounts", _) => json!({ "accounts": [
+                account("ada", "claude", true),
+                account("bob", "claude", false),
+                account("cy", "codex", false),
+            ] }),
+            ("/api/readWorkspaceInstructions", _) => json!({ "workspaces": {
+                "personal": { "content": "", "path": "/tmp/personal.md" },
+                "shop": { "content": lines(8), "path": "/tmp/shop.md" },
+            } }),
+            ("/api/readWorkTracker", "personal") => json!({ "tracker": "linear" }),
+            ("/api/readWorkTracker", _) => json!({
+                "tracker": "github", "githubProjects": { "access": "missingScope" },
+            }),
+            ("/api/readTeamSyncStatus", _) => {
+                json!({ "connections": [{ "teamName": "Shop", "team": {
+                "me": { "name": "Ada", "role": "owner" },
+                "secrets": { "slackBotToken": true, "slackSigningSecret": true, "linearApiKey": true },
+            } }] })
+            }
+            ("/api/readTeamFlow", _) => {
+                json!({ "steps": [step("a"), step("b"), step("c")], "team": true })
+            }
+            ("/api/readSlackFlowSettings", _) => json!({
+                "canEdit": true,
+                "channelRepos": [{ "channelId": "C1" }, { "channelId": "C2" }],
+                "instructions": lines(9),
+            }),
+            _ => panic!("{path} isn't one of the page's reads"),
+        }
+    }
+
+    fn answer_a_full_page(host: &Shared, cx: &mut TestAppContext) {
+        for (path, id) in [
+            ("/api/readWorkspaces", ""),
+            ("/api/readWorkModeStatus", ""),
+            ("/api/agentAccounts", ""),
+            ("/api/readWorkspaceInstructions", ""),
+            ("/api/readWorkTracker", "personal"),
+            ("/api/readWorkTracker", "shop"),
+            ("/api/readTeamSyncStatus", "shop"),
+            ("/api/readTeamFlow", "shop"),
+            ("/api/readSlackFlowSettings", "shop"),
+        ] {
+            answer(host, path, Ok(full_page(path, id)), cx);
+        }
     }
 
     /// The page's cards in a view: buttons, tooltips and text boxes ask which one they are in.
@@ -677,5 +694,136 @@ mod tests {
         answer_a_full_page(&host, window);
         assert!(stands(&again, window));
         assert_eq!(heights(&again, window), real);
+    }
+
+    /// Each read the page makes but for the accounts, and nothing more, answered with `answers`.
+    fn read_for_the_shape(answers: impl Fn(&str, &str) -> Option<Value>) -> Vec<shape::Answered> {
+        let mut answered = Vec::new();
+        while let Some((path, params)) = shape::next_read(&answered) {
+            let answer = answers(path, &text(&params, "workspaceId"));
+            answered.push((path, params, answer));
+        }
+        answered
+    }
+
+    fn read_accounts_for_the_shape(accounts: Value) -> Vec<shape::Answered> {
+        let mut answered = Vec::new();
+        while let Some((path, params)) = shape::next_accounts_read(&answered) {
+            // The page's own read starts programs when the accounts weren't read yet.
+            assert_ne!(path, "/api/agentAccounts");
+            let answer = match path {
+                "/api/readWorkspaces" => workspaces(),
+                _ => accounts.clone(),
+            };
+            answered.push((path, params, Some(answer)));
+        }
+        answered
+    }
+
+    #[test]
+    fn every_agents_accounts_are_counted_but_not_the_paused_ones() {
+        let account = |id: &str, provider: &str, paused: bool| {
+            json!({
+                "id": id, "provider": provider, "registered": true, "userDisabled": paused,
+                "claudeAiConnectors": { "detected": id == "ada" },
+            })
+        };
+        let accounts = json!({ "accounts": [
+            account("ada", "claude", false),
+            account("bob", "claude", false),
+            account("cy", "codex", true),
+            account("gil", "grok", false),
+            account("hal", "grok", false),
+        ] });
+        let rows = shape::accounts_shape(&read_accounts_for_the_shape(accounts));
+        let of = |list: &str| rows.iter().find(|(name, _)| name == list).unwrap().1;
+        assert_eq!(of("workspaces/0/claude"), 2);
+        assert_eq!(of("workspaces/0/unseen"), 1);
+        assert_eq!((of("workspaces/0/codex"), of("workspaces/0/grok")), (0, 2));
+        assert_eq!(of(shape::ACCOUNTS), 2);
+        assert!(shape::accounts_shape(&[]).is_empty());
+    }
+
+    #[gpui::test]
+    fn the_answers_alone_give_the_rows_the_page_remembers(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer_a_full_page(&host, cx);
+        let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+        // A text box knows its lines once it was drawn.
+        heights(&page, window);
+        heights(&page, window);
+
+        let answered = read_for_the_shape(|path, id| Some(full_page(path, id)));
+        assert_eq!(answered.len(), 8);
+        let mut shape = shape::shape(&answered);
+        let accounts = read_accounts_for_the_shape(full_page("/api/agentAccounts", ""));
+        shape.extend(shape::accounts_shape(&accounts));
+        // The page itself keeps no such count.
+        shape.retain(|(list, _)| list != shape::ACCOUNTS);
+        store.read_with(window, |store, _| {
+            for (list, rows) in &shape {
+                assert_eq!(store.skeleton_rows(list, 99), *rows, "{list}");
+            }
+            let lists: Vec<&String> = shape.iter().map(|(list, _)| list).collect();
+            for list in store.remembered_lists() {
+                assert!(lists.contains(&&list), "{list} is missing");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_team_that_cannot_be_reached_changes_nothing_that_is_remembered(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer_a_full_page(&host, cx);
+        let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+        heights(&page, window);
+        let known = |store: &SettingsStore| {
+            let rows = |list: &str| store.skeleton_rows(&format!("workspaces/1/{list}"), 99);
+            (rows("team"), rows("steps"))
+        };
+        assert_eq!(store.read_with(window, |store, _| known(store)), (7, 3));
+
+        let unreachable = |path: &str, id: &str| match path {
+            "/api/readTeamSyncStatus" => {
+                json!({ "connections": [{ "teamName": "Shop", "teamError": "No answer" }] })
+            }
+            "/api/readTeamFlow" => json!({ "steps": [{ "id": "a" }], "source": "teamError" }),
+            _ => full_page(path, id),
+        };
+        page.update(window, |page, cx| {
+            page.load_team("shop".to_string(), cx);
+            page.load_flow_steps("shop".to_string(), cx);
+        });
+        for path in ["/api/readTeamSyncStatus", "/api/readTeamFlow"] {
+            answer(&host, path, Ok(unreachable(path, "shop")), window);
+        }
+        heights(&page, window);
+        page.read_with(window, |page, _| assert!(page.team["shop"].unreachable()));
+        assert_eq!(store.read_with(window, |store, _| known(store)), (7, 3));
+
+        let answered = read_for_the_shape(|path, id| Some(unreachable(path, id)));
+        let shape = shape::shape(&answered);
+        let of_the_team = |list: &str| list.ends_with("/team") || list.ends_with("/steps");
+        assert!(shape.iter().all(|(list, _)| !of_the_team(list)));
+    }
+
+    #[test]
+    fn a_read_that_failed_gives_no_rows_and_no_further_reads() {
+        assert!(shape::shape(&read_for_the_shape(|_, _| None)).is_empty());
+        let answered = read_for_the_shape(|path, id| {
+            (path != "/api/readTeamSyncStatus").then(|| full_page(path, id))
+        });
+        assert!(
+            answered
+                .iter()
+                .all(|read| read.0 != "/api/readSlackFlowSettings")
+        );
+        let shape = shape::shape(&answered);
+        assert!(shape.contains(&("workspaces/1/tracker".to_string(), 2)));
+        assert!(shape.iter().all(|(list, _)| list != "workspaces/1/team"));
     }
 }

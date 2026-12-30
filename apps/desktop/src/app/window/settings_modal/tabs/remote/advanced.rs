@@ -52,8 +52,12 @@ fn commit_ports(tab: &mut RemoteTab, cx: &mut Context<RemoteTab>) {
         return;
     };
     let Some(ports) = parse_easy_connect_ports_input(&draft) else {
-        tab.advanced.ports_error = Some(format!(
-            "Ports must be numbers between {EASY_CONNECT_MIN_PORT} and {EASY_CONNECT_MAX_PORT}, separated by commas."
+        tab.advanced.ports_error = Some(ghostex_i18n::tr_args(
+            "Ports must be numbers between {min} and {max}, separated by commas.",
+            &[
+                ("min", &EASY_CONNECT_MIN_PORT.to_string()),
+                ("max", &EASY_CONNECT_MAX_PORT.to_string()),
+            ],
         ));
         cx.notify();
         return;
@@ -105,7 +109,7 @@ fn ports_input(
     let initial = value.to_string();
     let input = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder(placeholder)
+            .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
             .default_value(initial)
     });
     let subscription = cx.subscribe_in(
@@ -293,7 +297,7 @@ pub(super) fn advanced_rows(
                         ))
                     } else {
                         this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                            &t.p, &textarea, 64.0, true, off, window, cx,
+                            &t.p, &textarea, 64.0, 12, true, off, window, cx,
                         )))
                     }
                 })
@@ -342,11 +346,13 @@ pub(super) fn advanced_rows(
             .into_any_element(),
         None => match &status {
             Some(status) => row_value(t, false)
-                .child(if status.enabled {
-                    "Not published yet"
-                } else {
-                    "Turn on Easy Connect"
-                })
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    if status.enabled {
+                        "Not published yet"
+                    } else {
+                        "Turn on Easy Connect"
+                    },
+                ))
                 .into_any_element(),
             None => not_known_yet(t, 110.0),
         },
@@ -410,9 +416,9 @@ pub(super) fn advanced_rows(
                 .child(format!(
                     "127.0.0.1:{api_port} · {}",
                     if rpc && status.is_some() {
-                        "running"
+                        ghostex_i18n::tr("running")
                     } else {
-                        "unreachable"
+                        ghostex_i18n::tr("unreachable")
                     }
                 ))
                 .into_any_element()

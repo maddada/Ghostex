@@ -181,7 +181,7 @@ pub(super) fn install_pill(
                 .child(name.clone()),
         );
     if installing {
-        let step = ghostex_i18n::tr(text(item, "progress").unwrap_or("Installing…")).to_string();
+        let step = ghostex_i18n::tr_sent(text(item, "progress").unwrap_or("Installing…"));
         return full_value_tooltip(
             pill.child(spinner(p, &format!("updates-installing-{id}"), 12.0)),
             format!("{name}: {step}"),
@@ -240,7 +240,7 @@ pub(super) fn up_to_date_row(
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child(detail),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
         )
         .children(control)
@@ -297,7 +297,7 @@ impl LinuxUpdate {
                 .map(str::to_string),
             computer: text(item, "computerName")
                 .or(text(item, "name"))
-                .unwrap_or("that computer")
+                .unwrap_or(ghostex_i18n::tr("that computer"))
                 .to_string(),
             password: item["passwordUpdate"] == true,
             failed: item["state"] == "failed",
@@ -464,7 +464,7 @@ impl UpdatesTab {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(hsla(p.foreground))
-                            .child(summary.to_string()),
+                            .child(ghostex_i18n::tr_sent(summary)),
                     )
                     .into_any_element(),
             ),
@@ -515,7 +515,7 @@ impl UpdatesTab {
         }
         let line = if updating {
             let step = text(item, "progress").unwrap_or("Updating…");
-            Some(ghostex_i18n::tr(step).to_string())
+            Some(ghostex_i18n::tr_sent(step))
         } else if let Some(linux) = linux
             .as_ref()
             .filter(|linux| !(linux.password && linux.failed))
@@ -524,7 +524,7 @@ impl UpdatesTab {
         } else {
             text(item, "error")
                 .or(text(item, "note"))
-                .map(str::to_string)
+                .map(ghostex_i18n::tr_sent)
         };
 
         let action: Option<AnyElement> = if let Some(linux) = linux.as_ref().filter(|_| !updating) {
@@ -573,7 +573,7 @@ impl UpdatesTab {
                 ButtonVariant::Default,
                 ButtonSize::Xs,
                 !can_update,
-                blocked.map(|reason| SharedString::from(reason.to_string())),
+                blocked.map(|reason| SharedString::from(ghostex_i18n::tr_sent(reason))),
                 move |tab: &mut Self, _window, cx| tab.install(&install, cx),
                 cx,
             );
@@ -683,7 +683,7 @@ impl UpdatesTab {
                     .as_ref()
                     .and_then(|linux| linux.command.clone())
                     .map(|command| {
-                        div()
+                        self.keep_command_lines(div(), cx)
                             .id(SharedString::from(format!("updates-linux-command-{id}")))
                             .min_w_0()
                             .px(px(8.0))
@@ -694,7 +694,7 @@ impl UpdatesTab {
                             .bg(hsla(p.surface))
                             .font_family(MODAL_MONO_FONT)
                             .text_size(px(12.0))
-                            .line_height(px(17.0))
+                            .line_height(px(super::still::COMMAND_LINE))
                             .text_color(hsla(p.foreground))
                             .child(command)
                     }),

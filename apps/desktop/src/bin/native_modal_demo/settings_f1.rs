@@ -340,6 +340,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
             Answer::Reply(Ok(json!({ "extension": extension })))
         }
         "/api/agentAccounts" => accounts_rpc(state, params),
+        "/api/readAccountShape" => account_shape(state),
         _ => Answer::NotMine,
     }
 }
@@ -470,6 +471,25 @@ fn add_grok_accounts(state: &str, data: &mut Value) {
         "accounts-several-grok-ask" => json!(["wait", "ask"]),
         _ => json!(["wait"]),
     };
+}
+
+/// gxserver's small answer about the same accounts, which the app asks for before a first visit.
+fn account_shape(state: &str) -> Answer {
+    let mut answer = accounts_rpc(state, &json!({ "operation": "list" }));
+    if let Answer::Reply(Ok(data)) = &mut answer {
+        let year = state
+            .starts_with("accounts-year")
+            .then(|| super::settings_year::answer(state));
+        let year = year.unwrap_or_default();
+        let accounts = year["accounts"].as_array().into_iter().flatten();
+        let states: Vec<&Value> = accounts.map(|account| &account["state"]).collect();
+        data["yearCard"] = json!({
+            "hidden": year["hidden"],
+            "started": year["current"].is_string(),
+            "states": states,
+        });
+    }
+    answer
 }
 
 fn accounts_rpc(state: &str, params: &Value) -> Answer {

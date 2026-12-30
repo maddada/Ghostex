@@ -183,9 +183,12 @@ impl AccountsTab {
                 status_tag(
                     p,
                     if hub_count == 1 {
-                        "1 hub connected".to_string()
+                        ghostex_i18n::tr("1 hub connected").to_string()
                     } else {
-                        format!("{hub_count} hubs connected")
+                        ghostex_i18n::tr_args(
+                            "{count} hubs connected",
+                            &[("count", &hub_count.to_string())],
+                        )
                     },
                     TagTone::Plain,
                 )
@@ -479,7 +482,9 @@ impl AccountsTab {
                 .line_height(px(18.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let paragraph = |text: &str| {
@@ -487,7 +492,9 @@ impl AccountsTab {
                 .text_size(px(12.5))
                 .line_height(px(18.5))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let step = |children: Vec<AnyElement>| {
@@ -528,14 +535,14 @@ impl AccountsTab {
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login."),
+                    .child(ghostex_i18n::tr("1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login.")),
             )
             .child(
                 div()
                     .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
-                    .child("2. Using 2 accounts of the same provider on the same PC is not recommended. Providers may flag or restrict subscription accounts when multiple logins of the same provider share one machine or proxy."),
+                    .child(ghostex_i18n::tr("2. Using 2 accounts of the same provider on the same PC is not recommended. Providers may flag or restrict subscription accounts when multiple logins of the same provider share one machine or proxy.")),
             )
             .into_any_element();
 

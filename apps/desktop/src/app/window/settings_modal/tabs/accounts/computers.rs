@@ -19,7 +19,8 @@ use super::client::{LIST, PAGE};
 use super::data::{Account, AccountsState};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, SharedString, div};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// Another computer's accounts, as last read for this list.
 #[derive(Clone)]

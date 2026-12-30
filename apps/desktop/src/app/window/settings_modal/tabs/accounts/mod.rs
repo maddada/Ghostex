@@ -63,6 +63,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::should_show_section;
 use super::super::store::SettingsStore;
+pub(crate) use agent_reads::sign_ins_denied;
 use client::AccountsClient;
 use connect::FlowState;
 use editor::EditorDraft;
@@ -77,6 +78,7 @@ use serde_json::{Value, json};
 use settled::Notice;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+pub(crate) use to_come::{LISTS, SHAPE, shape};
 
 /// Creates the Accounts page view.
 ///
@@ -184,7 +186,7 @@ pub(crate) struct AccountsTab {
     pub(crate) install_then_sign_in: HashSet<&'static str>,
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
-    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, web_time::Instant)>,
     /// The rows drawn in an account's Sign-ins since its page opened. They stay until it is opened
     /// again, whatever the answers say (`computers.rs`, `long_token.rs`).
     pub(crate) sign_in_rows: HashSet<String>,

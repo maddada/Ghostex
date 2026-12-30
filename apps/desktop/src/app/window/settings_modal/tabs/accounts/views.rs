@@ -212,9 +212,12 @@ impl AccountsTab {
                 p,
                 name,
                 Some(
-                    format!(
-                        "Saves and switches {} accounts on {place}.",
-                        provider_label(provider)
+                    ghostex_i18n::tr_args(
+                        "Saves and switches {agent} accounts on {place}.",
+                        &[
+                            ("agent", &provider_label(provider)),
+                            ("place", &place.to_string()),
+                        ],
                     )
                     .into(),
                 ),
@@ -255,7 +258,10 @@ impl AccountsTab {
                 label,
                 Some(
                     div()
-                        .child(format!("Settings › {}", tab.title()))
+                        .child(ghostex_i18n::tr_args(
+                            "Settings › {title}",
+                            &[("title", &tab.title())],
+                        ))
                         .into_any_element(),
                 ),
                 Some(settings_sized_button(
@@ -384,9 +390,7 @@ impl AccountsTab {
                                 .text_size(px(13.0))
                                 .line_height(px(18.0))
                                 .text_color(hsla(p.muted))
-                                .child(format!(
-                                    "For every {label} account. Chats already open keep their accounts."
-                                )),
+                                .child(ghostex_i18n::tr_args("For every {label} account. Chats already open keep their accounts.", &[("label", &label)])),
                         )
                         .child(div().max_w(px(260.0)).child(picker)),
                 )
@@ -425,11 +429,14 @@ impl AccountsTab {
             body.push(super::sign_in_code_box::waiting_line(
                 p,
                 format!("accounts-{provider}-installing"),
-                format!("Installing {name}\u{2026}"),
+                ghostex_i18n::tr_args("Installing {name}…", &[("name", &name)]),
                 if waiting {
                     "Your browser opens when it's ready.".to_string()
                 } else {
-                    format!("Then sign in to add a {label} account.")
+                    ghostex_i18n::tr_args(
+                        "Then sign in to add a {label} account.",
+                        &[("label", &label)],
+                    )
                 },
             ));
         } else if let Some((reason, _)) = &failed {
@@ -438,7 +445,10 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(format!("{name} didn't install. {reason}"))
+                    .child(ghostex_i18n::tr_args(
+                        "{name} didn't install. {reason}",
+                        &[("name", &name), ("reason", &reason)],
+                    ))
                     .into_any_element(),
             );
         } else {
@@ -447,8 +457,13 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(18.0))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "Ghostex needs {name} on {place} to save and switch {label} accounts."
+                    .child(ghostex_i18n::tr_args(
+                        "Ghostex needs {name} on {place} to save and switch {label} accounts.",
+                        &[
+                            ("name", &name),
+                            ("place", &place.to_string()),
+                            ("label", &label),
+                        ],
                     ))
                     .into_any_element(),
             );
@@ -473,9 +488,7 @@ impl AccountsTab {
                         div()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child(format!(
-                                "You choose the account there. {label} accounts share their chat history."
-                            )),
+                            .child(ghostex_i18n::tr_args("You choose the account there. {label} accounts share their chat history.", &[("label", &label)])),
                     )
                     .into_any_element(),
             );

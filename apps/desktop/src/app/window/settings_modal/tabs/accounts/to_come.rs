@@ -5,9 +5,30 @@
 use super::super::super::fields::{settings_list_item, settings_section, skeleton_row};
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, CHAT_PROVIDERS};
+use super::year_state::year_card;
 use super::{AccountsTab, Pane};
+use ghostex_gx_protocol::year_sign_in::YearAccountState;
 use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::v_flex;
+use serde_json::Value;
+
+/// The read that says how long the lists are before the page was ever opened: the form of the
+/// page's own answer, counted from what gxserver knows already, without names.
+pub(crate) const SHAPE: &str = "/api/readAccountShape";
+
+/// Every list [`shape`] counts.
+pub(crate) const LISTS: &[&str] = &[
+    NEEDS_YOU,
+    OTHERS,
+    HUBS,
+    YEAR_CARD,
+    CLAUDE,
+    CLAUDE_SAVED,
+    CODEX,
+    CODEX_SAVED,
+    GROK,
+    GROK_SAVED,
+];
 
 const NEEDS_YOU: &str = "accounts/needs-you";
 const OTHERS: &str = "accounts/others";
@@ -20,23 +41,28 @@ pub(super) const OFFER: usize = 1;
 /// It says how they stand, in a shorter line than the offer's.
 pub(super) const STANDS: usize = 2;
 
+const CLAUDE: &str = "accounts/claude";
+const CODEX: &str = "accounts/codex";
+const GROK: &str = "accounts/grok";
+const CLAUDE_SAVED: &str = "accounts/claude-saved";
+const CODEX_SAVED: &str = "accounts/codex-saved";
 /// The Grok Build accounts that run chats; none on a computer with one sign-in.
 pub(super) const GROK_SAVED: &str = "accounts/grok-saved";
 
 /// Its saved accounts, those in Needs you too.
 fn saved_of(provider: &str) -> &'static str {
     match provider {
-        "codex" => "accounts/codex-saved",
+        "codex" => CODEX_SAVED,
         "grok" => GROK_SAVED,
-        _ => "accounts/claude-saved",
+        _ => CLAUDE_SAVED,
     }
 }
 
 fn list_of(provider: &str) -> &'static str {
     match provider {
-        "codex" => "accounts/codex",
-        "grok" => "accounts/grok",
-        _ => "accounts/claude",
+        "codex" => CODEX,
+        "grok" => GROK,
+        _ => CLAUDE,
     }
 }
 
@@ -89,29 +115,54 @@ impl ToCome {
     ) -> Self {
         // Without a single account in the sidebar nothing is known, and one of each is likely.
         let likely = usize::from(known.accounts().is_empty());
-        let (asking, usage) = split(known, known.usage_providers());
-        let asking = asking + split(known, providers).0;
+        let (usage_asking, usage) = split(known, known.usage_providers());
+        let asking = usage_asking + split(known, providers).0;
         let mut asked = last(NEEDS_YOU, 0).saturating_sub(asking);
         let mut to_come = Self {
             others: last(OTHERS, 0).saturating_sub(usage),
             hubs: last(HUBS, 0),
             ..Self::default()
         };
+        let mut hidden: Vec<Option<usize>> = Vec::with_capacity(providers.len());
         let mut unsure = false;
         for &provider in providers {
-            let rows = match known.count_in_sidebar(provider) {
-                // The hidden ones. As many as asked for a sign-in the last time stand in Needs you.
-                Some(count) => {
-                    let hidden = count.saturating_sub(known.registered(provider).len());
-                    let asks = hidden.min(asked);
-                    asked -= asks;
-                    to_come.needs_you += asks;
-                    hidden - asks
-                }
-                None => {
-                    unsure = true;
-                    last(list_of(provider), likely).saturating_sub(split(known, &[provider]).1)
-                }
+            let count = known.count_in_sidebar(provider);
+            unsure |= count.is_none();
+            hidden.push(count.map(|count| count.saturating_sub(known.registered(provider).len())));
+        }
+        // First give each agent the hidden Needs-you rows it had the last time (`saved - listed`),
+        // so one agent doesn't take another's.
+        let mut chat_had = 0;
+        let mut all_known = true;
+        for (&provider, left) in providers.iter().zip(&mut hidden) {
+            let saved = last(saved_of(provider), 0);
+            all_known &= saved > 0;
+            let had = saved.saturating_sub(last(list_of(provider), 0));
+            chat_had += had;
+            let Some(left) = left else { continue };
+            let asks = had
+                .saturating_sub(split(known, &[provider]).0)
+                .min(*left)
+                .min(asked);
+            asked -= asks;
+            *left -= asks;
+            to_come.needs_you += asks;
+        }
+        // Where an agent's own total wasn't remembered, fall back to its hidden rows.
+        for (&provider, left) in providers.iter().zip(&mut hidden) {
+            let Some(left) = left else { continue };
+            if last(saved_of(provider), 0) > 0 {
+                continue;
+            }
+            let asks = (*left).min(asked);
+            asked -= asks;
+            *left -= asks;
+            to_come.needs_you += asks;
+        }
+        for (&provider, left) in providers.iter().zip(hidden) {
+            let rows = match left {
+                Some(rows) => rows,
+                None => last(list_of(provider), likely).saturating_sub(split(known, &[provider]).1),
             };
             let saved = !known.registered(provider).is_empty()
                 || rows > 0
@@ -124,6 +175,12 @@ impl ToCome {
         }
         if unsure {
             to_come.needs_you += asked;
+        } else if all_known {
+            // Any Needs-you rows beyond every agent's own came from usage-only accounts.
+            let usage_asked = last(NEEDS_YOU, 0)
+                .saturating_sub(chat_had)
+                .saturating_sub(usage_asking);
+            to_come.needs_you += usage_asked.min(asked);
         }
         to_come
     }
@@ -135,6 +192,45 @@ fn split(data: &AccountsState, providers: &[&str]) -> (usize, usize) {
     let (asking, listed): (Vec<Account>, Vec<Account>) =
         accounts.partition(Account::asks_for_sign_in);
     (asking.len(), listed.len())
+}
+
+/// How many rows each list has by an answer. The card about one-year sign-ins has its own.
+fn rows_of(data: &AccountsState) -> Vec<(&'static str, usize)> {
+    let (asking, usage) = split(data, data.usage_providers());
+    let hubs = data.hubs().unwrap_or_default();
+    let mut rows = vec![
+        (NEEDS_YOU, asking + split(data, data.chat_providers()).0),
+        (OTHERS, usage),
+        (HUBS, hubs.iter().map(|hub| 1 + hub.accounts().len()).sum()),
+    ];
+    for provider in CHAT_PROVIDERS {
+        // A usage-only Grok Build account is counted among the others.
+        let (asking, listed) = match data.chat_providers().contains(&provider) {
+            true => split(data, &[provider]),
+            false => (0, 0),
+        };
+        rows.extend([
+            (list_of(provider), listed),
+            (saved_of(provider), asking + listed),
+        ]);
+    }
+    rows
+}
+
+/// The rows of [`LISTS`] by the answer of [`SHAPE`]; none when it isn't one.
+pub(crate) fn shape(answer: &Value) -> Vec<(&'static str, usize)> {
+    let card = &answer["yearCard"];
+    let states = serde_json::from_value::<Vec<YearAccountState>>(card["states"].clone());
+    let (true, Ok(states)) = (answer["accounts"].is_array(), states) else {
+        return Vec::new();
+    };
+    let data = AccountsState {
+        raw: answer.clone(),
+    };
+    let mut rows = rows_of(&data);
+    let (started, hidden) = (card["started"] == true, card["hidden"] == true);
+    rows.push((YEAR_CARD, year_card(started, hidden, &states)));
+    rows
 }
 
 impl AccountsTab {
@@ -177,24 +273,7 @@ impl AccountsTab {
         if client.machine().is_some() || self.sign_ins_denied(cx) {
             return;
         }
-        let (asking, usage) = split(data, data.usage_providers());
-        let hubs = data.hubs().unwrap_or_default();
-        let mut rows = vec![
-            (NEEDS_YOU, asking + split(data, data.chat_providers()).0),
-            (OTHERS, usage),
-            (HUBS, hubs.iter().map(|hub| 1 + hub.accounts().len()).sum()),
-        ];
-        for provider in CHAT_PROVIDERS {
-            // A usage-only Grok Build account is counted among the others.
-            let (asking, listed) = match data.chat_providers().contains(&provider) {
-                true => split(data, &[provider]),
-                false => (0, 0),
-            };
-            rows.extend([
-                (list_of(provider), listed),
-                (saved_of(provider), asking + listed),
-            ]);
-        }
+        let rows = rows_of(data);
         self.store.update(cx, |store, cx| {
             for (list, rows) in rows {
                 store.remember_rows(list, rows, cx);
@@ -247,7 +326,7 @@ pub(super) fn pane_to_come(p: &SettingsPalette) -> AnyElement {
 mod tests {
     use super::super::data::PROVIDERS;
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn account(id: &str, provider: &str, count: usize, extra: Value) -> Value {
         let mut account = json!({
@@ -297,6 +376,49 @@ mod tests {
     }
 
     #[test]
+    fn the_shape_counts_as_the_page_does() {
+        let account = |provider: &str, status: &str| json!({ "provider": provider, "registered": true, "status": status });
+        let mut ignored = account("claude", "unavailable");
+        ignored["signInIgnored"] = json!(true);
+        let mut answer = json!({
+            "accounts": [
+                account("claude", "ready"),
+                ignored,
+                account("claude", "token_expired"),
+                account("codex", "disabled"),
+            ],
+            "usageAccounts": [account("cursor", "ready"), account("grok", "unavailable")],
+            "cliproxyHubs": [{ "accounts": [{}, {}] }, { "accounts": [] }],
+            "yearCard": { "hidden": false, "started": false, "states": ["none", "ready"] },
+        });
+        let rows = shape(&answer);
+        let of = |list: &str| rows.iter().find(|(name, _)| *name == list).unwrap().1;
+        assert_eq!((of(NEEDS_YOU), of(OTHERS), of(HUBS)), (2, 1, 4));
+        assert_eq!((of(CLAUDE), of(CLAUDE_SAVED)), (2, 3));
+        assert_eq!((of(CODEX), of(CODEX_SAVED)), (1, 1));
+        assert_eq!((of(GROK), of(GROK_SAVED), of(YEAR_CARD)), (0, 0, STANDS));
+        let mut counted: Vec<&str> = rows.iter().map(|(list, _)| *list).collect();
+        let mut lists = LISTS.to_vec();
+        counted.sort();
+        lists.sort();
+        assert_eq!(counted, lists);
+
+        answer["yearCard"]["states"] = json!(null);
+        assert!(shape(&answer).is_empty(), "half an answer gives nothing");
+    }
+
+    #[test]
+    fn a_closed_offer_has_no_card_but_a_sign_in_has() {
+        use YearAccountState::{Ended, None as Without, Ready};
+        assert_eq!(year_card(false, false, &[]), NO_CARD);
+        assert_eq!(year_card(false, false, &[Without, Without]), OFFER);
+        assert_eq!(year_card(false, true, &[Without]), NO_CARD);
+        assert_eq!(year_card(true, true, &[Without]), STANDS);
+        assert_eq!(year_card(false, true, &[Without, Ended]), STANDS);
+        assert_eq!(year_card(false, false, &[Ready]), STANDS);
+    }
+
+    #[test]
     fn the_first_time_ever_one_of_each_is_likely() {
         let first = to_come(&[], &[]);
         assert_eq!((first.of("claude"), first.of("codex")), (1, 1));
@@ -337,6 +459,67 @@ mod tests {
         // Two asked for a sign-in the last time and one is shown: the hidden one is the other.
         let asked = to_come(&shown, &[(NEEDS_YOU, 2), ("accounts/codex", 0)]);
         assert_eq!((asked.of("claude"), asked.needs_you), (0, 1));
+    }
+
+    #[test]
+    fn each_agent_keeps_its_own_needs_you_rows() {
+        let shown = [
+            account("c1", "claude", 5, json!({})),
+            account("x1", "codex", 3, json!({})),
+        ];
+        // One Claude and one Codex account ask for a sign-in: Claude doesn't take both.
+        let both = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 2),
+                (CLAUDE, 4),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 2),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (both.needs_you, both.of("claude"), both.of("codex")),
+            (2, 3, 1)
+        );
+        // Only Codex asks for a sign-in: Claude keeps all four hidden rows.
+        let only_codex = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 1),
+                (CLAUDE, 5),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 2),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (
+                only_codex.needs_you,
+                only_codex.of("claude"),
+                only_codex.of("codex")
+            ),
+            (1, 4, 1)
+        );
+        // Only a usage-only account asks for a sign-in: neither Claude nor Codex loses a row.
+        let only_usage = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 1),
+                (CLAUDE, 5),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 3),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (
+                only_usage.needs_you,
+                only_usage.of("claude"),
+                only_usage.of("codex")
+            ),
+            (1, 4, 2)
+        );
     }
 
     #[test]

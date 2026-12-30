@@ -21,7 +21,8 @@ mod ring;
 
 pub(crate) use air::AirHead;
 pub(crate) use choices::{DISMISS_SETTLE, SessionDetailsChoices};
-pub(crate) use ring::{session_details_ring, session_details_ring_label};
+#[cfg_attr(ghostex_web, allow(unused_imports))]
+pub(crate) use ring::{RING, RING_LABEL, session_details_ring, session_details_ring_label};
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
 use gpui::prelude::FluentBuilder as _;

@@ -173,7 +173,10 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let install = match (tool["installed"] == true, text(tool, "version")) {
-            (true, Some(version)) => format!("Version {version} is installed on this computer."),
+            (true, Some(version)) => ghostex_i18n::tr_args(
+                "Version {version} is installed on this computer.",
+                &[("version", &version)],
+            ),
             (true, None) => "It is installed on this computer.".to_string(),
             (false, _) => "Use the Install button on this row.".to_string(),
         };
@@ -272,7 +275,9 @@ fn heading(p: &SettingsPalette, label: &str) -> AnyElement {
         .line_height(px(18.57))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hsla(p.foreground))
-        .child(label.to_string())
+        .child(crate::app::window::native_modal_kit::tr_text(
+            label.to_string(),
+        ))
         .into_any_element()
 }
 
@@ -281,7 +286,9 @@ fn paragraph(p: &SettingsPalette, words: &str) -> AnyElement {
         .text_size(px(12.0))
         .line_height(px(19.2))
         .text_color(hsla(p.muted))
-        .child(words.to_string())
+        .child(crate::app::window::native_modal_kit::tr_text(
+            words.to_string(),
+        ))
         .into_any_element()
 }
 
@@ -329,7 +336,9 @@ fn step(
                         .text_size(px(13.0))
                         .line_height(px(20.0))
                         .text_color(hsla(p.foreground))
-                        .child(name.to_string()),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            name.to_string(),
+                        )),
                 )
                 .children(parts),
         )

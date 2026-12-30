@@ -26,7 +26,15 @@ fn when_in_words(at: Option<&str>) -> String {
 
 /// How many rows the summary had the last time (`SettingsStore::skeleton_rows`): the numbers, and
 /// one for each session left for the user.
-const SUMMARY_ROWS: &str = "autopilot/summary";
+pub(crate) const SUMMARY_ROWS: &str = "autopilot/summary";
+
+/// The rows the summary has by this answer: none while Autopilot is off and did nothing.
+pub(super) fn summary_rows(view: &Value) -> usize {
+    if view["config"]["enabled"] != true && list(view, "log").is_empty() {
+        return 0;
+    }
+    1 + list(&view["summary"], "parked").len().min(PARKED)
+}
 
 /// A session left for the user that is still to come.
 fn coming_parked_row(p: &SettingsPalette, index: usize) -> AnyElement {
@@ -35,7 +43,7 @@ fn coming_parked_row(p: &SettingsPalette, index: usize) -> AnyElement {
         Some(ListItemStatus::Warning),
         None,
         "Session",
-        Some(div().child("Note").into_any_element()),
+        Some(div().child(ghostex_i18n::tr("Note")).into_any_element()),
         None,
     );
     skeleton_item(p, index, true, false, likely).into_any_element()
@@ -56,15 +64,12 @@ impl AutopilotTab {
         let summary = &view["summary"];
         let count = |key: &str| summary[key].as_u64().unwrap_or(0);
         let on = view["config"]["enabled"].as_bool() == Some(true);
-        let nothing = if coming {
-            last_time == 0
+        let row_count = if coming {
+            last_time
         } else {
-            !on && list(view, "log").is_empty()
+            summary_rows(view)
         };
-        if nothing {
-            if !coming {
-                self.remember(SUMMARY_ROWS, 0, cx);
-            }
+        if row_count == 0 {
             return None;
         }
         let tile = |value: u64, label: &str| {
@@ -108,7 +113,7 @@ impl AutopilotTab {
             .child(tile(count("failed"), "Failed"));
         let mut rows: Vec<AnyElement> = vec![tiles.into_any_element()];
         if coming {
-            for index in 1..last_time {
+            for index in 1..row_count {
                 rows.push(coming_parked_row(p, index));
             }
         }
@@ -125,7 +130,7 @@ impl AutopilotTab {
                     let likely = "note ".repeat((length / 5).min(200) as usize);
                     waiting_words(p, note(&likely), 280.0, 18.2)
                 }
-                None => note(&text(&parked, "note")),
+                None => note(&ghostex_i18n::tr_sent(&text(&parked, "note"))),
             };
             rows.push(settings_list_item(
                 p,
@@ -140,9 +145,6 @@ impl AutopilotTab {
                 Some(note.into_any_element()),
                 None,
             ));
-        }
-        if !coming {
-            self.remember(SUMMARY_ROWS, rows.len(), cx);
         }
         let since = view["config"]["enabledAt"].as_str();
         settings_section(
@@ -258,10 +260,12 @@ impl AutopilotTab {
                     .gap(px(2.0))
                     // Broadcast mode masks what Autopilot saw and did (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
                     .child(div().child(crate::app::screenshot_mode::masked_string(
-                        text(entry, "saw").to_string(),
+                        ghostex_i18n::tr_sent(&text(entry, "saw")),
                     )))
                     .child(div().text_color(palette.foreground).child(
-                        crate::app::screenshot_mode::masked_string(text(entry, "did").to_string()),
+                        crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&text(
+                            entry, "did",
+                        ))),
                     ))
                     .child(
                         div().child(crate::app::screenshot_mode::masked_string(format!(

@@ -59,12 +59,15 @@ mod providers;
 mod rows;
 mod run_boxes;
 mod service_groups;
+mod shape;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
 use cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS};
 use last_answers::AGENTBOX_ROWS;
+pub(crate) use last_answers::{ACCOUNTS, ASLEEP_BOXES, AWAKE_BOXES};
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 use rows::{Line, Row, RowIcon};
+pub(crate) use shape::{CloudBoxesShape, shape_of};
 
 const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";
@@ -244,7 +247,7 @@ impl CloudBoxesTab {
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_STATUS, false);
                             page.status_error = Some(if error.trim().is_empty() {
-                                "gxserver did not answer.".to_string()
+                                ghostex_i18n::tr("gxserver did not answer.").to_string()
                             } else {
                                 error
                             });
@@ -288,7 +291,7 @@ impl CloudBoxesTab {
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_BOXES, false);
                             page.boxes_error = Some(if error.trim().is_empty() {
-                                "gxserver did not answer.".to_string()
+                                ghostex_i18n::tr("gxserver did not answer.").to_string()
                             } else {
                                 error
                             });
@@ -430,8 +433,11 @@ pub(super) fn info_row(
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     let title = info_title(p, id, title, tooltip);
-    let state = (state.filter(|state| !state.is_empty()))
-        .map(|state| div().child(state).into_any_element());
+    let state = (state.filter(|state| !state.is_empty())).map(|state| {
+        div()
+            .child(crate::app::window::native_modal_kit::tr_text(state))
+            .into_any_element()
+    });
     info_row_of(p, id, status, icon, title, state, controls)
 }
 
@@ -452,7 +458,11 @@ fn info_title(
         .min_w_0()
         .items_center()
         .gap(px(4.0))
-        .child(div().min_w_0().child(title.into()))
+        .child(
+            div()
+                .min_w_0()
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
+        )
         .child(info)
         .into_any_element()
 }
@@ -566,8 +576,12 @@ impl CloudBoxesTab {
         } else if let Some(error) = self.status_error.as_ref().filter(|_| self.status.is_none()) {
             (
                 ListItemStatus::Warning,
-                format!("Ghostex could not read agentbox status: {error}"),
-                format!("Ghostex could not read agentbox status: {error}"),
+                // One line, as while it waited. Why stands over the services.
+                "Last check failed".to_string(),
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read agentbox status: {error}",
+                    &[("error", &error)],
+                ),
             )
         } else if checking {
             to_come = Some(if was_on {
@@ -593,7 +607,7 @@ impl CloudBoxesTab {
             let version = summary.version.as_deref().unwrap_or("here");
             (
                 ListItemStatus::Warning,
-                format!("Version {version} is too old"),
+                ghostex_i18n::tr_args("Version {version} is too old", &[("version", &version)]),
                 String::new(),
             )
         } else {
@@ -606,17 +620,18 @@ impl CloudBoxesTab {
             let clouds = !state.is_empty();
             if !clouds {
                 match summary.docker_ready {
-                    Some(true) => state.push("Docker running".to_string()),
-                    Some(false) => state.push("Docker not running".to_string()),
+                    Some(true) => state.push(ghostex_i18n::tr("Docker running").to_string()),
+                    Some(false) => state.push(ghostex_i18n::tr("Docker not running").to_string()),
                     None => {}
                 }
-                state.push("No cloud set up".to_string());
+                state.push(ghostex_i18n::tr("No cloud set up").to_string());
             }
             let mut full = String::new();
             let error = self.status_error.as_ref().or(summary.error.as_ref());
             if let Some(error) = error {
-                state.push("Last check failed".to_string());
-                full = format!("The last check failed: {error}");
+                state.push(ghostex_i18n::tr("Last check failed").to_string());
+                full =
+                    ghostex_i18n::tr_args("The last check failed: {error}", &[("error", &error)]);
             }
             let dot = if error.is_some() || (!clouds && summary.docker_ready == Some(false)) {
                 ListItemStatus::Warning
@@ -628,7 +643,7 @@ impl CloudBoxesTab {
         if full.is_empty()
             && let Some(error) = &self.status_error
         {
-            full = format!("The last check failed: {error}");
+            full = ghostex_i18n::tr_args("The last check failed: {error}", &[("error", &error)]);
         }
         let installed = summary.installed == Some(true);
         let price = self.service_price(p, "agentbox", cx);
@@ -722,7 +737,7 @@ impl CloudBoxesTab {
             info_button(
                 p,
                 ElementId::Name(format!("cloud-boxes-about-{id}").into()),
-                format!("About {name}"),
+                ghostex_i18n::tr_args("About {name}", &[("name", &name)]),
                 lines,
                 window,
                 cx,

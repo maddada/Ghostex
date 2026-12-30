@@ -915,14 +915,15 @@ the app built from the release commit:
 tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/screens-check.py apps/desktop/build/linux/Ghostex
 ```
 
-- **What it does:** opens a Live page and Settings, leaves them on the other screen, opens them
-  again, starts Ghostex anew and opens them once more. A window must be in sight, where it was
-  left and as large. Hyprland: screens above each other, side by side with the right one
-  connected first, a screen that is gone (then over the main window), and two layouts with
-  different scales. KDE: screens above each other, and a screen that is gone. With different
-  scales it only checks that the window is in sight and has the same place and size at the next
-  open, not that it is where it was left.
-- **How long:** 3 to 5 minutes for all seven layouts, without the build. It starts at most two at
+- **What it does:** opens a Live page, Settings and a session's own window, leaves them on the other
+  screen, opens them again, starts Ghostex anew and opens them once more. A window must be in
+  sight, where it was left and as large. It drags Floating Capture's button to the other screen
+  with the mouse, leaves the prompt box, the picture editor and a floating main window there, ends
+  an area picture with Escape and takes one on the other screen. Hyprland: screens above each
+  other, side by side with the right one connected first, side by side with one that is gone later
+  (then over the main window), one connected while Ghostex runs, and two layouts with different
+  scales. KDE: screens above each other, and a screen that is gone.
+- **How long:** about 5 minutes for all eight layouts, without the build. It starts at most two at
   once, fewer when memory is short, and one run at a time per computer.
 - **Nothing real is touched:** hidden desktops, a made-up profile and a stand-in for Claude, in
   sealed rooms without the real home, screen or logins. Only the first room, which makes the
@@ -935,9 +936,10 @@ tooling/test-slot app python3 .claude/skills/ghostex-release/scripts/linux/scree
 - **When it was made:** the official 15.0.0 failed 16 of 57 checks, the same app with the repair
   that is in 15.0.1 none.
 - **Still by hand, when the release changed how windows open or remember their place:** dragging
-  a window to the other screen with a real mouse; GNOME and niri (niri opens only one hidden
-  screen); different scales on KDE; three screens; the session popup and Capture windows; macOS
-  and Windows with two screens. Name in the report what nobody looked at.
+  a window (not Capture's button) to the other screen with a real mouse; GNOME and niri (niri
+  opens only one hidden screen); different scales on KDE; three screens; Capture's list of
+  sessions and, on KDE, its prompt box, picture editor and area picture (KDE asks first); macOS and
+  Windows with two screens. Name in the report what nobody looked at.
 
 ### Windows pass: steps 2, 4 and 5 (runs beside the Mac smoke)
 
@@ -1179,7 +1181,7 @@ Claude account: real accounts | #N <email> (cswap bridge on the test server)
 5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
-8.1 PASS  7 layouts, 57 checks; by hand: <what was looked at, or not needed>
+8.1 PASS  8 layouts, 258 checks; by hand: <what was looked at, or not needed>
 9.1 PASS  <published> -> signed <commit> -> <published>, 3 terminals, same processes, no line lost
 Crashes: none | <step, file or panic line>
 Stops: none | <step list>     Warnings: none | <step list>

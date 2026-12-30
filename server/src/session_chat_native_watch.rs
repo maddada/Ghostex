@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::coordinators::ThreadTranscriptPath;
 use crate::domain::DomainRepository;
@@ -36,7 +36,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Longer than the hosts take to give one up (8 s).
 const LOST_AFTER_IDLE: Duration = Duration::from_secs(20);
 /// The same where less is known: no transcript to read yet, or a running session whose host does
-/// not answer (it reconnects within seconds after a gxserver restart).
+/// not answer (it reconnects within seconds after a gxserver restart, and a dead one is started
+/// again within half a minute).
 const LOST_AFTER_IDLE_UNSURE: Duration = Duration::from_secs(90);
 const METADATA_KEY: &str = "nativeSendsUnrecorded";
 const MAX_WATCHED: usize = 200;
@@ -58,8 +59,26 @@ struct WatchedSend {
 
 #[derive(Default)]
 struct Followed {
-    idle_since: Option<Instant>,
+    /// Since when the agent has been as it is now, [`Agent::Busy`] left out.
+    idle_since: Option<(Agent, Instant)>,
     transcript: ThreadTranscriptPath,
+}
+
+impl Followed {
+    /// How long the agent has been `agent` without a break.
+    ///
+    /// CDXC:SessionChat 2026-12-30 WHY: The self-heal puts a chat whose host died to sleep before it
+    /// starts it again. The time it had been silent counted for the sleep too, so what the host held
+    /// was called Not sent a moment before it was brought back.
+    fn idle_for(&mut self, agent: Agent) -> Duration {
+        match self.idle_since {
+            Some((was, since)) if was == agent => since.elapsed(),
+            _ => {
+                self.idle_since = Some((agent, Instant::now()));
+                Duration::ZERO
+            }
+        }
+    }
 }
 
 fn watched() -> &'static Mutex<Vec<WatchedSend>> {
@@ -219,13 +238,18 @@ enum Agent {
     /// It works, waits for the user, or its host still holds messages it follows itself.
     Busy,
     Idle,
-    /// The session says it runs, but its host does not answer.
+    /// The session says it runs, but its host does not answer, or its terminal is gone and nobody
+    /// put it to sleep: the self-heal is about to start it again.
     Silent,
 }
 
 fn agent_now(session: &Value, project_id: &str, session_id: &str) -> Agent {
     if crate::presentation::effective_lifecycle_state(session) != "running" {
-        return Agent::Idle;
+        return if session["lifecycleState"] == "running" {
+            Agent::Silent
+        } else {
+            Agent::Idle
+        };
     }
     match crate::acp::channel::channel_state(project_id, session_id) {
         Some(host) => host_now(&host),
@@ -319,7 +343,7 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
             follow.idle_since = None;
             continue;
         }
-        let idle_for = follow.idle_since.get_or_insert_with(Instant::now).elapsed();
+        let idle_for = follow.idle_for(agent);
         if !is_lost(found, agent, idle_for)
             || recorded(&session, &send, &mut Default::default()) == Some(true)
         {
@@ -450,6 +474,106 @@ pub(crate) fn put_back(
         kept.retain(|kept| !sends.iter().any(|send| send.id == kept.id))
     });
     Ok(true)
+}
+
+/// BLOCKING. The one door to [`host_died`] for every way a chat is started again: both callers of the
+/// lifecycle endpoints that can wake a chat ask here first (`dispatch_zmx_lifecycle_http_blocking`,
+/// `accounts::endpoint::cycle`).
+///
+/// CDXC:SessionChat 2026-12-30 WHY: It was called where the queue and the self-heal wake a chat. The
+/// queue's sender also restarts one itself (send_heal.rs, a sleep and a wake): when that came first,
+/// the new host was up before anybody looked, and the held messages ended as Not sent after all.
+pub(crate) fn before_start(state: &AppState, endpoint_path: &str, params: &Map<String, Value>) {
+    let is = |key: &str| params.get(key) == Some(&Value::Bool(true));
+    let starts = matches!(
+        endpoint_path,
+        "/api/wakeSession" | "/api/startSessionProvider"
+    );
+    if !starts || is("asleep") {
+        return;
+    }
+    let Ok(chat) = crate::zmx::read_lifecycle_params(params) else {
+        return;
+    };
+    if !holds(&chat.project_id, &chat.session_id) {
+        return;
+    }
+    let session = open_gxserver_database(&state.paths).ok().and_then(|db| {
+        DomainRepository::new(&db, state.metadata.server_id.as_str())
+            .get_session(&chat.project_id, &chat.session_id)
+            .ok()
+            .flatten()
+    });
+    // A chat closed by now is not started again, so what it holds stays as it is.
+    let stays_closed =
+        |session: &Value| is("unlessClosed") && session["lifecycleState"] == "stopped";
+    if let Some(session) = session.filter(|session| !stays_closed(session)) {
+        host_died(state, &session);
+    }
+}
+
+fn holds(project_id: &str, session_id: &str) -> bool {
+    watched().lock().is_ok_and(|sends| {
+        (sends.iter()).any(|send| send.project_id == project_id && send.session_id == session_id)
+    })
+}
+
+/// BLOCKING. Before the agent of the chat `session` is started again: what its host took along when
+/// it died goes back into the queue, in front, and out by itself once the agent runs. A message
+/// waits in the host for as long as the agent works or compacts.
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, after sending while a chat compacted: "whatever I sent, I have to send it again. It didn't send, which sucks."
+/// A host killed in the middle of a compaction left every message it held as Not sent, behind the
+/// ones that waited in the queue. Only with proof that the host is gone and its agent with it (one
+/// that outlives it for a moment can still write a message down, which would then go out twice), and
+/// only what the transcript lacks; after a Stop the messages wait for the user, as in a chat that
+/// moves.
+pub(crate) fn host_died(state: &AppState, session: &Value) {
+    let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (project_id, session_id) = (of("projectId"), of("sessionId"));
+    if !holds(project_id, session_id) {
+        return;
+    }
+    let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
+        return;
+    };
+    // A sleep stops the old host in the background.
+    crate::zmx::provider::wait_for_pending_teardown(&zmx_name);
+    let back = bring_back(state, session, || {
+        crate::acp::channel::live(project_id, session_id, "send").is_none()
+            && crate::acp::host_lock::is_host_lock_held(&state.paths, &zmx_name).is_none()
+            && (!crate::acp::session_is_acp(session)
+                || crate::acp::ensure_dead_host_child_stopped(&state.paths, project_id, session_id)
+                    .is_ok())
+    });
+    if back {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, project_id, session_id,
+        );
+    }
+}
+
+/// Answers whether the messages are decided: back in the queue, or in the transcript after all.
+fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) -> bool {
+    let stopped = session.pointer("/runtimeSettings/agentActivity/userInterrupted");
+    let put = open_gxserver_database(&state.paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            put_back(
+                state,
+                &db,
+                session,
+                stopped == Some(&Value::Bool(true)),
+                |_| false,
+                gone,
+            )
+            .map_err(|error| error.message)
+        });
+    put.unwrap_or_else(|error| {
+        eprintln!("[session-chat] messages of a dead host stay followed: {error}");
+        false
+    })
 }
 
 /// The message with the pictures that are still on the disk, and a word about each other one: a

@@ -12,6 +12,7 @@ mod own_values;
 mod preview;
 mod project_list;
 mod project_page;
+pub(crate) mod shape;
 mod shared_settings;
 mod value_row;
 mod views;

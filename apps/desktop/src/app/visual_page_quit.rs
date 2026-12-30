@@ -7,7 +7,9 @@
 use crate::app::core::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::remote_conn::presentation_and_watchdog::RemoteLinksToClose;
-use crate::app::window::visual_page_modal::{FLUSH_ON_QUIT_WAIT, GpuiVisualPageModalWindow};
+use crate::app::window::visual_page_modal::{
+    FLUSH_DRAFT, FLUSH_ON_QUIT_WAIT, GpuiVisualPageModalWindow,
+};
 use futures::FutureExt as _;
 use futures::future::LocalBoxFuture;
 use gpui::Entity;
@@ -53,17 +55,53 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// Asks every page window to save what its page has not saved yet, then returns the quit's
-    /// wait, which closes `links` once it is over.
+    /// Asks every open Live page (popup windows, Gx Air beside-the-chat, Inbox Catch up, chat
+    /// Catch up, and Files view) to save its draft and scroll position synchronously, then returns
+    /// the quit's wait, which closes `links` once it is over.
     pub(crate) fn save_visual_pages_before_links_close(
         &mut self,
         links: RemoteLinksToClose,
         cx: &mut gpui::Context<Self>,
     ) -> LocalBoxFuture<'static, ()> {
+        let mut flushed_embedded = false;
         for page in self.visual_page_windows() {
             page.update(cx, |page, cx| page.flush_draft(cx));
         }
-        if OPEN_PAGE_WINDOWS.load(Ordering::Acquire) == 0 {
+        #[cfg(not(ghostex_web))]
+        {
+            // Flush Live pages embedded in Inbox Catch up, Files view, or a chat's Catch up panel.
+            for inbox in [self.inbox_takeover.clone(), self.islands_inbox().cloned()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(surface) = inbox.read(cx).open_live_page_surface() {
+                    flushed_embedded = true;
+                    surface.update(cx, |surface, _| {
+                        surface.execute_app_owned_script(FLUSH_DRAFT)
+                    });
+                }
+            }
+            if let Some(surface) = self
+                .native_docs
+                .page_surface
+                .as_ref()
+                .and_then(gpui::WeakEntity::upgrade)
+            {
+                flushed_embedded = true;
+                surface.update(cx, |surface, _| {
+                    surface.execute_app_owned_script(FLUSH_DRAFT)
+                });
+            }
+            for chat in self.native_chat_views.values().cloned().collect::<Vec<_>>() {
+                if let Some(surface) = chat.read(cx).catch_up_live_surface() {
+                    flushed_embedded = true;
+                    surface.update(cx, |surface, _| {
+                        surface.execute_app_owned_script(FLUSH_DRAFT)
+                    });
+                }
+            }
+        }
+        if OPEN_PAGE_WINDOWS.load(Ordering::Acquire) == 0 && !flushed_embedded {
             links.stop();
             return async {}.boxed_local();
         }

@@ -11,6 +11,7 @@ use super::super::super::fields::{
     toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::SettingsStore;
 use super::AccountsTab;
 use super::widgets::account_logo;
 use gpui::prelude::FluentBuilder as _;
@@ -38,10 +39,15 @@ fn choice(value: &Value) -> Option<bool> {
     }
 }
 
+/// Whether Don't allow is chosen.
+pub(crate) fn sign_ins_denied(store: &SettingsStore) -> bool {
+    choice(&store.value(SIGN_INS)) == Some(false)
+}
+
 impl AccountsTab {
     /// Whether Don't allow is chosen: the page then leaves out the accounts it can't read.
     pub(super) fn sign_ins_denied(&self, cx: &App) -> bool {
-        choice(&self.store.read(cx).value(SIGN_INS)) == Some(false)
+        sign_ins_denied(self.store.read(cx))
     }
 
     /// The choice in a word or two, for the row that opens it.

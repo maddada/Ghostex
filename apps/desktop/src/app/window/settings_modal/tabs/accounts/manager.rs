@@ -38,14 +38,16 @@ impl AccountsTab {
             .is_some_and(|helper| helper["installed"].as_bool() == Some(true));
         let mut body: Vec<AnyElement> = Vec::new();
         let intro = if provider == "grok" && registered.iter().all(Account::usage_only) {
-            "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.".to_string()
+            ghostex_i18n::tr("Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.").to_string()
         } else if registered.is_empty() {
-            format!(
-                "{label} uses your current CLI login until you add an account. Adding one shows its usage and reset times in Ghostex and lets sessions switch accounts at a limit."
+            ghostex_i18n::tr_args(
+                "{label} uses your current CLI login until you add an account. Adding one shows its usage and reset times in Ghostex and lets sessions switch accounts at a limit.",
+                &[("label", &label)],
             )
         } else {
-            format!(
-                "Sign in with the {label} account you want to add. Ghostex opens your browser and saves the account when you finish."
+            ghostex_i18n::tr_args(
+                "Sign in with the {label} account you want to add. Ghostex opens your browser and saves the account when you finish.",
+                &[("label", &label)],
             )
         };
         body.push(muted(p, intro));
@@ -56,15 +58,9 @@ impl AccountsTab {
             body.push(muted(
                 p,
                 self.here_or_there(
-                    &format!(
-                        "Ghostex needs {} to keep several {label} logins. It installs it on this computer, then continues here.",
-                        helper_label(provider)
-                    ),
+                    &ghostex_i18n::tr_args("Ghostex needs {helper} to keep several {label} logins. It installs it on this computer, then continues here.", &[("helper", &helper_label(provider)), ("label", &label)]),
                     |name| {
-                        format!(
-                            "Ghostex needs {} to keep several {label} logins. It installs it on {name}, then continues here.",
-                            helper_label(provider)
-                        )
+                        ghostex_i18n::tr_args("Ghostex needs {helper} to keep several {label} logins. It installs it on {name}, then continues here.", &[("helper", &helper_label(provider)), ("label", &label), ("name", &name)])
                     },
                     cx,
                 ),
@@ -77,14 +73,14 @@ impl AccountsTab {
                 body.push(muted(
                     p,
                     self.here_or_there(
-                        &format!(
-                            "Install {} on this computer, then refresh accounts.",
-                            helper_label(provider)
+                        &ghostex_i18n::tr_args(
+                            "Install {helper} on this computer, then refresh accounts.",
+                            &[("helper", &helper_label(provider))],
                         ),
                         |name| {
-                            format!(
-                                "Install {} on {name}, then refresh accounts.",
-                                helper_label(provider)
+                            ghostex_i18n::tr_args(
+                                "Install {helper} on {name}, then refresh accounts.",
+                                &[("helper", &helper_label(provider)), ("name", &name)],
                             )
                         },
                         cx,
@@ -172,7 +168,10 @@ impl AccountsTab {
         }
         let mut rows = vec![muted(
             p,
-            format!("Already signed in on {}:", self.helper_place(cx)),
+            ghostex_i18n::tr_args(
+                "Already signed in on {computer}:",
+                &[("computer", &self.helper_place(cx))],
+            ),
         )];
         for account in saved {
             let name = account_text(
@@ -225,10 +224,12 @@ impl AccountsTab {
                                     .child(name),
                             )
                             .child(div().text_size(px(11.5)).text_color(hsla(p.muted)).child(
-                                format!(
-                                    "{} · kept by {}",
-                                    provider_label(provider),
-                                    helper_label(provider)
+                                ghostex_i18n::tr_args(
+                                    "{agent} · kept by {helper}",
+                                    &[
+                                        ("agent", &provider_label(provider)),
+                                        ("helper", &helper_label(provider)),
+                                    ],
                                 ),
                             )),
                     )
@@ -415,7 +416,7 @@ fn muted(p: &SettingsPalette, text: String) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(19.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

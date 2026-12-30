@@ -453,6 +453,42 @@ mod tests {
         assert!(fit(1, "overflow").is_empty(), "{computer}");
     }
 
+    /// The library's promise (visual_pages/parts): what an agent makes of parts needs no look first.
+    #[test]
+    fn every_part_fits_a_phone_and_a_computer() {
+        if chrome_binary().is_none() {
+            eprintln!("skipped: no Chrome to check pages with");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            image::Rgb([(x / 4) as u8, (y / 3) as u8, 90])
+        })
+        .save(dir.path().join("example.png"))
+        .expect("a picture");
+        let checks = [PHONE_WIDTH, DESKTOP_WIDTH].map(|width| PageCheck {
+            width,
+            text_scale: 1.0,
+            light: false,
+            screenshot: None,
+            screen: None,
+        });
+        for part in crate::visual_pages::parts::all() {
+            let example: Value = serde_json::from_str(part.example).expect("an example");
+            let spec = json!({ "title": part.name, "parts": [{ part.name: example }] });
+            let html = crate::visual_pages::parts::page::build(&spec, dir.path())
+                .unwrap_or_else(|error| panic!("{}: {error}", part.name));
+            let page = dir.path().join(format!("{}.html", part.name));
+            std::fs::write(&page, html).expect("the page");
+            for result in check_page(&page, &checks).expect("the check") {
+                let found = overflow_findings(result.width, &result.report);
+                assert!(found.is_empty(), "{}: {found:?}", part.name);
+                let found = problem_findings(&result.report);
+                assert!(found.is_empty(), "{}: {found:?}", part.name);
+            }
+        }
+    }
+
     /// Windows' own count of this account's failed sign-ins since its last good one.
     #[cfg(windows)]
     fn failed_sign_ins() -> u32 {

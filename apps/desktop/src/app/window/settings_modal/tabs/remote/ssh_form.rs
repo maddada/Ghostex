@@ -129,7 +129,7 @@ impl SshFormInputs {
             let placeholder = placeholder.to_string();
             cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(placeholder)
+                    .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
                     .masked(field == DraftField::Password)
                     .default_value(value)
             })

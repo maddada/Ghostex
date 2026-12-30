@@ -165,7 +165,7 @@ fn label(text: &'static str, size: f32, color: Rgba) -> gpui::Div {
         .line_height(z(size * 1.35))
         .text_color(hsla(color))
         .whitespace_nowrap()
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 /// A part that shows only while its row is pointed at, when `on_hover` is on: clear at rest, in

@@ -45,8 +45,8 @@ pub(crate) use glass::{
 };
 pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
-    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme,
-    to_new_answers, with_theme_menu_query,
+    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, page_shown, set_page_theme_script,
+    switchable_theme, to_new_answers, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 #[cfg(not(ghostex_web))]
@@ -128,9 +128,9 @@ const SAME_CLICK: Duration = Duration::from_millis(400);
 /// Its own browser profile, so a page's storage never mixes with the Browser's or an
 /// extension's.
 pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
-/// Saves what the reader typed that the page has not saved yet, synchronously (the page API's
-/// `__flush`, server/src/visual_pages/theme.rs).
-const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
+/// Saves what the reader typed and where they scrolled synchronously before quit or reload
+/// (`__flush` in server/src/visual_pages/theme.rs, `__ghostexPageScroll.flush` in page_script.js).
+pub(crate) const FLUSH_DRAFT: &str = "try{window.ghostex&&ghostex.__flush&&ghostex.__flush();}finally{window.__ghostexPageScroll&&__ghostexPageScroll.flush&&__ghostexPageScroll.flush();}";
 /// Asks the page to read its draft from its computer again (server/src/visual_pages/theme.rs
 /// `__refresh`): typing done on the phone or another computer while this window was put aside
 /// shows when it comes back, and a page replaced meanwhile shows its Replaced banner.
@@ -872,7 +872,7 @@ impl GpuiVisualPageModalWindow {
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
                 surface
                     .read(cx)
-                    .add_page_script(&page::page_scrollbars_script());
+                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {
@@ -1098,6 +1098,23 @@ impl GpuiVisualPageModalWindow {
 
     pub(crate) fn title(&self) -> &str {
         &self.title
+    }
+
+    pub(crate) fn page_id(&self) -> Option<&str> {
+        self.page_id.as_deref()
+    }
+
+    pub(crate) fn remote_machine_id(&self) -> Option<&str> {
+        self.remote
+            .as_ref()
+            .map(|remote| remote.machine_id.as_str())
+    }
+
+    pub(crate) fn display_title(&self) -> &str {
+        self.page_title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(&self.title)
     }
 
     pub(crate) fn questions_left(&self) -> bool {

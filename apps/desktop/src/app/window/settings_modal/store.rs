@@ -7,6 +7,7 @@
 //! writes through `update_setting` / `update_setting_debounced` / `apply_patch`, and it re-renders
 //! when the store notifies (`cx.observe`).
 use super::catalog::settings_catalog;
+use super::first_shapes::FirstShape;
 use super::model::{
     RailTier, SettingsModalCommand, SettingsModalHost, SettingsOpenRequest, SettingsTabId,
 };
@@ -42,9 +43,14 @@ thread_local! {
     static REMEMBERED_TAB: Cell<Option<SettingsTabId>> = const { Cell::new(None) };
     /// `rememberedSettingsModalScrollTopByTab`.
     static REMEMBERED_SCROLL_TOPS: RefCell<HashMap<SettingsTabId, f32>> = RefCell::new(HashMap::new());
-    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own,
-    /// which saves no memory, so the Settings window saves theirs with its own when it closes.
+    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own.
     static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// A test begins like a fresh start of the app.
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+pub(crate) fn forget_remembered_rows() {
+    REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
 }
 
 fn remembered_scroll_top(tab: SettingsTabId) -> Option<f32> {
@@ -1484,6 +1490,9 @@ impl SettingsStore {
     /// Not by a later one, or installing Collab on Extensions would leave that page.
     fn follow_collab(&mut self, cx: &mut Context<Self>) {
         self.collab_read = true;
+        // The rail has Shared Chats from its first frame at the next start (page_listing.rs).
+        let list = super::page_listing::rail_list(SettingsTabId::Collab);
+        self.remember_rows(&list, usize::from(self.collab_installed()), cx);
         if !std::mem::take(&mut self.collab_asked) {
             return;
         }
@@ -2003,6 +2012,9 @@ impl SettingsStore {
                 "on": self.cloud_services_on,
             });
         }
+        if let Some(icon) = super::computer_title::icon_to_keep(&stored) {
+            state["computerIcon"] = json!(icon);
+        }
         let mut rows = stored["listRows"].as_object().cloned().unwrap_or_default();
         REMEMBERED_ROWS.with_borrow(|new| {
             rows.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
@@ -2015,7 +2027,7 @@ impl SettingsStore {
 
     /// How many rows `list` had when it was drawn last (`listRows` in `settingsModalNavigation`), so
     /// its skeleton is as long on the first visit after a start (fields/steady.rs).
-    fn known_rows(&self, list: &str) -> Option<usize> {
+    pub(crate) fn known_rows(&self, list: &str) -> Option<usize> {
         let new = REMEMBERED_ROWS.with_borrow(|new| new.get(list).copied());
         new.or_else(|| {
             let rows = self.value("settingsModalNavigation")["listRows"][list].as_u64()?;
@@ -2030,6 +2042,11 @@ impl SettingsStore {
         rows.min(MAX_SKELETON_ROWS)
     }
 
+    #[cfg(test)]
+    pub(crate) fn remembered_lists(&self) -> Vec<String> {
+        REMEMBERED_ROWS.with_borrow(|new| new.keys().cloned().collect())
+    }
+
     /// `list` has this many rows by this visit's own answer. Only the number is kept. `list` names
     /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
     pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {
@@ -2041,14 +2058,64 @@ impl SettingsStore {
         self.schedule_navigation_persist(cx);
     }
 
+    /// Keeps what the app was told about a page nobody opened yet, only where nothing is known: what
+    /// a visit remembered is newer or knows more. Gives the `settingsModalNavigation` to save.
+    pub(crate) fn keep_first_shape(&self, shape: FirstShape) -> Option<Value> {
+        let saved = self.value("settingsModalNavigation");
+        let mut memory = saved.as_object()?.clone();
+        let mut lists = saved["listRows"].as_object().cloned().unwrap_or_default();
+        let unknown = shape.rows.into_iter();
+        let unknown = unknown.filter(|(list, _)| self.known_rows(list).is_none());
+        let new: Vec<(String, usize)> = unknown
+            .map(|(list, rows)| (list, rows.min(MAX_SKELETON_ROWS)))
+            .collect();
+        let services_on = shape
+            .services_on
+            .filter(|_| self.cloud_services_on.is_none());
+        if new.is_empty() && services_on.is_none() {
+            return None;
+        }
+        lists.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
+        memory.insert("listRows".to_string(), Value::Object(lists));
+        if let Some(on) = services_on {
+            memory.insert("cloudServices".to_string(), json!({ "on": on }));
+        }
+        REMEMBERED_ROWS.with_borrow_mut(|known| known.extend(new));
+        Some(Value::Object(memory))
+    }
+
+    /// Saves the numbers of rows alone. The host adds them to the memory as it is saved by then:
+    /// this store's copy can be old, since the open pages aren't told of a save that changes only
+    /// the memory (modals/settings_save.rs).
+    fn save_list_rows(&mut self, cx: &mut Context<Self>) {
+        let memory = self.value("settingsModalNavigation");
+        let rows: Map<String, Value> = REMEMBERED_ROWS.with_borrow(|known| {
+            let saved = &memory["listRows"];
+            let new = known
+                .iter()
+                .filter(|(list, rows)| saved[list.as_str()] != **rows);
+            new.map(|(list, rows)| (list.clone(), json!(rows)))
+                .collect()
+        });
+        if rows.is_empty() {
+            return;
+        }
+        let memory = with_list_rows(&memory, &rows);
+        self.settings.set("settingsModalNavigation", memory);
+        self.setup_view_cache.borrow_mut().take();
+        (self.host)(SettingsModalCommand::SaveListRows(rows), cx);
+    }
+
     /// `persistSettingsModalNavigation`: posts the debounced edit and the page/scroll memory when
     /// either changed, as one patch.
     pub(crate) fn persist_navigation(&mut self, cx: &mut Context<Self>) {
         self.navigation_task = None;
         self.pending_patch_task = None;
         let pending = self.pending_patch.take();
-        // The page the app draws for Devices saves its edits, never where Settings reopens.
+        // The page the app draws for Devices saves its edits and how many rows it has, never where
+        // Settings reopens.
         let next = if self.request.leaves_no_memory() {
+            self.save_list_rows(cx);
             self.value("settingsModalNavigation")
         } else {
             self.navigation_state()
@@ -2199,6 +2266,15 @@ impl SettingsStore {
     /// The app's handler of this modal's commands, which outlives the modal window.
     pub(crate) fn host(&self) -> SettingsModalHost {
         self.host.clone()
+    }
+
+    /// The window is gone, however it was closed: no page is seen any more.
+    pub(crate) fn window_gone(&mut self) {
+        self.closed = true;
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed
     }
 
     /// `closeSettingsModal`: saves the navigation and any pending edit, then tells the host.
@@ -2450,6 +2526,15 @@ fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
     );
 }
 
+/// `saved`, the `settingsModalNavigation` of the settings, with these numbers of rows in it.
+pub(crate) fn with_list_rows(saved: &Value, rows: &Map<String, Value>) -> Value {
+    let mut memory = saved.as_object().cloned().unwrap_or_default();
+    let mut lists = saved["listRows"].as_object().cloned().unwrap_or_default();
+    lists.extend(rows.clone());
+    memory.insert("listRows".to_string(), Value::Object(lists));
+    Value::Object(memory)
+}
+
 /// Creates the store entity.
 pub(crate) fn new_settings_store(
     host: SettingsModalHost,
@@ -2603,6 +2688,106 @@ mod tests {
                 words("shop stopped", "The disk is full."),
             ]
         );
+    }
+
+    /// AgentBox is never in what the app asks ahead, so somebody who has it would lose it.
+    #[gpui::test]
+    fn what_a_visit_remembered_stays_when_the_page_is_asked_ahead(cx: &mut gpui::TestAppContext) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let opened = |memory: Value, cx: &mut gpui::TestAppContext| {
+            let host: SettingsModalHost = Rc::new(|_, _| {});
+            cx.new(|_| {
+                SettingsStore::new(
+                    host,
+                    SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                    SettingsOpenRequest::default(),
+                    json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                    OpenFormMemory::from_stored(&Value::Null),
+                )
+            })
+        };
+        let shape = || FirstShape {
+            rows: vec![
+                ("cloudBoxes/awake".to_string(), 2),
+                ("cloudBoxes/asleep".to_string(), 1),
+            ],
+            services_on: Some(vec!["instabox".to_string()]),
+        };
+        let on = json!({ "on": ["agentbox", "instabox"] });
+        let visited = json!({
+            "activeTab": "chat", "cloudServices": on, "listRows": { "cloudBoxes/awake": 5 },
+        });
+        let store = opened(visited, cx);
+        let saved = store
+            .read_with(cx, |store, _| store.keep_first_shape(shape()))
+            .expect("one count was unknown");
+        let lists = json!({ "cloudBoxes/awake": 5, "cloudBoxes/asleep": 1 });
+        assert_eq!(saved["cloudServices"], on);
+        assert_eq!(saved["listRows"], lists);
+        assert_eq!(saved["activeTab"], "chat");
+
+        let store = opened(saved, cx);
+        let again = store.read_with(cx, |store, _| store.keep_first_shape(shape()));
+        assert_eq!(again, None, "everything is known");
+
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let store = opened(json!({ "activeTab": "chat" }), cx);
+        let saved = store.read_with(cx, |store, _| store.keep_first_shape(shape()));
+        let saved = saved.expect("nothing was known");
+        assert_eq!(saved["cloudServices"], json!({ "on": ["instabox"] }));
+        assert_eq!(saved["listRows"]["cloudBoxes/awake"], 2);
+    }
+
+    /// The Devices pages' own store isn't told where the Settings window went meanwhile.
+    #[gpui::test]
+    fn the_devices_pages_save_their_rows_but_not_where_settings_reopens(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| match command {
+            SettingsModalCommand::SaveListRows(rows) => seen.borrow_mut().push(rows),
+            SettingsModalCommand::SavePatch { patch, .. } => panic!("{patch:?} is saved"),
+            _ => {}
+        });
+        let memory = json!({ "activeTab": "chat", "listRows": { "devices/phones": 1 } });
+        let request = SettingsOpenRequest {
+            drawn_by_app: true,
+            ..Default::default()
+        };
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                request,
+                json!({ "hud": { "settings": { "settingsModalNavigation": memory } } }),
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        // What is saved already, a new number, and the same again.
+        for rows in [1, 2, 2] {
+            store.update(cx, |store, cx| {
+                store.remember_rows("devices/phones", rows, cx);
+                store.schedule_navigation_persist(cx);
+            });
+            cx.executor().advance_clock(NAVIGATION_SCROLL_DEBOUNCE);
+            cx.run_until_parked();
+        }
+        let told = told.take();
+        assert_eq!(told.len(), 1);
+        assert_eq!(json!(told[0]), json!({ "devices/phones": 2 }));
+
+        let saved = json!({
+            "activeTab": "accounts", "listRows": { "devices/phones": 1, "accounts/claude": 3 },
+        });
+        assert_eq!(
+            with_list_rows(&saved, &told[0]),
+            json!({
+                "activeTab": "accounts", "listRows": { "devices/phones": 2, "accounts/claude": 3 },
+            })
+        );
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
     }
 
     /// They are drawn from the first frame as the last answer left them, not all and then fewer.
