@@ -949,7 +949,9 @@ impl ExtensionsTab {
         let rows: Vec<AnyElement> = all
             .into_iter()
             .filter(|template| {
-                format!("{} {}", template.name(), template.description())
+                let description = template.description();
+                let shown = ghostex_i18n::tr(&description);
+                format!("{} {description} {shown}", template.name())
                     .to_lowercase()
                     .contains(&query)
             })

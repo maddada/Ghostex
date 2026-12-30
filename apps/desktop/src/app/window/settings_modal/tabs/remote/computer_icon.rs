@@ -305,7 +305,7 @@ fn icon_entries(query: &str) -> Vec<IconEntry> {
     let keeps = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
     let named = |label: &str| keeps(label) || keeps(ghostex_i18n::tr(label));
     let mut entries: Vec<IconEntry> = Vec::new();
-    if keeps("Use the system logo default") {
+    if keeps("Use the system logo default") || named("Use the system logo") {
         entries.push(None);
     }
     let icons = ghostex_gx_core::computer_icons::COMPUTER_ICONS.iter();

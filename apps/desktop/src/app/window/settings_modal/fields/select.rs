@@ -346,12 +346,13 @@ fn settings_select_shared<V: SelectOwner>(
         .iter()
         .map(|option| {
             // A hotkey's icons come before its words (the Spaces swipe keys), or are all it has.
-            let words = option.label.trim_start_matches(|character: char| {
+            let label = options.shown(option);
+            let words = label.trim_start_matches(|character: char| {
                 ghostex_settings_catalog::key_icons::is_key_icon(character)
                     || character.is_whitespace()
             });
             if words.is_empty() {
-                ghostex_settings_catalog::key_icons::key_words(&option.label).to_lowercase()
+                ghostex_settings_catalog::key_icons::key_words(&label).to_lowercase()
             } else {
                 words.to_lowercase()
             }
