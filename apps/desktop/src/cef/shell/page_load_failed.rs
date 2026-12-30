@@ -40,6 +40,10 @@ pub(super) fn extension_server_gone_for(browser_id: c_int) -> Option<std::time::
     SERVER_GONE.with(|since| Some(since.borrow().get(&browser_id)?.elapsed()))
 }
 
+pub(super) fn extension_server_gone_within(time: std::time::Duration) -> bool {
+    SERVER_GONE.with(|since| since.borrow().values().any(|gone| gone.elapsed() < time))
+}
+
 pub(super) fn note_page_load_failed(browser_id: c_int, error: cef::Errorcode) {
     // Stopped, or it turned into a download: the page that was there stays.
     if error != cef::sys::cef_errorcode_t::ERR_ABORTED.into() {

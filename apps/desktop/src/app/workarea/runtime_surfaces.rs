@@ -515,7 +515,7 @@ impl GhostexGpuiApp {
         let foreground = cx.foreground_executor().clone();
         let background = cx.background_executor().clone();
         std::rc::Rc::new(move || {
-            let loaded_before = page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed);
+            page_loaded.store(true, std::sync::atomic::Ordering::Relaxed);
             let app = app.clone();
             let mut async_cx = async_cx.clone();
             let background = background.clone();
@@ -528,8 +528,10 @@ impl GhostexGpuiApp {
                         });
                     };
                     look_again(&app);
-                    // It may have failed: `server_just_gone` hides that only for a while.
-                    if loaded_before {
+                    // `server_just_gone` hides a failed page only for a while.
+                    if cef::CefBrowser::extension_server_gone_within(
+                        PROJECT_WORKAREA_PAGE_SKELETON_MAX,
+                    ) {
                         background.timer(PROJECT_WORKAREA_PAGE_SKELETON_MAX).await;
                         look_again(&app);
                     }

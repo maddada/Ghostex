@@ -306,7 +306,7 @@ impl GhostexGpuiApp {
             };
             set_extension_view_runtime_state(id, next_state);
             let _ = this.update(cx, |this, cx| {
-                this.refresh_extensions_in_background(cx);
+                this.extensions_changed(cx);
                 this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                 cx.notify();
             });
