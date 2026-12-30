@@ -3,7 +3,11 @@
 //! Try now (the core's `savedCopy`, gx-chat-core `extras/saved_copy.rs`, which holds the user's
 //! decision).
 
-use super::{appearance::ChatAppearance, state::NativeChatView};
+use super::{
+    appearance::{ChatAppearance, ChatFilledButton as _},
+    cursor::ChatCursor as _,
+    state::NativeChatView,
+};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
