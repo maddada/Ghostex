@@ -404,7 +404,7 @@ impl ConnectorsTab {
             .child(div().flex_1().min_w_0().child(look::view_header(
                 p,
                 gpui::Empty.into_any_element(),
-                title,
+                ghostex_i18n::tr(title),
                 "",
                 cx,
             )))

@@ -25,7 +25,13 @@ impl ConnectorsTab {
                 .map(|agent| (workspace, agent))
         });
         let Some((workspace, agent)) = found else {
-            let header = view_header(p, agent_icon("", 30.0, p), "Agent", "", cx);
+            let header = view_header(
+                p,
+                agent_icon("", 30.0, p),
+                ghostex_i18n::tr("Agent"),
+                "",
+                cx,
+            );
             if let Some(section) = settings_section(
                 p,
                 "",

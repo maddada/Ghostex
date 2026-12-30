@@ -201,7 +201,8 @@ pub(super) fn trailing(p: &SettingsPalette, value: impl Into<String>) -> AnyElem
         .into_any_element()
 }
 
-/// A row that opens another view: icon, title and detail, a muted value and a chevron.
+/// A row that opens another view: icon, title and detail, a muted value and a chevron. The title is
+/// mostly an app's or an agent's name and stays as it is, so a caller translates one of ours.
 pub(super) fn nav_row(
     p: &SettingsPalette,
     id: impl Into<SharedString>,
@@ -218,6 +219,7 @@ pub(super) fn nav_row(
         OpenRow {
             icon,
             title: title.into(),
+            named: true,
             detail,
             value,
             ..OpenRow::default()
@@ -227,7 +229,8 @@ pub(super) fn nav_row(
     )
 }
 
-/// A drill-in view's header: "‹ Connectors", then the icon, name and one line under it.
+/// A drill-in view's header: "‹ Connectors", then the icon, name and one line under it. The name can
+/// be an app's own ("Stripe", "Zoom"), so it stays as it is and a caller translates one of ours.
 pub(super) fn view_header(
     p: &SettingsPalette,
     icon: AnyElement,
@@ -273,9 +276,7 @@ pub(super) fn view_header(
                             .text_size(px(20.0))
                             .line_height(px(26.0))
                             .text_color(foreground)
-                            .child(crate::app::screenshot_mode::masked_string(
-                                ghostex_i18n::tr(&Into::<String>::into(title)),
-                            )),
+                            .child(crate::app::screenshot_mode::masked_string(title)),
                     )
                     .child(div().text_size(px(13.0)).text_color(muted).child(
                         crate::app::screenshot_mode::masked_string(ghostex_i18n::tr(
