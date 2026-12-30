@@ -251,7 +251,7 @@ fn see_to_windows(asked: &Receiver<(u32, Bounds<Pixels>)>) {
 /// Ghostex Capture's windows have no window manager, so Hyprland hears of their place only when it changes. One that asked for the other monitor opened on the monitor in use, with the right place for the X server all along: the picture of an area covered one monitor. `unheard` says that Hyprland had its time, and then the window is placed anew.
 ///
 /// CDXC:GhostexCapture 2026-12-30 WHY:
-/// Hyprland gives such a window another workspace by its place, but its layout keeps it on the one it opened on. That workspace goes with an unplugged monitor, and from then on Hyprland drops every place the window asks for: Capture's button stayed past the edge of the monitor that was left, about one time in four, or on a workspace that no monitor shows. Only a move to a workspace it isn't on gives it a home again, so it goes round by an empty one.
+/// Hyprland gives such a window another workspace by its place, but its layout keeps it on the one it opened on. That workspace goes with an unplugged monitor, and from then on Hyprland drops every place the window asks for: Capture's button stayed past the edge of the monitor that was left, about one time in four, or on a workspace that no monitor shows. Only a move to a workspace it isn't on gives it a home again, so it goes round by an empty one. The workspace of a monitor that goes away can also move to another one with the button on it, out of sight at the right place.
 pub(crate) fn show_window_at(native: u32, frame: Bounds<Pixels>, unheard: bool) -> bool {
     let settled = || {
         let x11 = monitors();
@@ -266,7 +266,8 @@ pub(crate) fn show_window_at(native: u32, frame: Bounds<Pixels>, unheard: bool) 
             .find(|known| known["name"] == to.name.as_str())?;
         let there = Counted::on(to, &x11)?.shows(frame);
         let here = window.client["workspace"]["id"] == to["activeWorkspace"]["id"];
-        let own = looked_after_by_nobody(native) && !window.active;
+        // The one with the keyboard keeps it, so it leaves its workspace only when that is hidden.
+        let own = looked_after_by_nobody(native) && !(here && window.active);
         if window.client["floating"] != true
             || ((here || !own) && alike(there, shown_client(&window.client)?))
         {
