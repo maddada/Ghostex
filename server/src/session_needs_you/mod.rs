@@ -19,6 +19,7 @@
 
 mod answer_details;
 mod api;
+mod merge_asks;
 mod recent_reply;
 mod review;
 mod review_old;

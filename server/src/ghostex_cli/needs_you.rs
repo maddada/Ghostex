@@ -87,6 +87,9 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if let Some(what) = review_flag(rest)? {
                 params.insert("review".into(), json!(what));
             }
+            if parsed.flags.truthy("lookOnly") {
+                params.insert("lookOnly".into(), json!(true));
+            }
             if parsed.flags.truthy("checkpoint") {
                 params.insert("checkpoint".into(), json!(true));
             }
@@ -268,7 +271,7 @@ pub(super) fn print_suggestion(answer: &Value) -> CliResult<()> {
         "related" => println!("Joined {id} \"{title}\": yours is inside that card, under \"Belongs with it\"."),
         _ => {
             println!(
-                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Queue it."
+                "{id} is in the Inbox under Suggestions: \"{title}\". Silent; nothing starts until the user presses Handle it."
             );
             if text(answer, "suggestionType").is_empty() {
                 println!(
@@ -337,8 +340,18 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("title"),
             text("reason"),
         ),
+        "status" | "answer"
+            if answer["awaitsPullRequest"] == true && answer["lookOnly"] == true =>
+        {
+            println!(
+                "{} added to {} Inbox (\"{}\"), only to look at: under Review until its pull request is merged, then under Finished. The user is not asked whether to merge it.",
+                text("id"),
+                if answer["coordinator"] == true { "your coordinator's" } else { "the" },
+                text("title"),
+            )
+        }
         "status" | "answer" if answer["awaitsPullRequest"] == true => println!(
-            "{} added to {} Inbox (\"{}\"). Silent; it waits under Review until its pull request is merged, and under Finished after that.",
+            "{} added to {} Inbox (\"{}\"). Once its pull request is ready and the user may merge it, Ghostex asks them under Pings whether to, and their answer reaches you as a message: don't ask again yourself. Until then it is under Review, and once merged under Finished.",
             text("id"),
             if answer["coordinator"] == true {
                 "your coordinator's"
@@ -348,7 +361,7 @@ fn print_answer(subcommand: &str, answer: &Value) {
             text("title"),
         ),
         "status" | "answer" if answer["review"] == true => println!(
-            "{} added under Review in {} Inbox (\"{}\"). Silent; when the user approves it, a message says so and you go ahead.",
+            "{} added under Review in {} Inbox (\"{}\"). Silent; the user marks it Seen, which is no yes to anything. When you wait for their yes, ask it: `ghostex needs-you add`.",
             text("id"),
             if answer["coordinator"] == true {
                 "your coordinator's"

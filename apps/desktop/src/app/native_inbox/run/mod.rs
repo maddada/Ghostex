@@ -1117,6 +1117,8 @@ impl InboxPage {
         }
         let (mark, said) = if answer["approves"] == true {
             (InboxMark::Approved, "Approved".to_string())
+        } else if answer["sees"] == true {
+            (InboxMark::Read, "Seen".to_string())
         } else if answer["queues"] == true {
             (InboxMark::Answered, crate::app::gx_store::queued_in(row))
         } else {
@@ -1169,7 +1171,7 @@ fn answers_question(row: &Value, answer: &Value) -> bool {
     };
     asked
         && text(row, "kind") != "approval"
-        && ["approves", "queues", "opensChat"]
+        && ["approves", "sees", "queues", "opensChat"]
             .iter()
             .all(|own| answer[*own] != true)
 }

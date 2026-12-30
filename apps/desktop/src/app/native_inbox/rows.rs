@@ -10,6 +10,8 @@
 
 use std::rc::Rc;
 
+use ghostex_gx_chat_core::extras::inbox_review::merges;
+use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
@@ -80,12 +82,19 @@ pub(crate) fn row_icon(row: &Value) -> &'static str {
     }
 }
 
-/// What the button that approves `approve` says: Merge when that is what it does.
-pub(super) fn approve_word(approve: &Value) -> &'static str {
-    match text(approve, "label") {
-        "Merge" => "Merge",
-        _ => "Approve",
+/// The button of an item under Review, its word and what it runs: Merge on what waits for that, else
+/// Seen, also where its computer's Ghostex still offers to approve it (CDXC:Inbox 2026-12-30 in
+/// gx-chat-core extras/inbox_review.rs).
+pub(super) fn review_press(row: &Value) -> Option<(&'static str, Value)> {
+    if !row["review"].is_object() {
+        return None;
     }
+    let (word, command) = if merges(row) {
+        ("Merge", &row["review"]["approve"]["command"])
+    } else {
+        ("Seen", &row["read"])
+    };
+    command.is_object().then(|| (word, command.clone()))
 }
 
 pub(super) fn mark(row: &Value, p: &ModalPalette) -> (&'static str, Rgba) {
@@ -525,18 +534,17 @@ impl InboxPage {
             );
         }
         if row["finished"] == true {
-            let approve = &row["review"]["approve"];
-            if approve["command"].is_object() {
+            if let Some((word, command)) = review_press(row) {
                 let row = row.clone();
-                let command = approve["command"].clone();
+                let done = if word == "Merge" { "Approved" } else { word };
                 buttons.push(
-                    small_button(id("approve"), None, approve_word(approve), false, p)
+                    small_button(id("approve"), None, word, false, p)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.answer(
                                 session.clone(),
                                 &row,
                                 command.clone(),
-                                Some(done_words("Approved", &title)),
+                                Some(done_words(done, &title)),
                                 cx,
                             )
                         }))
@@ -624,7 +632,7 @@ impl InboxPage {
                 (
                     "queue",
                     QUEUE_ICON,
-                    suggestion_types::QUEUE_IT,
+                    suggestion_types::HANDLE_IT,
                     &queue_it["command"],
                     done_words(&queued, &title),
                 ),
@@ -660,7 +668,7 @@ impl InboxPage {
                         icon_button(
                             id("comment"),
                             COMMENT_ICON,
-                            suggestion_types::COMMENT_AND_QUEUE,
+                            suggestion_types::REPLY,
                             p,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -676,8 +684,8 @@ impl InboxPage {
             return buttons;
         }
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done.
-            Some(few @ [_]) => {
+            // Few enough to stand on the row: Done, and Merge with Not yet, as in the chat's Inbox.
+            Some(few) if few.len() == 1 || few.len() == 2 && asks(row) == Some(Asks::Merge) => {
                 for (index, answer) in few.iter().enumerate() {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =

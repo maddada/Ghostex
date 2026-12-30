@@ -1,5 +1,6 @@
-//! What a section of the Inbox does with all of its rows at once: Dismiss all for the pings, Approve
-//! all for Review, Clear all for what is finished, Queue all and Dismiss all for the suggestions
+//! What a section of the Inbox does with all of its rows at once: Merge everything and Dismiss all for
+//! the pings (`inbox_dismiss_all` in gx-chat-core says which ones merge), Mark all seen for Review,
+//! Clear all for what is finished, Queue all and Dismiss all for the suggestions
 //! (the user's words: `queue_all_action` in gx-chat-core extras/suggestion_queue.rs), and Remove
 //! for answers to chats that were deleted. Every one takes its rows away behind one Undo
 //! (`take_many.rs`). Which ones a place offers is `offered`, so the whole Inbox and a project read
@@ -11,7 +12,9 @@
 //! such an answer could only be shown and copied.
 //! SEE-ALSO: the phone's src/inbox/clearAll.ts and src/inbox/dismissAll.ts.
 
-use ghostex_gx_chat_core::extras::inbox_dismiss_all::{PressCount, stays};
+use ghostex_gx_chat_core::extras::inbox_dismiss_all::{
+    MERGE_ALL, PressCount, merge_of, merging_label, stays,
+};
 use ghostex_gx_core::{InboxProject, MachineId, SessionKey};
 use ghostex_gx_protocol::suggestion_types::{DISMISS_ALL, QUEUE_ALL, QUEUED};
 use serde_json::{Value, json};
@@ -19,12 +22,13 @@ use serde_json::{Value, json};
 use super::take_many::Picked;
 use super::{INBOX_REMOVE_ANSWERS, InboxItemRef};
 use crate::GhostexGpuiApp;
-use ghostex_gx_chat_core::extras::inbox_hints;
+use ghostex_gx_chat_core::extras::{inbox_hints, inbox_review};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InboxSweep {
+    MergePings,
     DismissPings,
-    ApproveReview,
+    SeeReview,
     ClearFinished,
     QueueSuggestions,
     DismissSuggestions,
@@ -34,17 +38,19 @@ pub(crate) enum InboxSweep {
 impl InboxSweep {
     /// The ones a ⋯ offers, in the order the list shows what they are for. The suggestions, which
     /// are every project's, have theirs in their own ⋯.
-    const IN_MENU: [Self; 4] = [
+    const IN_MENU: [Self; 5] = [
+        Self::MergePings,
         Self::DismissPings,
-        Self::ApproveReview,
+        Self::SeeReview,
         Self::ClearFinished,
         Self::RemoveAnswers,
     ];
     pub(crate) const FOR_SUGGESTIONS: [Self; 2] =
         [Self::QueueSuggestions, Self::DismissSuggestions];
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::MergePings,
         Self::DismissPings,
-        Self::ApproveReview,
+        Self::SeeReview,
         Self::ClearFinished,
         Self::QueueSuggestions,
         Self::DismissSuggestions,
@@ -54,7 +60,8 @@ impl InboxSweep {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::DismissPings => "dismissPings",
-            Self::ApproveReview => "approveReview",
+            Self::MergePings => "mergePings",
+            Self::SeeReview => "seeReview",
             Self::ClearFinished => "clearFinished",
             Self::QueueSuggestions => "queueSuggestions",
             Self::DismissSuggestions => "dismissSuggestions",
@@ -70,7 +77,8 @@ impl InboxSweep {
     pub(crate) fn menu_row(self) -> (&'static str, &'static str) {
         match self {
             Self::DismissPings => ("Dismiss all pings", "x"),
-            Self::ApproveReview => ("Approve all in Review", "checks"),
+            Self::MergePings => (MERGE_ALL, "git-merge"),
+            Self::SeeReview => ("Mark all in Review as seen", "checks"),
             Self::ClearFinished => ("Clear all finished", "circle-check"),
             Self::QueueSuggestions => (QUEUE_ALL, "playlist-add"),
             Self::DismissSuggestions => (DISMISS_ALL, "x"),
@@ -78,22 +86,24 @@ impl InboxSweep {
         }
     }
 
-    /// What it does, said on hover.
-    pub(crate) fn hint(self) -> &'static str {
-        match self {
+    /// What it does, said on hover, over the `count` rows it would take.
+    pub(crate) fn hint(self, count: usize) -> String {
+        let hint = match self {
+            Self::MergePings => return inbox_hints::pings_merge(count),
             Self::DismissPings => inbox_hints::PINGS_DISMISS,
-            Self::ApproveReview => inbox_hints::REVIEW_APPROVE,
+            Self::SeeReview => inbox_hints::REVIEW_SEEN,
             Self::ClearFinished => inbox_hints::FINISHED_CLEAR,
             Self::QueueSuggestions => inbox_hints::SUGGESTIONS_QUEUE,
             Self::DismissSuggestions => inbox_hints::SUGGESTIONS_DISMISS,
             Self::RemoveAnswers => inbox_hints::ANSWERS_REMOVE,
-        }
+        };
+        hint.to_string()
     }
 
     fn rows(self, project: &InboxProject) -> &[Value] {
         match self {
-            Self::DismissPings | Self::RemoveAnswers => &project.pings,
-            Self::ApproveReview => &project.review,
+            Self::MergePings | Self::DismissPings | Self::RemoveAnswers => &project.pings,
+            Self::SeeReview => &project.review,
             Self::ClearFinished => &project.finished,
             Self::QueueSuggestions | Self::DismissSuggestions => &project.suggestions,
         }
@@ -108,13 +118,15 @@ impl InboxSweep {
             }
             Self::RemoveAnswers => return (row["removable"] == true).then_some(Value::Null),
             Self::DismissPings => &row["dismiss"]["command"],
-            Self::ApproveReview => &row["review"]["approve"]["command"],
+            Self::MergePings => merge_of(row)?,
+            // What waits for a merge has its own yes or no.
+            Self::SeeReview if inbox_review::merges(row) => return None,
             // A computer whose Ghostex is from before the queue has none.
             Self::QueueSuggestions => {
                 let mut answers = row["answers"].as_array().into_iter().flatten();
                 &answers.find(|answer| answer["queues"] == true)?["command"]
             }
-            Self::ClearFinished | Self::DismissSuggestions => &row["read"],
+            Self::SeeReview | Self::ClearFinished | Self::DismissSuggestions => &row["read"],
         };
         (command.is_object() && row["busy"] != true).then(|| command.clone())
     }
@@ -125,7 +137,8 @@ impl InboxSweep {
         match self {
             Self::DismissPings if one => "1 ping dismissed".to_string(),
             Self::DismissPings => format!("{count} pings dismissed"),
-            Self::ApproveReview => format!("{count} approved"),
+            Self::MergePings => merging_label(count),
+            Self::SeeReview => format!("{count} marked seen"),
             Self::ClearFinished => format!("{count} finished cleared"),
             Self::QueueSuggestions if one => "1 suggestion queued".to_string(),
             Self::QueueSuggestions => format!("{count} suggestions queued"),
@@ -142,7 +155,8 @@ impl InboxSweep {
         let of = |one: &str, many: &str| if count == 1 { one } else { many }.to_string();
         match self {
             Self::DismissPings => format!("{count} {} {were} not dismissed", of("ping", "pings")),
-            Self::ApproveReview => format!("{count} {were} not approved"),
+            Self::MergePings => format!("{count} {were} not merged"),
+            Self::SeeReview => format!("{count} {were} not marked seen"),
             Self::ClearFinished => format!("{count} finished could not be cleared"),
             Self::QueueSuggestions => format!(
                 "{count} {} {were} not queued",
@@ -183,7 +197,33 @@ pub(crate) fn offered<'a>(
 }
 
 pub(crate) fn can_sweep(project: &InboxProject, sweep: InboxSweep) -> bool {
-    (sweep.rows(project).iter()).any(|row| sweep.command(row).is_some())
+    sweep_count(project, sweep) > 0
+}
+
+/// How many rows of `project` it would take.
+pub(crate) fn sweep_count(project: &InboxProject, sweep: InboxSweep) -> usize {
+    (sweep.rows(project).iter())
+        .filter(|row| sweep.command(row).is_some())
+        .count()
+}
+
+/// The pings of `project` that Merge everything counted: its press takes these and no others, so one
+/// that comes while the ⋯ is open, or asks for something else by then, waits for its own yes.
+pub(crate) fn merge_picks(project: &InboxProject) -> Vec<Value> {
+    (project.pings.iter())
+        .filter(|row| InboxSweep::MergePings.command(row).is_some())
+        .map(|row| pick_of(project, row))
+        .collect()
+}
+
+fn pick_of(project: &InboxProject, row: &Value) -> Value {
+    json!([
+        project.machine.remote_id(),
+        project.project_id,
+        row["sessionId"],
+        row["id"],
+        row["offer"],
+    ])
 }
 
 /// Whether Mark all pings as read would do anything. An older gxserver cannot be asked.
@@ -198,11 +238,13 @@ fn is(project: &InboxProject, of: &Option<(MachineId, String)>) -> bool {
 
 impl GhostexGpuiApp {
     /// Takes what `sweep` is for out of the list, of `project` (its computer and id) or of all the
-    /// projects shown, behind one Undo.
+    /// projects shown, behind one Undo. Merge everything takes the `picks` it counted
+    /// ([`merge_picks`]).
     pub(crate) fn gx_store_sweep_inbox(
         &mut self,
         sweep: InboxSweep,
         project: Option<(MachineId, String)>,
+        picks: &[Value],
         cx: &mut gpui::Context<Self>,
     ) {
         let list = self.gx_store.inbox.list();
@@ -210,6 +252,9 @@ impl GhostexGpuiApp {
         let mut picked = Vec::new();
         for shown in list.shown().filter(|shown| is(shown, &project)) {
             for row in sweep.rows(shown) {
+                if sweep == InboxSweep::MergePings && !picks.contains(&pick_of(shown, row)) {
+                    continue;
+                }
                 if sweep == InboxSweep::DismissPings && row["kind"] != "savedAnswer" {
                     pings.add(row);
                 }
@@ -230,6 +275,9 @@ impl GhostexGpuiApp {
             },
             _ => sweep.words(picked.len()),
         };
+        if picked.is_empty() && sweep == InboxSweep::MergePings {
+            return;
+        }
         self.gx_store_take_many(sweep, picked, words, cx);
     }
 

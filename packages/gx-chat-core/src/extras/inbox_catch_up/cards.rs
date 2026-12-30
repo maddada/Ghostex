@@ -63,7 +63,7 @@ pub(super) fn status(
     let pass = json!({ "type": "inboxCatchUp", "op": "pass", "key": id, "how": "read" });
     let (read, read_label, later, later_label) = match stand {
         Stand::Elsewhere => (pass.clone(), "Next", pass, "Later"),
-        // Approve stands above the bar (`answers`): the bar only goes on (seats.rs).
+        // Seen stands above the bar (`answers`): the bar only goes on (seats.rs).
         Stand::Open if for_review => (own("later"), "Next", own("later"), "Later"),
         Stand::TakenBack if for_review => (pass.clone(), "Next", pass, "Later"),
         Stand::Done { restore, label, .. } if restore.is_object() => {
