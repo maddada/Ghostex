@@ -13184,5 +13184,13 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "Fetch models": "モデルを取得",
+  "This and new chats": "このチャットと新規チャット",
+  "Fast is on": "高速はオンです",
+  "Fast is off": "高速はオフです",
+  "Fast can't be used here": "ここでは高速を使えません",
+  "Only this chat": "このチャットのみ",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "エージェントの新規チャットとスレッドが、デフォルトのモデルと一緒に使うエフォートです。デフォルトのモデルピッカーのスライダーで選びます。モデルにないレベルの場合は、モデル自身のもので始まります。",
+  "Use it": "使う"
 }

@@ -13183,5 +13183,13 @@
   "~{words} words": "Слов: ~{words}",
   "~{words} words · Inheriting default": "Слов: ~{words} · Наследует значение по умолчанию",
   "~{words} words · {characters} chars": "Слов: ~{words} · Символов: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada."
+  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada.",
+  "Fetch models": "Загрузить модели",
+  "This and new chats": "Этот чат и новые",
+  "Fast is on": "Быстрый режим включён",
+  "Fast is off": "Быстрый режим выключен",
+  "Fast can't be used here": "Быстрый режим здесь недоступен",
+  "Only this chat": "Только этот чат",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Усилие, на котором начинаются новые чаты и потоки агента с его моделью по умолчанию; выбирается ползунком в окне выбора «Модель по умолчанию». Если у модели нет такого уровня, она начинает со своего.",
+  "Use it": "Использовать"
 }

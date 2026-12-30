@@ -13179,5 +13179,13 @@
   "~{words} words": "~{words} kata",
   "~{words} words · Inheriting default": "~{words} kata · Mewarisi default",
   "~{words} words · {characters} chars": "~{words} kata · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada.",
+  "Fetch models": "Ambil model",
+  "This and new chats": "Chat ini dan chat baru",
+  "Fast is on": "Cepat aktif",
+  "Fast is off": "Cepat mati",
+  "Fast can't be used here": "Cepat tidak bisa dipakai di sini",
+  "Only this chat": "Hanya chat ini",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Effort awal untuk chat dan thread baru agen dengan Model default-nya, dipilih dengan penggeser pada pemilih Model default. Jika model tidak punya tingkat itu, tingkat milik model sendiri yang dipakai.",
+  "Use it": "Gunakan"
 }

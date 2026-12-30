@@ -13180,5 +13180,13 @@
   "~{words} words": "~{words} mots",
   "~{words} words · Inheriting default": "~{words} mots · Hérite de la valeur par défaut",
   "~{words} words · {characters} chars": "~{words} mots · {characters} caractères",
-  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada."
+  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada.",
+  "Fetch models": "Récupérer les modèles",
+  "This and new chats": "Ce chat et les nouveaux",
+  "Fast is on": "Rapide est activé",
+  "Fast is off": "Rapide est désactivé",
+  "Fast can't be used here": "Rapide n'est pas disponible ici",
+  "Only this chat": "Ce chat uniquement",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "L'effort avec lequel démarrent les nouveaux chats et fils d'un agent avec son Modèle par défaut, choisi avec le curseur du sélecteur de Modèle par défaut. Un niveau que le modèle n'a pas démarre sur celui du modèle.",
+  "Use it": "L'utiliser"
 }

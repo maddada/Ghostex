@@ -13181,5 +13181,13 @@
   "~{words} words": "Słowa: ~{words}",
   "~{words} words · Inheriting default": "Słowa: ~{words} · Dziedziczy domyślne",
   "~{words} words · {characters} chars": "Słowa: ~{words} · Znaki: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (repozytorium). Sprawdzone i przetestowane przez @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repozytorium). Sprawdzone i przetestowane przez @maddada.",
+  "Fetch models": "Pobierz modele",
+  "This and new chats": "Ten czat i nowe",
+  "Fast is on": "Szybki jest włączony",
+  "Fast is off": "Szybki jest wyłączony",
+  "Fast can't be used here": "Szybkiego nie można tu użyć",
+  "Only this chat": "Tylko ten czat",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Wysiłek, na którym zaczynają nowe czaty i wątki agenta z jego Domyślnym modelem, wybierany suwakiem w oknie wyboru Domyślnego modelu. Gdy model nie ma danego poziomu, zaczyna na swoim własnym.",
+  "Use it": "Użyj"
 }

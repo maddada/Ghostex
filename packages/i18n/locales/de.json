@@ -13179,5 +13179,13 @@
   "~{words} words": "~{words} Wörter",
   "~{words} words · Inheriting default": "~{words} Wörter · Erbt den Standard",
   "~{words} words · {characters} chars": "~{words} Wörter · {characters} Zeichen",
-  " repo. Reviewed and tested by @maddada.": "-Repo. Geprüft und getestet von @maddada."
+  " repo. Reviewed and tested by @maddada.": "-Repo. Geprüft und getestet von @maddada.",
+  "Fetch models": "Modelle abrufen",
+  "This and new chats": "Dieser und neue Chats",
+  "Fast is on": "Schnell ist an",
+  "Fast is off": "Schnell ist aus",
+  "Fast can't be used here": "Schnell ist hier nicht verfügbar",
+  "Only this chat": "Nur dieser Chat",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Der Aufwand, mit dem neue Chats und Threads eines Agents mit seinem Standardmodell starten, gewählt mit dem Regler in der Auswahl Standardmodell. Fehlt dem Modell eine Stufe, startet es mit seiner eigenen.",
+  "Use it": "Verwenden"
 }

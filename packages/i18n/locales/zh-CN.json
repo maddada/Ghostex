@@ -13186,5 +13186,13 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "Fetch models": "获取模型",
+  "This and new chats": "此聊天和新聊天",
+  "Fast is on": "快速已开启",
+  "Fast is off": "快速已关闭",
+  "Fast can't be used here": "此处无法使用快速",
+  "Only this chat": "仅此聊天",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "智能体的新聊天和新线程使用默认模型启动时的推理强度，在默认模型选择器中用滑块选择。如果模型没有该级别，则使用模型自己的默认级别。",
+  "Use it": "使用"
 }

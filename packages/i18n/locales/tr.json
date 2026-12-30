@@ -13181,5 +13181,13 @@
   "~{words} words": "~{words} kelime",
   "~{words} words · Inheriting default": "~{words} kelime · Varsayılan devralınıyor",
   "~{words} words · {characters} chars": "~{words} kelime · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi)."
+  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi).",
+  "Fetch models": "Modelleri getir",
+  "This and new chats": "Bu sohbet ve yeniler",
+  "Fast is on": "Hızlı açık",
+  "Fast is off": "Hızlı kapalı",
+  "Fast can't be used here": "Hızlı burada kullanılamaz",
+  "Only this chat": "Yalnızca bu sohbet",
+  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Bir ajanın yeni sohbetlerinin ve iş parçacıklarının Varsayılan modeliyle başladığı efor; Varsayılan model seçicisindeki kaydırıcıyla seçilir. Modelde olmayan bir düzey, modelin kendi düzeyinde başlar.",
+  "Use it": "Kullan"
 }
