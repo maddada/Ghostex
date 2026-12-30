@@ -703,7 +703,17 @@ struct MockOpenCodeState {
     session_requests: usize,
 }
 
+/// One event stream serves the whole test process, so a pretended reconnect drops the pages and
+/// waits of every chat another test reads just then. That test runs apart from the others.
+static EVENT_STREAM: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+enum StreamUse {
+    Shared(#[allow(dead_code)] std::sync::RwLockReadGuard<'static, ()>),
+    Alone(#[allow(dead_code)] std::sync::RwLockWriteGuard<'static, ()>),
+}
+
 struct MockOpenCodeServer {
+    _stream: StreamUse,
     home: tempfile::TempDir,
     state: std::sync::Arc<std::sync::Mutex<MockOpenCodeState>>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -713,6 +723,17 @@ struct MockOpenCodeServer {
 
 impl MockOpenCodeServer {
     fn start(initial: MockOpenCodeState) -> Self {
+        let shared = EVENT_STREAM.read().unwrap_or_else(|e| e.into_inner());
+        Self::start_with(StreamUse::Shared(shared), initial)
+    }
+
+    /// For a test that pretends the event stream reconnected.
+    fn start_alone(initial: MockOpenCodeState) -> Self {
+        let alone = EVENT_STREAM.write().unwrap_or_else(|e| e.into_inner());
+        Self::start_with(StreamUse::Alone(alone), initial)
+    }
+
+    fn start_with(stream: StreamUse, initial: MockOpenCodeState) -> Self {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock opencode");
@@ -825,6 +846,7 @@ impl MockOpenCodeServer {
             }
         });
         Self {
+            _stream: stream,
             home,
             state,
             stop,
@@ -851,7 +873,7 @@ impl Drop for MockOpenCodeServer {
 #[test]
 fn idle_unchanged_conversation_skips_message_pagination_while_stream_connected() {
     let sid = format!("ses_reval_{}", uuid::Uuid::new_v4().simple());
-    let server = MockOpenCodeServer::start(MockOpenCodeState {
+    let server = MockOpenCodeServer::start_alone(MockOpenCodeState {
         session_id: sid.clone(),
         pages: vec![vec![
             json!({"id": "msg_1", "type": "user", "text": "hi", "time": {"created": 1000}}),
