@@ -10613,7 +10613,7 @@
     {
       "key": "updatesWhatsNew",
       "title": "What's New",
-      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog. The same window opens from the blue What's New button that is right of the Update button after an update, until you click it once.",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "thisVersion",
