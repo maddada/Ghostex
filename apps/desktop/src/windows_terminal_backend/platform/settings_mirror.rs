@@ -5,9 +5,11 @@
 //! GitHub #732: GBots turned on in the Windows app stayed off for the WSL gxserver (`/api/gbots` answered 409, `ghostex settings get gbotsEnabled` in WSL said false). The app saves `%APPDATA%\Ghostex\native-sidebar-settings.json`, while the WSL gxserver and CLI read `native-sidebar-settings.json` in the distribution's own Ghostex config folder, which nothing wrote, so every setting gxserver reads (extension switches, telemetry, auto sleep, hooks) stayed at its default there. On macOS, Linux and native Windows the app and gxserver share one file; here the app stays its one writer and copies the whole file in before it starts the WSL gxserver and after every save it makes, and gxserver's settings watch picks the copy up. Pointing the WSL gxserver at the Windows file instead would leave the CLI in a plain WSL shell reading its own empty file.
 //! SEE-ALSO: apps/desktop/src/shared_settings/service.rs (`observe_settings_saved`), server/src/shared_settings_file.rs (the reader), server/src/headless_settings.rs (stops saving once the file is the app's copy), packages/paths/src/lib.rs (the config folder this script resolves).
 
-use std::{io::Write as _, process::Stdio, sync::Mutex};
+use std::{sync::Mutex, time::Duration};
 
 use super::*;
+
+const SETTINGS_MIRROR_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Resolves the config folder the way Linux gxserver does (`GhostexPaths::resolve`: `GHOSTEX_HOME`,
 /// else `XDG_CONFIG_HOME/ghostex`, else `~/.config/ghostex`) and replaces the settings file there
@@ -46,26 +48,18 @@ pub(in crate::windows_terminal_backend) fn mirror_settings_into(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("Could not read the settings file: {error}")),
     };
-    let mut child = wsl_exec_command(distribution)?
-        .args(["sh", "-lc", MIRROR_SCRIPT])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
-    let written = child
-        .stdin
-        .take()
-        .ok_or_else(|| "wsl.exe gave no standard input".to_string())
-        .and_then(|mut stdin| {
-            stdin
-                .write_all(&bytes)
-                .map_err(|error| format!("Could not send the settings to WSL: {error}"))
-        });
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("wsl.exe did not finish: {error}"))?;
-    written?;
+    let mut command = wsl_exec_command(distribution)?;
+    command.args(["sh", "-lc", MIRROR_SCRIPT]);
+    let output = super::wsl::run_command_with_timeout(
+        &mut command,
+        SETTINGS_MIRROR_TIMEOUT,
+        Some(bytes),
+        false,
+        true,
+        64 * 1024,
+        "Timed out copying settings into WSL.",
+        "Could not run wsl.exe",
+    )?;
     if output.status.success() {
         return Ok(());
     }
@@ -92,6 +86,17 @@ static QUEUE: Mutex<MirrorQueue> = Mutex::new(MirrorQueue {
     pending: false,
 });
 
+struct MirrorRunningGuard;
+
+impl Drop for MirrorRunningGuard {
+    fn drop(&mut self) {
+        QUEUE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .running = false;
+    }
+}
+
 /// The settings service's save hook (`observe_settings_saved`): copies the saved file into the WSL
 /// distribution in the background, since each copy runs `wsl.exe` and a save must not wait on it.
 pub(crate) fn settings_file_saved() {
@@ -106,11 +111,11 @@ pub(crate) fn settings_file_saved() {
     let spawned = std::thread::Builder::new()
         .name("ghostex-wsl-settings-mirror".to_string())
         .spawn(|| {
+            let _running_guard = MirrorRunningGuard;
             loop {
                 {
                     let mut queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
                     if !queue.pending {
-                        queue.running = false;
                         return;
                     }
                     queue.pending = false;

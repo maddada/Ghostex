@@ -137,11 +137,19 @@ impl GhostexGpuiApp {
                 return;
             };
             #[cfg(target_os = "windows")]
-            let folder =
-                match crate::windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
-                    Ok(path) => path,
-                    Err(_) => return,
-                };
+            let folder = match cx
+                .background_executor()
+                .spawn({
+                    let path = path.clone();
+                    async move {
+                        crate::windows_terminal_backend::wsl_path_for_windows_path(path.as_path())
+                    }
+                })
+                .await
+            {
+                Ok(path) => path,
+                Err(_) => return,
+            };
             #[cfg(not(target_os = "windows"))]
             let folder = path.to_string_lossy().to_string();
             let name = path

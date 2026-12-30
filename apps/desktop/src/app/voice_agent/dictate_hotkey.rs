@@ -251,16 +251,17 @@ pub(crate) fn macos_input_source_conflict() -> bool {
     #[cfg(target_os = "macos")]
     {
         static CHECKED: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
-        let mut checked = CHECKED
+        if let Some((at, conflict)) = *CHECKED
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((at, conflict)) = *checked
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             && at.elapsed() < Duration::from_secs(60)
         {
             return conflict;
         }
         let conflict = mac::input_source_conflict();
-        *checked = Some((Instant::now(), conflict));
+        *CHECKED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), conflict));
         conflict
     }
     #[cfg(not(target_os = "macos"))]
@@ -305,28 +306,86 @@ fn keyboard_input_sources(sources: &serde_json::Value) -> usize {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::process::Command;
+    use std::io::{Read as _, Write as _};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    const SUBPROCESS_TIMEOUT: Duration = Duration::from_secs(3);
+    const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+    /// Runs `command` with optional `stdin_bytes` written on a dedicated thread while draining
+    /// stdout concurrently, killing the child if it exceeds [`SUBPROCESS_TIMEOUT`]. Writing stdin
+    /// concurrently avoids the classic two-pipe deadlock when a plist domain exceeds the OS pipe
+    /// buffer (~16-64 KiB).
+    fn run_bounded(mut command: Command, stdin_bytes: Option<Vec<u8>>) -> Option<Vec<u8>> {
+        command
+            .stdin(if stdin_bytes.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().ok()?;
+        let writer = stdin_bytes
+            .zip(child.stdin.take())
+            .map(|(bytes, mut pipe)| {
+                std::thread::spawn(move || {
+                    let _ = pipe.write_all(&bytes);
+                })
+            });
+        let mut stdout_pipe = child.stdout.take()?;
+        let reader = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                match stdout_pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let remaining = MAX_OUTPUT_BYTES.saturating_sub(out.len());
+                        if remaining > 0 {
+                            out.extend_from_slice(&buf[..n.min(remaining)]);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            out
+        });
+        let deadline = Instant::now() + SUBPROCESS_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(writer) = writer {
+                        let _ = writer.join();
+                    }
+                    let _ = reader.join();
+                    return None;
+                }
+            }
+        };
+        if let Some(writer) = writer {
+            let _ = writer.join();
+        }
+        let stdout = reader.join().ok()?;
+        status.success().then_some(stdout)
+    }
 
     /// A preferences domain as JSON (`defaults export` piped through `plutil`), or `None`.
     fn domain(name: &str) -> Option<serde_json::Value> {
-        let exported = Command::new("/usr/bin/defaults")
-            .args(["export", name, "-"])
-            .output()
-            .ok()
-            .filter(|output| output.status.success())?;
-        let mut child = Command::new("/usr/bin/plutil")
-            .args(["-convert", "json", "-o", "-", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        {
-            use std::io::Write as _;
-            child.stdin.take()?.write_all(&exported.stdout).ok()?;
-        }
-        let output = child.wait_with_output().ok()?;
-        serde_json::from_slice(&output.stdout).ok()
+        let mut defaults = Command::new("/usr/bin/defaults");
+        defaults.args(["export", name, "-"]);
+        let exported = run_bounded(defaults, None)?;
+        let mut plutil = Command::new("/usr/bin/plutil");
+        plutil.args(["-convert", "json", "-o", "-", "-"]);
+        let json_bytes = run_bounded(plutil, Some(exported))?;
+        serde_json::from_slice(&json_bytes).ok()
     }
 
     pub(super) fn input_source_conflict() -> bool {

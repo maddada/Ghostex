@@ -211,7 +211,16 @@ impl GhostexGpuiApp {
             };
             #[cfg(target_os = "windows")]
             let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
+                match cx
+                    .background_executor()
+                    .spawn({
+                        let path = path.clone();
+                        async move {
+                            windows_terminal_backend::wsl_path_for_windows_path(path.as_path())
+                        }
+                    })
+                    .await
+                {
                     Ok(path) => path,
                     Err(message) => {
                         let _ = this.update(cx, |this, cx| {
@@ -316,23 +325,47 @@ impl GhostexGpuiApp {
             return;
         };
         #[cfg(target_os = "windows")]
-        let project_path = if gpui_add_project_dialog_is_windows_absolute_path(&path) {
-            match windows_terminal_backend::wsl_path_for_windows_path(Path::new(&path)) {
-                Ok(path) => path,
-                Err(message) => {
-                    self.dispatch_gpui_first_launch_create_project_session_result(
-                        &request_id,
-                        false,
-                        Some(&message),
-                        cx,
-                    );
-                    return;
-                }
-            }
-        } else {
-            path
-        };
-        #[cfg(not(target_os = "windows"))]
+        if gpui_add_project_dialog_is_windows_absolute_path(&path) {
+            cx.spawn(async move |this, cx| {
+                let translated = cx
+                    .background_executor()
+                    .spawn(async move {
+                        windows_terminal_backend::wsl_path_for_windows_path(Path::new(&path))
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| match translated {
+                    Ok(project_path) => {
+                        let dispatched = this.dispatch_gpui_workspace_folder_picked_message(
+                            serde_json::json!({
+                                "firstLaunchAgentId": agent_id,
+                                "path": project_path,
+                                "requestId": request_id,
+                                "type": "workspaceFolderPicked",
+                            }),
+                            cx,
+                        );
+                        if !dispatched {
+                            this.dispatch_gpui_first_launch_create_project_session_result(
+                                &request_id,
+                                false,
+                                Some("The project sidebar is not available."),
+                                cx,
+                            );
+                        }
+                    }
+                    Err(message) => {
+                        this.dispatch_gpui_first_launch_create_project_session_result(
+                            &request_id,
+                            false,
+                            Some(&message),
+                            cx,
+                        );
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         let project_path = path;
         let dispatched = self.dispatch_gpui_workspace_folder_picked_message(
             serde_json::json!({

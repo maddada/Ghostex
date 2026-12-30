@@ -547,15 +547,24 @@ pub(crate) fn download(
             if attempt > 1 {
                 let _ = fs::remove_file(destination);
             }
-            // No HttpOptions: no extra headers and no timeout, as before velopack 1.2.161.
-            let result =
-                velopack::download::download_url_to_file(url, destination, None, |percent: i16| {
+            // Match the 15-minute ceiling used on Linux and macOS so a stalled network cannot
+            // hang first-launch downloads indefinitely.
+            let http_options = velopack::download::HttpOptions {
+                Headers: Vec::new(),
+                TimeoutMilliseconds: 900_000,
+            };
+            let result = velopack::download::download_url_to_file(
+                url,
+                destination,
+                Some(&http_options),
+                |percent: i16| {
                     if expected_size > 0 {
                         let downloaded =
                             expected_size.saturating_mul(percent.clamp(0, 100) as u64) / 100;
                         progress(downloaded);
                     }
-                });
+                },
+            );
             match result {
                 Ok(()) => {
                     flush_file_best_effort(destination);

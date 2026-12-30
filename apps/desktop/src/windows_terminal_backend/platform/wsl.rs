@@ -12,6 +12,132 @@ use std::{
 use super::*;
 
 const WSL_PATH_CONVERSION_TIMEOUT: Duration = Duration::from_secs(15);
+const WSL_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const WSL_DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
+
+pub(super) fn run_command_with_timeout(
+    command: &mut Command,
+    timeout: Duration,
+    stdin_bytes: Option<Vec<u8>>,
+    capture_stdout: bool,
+    capture_stderr: bool,
+    max_bytes: usize,
+    timeout_message: &str,
+    spawn_error_prefix: &str,
+) -> Result<Output, String> {
+    use std::io::Write as _;
+    command
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(if capture_stdout {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stderr(if capture_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{spawn_error_prefix}: {error}"))?;
+    let writer = stdin_bytes
+        .zip(child.stdin.take())
+        .map(|(bytes, mut pipe)| std::thread::spawn(move || pipe.write_all(&bytes)));
+    let stdout_reader = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let remaining = max_bytes.saturating_sub(out.len());
+                        if remaining > 0 {
+                            out.extend_from_slice(&buf[..n.min(remaining)]);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            out
+        })
+    });
+    let stderr_reader = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let remaining = max_bytes.saturating_sub(out.len());
+                        if remaining > 0 {
+                            out.extend_from_slice(&buf[..n.min(remaining)]);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            out
+        })
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(writer) = writer {
+                    let _ = writer.join();
+                }
+                if let Some(reader) = stdout_reader {
+                    let _ = reader.join();
+                }
+                if let Some(reader) = stderr_reader {
+                    let _ = reader.join();
+                }
+                return Err(timeout_message.to_string());
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(writer) = writer {
+                    let _ = writer.join();
+                }
+                if let Some(reader) = stdout_reader {
+                    let _ = reader.join();
+                }
+                if let Some(reader) = stderr_reader {
+                    let _ = reader.join();
+                }
+                return Err(format!("{spawn_error_prefix}: {error}"));
+            }
+        }
+    };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    let stdout = stdout_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
 
 /// Sets `ghostex_data_dir` and `ghostex_state_dir` the way Linux gxserver resolves them, for scripts
 /// that need a Ghostex folder without a round trip of their own.
@@ -60,7 +186,8 @@ pub(in crate::windows_terminal_backend) fn wsl_path_for_windows_path(
     else {
         return Err("This feature requires the WSL environment. Native PowerShell supports Windows agents and project terminals.".into());
     };
-    let output = hidden_command("wsl.exe")
+    let mut command = hidden_command("wsl.exe");
+    command
         .args([
             "--distribution",
             distribution.as_str(),
@@ -70,11 +197,17 @@ pub(in crate::windows_terminal_backend) fn wsl_path_for_windows_path(
             "-u",
             "--",
         ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|_| "Could not translate the selected Windows folder into WSL.".to_string())?;
+        .arg(path);
+    let output = run_command_with_timeout(
+        &mut command,
+        WSL_PATH_CONVERSION_TIMEOUT,
+        None,
+        true,
+        false,
+        32_769,
+        "WSL path conversion timed out.",
+        "Could not translate the selected Windows folder into WSL",
+    )?;
     if !output.status.success() {
         return Err("Could not translate the selected Windows folder into WSL.".to_string());
     }
@@ -265,11 +398,18 @@ struct Wsl2Distribution {
 }
 
 fn initialized_wsl2_distributions() -> Vec<Wsl2Distribution> {
-    let output = hidden_command("wsl.exe")
-        .args(["--list", "--verbose"])
-        .stdin(Stdio::null())
-        .output();
-    let Ok(output) = output else {
+    let mut command = hidden_command("wsl.exe");
+    command.args(["--list", "--verbose"]);
+    let Ok(output) = run_command_with_timeout(
+        &mut command,
+        WSL_PATH_CONVERSION_TIMEOUT,
+        None,
+        true,
+        false,
+        WSL_DEFAULT_MAX_OUTPUT_BYTES,
+        "wsl.exe --list timed out.",
+        "Could not list WSL distributions",
+    ) else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -307,13 +447,19 @@ fn initialized_wsl2_distributions() -> Vec<Wsl2Distribution> {
 }
 
 pub(in crate::windows_terminal_backend) fn readiness() -> WindowsWslReadiness {
-    if !hidden_command("wsl.exe")
-        .args(["--list", "--quiet"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+    let mut check = hidden_command("wsl.exe");
+    check.args(["--list", "--quiet"]);
+    if !run_command_with_timeout(
+        &mut check,
+        WSL_PATH_CONVERSION_TIMEOUT,
+        None,
+        false,
+        false,
+        0,
+        "wsl.exe --list timed out.",
+        "Could not check WSL readiness",
+    )
+    .is_ok_and(|output| output.status.success())
     {
         return WindowsWslReadiness::MissingWsl;
     }
@@ -371,24 +517,34 @@ pub(super) fn run_wsl_status(distribution: &str, script: &str) -> bool {
     let Ok(mut command) = wsl_exec_command(distribution) else {
         return false;
     };
-    command
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+    command.args(["sh", "-lc", script]);
+    run_command_with_timeout(
+        &mut command,
+        WSL_COMMAND_TIMEOUT,
+        None,
+        false,
+        false,
+        0,
+        "wsl.exe timed out.",
+        "Could not run wsl.exe",
+    )
+    .is_ok_and(|output| output.status.success())
 }
 
 pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String> {
-    let output = wsl_exec_command(distribution)
-        .ok()?
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+    let mut command = wsl_exec_command(distribution).ok()?;
+    command.args(["sh", "-lc", script]);
+    let output = run_command_with_timeout(
+        &mut command,
+        WSL_COMMAND_TIMEOUT,
+        None,
+        true,
+        false,
+        WSL_DEFAULT_MAX_OUTPUT_BYTES,
+        "wsl.exe timed out.",
+        "Could not run wsl.exe",
+    )
+    .ok()?;
     output
         .status
         .success()
@@ -396,18 +552,27 @@ pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String
 }
 
 pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Result<String, String> {
-    run_wsl_output(distribution, script, Stdio::piped())
+    run_wsl_output(distribution, script, true)
         .map(|output| decode_windows_command_output(&output.stdout))
 }
 
-fn run_wsl_output(distribution: &str, script: &str, stdout: Stdio) -> Result<Output, String> {
-    let output = wsl_exec_command(distribution)?
-        .args(["sh", "-lc", script])
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
+fn run_wsl_output(
+    distribution: &str,
+    script: &str,
+    capture_stdout: bool,
+) -> Result<Output, String> {
+    let mut command = wsl_exec_command(distribution)?;
+    command.args(["sh", "-lc", script]);
+    let output = run_command_with_timeout(
+        &mut command,
+        WSL_COMMAND_TIMEOUT,
+        None,
+        capture_stdout,
+        true,
+        WSL_DEFAULT_MAX_OUTPUT_BYTES,
+        "wsl.exe timed out.",
+        "Could not run wsl.exe",
+    )?;
     if output.status.success() {
         return Ok(output);
     }
@@ -474,15 +639,25 @@ while kill -0 "$server_pid" 2>/dev/null; do sleep 5; done"#,
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Could not start the WSL gxserver lifetime owner.".to_string())?;
-    let mut readiness = String::new();
-    let readiness_result = child.stdout.take().ok_or(()).and_then(|stdout| {
-        BufReader::new(stdout)
-            .read_line(&mut readiness)
-            .map_err(|_| ())
-    });
-    match (readiness_result, readiness.trim()) {
-        (Ok(_), "ready") => Ok(Some(child)),
-        (Ok(_), "existing") => match child.wait() {
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    if let Some(stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let result = BufReader::new(stdout).read_line(&mut line).map(|_| line);
+            let _ = ready_tx.send(result);
+        });
+    } else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("The WSL gxserver lifetime owner gave no output pipe.".to_string());
+    }
+    let readiness = ready_rx
+        .recv_timeout(WSL_PATH_CONVERSION_TIMEOUT)
+        .ok()
+        .and_then(Result::ok);
+    match readiness.as_deref().map(str::trim) {
+        Some("ready") => Ok(Some(child)),
+        Some("existing") => match child.wait() {
             Ok(status) if status.success() => Ok(None),
             _ => {
                 Err("The existing WSL gxserver lifetime owner could not be validated.".to_string())
@@ -491,7 +666,10 @@ while kill -0 "$server_pid" 2>/dev/null; do sleep 5; done"#,
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            Err("The WSL gxserver lifetime owner exited before startup completed.".to_string())
+            Err(
+                "The WSL gxserver lifetime owner exited or timed out before startup completed."
+                    .to_string(),
+            )
         }
     }
 }

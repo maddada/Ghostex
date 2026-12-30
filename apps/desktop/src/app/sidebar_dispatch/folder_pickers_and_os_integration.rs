@@ -35,7 +35,16 @@ impl GhostexGpuiApp {
             };
             #[cfg(target_os = "windows")]
             let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
+                match cx
+                    .background_executor()
+                    .spawn({
+                        let path = path.clone();
+                        async move {
+                            windows_terminal_backend::wsl_path_for_windows_path(path.as_path())
+                        }
+                    })
+                    .await
+                {
                     Ok(path) => path,
                     Err(_) => return,
                 };
@@ -78,7 +87,16 @@ impl GhostexGpuiApp {
             };
             #[cfg(target_os = "windows")]
             let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
+                match cx
+                    .background_executor()
+                    .spawn({
+                        let path = path.clone();
+                        async move {
+                            windows_terminal_backend::wsl_path_for_windows_path(path.as_path())
+                        }
+                    })
+                    .await
+                {
                     Ok(path) => path,
                     Err(_) => return,
                 };
@@ -554,7 +572,16 @@ impl GhostexGpuiApp {
             };
             #[cfg(target_os = "windows")]
             let picked_path =
-                match windows_terminal_backend::wsl_path_for_windows_path(path.as_path()) {
+                match cx
+                    .background_executor()
+                    .spawn({
+                        let path = path.clone();
+                        async move {
+                            windows_terminal_backend::wsl_path_for_windows_path(path.as_path())
+                        }
+                    })
+                    .await
+                {
                     Ok(path) => path,
                     Err(_) => return,
                 };
