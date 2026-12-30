@@ -1141,6 +1141,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "coordinatorSessionId",
         &[s("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[s("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",

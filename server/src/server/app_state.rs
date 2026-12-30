@@ -71,6 +71,8 @@ pub(crate) struct AppState {
     pub(crate) client_presence: Arc<crate::client_presence::ClientPresence>,
     /// Keeps the phones' Live Activities current through the push relay (server/src/live_activity/).
     pub(crate) live_activity: Arc<crate::live_activity::LiveActivityRuntime>,
+    /// What each coordinator was when its row was last sent (left_workers_refresh.rs).
+    pub(crate) coordinator_places: super::left_workers_refresh::CoordinatorPlaces,
     pub(crate) remote_pairing_runtime: RemotePairingRuntime,
     pub(crate) repository_clone_jobs: RepositoryCloneJobManager,
     pub(crate) session_chat_followers: Arc<Mutex<HashMap<String, SessionChatFollowerEntry>>>,

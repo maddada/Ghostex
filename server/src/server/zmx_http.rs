@@ -169,6 +169,19 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
         Ok(settings) => settings,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    // Until its workers are closed with it, a closing coordinator's workers go nowhere else.
+    let closing = is_close_request(&endpoint_path, &params)
+        .then(|| crate::zmx::read_lifecycle_params(&params).ok())
+        .flatten()
+        .filter(|closed| {
+            matches!(
+                crate::coordinators::read_coordinator(&db, &closed.project_id, &closed.session_id),
+                Ok(Some(_))
+            )
+        })
+        .and_then(|closed| {
+            super::left_workers_refresh::ClosingCoordinator::start(state, &closed.project_id)
+        });
     let result = dispatch_zmx_lifecycle_endpoint(
         &repository,
         &endpoint_path,
@@ -330,6 +343,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                     }
                 }
             }
+            if let Some(closing) = closing {
+                closing.finish(state, &repository);
+            }
             routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
@@ -337,6 +353,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
             )
         }
         Err(error) => {
+            if let Some(closing) = closing {
+                closing.finish(state, &repository);
+            }
             if is_close_request(&endpoint_path, &params) {
                 log_close_request(state, &endpoint_path, &params, "failed");
             }

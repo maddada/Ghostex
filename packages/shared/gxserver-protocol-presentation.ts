@@ -567,6 +567,8 @@ export interface GxserverPresentationSession {
   startedByCoordinator?: boolean;
   coordinatorProjectId?: GxserverProjectId;
   coordinatorSessionId?: GxserverSessionId;
+  /** That coordinator stands in for the thread's own, closed one (gxserver `coordinators/left_workers.rs`). */
+  coordinatorStandsIn?: boolean;
   coordinatorThreadState?: 'waiting' | 'working' | 'finished' | 'sleeping' | 'closed' | 'done';
   /** The main session this session is a side chat of; side chats are left out of the session lists. */
   sideChatParentSessionId?: string;
