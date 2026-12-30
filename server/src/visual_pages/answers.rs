@@ -472,6 +472,7 @@ pub(super) fn refresh_after_answers(
         note_flow_page_seen(&state, &record, &answers);
         settle_linked_done_statuses(&state, &record, &id);
         super::card_pages::settle_answered(&state, &id);
+        super::cards::drop_failed_words(&state, &id);
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,

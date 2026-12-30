@@ -49,6 +49,10 @@ pub(super) struct Delivery {
     /// Ends the id of its request, so the chat takes a page's second answer too (take_back.rs).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub request: String,
+    /// The words of a Send that had nothing else to say (cards.rs `send_but`), put back on the page
+    /// if it can't be sent: no card shows that failure.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub words: serde_json::Map<String, Value>,
     #[serde(skip)]
     pub delivered: bool,
 }
@@ -75,6 +79,7 @@ impl Delivery {
             change_note: None,
             change_id: None,
             request: String::new(),
+            words: serde_json::Map::new(),
             delivered: false,
         }
     }
@@ -208,6 +213,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     if change_send::is_change_job(&key) {
                         change_send::put_back(&state, &id, &key, &job, &reason);
                     }
+                    super::cards::put_words_back(&state, &id, &job);
                     ensure_notice(&state, &record, &id, &key, &reason)
                 })
                 .await;
@@ -268,10 +274,14 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     if change {
                         change_send::put_back(&saving, &page_id, &delivery_id, job, reason);
                     }
+                    super::cards::put_words_back(&saving, &page_id, job);
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
                 } else if job.delivered && change {
                     change_send::note_sent(&saving, &page_id, &delivery_id);
                 } else if job.delivered {
+                    if super::card_pages::is_job(&delivery_id) {
+                        super::card_pages::settle_delivered(&saving, &page_id);
+                    }
                     refresh(&saving, &record);
                 }
             }

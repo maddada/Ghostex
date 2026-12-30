@@ -678,7 +678,7 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
         return;
     };
     let asked = old.get(super::card_pages::RECORD_KEY).is_some();
-    if super::cards::sent_count(&old) == 0 && !asked {
+    if super::cards::sent_count(&old) == 0 && !asked && !super::cards::has_sent_words(&old) {
         return;
     }
     let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
@@ -705,7 +705,9 @@ fn carry_sent_cards(gxserver_state_dir: &Path, from: &str, to: &str) {
         };
         let sent = super::cards::carry_sent(&old, record, same);
         let asked = super::card_pages::carry(from, &old, record, same);
-        (sent || asked).then_some(())
+        let words =
+            super::cards::carry_sent_words(&old, record, &old_questions, &new_questions, same);
+        (sent || asked || words).then_some(())
     });
 }
 
