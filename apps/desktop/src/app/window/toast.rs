@@ -1124,7 +1124,11 @@ impl Render for GpuiAppToastWindow {
             }
         }
         // Moving the keyboard draws the window again, so this sees it come and go.
-        let on_one = (self.keyboard.arrows.values()).any(|arrow| arrow.is_focused(window));
+        let arrow_with_keyboard = (self.keyboard.arrows.iter())
+            .find(|(_, arrow)| arrow.is_focused(window))
+            .map(|(id, _)| id.clone());
+        let arrow_has_keyboard = |id: &str| arrow_with_keyboard.as_deref() == Some(id);
+        let on_one = arrow_with_keyboard.is_some();
         if self.keyboard.on_one != on_one {
             self.keyboard.on_one = on_one;
             self.tell_hold(cx);
@@ -1273,7 +1277,7 @@ impl Render for GpuiAppToastWindow {
                         toast_element.child(self.render_open_button(
                             toast.id.clone(),
                             open,
-                            open || hovered,
+                            open || hovered || arrow_has_keyboard(&toast.id),
                             light,
                             cx,
                         ))
