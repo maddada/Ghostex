@@ -39,6 +39,7 @@ use crate::effect::Effect;
 use crate::questions::answer_pills::{self, AnswerPill};
 use crate::questions::{forms, inline_answers};
 use crate::state::{ChatContext, ChatState};
+use crate::transcript::question_forms::QuestionForm;
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// Wakes a tap that waits for pictures still being uploaded into the chat box.
@@ -158,6 +159,21 @@ pub fn take(
     Some(advance(state, context))
 }
 
+/// The words after the pill in the chat box that answers `form`, `""` for a card's pill; `None`
+/// when none does.
+pub(crate) fn waiting_in_box<'a>(state: &'a ChatState, form: &QuestionForm) -> Option<&'a String> {
+    form.questions
+        .iter()
+        .filter(|_| form.inline)
+        .find_map(|question| {
+            state
+                .composer
+                .in_box
+                .get(&question.tag.to_ascii_uppercase())
+        })
+        .or_else(|| state.composer.in_box.get(&form.id))
+}
+
 /// One of a one-click question's answers.
 fn tapped(state: &mut ChatState, action: &UserAction) -> Option<BoxAnswer> {
     let id = action.param("form")?.as_str()?;
@@ -167,7 +183,9 @@ fn tapped(state: &mut ChatState, action: &UserAction) -> Option<BoxAnswer> {
     let picked = question.choices.get(choice)?;
     let owner = inline_answers::owner(state, id);
     let changing = state.questions.inline_answers.changing.contains(&owner);
-    if !forms::open(state, &owner) && !changing {
+    // Another tap while the change of a sent answer waits in the chat box replaces it there.
+    let change_waits = waiting_in_box(state, &form).is_some();
+    if !forms::open(state, &owner) && !changing && !change_waits {
         return None;
     }
     let title = crate::extras::work_cards::reply_name(&question.title);

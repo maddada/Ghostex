@@ -1684,6 +1684,14 @@ mod tests {
         assert_eq!(form["drafts"][0]["indices"], json!([0]));
         let form = says("u3", "[Add the log line?](answering:Q7) Ask Sam");
         assert_eq!(form["drafts"][0]["indices"], json!([]));
+        assert_eq!(form["changing"], false);
+        // Its change waits in the chat box: that one is shown, and another tap replaces it.
+        let waiting = std::collections::BTreeMap::from([("Q7".to_string(), "Add it".to_string())]);
+        state.composer.in_box = crate::state::Stamped::new(waiting);
+        let form = crate::questions::forms::project(&state)[&id].clone();
+        assert_eq!(form["state"], "answered");
+        assert_eq!(form["inBox"], "Add it");
+        assert_eq!(form["changing"], true);
     }
 
     #[test]

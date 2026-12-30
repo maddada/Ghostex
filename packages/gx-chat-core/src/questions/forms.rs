@@ -1364,18 +1364,19 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                 object.insert("drafts".to_string(), json!(drafts));
                 // A one-click question's `tagWithdrawn`, `askedAgain` and `ownAnswer` are set after,
                 // across its copies (`questions/inline_answers.rs`, `project_copies`).
-                // A one-click answer the reader is changing (`questions/inline_answers.rs`).
-                object.insert(
-                    "changing".to_string(),
-                    json!(state.questions.inline_answers.changing.contains(&form.id)),
-                );
                 // Its answer waits in the chat box, not sent yet (`questions/box_answers.rs`): the
                 // words after its pill, `""` for a card.
-                let in_box = tags
-                    .iter()
-                    .find_map(|tag| state.composer.in_box.get(&tag.to_ascii_uppercase()))
-                    .filter(|_| form.inline)
-                    .or_else(|| state.composer.in_box.get(&form.id));
+                let in_box = crate::questions::box_answers::waiting_in_box(state, form);
+                // A one-click answer the reader is changing (`questions/inline_answers.rs`), also
+                // while the new one waits in the chat box: the old one is not drawn as the answer.
+                let change_waits =
+                    form.inline && in_box.is_some() && matches!(phase, "answered" | "queued");
+                object.insert(
+                    "changing".to_string(),
+                    json!(
+                        change_waits || state.questions.inline_answers.changing.contains(&form.id)
+                    ),
+                );
                 if let Some(words) = in_box {
                     object.insert("inBox".to_string(), json!(words));
                 }
