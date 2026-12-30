@@ -467,7 +467,7 @@ mod tests {
 
     fn chat(id: &str, at: Instant) -> Deleted {
         Deleted {
-            session: SessionKey::parse_sidebar_session_id(&format!("P1:{id}")).unwrap(),
+            session: SessionKey::local("P1", id),
             title: id.to_string(),
             focused: false,
             at,
