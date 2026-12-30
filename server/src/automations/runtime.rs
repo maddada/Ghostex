@@ -37,9 +37,10 @@ impl LaunchGuard {
 
 impl Drop for LaunchGuard {
     fn drop(&mut self) {
-        if let Ok(mut launching) = launching_automations().lock() {
-            launching.remove(&self.0);
-        }
+        launching_automations()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.0);
     }
 }
 
@@ -212,6 +213,7 @@ impl AutomationRuntime {
                         continue;
                     };
                     let runtime = self.clone();
+                    let automation_id = automation.id.clone();
                     let permits = launch_permits().clone();
                     // Run slow worktree creation + setup commands off the scheduler loop so one
                     // 20-minute worktree setup never freezes other due automations or reminders.
@@ -221,12 +223,29 @@ impl AutomationRuntime {
                             return;
                         };
                         let _ = tokio::task::spawn_blocking(move || {
-                            if let Ok(db) = open_gxserver_database(&runtime.paths) {
-                                let repository =
-                                    DomainRepository::new(&db, runtime.server_id.as_str());
-                                let _ =
-                                    queue_automation_run(&runtime, &repository, &db, &automation);
+                            let Ok(db) = open_gxserver_database(&runtime.paths) else {
+                                return;
+                            };
+                            // Re-read from SQLite after waiting for a permit so edits, disables,
+                            // deletes, or manual runs that landed while queued are honored.
+                            let Ok(Some(fresh)) = read_automation_by_id(&db, &automation_id) else {
+                                return;
+                            };
+                            if !fresh.enabled {
+                                return;
                             }
+                            let repository = DomainRepository::new(&db, runtime.server_id.as_str());
+                            if fresh.owner_bot_id.is_some() || fresh.precheck.is_some() {
+                                let _ = runtime.routine_due(&repository, &db, &fresh);
+                                return;
+                            }
+                            if has_active_run(&db, &fresh.id).unwrap_or(true) {
+                                if let Ok(skipped) = skipped_run_record(&db, &fresh) {
+                                    let _ = upsert_run(&db, &skipped);
+                                }
+                                return;
+                            }
+                            let _ = queue_automation_run(&runtime, &repository, &db, &fresh);
                         })
                         .await;
                     });
@@ -418,14 +437,15 @@ impl AutomationRuntime {
         prompt: &PendingPrompt,
     ) -> Result<(), String> {
         let prompt_id = {
-            let paths = self.paths.clone();
+            let runtime = self.clone();
             let session_project_id = session_project_id.to_string();
             let session_id = session_id.to_string();
             let prompt_text = prompt.text.clone();
             let startup_send = prompt.startup_send;
             tokio::task::spawn_blocking(move || -> Result<String, String> {
-                let db = open_gxserver_database(&paths).map_err(|error| error.to_string())?;
-                Ok(crate::session_chat_queue::enqueue_session_chat_prompt(
+                let db =
+                    open_gxserver_database(&runtime.paths).map_err(|error| error.to_string())?;
+                let id = crate::session_chat_queue::enqueue_session_chat_prompt(
                     &db,
                     &session_project_id,
                     &session_id,
@@ -438,12 +458,14 @@ impl AutomationRuntime {
                         error.message
                     )
                 })?
-                .id)
+                .id;
+                drop(db);
+                runtime.publish_chat_queue(&session_project_id, &session_id);
+                Ok(id)
             })
             .await
             .map_err(|error| error.to_string())??
         };
-        self.publish_chat_queue(session_project_id, session_id);
         let limit_seconds = if prompt.startup_send {
             AUTOMATION_STARTUP_PROMPT_LIMIT_SECONDS
         } else {
@@ -453,7 +475,7 @@ impl AutomationRuntime {
         loop {
             tokio::time::sleep(Duration::from_secs(AUTOMATION_PROMPT_POLL_SECONDS)).await;
             let timed_out = started.elapsed().as_secs() >= limit_seconds;
-            let paths = self.paths.clone();
+            let runtime_step = self.clone();
             let project_id_step = project_id.to_string();
             let run_id_step = run_id.to_string();
             let session_project_id_step = session_project_id.to_string();
@@ -466,7 +488,7 @@ impl AutomationRuntime {
                 Dropped(String),
             }
             let outcome = tokio::task::spawn_blocking(move || {
-                let Ok(db) = open_gxserver_database(&paths) else {
+                let Ok(db) = open_gxserver_database(&runtime_step.paths) else {
                     return PromptPoll::Continue;
                 };
                 let run_active = is_run_active(&db, &project_id_step, &run_id_step).unwrap_or(true);
@@ -494,12 +516,13 @@ impl AutomationRuntime {
                 if (timed_out || !run_active)
                     && row.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
                     && crate::session_chat_queue::drop_queued_prompt(
-                        &paths,
+                        &runtime_step.paths,
                         &session_project_id_step,
                         &session_id_step,
                         &prompt_id_step,
                     )
                 {
+                    runtime_step.publish_chat_queue(&session_project_id_step, &session_id_step);
                     let waiting = row
                         .wait_reason
                         .map(|reason| format!(" ({})", reason.trim_end_matches('.')))
@@ -517,10 +540,7 @@ impl AutomationRuntime {
                 PromptPoll::Continue => {}
                 PromptPoll::Delivered => return Ok(()),
                 PromptPoll::Failed(message) => return Err(message),
-                PromptPoll::Dropped(message) => {
-                    self.publish_chat_queue(session_project_id, session_id);
-                    return Err(message);
-                }
+                PromptPoll::Dropped(message) => return Err(message),
             }
         }
     }

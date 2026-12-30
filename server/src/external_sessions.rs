@@ -34,10 +34,11 @@ impl Drop for ScanningGuard {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
             if let Some(activity) = SCAN_ACTIVITY.get() {
-                if let Ok(mut activity) = activity.lock() {
-                    activity.active.remove(&path);
-                    activity.pending_refresh.remove(&path);
-                }
+                let mut activity = activity
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                activity.active.remove(&path);
+                activity.pending_refresh.remove(&path);
             }
         }
     }
