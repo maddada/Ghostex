@@ -1,12 +1,12 @@
 //! Settings > Autopilot's two supervisor pickers: "Supervisor model" and "When it's at its limit".
 //! gxserver projects the new session's model picker for them (gx-chat-core
 //! `menus/picker/standalone.rs`) from the lineup it serves, so the desktop, the web build and the
-//! phone draw the same tabs, rows, stars and Reasoning button a new session's picker draws.
+//! phone draw the same tabs, rows, stars and effort slider a new session's picker draws.
 //!
 //! - `op: "supervisorMenu"`: `slot` (`supervisor` or `fallback`), the view the client keeps (`tab`,
 //!   `query`, `legacyOpen`) and its starred models (`favorites`); answers `{ menu, automatic }`.
 //! - `op: "supervisorPick"`: the same, plus one of `key` (a row of the open tab, with `effort`
-//!   when the keyboard or the Reasoning list moved one), `trait: { id, value }` (Reasoning or
+//!   when the keyboard or the slider moved one), `trait: { id, value }` (Reasoning or
 //!   Context Window) or `automatic: true` (the fallback row's "Automatic"). Only the user's own
 //!   devices may pick (autopilot_http.rs `SUPERVISOR_ONLY_YOU`).
 //!
