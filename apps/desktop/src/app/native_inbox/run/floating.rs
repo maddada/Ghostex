@@ -290,7 +290,9 @@ impl InboxPage {
                 .into_any_element()
         });
         let close = control_button("inbox-notice-close", "titlebar/x.svg", "Close", glass)
-            .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_past_preview(cx, |this, cx| this.stop_run(cx))
+            }))
             .into_any_element();
         let old = age(entry.row["at"].as_i64());
         card_band(Some(mark), old, more, close, false, p)

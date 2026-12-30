@@ -586,9 +586,17 @@ impl NativeChatView {
         if in_field {
             self.ask_catch_up_keys_back(cx);
         } else {
-            let close = self.inbox_catch_up()["close"].clone();
-            self.invoke(close, cx);
+            self.close_catch_up_past_preview(cx);
         }
+    }
+
+    /// The X or Escape: what the page shows large closes first, then Catch up.
+    pub(super) fn close_catch_up_past_preview(&mut self, cx: &mut Context<Self>) {
+        let page = self.board.catch_up_page.surface.clone();
+        crate::app::page_preview::close_preview_or(page, cx, |this, cx| {
+            let close = this.inbox_catch_up()["close"].clone();
+            this.invoke(close, cx);
+        });
     }
 
     /// Whether the find bar or the "Ask for changes" box over the page is being typed in.

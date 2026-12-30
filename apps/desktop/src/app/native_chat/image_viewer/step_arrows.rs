@@ -122,7 +122,7 @@ impl ImageViewerWindow {
                 .tooltip(move |window, cx| {
                     crate::app::screenshot_mode::tooltip(label).build(window, cx)
                 })
-                // The surround closes the viewer on a press; the arrow keeps it.
+                // A click beside it closes the viewer; the arrow keeps it.
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|_, _, _, cx| cx.stop_propagation()),
