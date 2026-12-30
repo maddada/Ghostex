@@ -513,16 +513,26 @@ impl GhostexGpuiApp {
         let app = cx.entity().downgrade();
         let async_cx = cx.to_async();
         let foreground = cx.foreground_executor().clone();
+        let background = cx.background_executor().clone();
         std::rc::Rc::new(move || {
-            page_loaded.store(true, std::sync::atomic::Ordering::Relaxed);
+            let loaded_before = page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed);
             let app = app.clone();
             let mut async_cx = async_cx.clone();
+            let background = background.clone();
             foreground
                 .spawn(async move {
-                    let _ = app.update(&mut async_cx, |this, cx| {
-                        this.update_project_workarea_runtime_cef_surface_visibility(cx);
-                        cx.notify();
-                    });
+                    let mut look_again = |app: &gpui::WeakEntity<Self>| {
+                        let _ = app.update(&mut async_cx, |this, cx| {
+                            this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                            cx.notify();
+                        });
+                    };
+                    look_again(&app);
+                    // It may have failed: `server_just_gone` hides that only for a while.
+                    if loaded_before {
+                        background.timer(PROJECT_WORKAREA_PAGE_SKELETON_MAX).await;
+                        look_again(&app);
+                    }
                 })
                 .detach();
         })
@@ -764,6 +774,7 @@ impl GhostexGpuiApp {
                     || slot_key == self.active_code_editor_slot()
                     || self.code_window_handoff_keeps_visible(slot_key))
                 && owned_surface.page_ready()
+                && !owned_surface.server_just_gone(cx)
                 && self
                     .project_workarea_runtime_url_for_slot(slot_key)
                     .is_some_and(|runtime_url| owned_surface.matches_runtime_url(&runtime_url));

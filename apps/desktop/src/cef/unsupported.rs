@@ -411,6 +411,10 @@ impl CefBrowser {
 
     pub fn select_all(&self) {}
 
+    pub fn extension_server_gone_for(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     pub fn page_load_failed(&self) -> bool {
         false
     }

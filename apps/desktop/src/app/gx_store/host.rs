@@ -64,6 +64,8 @@ pub(super) struct PumpOutcome {
     pub(super) spaces_changed: bool,
     /// One or more sidebar / side-panel extension documents changed (`extensionPanelsChanged`).
     pub(super) extension_panels_changed: bool,
+    /// An extension was installed, updated, removed or switched on or off.
+    installed_extensions_changed: bool,
     /// Script extensions' chat actions or slots changed (`chatExtensionsChanged`).
     pub(super) chat_extensions_changed: bool,
     /// A full snapshot replaced this computer's machine.
@@ -316,6 +318,7 @@ impl GxStoreHost {
         // `outcome.extension_panels_changed` (GitHub #1344).
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         if !sidebar_changes.is_empty() {
             self.sidebar_list.note_changes(&sidebar_changes);
@@ -352,6 +355,7 @@ impl GxStoreHost {
             project_collections_changed: output.changes.side_state.project_collections,
             spaces_changed: output.changes.side_state.spaces,
             extension_panels_changed: output.changes.side_state.extension_panels,
+            installed_extensions_changed: output.changes.side_state.installed_extensions,
             chat_extensions_changed: output.changes.side_state.chat_extensions,
             local_reloaded: output
                 .changes
@@ -645,6 +649,9 @@ impl GhostexGpuiApp {
         // Without this notify, `extensionPanelsChanged` landed in the store with neither
         // `gx_store_after_pump` nor `gx_store_update_sidebar_list` requesting a frame, so panel
         // taps sat unpainted until an unrelated event repainted the window (GitHub #1344).
+        if outcome.installed_extensions_changed {
+            self.extensions_changed(cx);
+        }
         if outcome.extension_panels_changed {
             self.note_extension_panels_update_received();
             notify = true;
