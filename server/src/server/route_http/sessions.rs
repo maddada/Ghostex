@@ -443,6 +443,7 @@ pub(super) async fn route_sessions_http(
                     }
                 }
                 let mut response = json!({ "session": session, "launchPresentation": launch });
+                response[crate::coordinators::KNOWS_WORKER_WORDS] = json!(true);
                 if let Some(role) = saved_standing_role {
                     response["standingRole"] = json!(role);
                 }

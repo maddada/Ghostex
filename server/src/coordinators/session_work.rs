@@ -529,6 +529,11 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
             eprintln!("[coordinators] could not move {table} to the restored session: {error}");
         }
     }
+    if let Err(error) = super::step_lines::move_lines(db, from, to) {
+        eprintln!(
+            "[coordinators] could not move the chat's step lines to the restored session: {error}"
+        );
+    }
     let mut topics = read_topics(db);
     if !topics.contains_key(&topic_record_key(to)) {
         if let Some(topic) = topics.remove(&topic_record_key(from)) {

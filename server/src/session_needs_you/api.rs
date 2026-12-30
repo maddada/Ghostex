@@ -765,6 +765,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            crate::coordinators::note_answer_line(db, &owner, &note.id, &note.title);
             drop(_lock);
             if !note.pull_requests.is_empty() {
                 super::merge_asks::alert(state, repository, &owner);

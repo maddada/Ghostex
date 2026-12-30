@@ -32,7 +32,7 @@ pub(super) struct Switch {
     pub guard: bool,
 }
 
-pub(super) const SWITCHES: [Switch; 6] = [
+pub(super) const SWITCHES: [Switch; 7] = [
     Switch {
         key: "workItems",
         name: "work-items",
@@ -69,6 +69,13 @@ pub(super) const SWITCHES: [Switch; 6] = [
         label: "Keep work in Ghostex threads",
         guard: true,
     },
+    // "Say less" and "say more": the coordinator turns these off and on when the user asks.
+    Switch {
+        key: "stepLines",
+        name: "updates-in-chat",
+        label: "Updates in the chat",
+        guard: false,
+    },
 ];
 
 impl Switch {
@@ -79,6 +86,7 @@ impl Switch {
             "autoHeal" => &mut config.auto_heal,
             "reminders" => &mut config.reminders,
             "replyLengthCheck" => &mut config.reply_length_check,
+            "stepLines" => &mut config.step_lines,
             _ => &mut config.block_subagents,
         }
     }

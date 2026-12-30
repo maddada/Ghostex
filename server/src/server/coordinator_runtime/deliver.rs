@@ -387,33 +387,7 @@ pub(super) async fn deliver(
                 None => continue,
             }
             if due.round == 1 {
-                let allow_heal = {
-                    let check_state = state.clone();
-                    let coord_pid = report.thread.coordinator_project_id.clone();
-                    let coord_sid = report.thread.coordinator_session_id.clone();
-                    tokio::task::spawn_blocking(move || {
-                        open_gxserver_database(&check_state.paths)
-                            .map(|db| {
-                                let repo = DomainRepository::new(
-                                    &db,
-                                    check_state.metadata.server_id.as_str(),
-                                );
-                                coordinators::control::config(&db, &(coord_pid.clone(), coord_sid))
-                                    .ok()
-                                    .and_then(|c| c.auto_heal)
-                                    .unwrap_or_else(|| {
-                                        coordinators::coordinator_auto_heal_enabled(
-                                            &check_state.paths,
-                                            &repo,
-                                            &coord_pid,
-                                        )
-                                    })
-                            })
-                            .unwrap_or(true)
-                    })
-                    .await
-                    .unwrap_or(true)
-                };
+                let allow_heal = heal_allowed(&state, &report.thread).await;
                 if allow_heal {
                     stall_nudge = Some(nudge_thread(&state, &memory, &report.thread, due).await);
                 }
@@ -421,7 +395,10 @@ pub(super) async fn deliver(
         }
         // An idle report is dropped when the thread started a turn since; its first round nudges
         // the thread (which wakes a sleeping one) before the coordinator hears of it.
-        if let ReportKind::IdleWaiting { due } = &report.kind {
+        if matches!(
+            report.kind,
+            ReportKind::IdleWaiting { .. } | ReportKind::WithoutAWord { .. }
+        ) {
             let (check_state, thread) = (state.clone(), report.thread.clone());
             let idle = tokio::task::spawn_blocking(move || still_idle(&check_state, &thread))
                 .await
@@ -429,34 +406,10 @@ pub(super) async fn deliver(
             if !idle {
                 continue;
             }
+        }
+        if let ReportKind::IdleWaiting { due } = &report.kind {
             if due.round == 1 {
-                let allow_heal = {
-                    let check_state = state.clone();
-                    let coord_pid = report.thread.coordinator_project_id.clone();
-                    let coord_sid = report.thread.coordinator_session_id.clone();
-                    tokio::task::spawn_blocking(move || {
-                        open_gxserver_database(&check_state.paths)
-                            .map(|db| {
-                                let repo = DomainRepository::new(
-                                    &db,
-                                    check_state.metadata.server_id.as_str(),
-                                );
-                                coordinators::control::config(&db, &(coord_pid.clone(), coord_sid))
-                                    .ok()
-                                    .and_then(|c| c.auto_heal)
-                                    .unwrap_or_else(|| {
-                                        coordinators::coordinator_auto_heal_enabled(
-                                            &check_state.paths,
-                                            &repo,
-                                            &coord_pid,
-                                        )
-                                    })
-                            })
-                            .unwrap_or(true)
-                    })
-                    .await
-                    .unwrap_or(true)
-                };
+                let allow_heal = heal_allowed(&state, &report.thread).await;
                 if allow_heal {
                     stall_nudge = Some(
                         send_nudge(
@@ -483,6 +436,8 @@ pub(super) async fn deliver(
             })
             .unwrap_or_default();
         let saved_queued_count = saved_queued_replies.len();
+        // Whether this worker tells its coordinator itself (coordinators/worker_words.rs).
+        let mut tells = false;
         // Why the thread can't go on, when its turn ended on a refused request.
         let mut stuck: Option<String> = None;
         let (body, finished_text) = match &report.kind {
@@ -490,7 +445,11 @@ pub(super) async fn deliver(
                 use crate::notification_feed::body::FinishedTurnReply;
                 match turn_failure(&state, &memory, &report.thread).await {
                     TurnFailure::InHand => continue,
-                    TurnFailure::Stuck(reason) => stuck = Some(reason),
+                    TurnFailure::Stuck(reason) => {
+                        stuck = Some(reason);
+                        change_words(&state, &report.thread.key(), coordinators::note_turn_failed)
+                            .await;
+                    }
                     TurnFailure::None => {}
                 }
                 let session = report.session.clone();
@@ -659,8 +618,26 @@ pub(super) async fn deliver(
                 })
                 .await
                 .unwrap_or(false);
+                // A stuck worker can't answer a question about its word: its coordinator is woken.
+                if coordinator_is_v2 && !*cut_off && stuck.is_none() {
+                    let (told_state, told_thread) = (state.clone(), report.thread.key());
+                    tells = tokio::task::spawn_blocking(move || {
+                        open_gxserver_database(&told_state.paths).is_ok_and(|db| {
+                            coordinators::thread_was_told(
+                                &db,
+                                &told_thread,
+                                coordinators::TELL_COMMAND,
+                            )
+                        })
+                    })
+                    .await
+                    .unwrap_or(false);
+                }
                 let hold_check = |text: &str| {
-                    if coordinator_is_v2 {
+                    // What such a worker's turn means is settled below, not read from its words.
+                    if tells {
+                        false
+                    } else if coordinator_is_v2 {
                         coordinators::should_hold_finished_report_v2(text, &report.thread)
                     } else {
                         coordinators::should_hold_finished_report(text, &report.thread)
@@ -692,6 +669,7 @@ pub(super) async fn deliver(
                 });
                 let hold_check = |text: &str| {
                     !v2_must_deliver
+                        && !tells
                         && (hold_check(text)
                             || (answered_reminder
                                 && coordinators::reminder_answer_has_nothing_new(text)))
@@ -967,6 +945,10 @@ pub(super) async fn deliver(
                 }
                 (body, None)
             }
+            ReportKind::LongTask { due } => (
+                report_body(&ThreadReport::LongTask { why: &due.why }, &thread_ref),
+                None,
+            ),
             ReportKind::Undelivered {
                 excerpt, evidence, ..
             } => (
@@ -1040,6 +1022,15 @@ pub(super) async fn deliver(
                 ),
                 None,
             ),
+            ReportKind::WithoutAWord { .. } => (
+                report_body(
+                    &ThreadReport::Finished {
+                        message: report.thread.last_report.as_deref(),
+                    },
+                    &thread_ref,
+                ),
+                None,
+            ),
             ReportKind::HeldIdleFlush => (String::new(), None),
         };
         let earlier_turns = earlier_queued_replies(&saved_queued_replies, finished_text.as_deref());
@@ -1081,6 +1072,8 @@ pub(super) async fn deliver(
             .map(|db| coordinators::is_coordinator_v2(&db, &coordinator))
             .unwrap_or(false);
         let mut extra_wake_notes: Vec<String> = Vec::new();
+        // Read before its self-actions are taken below.
+        let other_word = tells && coordinators::peek_thread_finished_or_asked(&report.thread.key());
         let (suppress_wake, auto_resolve_thread, suppress_digest): (bool, bool, Option<String>) =
             if !coord_is_v2 {
                 (false, false, None)
@@ -1338,7 +1331,7 @@ pub(super) async fn deliver(
                                     && !has_waiter
                                     && !needs_pipeline_wake
                                     && !has_unshown_page
-                                    && !needs_coord
+                                    && (tells || !needs_coord)
                                     && !had_page_failure;
                                 let auto_resolve = open_ask_tags.is_empty();
                                 let summary =
@@ -1422,11 +1415,14 @@ pub(super) async fn deliver(
                                 .unwrap_or(true)
                             };
                             let quiet_followup = !has_open_item_or_unshown
-                                && !needs_coord
                                 && !had_page_failure
-                                && !coordinators::report_needs_user_or_blocked(reply_str)
-                                && !coordinators::reply_has_blocker_error_or_pr(reply_str)
-                                && !crate::visual_pages::has_page_blocks(reply_str);
+                                && (tells
+                                    || (!needs_coord
+                                        && !coordinators::report_needs_user_or_blocked(reply_str)
+                                        && !coordinators::reply_has_blocker_error_or_pr(
+                                            reply_str,
+                                        )
+                                        && !crate::visual_pages::has_page_blocks(reply_str)));
                             if quiet_followup {
                                 let excerpt = coordinators::report_headline(reply_str, 120);
                                 let line = if excerpt.is_empty() {
@@ -1450,9 +1446,108 @@ pub(super) async fn deliver(
                             (false, false, None)
                         }
                     }
+                    // It was started again and told to carry on: nothing to do for anyone.
+                    ReportKind::SelfHeal { report: heal }
+                        if matches!(
+                            heal.kind,
+                            crate::session_self_heal::HealReportKind::Restarted {
+                                carry_on_error: None,
+                                ..
+                            }
+                        ) =>
+                    {
+                        (
+                            true,
+                            false,
+                            Some(format!(
+                                "Thread \"{}\" ({}) stopped unexpectedly; Ghostex started it again and it carries on",
+                                report.sender.title, thread_ref
+                            )),
+                        )
+                    }
                     _ => (false, false, None),
                 }
             };
+        let without_a_word = match &report.kind {
+            ReportKind::WithoutAWord { overdue } => Some(match overdue {
+                coordinators::Overdue::WaitOver => coordinators::TurnEnd::Ask,
+                coordinators::Overdue::NoAnswer => coordinators::TurnEnd::Silent,
+            }),
+            ReportKind::Finished { cut_off: false } if tells => {
+                let (answered_user, reply_to) = memory
+                    .lock()
+                    .ok()
+                    .and_then(|memory| {
+                        let turn = memory.turns.get(&report.thread.key())?;
+                        Some((turn.answered_user, turn.prompt_reply_to.clone()))
+                    })
+                    .unwrap_or_default();
+                let session = report.session.as_ref();
+                let left = coordinators::TurnLeft {
+                    other_word: other_word
+                        || suppress_wake
+                        || answered_user
+                        || session.is_some_and(crate::owner_asks::waits_for_user),
+                    job_runs: session.is_some_and(|session| {
+                        coordinators::task_wait::active(session)
+                            || crate::presentation::session_background_work_detected_at(session)
+                                .is_some()
+                    }),
+                };
+                Some(settle_worker_turn(&state, &report.thread, left, reply_to).await)
+            }
+            _ => None,
+        };
+        let page_failed = body.contains("could not publish a page");
+        let (suppress_wake, suppress_digest) = match without_a_word {
+            // What an item it finished sets off is decided above.
+            Some(coordinators::TurnEnd::Told) if other_word || suppress_wake || page_failed => {
+                (suppress_wake, suppress_digest)
+            }
+            Some(coordinators::TurnEnd::Told) => (true, None),
+            Some(coordinators::TurnEnd::Ask) if !page_failed => {
+                let key = report.thread.key();
+                let ledger_key = format!(
+                    "ask-word:{}",
+                    report.thread.reported_at.as_deref().unwrap_or_default()
+                );
+                let asked = heal_allowed(&state, &report.thread).await
+                    && send_nudge(
+                        &state,
+                        &memory,
+                        &key,
+                        &coordinators::ask_for_a_word(matches!(
+                            report.kind,
+                            ReportKind::WithoutAWord { .. }
+                        )),
+                        ledger_key.clone(),
+                    )
+                    .await
+                    .is_ok();
+                if let (true, Ok(mut memory)) = (asked, memory.lock()) {
+                    memory.report_send_ids.remove(&(key.clone(), ledger_key));
+                }
+                if asked && matches!(report.kind, ReportKind::WithoutAWord { .. }) {
+                    change_words(&state, &key, |db, key| {
+                        coordinators::note_asked(db, key, now_ms())
+                    })
+                    .await;
+                }
+                (asked, None)
+            }
+            Some(coordinators::TurnEnd::Silent) => {
+                // A report without a new turn shows what it wrote last already.
+                let wrote_before = report.thread.last_report.as_deref();
+                let shown = match &report.kind {
+                    ReportKind::WithoutAWord { .. } => wrote_before,
+                    _ => finished_text.as_deref(),
+                };
+                extra_wake_notes.push(coordinators::silent_note(wrote_before, shown));
+                (false, None)
+            }
+            Some(coordinators::TurnEnd::Owed) => (false, None),
+            _ => (suppress_wake, suppress_digest),
+        };
         // Re-check ownership AND coordinator liveness/handoff right before sending or suppressing:
         // if the thread was adopted by another coordinator or this coordinator retired/closed
         // while this delivery was in flight, never wake a closed/retired copy.
@@ -1555,6 +1650,12 @@ pub(super) async fn deliver(
                     delivered_any = true;
                     failed_in_a_row = 0;
                 }
+                if without_a_word.is_some() && !suppress_wake {
+                    change_words(&state, &report.thread.key(), |db, key| {
+                        coordinators::note_report_sent(db, key, true)
+                    })
+                    .await;
+                }
                 let mut idle_progress = None;
                 let mut held_snapshot_to_save = None;
                 if let Ok(mut memory) = memory.lock() {
@@ -1589,6 +1690,11 @@ pub(super) async fn deliver(
                             .remove(&(report.thread.key(), nudge_send_key(due)));
                         if let Some(watch) = memory.stalls.get_mut(&report.thread.key()) {
                             watch.mark_reported(due.quiet_since, due.round);
+                        }
+                    }
+                    if let ReportKind::LongTask { .. } = &report.kind {
+                        if let Some(watch) = memory.long_tasks.get_mut(&report.thread.key()) {
+                            watch.mark_reported();
                         }
                     }
                     if let ReportKind::IdleWaiting { due } = &report.kind {
@@ -1633,12 +1739,14 @@ pub(super) async fn deliver(
                 if let ReportKind::SelfHeal { report: heal } = &report.kind {
                     crate::session_self_heal::ack_report(&report.thread.key(), heal.id);
                 }
-                // A stall, idle, self-heal or held-flush report changes nothing on the thread's record.
+                // A stall, idle, long-task, self-heal or held-flush report changes nothing on the thread's record.
                 if matches!(
                     report.kind,
                     ReportKind::Stalled { .. }
                         | ReportKind::IdleWaiting { .. }
+                        | ReportKind::LongTask { .. }
                         | ReportKind::SelfHeal { .. }
+                        | ReportKind::WithoutAWord { .. }
                         | ReportKind::HeldIdleFlush
                 ) {
                     continue;
@@ -1758,6 +1866,12 @@ pub(super) async fn deliver(
                         .and_modify(|existing| *existing = (*existing).min(report_seq))
                         .or_insert(report_seq);
                 }
+                if matches!(report.kind, ReportKind::Finished { .. }) && tells {
+                    change_words(&state, &report.thread.key(), |db, key| {
+                        coordinators::note_report_sent(db, key, false)
+                    })
+                    .await;
+                }
                 failed = true;
                 failed_in_a_row += 1;
                 if failed_in_a_row >= 2 {
@@ -1850,6 +1964,65 @@ pub(super) async fn deliver(
         gave_up,
         !failed && delivered_any && coordinator_open,
     )
+    .await;
+}
+
+/// Whether Ghostex may write to this coordinator's threads by itself when they sit still.
+async fn heal_allowed(state: &Arc<AppState>, thread: &ThreadRecord) -> bool {
+    let (state, coordinator) = (state.clone(), thread.coordinator_key());
+    tokio::task::spawn_blocking(move || {
+        open_gxserver_database(&state.paths)
+            .map(|db| {
+                let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                coordinators::control::config(&db, &coordinator)
+                    .ok()
+                    .and_then(|config| config.auto_heal)
+                    .unwrap_or_else(|| {
+                        coordinators::coordinator_auto_heal_enabled(
+                            &state.paths,
+                            &repo,
+                            &coordinator.0,
+                        )
+                    })
+            })
+            .unwrap_or(true)
+    })
+    .await
+    .unwrap_or(true)
+}
+
+/// Settles the end of a worker's turn; one that can't be saved is told to its coordinator.
+async fn settle_worker_turn(
+    state: &Arc<AppState>,
+    thread: &ThreadRecord,
+    mut left: coordinators::TurnLeft,
+    reply_to: Option<String>,
+) -> coordinators::TurnEnd {
+    let (state, thread, coordinator) = (state.clone(), thread.key(), thread.coordinator_key());
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&state.paths).ok()?;
+        left.other_word = left.other_word
+            || coordinators::is_past_its_work(&db, &coordinator, "", &thread, reply_to.as_deref());
+        coordinators::note_turn_ended(&db, &thread, left, now_ms()).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(coordinators::TurnEnd::Silent)
+}
+
+/// Changes what is noted about a worker's words (coordinators/worker_words.rs).
+pub(super) async fn change_words(
+    state: &Arc<AppState>,
+    thread: &SessionKey,
+    change: fn(&rusqlite::Connection, &SessionKey),
+) {
+    let (state, thread) = (state.clone(), thread.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = open_gxserver_database(&state.paths) {
+            change(&db, &thread);
+        }
+    })
     .await;
 }
 

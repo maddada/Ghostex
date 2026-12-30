@@ -47,6 +47,7 @@ mod opencode_mirrors;
 mod pending_message;
 mod pipeline_wakes;
 mod post_compaction;
+mod scout;
 mod senders;
 mod sending;
 mod start_role;

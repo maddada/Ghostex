@@ -199,6 +199,7 @@ pub struct ComposeKey {
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     /// What this coordinator's threads sent to the Inbox, which has rows here (`inbox_deliveries.rs`).
     pub inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey,
+    pub step_lines: crate::transcript::step_lines::StepLinesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
@@ -295,6 +296,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey::of(state),
+        step_lines: crate::transcript::step_lines::StepLinesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
@@ -360,6 +362,7 @@ pub struct TranscriptPartKey {
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     /// What this coordinator's threads sent to the Inbox, which has rows here (`inbox_deliveries.rs`).
     pub inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey,
+    pub step_lines: crate::transcript::step_lines::StepLinesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
@@ -482,6 +485,7 @@ fn compose_after(
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey::of(state),
+        step_lines: crate::transcript::step_lines::StepLinesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
@@ -521,6 +525,7 @@ fn compose_after(
                         .iter()
                         .all(|message| message.timestamp.is_none_or(|at| at > last))
             })
+            && part.key.step_lines == key.step_lines
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
             // The ready line waits for the user's first message.
@@ -561,6 +566,13 @@ fn compose_after(
             // So do synthetic direct worker-published Live page cards (and a new row might paste
             // a card that replaces the synthetic one, so rebuild when any card is active).
             && key.published_pages.marks.is_empty()
+            // So do Ghostex's one-line updates.
+            && key.step_lines.newest_at.is_none_or(|last| {
+                part.len > 0
+                    && boundaried[*from..]
+                        .iter()
+                        .all(|message| message.timestamp.is_none_or(|at| at > last))
+            })
             && !boundaried[*from..]
                 .iter()
                 .any(|message| message.id.starts_with("local-command:"));
@@ -603,34 +615,38 @@ fn compose_after(
             )
         }
         (None, None) => {
+            let rows = reconcile_local_command_output(boundaried, &state.session.app_commands);
+            let rows = crate::transcript::local_command::without_shell_echo_queue_rows(
+                rows,
+                &pending_messages,
+            );
+            let rows = crate::transcript::agent_restarts::with_agent_restart_rows(
+                rows,
+                &state.session.agent_restarted_at,
+            );
+            let rows =
+                crate::transcript::secret_lines::with_secret_line_rows(rows, &key.secret_lines);
+            let rows = crate::transcript::autopilot_runs::with_autopilot_rows(
+                rows,
+                &key.autopilot.actions,
+                key.autopilot.switch,
+            );
+            let rows = crate::transcript::published_pages::with_published_page_rows(
+                rows,
+                &key.published_pages,
+            );
+            let rows = crate::transcript::inbox_deliveries::with_inbox_delivery_rows(
+                rows,
+                &key.inbox_deliveries,
+                &key.published_pages,
+            );
+            let rows = crate::transcript::step_lines::with_step_line_rows(rows, state);
+            let rows = crate::transcript::forked_from::with_forked_from_row(
+                rows,
+                key.forked_from.as_ref(),
+            );
             let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
-                crate::transcript::forked_from::with_forked_from_row(
-                    crate::transcript::inbox_deliveries::with_inbox_delivery_rows(
-                    crate::transcript::published_pages::with_published_page_rows(
-                        crate::transcript::autopilot_runs::with_autopilot_rows(
-                            crate::transcript::secret_lines::with_secret_line_rows(
-                                crate::transcript::agent_restarts::with_agent_restart_rows(
-                                    crate::transcript::local_command::without_shell_echo_queue_rows(
-                                        reconcile_local_command_output(
-                                            boundaried,
-                                            &state.session.app_commands,
-                                        ),
-                                        &pending_messages,
-                                    ),
-                                    &state.session.agent_restarted_at,
-                                ),
-                                &key.secret_lines,
-                            ),
-                            &key.autopilot.actions,
-                            key.autopilot.switch,
-                        ),
-                        &key.published_pages,
-                    ),
-                    &key.inbox_deliveries,
-                    &key.published_pages,
-                    ),
-                    key.forked_from.as_ref(),
-                ),
+                rows,
                 key.worktree_ready.as_ref(),
             );
             let mut transcript = crate::transcript::helper_stops::with_helper_stop_rows(transcript);

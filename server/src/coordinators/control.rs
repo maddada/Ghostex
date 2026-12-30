@@ -50,6 +50,8 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
+    /// Ghostex's own one-line updates in the coordinator's chat (step_lines.rs).
+    pub step_lines: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
     _fresh_chat_rollover: serde::de::IgnoredAny,
@@ -695,6 +697,7 @@ pub(crate) fn handle(
                         work_items: custom.work_items,
                         inbox_and_pages: custom.inbox_and_pages,
                         owns_ticket: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
+                        tells: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
                     },
                     "[Task]",
                 );
