@@ -6,6 +6,7 @@ use std::{
 };
 
 pub mod agent_homes;
+pub mod agents_folder;
 pub mod antigravity_plugins;
 pub mod chat_link;
 pub mod codex_workers;
