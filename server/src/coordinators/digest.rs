@@ -863,10 +863,11 @@ pub fn note_thread_page_published(
     page_id: &str,
     title: &str,
     awaits_seen: bool,
+    asks: bool,
     tags: &[String],
 ) {
     update_self_action(thread, |entry| {
-        if awaits_seen || tags.is_empty() {
+        if awaits_seen || !asks {
             entry
                 .status_pages
                 .push((page_id.to_string(), title.to_string()));
@@ -1083,12 +1084,10 @@ pub fn record_forwarded_ask_echo(
 }
 
 /// Returns true and consumes the entry when `text` is solely the redundant chat echo of a
-/// thread-ask answer that was already delivered directly to its worker thread.
+/// thread-ask answer that was already delivered directly to its worker thread, the note on its next
+/// line included.
 pub fn consume_forwarded_ask_echo(coordinator: &SessionKey, text: &str) -> bool {
     let trimmed = text.trim();
-    if trimmed.is_empty() || trimmed.contains('\n') {
-        return false;
-    }
     let Some((head, body)) = trimmed.split_once(':') else {
         return false;
     };

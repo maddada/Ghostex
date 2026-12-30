@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use crate::lru_map::LruMap;
 use crate::session_chat::{
-    parse_json_object, timestamp_ms, SessionChatBlock, SessionChatMessage, SessionChatRole,
-    SessionChatSource, SessionChatTranscriptAgent,
+    parse_json_object, timestamp_ms, DecodePictures, SessionChatBlock, SessionChatMessage,
+    SessionChatRole, SessionChatSource, SessionChatTranscriptAgent,
 };
 use crate::session_chat_paths::read_transcript_head_complete_lines;
 use crate::session_chat_successor::{
@@ -17,7 +17,7 @@ use crate::session_chat_successor::{
     read_codex_session_meta, SUCCESSOR_CHAIN_LIMIT,
 };
 use crate::session_chat_tail::{
-    read_session_chat_tail_page, SessionChatTailFileResult, SessionChatTailPage,
+    read_session_chat_tail_page_with_pictures, SessionChatTailFileResult, SessionChatTailPage,
 };
 
 #[cfg(test)]
@@ -670,13 +670,25 @@ pub(crate) fn stitch_session_chat_snapshot(
     limit: usize,
     tail: &mut SessionChatTailFileResult,
 ) -> std::io::Result<()> {
+    stitch_session_chat_snapshot_with_pictures(agent, file_path, limit, tail, DecodePictures::Save)
+}
+
+pub(crate) fn stitch_session_chat_snapshot_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+    limit: usize,
+    tail: &mut SessionChatTailFileResult,
+    pictures: DecodePictures,
+) -> std::io::Result<()> {
     let joined = crate::joined_chat::registry::for_file(file_path).is_some();
     if !joined && (tail.has_more || stitched_lineage(agent, file_path).is_none()) {
         return Ok(());
     }
     let window_end =
         (!crate::joined_chat::history::is_history_file(file_path)).then_some(tail.consumed_to);
-    let stitched = read_session_chat_tail_page_stitched(agent, file_path, limit, window_end)?;
+    let stitched = read_session_chat_tail_page_stitched_with_pictures(
+        agent, file_path, limit, window_end, pictures,
+    )?;
     match stitched.page {
         SessionChatTailPage::Page {
             messages,
@@ -772,7 +784,7 @@ fn fork_boundary_message(
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SessionChatStitchedPage {
     pub page: SessionChatTailPage,
     /// Present only when the current rollout declares a `forked_from_id`.
@@ -785,9 +797,17 @@ fn unstitched(
     file_path: &Path,
     limit: usize,
     before_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> std::io::Result<SessionChatStitchedPage> {
     Ok(SessionChatStitchedPage {
-        page: (*read_session_chat_tail_page(agent, file_path, limit, before_offset)?).clone(),
+        page: (*read_session_chat_tail_page_with_pictures(
+            agent,
+            file_path,
+            limit,
+            before_offset,
+            pictures,
+        )?)
+        .clone(),
         fork_info: None,
     })
 }
@@ -808,14 +828,31 @@ pub fn read_session_chat_tail_page_stitched(
     limit: usize,
     before_offset: Option<u64>,
 ) -> std::io::Result<SessionChatStitchedPage> {
+    read_session_chat_tail_page_stitched_with_pictures(
+        agent,
+        file_path,
+        limit,
+        before_offset,
+        DecodePictures::Skip,
+    )
+}
+
+#[track_caller]
+pub fn read_session_chat_tail_page_stitched_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+    limit: usize,
+    before_offset: Option<u64>,
+    pictures: DecodePictures,
+) -> std::io::Result<SessionChatStitchedPage> {
     if limit == 0 {
-        return unstitched(agent, file_path, limit, before_offset);
+        return unstitched(agent, file_path, limit, before_offset, DecodePictures::Skip);
     }
     let joined = crate::joined_chat::registry::for_file(file_path);
     let lineage = match stitched_lineage(agent, file_path) {
         Some(lineage) => lineage,
         None if joined.is_some() => SessionChatForkLineage::single_file(),
-        None => return unstitched(agent, file_path, limit, before_offset),
+        None => return unstitched(agent, file_path, limit, before_offset, pictures),
     };
     let fork_info = lineage.fork_info();
     // A joined chat whose current agent has written nothing yet is its saved history alone.
@@ -855,11 +892,12 @@ pub fn read_session_chat_tail_page_stitched(
         let Some(hop_path) = hop_path else {
             break;
         };
-        let page = read_session_chat_tail_page(
+        let page = read_session_chat_tail_page_with_pictures(
             agent,
             hop_path,
             limit.saturating_sub(row_count),
             window_end,
+            pictures,
         )?;
         let (mut chunk, page_lifecycle, mut file_has_more, mut page_before_offset) = match &*page {
             SessionChatTailPage::NotFound => {

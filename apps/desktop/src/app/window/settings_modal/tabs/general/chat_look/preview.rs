@@ -467,6 +467,12 @@ pub(super) fn transcript_preview(
             .w_full()
             .gap(z(gap))
             .p(z(6.0))
+            .child(block_part(
+                state.look(Part::Summary),
+                22.0,
+                &ink,
+                older_reply(&ink),
+            ))
             .child(your_message(&ink, state))
             .child(work(&ink, state))
             .child(agent_reply(&ink, state))
@@ -479,6 +485,18 @@ pub(super) fn transcript_preview(
         .py(z(12.0))
         .items_center()
         .child(column)
+        .into_any_element()
+}
+
+/// Summary's line for an older reply, shut (native_chat/reply_folds.rs).
+fn older_reply(ink: &Ink) -> AnyElement {
+    h_flex()
+        .size_full()
+        .px(z(4.0))
+        .gap(z(6.0))
+        .items_center()
+        .child(icon("titlebar/chevron-right.svg", 11.0, ink.dim))
+        .child(label("Agent reply", 12.0, ink.muted))
         .into_any_element()
 }
 

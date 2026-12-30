@@ -27,6 +27,7 @@
 //! - [`role`]: what a coordinator, a thread, a GBot's chat and Ghostex AI hand to their new agent.
 //! - [`leave`]: writes the current agent's part into the history when the chat leaves it.
 //! - [`switch`]: `/api/switchChatAgent`, another agent on the same computer.
+//! - [`handed_over`]: what an agent was handed right before a move stops it.
 //! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
@@ -36,6 +37,7 @@
 pub(crate) mod computer;
 pub(crate) mod dividers;
 pub(crate) mod fork_at;
+pub(crate) mod handed_over;
 pub(crate) mod history;
 pub(crate) mod lead_in;
 pub(crate) mod leave;
@@ -54,12 +56,12 @@ use serde_json::{json, Map, Value};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::read_runtime_text;
 use crate::session_chat::{
-    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path,
+    resolve_session_chat_transcript_agent, resolve_session_chat_transcript_path, DecodePictures,
     SessionChatMessage, SessionChatTailPage, SessionChatTranscriptAgent,
 };
 use crate::session_chat_fork_stitch::{
-    decode_stitched_cursor, read_session_chat_tail_page_stitched, ANCESTOR_CURSOR_BASE,
-    JOINED_HISTORY_HOP,
+    decode_stitched_cursor, read_session_chat_tail_page_stitched_with_pictures,
+    ANCESTOR_CURSOR_BASE, JOINED_HISTORY_HOP,
 };
 
 /// The transcript a session's current agent writes, when it has one.
@@ -86,8 +88,17 @@ pub(crate) fn current_transcript(session: &Value) -> Option<(SessionChatTranscri
 /// The current agent's own rows, oldest first: the whole chat until it first changed agent, and
 /// what was said since the last change after that.
 pub(crate) fn current_part(session: &Value) -> std::io::Result<Vec<SessionChatMessage>> {
+    current_part_with_pictures(session, DecodePictures::Skip)
+}
+
+/// [`current_part`] with explicit picture handling (`DecodePictures::Save` when archiving rows
+/// for a chat switch or move so inline screenshots survive in the saved history).
+pub(crate) fn current_part_with_pictures(
+    session: &Value,
+    pictures: DecodePictures,
+) -> std::io::Result<Vec<SessionChatMessage>> {
     match current_transcript(session) {
-        Some((agent, path)) => rows(agent, &path, false),
+        Some((agent, path)) => rows_with_pictures(agent, &path, false, pictures),
         None => Ok(Vec::new()),
     }
 }
@@ -101,7 +112,7 @@ pub(crate) fn from_before_the_change(session: &Value, message_id: &str) -> bool 
     let Some((agent, path)) = current_transcript(session) else {
         return false;
     };
-    rows(agent, &path, true).is_ok_and(|rows| {
+    rows_with_pictures(agent, &path, true, DecodePictures::Skip).is_ok_and(|rows| {
         rows.iter().any(|row| {
             row.id == message_id
                 && row
@@ -120,15 +131,17 @@ pub(crate) fn agent_has_message(session: &Value, message_id: &str) -> bool {
 
 /// Every row of the chat `path` is the transcript of, oldest first; `whole` includes the saved
 /// history of a joined chat.
-pub(crate) fn rows(
+pub(crate) fn rows_with_pictures(
     agent: SessionChatTranscriptAgent,
     path: &Path,
     whole: bool,
+    pictures: DecodePictures,
 ) -> std::io::Result<Vec<SessionChatMessage>> {
     let mut before = None;
     let mut pages: Vec<Vec<SessionChatMessage>> = Vec::new();
     loop {
-        let page = read_session_chat_tail_page_stitched(agent, path, 400, before)?;
+        let page =
+            read_session_chat_tail_page_stitched_with_pictures(agent, path, 400, before, pictures)?;
         let SessionChatTailPage::Page {
             mut messages,
             has_more,

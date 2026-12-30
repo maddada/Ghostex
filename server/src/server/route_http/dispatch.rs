@@ -532,7 +532,7 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
+                    "{this} has Agent access for this computer turned off. In {this}'s Settings > Devices, click {name} and turn on Agents can use it."
                 ),
                 request_id,
             );
@@ -819,6 +819,12 @@ async fn route_http_unboxed(
         &parts.headers,
         &mut body_json,
     );
+    crate::coordinators::main_import_confirm::mark_relayed_import_authority(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
     // A session moved to another project keeps answering to its old project + session pair
     // (no_project/moved_refs.rs). The ids a connected computer names for its own sessions (a
     // thread's note, the coordinator of a rename, the sender of a check) are that computer's,
@@ -1031,6 +1037,10 @@ async fn route_http_unboxed(
         crate::flow_agent::refused_request(&state, &caller, &endpoint.path, &body_json)
     {
         return crate::connected_computers::peer_refusal("forbidden", refusal.into(), request_id);
+    }
+    // A coordinator on its way to another computer isn't changed here any more.
+    if let Some(error) = crate::coordinator_move::refused(&state, &endpoint.path, &body_json) {
+        return domain_error_response(endpoint.path, request_id, error);
     }
     // Route capabilities and the owner's signed approval for sensitive actions (#495).
     if let Some(response) =

@@ -26,7 +26,7 @@ use super::import::{
     deliver_old_coordinator_note, run_coordinator_import, run_coordinator_import_in_transaction,
     ImportOptions, ImportPostCommit, OldCoordinatorNote,
 };
-use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
+use super::main_coordinator::{hand_over_main_coordinator, main_coordinator_of};
 use super::panel::refresh_coordinator_panels;
 use super::records::{
     now_iso, read_coordinator, write_coordinator, CoordinatorRecord, SessionKey,
@@ -1048,6 +1048,17 @@ pub(crate) fn write_handoff(
 
 /// True when `key` is currently part of an active (uncommitted) handoff so cleanup sweeps hold it.
 pub fn session_in_active_handoff(db: &Connection, key: &SessionKey) -> Option<String> {
+    active_handoff(db, key)
+        // A move to another computer holds it the same way.
+        .or_else(|| crate::coordinator_move::on_its_way(db, key))
+}
+
+/// Whether `key` is one of the two of a handoff that isn't over.
+pub(crate) fn on_a_handoff(db: &Connection, key: &SessionKey) -> bool {
+    active_handoff(db, key).is_some()
+}
+
+fn active_handoff(db: &Connection, key: &SessionKey) -> Option<String> {
     db.query_row(
         "SELECT handoffId FROM role_handoffs \
          WHERE state IN ('preparing', 'transferred', 'acknowledged') \

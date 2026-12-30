@@ -279,6 +279,27 @@ pub(super) async fn route_control_http(
             )
             .await
         }
+        crate::coordinators::joined_main::JOINED_MAIN_ENDPOINT => {
+            let asked = state.clone();
+            let answer = tokio::task::spawn_blocking(move || {
+                let params = crate::domain::read_domain_rpc_params(&body_json)?;
+                crate::coordinators::joined_main::read_joined_mains(&asked, &params)
+            })
+            .await
+            .unwrap_or_else(|error| {
+                Err(crate::domain::DomainStateError::corrupt_state(
+                    error.to_string(),
+                ))
+            });
+            match answer {
+                Ok(result) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, result),
+                ),
+                Err(error) => domain_error_response(endpoint.path, request_id, error),
+            }
+        }
         crate::cloud_boxes::box_link::BOX_LINK_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {
                 Err(error) => domain_error_response(endpoint.path, request_id, error),
@@ -427,9 +448,11 @@ pub(super) async fn route_control_http(
             super::handle_boosts_http(&state, endpoint.path, request_id, &body_json).await
         }
         path if crate::settings_sync::SETTINGS_SYNC_ENDPOINTS.contains(&path) => {
+            let caller_is_user = caller.is_users_own_caller();
             crate::server::blocking_section(move || {
                 crate::settings_sync::handle_settings_sync_http(
                     &state,
+                    caller_is_user,
                     endpoint.path,
                     request_id,
                     &body_json,

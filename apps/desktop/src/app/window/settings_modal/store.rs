@@ -326,6 +326,7 @@ pub(crate) struct SettingsStore {
     page_history: Vec<SettingsTabId>,
     page_history_index: usize,
     search_query: String,
+    opened_by_search: Option<super::search::OpenedBySearch>,
     general_search: GeneralSearch,
     tab_searches: HashMap<String, TabSearch>,
     hotkey_searches: Vec<(String, String, SectionSearch)>,
@@ -366,6 +367,8 @@ pub(crate) struct SettingsStore {
     /// The optional page left last, until gxserver's next answer says whether it is set up now, and
     /// whether that was asked already (page_listing.rs).
     optional_page_left: Option<(SettingsTabId, bool)>,
+    /// What turning "Use <main>'s settings" on would change, once it was pressed (tabs/follow_main.rs).
+    pub(crate) follow_question: Option<Entity<super::tabs::follow_main::FollowQuestion>>,
     closed: bool,
     /// The dialogs and forms the last visit left open (settings_modal/restore.rs).
     open_forms: OpenFormMemory,
@@ -435,6 +438,7 @@ impl SettingsStore {
             page_history: Vec::new(),
             page_history_index: 0,
             search_query: String::new(),
+            opened_by_search: None,
             general_search: GeneralSearch::default(),
             tab_searches: HashMap::new(),
             hotkey_searches: Vec::new(),
@@ -455,6 +459,7 @@ impl SettingsStore {
             advanced_folds: HashMap::new(),
             power_user_folds: HashMap::new(),
             optional_page_left: None,
+            follow_question: None,
             closed: false,
             open_forms,
             picked_machine: None,
@@ -879,12 +884,36 @@ impl SettingsStore {
         );
     }
 
+    /// A notice over the window. A page gives whole sentences in English; what it puts together from
+    /// pieces it translates itself. Never a name of the user's alone, which could be one of Ghostex's
+    /// own words.
     pub(crate) fn toast(&self, level: &str, title: &str, description: &str, cx: &mut App) {
         (self.host)(
             SettingsModalCommand::Toast {
                 level: level.to_string(),
+                title: ghostex_i18n::tr(title).to_string(),
+                description: ghostex_i18n::tr(description).to_string(),
+                undo: None,
+            },
+            cx,
+        );
+    }
+
+    /// Says what was done, with an Undo button. The notice outlasts a Settings window that closes,
+    /// so `undo` must work without its page. A newer one takes its place.
+    pub(crate) fn toast_with_undo(
+        &self,
+        title: &str,
+        description: &str,
+        undo: impl Fn(&mut App) + 'static,
+        cx: &mut App,
+    ) {
+        (self.host)(
+            SettingsModalCommand::Toast {
+                level: "success".to_string(),
                 title: title.to_string(),
                 description: description.to_string(),
+                undo: Some(std::rc::Rc::new(undo)),
             },
             cx,
         );
@@ -1122,9 +1151,10 @@ impl SettingsStore {
         if self.search_query == query {
             return;
         }
+        let step = super::search::SearchStep::between(&self.search_query, &query);
         self.search_query = query;
         self.refresh_search();
-        self.open_page_of_named_row(cx);
+        self.open_page_of_named_row(step, cx);
         self.notify_content(cx);
     }
 
@@ -1132,7 +1162,13 @@ impl SettingsStore {
     /// stayed on Chat, whose "Default view for compatible agents" holds the same words, and the row
     /// with that very name went unseen on Agents ("when i search i can't find the option"). A query
     /// that is a row's whole name opens that row's page; every other query stays where it is.
-    fn open_page_of_named_row(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// CDXC:Settings 2026-12-29 WHY: names are typed letter by letter, so "worktree command" passed
+    /// the Extensions row "Work" and stayed on Extensions, which has nothing by those words, even
+    /// when typed on Projects, which has. A page opened by a name the words only pass is left again
+    /// for the one before, once that one matches or the opened one no longer does. Turning around at
+    /// the name (typed, then deleted) is no passing: the page found stays open.
+    fn open_page_of_named_row(&mut self, step: super::search::SearchStep, cx: &mut Context<Self>) {
         let shown = |tab: SettingsTabId, section: &str, key: &str| {
             self.resolve_tab(tab) == tab
                 && self.page_turned_off(tab).is_none()
@@ -1149,13 +1185,52 @@ impl SettingsStore {
                 }
         };
         let pages = super::search::pages_with_row_named(&self.search_query, shown);
+        let opened = self.opened_by_search.take().filter(|opened| {
+            opened.page == self.active_tab
+                && opened.step == step
+                && step != super::search::SearchStep::Replaced
+        });
+        if pages.is_empty() {
+            let Some(opened) = opened else {
+                return;
+            };
+            let matching = super::rail::rail_pages(self);
+            let matches = |tab: SettingsTabId| matching.iter().any(|page| page.tab == tab);
+            if matches(opened.from) || !matches(opened.page) {
+                self.leave_page_opened_by_search(opened, cx);
+            } else {
+                self.opened_by_search = Some(opened);
+            }
+            return;
+        }
         // Devices is the app's own page and hears the words another way (`forward_devices_search`).
         if let Some(page) = pages.first().copied()
             && !pages.contains(&self.active_tab)
             && !page.is_devices_page()
         {
+            let from = opened.map_or(self.active_tab, |opened| opened.from);
             self.set_active_tab_from_group(page, true, cx);
+            self.opened_by_search = (!from.is_devices_page())
+                .then_some(super::search::OpenedBySearch { from, page, step });
+        } else {
+            self.opened_by_search = opened;
         }
+    }
+
+    /// Shows the page before again and takes the opened one out of the Back and Forward history.
+    fn leave_page_opened_by_search(
+        &mut self,
+        opened: super::search::OpenedBySearch,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(before) = self.page_history_index.checked_sub(1)
+            && self.page_history.get(before) == Some(&opened.from)
+            && self.page_history.get(self.page_history_index) == Some(&opened.page)
+        {
+            self.page_history.truncate(self.page_history_index);
+            self.page_history_index = before;
+        }
+        self.set_active_tab_from_group(opened.from, true, cx);
     }
 
     fn refresh_search(&mut self) {
@@ -1494,9 +1569,9 @@ impl SettingsStore {
         } else {
             SettingsTabId::Remote
         };
-        match super::tabs::remote::search_page_sections(self).as_deref() {
+        match super::tabs::remote::search_pages(self).as_deref() {
             None | Some([]) => Some(open),
-            Some([only]) => SettingsTabId::devices_page_of(only),
+            Some([only]) => Some(*only),
             Some(_) => None,
         }
     }
@@ -1623,6 +1698,10 @@ impl SettingsStore {
         self.group_last_tab.insert(tab.tier(), tab);
         if !self.request.leaves_no_memory() {
             REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
+        }
+        if self.active_tab != tab {
+            // Its list of changes would be an old one by the time the page comes back.
+            self.follow_question = None;
         }
         self.active_tab = tab;
         self.schedule_navigation_persist(cx);
@@ -2177,6 +2256,41 @@ pub(crate) fn store_host_message(store: &Entity<SettingsStore>, message: Value, 
     host(SettingsModalCommand::HostMessage(message), cx);
 }
 
+/// The name the window's own answers are kept under while the app runs (fields/steady.rs).
+const ANSWERS: &str = "window";
+
+/// The app's list of updates (app/updates/), as Settings > Updates and the rail's count read it.
+const UPDATES_PAYLOAD: &str = "updatesState";
+
+/// Keeps the app's latest list of updates for the first frame of the next Settings window.
+pub(crate) fn keep_updates(list: &Value) {
+    super::fields::keep_answer(ANSWERS, None, UPDATES_PAYLOAD, list.clone());
+}
+
+/// Keeps what the app asked before Settings was ever opened: Collab's component and the pages in
+/// use (page_listing.rs), so the first window's rail is complete too.
+pub(crate) fn keep_rail_answers(components: Option<&Value>, pages_in_use: Option<Value>) {
+    if let Some(item) = components.and_then(collab_payload)
+        && super::fields::last_answer::<Value>(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD).is_none()
+    {
+        super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item);
+    }
+    if let Some(answer) = pages_in_use {
+        super::page_listing::keep_pages_in_use(answer);
+    }
+}
+
+/// Collab's component in a `/api/extensionComponents` list, as the payload the store reads.
+fn collab_payload(answer: &Value) -> Option<Value> {
+    let mut item = answer["components"]
+        .as_array()?
+        .iter()
+        .find(|component| component["name"] == "collab")?
+        .clone();
+    item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+    Some(item)
+}
+
 /// The host payload kind [`refresh_collab_component`] keeps Collab's component under.
 pub(crate) const COLLAB_COMPONENT_PAYLOAD: &str = "collabComponent";
 
@@ -2193,17 +2307,10 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
         serde_json::json!({ "op": "list" }),
         Duration::from_secs(10),
         move |result, cx| {
-            let Some(mut item) = result.ok().and_then(|answer| {
-                answer["components"].as_array().and_then(|components| {
-                    components
-                        .iter()
-                        .find(|component| component["name"] == "collab")
-                        .cloned()
-                })
-            }) else {
+            let Some(item) = result.ok().as_ref().and_then(collab_payload) else {
                 return;
             };
-            item["type"] = Value::String(COLLAB_COMPONENT_PAYLOAD.to_string());
+            super::fields::keep_answer(ANSWERS, None, COLLAB_COMPONENT_PAYLOAD, item.clone());
             let _ = weak.update(cx, |store, cx| store.receive_host_payload(item, cx));
         },
         cx,
@@ -2245,7 +2352,17 @@ pub(crate) fn new_settings_store(
     cx: &mut App,
 ) -> Entity<SettingsStore> {
     let refresh_updates = host.clone();
-    let store = cx.new(|_| SettingsStore::new(host, palette, request, sidebar_state, open_forms));
+    let store = cx.new(|_| {
+        let mut store = SettingsStore::new(host, palette, request, sidebar_state, open_forms);
+        // What the app knows already stands there from the first frame; the reads below replace
+        // it in place (CDXC:Settings 2026-12-29 in fields/steady.rs).
+        for kind in [UPDATES_PAYLOAD, COLLAB_COMPONENT_PAYLOAD] {
+            if let Some(payload) = super::fields::last_answer(ANSWERS, None, kind) {
+                store.host_payloads.insert(kind.to_string(), payload);
+            }
+        }
+        store
+    });
     // The rail's Updates count needs the list before the Updates page is ever opened.
     refresh_updates(
         SettingsModalCommand::PostMessage(
@@ -2260,4 +2377,66 @@ pub(crate) fn new_settings_store(
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);
     store
+}
+
+// `test` on its own line: tooling/i18n/extract-strings.mjs takes no words from there on.
+#[cfg(test)]
+#[cfg(feature = "modal-demo-snapshot")]
+mod tests {
+    use super::super::super::native_modal_kit::ModalPalette;
+    use super::*;
+    use ghostex_i18n::Language;
+
+    #[gpui::test]
+    fn a_notice_uses_the_translation_there_is(cx: &mut gpui::TestAppContext) {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let seen = told.clone();
+        let host: SettingsModalHost = Rc::new(move |command, _| {
+            if let SettingsModalCommand::Toast {
+                title, description, ..
+            } = command
+            {
+                seen.borrow_mut().push((title, description));
+            }
+        });
+        let store = cx.new(|_| {
+            SettingsStore::new(
+                host,
+                SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                SettingsOpenRequest::default(),
+                Value::Null,
+                OpenFormMemory::from_stored(&Value::Null),
+            )
+        });
+        let mut lines = Map::new();
+        for (english, german) in [
+            ("Not saved", "Nicht gespeichert"),
+            ("Try again.", "Versuchen Sie es erneut."),
+        ] {
+            lines.insert(ghostex_i18n::string_key(english), json!(german));
+        }
+        let lines = Value::Object(lines).to_string();
+        ghostex_i18n::install_table(Language::German, "test", &lines).expect("a readable file");
+
+        // The language is one for the whole program, and another test can set it back meanwhile.
+        let told = loop {
+            ghostex_i18n::set_language(Language::German);
+            store.update(cx, |store, cx| {
+                store.toast("error", "Not saved", "Try again.", cx);
+                store.toast("error", "shop stopped", "The disk is full.", cx);
+            });
+            let told = std::mem::take(&mut *told.borrow_mut());
+            if ghostex_i18n::set_language(Language::English) {
+                break told;
+            }
+        };
+        let words = |title: &str, text: &str| (title.to_string(), text.to_string());
+        assert_eq!(
+            told,
+            [
+                words("Nicht gespeichert", "Versuchen Sie es erneut."),
+                words("shop stopped", "The disk is full."),
+            ]
+        );
+    }
 }

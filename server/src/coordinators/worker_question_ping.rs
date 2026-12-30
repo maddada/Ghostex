@@ -35,6 +35,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
+use ghostex_gx_protocol::answer_with_note;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -78,6 +79,8 @@ struct PingAsk {
     item: String,
     /// The user's answer, once given.
     answer: Option<String>,
+    /// What they wrote beside it.
+    note: String,
 }
 
 /// A worker's card that waits on an answer, as gxserver follows it.
@@ -364,8 +367,21 @@ fn selection_for(question: &SessionChatQuestion, answered: &str) -> Value {
     json!({ "indices": [], "other": given })
 }
 
+/// [`selection_for`] with the note the user wrote beside the answer, as the card's own typed words:
+/// it takes them beside its options.
+fn selection_with_note(question: &SessionChatQuestion, answered: &str, note: &str) -> Value {
+    let mut selection = selection_for(question, answered);
+    if !note.is_empty() {
+        selection["other"] = match selection["other"].as_str() {
+            Some(words) => json!(answer_with_note(words, note)),
+            None => json!(note),
+        };
+    }
+    selection
+}
+
 /// Reads `rest` as labels from `labels[from..]`, in order, joined with ", ".
-fn split_picks(
+pub(super) fn split_picks(
     rest: &str,
     labels: &[(String, usize)],
     from: usize,
@@ -561,7 +577,7 @@ fn file_pings(
                     question: place,
                     tag,
                     item,
-                    answer: None,
+                    ..PingAsk::default()
                 });
             }
             Err(error) => {
@@ -583,7 +599,7 @@ pub(crate) struct QuestionAnswerDelivery {
     thread: SessionKey,
     coordinator: SessionKey,
     prompt_key: String,
-    answers: Vec<(usize, String)>,
+    answers: Vec<PingAsk>,
 }
 
 /// Reads each Ping's state off the coordinator's work items: an answer given anywhere is taken
@@ -603,6 +619,7 @@ fn read_answers(db: &Connection, wait: &mut WaitingQuestion, items: &[super::Wor
             Some(ask) if ask.is_open() => {}
             Some(ask) if !ask.withdrawn && !ask.answered.trim().is_empty() => {
                 ping.answer = Some(ask.answered.trim().to_string());
+                ping.note = ask.answer_note.clone();
                 changed = true;
             }
             _ => ended = true,
@@ -629,11 +646,7 @@ fn delivery_of(wait: &mut WaitingQuestion) -> Option<QuestionAnswerDelivery> {
         thread: wait.thread.clone(),
         coordinator: wait.coordinator.clone(),
         prompt_key: wait.prompt_key.clone(),
-        answers: wait
-            .asks
-            .iter()
-            .map(|ask| (ask.question, ask.answer.clone().unwrap_or_default()))
-            .collect(),
+        answers: wait.asks.clone(),
     })
 }
 
@@ -648,6 +661,9 @@ pub(crate) fn sweep(
     threads: &[(SessionKey, SessionKey)],
     now_ms: i64,
 ) -> Vec<QuestionAnswerDelivery> {
+    let Ok(on_their_way) = crate::coordinator_move::on_their_way(db) else {
+        return Vec::new();
+    };
     let mut guard = store().lock().unwrap_or_else(PoisonError::into_inner);
     load(&state.paths, &mut guard);
     let store = &mut *guard;
@@ -660,6 +676,11 @@ pub(crate) fn sweep(
     let mut unread: HashSet<String> = HashSet::new();
     for (thread, coordinator) in threads {
         let id = thread_id(thread);
+        // What its coordinator keeps is packed for another computer and doesn't change here.
+        if on_their_way.contains(coordinator) {
+            unread.insert(id);
+            continue;
+        }
         // A worker whose session is gone (closed) ends its card; one that failed to read keeps it.
         let session = match sessions.get_with_hash(thread) {
             super::SessionLookup::Present {
@@ -976,6 +997,12 @@ pub(crate) fn check_worker_question_answer(
                 "This question takes one of its own answers: pick one of its buttons.",
             )));
         }
+        let note = params.get("note").and_then(Value::as_str);
+        if asked.allow_custom == Some(false) && note.is_some_and(|note| !note.trim().is_empty()) {
+            return Some(Err(DomainStateError::bad_request(
+                "This question takes only its own answers, without a note.",
+            )));
+        }
     }
     Some(Ok(()))
 }
@@ -1035,7 +1062,7 @@ pub(crate) fn take_worker_question_answer(
         .asks
         .iter()
         .find(|ping| ping.tag.eq_ignore_ascii_case(ask.tag()))
-        .and_then(|ping| ping.answer.clone())
+        .and_then(|ping| Some(answer_with_note(ping.answer.as_deref()?, &ping.note)))
         .unwrap_or_default();
     if !answered.is_empty() {
         super::record_forwarded_ask_echo(&wait.coordinator, ask.item_ref(), ask.tag(), &answered);
@@ -1089,20 +1116,25 @@ pub(crate) async fn deliver_worker_question_answer(
         release_delivery(&delivery.thread);
         return;
     };
+    // A note the card has no place for is not left out: the question is asked again.
+    let fits = |question: &BlockingQuestion| {
+        delivery.answers.iter().all(|given| {
+            let asked = question.questions.get(given.question);
+            given.note.is_empty() || asked.is_none_or(|asked| asked.allow_custom != Some(false))
+        })
+    };
     let applied = match &current {
+        Some(question) if !fits(question) => false,
         Some(question) => {
             let selections: Vec<Value> = question
                 .questions
                 .iter()
                 .enumerate()
                 .map(|(place, asked)| {
-                    let answer = delivery
-                        .answers
-                        .iter()
-                        .find(|(question, _)| *question == place)
-                        .map(|(_, answer)| answer.as_str())
-                        .unwrap_or_default();
-                    selection_for(asked, answer)
+                    let given = delivery.answers.iter().find(|ask| ask.question == place);
+                    let answer = given.and_then(|ask| ask.answer.as_deref());
+                    let note = given.map(|ask| ask.note.as_str());
+                    selection_with_note(asked, answer.unwrap_or_default(), note.unwrap_or_default())
                 })
                 .collect();
             let mut params = json!({
@@ -1191,9 +1223,9 @@ fn finish_delivery(
         let questions = current
             .map(|question| question.questions)
             .unwrap_or_default();
-        for (place, answer) in &delivery.answers {
+        for given in &delivery.answers {
             let asked = questions
-                .get(*place)
+                .get(given.question)
                 .map(|question| question.question.as_str())
                 .unwrap_or_default();
             super::record_inbox_answer_line(
@@ -1201,7 +1233,7 @@ fn finish_delivery(
                 &delivery.thread,
                 &delivery.coordinator,
                 &coordinator_title,
-                answer,
+                &answer_with_note(given.answer.as_deref().unwrap_or_default(), &given.note),
                 asked,
             );
         }

@@ -39,6 +39,8 @@ pub(crate) mod merged;
 pub(crate) mod merged_order;
 mod model;
 pub(crate) mod narrow_column;
+#[cfg(test)]
+mod opened_by_tests;
 pub(crate) mod ordering;
 mod own_rows;
 mod placed_chats;
@@ -48,7 +50,7 @@ mod project_tooltip;
 pub(crate) mod projects;
 mod reveal;
 pub(crate) mod rows;
-mod same_project;
+pub(crate) mod same_project;
 mod sections;
 #[cfg(test)]
 mod session_notes_tests;
@@ -135,6 +137,7 @@ pub use machine_switch::{
 pub use machine_tab_layout::{
     machine_tab_layout, machine_tab_reveal_offset, machine_tabs_out_of_view, MachineTabLayout,
 };
+pub use machines::{finished_turn_waits_for_crew, ghostex_ai_status};
 pub use merged_order::MergedProjectRow;
 pub use model::{RetiredSidebarCache, SidebarUpdateWork, SidebarViewModel};
 pub use narrow_column::{
@@ -176,7 +179,7 @@ pub use view::{
     MachineTabView, NeedsYou, OrderItem, OrderKind, ProjectContextView, ProjectCopy,
     RemoteMachineView, RowNesting, RowWorktree, SectionView, SessionMenuFacts, SessionRow,
     SessionTiming, SessionView, ShowAllProjectsRow, SidebarView, SpaceFirstProject, SpaceSavedIcon,
-    SpaceView, ThreadTally, WorktreeView, RENAME_SHAKE_FRESH_MS,
+    SpaceView, ThreadTally, TileStatus, WorktreeView, RENAME_SHAKE_FRESH_MS,
 };
 pub use work::{
     CleanupKept, CoordinatorMergedWorktree, CoordinatorMergedWorktrees, SessionWork,

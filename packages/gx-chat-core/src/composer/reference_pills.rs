@@ -519,7 +519,7 @@ fn is_word_byte(byte: u8) -> bool {
 }
 
 /// `value.replace(/:\d+(?::\d+)?$/, '')`.
-fn without_position(value: &str) -> &str {
+pub(crate) fn without_position(value: &str) -> &str {
     let trimmed = strip_digit_group(value);
     match trimmed {
         Some(rest) => strip_digit_group(rest).unwrap_or(rest),

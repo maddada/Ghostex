@@ -648,7 +648,7 @@ impl GhostexGpuiApp {
             );
             body = body.child(muted(label))
                 .child(muted(access_status))
-                .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. Turn off Agent access in Saved computers to block those links too."));
+                .child(muted("Remove pair closes both paths. If this pair is off, removing it can restore agent access through a separately approved connection. To block those links too, click the computer and turn off Agents can use it."));
             if row["other"].is_string()
                 && let Some(saved) = pc
                     .iter()

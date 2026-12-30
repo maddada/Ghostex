@@ -2,7 +2,7 @@
 //! folder on it.
 use super::super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, card_inset, computer_dropdown,
-    settings_button, settings_section, settings_text_input,
+    settings_button, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -63,7 +63,7 @@ impl MediaGenTab {
                 rows.push(self.folder_form(p, media, window, cx));
             }
         }
-        settings_section(p, "Where everything is kept", None, None, rows)
+        self.card(p, "Where everything is kept", None, rows)
     }
 
     /// The computers to choose from; `None` while there is only this one.
@@ -104,8 +104,9 @@ impl MediaGenTab {
             SAVE_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if let Err(error) = result {
-                        page.toast_error("The computer wasn't changed", &error, cx);
+                    match result {
+                        Ok(_) => page.acted = true,
+                        Err(error) => page.toast_error("The computer wasn't changed", &error, cx),
                     }
                     page.reload(cx);
                 });
@@ -178,15 +179,15 @@ impl MediaGenTab {
             |page: &mut Self, _window, cx| page.save_folder(cx),
             cx,
         );
-        let place = media.keeper();
         card_inset(
             v_flex()
                 .w_full()
                 .gap(px(10.0))
                 .child(quiet(
                     p,
-                    format!(
-                        "A folder on {place} for new pictures, videos and sounds. The ones you have stay where they are."
+                    ghostex_i18n::tr_args(
+                        "A folder on {computer} for new pictures, videos and sounds. The ones you have stay where they are.",
+                        &[("computer", &media.keeper())],
                     ),
                 ))
                 .child(
@@ -243,11 +244,11 @@ impl MediaGenTab {
 
 fn computer_options(main: &MainComputer) -> Vec<ComputerOption> {
     let auto = main.sync_main.as_ref().map_or_else(
-        || ghostex_i18n::tr("this computer").to_string(),
-        |computer| computer.name.clone(),
+        || ghostex_i18n::tr("Auto (this computer)").to_string(),
+        |main| ghostex_i18n::tr_args("Auto ({computer})", &[("computer", &main.name)]),
     );
     let mut options = vec![
-        ComputerOption::choice("auto", format!("Auto ({auto})")),
+        ComputerOption::choice("auto", auto),
         // This computer first, whatever the answer's order is.
         ComputerOption {
             id: "this".to_string(),
@@ -268,7 +269,7 @@ fn computer_options(main: &MainComputer) -> Vec<ComputerOption> {
                 name: if choice.connected {
                     choice.name.clone()
                 } else {
-                    format!("{} (offline)", choice.name)
+                    ghostex_i18n::tr_args("{name} (offline)", &[("name", &choice.name)])
                 },
                 icon: Some(crate::app::gx_chat::session_directory::computer_icon(
                     &choice.server_id,

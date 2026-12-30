@@ -28,6 +28,8 @@ mod hub_setup;
 mod hub_wizard;
 mod hubs;
 mod hubs_intro;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod kept_tests;
 mod list;
 mod long_token;
 mod manager;
@@ -38,6 +40,7 @@ mod preview;
 mod remembered_form;
 mod rows;
 mod rules;
+mod settled;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
 mod sign_ins;
@@ -68,6 +71,7 @@ use helper_tools::HelperToolsState;
 use manager::SetupDraft;
 use overview::AccountsView;
 use serde_json::{Value, json};
+use settled::Notice;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -167,6 +171,8 @@ pub(crate) struct AccountsTab {
     change_access: bool,
     /// The page shown while no focused pane is open (`overview.rs`).
     pub(crate) view: AccountsView,
+    /// Where the accounts and the notices stand while the page is open (`settled.rs`).
+    pub(crate) settled: settled::Settled,
     /// The agent whose rules More rules shows.
     pub(crate) rules_provider: &'static str,
     /// The agents whose Install & sign in waits for its install to open the browser.
@@ -174,6 +180,9 @@ pub(crate) struct AccountsTab {
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
     pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    /// The rows drawn in an account's Sign-ins since its page opened. They stay until it is opened
+    /// again, whatever the answers say (`computers.rs`, `long_token.rs`).
+    pub(crate) sign_in_rows: HashSet<String>,
     /// The Claude accounts' one-year tokens, one account at a time (`long_token.rs`).
     long_tokens: long_token::LongTokens,
     /// Sign in to Claude once a year, all accounts and computers at once (`year_sign_in.rs`).
@@ -316,11 +325,13 @@ impl AccountsTab {
             sign_ins_details: false,
             change_access: false,
             view: AccountsView::Overview,
+            settled: Default::default(),
             rules_provider: "claude",
             install_then_sign_in: HashSet::new(),
             computer_reads: HashMap::new(),
+            sign_in_rows: HashSet::new(),
             long_tokens: Default::default(),
-            year: Default::default(),
+            year: year_state::YearSignIn::remembered(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -371,27 +382,47 @@ impl AccountsTab {
         page
     }
 
-    /// Once the accounts are read, starts the sign-in a Reconnect outside the page asked for. An
-    /// account that needs none (signed in again meanwhile) or is gone just shows.
+    /// Once this visit has read the accounts, starts the sign-in a Reconnect outside the page asked
+    /// for. An account that needs none (signed in again meanwhile) or is gone just shows, and the
+    /// request ends when the user leaves the account's page.
     fn start_pending_reconnect(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.pending_reconnect.as_ref() else {
             return;
         };
-        let Some(data) = self.client.read(cx).data.as_ref() else {
+        if !matches!(&self.pane, Some(Pane::Account(shown)) if shown == id) {
+            self.pending_reconnect = None;
+            return;
+        }
+        let client = self.client.read(cx);
+        let Some(data) = client.data.as_ref().filter(|_| client.answered) else {
             return;
         };
-        let account = data.accounts().into_iter().find(|account| {
-            account.id() == *id && (account.needs_sign_in() || account.on_token_since().is_some())
-        });
+        let account = data
+            .accounts()
+            .into_iter()
+            .find(|account| account.id() == *id);
+        // A Cursor or Copilot account's first answer can be that it is still being read.
+        if account
+            .as_ref()
+            .is_some_and(|account| account.status() == "loading")
+        {
+            return;
+        }
+        let account =
+            account.filter(|account| account.needs_sign_in() || account.on_token_since().is_some());
         self.pending_reconnect = None;
         match account {
             // A Cursor, Antigravity or Copilot account signs in through its own flow (its Sign in again).
-            Some(account) if account.usage_only() => {
-                self.start_usage_sign_in(&account.provider(), Some(account.id()), cx)
-            }
+            Some(account) if account.usage_only() => self.reconnect_usage_account(&account, cx),
             Some(account) => self.start_reconnect(&account, cx),
             None => {}
         }
+    }
+
+    /// The computer the page shows, for an answer to check that it still does when it arrives:
+    /// one that was asked for on the computer shown before is dropped.
+    pub(crate) fn shown_computer(&self, cx: &App) -> Option<String> {
+        self.client.read(cx).machine().map(str::to_string)
     }
 
     /// The saved name of the remote machine the page shows, `None` for this computer.
@@ -420,10 +451,15 @@ impl AccountsTab {
             self.duplicate = None;
             self.connected = None;
             self.flows.clear();
-            self.cli_login = None;
+            self.leave_cli_login_step(cx);
+            // Each computer has an Antigravity sign-in of its own.
+            self.usage_sign_in = None;
+            self.antigravity_sign_in = None;
+            self.antigravity_looked = None;
             self.install_then_sign_in.clear();
             self.editors.clear();
             self.setups.clear();
+            self.settled.forget();
             self.open_menu = None;
             self.hub_oauth = None;
             self.hub_account_remove = None;
@@ -474,11 +510,12 @@ impl AccountsTab {
                 &p,
                 Some(super::super::fields::ListItemStatus::Warning),
                 None,
-                format!("Can't reach {name} right now"),
+                ghostex_i18n::tr_args("Can't reach {computer} right now", &[("computer", name)]),
                 Some(
                     div()
-                        .child(format!(
-                            "Its accounts sign in there. Reconnect them in Ghostex on {name}, or come back once it's connected."
+                        .child(ghostex_i18n::tr_args(
+                            "Its accounts sign in there. Reconnect them in Ghostex on {computer}, or come back once it's connected.",
+                            &[("computer", name)],
                         ))
                         .into_any_element(),
                 ),
@@ -517,6 +554,8 @@ impl AccountsTab {
             }
             return;
         }
+        self.settled.forget();
+        self.sign_in_rows.clear();
         sign_in_watch::stop();
         // The machine picker and the can't-reach line need the machines' connection states.
         super::machine_picker::request_machine_states(&self.store, cx);
@@ -537,6 +576,11 @@ impl AccountsTab {
             }
         }));
         self.load_helper_tools(false, false, cx);
+        // With the accounts, not once they are drawn: its card stands above them.
+        if !self.sign_ins_denied(cx) && !self.store.read(cx).request().air {
+            self.year.visit(cx);
+            self.read_year(cx);
+        }
     }
 
     /// The manager's watch: the sign-in in progress, and a finished one highlights and opens its
@@ -869,31 +913,54 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// `None` when it has no rows (accounts read, nothing to set up): an empty block only left a gap
-    /// above the next section.
-    fn render_accounts_section(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The notices above the lists there would be now.
+    fn settle_page(&mut self, cx: &mut Context<Self>) {
+        let client = self.client.read(cx);
+        // What was known the last time doesn't say yet who needs the user now.
+        let Some(data) = client.data.clone().filter(|_| client.answered) else {
+            return;
+        };
+        let mut notices = Vec::new();
+        if self.year.answer.is_some() {
+            notices.push(Notice::Year);
+        }
+        for provider in data::PROVIDERS {
+            if self.helper_setup_needed(provider, cx).is_some() {
+                notices.push(Notice::Setup(provider));
+            }
+            if self.flow_active(&format!("setup:{provider}:new")) {
+                notices.push(Notice::Waiting(provider));
+            }
+        }
+        self.settled.settle(&data, notices);
+    }
+
+    /// The setup rows and a failed read, `top` those above the lists, else those that came once the
+    /// lists stood. `None` when it has no rows (accounts read, nothing to set up): an empty block
+    /// only left a gap above the next section.
+    fn render_accounts_section(&mut self, top: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let hide = self.hide_emails(cx);
-        let (connected, data, error, busy) = {
+        let (connected, data, error, reading) = {
             let client = self.client.read(cx);
+            let waits_for_year = self.waits_for_year(cx);
             (
                 client.connected(cx),
-                client.data.is_some(),
+                client.data.is_some() && !waits_for_year,
                 client.error.clone(),
-                client.busy,
+                client.busy || client.refreshing || waits_for_year,
             )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if connected && data {
-            let setup = self.render_helper_setup_rows(&p, cx);
-            rows.splice(0..0, setup);
+            rows.extend(self.render_helper_setup_rows(&p, top, cx));
         }
-        if !connected {
+        if !connected && top {
             rows.push(settings_list_item(
                 &p,
                 None,
                 None,
-                "No computer connected",
+                ghostex_i18n::tr("No computer connected"),
                 Some(
                     div()
                         .child(ghostex_i18n::tr(
@@ -904,7 +971,8 @@ impl AccountsTab {
                 None,
             ));
         }
-        if connected && !error.is_empty() {
+        // The accounts read before stay, and this stands under them.
+        if connected && !error.is_empty() && data != top {
             let retry = settings_sized_button(
                 &p,
                 "accounts-try-again",
@@ -924,19 +992,19 @@ impl AccountsTab {
                 &p,
                 Some(super::super::fields::ListItemStatus::Warning),
                 None,
-                "Accounts could not be read",
+                ghostex_i18n::tr("Accounts could not be read"),
                 // The reason in plain words; the CLI's own text ("cswap list failed: …") only
                 // under Details (User, Q2021 on the remote tile audit page).
                 Some(
                     gpui_component::v_flex()
                         .gap(gpui::px(4.0))
-                        .child(div().child(
+                        .child(div().child(ghostex_i18n::tr(
                             if error.to_ascii_lowercase().contains("permission denied") {
                                 "Ghostex wasn't allowed to read your saved accounts."
                             } else {
                                 "Ghostex couldn't read your saved accounts."
                             },
-                        ))
+                        )))
                         .child(super::super::fields::notice::raw_details(
                             &p,
                             "accounts-read-error",
@@ -948,22 +1016,33 @@ impl AccountsTab {
                 Some(retry),
             ));
         }
-        if connected && !data && error.is_empty() {
+        if connected && !data && error.is_empty() && top {
+            if reading {
+                return Some(reading_line(&p));
+            }
             rows.push(settings_list_item(
                 &p,
                 None,
                 None,
-                if busy {
-                    "Reading saved accounts and usage…"
-                } else {
-                    "Account information is unavailable."
-                },
+                ghostex_i18n::tr("Account information is unavailable."),
                 None,
                 None,
             ));
         }
         settings_section(&p, "Setup", None, None, rows).map(IntoElement::into_any_element)
     }
+}
+
+/// Where the first heading comes, as high as one. No heading of its own: which section stands first
+/// is known only with the answers, and one drawn before would have to give its place away.
+fn reading_line(p: &super::super::palette::SettingsPalette) -> AnyElement {
+    div()
+        .px(gpui::px(2.0))
+        .text_size(gpui::px(13.0))
+        .line_height(gpui::px(20.8))
+        .text_color(p.muted)
+        .child(ghostex_i18n::tr("Reading saved accounts and usage…"))
+        .into_any_element()
 }
 
 impl Render for AccountsTab {
@@ -1081,7 +1160,16 @@ impl Render for AccountsTab {
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
         // Antigravity stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
-        let data = self.client.read(cx).data.clone();
+        let waits_for_year = self.waits_for_year(cx);
+        if waits_for_year {
+            self.read_year(cx);
+        }
+        let data = self
+            .client
+            .read(cx)
+            .data
+            .clone()
+            .filter(|_| !waits_for_year);
         let providers = self.sign_in_providers(cx);
         // A denial can arrive from another computer while this page is open.
         if denied {
@@ -1102,7 +1190,14 @@ impl Render for AccountsTab {
             .as_ref()
             .and_then(|data| self.effective_pane(data, providers));
         let view = self.view;
-        if focused.is_none() || searching {
+        // Opened on an account: its page's frame stands while the accounts are read.
+        let opening = data.is_none() && self.pane.is_some() && !searching;
+        if opening {
+            let reading = self.render_accounts_section(true, cx);
+            let body = div().w_full().children(reading).into_any_element();
+            let frame = self.render_focused(&p, None, body, cx);
+            blocks.push(PageBlock::section("accounts-focused", frame));
+        } else if focused.is_none() || searching {
             let fresh = !denied
                 && view == AccountsView::Overview
                 && data.as_ref().is_some_and(|data| {
@@ -1115,18 +1210,23 @@ impl Render for AccountsTab {
             blocks.push(PageBlock::plain(self.render_toolbar(&p, fresh, cx)));
         }
         match (&focused, &data) {
+            _ if opening => {}
             (Some(pane), Some(data)) if !searching => {
                 let focused = self.render_focused_pane(&p, pane.clone(), data, window, cx);
                 blocks.push(PageBlock::section("accounts-focused", focused));
             }
             _ => {
+                let overview = view == AccountsView::Overview;
+                if overview {
+                    self.settle_page(cx);
+                }
                 if !denied
-                    && matches!(view, overview::AccountsView::Overview)
-                    && let Some(section) = self.render_accounts_section(cx)
+                    && overview
+                    && let Some(section) = self.render_accounts_section(true, cx)
                 {
                     blocks.push(PageBlock::section("accounts", section));
                 }
-                if denied && matches!(view, overview::AccountsView::Overview) {
+                if denied && overview {
                     blocks.push(PageBlock::section(
                         "accounts-access-off",
                         self.render_access_off_section(&p, cx),
@@ -1148,6 +1248,15 @@ impl Render for AccountsTab {
                 };
                 for (anchor, element) in sections {
                     blocks.push(PageBlock::section(anchor, element));
+                }
+                if !denied && overview {
+                    let late = [
+                        ("accounts-waiting", self.render_late_sign_ins(&p, cx)),
+                        ("accounts-late", self.render_accounts_section(false, cx)),
+                    ];
+                    for (anchor, section) in late {
+                        blocks.extend(section.map(|section| PageBlock::section(anchor, section)));
+                    }
                 }
             }
         }

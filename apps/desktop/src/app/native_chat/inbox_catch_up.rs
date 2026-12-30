@@ -1391,10 +1391,21 @@ fn catch_up_row_card(
                         .size(px(14.0 * s))
                         .text_color(color),
                 )
+                .children(super::row_rest::rating_mark(
+                    "catch-up-rating",
+                    row,
+                    px(PROSE_SIZE * s),
+                    p.foreground,
+                    p.card_muted,
+                    p.light,
+                ))
                 .when(!availability.is_empty(), |line| {
                     line.child(NativeChatView::status_availability_badge(&availability, p))
                 })
-                .child(div().flex_1().min_w_0().truncate().child(from.to_string()))
+                .child(
+                    (div().flex_1().min_w_0().truncate())
+                        .child(super::row_rest::without_rating(row, from).to_string()),
+                )
                 .when(!age.is_empty(), |line| {
                     line.child(div().flex_shrink_0().child(age.to_string()))
                 }),

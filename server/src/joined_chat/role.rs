@@ -105,6 +105,19 @@ impl Role {
         }
     }
 
+    /// Why this coordinator can't go to another computer either: it is also something that stays.
+    pub(crate) fn keeps_a_coordinator_here(&self) -> Option<&'static str> {
+        if self.chief {
+            Some("Ghostex AI's chat stays on its computer.")
+        } else if self.bot.is_some() {
+            Some("A GBot's chat stays with the GBot.")
+        } else if self.thread.is_some() || self.remote_thread {
+            Some("This coordinator works for another one, which leads it on this computer.")
+        } else {
+            None
+        }
+    }
+
     fn is_plain(&self) -> bool {
         !self.chief
             && !self.coordinator

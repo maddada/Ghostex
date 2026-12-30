@@ -16,10 +16,14 @@
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
 //! `sounds-downloading` and `sounds-failed` are Settings › Notifications after a sound that isn't here was played.
-//! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open.
+//! `about-reset-confirm` is Settings › About with the Reset all settings? confirmation open;
+//! `-main` and `-shared` while other computers share settings, with a main computer and without.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_GLASS=1` previews the frosted palette.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH=<points>` opens the dialog narrower or wider than its
 //! base 900 (before the app's enlargement), to check a page at another window width.
+//! `GHOSTEX_NATIVE_MODAL_DEMO_ANSWERS_MS=<ms>` lets every answer a page waits for come that long
+//! after the one before it, to see what the page draws until then and that nothing moves
+//! (late_answers.rs, which also names answers that come last or never).
 //! `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS='{"actionsHidden":false}'` merges saved settings over the
 //! state's (a built-in extension switched on or off, for example).
 use super::settings_modal::model::SettingsModalHost;
@@ -30,6 +34,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod late_answers;
 #[path = "settings_browser_profiles.rs"]
 mod settings_browser_profiles;
 #[path = "settings_cloud_boxes.rs"]
@@ -200,6 +205,12 @@ fn deliver(slot: &Slot, payload: Value, cx: &mut App) {
     });
 }
 
+/// [`deliver`] for an answer to something the page asked, which may come late (late_answers.rs).
+fn deliver_in_turn(slot: &Slot, payload: Value, cx: &mut App) {
+    let slot = slot.clone();
+    late_answers::deliver(&payload.clone(), cx, move |cx| deliver(&slot, payload, cx));
+}
+
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.clone();
     let settings = Rc::new(RefCell::new(story_settings(&state)));
@@ -265,29 +276,29 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             SettingsModalCommand::PostMessage(message) => {
                 eprintln!("post: {message}");
                 for payload in settings_f2::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_e::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_browser_profiles::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_web_runtime::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_machines::answers(&message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 for payload in settings_updates::answers(&host_state, &message) {
-                    deliver(&host_slot, payload, cx);
+                    deliver_in_turn(&host_slot, payload, cx);
                 }
                 let scripts = settings_voice::script(&host_state, &message)
                     .into_iter()
                     .chain(settings_mac_permissions::script(&host_state, &message));
                 for (delay, payload) in scripts {
                     if delay == 0 {
-                        deliver(&host_slot, payload, cx);
+                        deliver_in_turn(&host_slot, payload, cx);
                         continue;
                     }
                     let slot = host_slot.clone();
@@ -314,6 +325,15 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                if late_answers::never(&path, &params) {
+                    return;
+                }
+                let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
@@ -396,10 +416,28 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                if let Some(answer) = settings_sync::reset_stand_in(&host_state) {
+                    cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
                 if air()
                     && let Some(answer) = settings_sync::main_computer_stand_in(&path, &params)
                 {
                     cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
+                // Settings > Notifications' Muted list, longer than the room it keeps while it is read.
+                if path == "/api/readInbox" {
+                    let muted = json!({
+                        "mutedSpaces": [
+                            { "spaceId": "side", "name": "Side projects", "projectIds": ["a", "b", "c"] },
+                        ],
+                        "projects": [
+                            { "projectId": "a", "name": "Tiny Boats", "muted": true },
+                            { "projectId": "d", "name": "Harbour Shop", "muted": true },
+                        ],
+                    });
+                    cx.defer(move |cx| reply(Ok(muted), cx));
                     return;
                 }
                 if path == "/api/telemetryPreview" {
@@ -449,7 +487,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 if path == "/api/readSettingsPagesInUse" {
                     let pages = json!({
                         "autopilot": false, "computerUse": false, "dictation": false,
-                        "grokBot": false, "mediaGen": false, "secrets": false, "sharing": false,
+                        "grokBot": false,
+                        "mediaGen": host_state.starts_with("media-gen") && host_state != "media-gen-start", "secrets": false, "sharing": false,
                         "storage": false, "sync": false, "voiceAgent": false,
                     });
                     cx.defer(move |cx| reply(Ok(json!({ "pages": pages })), cx));
@@ -532,6 +571,15 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 reply,
                 ..
             } => {
+                if late_answers::never(&path, &params) {
+                    return;
+                }
+                let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
                 }
@@ -609,6 +657,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 cx.defer(move |cx| reply(result, cx));
             }
             SettingsModalCommand::DefaultAgent { reply, .. } => {
+                let reply = late_answers::reply("defaultAgent", &Value::Null, reply);
                 cx.defer(move |cx| reply(Default::default(), cx));
             }
             SettingsModalCommand::CopyToClipboard(text) => eprintln!("copy: {text}"),
@@ -633,6 +682,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 level,
                 title,
                 description,
+                ..
             } => {
                 eprintln!("toast {level}: {title} - {description}")
             }
@@ -682,6 +732,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
         // Settings > About with its Reset all settings? confirmation or telemetry preview open.
         "about-reset-confirm"
+        | "about-reset-confirm-main"
+        | "about-reset-confirm-shared"
         | "about-telemetry-preview"
         | "about-telemetry-preview-weekly"
         | "about-telemetry-preview-off" => json!({ "initialTab": "about" }),
@@ -769,7 +821,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     {
         request.open_select = Some("settings-machine-picker".to_string());
     }
-    request.gxserver_rpc_available = if settings_sync::owns(&state) {
+    request.gxserver_rpc_available = if settings_sync::reset_stand_in(&state).is_some() {
+        true
+    } else if settings_sync::owns(&state) {
         settings_sync::gxserver_rpc_available()
     } else if settings_workspaces::owns(&state)
         || settings_machines::owns(&state)
@@ -820,6 +874,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
         .parse::<f32>()
         .unwrap_or(base_height);
+    // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
+    // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
+    let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
+    settings_f1::prepare(&state, app_asked);
+    if settings_sync::gxserver_rpc_available()
+        && app_asked
+        && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
+    {
+        super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
+    }
     let (window, view) = super::open_settings_dialog_window(
         width,
         height,
@@ -827,6 +891,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         cx,
     );
     settings_f2::after_open(window, cx);
+    late_answers::reopen(view.clone(), cx);
     *slot.borrow_mut() = Some((window, view));
     for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
         deliver(&slot, payload, cx);

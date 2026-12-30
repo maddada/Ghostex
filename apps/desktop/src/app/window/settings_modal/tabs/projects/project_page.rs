@@ -10,7 +10,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_section};
 use super::items::{ProjectItem, parent_of, project_icon, worktree_label};
 use super::own_values::OwnValue;
-use super::{ProjectsTab, linear_key, views};
+use super::{ProjectsTab, leads, linear_key, views};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
@@ -27,7 +27,7 @@ const CLOUD_BOX_SECTION: &str = "projectCloudBox";
 pub(super) fn is_project_section(section: &str) -> bool {
     matches!(
         section,
-        SETTINGS_SECTION | CLOUD_BOX_SECTION | "issuesWorkflow"
+        SETTINGS_SECTION | CLOUD_BOX_SECTION | leads::SECTION | "issuesWorkflow"
     )
 }
 
@@ -36,7 +36,12 @@ pub(super) fn is_project_section(section: &str) -> bool {
 pub(super) enum Change {
     Value(OwnValue),
     LinearKey,
-    View { id: String, name: String },
+    View {
+        id: String,
+        name: String,
+    },
+    /// Leads are on for it (leads.rs).
+    Leads,
 }
 
 impl Change {
@@ -46,6 +51,7 @@ impl Change {
             Self::Value(value) => ghostex_i18n::tr(value.label()).to_string(),
             Self::LinearKey => ghostex_i18n::tr(linear_key::LABEL).to_string(),
             Self::View { name, .. } => ghostex_i18n::tr_args("{name} view", &[("name", name)]),
+            Self::Leads => ghostex_i18n::tr("Leads").to_string(),
         }
     }
 }
@@ -98,6 +104,7 @@ impl ProjectsTab {
                 .into_iter()
                 .map(|(id, name)| Change::View { id, name }),
         );
+        changes.extend(self.leads_on(&project.project_id).then_some(Change::Leads));
         changes
     }
 
@@ -109,11 +116,14 @@ impl ProjectsTab {
                 Change::Value(value) => self.save_own_value(project, *value, "", cx),
                 Change::LinearKey => self.remove_own_linear_key(project.project_id.clone(), cx),
                 Change::View { id, .. } => views.push(id.clone()),
+                Change::Leads => self.set_leads(project.project_id.clone(), false, cx),
             }
         }
         self.put_views_back(&views, &project.project_id, cx);
     }
 
+    /// The page's blocks, whether more is to come (then nothing may stand below them yet), and the
+    /// Power User Flags for the page's very end.
     /// `alone`: it is the only project, so there is no list to go back to and nothing to share with.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_blocks(
@@ -127,7 +137,7 @@ impl ProjectsTab {
         beads_on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<PageBlock> {
+    ) -> (Vec<PageBlock>, bool, Vec<PageBlock>) {
         self.read_setup_file(&project.project_id, cx);
         let changes = self.changes(projects, project, custom_views, beads_on);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
@@ -137,12 +147,6 @@ impl ProjectsTab {
         } else {
             Default::default()
         };
-        // Something wrong is said first, above the group it is about.
-        blocks.extend(
-            cloud_box
-                .notice
-                .map(|notice| PageBlock::section("projectNotice", notice)),
-        );
         if shows(SETTINGS_SECTION) {
             let mut rows = Vec::new();
             let mut row = |tab: &mut Self, value: OwnValue, cx: &mut Context<Self>| {
@@ -169,11 +173,22 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section(SETTINGS_SECTION, section)),
             );
         }
+        // Something wrong is said right above the group it is about: it comes with an answer, and
+        // nothing that comes later goes in at the top of a page (CDXC:Settings 2026-12-29 in
+        // fields/steady.rs).
+        blocks.extend(
+            cloud_box
+                .notice
+                .map(|notice| PageBlock::section("projectNotice", notice)),
+        );
         blocks.extend(
             cloud_box
                 .section
                 .map(|section| PageBlock::section(CLOUD_BOX_SECTION, section)),
         );
+        if cloud_box.unread {
+            return (blocks, true, Vec::new());
+        }
         // The custom views have no catalog rows: a search shows them only when it names the page.
         if !search.tab.is_searching || search.tab.group_title_matches {
             let rows = self.view_rows(p, projects, project, alone, custom_views, window, cx);
@@ -182,7 +197,13 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section("projectViews", section)),
             );
         }
-        blocks
+        let flags = if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
+            let worktree = parent_of(projects, project).is_some();
+            self.flag_blocks(p, project, worktree, cx)
+        } else {
+            Vec::new()
+        };
+        (blocks, false, flags)
     }
 
     fn project_header(

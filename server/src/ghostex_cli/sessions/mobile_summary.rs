@@ -1103,6 +1103,12 @@ fn to_mobile_session_summary(session: &Value) -> Value {
     insert_js(&mut map, "coordinatorRole", &[s("coordinatorRole")]);
     // Its project's main coordinator (coordinators/main_coordinator.rs): the phone's "Main" tag.
     insert_js(&mut map, "isMainCoordinator", &[s("isMainCoordinator")]);
+    // When the user picked it: the phone's one crown per project goes by it (apps/mobile/app/src/contract/oneMainCoordinator.ts).
+    insert_js(
+        &mut map,
+        "mainCoordinatorPickedAt",
+        &[s("mainCoordinatorPickedAt")],
+    );
     // The phone's session search leaves a coordinator's thread out, also one a coordinator on
     // another computer started here (CDXC:Coordinators 2026-12-05 DECISION in coordinators/user_lists.rs).
     insert_js(

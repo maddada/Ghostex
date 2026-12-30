@@ -12,10 +12,11 @@
 //!   - Warning or error card beneath the row if Core Audio still needs a reload or an action fails.
 
 use super::super::super::fields::{
-    RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
+    Off, RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
 };
 use super::RemoteTab;
 use super::style::*;
+use super::your_devices::Answer;
 use ghostex_gx_protocol::remote_screen::RemoteScreenMicDriver;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px,
@@ -23,10 +24,12 @@ use gpui::{
 use gpui_component::h_flex;
 use serde::Deserialize;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(super) const MIC_SETTING: &str = "remoteScreenMic";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the page waits for the microphone before it draws the rows around it.
+const WAITS_FOR: Duration = Duration::from_secs(3);
 /// Install/reload/uninstall waits on the user's macOS administrator password dialog.
 const DRIVER_ACTION_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -67,6 +70,24 @@ pub(crate) struct RemoteScreenMicView {
     pub(super) busy: Option<MicDriverBusy>,
     /// Inline warning or error card beneath the driver row.
     pub(super) notice: Option<MicDriverNotice>,
+    /// Since when its first answer is waited for.
+    asked: Option<Instant>,
+    /// Its last read failed.
+    failed: bool,
+}
+
+impl RemoteScreenMicView {
+    /// Whether its row is as high as it stays, or was waited for long enough: a row that comes
+    /// later pushes those under it.
+    pub(super) fn stands(&self) -> bool {
+        let waits = self.asked.is_some_and(|at| at.elapsed() < WAITS_FOR);
+        self.driver.is_some() || self.failed || !waits
+    }
+
+    /// Whether the page can open with its row the next time: it is known, or there is none.
+    pub(super) fn is_known(&self) -> bool {
+        self.driver.is_some() || self.asked.is_none()
+    }
 }
 
 impl RemoteTab {
@@ -105,7 +126,7 @@ impl RemoteTab {
             .status
             .as_ref()
             .is_some_and(|status| status.platform == "macos");
-        if shown || (mac && self.remote_screen_mic.driver.is_none()) {
+        if shown || (mac && !self.is_fresh(Answer::Microphone)) {
             self.refresh_remote_screen_mic(cx);
         }
     }
@@ -115,16 +136,30 @@ impl RemoteTab {
         if !self.rpc_available(cx) {
             return;
         }
+        if self.remote_screen_mic.asked.is_none() {
+            self.remote_screen_mic.asked = Some(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WAITS_FOR).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         self.rpc(
             "/api/remoteScreenMicStatus",
             json!({}),
             STATUS_TIMEOUT,
             cx,
             |this, answer, cx| {
-                if let Ok(driver) = answer.and_then(|value| {
+                let driver = answer.and_then(|value| {
                     serde_json::from_value::<RemoteScreenMicDriver>(value)
                         .map_err(|e| e.to_string())
-                }) {
+                });
+                this.remote_screen_mic.failed = driver.is_err();
+                if driver.is_err() {
+                    this.unread.insert(Answer::Microphone);
+                }
+                if let Ok(driver) = driver {
+                    this.answered(Answer::Microphone);
                     // Only clear an existing warning/error notice when the driver transitions from
                     // not-loaded to loaded; otherwise a failed Update/Remove over an already-loaded
                     // driver would have its error card immediately wiped by the post-action refresh.
@@ -146,10 +181,10 @@ impl RemoteTab {
                         .as_deref()
                         .is_some_and(|state| state.starts_with("remote-screen"))
                     {
-                        this.scroll_to_folds_after_layout();
+                        this.scroll_to("remoteScreen", cx);
                     }
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
     }
@@ -347,7 +382,7 @@ fn driver_button(
     id: &'static str,
     label: &'static str,
     running: bool,
-    disabled: bool,
+    disabled: Off,
     reason: Option<SharedString>,
     press: fn(&mut RemoteTab, &mut Context<RemoteTab>),
     cx: &mut Context<RemoteTab>,
@@ -371,7 +406,8 @@ fn driver_sub_row(
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let busy = tab.remote_screen_mic.busy;
-    let is_busy = busy.is_some();
+    // Nothing is changed from what was remembered of the last time.
+    let off = tab.waits_for(Answer::Microphone, cx).or(busy.is_some());
     let driver = tab.remote_screen_mic.driver.as_ref();
     let platform = driver
         .map(|driver| driver.platform.as_str())
@@ -385,7 +421,7 @@ fn driver_sub_row(
             "remote-screen-mic-remove",
             "Remove",
             busy == Some(MicDriverBusy::Removing),
-            is_busy,
+            off,
             None,
             RemoteTab::uninstall_remote_screen_mic,
             cx,
@@ -397,7 +433,7 @@ fn driver_sub_row(
             "remote-screen-mic-update",
             "Update",
             busy == Some(MicDriverBusy::Installing),
-            is_busy,
+            off,
             None,
             RemoteTab::install_remote_screen_mic,
             cx,
@@ -470,7 +506,7 @@ fn driver_sub_row(
                     "remote-screen-mic-reload",
                     "Restart sound",
                     busy == Some(MicDriverBusy::Reloading),
-                    is_busy,
+                    off,
                     None,
                     RemoteTab::reload_remote_screen_mic,
                     cx,
@@ -491,7 +527,7 @@ fn driver_sub_row(
                     "remote-screen-mic-install",
                     "Install",
                     busy == Some(MicDriverBusy::Installing),
-                    is_busy || !driver.driver_bundled,
+                    off.or(!driver.driver_bundled),
                     (!driver.driver_bundled)
                         .then(|| "This version of Ghostex doesn't include it.".into()),
                     RemoteTab::install_remote_screen_mic,
@@ -522,4 +558,29 @@ fn driver_sub_row(
         .children(value.map(|value| value_text(t, value).mr(px(4.0))))
         .children(buttons);
     editor_row(&t.p, "remoteScreenMicDriver", spec, end.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rows_around_the_microphone_wait_for_it_but_not_for_long() {
+        let mut view = RemoteScreenMicView::default();
+        assert!(view.stands() && view.is_known());
+
+        view.asked = Some(Instant::now());
+        assert!(!view.stands() && !view.is_known());
+
+        view.failed = true;
+        assert!(view.stands() && !view.is_known());
+
+        view.failed = false;
+        view.driver = Some(RemoteScreenMicDriver::default());
+        assert!(view.stands() && view.is_known());
+
+        view.driver = None;
+        view.asked = Instant::now().checked_sub(WAITS_FOR);
+        assert!(view.stands());
+    }
 }

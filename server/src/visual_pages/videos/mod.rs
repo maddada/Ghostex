@@ -15,7 +15,9 @@ mod separate;
 mod tile;
 
 pub(crate) use carry::{carry_videos, read_chunk};
-pub(crate) use check::{check_page_video, is_video_check_route};
+pub(crate) use check::{
+    check_page_video, check_shared_video, is_video_check_route, prepare_copies, shared_copy,
+};
 pub(crate) use embed::{embed_media, MediaReport};
 pub(crate) use files::{is_video_route, serve_video};
 

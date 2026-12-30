@@ -11,7 +11,7 @@
 //!
 //! CDXC:Permissions 2026-12-06 DECISION: User: "i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for". Agent approvals, Never stop for approvals and Trust project folders automatically left Settings > Agents; When it asks permission, Removals Claude flags, the hard limits, GitHub commands and read-only threads left Settings > Autopilot. Supersedes CDXC:AgentProviders 2026-11-14 (turning folder trust on asked for the system's prompt): folder trust is part of Ask for risky things, and only Skip permissions asks.
 //!
-//! CDXC:Permissions 2026-12-28 DECISION: User, picking from the page of layouts for Agent Permissions: one page in the order people want it (Q1 "one page", over tabs and over a table of the levels), a list of only what differs from the level (Q2 "only different"), the switches a level sets in one closed row (Q3 "folded"), every line of what always asks on the page (Q4 "on page"), and one short line at Approve with, with the full text behind an i (Q5). Each level's card says what runs and what asks. Supersedes the order, the Custom tag beside the heading and the two folds at the bottom of 2026-12-06.
+//! CDXC:Permissions 2026-12-28 DECISION: User, picking from the page of layouts for Agent Permissions: one page in the order people want it (Q1 "one page", over tabs and over a table of the levels), a list of only what differs from the level (Q2 "only different"), the switches a level sets in one closed row (Q3 "folded"), every line of what always asks on the page (Q4 "on page"), and one short line at Approve with, with the full text behind an i (Q5). Each level's card says what runs and what asks. The list of what always asks went to the docs on 2026-12-29 (CDXC:Security in security.rs). Supersedes the order, the Custom tag beside the heading and the two folds at the bottom of 2026-12-06.
 //! With another computer picked in the title (computer_title.rs) the level and its switches are
 //! that computer's (`/api/machineSettings`, server/src/server/machine_settings.rs) and its Autopilot
 //! choices come from its `/api/autopilot`. That gxserver checks every change as it checks any API
@@ -31,9 +31,9 @@ use super::super::fields::notice::{
 };
 use super::super::fields::{
     ButtonVariant, CHECK_ICON, DropdownState, FieldStates, FoldFrame, FoldRow, RowSpec,
-    SettingsDialogSpec, SettingsPage, dialog_footer, icon, select_field, setting_row,
-    settings_button, settings_dialog, settings_fold_row, settings_icon, settings_section,
-    settings_section_heading, static_note, toggle_field_with,
+    SettingsDialogSpec, SettingsPage, Wait, dialog_footer, hold_link, icon, keep_answer,
+    last_answer, select_field, setting_row, settings_button, settings_dialog, settings_fold_row,
+    settings_icon, settings_section, settings_section_heading, static_note, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -65,6 +65,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// This page's name for [`keep_answer`].
+pub(super) const PAGE: &str = "permissions";
 /// Settings > Browser's switch (CDXC:Settings 2026-11-26 in settings_modal/model.rs).
 const OPEN_PAGES: &str = "agentPagesOpenWithoutAsking";
 /// What the system prompt says Ghostex is trying to do ("Ghostex is trying to …" on macOS).
@@ -110,8 +112,11 @@ impl Notice {
 pub(crate) struct PermissionsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    /// The last `/api/autopilot` answer, with this page's unsaved changes applied.
+    /// The last `/api/autopilot` answer, with this page's unsaved changes applied. Until this
+    /// visit's own came (`autopilot_fresh`) it is what the last visit drew ([`to_keep`]).
     autopilot: Option<Value>,
+    autopilot_fresh: bool,
+    wait: Wait,
     error: Option<String>,
     saving: usize,
     was_active: bool,
@@ -126,6 +131,10 @@ pub(crate) struct PermissionsTab {
     gbots: Vec<Value>,
     /// This computer's level when that list was read; `None` before the first answer.
     gbots_level: Option<PermissionLevel>,
+    /// That list was read, now or on an earlier visit, or couldn't be.
+    gbots_answered: bool,
+    /// The section a link opened the page at, while it isn't drawn yet.
+    linked: Option<String>,
     /// The levels picked for GBots that gxserver hasn't confirmed yet, by GBot (exceptions.rs).
     gbot_saves: BTreeMap<String, String>,
     /// The menu of Add exception, and the project or GBot picked there that has no level yet.
@@ -143,6 +152,8 @@ pub(crate) struct PermissionsTab {
     machine: Option<String>,
     machine_name: Option<String>,
     remote_values: Option<Map<String, Value>>,
+    /// Those settings came, or couldn't be read.
+    remote_answered: bool,
 }
 
 /// The settings `/api/machineSettings` carries, with their defaults filled in for a computer that
@@ -188,6 +199,22 @@ impl super::HoldsUnsavedInput for PermissionsTab {
     fn holds_unsaved_input(&self, _cx: &App) -> bool {
         self.notice != Notice::Closed
     }
+}
+
+/// What the page draws of an `/api/autopilot` answer, for the next visit.
+fn to_keep(answer: &Value) -> Value {
+    let config = &answer["config"];
+    json!({
+        "config": {
+            "enabled": config["enabled"],
+            "limits": config["limits"],
+            "ghCommands": config["ghCommands"],
+            "allowedFolders": config["allowedFolders"],
+            "readOnlyLeavePlan": config["readOnlyLeavePlan"],
+        },
+        "projects": answer["projects"],
+        "supervisorLabels": { "supervisor": answer["supervisorLabels"]["supervisor"] },
+    })
 }
 
 fn now() -> String {
@@ -260,7 +287,9 @@ impl PermissionsTab {
         let mut page = Self {
             store,
             fields: FieldStates::default(),
-            autopilot: None,
+            autopilot: last_answer(PAGE, None, "autopilot"),
+            autopilot_fresh: false,
+            wait: Wait::begin(cx),
             error: None,
             saving: 0,
             was_active: true,
@@ -270,6 +299,8 @@ impl PermissionsTab {
             security,
             gbots: Vec::new(),
             gbots_level: None,
+            gbots_answered: false,
+            linked: None,
             gbot_saves: BTreeMap::new(),
             add_exception: DropdownState::default(),
             adding_exception: None,
@@ -281,9 +312,24 @@ impl PermissionsTab {
             machine: None,
             machine_name: None,
             remote_values: None,
+            remote_answered: false,
         };
+        if let Some((gbots, level)) = last_answer(PAGE, None, "gbots") {
+            (page.gbots, page.gbots_level, page.gbots_answered) = (gbots, level, true);
+        }
         page.reload(cx);
         page
+    }
+
+    /// Everything under the level and its switches is known or won't come. It is drawn together
+    /// only then: each part is as high as its answer makes it, and would push the ones below.
+    fn rest_is_known(&self, cx: &App) -> bool {
+        let autopilot = self.autopilot.is_some() || self.error.is_some();
+        let others = match self.machine {
+            Some(_) => self.remote_answered,
+            None => self.gbots_answered && self.security.read(cx).knows_the_changes(),
+        };
+        autopilot && others || !self.store.read(cx).request().gxserver_rpc_available
     }
 
     fn values(&self, cx: &App) -> SettingsValues {
@@ -325,6 +371,7 @@ impl PermissionsTab {
                     if page.machine != machine {
                         return;
                     }
+                    page.remote_answered = true;
                     match result {
                         Ok(answer) => {
                             page.remote_values = Some(with_defaults(
@@ -356,7 +403,10 @@ impl PermissionsTab {
         }
         self.machine = machine;
         self.remote_values = None;
-        self.autopilot = None;
+        self.remote_answered = false;
+        self.autopilot = last_answer(PAGE, self.machine.as_deref(), "autopilot");
+        self.autopilot_fresh = false;
+        self.wait = Wait::begin(cx);
         self.error = None;
         self.notice = Notice::Closed;
         self.adding_exception = None;
@@ -419,7 +469,9 @@ impl PermissionsTab {
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
                         Ok(answer) => {
+                            keep_answer(PAGE, machine.as_deref(), "autopilot", to_keep(&answer));
                             page.autopilot = Some(answer);
+                            page.autopilot_fresh = true;
                             page.error = None;
                         }
                         Err(error) => {
@@ -725,7 +777,8 @@ impl PermissionsTab {
             },
             Some("modals/settings/folder.svg"),
             ButtonVariant::Outline,
-            false,
+            // The dialog saves the whole list.
+            (self.wait).off(self.autopilot_fresh, self.error.is_some(), cx),
             None,
             |page: &mut Self, window, cx| {
                 page.allowed_folders_open = true;
@@ -1081,6 +1134,9 @@ impl Render for PermissionsTab {
             self.pick_level(PermissionLevel::SkipPermissions, window, cx);
         }
         self.follow_section_link(window, cx);
+        let rest = self.rest_is_known(cx);
+        let tracker = self.store.update(cx, |store, _| store.tracker(tab));
+        hold_link(&tracker, &mut self.linked, rest);
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
@@ -1127,18 +1183,22 @@ impl Render for PermissionsTab {
             }
             blocks.push(block);
         }
-        if shown("overrides")
+        if rest
+            && shown("overrides")
             && !remote
             && let Some(section) = self.exceptions_section(&p, window, cx)
         {
             blocks.push(PageBlock::section("overrides", section));
         }
-        if shown("guardrails")
+        if rest
+            && shown("guardrails")
             && let Some(section) = self.autopilot_section(&p, searching, window, cx)
         {
             blocks.push(PageBlock::section("guardrails", section));
         }
-        if remote {
+        if !rest {
+            // Drawn with the others.
+        } else if remote {
             let name = self.machine_name.clone().unwrap_or_default();
             blocks.push(PageBlock::plain(static_note(
                 &p,
@@ -1159,7 +1219,7 @@ impl Render for PermissionsTab {
                 blocks.push(PageBlock::section("otherPages", section));
             }
             if shown("helperNames")
-                && let Some(section) = super::security::helper_names_section(&p)
+                && let Some(section) = super::security::helper_names_section(&p, cx)
             {
                 blocks.push(PageBlock::section("helperNames", section));
             }
@@ -1174,5 +1234,85 @@ impl Render for PermissionsTab {
             .child(settings_page(&self.store, tab, &p, blocks, cx))
             .children(dialog)
             .children(folders_dialog)
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<PermissionsTab> {
+        let page = cx.update(|cx| {
+            store.update(cx, |store, cx| {
+                store.set_active_tab(SettingsTabId::Permissions, cx)
+            });
+            cx.new(|cx| PermissionsTab::new(store.clone(), cx))
+        });
+        cx.run_until_parked();
+        page
+    }
+
+    fn answer(
+        host: &Rc<RefCell<Host>>,
+        path: &str,
+        result: Result<Value, String>,
+        cx: &mut TestAppContext,
+    ) {
+        let (_, reply) = {
+            let mut host = host.borrow_mut();
+            let at = host.asked.iter().position(|(asked, _)| asked == path);
+            host.asked
+                .remove(at.unwrap_or_else(|| panic!("{path} wasn't asked")))
+        };
+        cx.update(|cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn known(page: &Entity<PermissionsTab>, cx: &mut TestAppContext) -> bool {
+        page.read_with(cx, |page, cx| page.rest_is_known(cx))
+    }
+
+    #[gpui::test]
+    fn the_rest_comes_together_and_stands_the_next_time(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        let autopilot = json!({
+            "config": { "limits": { "merge": true }, "allowedFolders": ["/tmp/x"], "rules": "mine" },
+            "projects": [{ "projectId": "p1", "name": "Atlas" }],
+        });
+        answer(&host, "/api/autopilot", Ok(autopilot), cx);
+        let gbots = json!({ "bots": [{ "botId": "b1", "name": "Ada", "instructions": "mine" }] });
+        answer(&host, "/api/gbots", Ok(gbots), cx);
+        assert!(!known(&page, cx));
+        let changes = json!({ "changes": [{ "id": 1, "title": "Theme", "before": "mine" }] });
+        answer(&host, "/api/agentControls", Ok(changes), cx);
+        assert!(known(&page, cx));
+        page.read_with(cx, |page, _| assert!(page.autopilot_fresh));
+
+        host.borrow_mut().asked.clear();
+        let again = open(&store, cx);
+        assert!(known(&again, cx));
+        again.read_with(cx, |page, _| {
+            // The dialog that saves the whole list waits; what isn't drawn wasn't kept.
+            assert!(!page.autopilot_fresh);
+            assert_eq!(page.allowed_folders(), ["/tmp/x"]);
+            assert_eq!(page.autopilot_config().get("rules"), None);
+            assert_eq!(page.gbots, [json!({ "botId": "b1", "name": "Ada" })]);
+        });
+    }
+
+    #[gpui::test]
+    fn reads_that_fail_do_not_hide_the_rest(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        for path in ["/api/autopilot", "/api/gbots", "/api/agentControls"] {
+            assert!(!known(&page, cx));
+            answer(&host, path, Err("no answer".to_string()), cx);
+        }
+        assert!(known(&page, cx));
     }
 }

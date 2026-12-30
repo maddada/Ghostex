@@ -8,7 +8,7 @@
 use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_section,
+    ButtonVariant, ListItemStatus, Off, Wait, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -19,7 +19,7 @@ use super::{
     skill_invocation, trycua_name,
 };
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -33,8 +33,12 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) struct RemoteIntegrations {
     /// The machine's last `status` answer.
     pub(super) status: Option<Value>,
+    /// `status` is this visit's own answer.
+    own_answer: bool,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
+    /// Since when the read under way is waited for.
+    wait: Wait,
     /// The skill whose install or uninstall is in flight, or `<skill>:<agent>` for a Fix.
     pub(super) busy_skill: Option<String>,
 }
@@ -49,6 +53,43 @@ fn remote_skill<'a>(status: Option<&'a Value>, skill_name: &str) -> Option<&'a V
 }
 
 impl RemoteIntegrations {
+    /// What an earlier visit read of this computer (`None`) or `machine`.
+    pub(super) fn last_known(machine: Option<&str>) -> Self {
+        Self {
+            status: super::last_answer(super::PAGE, machine, "status"),
+            ..Default::default()
+        }
+    }
+
+    /// Takes the machine's answer. What an earlier visit read makes way when this one can't.
+    fn take(&mut self, result: Result<Value, String>) {
+        self.loading = false;
+        match result {
+            Ok(status) => {
+                self.status = Some(status);
+                self.own_answer = true;
+                self.error = None;
+            }
+            Err(error) => {
+                if !self.own_answer {
+                    self.status = None;
+                }
+                self.error = Some(error);
+            }
+        }
+    }
+
+    /// Whether the buttons are off: a read or a change is under way.
+    pub(super) fn off(&self, cx: &App) -> Off {
+        let failed = self.error.is_some();
+        let reading = self.wait.off(!self.loading, failed, cx);
+        reading.or(self.busy_skill.is_some())
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.status.is_none() && self.error.is_none()
+    }
+
     /// The machine's platform from its last answer (`windows`, `macos`, `linux`).
     pub(super) fn platform(&self) -> Option<String> {
         self.status
@@ -94,14 +135,15 @@ impl IntegrationsTab {
                     if page.shown_machine != machine {
                         return;
                     }
-                    page.remote.loading = false;
-                    match result {
-                        Ok(status) => {
-                            page.remote.status = Some(status);
-                            page.remote.error = None;
-                        }
-                        Err(error) => page.remote.error = Some(error),
+                    if let Ok(status) = &result {
+                        super::keep_answer(
+                            super::PAGE,
+                            machine.as_deref(),
+                            "status",
+                            status.clone(),
+                        );
                     }
+                    page.remote.take(result);
                     on_done(page, cx);
                     cx.notify();
                 });
@@ -114,6 +156,9 @@ impl IntegrationsTab {
     /// notice on Windows (`can_create_symlinks`) and the agent lines under each skill
     /// (skill_agents.rs) read.
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
+        if !self.remote.loading {
+            self.remote.wait = Wait::begin(cx);
+        }
         self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
     }
 
@@ -248,7 +293,7 @@ impl IntegrationsTab {
                     "Refresh",
                     Some(ICON_REFRESH),
                     ButtonVariant::Ghost,
-                    loading,
+                    self.remote.off(cx).dimmed(),
                     Some("Checking…".into()),
                     |page: &mut Self, _window, cx| page.load_remote_integrations(cx),
                     cx,
@@ -411,7 +456,7 @@ impl IntegrationsTab {
         machine: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.remote.loading || self.remote.busy_skill.is_some();
+        let busy = self.remote.off(cx);
         let installed = remote.get("installed").and_then(Value::as_bool) == Some(true);
         let unavailable = remote
             .get("unavailableReason")
@@ -544,6 +589,23 @@ impl IntegrationsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_integrations_make_way_when_the_first_read_fails() {
+        let known = || RemoteIntegrations {
+            status: Some(json!({ "platform": "linux" })),
+            ..Default::default()
+        };
+        let mut page = known();
+        page.take(Err("no answer".to_string()));
+        assert!(page.status.is_none() && page.error.is_some());
+
+        // A failed install later leaves what this visit read.
+        let mut page = known();
+        page.take(Ok(json!({ "platform": "macos" })));
+        page.take(Err("no answer".to_string()));
+        assert_eq!(page.platform().as_deref(), Some("macos"));
+    }
 
     #[test]
     fn a_skill_row_reads_its_own_entry() {

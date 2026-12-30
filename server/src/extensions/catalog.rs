@@ -156,6 +156,21 @@ pub(crate) fn fetch_catalog(extensions_dir: &Path) -> ExtensionResult<ExtensionC
     }
 }
 
+/// What the last [`fetch_catalog`] that worked brought, without asking the network.
+pub(crate) fn cached_catalog(extensions_dir: &Path) -> ExtensionResult<ExtensionCatalogSnapshot> {
+    let bytes = fs::read(extensions_dir.join(CATALOG_CACHE_FILE)).map_err(|error| {
+        ExtensionError::not_found(format!("No extension catalog was read yet: {error}"))
+    })?;
+    let mut catalog = parse_catalog(&bytes)?;
+    let url = catalog_url();
+    fill_source_urls(&mut catalog, &url);
+    Ok(ExtensionCatalogSnapshot {
+        catalog,
+        source: ExtensionCatalogSource::Cache,
+        url,
+    })
+}
+
 pub(crate) fn catalog_zip_url(catalog_url: &str, zip_path: &str) -> ExtensionResult<String> {
     let zip_path = Path::new(zip_path);
     if zip_path.as_os_str().is_empty()
@@ -312,7 +327,7 @@ fn write_catalog_cache(extensions_dir: &Path, catalog: &ExtensionCatalog) -> Ext
 
 #[cfg(test)]
 mod tests {
-    use super::parse_catalog;
+    use super::{cached_catalog, parse_catalog, write_catalog_cache};
     use serde_json::json;
 
     fn entry(manifest: serde_json::Value) -> serde_json::Value {
@@ -357,5 +372,27 @@ mod tests {
             .map(|e| e.manifest.name.as_str())
             .collect();
         assert_eq!(names, ["good"]);
+    }
+
+    #[test]
+    fn the_last_catalog_is_known_without_the_network() {
+        let dir = std::env::temp_dir().join(format!("ghostex-catalog-{}", uuid::Uuid::new_v4()));
+        assert!(cached_catalog(&dir).is_err());
+        let mut featured = entry(json!({
+            "name": "good", "title": "Good", "description": "Good.", "version": "1.0.0",
+            "author": "A", "icon": "icon.svg", "categories": ["Productivity"],
+            "kind": "sidebar", "sidebar": { "mode": { "title": "Good" } },
+        }));
+        featured["featured"] = json!(1);
+        let bytes = serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "publishedAt": "2026-11-19T00:00:00Z",
+            "extensions": [featured],
+        }))
+        .unwrap();
+        write_catalog_cache(&dir, &parse_catalog(&bytes).unwrap()).unwrap();
+        let known = cached_catalog(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(known.unwrap().catalog.extensions[0].featured, Some(1));
     }
 }

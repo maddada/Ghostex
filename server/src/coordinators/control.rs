@@ -157,15 +157,18 @@ pub(crate) struct Draft {
     pub shared_standing_rules: Option<Vec<super::standing_rules::StandingRule>>,
 }
 impl Draft {
-    fn parse(v: &Value) -> Result<Self> {
+    /// `now` is what is saved: a list that is longer than allowed already may stay as long.
+    fn parse(v: &Value, now: &Self) -> Result<Self> {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
         if let Some(rules) = d.standing_rules.take() {
-            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+            let now = now.standing_rules.as_ref().map_or(0, Vec::len);
+            d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
         }
         if let Some(rules) = d.shared_standing_rules.take() {
-            d.shared_standing_rules = Some(super::standing_rules::validate_standing_rules(&rules)?);
+            d.shared_standing_rules =
+                Some(super::standing_rules::validate_standing_rules(&rules, 0)?);
         }
         if let Some(shared) = &d.shared_memory {
             if shared.len() > super::project_shared::PROJECT_SHARED_MEMORY_MAX_NOTES
@@ -182,7 +185,7 @@ impl Draft {
         }
         if d.goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS
             || d.instructions.chars().count() > COORDINATOR_INSTRUCTIONS_MAX_CHARS
-            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES
+            || d.memory.len() > COORDINATOR_MEMORY_MAX_NOTES.max(now.memory.len())
             || d.memory.iter().any(|m| {
                 m.trim().is_empty() || m.chars().count() > COORDINATOR_MEMORY_NOTE_MAX_CHARS
             })
@@ -230,7 +233,7 @@ fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     })
 }
 pub(crate) fn validate_create(v: &Value) -> Result<Draft> {
-    Draft::parse(v)
+    Draft::parse(v, &Draft::default())
 }
 pub(super) fn save(db: &Connection, k: &SessionKey, d: &Draft) -> Result<()> {
     let _ = save_with_stale_tags(db, k, d, false)?;
@@ -292,12 +295,78 @@ fn write_config(
     });
     write_metadata(db, &storage(k), &payload)
 }
-pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
+    read_metadata(db, &storage(k))
+        .ok()
+        .is_some_and(|row| row.get("config").is_some())
+}
+
+/// Computes a content fingerprint of `from`'s Control panel config and direct change history
+/// without mutating `to`, returning `None` when `from` has no custom Control panel state.
+pub(super) fn handoff_fingerprint(db: &Connection, from: &SessionKey) -> Result<Option<String>> {
     let row = read_metadata(db, &storage(from))?;
-    if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?;
-        direct::carry(db, from, to)?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok(None);
     }
+    Ok(Some(super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ])))
+}
+
+/// Copies a coordinator's Control panel settings and direct change history onto a handoff
+/// successor while keeping `from` intact until commit so cancel/resume remain lossless.
+/// Returns `(had_config, content_fingerprint)`.
+pub(super) fn copy_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(bool, String)> {
+    let row = read_metadata(db, &storage(from))?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok((false, String::new()));
+    }
+    let fp = super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ]);
+    if !dry_run && from != to {
+        if has_config {
+            write_metadata(db, &storage(to), &row)?;
+        }
+        direct::copy_for_handoff(db, from, to)?;
+    }
+    Ok((true, fp))
+}
+
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let row = read_metadata(db, &storage(from))?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(to)])
+        .map_err(sql_error)?;
+    if row.get("config").is_some() {
+        write_metadata(db, &storage(to), &row)?;
+    }
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(from)])
+        .map_err(sql_error)?;
+    direct::carry(db, from, to)?;
     Ok(())
 }
 /// The computers a case may name. One the user set to Never is not `available`; `never` says that
@@ -567,7 +636,11 @@ pub(crate) fn handle(
                 let raw = params
                     .get("rules")
                     .ok_or_else(|| bad("Missing rules list."))?;
-                let parsed = super::standing_rules::parse_standing_rules_value(raw)?;
+                let own_rules = current.standing_rules.as_ref().filter(|_| !is_shared);
+                let parsed = super::standing_rules::parse_standing_rules_value(
+                    raw,
+                    own_rules.map_or(0, Vec::len),
+                )?;
                 if is_shared {
                     let expected_rev = params
                         .get("expectedRevision")
@@ -603,7 +676,10 @@ pub(crate) fn handle(
                 }));
             }
             "preview" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 let mut custom =
                     super::customize::resolve_customization(db, repo, &state.paths, Some(&k.0));
                 d.config.customize(&mut custom);
@@ -627,7 +703,10 @@ pub(crate) fn handle(
                 );
             }
             "validate" if own => {
-                let d = Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?;
+                let d = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?;
                 return Ok(json!({"draft":d}));
             }
             "saveProfile" if own => {
@@ -635,8 +714,11 @@ pub(crate) fn handle(
                 if name.is_empty() || name.chars().count() > 80 || profiles.get(name).is_some() {
                     return Err(bad("Choose an unused profile name."));
                 }
-                let mut c =
-                    Draft::parse(params.get("draft").ok_or_else(|| bad("Missing draft."))?)?.config;
+                let mut c = Draft::parse(
+                    params.get("draft").ok_or_else(|| bad("Missing draft."))?,
+                    &current,
+                )?
+                .config;
                 c.profile = name.into();
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
@@ -676,7 +758,7 @@ pub(crate) fn handle(
                 } else {
                     return Err(bad("Review required."));
                 }
-                let mut next = Draft::parse(&value)?;
+                let mut next = Draft::parse(&value, &current)?;
                 if next.first_request != current.first_request {
                     return Err(bad("The opening message has already been sent."));
                 }

@@ -51,7 +51,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
-            self.client.read(cx).busy,
+            self.client.read(cx).off(cx),
             None,
             move |page: &mut Self, _, cx| page.start_reconnect(&login, cx),
             cx,
@@ -94,10 +94,10 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "ChatGPT website",
+                ghostex_i18n::tr("ChatGPT website"),
                 Some(
                     div()
-                        .child("Its own sign-in, separate from this one")
+                        .child(ghostex_i18n::tr("Its own sign-in, separate from this one"))
                         .into_any_element(),
                 ),
                 Some(open),

@@ -1,6 +1,7 @@
 //! agents module unit tests, grouped by what they cover. Shared fixtures (test database,
 //! metadata and agent session builders) live in `fixtures.rs`.
 mod activity_and_ownership;
+mod draft_coordinator_move;
 mod first_prompt;
 mod fixtures;
 mod hook_and_state_events;

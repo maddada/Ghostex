@@ -8,6 +8,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_limit::cost_row;
+use super::notices::MONTH_REACHED;
 use ghostex_gx_protocol::cloud_box::{CloudProviderId, CloudSpend, CloudSpendState, setting_keys};
 use gpui::{AnyElement, Context, IntoElement, Window};
 use serde_json::json;
@@ -100,6 +101,9 @@ impl CloudBoxesTab {
         } else {
             ghostex_i18n::tr("At the limit no new box starts.")
         };
+        let month = self.month_spend(cx);
+        let reached = (month.as_ref()).is_some_and(|spend| spend.state == CloudSpendState::Reached);
+        let mut before = None;
         let line = match (&self.cloud.spend, &self.cloud.spend_error) {
             (_, Some(error)) => ghostex_i18n::tr_args(
                 "Ghostex could not read this month's costs: {error}",
@@ -109,13 +113,21 @@ impl CloudBoxesTab {
                 ghostex_i18n::tr("Costs are hidden while Broadcast mode is on.").to_string()
             }
             (None, None) => ghostex_i18n::tr("Reading…").to_string(),
-            (Some(spend), None) => match service_parts(spend) {
-                parts if parts.is_empty() => rule.to_string(),
-                parts => format!("{parts}. {rule}"),
-            },
+            (Some(spend), None) => {
+                let with_parts = |rule: &str| match service_parts(spend) {
+                    parts if parts.is_empty() => rule.to_string(),
+                    parts => format!("{parts}. {rule}"),
+                };
+                if reached && self.came_late(MONTH_REACHED) {
+                    before = Some(with_parts(rule));
+                    with_parts(ghostex_i18n::tr("This month's limit is reached"))
+                } else {
+                    with_parts(rule)
+                }
+            }
         };
         let input = self.cap_input(window, cx);
-        let spend = self.month_spend(cx).filter(|_| !hidden);
+        let spend = month.filter(|_| !hidden);
         let spend = spend.as_ref();
         let control = spent_of_limit(
             p,
@@ -142,6 +154,7 @@ impl CloudBoxesTab {
             "This month",
             "Instabox and Agent 37 count the whole account. Boat counts only Ghostex boxes. A ≈ marks Ghostex's estimate from running time. The month starts at midnight UTC. Boxes that are awake keep running at the limit; leave it empty for no limit.",
             line,
+            before,
             control,
         )
     }
@@ -201,7 +214,7 @@ impl CloudBoxesTab {
                 p,
                 PHONE_KEY,
                 RowSpec::new("Start boxes from your phone")
-                    .description("Your paired phones keep your provider key, agent logins for boxes, Default snapshots and picked secrets in their secure storage, so they can start a box while this computer is off.")
+                    .description("Your paired phones keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets in their secure storage, so they can start a box while this computer is off.")
                     .keyed(&values, PHONE_KEY),
                 values.bool(PHONE_KEY),
                 cx,

@@ -190,7 +190,7 @@ impl AccountsTab {
                 None,
                 super::super::super::fields::SizedButtonVariant::Outline,
                 super::super::super::fields::SizedButtonSize::Sm,
-                self.client.read(cx).busy,
+                self.client.read(cx).off(cx),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.register_existing(provider, selector.clone(), cx)
@@ -267,13 +267,21 @@ impl AccountsTab {
         );
     }
 
-    /// The usage-only providers Add account offers. Cursor and Copilot sign in through this
-    /// computer's browser profiles and Antigravity reads this computer's agy, so another computer
-    /// offers none of them; Antigravity is offered on Linux, macOS and Windows (gxserver's
-    /// `antigravity::supported_here`).
+    /// The usage-only providers Add account offers. Antigravity is offered on Linux, macOS and
+    /// Windows (gxserver's `antigravity::supported_here`).
+    ///
+    /// CDXC:AgentProviders 2026-12-29 DECISION:
+    /// User, on GitHub #2960 (Antigravity couldn't be added for a connected computer without a screen): "build this for 15.1 please tell him we'll do it see how t3code does it pls". As in T3 Code, the sign-in runs on the picked computer, Google's page opens on this one, and the code that page shows is pasted here. Switch Google account stays on the computer itself (Q230). Another computer offers Antigravity only when it says it can (`usageProvidersOffered`), and none of the others: Cursor and Copilot sign in through this computer's browser, and Grok Build opens its page on the computer it runs on.
     pub(crate) fn offered_usage_providers(&self, cx: &gpui::App) -> Vec<&'static str> {
         if self.shown_machine_name(cx).is_some() {
-            return Vec::new();
+            let offered = self
+                .client
+                .read(cx)
+                .data
+                .as_ref()
+                .and_then(|data| data.raw["usageProvidersOffered"].as_array())
+                .is_some_and(|list| list.iter().any(|key| key == "antigravity"));
+            return offered.then_some("antigravity").into_iter().collect();
         }
         super::data::USAGE_PROVIDERS
             .into_iter()

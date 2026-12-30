@@ -10,12 +10,14 @@ use super::super::super::fields::{
     settings_sized_button, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
+use super::data::{Account, AccountsState, PROVIDERS, Reset, USAGE_PROVIDERS, UsageWindow};
 use super::data::{helper_label, provider_label};
+use super::settled::Notice;
 use super::widgets::{
     account_badge, account_logo, account_mark, account_text, text_width, usage_bar,
 };
 use super::{AccountsTab, Pane};
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -30,6 +32,10 @@ const COLUMNS_FROM: f32 = 960.0;
 /// The least a name gets beside its row's buttons.
 const NAME_ROOM: f32 = 200.0;
 const MARK: f32 = 28.0;
+/// The height of [`identity`] with all its lines.
+const THREE_LINES: f32 = 53.0;
+/// The height of [`usage_cell`].
+const USAGE_HEIGHT: f32 = 25.0;
 const GAP: f32 = 14.0;
 const STATE_WIDTH: f32 = 112.0;
 const WINDOW_WIDTH: f32 = 142.0;
@@ -73,8 +79,7 @@ impl Standing {
     }
 }
 
-/// The state words of an account that can be used or was set aside. `None` for a usage-only one
-/// that is simply there.
+/// The state words of an account. `None` for a usage-only one that is simply there.
 fn standing(account: &Account) -> Option<Standing> {
     let broadcasting = crate::app::screenshot_mode::screenshot_mode_on();
     if account.user_disabled() {
@@ -82,6 +87,9 @@ fn standing(account: &Account) -> Option<Standing> {
     }
     if account.not_used_here() {
         return Some(Standing::quiet("Not used here"));
+    }
+    if account.needs_sign_in() {
+        return Some(Standing::strong("Sign-in needed"));
     }
     if account.status() == "loading" {
         return Some(Standing::quiet("Checking…"));
@@ -106,11 +114,8 @@ fn standing(account: &Account) -> Option<Standing> {
     })
 }
 
-/// [`standing`]'s words for the account's own page, its sign-in included.
+/// [`standing`]'s words for the account's own page.
 pub(super) fn standing_words(account: &Account) -> Option<String> {
-    if account.needs_sign_in() && !account.not_used_here() {
-        return Some("Sign-in needed".into());
-    }
     standing(account).map(|standing| standing.words)
 }
 
@@ -124,14 +129,14 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut rows = self.waiting_sign_in_rows(p, cx);
+        let mut rows = self.waiting_sign_in_rows(p, true, cx);
         let chats = self.sign_in_providers(cx);
         let accounts: Vec<Account> = PROVIDERS
             .iter()
             .filter(|provider| chats.contains(provider))
             .chain(USAGE_PROVIDERS.iter())
-            .flat_map(|provider| data.listed(provider))
-            .filter(Account::asks_for_sign_in)
+            .flat_map(|provider| self.settled.in_order(data.listed(provider)))
+            .filter(|account| self.settled.in_needs_you(account))
             .collect();
         let wide = columns_fit(window);
         rows.extend(
@@ -142,15 +147,28 @@ impl AccountsTab {
         settings_section(p, "Needs you", None, None, rows).map(IntoElement::into_any_element)
     }
 
-    /// A first sign-in still open in the browser after Back to accounts: Resume sign-in.
+    /// The first sign-ins that turned out to be open once the lists stood.
+    pub(super) fn render_late_sign_ins(
+        &mut self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = self.waiting_sign_in_rows(p, false, cx);
+        settings_section(p, "Needs you", None, None, rows).map(IntoElement::into_any_element)
+    }
+
+    /// A first sign-in still open in the browser after Back to accounts: Resume sign-in. `top` is
+    /// those above the lists.
     fn waiting_sign_in_rows(
         &mut self,
         p: &SettingsPalette,
+        top: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let place = self.helper_place(cx);
         let waiting: Vec<&'static str> = PROVIDERS
             .into_iter()
+            .filter(|provider| self.settled.on_top(Notice::Waiting(provider)) == top)
             .filter(|provider| self.flow_active(&format!("setup:{provider}:new")))
             .collect();
         waiting
@@ -210,8 +228,11 @@ impl AccountsTab {
         let signing_in =
             self.flow_active(&format!("reconnect:{id}")) || self.usage_sign_in_active_for(&id);
         let helper = self.helper_setup_needed(&provider, cx);
+        // Signed in again or paused elsewhere meanwhile: it keeps its place and says so.
+        let asks = account.asks_for_sign_in();
         let words = match (&helper, account.synced_from()) {
             _ if signing_in => tr_text("Waiting for sign-in…").to_string(),
+            _ if !asks => tr_text(standing_words(account).unwrap_or_default()).to_string(),
             (Some((tool, _)), _) if tool.running_action().is_some() => {
                 ghostex_i18n::tr_args("Installing {name}…", &[("name", helper_label(&provider))])
             }
@@ -226,7 +247,9 @@ impl AccountsTab {
             (None, None) => tr_text("Sign-in needed").to_string(),
         };
         let mut buttons = Vec::new();
-        if !signing_in {
+        if account.user_disabled() {
+            buttons.push(self.resume_button(p, account, cx));
+        } else if !signing_in && asks {
             buttons.push(self.pause_button(p, account, cx));
             if helper.is_none() {
                 buttons.push(self.sign_in_button(p, account, SizedButtonVariant::Primary, cx));
@@ -276,7 +299,7 @@ impl AccountsTab {
     ) -> Option<AnyElement> {
         let accounts: Vec<&Account> = accounts
             .iter()
-            .filter(|account| !account.asks_for_sign_in())
+            .filter(|account| !self.settled.in_needs_you(account))
             .collect();
         if accounts.is_empty() && above.is_none() {
             return None;
@@ -339,10 +362,15 @@ impl AccountsTab {
     ) -> AnyElement {
         let id = account.id();
         let paused = account.user_disabled();
-        let signing_in = self.flow_active(&format!("reconnect:{id}"));
-        let sign_in_again = (account.sign_in_ends_soon() || account.on_token_since().is_some())
-            && !signing_in
-            && self.helper_setup_needed(&account.provider(), cx).is_none();
+        let signing_in =
+            self.flow_active(&format!("reconnect:{id}")) || self.usage_sign_in_active_for(&id);
+        let can_sign_in =
+            !signing_in && self.helper_setup_needed(&account.provider(), cx).is_none();
+        let sign_in_again =
+            can_sign_in && (account.sign_in_ends_soon() || account.on_token_since().is_some());
+        // Its sign-in turned out to be missing while the list was there: it stands in Needs you the
+        // next time the page opens.
+        let asks = account.asks_for_sign_in();
         let state = if sign_in_again {
             Some(self.sign_in_button(p, account, SizedButtonVariant::Outline, cx))
         } else if signing_in {
@@ -357,9 +385,16 @@ impl AccountsTab {
         let mark = mark_box(account_icon(p, account)).when(paused, |mark| mark.opacity(0.5));
         let who = self.account_identity_lines(p, account, cx);
         let manage = self.manage_button(p, account, cx);
-        let resume = paused.then(|| self.resume_button(p, account, cx));
-        let usage = if paused || account.not_used_here() {
+        let action = if paused {
+            Some(self.resume_button(p, account, cx))
+        } else {
+            (asks && can_sign_in)
+                .then(|| self.sign_in_button(p, account, SizedButtonVariant::Outline, cx))
+        };
+        let usage = if paused || account.not_used_here() || (asks && wide) {
             Vec::new()
+        } else if asks {
+            vec![None, None]
         } else {
             self.usage_cells(p, account, wide)
         };
@@ -378,16 +413,21 @@ impl AccountsTab {
                         .child(mark)
                         .child(who)
                         .children(state.map(|state| div().flex_shrink_0().child(state)))
-                        .child(actions(resume.into_iter().chain([manage]).collect())),
+                        .child(actions(action.into_iter().chain([manage]).collect())),
                 )
                 .when(!usage.is_empty(), |row| {
                     row.child(
-                        h_flex().w_full().pl(px(MARK + GAP)).gap(px(24.0)).children(
-                            usage
-                                .into_iter()
-                                .flatten()
-                                .map(|cell| div().flex_1().min_w_0().child(cell)),
-                        ),
+                        h_flex()
+                            .w_full()
+                            .min_h(px(USAGE_HEIGHT))
+                            .pl(px(MARK + GAP))
+                            .gap(px(24.0))
+                            .children(
+                                usage
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|cell| div().flex_1().min_w_0().child(cell)),
+                            ),
                     )
                 })
                 .into_any_element();
@@ -403,7 +443,7 @@ impl AccountsTab {
                     .w(px(WINDOW_WIDTH * 2.0 + GAP))
                     .flex_shrink_0()
                     .justify_end()
-                    .children(resume),
+                    .children(action),
             )
         } else {
             right.children(
@@ -470,13 +510,22 @@ impl AccountsTab {
         if shows_old_usage(account) {
             quiet.push(tr_text("Last known usage").to_string());
         }
-        let ends = match account.on_token_since() {
-            Some(since) => Some((format!("On its one-year sign-in since {since}"), true)),
+        let claude = account.provider() == "claude" && !account.user_disabled();
+        let listed = !self.settled.in_needs_you(account);
+        let ends = match account.on_token_since().filter(|_| listed) {
+            Some(since) => Some((
+                tr_args("On its one-year sign-in since {time}", &[("time", &since)]),
+                true,
+            )),
             None => account
                 .sign_in_ends()
+                .filter(|_| listed)
                 .map(|ends| (ends, account.sign_in_ends_soon())),
         };
-        identity(p, title, Some(quiet.join(" · ")), ends)
+        // A Claude account's row has its third line's room also while that day isn't known.
+        identity(p, title, Some(quiet.join(" · ")), ends).when(claude && listed, |lines| {
+            lines.min_h(px(THREE_LINES)).justify_center()
+        })
     }
 
     /// The row's two usage cells, in the order of the columns. Empty when it has nothing to say.
@@ -495,12 +544,17 @@ impl AccountsTab {
         let windows = overview_windows(account);
         if windows.is_empty() {
             let why = account.usage_error();
+            let words = if why.is_some() {
+                "Usage can't be read"
+            } else {
+                "No usage yet"
+            };
             let note = div()
                 .id(SharedString::from(format!("account-{id}-no-usage")))
                 .text_size(px(12.0))
                 .text_color(hsla(p.muted))
                 .when_some(why, |note, why| note.tooltip(tooltip_text(why)))
-                .child(tr_text("No usage yet"))
+                .child(tr_text(words))
                 .into_any_element();
             return vec![Some(note), None];
         }
@@ -582,7 +636,7 @@ impl AccountsTab {
             move |page: &mut Self, _window, cx| {
                 page.select_pane(Pane::Account(account.id()), cx);
                 if account.usage_only() {
-                    page.start_usage_sign_in(&account.provider(), Some(account.id()), cx);
+                    page.reconnect_usage_account(&account, cx);
                 } else {
                     page.start_reconnect(&account, cx);
                 }
@@ -634,13 +688,20 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
-            self.client.read(cx).busy,
+            self.client.read(cx).off(cx),
             Some("Accounts are being updated.".into()),
             move |page: &mut Self, _window, cx| {
                 page.flows.remove(&format!("reconnect:{id}"));
+                let this = cx.weak_entity();
                 page.account_request(
                     json!({ "operation": "setEnabled", "id": id, "enabled": enabled }),
-                    None,
+                    // The row the user pressed goes to its new place.
+                    Some(Box::new(move |_, cx| {
+                        let _ = this.update(cx, |page, cx| {
+                            page.settled.forget();
+                            cx.notify();
+                        });
+                    })),
                     cx,
                 )
             },
@@ -794,10 +855,7 @@ fn usage_cell(p: &SettingsPalette, id: &str, window: &UsageWindow, named: bool) 
     let full = used >= 100.0;
     let percent = format!("{}%", used.round() as i64);
     let label = window.short_label();
-    let tip = match window.reset_text() {
-        Some(reset) => format!("{label}: {percent} used, {reset}"),
-        None => format!("{label}: {percent} used"),
-    };
+    let tip = usage_tip(tr(&label), used, window.reset());
     v_flex()
         .id(SharedString::from(format!(
             "account-{id}-window-{}",
@@ -834,6 +892,24 @@ fn usage_cell(p: &SettingsPalette, id: &str, window: &UsageWindow, named: bool) 
         )
         .child(h_flex().w_full().child(usage_bar(p, used, 5.0)))
         .into_any_element()
+}
+
+/// "5h: 41% used, resets in 2h 14m", what one reads over a bar.
+fn usage_tip(window: &str, used: f64, reset: Option<Reset>) -> String {
+    let percent = (used.round() as i64).to_string();
+    let (window, percent) = (("window", window), ("percent", percent.as_str()));
+    match reset {
+        None => tr_args("{window}: {percent}% used", &[window, percent]),
+        Some(Reset::Now) => tr_args("{window}: {percent}% used, resets now", &[window, percent]),
+        Some(Reset::In(time)) => tr_args(
+            "{window}: {percent}% used, resets in {time}",
+            &[window, percent, ("time", &time)],
+        ),
+        Some(Reset::At(day)) => tr_args(
+            "{window}: {percent}% used, resets {day}",
+            &[window, percent, ("day", &day)],
+        ),
+    }
 }
 
 /// The round arrow and when the window starts over, brighter while it is what one waits for.

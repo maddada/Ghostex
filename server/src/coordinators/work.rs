@@ -28,7 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use ghostex_gx_protocol::snooze::{self, SnoozeFor};
+use ghostex_gx_protocol::{
+    answer_with_note,
+    snooze::{self, SnoozeFor},
+    split_note,
+};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -36,6 +40,7 @@ use serde_json::{json, Map, Value};
 use super::kept::KeptItems;
 use super::records::{now_iso, sql_error, SessionKey};
 use super::work_prune::prune;
+use super::worker_question_ping::split_picks;
 use crate::domain::DomainStateError;
 use crate::storage::kept_rows::kept;
 
@@ -406,6 +411,10 @@ pub struct WorkAsk {
     pub steps: String,
     /// The answer the user gave ("" for none; a task's Mark done records "Done").
     pub answered: String,
+    /// What the user wrote beside the answers they picked, "" for none. Words sent without a pick
+    /// are `answered` itself. Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub answer_note: String,
     pub asked_at: String,
     /// Answered, done or withdrawn.
     pub settled_at: Option<String>,
@@ -446,6 +455,11 @@ pub struct WorkAsk {
 impl WorkAsk {
     pub fn is_open(&self) -> bool {
         self.settled_at.is_none()
+    }
+
+    /// The whole answer as an agent reads it: what was picked, then the note beside it.
+    pub fn answer_words(&self) -> String {
+        answer_with_note(&self.answered, &self.answer_note)
     }
 
     /// Whether the chat's answer to its tag (a form, a link, a page) answers this ask.
@@ -1263,7 +1277,72 @@ pub(crate) fn delete_work_item(
 
 /// The next W<number>: one past the highest ever used, the board's B numbers included, so a
 /// number is never reused while its old row is still around to be confused with it.
-pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {
+fn work_number_floor_key(key: &SessionKey) -> String {
+    format!("coordinatorWorkNumberFloor:{}:{}", key.0, key.1)
+}
+
+pub(crate) fn read_work_number_floor(db: &Connection, key: &SessionKey) -> i64 {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [work_number_floor_key(key)],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .and_then(|raw| raw.trim().parse::<i64>().ok())
+    .unwrap_or(0)
+}
+
+/// Raises a coordinator's work-item number floor so new items count above `floor` even when
+/// finished/archived items from a predecessor stayed behind in the old chat.
+pub(crate) fn raise_work_number_floor(
+    db: &Connection,
+    key: &SessionKey,
+    floor: i64,
+) -> Result<(), DomainStateError> {
+    let next = read_work_number_floor(db, key).max(floor);
+    if next <= 0 {
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        params![work_number_floor_key(key), next.to_string(), now_iso()],
+    )
+    .map_err(sql_error)?;
+    Ok(())
+}
+
+pub(crate) fn carry_work_number_floor(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = work_number_floor_key(from);
+    let to_key = work_number_floor_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) \
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        params![&from_key, &to_key, now_iso()],
+    )
+    .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
+    Ok(())
+}
+
+/// Highest work-item number ever used by `key` across active items, legacy board rows, archive,
+/// and any inherited number floor.
+pub(crate) fn max_work_item_number(
+    db: &Connection,
+    key: &SessionKey,
+) -> Result<i64, DomainStateError> {
     let work: i64 = db
         .query_row(
             "SELECT COALESCE(MAX(itemNumber), 0) FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
@@ -1280,7 +1359,12 @@ pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64,
         )
         .unwrap_or(0);
     let archived = super::work_requests::max_archived_item_number(db, key);
-    Ok(work.max(board).max(archived) + 1)
+    let floor = read_work_number_floor(db, key);
+    Ok(work.max(board).max(archived).max(floor))
+}
+
+pub(crate) fn next_item_number(db: &Connection, key: &SessionKey) -> Result<i64, DomainStateError> {
+    Ok(max_work_item_number(db, key)? + 1)
 }
 
 /// The status a word names (`needs-you`, `in-progress`, `on-hold`…) and the Later kind it implies.
@@ -2335,6 +2419,9 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
     ("later", nobody())
 }
 
+/// How much is kept of what the user writes beside an answer, as of a Reply.
+pub(super) const MAX_NOTE_CHARS: usize = 2_000;
+
 /// An ask's stored answers ("Yes*,No") as choices: `{label, recommended}`.
 pub fn parse_answers(answers: &str) -> Vec<Value> {
     split_answers(answers)
@@ -2480,10 +2567,16 @@ fn ask_value(ask: &WorkAsk) -> Value {
     if ask.multiple {
         out["multiple"] = json!(true);
     }
+    // Read by the chat before it sends a note beside an answer (gx-chat-core
+    // coordinator_board/answers.rs `answer`): a gxserver from before notes would drop it.
+    if ask.is_open() {
+        out["takesNote"] = json!(true);
+    }
     for (key, value) in [
         ("detail", &ask.detail),
         ("steps", &ask.steps),
         ("answered", &ask.answered),
+        ("answerNote", &ask.answer_note),
         ("command", &ask.command),
     ] {
         if !value.is_empty() {
@@ -5275,6 +5368,9 @@ pub fn handle_work_request(
                     return Err(bad(refusal));
                 }
                 let command = param_text(params, "command").unwrap_or_default();
+                if let Some(refusal) = crate::session_needs_you::command_refusal(&command) {
+                    return Err(bad(refusal));
+                }
                 if let Some(refusal) =
                     crate::session_needs_you::paste_refusal(&words, &detail, &command, &answers)
                 {
@@ -6209,6 +6305,9 @@ pub fn handle_work_request(
         "answer" => {
             let given = param_text(params, "answer").ok_or_else(|| bad("Say the answer."))?;
             let wanted = param_text(params, "ask").and_then(|tag| question_tag(&tag));
+            let note: String = param_text(params, "note")
+                .map(|note| note.chars().take(MAX_NOTE_CHARS).collect())
+                .unwrap_or_default();
             // The Done on an item that waits on the user with no question (the client then tells
             // the coordinator "W7: Done"): kept as said until the coordinator next changes the
             // item (`said_done`), so a second click or another client cannot send it again.
@@ -6224,6 +6323,10 @@ pub fn handle_work_request(
                 item.status = "finished".to_string();
                 item.finished_at = Some(now.clone());
                 item.waits.clear();
+                // Before the Done, which `said_done` reads as the last event.
+                if !note.is_empty() {
+                    item.record("reply", note.chars().take(120).collect::<String>(), &now);
+                }
                 item.record("answer", "Done", &now);
                 write_work_item(db, key, &item)?;
                 prune(db, key)?;
@@ -6241,6 +6344,7 @@ pub fn handle_work_request(
                     return Err(bad(format!("{name} was already answered: {}.", ask.answered)));
                 }
                 ask.answered = given.clone();
+                ask.answer_note = note;
                 ask.settled_at = Some(now.clone());
                 let words = format!("{} done", ask.tag);
                 item.record("answer", words, &now);
@@ -6315,6 +6419,7 @@ pub fn handle_work_request(
                 )));
             }
             ask.answered = given.clone();
+            ask.answer_note = note;
             ask.settled_at = Some(now.clone());
             let tag = ask.tag.clone();
             item.record("answer", format!("{tag}: {given}").trim_start_matches(": ").to_string(), &now);
@@ -6772,6 +6877,7 @@ pub fn reopen_page_asks(
                 let ask = &mut item.asks[index];
                 ask.settled_at = None;
                 ask.answered = String::new();
+                ask.answer_note = String::new();
                 let words = format!("{} answer taken back", ask.tag);
                 item.record("ask", words.trim().to_string(), &now);
                 touched = true;
@@ -6883,7 +6989,23 @@ pub fn settle_chat_replies(
             continue;
         };
         let now = now_iso();
-        ask.answered = if !words.is_empty() {
+        // Ticked answers that went through the chat box with a note (Reply in chat box).
+        let (picked, note) = split_note(&words);
+        let labels: Vec<(String, usize)> = parse_answers(&ask.answers)
+            .iter()
+            .filter_map(|choice| choice["label"].as_str().map(str::to_string))
+            .enumerate()
+            .map(|(index, label)| (label, index))
+            .collect();
+        let mut indices = Vec::new();
+        let picks = !picked.is_empty()
+            && split_picks(picked, &labels, 0, &mut indices)
+            && (ask.multiple || indices.len() == 1);
+        ask.answered = if picks {
+            ask.answer_note = note.chars().take(MAX_NOTE_CHARS).collect();
+            let picked: Vec<&str> = indices.iter().map(|at| labels[*at].0.as_str()).collect();
+            picked.join(", ")
+        } else if !words.is_empty() {
             words.chars().take(2_000).collect()
         } else if pictures > 0 {
             "Sent a picture".to_string()

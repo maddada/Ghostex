@@ -396,7 +396,7 @@ pub(crate) async fn relay(
         return call.refuse(
             StatusCode::FORBIDDEN,
             "notOverMesh",
-            "Agents can only list, read, message and start chats on that computer. Do this on it, or connect it in Settings › Devices › Saved computers.".into(),
+            "Agents can only list, read, message and start chats on that computer. Do this on it, or connect it in Settings › Devices.".into(),
         );
     }
     let pair_allowed =
@@ -427,7 +427,7 @@ pub(crate) async fn relay(
         return call.refuse(
             StatusCode::NOT_FOUND,
             "computerNotConnected",
-            "That computer isn't connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect it, then try again.".to_string(),
+            "That computer isn't connected to this one. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect it, then try again.".to_string(),
         );
     };
     call.tracked = relay_watch::track(&request_id, caller, server_id, &computer.name, forwarded);
@@ -1066,11 +1066,11 @@ fn is_chat_message(body: &[u8]) -> bool {
 pub(crate) fn access_off_message(computer: &super::ConnectedComputer) -> String {
     match computer.off_by {
         Some(super::registry::OffBy::ThisComputer) | None => format!(
-            "Agent access to {name} is off. Turn on Agent access for {name} in Settings > Devices > Saved computers.",
+            "Agent access to {name} is off. Click {name} in Settings > Devices and turn on Agents can use it.",
             name = computer.name
         ),
         Some(super::registry::OffBy::OtherComputer) => format!(
-            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Devices > Saved computers.",
+            "{name} has Agent access for this computer turned off. It is turned back on in {name}'s Settings > Devices: click this computer there and turn on Agents can use it.",
             name = computer.name
         ),
     }
@@ -1138,6 +1138,20 @@ pub(super) fn send_over_link(
             super::pairs::send(server_id, path, body)
         }
     })
+}
+
+/// The `result` of a read over the approved link to `server_id`; `None` when it isn't linked, didn't
+/// answer or refused.
+pub(crate) fn read_over_link(
+    server_id: &str,
+    path: &str,
+    params: serde_json::Value,
+) -> Option<serde_json::Value> {
+    let version = crate::constants::GXSERVER_PROTOCOL_VERSION;
+    let body = serde_json::json!({ "params": params, "protocolVersion": version }).to_string();
+    let (status, _, answer) = send_over_link(server_id, path, body.as_bytes()).ok()?;
+    let mut answer: serde_json::Value = serde_json::from_slice(&answer).ok()?;
+    (status == 200).then(|| answer["result"].take())
 }
 
 // A busy agent can take three five-minute waits to accept a message.

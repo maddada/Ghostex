@@ -171,13 +171,14 @@ pub(crate) fn omp_row_pick_on_verified_notice(
         .ok_or_else(prompt_changed)
 }
 
-/// Whether `steps` answer OMP's approval through its send-queue guard.
+/// Whether `steps` answer an approval through its send-queue guard, OMP's or another agent's.
 pub(crate) fn is_omp_approval_guard(steps: &[SessionChatSendStep]) -> bool {
     steps.iter().any(|step| {
         matches!(
             step,
             SessionChatSendStep::GuardOmpApprovalRequest { .. }
                 | SessionChatSendStep::GuardOmpApprovalRow(_)
+                | SessionChatSendStep::GuardApprovalKey(_)
         )
     })
 }

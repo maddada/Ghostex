@@ -176,7 +176,7 @@ impl AccountsTab {
         let first_hub_id = hubs.as_ref().and_then(|list| list.first()).map(|h| h.id());
         let collapsed = self.cliproxy_card_collapsed;
         let enabling = self.cliproxy_enabling;
-        let busy = self.client.read(cx).busy || enabling;
+        let busy = self.client.read(cx).off(cx).or(enabling);
 
         let badge = if extension_on {
             if hub_count > 0 {

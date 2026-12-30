@@ -1065,6 +1065,7 @@ pub(crate) fn create_agent_session_params_for_project(
                                 fam,
                                 session_is_coordinator(&runtime_settings),
                                 thread_marked_handovers,
+                                approval_level,
                                 workspace_note.as_ref(),
                             );
                         let hermes_profile = (fam == "hermes")
@@ -1997,9 +1998,41 @@ pub(crate) fn gated_owner_command(
 }
 
 /// The custom agent whose own saved Command a Native launch of `family` runs, copied where the
-/// host reads it (acp/custom_command.rs). Only the saved agent (`customAgents`) is read, never the
-/// request's `launchSettings` (CDXC:AgentProviders 2026-11-30 below).
+/// host reads it (acp/custom_command.rs).
 pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+    let (id, command) = custom_agent_with_own_command(project, agent_id, family)?;
+    if let Err(error) = crate::acp::custom_command::sync(&id, &command) {
+        eprintln!("[Native] Could not save the custom agent's command: {error}");
+    }
+    Some(id)
+}
+
+/// The Command the host of a Native chat starts as it is, with every switch in it: a custom
+/// agent's own one (acp/custom_command.rs) or a saved ACP command (acp/local_command.rs). None when
+/// it starts the agent's plain program.
+pub(crate) fn native_own_command(project: &Value, agent_id: &str, family: &str) -> Option<String> {
+    if !crate::acp::local_command::is_local_family(family) {
+        return custom_agent_with_own_command(project, agent_id, family)
+            .map(|(_, command)| command);
+    }
+    let global_agents_project = project_with_global_agent_list_from_state(project);
+    let project = global_agents_project.as_ref().unwrap_or(project);
+    saved_custom_agent(project, agent_id)
+        .filter(|agent| {
+            read_text_from_map(agent, "icon").is_some_and(|icon| icon.eq_ignore_ascii_case("acp"))
+        })
+        .and_then(|agent| read_text_from_map(agent, "command"))
+        .or_else(|| crate::acp::local_command::find(family).map(|saved| saved.command))
+}
+
+/// The custom agent that runs its own saved Command in Native, with that Command. Only the saved
+/// agent (`customAgents`) is read, never the request's `launchSettings` (CDXC:AgentProviders
+/// 2026-11-30 below).
+fn custom_agent_with_own_command(
+    project: &Value,
+    agent_id: &str,
+    family: &str,
+) -> Option<(String, String)> {
     // A project added after the last agent edit launches from the global list (CDXC:AgentLauncher
     // 2026-10-17 below), so a fork or wake there still finds the agent.
     let global_agents_project = project_with_global_agent_list_from_state(project);
@@ -2012,10 +2045,7 @@ pub(crate) fn native_custom_agent(project: &Value, agent_id: &str, family: &str)
     {
         return None;
     }
-    if let Err(error) = crate::acp::custom_command::sync(&id, &command) {
-        eprintln!("[Native] Could not save the custom agent's command: {error}");
-    }
-    Some(id)
+    Some((id, command))
 }
 
 /// Copies a saved Settings "Any ACP agent"'s command into the ACP store under its family before

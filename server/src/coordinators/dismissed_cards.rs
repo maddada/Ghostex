@@ -124,6 +124,11 @@ pub(super) fn stored(session: Option<&Value>) -> Vec<DismissedCard> {
         .unwrap_or_default()
 }
 
+/// Tells a client that this gxserver keeps a Dismiss of the open `card`.
+pub(super) fn can_be_dismissed(card: &mut Value) {
+    card["canDismiss"] = json!(true);
+}
+
 /// Marks the open `cards` that were dismissed (`dismissedAt`), and every open one as dismissible
 /// (`canDismiss`, which tells a client this gxserver keeps a Dismiss). Returns the dismissals that
 /// are left when some are over: their thread has run again, or its card was answered.
@@ -150,7 +155,7 @@ pub(super) fn mark(
         if card["status"] != "open" {
             continue;
         }
-        card["canDismiss"] = json!(true);
+        can_be_dismissed(card);
         if let Some(gone) = left.iter_mut().find(|gone| gone.is(card)) {
             card["dismissedAt"] = json!(gone.at);
             // Its key of now, so it goes by that too from here on.
@@ -261,7 +266,12 @@ pub(super) fn note_quiet(coordinator: &SessionKey, cards: &Value) {
     };
     let dismissed: HashMap<_, _> = (cards.as_array().into_iter().flatten())
         .filter(|card| card["status"] == "open" && card["dismissedAt"].is_string())
-        .map(|card| (thread_of(card), text(card, "key").to_string()))
+        .map(|card| {
+            // A card of another computer goes by the key it has there (remote_relay.rs).
+            let theirs = Some(text(card, "peerKey")).filter(|key| !key.is_empty());
+            let key = theirs.unwrap_or_else(|| text(card, "key"));
+            (thread_of(card), key.to_string())
+        })
         .collect();
     let mut quiet = quiet();
     let over: Vec<_> = (quiet.threads.iter())

@@ -15,7 +15,7 @@
 
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatFrame, ChatRpcMethod, ChatSnapshotFrame, ChatStateFrame,
-    ConnectionUpdate, Effect, Event, RpcOutcome, StorageKey, Tri, UserAction,
+    ComposerBootRead, ConnectionUpdate, Effect, Event, RpcOutcome, StorageKey, Tri, UserAction,
 };
 use serde_json::{json, Value};
 
@@ -436,7 +436,7 @@ fn live_page_submit_survives_stale_snapshots_queue_drain_and_reconnect() {
         .contains(&"work-ask:W1:Q10".to_string()));
     assert_eq!(host.ping_count(), 2);
 
-    // Click "Send to agent" on the Live page -> optimistic hide in the exact same frame.
+    // Click "Send" on the Live page -> optimistic hide in the exact same frame.
     host.action(json!({
         "type": "pageSubmitPending",
         "pageId": "page-alpha",
@@ -2341,6 +2341,135 @@ fn a_reply_to_a_ping_or_suggestion_is_one_bubble() {
             assert_eq!(host.message_ids(), ids);
         }
     }
+}
+
+const FINISHED: &str =
+    "The user replied to the status \"Finished: Clean up\" (S3, W6, from thread \"Clean up\"): fix this";
+
+fn finished_note() -> Value {
+    json!({ "inboxVersion": 1, "needsYou": { "items": [], "statuses": [{
+        "id": "S3", "title": "Finished: Clean up", "sentAt": "2026-12-20T09:50:00Z",
+        "kind": "done", "item": "W6", "thread": "Clean up", "replyable": true,
+    }] } })
+}
+
+/// What the app tells a chat about a Reply given in the Inbox of every project.
+fn answered_in_the_inbox(left_ms: i64) -> Value {
+    json!({
+        "type": "inboxAnswer", "op": "waits", "answerId": "a1", "item": "status-note:S3",
+        "command": { "type": "inboxReply", "id": "status-note:S3", "text": "fix this" },
+        "leftMs": left_ms,
+    })
+}
+
+/// A Reply given in the Inbox of every project, which gxserver sends, is one bubble in the open
+/// chat from the press until it is recorded, and nothing is ever sent from the chat itself.
+#[test]
+fn a_reply_from_the_inbox_of_every_project_is_one_bubble() {
+    for (told_first, queue_first) in [(false, false), (false, true), (true, true)] {
+        let mut host = TestHost::new("local");
+        host.undo_ms = Some(5_000);
+        if told_first {
+            // The chat was opened right after the press: it is told before it has read anything.
+            host.core.state_mut().core.controller_started = false;
+            host.action(answered_in_the_inbox(5_000));
+            host.drive(Event::ComposerBootRead(Box::new(ComposerBootRead {
+                session_key: "local:proj-1:coord-1".into(),
+                ..ComposerBootRead::default()
+            })));
+            assert!(host.user_messages().is_empty());
+        }
+        host.send_snapshot_frame(1, Some("agent-1"), finished_note());
+        host.clear_rpcs();
+        if !told_first {
+            host.action(answered_in_the_inbox(5_000));
+        }
+        assert_eq!(host.user_messages(), [FINISHED]);
+        let ids = host.message_ids();
+        // Told again, as each app window does, it stays one.
+        host.action(answered_in_the_inbox(4_500));
+        host.wait(4_000);
+        assert_eq!(host.message_ids(), ids, "while it can be undone");
+        host.wait(2_000);
+        assert_eq!(host.message_ids(), ids, "on its way");
+        let queue = json!({ "queue": [{
+            "id": "row-1", "text": FINISHED, "state": "queued",
+            "createdAt": "2026-12-20T10:00:00Z", "updatedAt": "2026-12-20T10:00:00Z",
+        }] });
+        let landed = json!({
+            "type": "inboxAnswer", "op": "landed", "answerId": "a1",
+            "message": { "message": FINISHED, "queuedPromptId": "row-1" },
+        });
+        if queue_first {
+            host.send_state_frame(queue);
+            assert_eq!(host.message_ids(), ids, "its row came first");
+            host.action(landed);
+        } else {
+            host.action(landed);
+            assert_eq!(host.message_ids(), ids);
+            host.send_state_frame(queue);
+        }
+        assert_eq!(host.message_ids(), ids, "queued");
+        assert!(host.core.document().queue.prompts.is_empty());
+        host.send_state_frame(json!({ "queue": [] }));
+        host.now_ms += 1_000.0;
+        let at = host.now_ms as i64;
+        host.send_snapshot_frame(
+            1,
+            Some("agent-1"),
+            json!({ "totalMessages": 1, "messages": [{
+                "id": "row-1", "role": "user", "source": "transcript", "timestamp": at,
+                "blocks": [{ "type": "text", "text": FINISHED }],
+            }] }),
+        );
+        assert_eq!(host.user_messages(), [FINISHED], "recorded");
+        host.wait(11_000);
+        assert_eq!(host.user_messages(), [FINISHED]);
+        assert!(host.toasts.is_empty());
+        let sent = host.all_rpcs.iter().filter(|(_, method, _)| {
+            matches!(
+                method,
+                ChatRpcMethod::CoordinatorBoard
+                    | ChatRpcMethod::HoldSessionChatAnswer
+                    | ChatRpcMethod::SendSessionChatMessage
+            )
+        });
+        assert_eq!(sent.count(), 0, "gxserver sends it");
+    }
+}
+
+/// Undone or refused it leaves the chat and its item is back; and a chat opened once the message is
+/// recorded does not show it twice.
+#[test]
+fn a_reply_from_the_inbox_of_every_project_can_be_undone() {
+    for after_ms in [1_000, 6_000] {
+        let mut host = TestHost::new("local");
+        host.undo_ms = Some(5_000);
+        host.send_snapshot_frame(1, Some("agent-1"), finished_note());
+        let rows = |host: &TestHost| {
+            let dock = host.work_dock();
+            dock["statuses"]["rows"].as_array().map_or(0, Vec::len)
+        };
+        assert_eq!(rows(&host), 1);
+        host.action(answered_in_the_inbox(5_000));
+        assert_eq!(rows(&host), 0);
+        host.wait(after_ms);
+        assert_eq!(host.user_messages(), [FINISHED]);
+        host.action(json!({ "type": "inboxAnswer", "op": "back", "answerId": "a1" }));
+        assert!(host.user_messages().is_empty());
+        assert_eq!(rows(&host), 1);
+    }
+
+    let mut host = TestHost::new("local");
+    let mut frame = finished_note();
+    frame["totalMessages"] = json!(1);
+    frame["messages"] = json!([{
+        "id": "row-1", "role": "user", "source": "transcript", "timestamp": T0,
+        "blocks": [{ "type": "text", "text": FINISHED }],
+    }]);
+    host.send_snapshot_frame(1, Some("agent-1"), frame);
+    host.action(answered_in_the_inbox(-3_000));
+    assert_eq!(host.user_messages(), [FINISHED]);
 }
 
 /// The connection is gone at the press, so gxserver has no copy, and the app is closed before it is

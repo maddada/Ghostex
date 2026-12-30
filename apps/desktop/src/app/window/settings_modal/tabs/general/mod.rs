@@ -511,7 +511,9 @@ impl Render for GeneralTab {
                         .any(|block| block.anchor.as_deref() == Some(anchor))
             })
         };
-        if !flag_blocks.is_empty() {
+        // On Notifications the fold stands below the Muted list and comes with it.
+        let list_to_come = tab == SettingsTabId::Notifications && self.muted.unread();
+        if !flag_blocks.is_empty() && !list_to_come {
             // A deep link to a section that only has Power User Flags opens the fold.
             if opens(&flag_blocks, &blocks) {
                 self.store

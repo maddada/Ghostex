@@ -235,6 +235,11 @@ pub(super) fn to_cli_session(
     insert_js(&mut map, "isMainCoordinator", &[p("isMainCoordinator")]);
     insert_js(
         &mut map,
+        "mainCoordinatorPickedAt",
+        &[p("mainCoordinatorPickedAt")],
+    );
+    insert_js(
+        &mut map,
         "startedByCoordinator",
         &[p("startedByCoordinator")],
     );

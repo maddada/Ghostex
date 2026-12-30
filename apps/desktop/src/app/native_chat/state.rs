@@ -684,6 +684,8 @@ pub(crate) struct NativeChatView {
     /// The message the send gate holds, as it was when the hold began (send_watch.rs).
     pub(super) held_log: Option<super::send_watch::HeldLog>,
     pub(crate) composer_ready: bool,
+    /// The store has text for this box that it opened without, because it is parked or was submitted.
+    holds_unshown_text: bool,
     /// What the box opened with from the store.
     stored_draft: ghostex_gx_chat_core::composer::view_drafts::StoredDraft,
     pub(crate) expanded: FoldKeys,
@@ -871,6 +873,12 @@ impl NativeChatView {
                 runtime.call("action", vec![action]);
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
+        }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
         }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
@@ -1248,6 +1256,7 @@ impl NativeChatView {
             last_send_at: None,
             held_log: None,
             composer_ready: false,
+            holds_unshown_text: false,
             stored_draft: Default::default(),
             expanded: FoldKeys::default(),
             retired_answer_cards: Default::default(),
@@ -1742,6 +1751,7 @@ impl NativeChatView {
             && self.pending_draft_target.is_none()
             && !self.pending_target_move_in_flight
             && self.draft.trim().is_empty()
+            && !self.holds_unshown_text
             && self.items.is_empty()
             && self.sent_rows_listed == 0
             && !self.pending_send
@@ -2423,6 +2433,7 @@ impl NativeChatView {
                     self.draft_id = entry["version"]["draftId"].as_str().unwrap_or_default().to_string();
                     self.draft_revision = entry["version"]["revision"].as_u64().unwrap_or(1);
                     let restored = if entry["parked"] == true || entry["submitted"] == true { String::new() } else { entry["text"].as_str().unwrap_or_default().to_string() };
+                    self.holds_unshown_text = restored.is_empty() && !entry["text"].as_str().unwrap_or_default().trim().is_empty();
                     self.stored_draft = ghostex_gx_chat_core::composer::view_drafts::StoredDraft::new(
                         &restored,
                         entry["updatedAt"].as_f64(),
@@ -2653,13 +2664,17 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2706,7 +2721,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

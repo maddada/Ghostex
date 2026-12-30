@@ -89,6 +89,8 @@ pub(crate) use cards::{
 };
 pub(crate) use claude_copy::handle_send_page_to_claude_http;
 pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
+#[cfg(test)]
+pub(crate) use delivery::thread_target_session_for_test;
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
@@ -136,8 +138,8 @@ pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
 pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
-pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub use prepare::{page_too_large, prepare_app, prepare_page};
+pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};
 pub(crate) use publish::{
     another_sessions_page_waits, handle_publish_visual_page_http, note_pictures_of_unread_pages,
     publish_page, publish_system_page, published_page_metadata, published_page_summary,
@@ -173,7 +175,7 @@ pub(crate) use source::{
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::each_page_record;
 pub(crate) use store::{
-    is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
+    discard_page, is_page_gone, note_page_owners_moved, note_page_purpose, page_answered_at_ms,
     page_exists as page_is_stored, page_from_thread, page_purpose, page_records_generation,
     page_session_ref, page_source_path, prune_old_pages, read_import_page_record,
     repoint_page_session, same_page_content, source_key_of, was_scrolled, ImportPageRecord,
@@ -188,6 +190,8 @@ pub(crate) use thumbnail::{
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
+#[cfg(test)]
+pub(crate) use user_actions::resolve_page_target;
 pub(crate) use user_actions::{
     active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
     handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,
@@ -198,6 +202,6 @@ pub(crate) use user_actions::{
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
 pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
-    carry_videos, check_page_video, is_video_check_route, is_video_route,
-    serve_video as serve_page_video, MediaReport,
+    carry_videos, check_page_video, check_shared_video, is_video_check_route, is_video_route,
+    serve_video as serve_page_video, shared_copy, MediaReport,
 };

@@ -1,22 +1,13 @@
-//! Chat drafts and attachments: attachment picks, image saves, stashes, the draft handoff to the terminal, composer inserts and launch drafts.
-
-use std::fs;
-use std::path::Path;
-use std::path::PathBuf;
-
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+//! Chat drafts and attachments: attachment picks, stashes, the draft handoff to the terminal, composer inserts and launch drafts.
 
 use crate::app::consts::*;
 use crate::app::core::*;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
-use crate::app::helpers::board_gxserver::project_board_images::*;
 use crate::app::helpers::file_dialog::*;
 use crate::app::helpers::project::terminal_state_types::*;
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::model::agents_terminal_startup::runtime_sessions::*;
 use crate::prelude::*;
-use crate::support_logs;
 
 /// CDXC:Drafts 2026-09-10 DECISION:
 /// User: view switches must preserve unsent text with durable identities, acknowledged transfers, and independent recovery history.
@@ -31,47 +22,6 @@ pub(crate) struct GpuiSessionChatDraftHandoff {
     /// created it. `None` means the save matched a prompt the user had already
     /// saved by hand, which must stay in Saved Prompts.
     pub(crate) stashed_prompt_id: Option<String>,
-}
-
-/// Next free path in Downloads for `<session>-1.png` without overwriting.
-fn session_chat_image_downloads_path(directory: &Path, file_name: &str) -> PathBuf {
-    let candidate = directory.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-    let path = Path::new(file_name);
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("session");
-    let extension = path.extension().and_then(|ext| ext.to_str());
-    let (base, mut next) = match stem.rsplit_once('-') {
-        Some((base, suffix))
-            if !base.is_empty()
-                && !suffix.is_empty()
-                && suffix.chars().all(|ch| ch.is_ascii_digit()) =>
-        {
-            (
-                base.to_string(),
-                suffix.parse::<u32>().unwrap_or(1).saturating_add(1),
-            )
-        }
-        _ => (stem.to_string(), 2),
-    };
-    loop {
-        let numbered = match extension {
-            Some(ext) => format!("{base}-{next}.{ext}"),
-            None => format!("{base}-{next}"),
-        };
-        let path = directory.join(&numbered);
-        if !path.exists() {
-            return path;
-        }
-        if next == u32::MAX {
-            return directory.join(format!("{base}-{next}-{}", next));
-        }
-        next += 1;
-    }
 }
 
 impl GhostexGpuiApp {
@@ -126,101 +76,6 @@ impl GhostexGpuiApp {
                         kind.title(),
                         instead,
                         &reason,
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
-    }
-
-    pub(crate) fn request_session_chat_image_save(
-        &mut self,
-        session_id: TerminalSessionId,
-        request_id: String,
-        suggested_name: String,
-        base64_data: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(request) = self.begin_session_chat_native_request(session_id) else {
-            return;
-        };
-        let bytes = match BASE64_STANDARD.decode(base64_data.as_bytes()) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                support_logs::append(
-                    support_logs::GpuiSupportLog::AppModal,
-                    "gpui.sessionChat.imageSaveFailed",
-                    serde_json::json!({ "error": error.to_string(), "stage": "decode" }),
-                );
-                self.dispatch_gpui_workspace_action_toast(
-                    "warning",
-                    "Image didn't save",
-                    "The image couldn't be read.",
-                    cx,
-                );
-                self.deliver_session_chat_native_response(
-                    request,
-                    "onSessionChatImageSaved",
-                    &serde_json::json!({ "requestId": request_id, "error": "The image bytes could not be read." }),
-                    cx,
-                );
-                return;
-            }
-        };
-        // A file name, never a path: the page supplies `<session>-1.png`.
-        let file_name = Path::new(&suggested_name)
-            .file_name()
-            .map(|name| name.to_string_lossy().to_string())
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "session-1.png".to_string());
-        let downloads = home_dir().join("Downloads");
-        cx.spawn(async move |this, cx| {
-            let write_result = (|| -> Result<PathBuf, String> {
-                fs::create_dir_all(&downloads).map_err(|error| error.to_string())?;
-                let destination = session_chat_image_downloads_path(&downloads, &file_name);
-                fs::write(&destination, &bytes).map_err(|error| error.to_string())?;
-                Ok(destination)
-            })();
-            let _ = this.update(cx, |this, cx| match write_result {
-                Ok(destination) => {
-                    let saved_name = destination
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| file_name.clone());
-                    this.dispatch_gpui_workspace_action_toast(
-                        "success",
-                        "Saved to Downloads",
-                        &saved_name,
-                        cx,
-                    );
-                    this.deliver_session_chat_native_response(
-                        request,
-                        "onSessionChatImageSaved",
-                        &serde_json::json!({"requestId": request_id}),
-                        cx,
-                    );
-                }
-                Err(error) => {
-                    support_logs::append(
-                        support_logs::GpuiSupportLog::AppModal,
-                        "gpui.sessionChat.imageSaveFailed",
-                        serde_json::json!({
-                            "error": error,
-                            "stage": "write",
-                        }),
-                    );
-                    this.dispatch_gpui_workspace_action_toast_with_details(
-                        "warning",
-                        "Image didn't save",
-                        "The image couldn't be written to Downloads.",
-                        &error,
-                        cx,
-                    );
-                    this.deliver_session_chat_native_response(
-                        request,
-                        "onSessionChatImageSaved",
-                        &serde_json::json!({"requestId": request_id, "error": "The image could not be written."}),
                         cx,
                     );
                 }

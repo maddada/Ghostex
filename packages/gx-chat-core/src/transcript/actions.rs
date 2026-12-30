@@ -204,7 +204,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
         // `Event::StorageWritten`), so a refused write leaves the transcript as it was.
         // Turning Summary off goes to Normal (transcript/view_level.rs has the user's words).
         ActionKind::ToggleSummary => {
-            let next = if state.transcript_view.summary_mode {
+            let next = if view_level::is_summary(&state.transcript_view) {
                 view_level::NORMAL
             } else {
                 view_level::SUMMARY

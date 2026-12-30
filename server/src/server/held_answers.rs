@@ -317,6 +317,7 @@ pub(super) fn handle(
             body.insert(name.to_string(), params[name].clone());
         }
     }
+    let noted = inner.get("note").is_some_and(Value::is_string);
     let wait = Duration::from_millis(params["forMs"].as_u64().unwrap_or(0));
     let Some(request) = request_for(headers, method, body_json, inner) else {
         return refused("holdSessionChatAnswer could not keep this answer.");
@@ -339,7 +340,8 @@ pub(super) fn handle(
         // Before the answer is given to a late request of the client's own, so the message that
         // client then sends is a repeat of this one (its `sendRequestId`).
         if let Some((then, result)) = then.zip(answer.result()) {
-            if result["forwardedToThread"] != true {
+            // As the client itself decides it (gx-chat-core coordinator_board/answers.rs `note_lost`).
+            if result["forwardedToThread"] != true || (noted && result["noteKept"] != true) {
                 let _ = super::http_dispatch::handle_http_request_inner(then_state, then).await;
             }
         }
