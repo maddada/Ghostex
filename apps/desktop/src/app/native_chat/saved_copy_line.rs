@@ -3,11 +3,7 @@
 //! Try now (the core's `savedCopy`, gx-chat-core `extras/saved_copy.rs`, which holds the user's
 //! decision).
 
-use super::{
-    appearance::{ChatAppearance, ChatFilledButton as _},
-    cursor::ChatCursor as _,
-    state::NativeChatView,
-};
+use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::helpers::ThrottledAnimationExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -19,21 +15,10 @@ use std::time::Duration;
 
 const SPIN: Duration = Duration::from_millis(900);
 
-/// How tall the line is in the room the stack leaves free above the box: 8px of its own and the
-/// box's 8px lead-in (composer.rs).
-const FLOATING_HEIGHT: f32 = 16.0;
-
 impl NativeChatView {
-    /// The line, or `None` while the chat is live. `floating` puts it into the room that is free
-    /// above the box (a child of the box).
-    ///
-    /// CDXC:SessionChat 2026-12-30 WHY:
-    /// The line had a row of its own, so the messages moved up by 24px when it came and down again
-    /// when Ghostex answered. Loading must not move the page. Under a card or a tray, where no room
-    /// is free, it still has its row.
+    /// The line, or `None` while the chat is live.
     pub(super) fn render_saved_copy_line(
         &self,
-        floating: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
@@ -49,15 +34,7 @@ impl NativeChatView {
                 .role(gpui::Role::Status)
                 .aria_label(title.clone())
                 .w_full()
-                .map(|line| match floating {
-                    // One more for the box's border, which a child is placed inside of.
-                    true => line
-                        .absolute()
-                        .left_0()
-                        .top(px(-FLOATING_HEIGHT * s - 1.0))
-                        .h(px(FLOATING_HEIGHT * s)),
-                    false => line.min_h(px(24.0 * s)),
-                })
+                .min_h(px(24.0 * s))
                 .px(px(4.0 * s))
                 .flex()
                 .items_center()
@@ -70,42 +47,16 @@ impl NativeChatView {
                 })
                 .child(div().min_w_0().truncate().child(title))
                 .when(!action.is_empty(), |line| {
-                    line.child(self.try_now(action, floating, p, cx))
+                    line.child(self.chat_button(
+                        "saved-copy-retry".into(),
+                        action,
+                        json!({"type":"retry"}),
+                        p,
+                        cx,
+                    ))
                 })
                 .into_any_element(),
         )
-    }
-
-    /// Try now, as tall as the line when that floats.
-    fn try_now(
-        &self,
-        label: String,
-        floating: bool,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let retry = json!({"type":"retry"});
-        if !floating {
-            return self.chat_button("saved-copy-retry".into(), label, retry, p, cx);
-        }
-        let s = p.scale;
-        div()
-            .id("saved-copy-retry")
-            .role(gpui::Role::Button)
-            .aria_label(label.clone())
-            .chat_cursor_pointer()
-            .flex_shrink_0()
-            .h_full()
-            .px(px(6.0 * s))
-            .flex()
-            .items_center()
-            .rounded(px(5.0 * s))
-            .border_1()
-            .chat_filled(p.neutral_button_fills(), true)
-            .text_color(p.primary)
-            .child(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.invoke(retry.clone(), cx)))
-            .into_any_element()
     }
 }
 
