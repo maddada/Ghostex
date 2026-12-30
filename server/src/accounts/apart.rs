@@ -405,45 +405,70 @@ pub(super) fn refuse_move(
     session: &Value,
     to: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    match move_refusal(db, registry, session, to)? {
+    match Moves::of(db, registry, session)?.refusal(to) {
         Some(message) => Err(refused(message)),
         None => Ok(()),
     }
 }
 
-pub(super) fn move_refusal(
-    db: &Connection,
-    registry: &Registry,
-    session: &Value,
-    to: Option<&str>,
-) -> Result<Option<String>, DomainStateError> {
-    let ids = kept(db)?;
-    if ids.is_empty() {
-        return Ok(None);
+/// Where one chat may move. Whose conversation it is takes a look through folders, so it is asked
+/// once for all the accounts a menu lists.
+pub(super) struct Moves<'a> {
+    db: &'a Connection,
+    registry: &'a Registry,
+    session: &'a Value,
+    ids: BTreeSet<String>,
+    owner: Option<String>,
+    empty: std::cell::OnceCell<bool>,
+}
+
+impl<'a> Moves<'a> {
+    pub(super) fn of(
+        db: &'a Connection,
+        registry: &'a Registry,
+        session: &'a Value,
+    ) -> Result<Self, DomainStateError> {
+        let ids = kept(db)?;
+        let owner = if ids.is_empty() {
+            None
+        } else {
+            owner(&ids, registry, session, &data_dir())
+        };
+        Ok(Self {
+            db,
+            registry,
+            session,
+            ids,
+            owner,
+            empty: Default::default(),
+        })
     }
-    let owner = owner(&ids, registry, session, &data_dir());
-    let from = owner.as_deref();
-    let apart = |id: &&str| ids.contains(*id);
-    if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
-        return Ok(None);
+
+    pub(super) fn refusal(&self, to: Option<&str>) -> Option<String> {
+        let from = self.owner.as_deref();
+        let apart = |id: &&str| self.ids.contains(*id);
+        if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
+            return None;
+        }
+        let empty = || crate::agents::session_has_no_conversation(self.db, self.session);
+        if *self.empty.get_or_init(empty) {
+            return None;
+        }
+        let name = |id: &str| {
+            let account = self.registry.accounts.iter().find(|a| a.id == id);
+            account.map_or("This account".to_string(), SavedAccount::display_name)
+        };
+        Some(match (from.filter(apart), to) {
+            (Some(from), _) => format!(
+                "{} keeps its chats apart, so this chat stays on it. Start a new chat to use another account.",
+                name(from)
+            ),
+            (None, to) => format!(
+                "{} keeps its chats apart, so this chat can't move to it. Start a new chat on it instead.",
+                name(to.unwrap_or_default())
+            ),
+        })
     }
-    if crate::agents::session_has_no_conversation(db, session) {
-        return Ok(None);
-    }
-    let name = |id: &str| {
-        let account = registry.accounts.iter().find(|a| a.id == id);
-        account.map_or("This account".to_string(), SavedAccount::display_name)
-    };
-    Ok(Some(match (from.filter(apart), to) {
-        (Some(from), _) => format!(
-            "{} keeps its chats apart, so this chat stays on it. Start a new chat to use another account.",
-            name(from)
-        ),
-        (None, to) => format!(
-            "{} keeps its chats apart, so this chat can't move to it. Start a new chat on it instead.",
-            name(to.unwrap_or_default())
-        ),
-    }))
 }
 
 /// What the switch did.
