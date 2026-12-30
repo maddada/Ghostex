@@ -246,10 +246,23 @@ fn refresh_until(state: &AppState, what: &str, done: impl Fn() -> bool) {
                     .collect();
             panic!("{what} never happened:\n{}", reads.join("\n"));
         }
-        crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
+        // (skip, priority, failures); (true, 3, 0) is a chat another thread reads right now.
+        let before: Vec<_> =
+            crate::server::coordinator_runtime::collect_followed_opencode_targets(state)
+                .into_iter()
+                .map(|target| {
+                    let id = target.conversation_id;
+                    let priority = crate::session_chat_opencode::background_retry_priority(&id);
+                    (id, priority)
+                })
+                .collect();
+        let updated = crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
             state,
             &AtomicBool::new(false),
         );
+        if !done() {
+            eprintln!("not yet {what}: this pass wrote {updated} files, before it {before:?}");
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
