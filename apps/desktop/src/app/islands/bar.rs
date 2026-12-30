@@ -41,6 +41,8 @@ const END: f32 = 6.0;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
 const NAME_LEAST: f32 = 120.0;
+/// What a sign (bar_signs.rs) leaves of a title: enough to tell the chat by.
+const TITLE_BESIDE_SIGNS: f32 = 48.0;
 /// How much of the bar the tab of a page on its own has at least.
 const ONE_LEAST: f32 = 0.2;
 /// How wide each tab stays when a page's address beside them needs room.
@@ -343,9 +345,9 @@ impl IslandsStage {
         let controls = page_controls_least(true) + outside_room;
         let beside = room - add_tab_room - buttons - 2.0 * GAP - controls;
         let annotate = beside >= tabs_least;
-        // Left to a title is nothing then, and to tabs one at its narrowest.
+        // Left beside a sign: the title's first letters, and of tabs one at its narrowest.
         let kept = match alone {
-            true => marks,
+            true => marks + TITLE_BESIDE_SIGNS,
             false => {
                 let page = page.map_or(0.0, |_| page_controls_least(annotate) + outside_room + GAP);
                 page + add_tab_room + GRIP + super::tabs::LEAST
