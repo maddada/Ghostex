@@ -240,6 +240,8 @@ pub struct GhostexGpuiApp {
     pub(crate) extension_projects: HashMap<String, GpuiExtensionProjectMetadata>,
     pub(crate) extension_session_details: HashMap<String, serde_json::Value>,
     pub(crate) extensions_refresh_in_flight: bool,
+    /// An extension changed while they were being read, so they are read once more.
+    pub(crate) extensions_refresh_again: bool,
     pub(crate) extensions_refreshed_at: Option<std::time::Instant>,
     pub(crate) titlebar_accounts: Vec<serde_json::Value>,
     /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
