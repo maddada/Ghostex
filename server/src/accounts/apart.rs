@@ -316,7 +316,7 @@ fn check(home: &Path, account: &SavedAccount) -> Result<(), DomainStateError> {
     let mut help = crate::platform::process::background_command(executable);
     help.args(["run", "--help"]).env("COLUMNS", "200");
     let knows = crate::managed_tools::run::output_within(help, Duration::from_secs(20))
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(launch::OWN_HISTORY));
+        .is_ok_and(|out| out.stdout.contains(launch::OWN_HISTORY));
     if !knows {
         return Err(refused(format!(
             "{tool} on this computer is too old to keep an account's chats apart. Update it in Settings > Accounts, then try again."
@@ -354,8 +354,11 @@ fn codex_swap(home: &Path, account: &SavedAccount, apart: bool) -> Result<(), Do
     if output.status.success() {
         return Ok(());
     }
-    let said = String::from_utf8_lossy(&output.stderr);
-    let line = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+    let line = output
+        .stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty());
     Err(refused(format!(
         "Codex Swap refused: {}",
         line.unwrap_or("no reason given.")

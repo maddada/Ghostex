@@ -60,9 +60,8 @@ pub(crate) fn settle(store: &Path, profile: &Path) -> Result<(), String> {
     }
     profile_is_quiescent(profile)?;
     let failed = |error: io::Error| error.to_string();
-    for folder in [store, &store.join("projects"), profile] {
-        private_dir(folder).map_err(failed)?;
-    }
+    private_dir(&store.join("projects")).map_err(failed)?;
+    private_dir(profile).map_err(failed)?;
     forget_in_manifest(profile).map_err(failed)?;
     for (name, _) in HISTORY {
         let item = profile.join(name);
