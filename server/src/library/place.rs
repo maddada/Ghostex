@@ -143,11 +143,9 @@ pub(super) fn real_place(folder: &Path) -> PathBuf {
     let mut at = folder;
     loop {
         if let Ok(real) = std::fs::canonicalize(at) {
-            let real = rest
-                .iter()
-                .rev()
-                .fold(plain(real), |path: PathBuf, name| path.join(name));
-            return real;
+            // Spelled as the links to a file spell it, or a download from a network drive is refused.
+            let real = ghostex_paths::chat_link::plain_windows_path(real);
+            return rest.iter().rev().fold(real, |path, name| path.join(name));
         }
         match (at.parent(), at.file_name()) {
             (Some(parent), Some(name)) => {
@@ -156,14 +154,6 @@ pub(super) fn real_place(folder: &Path) -> PathBuf {
             }
             _ => return folder.to_path_buf(),
         }
-    }
-}
-
-/// Windows answers `\\?\C:\…` for a real path.
-fn plain(path: PathBuf) -> PathBuf {
-    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        Some(text) if cfg!(windows) && !text.starts_with("UNC") => PathBuf::from(text),
-        _ => path,
     }
 }
 

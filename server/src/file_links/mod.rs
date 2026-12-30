@@ -11,6 +11,9 @@ pub(crate) use registry::{browser_file_link_path, file_link_path, folder_link_pa
 pub(crate) use serve::{serve, FILE_LINK_ROUTE_PREFIX};
 
 /// Whether `file` (a real, absolute path) is a place no link reads and nothing is copied from.
+/// Windows spells a real path in two ways, and both are asked for.
 pub(crate) fn is_protected_place(file: &std::path::Path) -> bool {
     protected::is_protected(file)
+        || cfg!(windows)
+            && std::fs::canonicalize(file).is_ok_and(|real| protected::is_protected(&real))
 }
