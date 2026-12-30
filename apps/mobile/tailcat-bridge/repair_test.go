@@ -1,0 +1,305 @@
+package tailcatbridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
+)
+
+// The repair reaches unexported fields by name; a library update that moves them must fail here, not on a phone.
+func TestEngineFieldsAreThere(t *testing.T) {
+	l := newLab(t, 911)
+	usePhoneKey(t)
+	mustStart(t, l, "fields")
+	f := currentForward(t, "fields")
+	client, ok := f.client.(clientTunnel)
+	if !ok {
+		t.Fatalf("the tunnel is a %T", f.client)
+	}
+	if client.system() == nil {
+		t.Fatal("tailcat.Client no longer has startMu, lb or lb.sys")
+	}
+	if client.wireguard() == nil {
+		t.Fatal("the engine no longer has wgdev")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.SessionPing(ctx); err != nil {
+		t.Fatalf("session ping: %v", err)
+	}
+	client.RenewSession()
+	if err := client.SessionPing(ctx); err != nil {
+		t.Fatalf("session ping after renewing the session: %v", err)
+	}
+}
+
+func currentForward(t *testing.T, id string) *forward {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	f := current[id]
+	if f == nil {
+		t.Fatalf("no tunnel for %s", id)
+	}
+	return f
+}
+
+func TestNetworkChangeKeepsOpenConnections(t *testing.T) {
+	l := newLab(t, 912)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "handover"))
+	echo(t, c, 10*time.Second)
+	before := currentForward(t, "handover")
+	for range 2 {
+		l.link.cut()
+		NetworkChanged(true)
+		echo(t, c, 10*time.Second)
+	}
+	if currentForward(t, "handover") != before {
+		t.Fatal("the tunnel was replaced")
+	}
+}
+
+func TestOfflineStopsDiallingTheRelay(t *testing.T) {
+	l := newLab(t, 913)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "airplane"))
+	echo(t, c, 10*time.Second)
+	NetworkChanged(false)
+	l.link.cut()
+	time.Sleep(300 * time.Millisecond)
+	dials := l.link.dialCount()
+	time.Sleep(3 * time.Second)
+	if now := l.link.dialCount(); now != dials {
+		t.Fatalf("%d relay dials without a network", now-dials)
+	}
+	NetworkChanged(true)
+	echo(t, c, 10*time.Second)
+}
+
+func TestCheckRepairsInPlace(t *testing.T) {
+	l := newLab(t, 914)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "check"))
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "check")
+	f.forgetAnswer()
+	if got := readCheck(t, "check"); !got.Alive || got.Repaired {
+		t.Fatalf("healthy tunnel: %+v", got)
+	}
+	l.link.cut()
+	f.forgetAnswer()
+	if got := readCheck(t, "check"); !got.Alive || !got.Repaired {
+		t.Fatalf("dead relay link: %+v", got)
+	}
+	echo(t, c, 10*time.Second)
+	if got := CheckTunnel("nobody", 1000); got != "" {
+		t.Fatalf("no tunnel: %q", got)
+	}
+}
+
+type tunnelCheck struct {
+	Alive    bool
+	Ms       int
+	Repaired bool
+}
+
+func readCheck(t *testing.T, id string) (got tunnelCheck) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(CheckTunnel(id, 8000)), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestRestartedHelperIsReachedOverTheSameTunnel(t *testing.T) {
+	l := newLab(t, 915)
+	usePhoneKey(t)
+	echo(t, dialEcho(t, mustStart(t, l, "helper")), 10*time.Second)
+	before := currentForward(t, "helper")
+	l.restartServer()
+	time.Sleep(1200 * time.Millisecond)
+	echo(t, dialEcho(t, mustStart(t, l, "helper")), 10*time.Second)
+	if currentForward(t, "helper") != before {
+		t.Fatal("the tunnel was replaced")
+	}
+}
+
+func TestNextAddressStartsBeforeTheFirstGivesUp(t *testing.T) {
+	first, second := newLab(t, 916), newLabOn(t, 917, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	start := time.Now()
+	d := NewDial("race")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(300)
+	port, err := d.Start(labEchoPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Address() != 1 || d.Reused() {
+		t.Fatalf("address %d, reused %v", d.Address(), d.Reused())
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	echo(t, dialEcho(t, port), 10*time.Second)
+	eventually(t, "the losing tunnel is gone", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(forwards["race"]) == 1
+	})
+}
+
+func TestAddressesOnOneRelayTakeTurns(t *testing.T) {
+	first, second := newLab(t, 918), newLab(t, 919)
+	usePhoneKey(t)
+	first.link.refuse(true)
+	d := NewDial("turns")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(50)
+	go func() { _, _ = d.Start(labEchoPort) }()
+	time.Sleep(time.Second)
+	if n := second.link.dialCount(); n != 0 {
+		// The computer's own helper uses the relay directly, not this link.
+		t.Fatalf("the second address was dialled %d times beside the first", n)
+	}
+	d.Cancel()
+}
+
+func TestCancelEndsTheDialAtOnce(t *testing.T) {
+	l := newLab(t, 920)
+	usePhoneKey(t)
+	l.link.refuse(true)
+	d := NewDial("cancel")
+	d.AddAddress(l.address)
+	ended := make(chan error, 1)
+	go func() { _, err := d.Start(labEchoPort); ended <- err }()
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	d.Cancel()
+	if err := <-ended; !errors.Is(err, errCalledOff) {
+		t.Fatalf("ended with %v", err)
+	}
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Fatalf("took %v", took)
+	}
+	eventually(t, "the tunnel nobody waits for is stopped", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(forwards["cancel"]) == 0
+	})
+}
+
+func TestCancelLeavesATunnelAnotherDialWaitsFor(t *testing.T) {
+	l := newLab(t, 921)
+	usePhoneKey(t)
+	l.link.refuse(true)
+	d := NewDial("shared")
+	d.AddAddress(l.address)
+	go func() { _, _ = d.Start(labEchoPort) }()
+	other := make(chan error, 1)
+	time.Sleep(100 * time.Millisecond)
+	go func() { _, err := StartForward("shared", l.address, labEchoPort); other <- err }()
+	time.Sleep(200 * time.Millisecond)
+	d.Cancel()
+	l.link.refuse(false)
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the other dial never ended")
+	}
+}
+
+func TestTunnelInUseOutlivesTheSwitchToAnotherAddress(t *testing.T) {
+	first, second := newLab(t, 922), newLabOn(t, 923, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "switch"))
+	echo(t, old, 10*time.Second)
+	leaving := currentForward(t, "switch")
+	echo(t, dialEcho(t, mustStart(t, second, "switch")), 10*time.Second)
+	echo(t, old, 10*time.Second)
+	old.Close()
+	select {
+	case <-leaving.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old tunnel stayed after its last connection ended")
+	}
+	StopForward("switch")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forwards["switch"])+len(retired["switch"]) != 0 {
+		t.Fatal("tunnels left after StopForward")
+	}
+}
+
+func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {
+	address := addressOn("relay.test", 0)
+	keepRelay("relay.test", relayIPs{})
+	if withKnownRelay(address) != address {
+		t.Fatal("an unknown relay changed the address")
+	}
+	relayFile := filepath.Join(t.TempDir(), "relays.json")
+	useRelayFile(relayFile)
+	lookupBefore := lookupRelay
+	lookupRelay = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("2001:db8::7")}, nil
+	}
+	t.Cleanup(func() {
+		lookupRelay = lookupBefore
+		keepRelay("relay.test", relayIPs{})
+		relays.Lock()
+		relays.file = ""
+		relays.Unlock()
+	})
+	rememberRelay(address)
+	relays.Lock()
+	delete(relays.known, "relay.test")
+	relays.Unlock()
+	useRelayFile(relayFile)
+	info, err := tailcat.ParseAddr(tailcat.Addr(withKnownRelay(address)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := info.Region[0].Nodes
+	if len(nodes) != 2 || nodes[0].IPv4 != "192.0.2.7" || nodes[0].IPv6 != "2001:db8::7" || nodes[0].HostName != "relay.test" {
+		t.Fatalf("nodes: %+v", nodes)
+	}
+	if nodes[1].IPv4 != "" || nodes[1].HostName != "relay.test" {
+		t.Fatalf("the hostname is not the fallback: %+v", nodes[1])
+	}
+	// An address that brings its relay's IPs, or a public region, stays as it is.
+	withIPs := tailcat.NewPrivateKey()
+	withIPs.Public.Region = []*tailcfg.DERPRegion{{Nodes: []*tailcfg.DERPNode{{HostName: "relay.test", IPv4: "192.0.2.9"}}}}
+	for _, unchanged := range []string{string(withIPs.Public.Addr()), addressOn("", 903), "tcbroken"} {
+		if withKnownRelay(unchanged) != unchanged {
+			t.Fatal("an address without a hostname to look up changed")
+		}
+	}
+	forgetRelay(address)
+	if withKnownRelay(address) != address {
+		t.Fatal("a forgotten relay is still used")
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal(what + ": not after 5 s")
+}

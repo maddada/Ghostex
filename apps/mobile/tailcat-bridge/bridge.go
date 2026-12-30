@@ -50,11 +50,9 @@ const (
 	// hello a second window and still falls back well before a minute.
 	reachabilityTimeout = 20 * time.Second
 
-	// reuseProbeTimeout bounds the disco ping that checks a tunnel being reused
-	// still answers. A healthy tunnel answers in one relay round-trip; magicsock
-	// itself gives up on a disco ping after 5s and never reports the timeout,
-	// so this context is the only thing that ends the wait.
-	reuseProbeTimeout = 4 * time.Second
+	// pathPingTimeout bounds one disco ping that only asks which path the tunnel
+	// takes; magicsock itself never reports a ping that got no answer.
+	pathPingTimeout = 4 * time.Second
 
 	// dialTimeout bounds one accepted connection's dial to the peer.
 	dialTimeout = 30 * time.Second
@@ -63,12 +61,16 @@ const (
 	// enough for a concurrent StartForward caller that was handed its port to
 	// dial it. Every caller dials right after StartForward returns.
 	retiredListenerGrace = 30 * time.Second
+
+	// retiredTunnelGrace is how long a tunnel the machine moved away from may
+	// still carry the connections it had.
+	retiredTunnelGrace = 30 * time.Second
 )
 
-// helloRetryAfter is how long a hello must have waited before running out
-// counts as a slow relay worth a second hello, not a broken setup. A variable
-// only so tests need not wait for it.
-var helloRetryAfter = 5 * time.Second
+// helloEvery spaces the hellos of a new tunnel. A hello sent while either side's
+// relay connection is still coming up is lost, and tailcat says it again only
+// after a second.
+var helloEvery = []time.Duration{250 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond, time.Second}
 
 // tunnel is what a forward needs of a tailcat client; tests stand in a fake.
 type tunnel interface {
@@ -76,6 +78,11 @@ type tunnel interface {
 	DiscoPing(ctx context.Context) (*ipnstate.PingResult, error)
 	DialTCPPort(ctx context.Context, port uint16) (net.Conn, error)
 	Close() error
+	SessionPing(ctx context.Context) error
+	Relink() bool
+	RenewSession()
+	SetOnline(online bool)
+	NoteNetwork()
 }
 
 // newTunnel makes the tailcat client for one machine address.
@@ -83,11 +90,11 @@ var newTunnel = func(id, token string, k key.NodePrivate) tunnel {
 	// CDXC:RemotePairing 2026-09-15 WHY:
 	// The tailcat library must be newer than v0.5.0: gxserver installs the tailcat v0.6.0 helper, which serves addresses carrying a WireGuard pre-shared key, and an older client still passes the reachability ping but never completes the handshake, so every dial hangs and the phone reports "Reached the computer, but Ghostex there did not answer".
 	// SEE-ALSO: server/src/tailcat/install.rs (TAILCAT_MODULE) and the go.mod pin next to this file.
-	return &tailcat.Client{
-		Server: tailcat.Addr(token),
+	return clientTunnel{&tailcat.Client{
+		Server: tailcat.Addr(withKnownRelay(token)),
 		Key:    k,
 		Logf:   forwardLogf(id),
-	}
+	}}
 }
 
 type forward struct {
@@ -107,6 +114,14 @@ type forward struct {
 	// a tunnel that is still saying hello. Both are written once, before close.
 	ready    chan struct{}
 	readyErr error
+	// waiters are the callers waiting on ready, conns the connections open
+	// through the tunnel. Both guarded by the package's mu.
+	waiters int
+	conns   int
+
+	// checking is the check of this tunnel that runs now (repair.go).
+	checkMu  sync.Mutex
+	checking *checkRun
 
 	// lastDialErr is the most recent per-connection dial failure, cleared on the
 	// next successful dial. It has its own mutex so a dial never waits behind a
@@ -115,6 +130,10 @@ type forward struct {
 	lastDialErr string
 	// path is what the last disco ping said about the tunnel (see linkPath).
 	path linkPath
+	// rtt is how long the last answer through the tunnel took, answeredAt when
+	// it came.
+	rtt        time.Duration
+	answeredAt time.Time
 }
 
 // linkPath is how a tunnel reaches its computer: straight there, or through the
@@ -139,6 +158,33 @@ func (f *forward) currentPath() linkPath {
 	f.errMu.Lock()
 	defer f.errMu.Unlock()
 	return f.path
+}
+
+func (f *forward) noteRoundTrip(d time.Duration) {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.rtt = d
+	f.answeredAt = time.Now()
+}
+
+// justAnswered reports whether the tunnel proved itself so recently that asking
+// again would only cost a round trip.
+func (f *forward) justAnswered() bool {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	return time.Since(f.answeredAt) < freshAnswer
+}
+
+func (f *forward) forgetAnswer() {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.answeredAt = time.Time{}
+}
+
+func (f *forward) roundTrip() time.Duration {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	return f.rtt
 }
 
 func (f *forward) noteDialErr(message string) {
@@ -187,6 +233,9 @@ var (
 	// current is the forward each machine connected through last; LastError
 	// and ForwardPath report on it.
 	current = map[string]*forward{}
+	// retired holds the tunnels a machine moved away from while connections
+	// still ran through them (retireLocked).
+	retired = map[string]map[*forward]bool{}
 
 	// clientKey is this phone's Easy Connect identity once UseClientKeyFile
 	// loaded it; while zero, every tunnel makes a throwaway key. Guarded by mu.
@@ -253,9 +302,7 @@ func UseMachineClientKeyFile(id, path string) error {
 		machineKeys[id] = chosen
 	}
 	log.Printf("tailcat[%s]: dials with %s from now on", id, map[bool]string{true: "its own key", false: "the shared key"}[path != ""])
-	for _, f := range forwards[id] {
-		stopLocked(f)
-	}
+	stopMachineLocked(id)
 	return nil
 }
 
@@ -283,6 +330,7 @@ func UseClientKeyFile(path string) (string, error) {
 	}
 	clientKey = loaded
 	log.Printf("tailcat: client key loaded")
+	useRelayFile(filepath.Join(filepath.Dir(path), "tailcat-relays.json"))
 	return clientKey.Public().String(), nil
 }
 
@@ -328,61 +376,9 @@ func readOrCreateClientKey(path string) (key.NodePrivate, error) {
 // suspended surfaces here as a real error (or a rebuilt tunnel) instead of
 // silently resetting the SSH client's TCP connection later.
 func StartForward(id, token string, remotePort int) (int, error) {
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return 0, errors.New("tailcat token is empty")
-	}
-	if remotePort < 1 || remotePort > 65535 {
-		return 0, fmt.Errorf("remote port %d is out of range", remotePort)
-	}
-	log.Printf("tailcat[%s]: StartForward remotePort=%d tokenLen=%d", id, remotePort, len(token))
-
-	for attempt := 0; ; attempt++ {
-		f, port, reused, err := ensureForward(id, token, remotePort)
-		if err != nil {
-			log.Printf("tailcat[%s]: StartForward could not open a loopback listener: %v", id, err)
-			return 0, err
-		}
-		if !reused {
-			err := rendezvous(f)
-			f.readyErr = err
-			close(f.ready)
-			if err != nil {
-				stopForwardIf(id, f)
-				return 0, err
-			}
-			connected(id, f)
-			log.Printf("tailcat[%s]: forwarding 127.0.0.1:%d -> peer:%d", id, port, remotePort)
-			go reportLinkPath(f)
-			return port, nil
-		}
-		if !f.settled() {
-			// Another caller is still connecting this address: share its outcome.
-			// Probing a tunnel that is still saying hello would fail and tear it
-			// down under that caller.
-			log.Printf("tailcat[%s]: waiting for the tunnel already connecting", id)
-			<-f.ready
-			if f.readyErr != nil {
-				return 0, f.readyErr
-			}
-			connected(id, f)
-			log.Printf("tailcat[%s]: joined the new tunnel, forwarding 127.0.0.1:%d -> peer:%d", id, port, remotePort)
-			return port, nil
-		}
-		if err := probeReused(f); err == nil {
-			connected(id, f)
-			log.Printf("tailcat[%s]: reusing tunnel, forwarding 127.0.0.1:%d -> peer:%d", id, port, remotePort)
-			return port, nil
-		} else if attempt == 0 {
-			log.Printf("tailcat[%s]: rebuilding the tunnel: %v", id, err)
-			stopForwardIf(id, f)
-			continue
-		} else {
-			// The forward another caller built while this one was probing is dead too.
-			stopForwardIf(id, f)
-			return 0, fmt.Errorf("tailcat: cannot reach paired machine: %w", err)
-		}
-	}
+	d := NewDial(id)
+	d.AddAddress(token)
+	return d.Start(remotePort)
 }
 
 // OpenPort returns one more loopback port, which leads through machine id's
@@ -447,53 +443,66 @@ func rendezvous(f *forward) error {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(f.ctx, reachabilityTimeout)
 	defer cancel()
-	for {
-		helloStart := time.Now()
+	type answer struct {
+		took time.Duration
+		err  error
+	}
+	answers := make(chan answer, 1)
+	hello := func() {
+		said := time.Now()
 		_, err := f.client.Ping(ctx)
-		if err == nil {
-			log.Printf("tailcat[%s]: peer reachable in %v", f.id, elapsed(start))
-			return nil
+		select {
+		case answers <- answer{time.Since(said), err}:
+		case <-ctx.Done():
 		}
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) && time.Since(helloStart) >= helloRetryAfter {
-			log.Printf("tailcat[%s]: no answer to the hello after %v; saying hello again", f.id, elapsed(start))
-			continue
+	}
+	go hello()
+	running, said := 1, 1
+	again := time.NewTimer(helloEvery[0])
+	defer again.Stop()
+	var lastErr error
+	for {
+		select {
+		case a := <-answers:
+			running--
+			if a.err == nil {
+				f.noteRoundTrip(a.took)
+				log.Printf("tailcat[%s]: peer reachable in %v", f.id, elapsed(start))
+				return nil
+			}
+			lastErr = a.err
+			// tailcat ends each hello after 10 s, which counts as a slow relay
+			// worth another; anything else is a broken setup.
+			if ctx.Err() == nil && !errors.Is(a.err, context.DeadlineExceeded) {
+				log.Printf("tailcat[%s]: peer unreachable after %v: %v", f.id, elapsed(start), a.err)
+				return fmt.Errorf("tailcat: cannot reach paired machine: %w", a.err)
+			}
+		case <-again.C:
+			if running < maxHellos {
+				running++
+				go hello()
+			}
+			said++
+			again.Reset(helloEvery[min(said, len(helloEvery))-1])
+		case <-ctx.Done():
+			if f.ctx.Err() != nil {
+				log.Printf("tailcat[%s]: tunnel stopped while connecting, after %v", f.id, elapsed(start))
+				return fmt.Errorf("tailcat: the tunnel was stopped while it was connecting: %w", f.ctx.Err())
+			}
+			// Perhaps the relay moved and another machine answers at its old address.
+			forgetRelay(f.token)
+			if lastErr == nil {
+				lastErr = ctx.Err()
+			}
+			log.Printf("tailcat[%s]: peer unreachable after %v: %v", f.id, elapsed(start), lastErr)
+			return fmt.Errorf("tailcat: cannot reach paired machine: %w", lastErr)
 		}
-		if f.ctx.Err() != nil {
-			log.Printf("tailcat[%s]: tunnel stopped while connecting, after %v", f.id, elapsed(start))
-			return fmt.Errorf("tailcat: the tunnel was stopped while it was connecting: %w", err)
-		}
-		log.Printf("tailcat[%s]: peer unreachable after %v: %v", f.id, elapsed(start), err)
-		return fmt.Errorf("tailcat: cannot reach paired machine: %w", err)
 	}
 }
 
-// probeReused checks that a tunnel built earlier still carries traffic to the
-// peer, and that the peer still knows this client.
-//
-// CDXC:RemotePairing 2026-09-22 WHY:
-// A reused client must be probed with a disco ping, not Client.Ping: the
-// meow handshake completes once per client and every later Ping returns at
-// once without touching the network, so the reachability check the first
-// version ran here always passed on a dead tunnel. That is how the iPhone
-// lost Easy Connect after leaving the app: iOS suspends the process, the
-// relay connection and any direct path die, and every reconnect reused the
-// same client, whose dials then hung until the app was killed. A disco ping
-// needs a live path and a pong from the paired machine, so it also fails when
-// the machine's tailcat helper restarted and forgot this client; either way
-// the caller rebuilds the tunnel and a fresh client registers again.
-func probeReused(f *forward) error {
-	start := time.Now()
-	ctx, cancel := context.WithTimeout(f.ctx, reuseProbeTimeout)
-	defer cancel()
-	res, err := f.client.DiscoPing(ctx)
-	if err != nil {
-		return fmt.Errorf("reused tunnel did not answer within %v: %w", elapsed(start), err)
-	}
-	p := pathOf(f.token, res.Endpoint, res.LatencySeconds)
-	f.notePath(p)
-	log.Printf("tailcat[%s]: reused tunnel answered in %v, link %s", f.id, elapsed(start), p.describe())
-	return nil
-}
+// maxHellos bounds the hellos waiting for an answer at one time. Each says
+// itself again every second, so more would only fill a slow link.
+const maxHellos = 4
 
 // pathOf names the path a disco ping answered over. The endpoint is never kept
 // or logged: only whether it is on the LAN or the internet.
@@ -565,7 +574,7 @@ func reportLinkPath(f *forward) {
 			return
 		case <-time.After(wait):
 		}
-		ctx, cancel := context.WithTimeout(f.ctx, reuseProbeTimeout)
+		ctx, cancel := context.WithTimeout(f.ctx, pathPingTimeout)
 		res, err := f.client.DiscoPing(ctx)
 		cancel()
 		if err != nil {
@@ -617,8 +626,16 @@ func StopForward(id string) {
 	if len(forwards[id]) > 0 {
 		log.Printf("tailcat[%s]: StopForward", id)
 	}
+	stopMachineLocked(id)
+}
+
+// stopMachineLocked closes every tunnel of a machine. Callers hold mu.
+func stopMachineLocked(id string) {
 	for _, f := range forwards[id] {
 		stopLocked(f)
+	}
+	for f := range retired[id] {
+		closeRetiredLocked(f)
 	}
 }
 
@@ -628,10 +645,11 @@ func StopAll() {
 	mu.Lock()
 	defer mu.Unlock()
 	log.Printf("tailcat: StopAll (%d machines)", len(forwards))
-	for _, byAddress := range forwards {
-		for _, f := range byAddress {
-			stopLocked(f)
-		}
+	for id := range forwards {
+		stopMachineLocked(id)
+	}
+	for id := range retired {
+		stopMachineLocked(id)
 	}
 }
 
@@ -694,6 +712,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 	if existing := forwards[id][k]; existing != nil {
 		old := existing.listener
 		existing.listener = listener
+		existing.waiters++
 		go acceptLoop(existing, listener, remotePort)
 		time.AfterFunc(retiredListenerGrace, func() { _ = old.Close() })
 		return existing, port, true, nil
@@ -702,7 +721,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 	// last and any still connecting; an older settled one goes.
 	for _, other := range forwards[id] {
 		if other != current[id] && other.settled() {
-			stopLocked(other)
+			retireLocked(other, token)
 		}
 	}
 	if len(forwards[id]) > 0 {
@@ -719,6 +738,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 		ctx:        ctx,
 		cancel:     cancel,
 		ready:      make(chan struct{}),
+		waiters:    1,
 	}
 	if forwards[id] == nil {
 		forwards[id] = map[forwardKey]*forward{}
@@ -740,7 +760,7 @@ func connected(id string, f *forward) {
 	current[id] = f
 	for _, other := range forwards[id] {
 		if other != f && other.settled() {
-			stopLocked(other)
+			retireLocked(other, f.token)
 		}
 	}
 }
@@ -765,9 +785,17 @@ func stopForwardIf(id string, f *forward) {
 }
 
 func stopLocked(f *forward) {
+	if !forgetLocked(f) {
+		return
+	}
+	f.close()
+}
+
+// forgetLocked takes f out of the registry, so no later dial finds it.
+func forgetLocked(f *forward) bool {
 	byAddress := forwards[f.id]
 	if byAddress[f.key()] != f {
-		return
+		return false
 	}
 	delete(byAddress, f.key())
 	if len(byAddress) == 0 {
@@ -776,6 +804,57 @@ func stopLocked(f *forward) {
 	if current[f.id] == f {
 		delete(current, f.id)
 	}
+	return true
+}
+
+// retireLocked lets go of a tunnel the machine moved away from. One that still
+// carries connections stays until they end, for retiredTunnelGrace at most: a
+// connection dialled beside the one in use takes over only once it is up. On
+// the relay of the address that replaces it, it goes at once, because the two
+// would starve each other there.
+func retireLocked(f *forward, replacedBy string) {
+	if !forgetLocked(f) {
+		return
+	}
+	if f.conns == 0 || relayName(f.token) == relayName(replacedBy) {
+		f.close()
+		return
+	}
+	if retired[f.id] == nil {
+		retired[f.id] = map[*forward]bool{}
+	}
+	retired[f.id][f] = true
+	time.AfterFunc(retiredTunnelGrace, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closeRetiredLocked(f)
+	})
+}
+
+func closeRetiredLocked(f *forward) {
+	if !retired[f.id][f] {
+		return
+	}
+	delete(retired[f.id], f)
+	if len(retired[f.id]) == 0 {
+		delete(retired, f.id)
+	}
+	f.close()
+}
+
+// connEnded counts a connection through f out and closes a retired tunnel after
+// its last one.
+func (f *forward) connEnded() {
+	mu.Lock()
+	defer mu.Unlock()
+	f.conns--
+	if f.conns == 0 {
+		closeRetiredLocked(f)
+	}
+}
+
+// close ends the tunnel. Callers hold mu and took it out of the registry.
+func (f *forward) close() {
 	f.cancel()
 	close(f.closed)
 	_ = f.listener.Close()
@@ -805,6 +884,10 @@ func serveConn(f *forward, local net.Conn, remotePort int) {
 	// The first dial on a fresh client performs DERP rendezvous and can take
 	// several seconds; later dials reuse the established tunnel and are fast.
 	start := time.Now()
+	mu.Lock()
+	f.conns++
+	mu.Unlock()
+	defer f.connEnded()
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
 	remote, err := f.client.DialTCPPort(ctx, uint16(remotePort))
