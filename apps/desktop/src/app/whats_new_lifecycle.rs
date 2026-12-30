@@ -6,7 +6,7 @@
 //! From pictures they picked: in blue with its word, and only as an icon in a narrow chat.
 //!
 //! CDXC:Updates 2026-12-30 DECISION:
-//! User, of six places (Q3899), picked "It opens by itself, once". So Flow has no button for it any more: after an update the window is there by itself, and closing it is all there is to do. Classic, Air and Web keep the button beside their own Update button, with a × that puts it away unread. What's New is always in the sidebar's menu > Ghostex, first there (the user's words: "top one there"), and in Settings > Updates.
+//! User, of six places (Q3899), picked "It opens by itself, once". So Flow has no button for it any more: after an update the window is there by itself, and closing it is all there is to do. Classic and Bots mode keep the button beside their own Update button, with a × that puts it away unread. What's New is always in the sidebar's menu > Ghostex, first there (the user's words: "top one there"), and in Settings > Updates.
 //! SEE-ALSO: whats_new/seen.rs (whether it is due), window/whats_new_modal.rs, packages/gx-core/src/app_lifecycle.rs (the menu's row).
 
 use crate::app::consts::*;

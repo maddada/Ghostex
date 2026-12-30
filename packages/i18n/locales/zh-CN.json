@@ -7274,7 +7274,7 @@
   "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.": "在“智能体同步”中打开此智能体的卡片，其中列出它拥有的每个技能，并可用“修复”补上缺少的内容。",
   "Opens this agent.": "打开此智能体。",
   "Opens this computer's screen in its own window.": "在单独的窗口中打开这台电脑的屏幕。",
-  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.": "在这台电脑上显示此版本的 Ghostex 带来了什么：图片、简短摘要和完整更新日志，并可用箭头查看之前的版本。更新后，同一个窗口会在 Flow 中自动打开一次；Classic、Air 和 Web 则显示蓝色的“新功能”按钮。",
+  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.": "在这台电脑上显示此版本的 Ghostex 带来了什么：图片、简短摘要和完整更新日志，并可用箭头查看之前的版本。更新后，同一个窗口会在 Flow 中自动打开一次；Classic 和机器人模式则显示蓝色的“新功能”按钮。",
   "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.": "这台电脑关机时也能打开。它由存放你的实时页面的公开 GitHub 仓库提供，因此请勿用于私密内容。",
   "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.": "这台电脑关机时也能打开。我们会为你的实时页面创建一个公开的 GitHub 仓库并从那里提供页面，因此请勿用于私密内容。",
   "Opens your projects and serves your phone and other computers": "打开你的项目，并为手机和其他电脑提供服务",
