@@ -146,7 +146,7 @@ impl NativeChatView {
         let room = match self.board.dock_width.get() {
             width if width > 0.0 => width,
             _ => DOCK_ROW_WIDTH_GUESS,
-        } - (DOCK_LIST_PAD + DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
+        } - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
             - STRIP_PAD_X
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
@@ -368,7 +368,7 @@ impl NativeChatView {
             .items_center()
             .gap(px(HEAD_GAP * s))
             // The icon stands under the activity line's (`render_activity_line`), over the rows'.
-            .pl(px((DOCK_LIST_PAD + DOCK_ROW_PAD_X - HEAD_CHIP_PAD) * s))
+            .pl(px((DOCK_ROW_PAD_X - HEAD_CHIP_PAD) * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
             // whose last pill (Boost) sits further in: "please make it shifted like the pill below
