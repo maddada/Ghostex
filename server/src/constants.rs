@@ -269,5 +269,6 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0118_achievements",
     "0119_achievement_notices",
     "0120_new_chat_openers",
+    "0121_coordinator_moves",
     "0122_session_chat_queue_comes_back",
 ];

@@ -265,6 +265,16 @@ fn login(args: &[String]) -> CliResult<Option<Value>> {
             .status()
             .map_err(|e| failure(format!("Could not save the login: {e}")))
     };
+    let earlier = target
+        .or(leftover)
+        .map(|row| {
+            crate::accounts::default_login::saved_sign_ins(
+                &home,
+                &row["number"].to_string(),
+                row["email"].as_str().unwrap_or_default(),
+            )
+        })
+        .unwrap_or_default();
     let mut status = add()?;
     let mut slot = target.or(leftover).map(|row| &row["number"]);
     if let Some(row) = leftover.filter(|row| !status.success() && login_broken(row)) {
@@ -288,6 +298,11 @@ fn login(args: &[String]) -> CliResult<Option<Value>> {
             "Claude Swap could not save this login. Check the message above and try again.",
         ));
     }
+    // Run from a chat, this process has the profile folder of that chat's account, which Claude Swap
+    // would take for the computer's own login below.
+    for name in ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"] {
+        std::env::remove_var(name);
+    }
     let saved_roster = read_saved_roster(&home)?;
     let saved_rows = saved_roster["accounts"].as_array().ok_or_else(|| {
         failure("Claude Swap didn't list your accounts. Update it in Settings > Accounts and try again.")
@@ -306,6 +321,28 @@ fn login(args: &[String]) -> CliResult<Option<Value>> {
             "Claude Swap could not save this login. Check the message above and try again."
         })
     })?;
+    // Claude Swap says which account is the computer's own login: it reads that from other files too
+    // than `~/.claude.json`, and sees when the login there is somebody else's.
+    let is_own_login = saved["active"] == true && saved["usageStatus"] != "foreign_credential";
+    if status.success()
+        && is_own_login
+        && !crate::accounts::default_login::follow_new_sign_in(
+            &home,
+            &cswap,
+            &crate::accounts::default_login::SignedIn {
+                profile: profile.0.path(),
+                selector: &saved["number"].to_string(),
+                email: saved["email"].as_str().unwrap_or_default(),
+                organization,
+                earlier,
+            },
+            || add().is_ok_and(|status| status.success()),
+        )
+    {
+        return Err(failure(
+            "The new sign-in couldn't be kept, because this computer's own Claude login still has the older one. Try again.",
+        ));
+    }
     let report = serde_json::json!({"schemaVersion":1,"account":{"number":saved["number"],"email":saved["email"]}});
     if json_output {
         println!("{report}");

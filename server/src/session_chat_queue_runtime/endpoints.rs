@@ -261,7 +261,10 @@ pub(crate) async fn handle_send_session_chat_queued_prompt_http(
         &session_id,
         &prompt_id,
         &sender,
-        false,
+        crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+            hold_when_composer_missing: false,
+            allow_paused: true,
+        },
     )
     .await
     {

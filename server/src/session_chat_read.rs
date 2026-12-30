@@ -1401,35 +1401,55 @@ pub(crate) async fn handle_read_session_chat_http(
     The position is now sampled around the read, and a follower that published
     while the read was in flight forces a bounded re-read; if it keeps racing we
     report the EARLIER position, which costs one extra client resync instead of
-    losing messages.
+    losing messages. A read that joined one already running takes the position
+    that one began at, for the same reason (session_chat_one_read.rs).
     */
     const SESSION_CHAT_READ_COHERENCE_ATTEMPTS: usize = 3;
     let mut attempt = 0usize;
     let (read_outcome, epoch, seq) = loop {
-        let before = stream_position();
-        let path = transcript_path.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            let Some(path) = path else {
-                return Ok(crate::session_chat_fork_stitch::SessionChatStitchedPage {
+        let now = stream_position();
+        let (before, outcome) = match transcript_path.clone() {
+            Some(path) => {
+                let read = crate::session_chat_one_read::pages().join_or_start(
+                    (
+                        session_observer_key(&project_id, &session_id),
+                        path.clone(),
+                        limit,
+                        before_offset,
+                        pictures,
+                    ),
+                    /*
+                    CDXC:SessionFork 2026-08-28:
+                    Scroll-back follows a `codex fork` lineage across rollout files. Any
+                    other agent, and any Codex rollout without a `forked_from_id`, takes
+                    the untouched single-file read inside this helper.
+                    */
+                    move || {
+                        let page =
+                            crate::session_chat_fork_stitch::read_session_chat_tail_page_stitched_with_pictures(
+                                transcript_agent,
+                                &path,
+                                limit,
+                                before_offset,
+                                pictures,
+                            );
+                        (now, page.ok())
+                    },
+                );
+                match read.answer().await {
+                    Some(answer) => std::sync::Arc::try_unwrap(answer)
+                        .unwrap_or_else(|shared| (*shared).clone()),
+                    None => (now, None),
+                }
+            }
+            None => (
+                now,
+                Some(crate::session_chat_fork_stitch::SessionChatStitchedPage {
                     page: crate::session_chat::SessionChatTailPage::NotFound,
                     fork_info: None,
-                });
-            };
-            /*
-            CDXC:SessionFork 2026-08-28:
-            Scroll-back follows a `codex fork` lineage across rollout files. Any
-            other agent, and any Codex rollout without a `forked_from_id`, takes
-            the untouched single-file read inside this helper.
-            */
-            crate::session_chat_fork_stitch::read_session_chat_tail_page_stitched_with_pictures(
-                transcript_agent,
-                &path,
-                limit,
-                before_offset,
-                pictures,
-            )
-        })
-        .await;
+                }),
+            ),
+        };
         let after = stream_position();
         attempt += 1;
         if after == before {
@@ -1442,22 +1462,18 @@ pub(crate) async fn handle_read_session_chat_http(
     result.insert("epoch".to_string(), json!(epoch));
     result.insert("seq".to_string(), json!(seq));
 
-    let read_outcome = match read_outcome {
-        Ok(Ok(stitched)) => {
-            /*
-            CDXC:SessionFork 2026-08-28: lineage of the rollout this
-            chat is reading, present only when it was opened by `codex fork`.
-            Emitted next to the page so a client can label the boundary rows the
-            stitched page carries.
-            */
-            if let Some(fork_info) = stitched.fork_info.as_ref() {
-                result.insert("forkInfo".to_string(), fork_info.to_value());
-            }
-            Ok(Ok(stitched.page))
+    let read_outcome = read_outcome.map(|stitched| {
+        /*
+        CDXC:SessionFork 2026-08-28: lineage of the rollout this
+        chat is reading, present only when it was opened by `codex fork`.
+        Emitted next to the page so a client can label the boundary rows the
+        stitched page carries.
+        */
+        if let Some(fork_info) = stitched.fork_info.as_ref() {
+            result.insert("forkInfo".to_string(), fork_info.to_value());
         }
-        Ok(Err(error)) => Ok(Err(error)),
-        Err(error) => Err(error),
-    };
+        stitched.page
+    });
 
     let archive_project = project_id.clone();
     let archive_session = session_id.clone();
@@ -1471,13 +1487,13 @@ pub(crate) async fn handle_read_session_chat_http(
     .unwrap_or_default();
 
     match read_outcome {
-        Ok(Ok(crate::session_chat::SessionChatTailPage::Page {
+        Some(crate::session_chat::SessionChatTailPage::Page {
             codex_stats,
             messages,
             lifecycle,
             has_more,
             before_offset: page_before_offset,
-        })) => {
+        }) => {
             if before_offset.is_none() {
                 if let Some(Value::Object(stats)) = codex_stats {
                     let options = result.entry("selectedOptions").or_insert_with(|| json!({}));
@@ -1574,7 +1590,7 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("beforeOffset".to_string(), json!(page_before_offset));
             result.insert("status".to_string(), json!(status));
         }
-        Ok(Ok(crate::session_chat::SessionChatTailPage::NotFound)) => {
+        Some(crate::session_chat::SessionChatTailPage::NotFound) => {
             // Not-yet-flushed transcript on a running session is "starting",
             // never an error: the follower's resolve-poll keeps looking.
             if let Some(value) = stored_prompt
@@ -1603,7 +1619,7 @@ pub(crate) async fn handle_read_session_chat_http(
                 }),
             );
         }
-        Ok(Err(_)) | Err(_) => {
+        None => {
             if let Some(value) = stored_prompt
                 .or(screen_prompt)
                 .as_ref()

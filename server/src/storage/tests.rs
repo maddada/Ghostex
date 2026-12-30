@@ -55,6 +55,8 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_chat_compaction_rows_row".to_string(),
             "idx_cleanup_scope_grants_active".to_string(),
             "idx_coordinator_coming_pages_open".to_string(),
+            "idx_coordinator_moves_one_open".to_string(),
+            "idx_coordinator_moves_session".to_string(),
             "idx_coordinator_remote_threads_coordinator".to_string(),
             "idx_coordinator_threads_coordinator".to_string(),
             "idx_delayed_sends_due".to_string(),

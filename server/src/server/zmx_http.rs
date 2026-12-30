@@ -214,15 +214,17 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
             if matches!(
                 endpoint_path.as_str(),
                 "/api/sleepSession" | "/api/killSession" | "/api/transitionSession"
-            ) && matches!(
-                output
-                    .result
-                    .pointer("/session/lifecycleState")
-                    .and_then(Value::as_str),
-                Some("sleeping" | "stopped")
-            ) {
+            ) && output.result.get("declined").is_none()
+                && matches!(
+                    output
+                        .result
+                        .pointer("/session/lifecycleState")
+                        .and_then(Value::as_str),
+                    Some("sleeping" | "stopped")
+                )
+            {
                 if let Ok(lifecycle) = crate::zmx::read_lifecycle_params(&params) {
-                    crate::pi_chat_channel::close_for_session(
+                    crate::pi_chat_channel::close_and_ban_for_session(
                         &lifecycle.project_id,
                         &lifecycle.session_id,
                     );
@@ -801,11 +803,15 @@ pub(crate) async fn handle_renderer_command_http(
             .get("patch")
             .and_then(Value::as_object)
             .map(|patch| {
-                crate::settings_agent_writable::refused_keys_for_caller(
+                let mut refused = crate::settings_agent_writable::refused_keys_for_caller(
                     patch,
                     is_user,
                     matches!(caller, crate::security::Principal::Device { .. }),
-                )
+                );
+                refused.extend(crate::settings_agent_writable::sync_switches_refused(
+                    state, patch, is_user,
+                ));
+                refused
             })
             .unwrap_or_default();
         if !refused.is_empty() {

@@ -537,7 +537,7 @@ fn read_cards(
         if !change && group.len() == questions.len() {
             return Err(Refusal(
                 StatusCode::BAD_REQUEST,
-                "These questions all go together. Use Submit.",
+                "These questions all go together. Use Send.",
             ));
         }
         if group

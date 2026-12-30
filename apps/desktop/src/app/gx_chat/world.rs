@@ -1236,7 +1236,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             .entry(name)
                             .or_insert(0) += 1;
                     }
-                    Routed::Renderer(request) => {
+                    Routed::Renderer(mut request) => {
                         if request.kind
                             == ghostex_gx_chat_core::RequestKind::Other(
                                 effects::UNROUTED.to_string(),
@@ -1251,6 +1251,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             continue;
                         }
                         saves::note_draft_save(world, &session_key, &request);
+                        saves::mark_save_before_message(world, key, &mut request);
                         requests.push(adopt_park_answer(world, key, *request));
                     }
                     // A gesture the core asked to have replayed at itself, which joins this
