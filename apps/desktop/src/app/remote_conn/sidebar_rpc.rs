@@ -63,6 +63,7 @@ fn goes_over_a_link(path: &str) -> bool {
             | "/api/sleepSession"
             | "/api/wakeSession"
             | "/api/killSession"
+            | "/api/closeSessions"
             | "/api/sendSessionMessage"
             | "/api/queueSessionChatPrompt"
     )

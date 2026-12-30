@@ -551,29 +551,7 @@ pub(crate) fn session_row(
             .filter(|last| !last.text.is_empty())
             .map(|last| (last.text.clone(), last.at)),
         started_by_coordinator: session.started_by_coordinator,
-        coordinator_parent: match (
-            session.coordinator_project_id.as_deref(),
-            session.coordinator_session_id.as_deref(),
-        ) {
-            (Some(project_id), Some(session_id)) => Some(SessionKey {
-                machine: key.machine.clone(),
-                project_id: project_id.to_string(),
-                session_id: session_id.to_string(),
-            }),
-            // A lead link nests the session under its lead the same way (CDXC:LeadLinks
-            // 2026-11-20 in server/src/agents/lead_links/mod.rs).
-            _ => match (
-                session.lead_project_id.as_deref(),
-                session.lead_session_id.as_deref(),
-            ) {
-                (Some(project_id), Some(session_id)) => Some(SessionKey {
-                    machine: key.machine.clone(),
-                    project_id: project_id.to_string(),
-                    session_id: session_id.to_string(),
-                }),
-                _ => None,
-            },
-        },
+        coordinator_parent: resolve_coordinator_parent(context.store, &key, session),
         is_lead: session.is_lead,
         lead_linked: session.coordinator_session_id.is_none()
             && session.lead_project_id.is_some()
@@ -624,6 +602,71 @@ pub(crate) fn session_row(
             .map(str::to_string),
         key: Some(key),
     }
+}
+
+/// Resolves the row's nesting parent (`coordinator_parent`).
+///
+/// When a worker is optimistically hidden (closing right now) while its parent coordinator stays
+/// visible, a subworker folded under that worker immediately resolves its parent to the visible
+/// coordinator so it never flashes to the top level of the sidebar during the round trip before
+/// gxserver's atomic `move_subworker` delta arrives.
+fn resolve_coordinator_parent(
+    store: &PresentationStore,
+    key: &SessionKey,
+    session: &PresentationSession,
+) -> Option<SessionKey> {
+    if let (Some(project_id), Some(session_id)) = (
+        session.coordinator_project_id.as_deref(),
+        session.coordinator_session_id.as_deref(),
+    ) {
+        return Some(SessionKey {
+            machine: key.machine.clone(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+        });
+    }
+    // A lead link (or subworker link) nests the session under its lead/opener the same way
+    // (CDXC:LeadLinks 2026-11-20 in server/src/agents/lead_links/mod.rs).
+    let (project_id, session_id) = (
+        session.lead_project_id.as_deref()?,
+        session.lead_session_id.as_deref()?,
+    );
+    let lead = SessionKey {
+        machine: key.machine.clone(),
+        project_id: project_id.to_string(),
+        session_id: session_id.to_string(),
+    };
+    if session.is_subworker {
+        if let Some(entry) = store.machine(&key.machine) {
+            if entry.is_session_hidden(&lead.project_id, &lead.session_id) {
+                if let Some(opener_row) = entry
+                    .loaded()
+                    .and_then(|loaded| loaded.server_session(&lead.project_id, &lead.session_id))
+                {
+                    if let (Some(cp), Some(cs)) = (
+                        opener_row.coordinator_project_id.as_deref(),
+                        opener_row.coordinator_session_id.as_deref(),
+                    ) {
+                        if !entry.is_session_hidden(cp, cs)
+                            && entry
+                                .loaded()
+                                .and_then(|loaded| loaded.server_session(cp, cs))
+                                .is_some_and(|coord| {
+                                    coord.lifecycle_state != LifecycleState::Stopped
+                                })
+                        {
+                            return Some(SessionKey {
+                                machine: key.machine.clone(),
+                                project_id: cp.to_string(),
+                                session_id: cs.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(lead)
 }
 
 #[cfg(test)]

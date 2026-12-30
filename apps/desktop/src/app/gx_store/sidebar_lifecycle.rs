@@ -22,12 +22,13 @@ use ghostex_gx_core::protocol::{LifecycleState, SessionKind};
 use ghostex_gx_core::{
     ActiveGroup, CloseAnswer, CloseFollowUp, CloseRequest, Event, FocusOptions, ForkFollowUp,
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
-    SessionKey, SessionPatch, apply_close_answer, apply_fork_answer, apply_lifecycle_answer,
-    close_as_claude_cloud_sleep, close_optimistic_follow_ups, owns_close_message,
+    MachineId, SessionKey, SessionPatch, apply_close_answer, apply_fork_answer,
+    apply_lifecycle_answer, cascade_close_sessions, close_as_claude_cloud_sleep,
+    close_optimistic_follow_ups, kept_open_sessions_from_response, owns_close_message,
     owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
     plan_lifecycle_request, session_is_restorable_on_close,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::AskedFrom;
 use super::host::now_ms;
@@ -138,11 +139,23 @@ pub(super) fn close_went_through(session: &SessionKey) {
 }
 
 /// Closes a session of this computer. One it no longer has is closed.
-pub(super) async fn close_local_session(params: Value) -> Result<(), String> {
+pub(super) async fn close_local_session(params: Value) -> Result<Value, String> {
     const PATH: &str = "/api/transitionSession";
     match gx_rpc_with_timeout(None, PATH, params, LIFECYCLE_RPC_TIMEOUT).await {
-        Ok(_) => Ok(()),
-        Err(error) if error.code.as_deref() == Some("notFound") => Ok(()),
+        Ok(value) => Ok(value),
+        Err(error) if error.code.as_deref() == Some("notFound") => Ok(Value::Null),
+        Err(error) => {
+            log_failed_call(PATH, &error.message);
+            Err(error.message)
+        }
+    }
+}
+
+/// Closes a batch of sessions on this computer atomically in one `presentation_write` transaction.
+pub(super) async fn close_local_sessions_batch(params: Value) -> Result<Value, String> {
+    const PATH: &str = "/api/closeSessions";
+    match gx_rpc_with_timeout(None, PATH, params, LIFECYCLE_RPC_TIMEOUT).await {
+        Ok(value) => Ok(value),
         Err(error) => {
             log_failed_call(PATH, &error.message);
             Err(error.message)
@@ -634,12 +647,18 @@ impl GhostexGpuiApp {
         }
         self.gx_store_untrack_untouched_draft(&request.session);
         let restorable = session_is_restorable_on_close(&self.gx_store.core, &request.session);
+        let cross_machine_cascade: Vec<SessionKey> = request
+            .cascade_sessions
+            .iter()
+            .filter(|key| key.machine != request.session.machine)
+            .cloned()
+            .collect();
         self.gx_store.sidebar_lifecycle.closes += 1;
         self.gx_store_run_close_follow_ups(close_optimistic_follow_ups(&request), cx);
         let params = request.rpc_params.clone();
         cx.spawn(async move |this, cx| {
             let started = web_time::Instant::now();
-            let result = close_local_session(params).await.map(|()| Value::Null);
+            let result = close_local_session(params).await;
             let elapsed = started.elapsed();
             // A call that spent the whole timeout and came back with an error never answered; the
             // distinction changes no follow-up and is kept because it is the one case the two
@@ -651,21 +670,482 @@ impl GhostexGpuiApp {
                 (CloseAnswer::Failed, true) => CloseAnswer::NeverAnswered,
                 (answer, _) => answer,
             };
+            let kept_open = result
+                .as_ref()
+                .ok()
+                .map(|response| {
+                    kept_open_sessions_from_response(&request.session.machine, response)
+                })
+                .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 if answer == CloseAnswer::Accepted && restorable {
                     this.gx_store_record_closed_session(request.session.clone());
                 }
-                this.gx_store_apply_close_answer(&request, answer, elapsed.as_millis() as u64, cx);
+                this.gx_store_apply_close_answer(
+                    &request,
+                    answer,
+                    &kept_open,
+                    elapsed.as_millis() as u64,
+                    cx,
+                );
+                if answer == CloseAnswer::Accepted && !cross_machine_cascade.is_empty() {
+                    this.gx_store_schedule_remote_cascade_unhide(cross_machine_cascade, cx);
+                }
             });
         })
         .detach();
         true
     }
 
+    /// Safety net for cross-machine remote threads optimistically hidden when a coordinator closes:
+    /// if the remote computer closed them, its removal delta already cleared `hidden_sessions`; if
+    /// it did not (e.g. `agent_access` off or disconnected), unhide them after 3 s so no hidden ID
+    /// is ever leaked.
+    pub(crate) fn gx_store_schedule_remote_cascade_unhide(
+        &mut self,
+        remote_sessions: Vec<SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if remote_sessions.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(3)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.gx_store_unhide_sessions_atomically(&remote_sessions, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Hides `sessions` in one pass and rebuilds the sidebar once so parent and children vanish
+    /// together on the same frame. Returns whether any session changed visibility.
+    pub(crate) fn gx_store_hide_sessions_atomically(
+        &mut self,
+        sessions: &[SessionKey],
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let now = now_ms();
+        let mut moved = false;
+        for session in sessions {
+            let output = self.gx_store.core.handle(
+                Event::Intent(Intent::HideSession {
+                    session: session.clone(),
+                }),
+                now,
+            );
+            if !output.changes.is_empty() {
+                moved = true;
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+            }
+        }
+        if moved {
+            self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            self.gx_store_publish_workspace_focus(cx);
+        }
+        moved
+    }
+
+    /// Unhides `sessions` in one pass and rebuilds the sidebar once.
+    pub(crate) fn gx_store_unhide_sessions_atomically(
+        &mut self,
+        sessions: &[SessionKey],
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let now = now_ms();
+        let mut moved = false;
+        for session in sessions {
+            let output = self.gx_store.core.handle(
+                Event::Intent(Intent::UnhideSession {
+                    session: session.clone(),
+                }),
+                now,
+            );
+            if !output.changes.is_empty() {
+                moved = true;
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+            }
+        }
+        if moved {
+            self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            self.gx_store_publish_workspace_focus(cx);
+        }
+        moved
+    }
+
+    /// Closes a batch of `closeSession` messages atomically: hides every closing session and its
+    /// cascade-closing children in one sidebar rebuild, then sends one `/api/closeSessions` RPC
+    /// per machine so gxserver commits and broadcasts all removals together (leaves first).
+    pub(crate) fn gx_store_run_batch_close(
+        &mut self,
+        messages: Vec<Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if messages.is_empty() {
+            return;
+        }
+        if messages.len() == 1 {
+            self.dispatch_native_sidebar_command(messages.into_iter().next().unwrap(), cx);
+            return;
+        }
+
+        let mut local_targets: Vec<(SessionKey, bool)> = Vec::new();
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut remote_targets: std::collections::BTreeMap<
+            String,
+            Vec<(SessionKey, bool)>,
+        > = std::collections::BTreeMap::new();
+        let mut passthrough: Vec<Value> = Vec::new();
+        let mut close_door = "multipleSessions".to_string();
+
+        for message in messages {
+            if message.get("type").and_then(Value::as_str) != Some("closeSession") {
+                passthrough.push(message);
+                continue;
+            }
+            if let Some(source) = message
+                .get("closeSource")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                close_door = source.to_string();
+            }
+            let Some(sidebar_id) = message.get("sessionId").and_then(Value::as_str) else {
+                passthrough.push(message);
+                continue;
+            };
+            if sidebar_id.starts_with("gpui-browser:") {
+                passthrough.push(message);
+                continue;
+            }
+            let Some(key) = SessionKey::parse_sidebar_session_id(sidebar_id) else {
+                passthrough.push(message);
+                continue;
+            };
+            if key.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
+                || ghostex_gx_core::is_pending_session_id(&key.session_id)
+                || ghostex_gx_core::close_keeps_claude_cloud_row(&self.gx_store.core, &key)
+            {
+                passthrough.push(message);
+                continue;
+            }
+            let restorable = session_is_restorable_on_close(&self.gx_store.core, &key);
+            match &key.machine {
+                MachineId::Local => {
+                    if !local_targets.iter().any(|(existing, _)| existing == &key) {
+                        local_targets.push((key, restorable));
+                    }
+                }
+                MachineId::Remote(machine_id) => {
+                    #[cfg(not(ghostex_web))]
+                    {
+                        let list = remote_targets.entry(machine_id.clone()).or_default();
+                        if !list.iter().any(|(existing, _)| existing == &key) {
+                            list.push((key, restorable));
+                        }
+                    }
+                    #[cfg(ghostex_web)]
+                    {
+                        let _ = machine_id;
+                        passthrough.push(message);
+                    }
+                }
+            }
+        }
+
+        // Collect all sessions to hide atomically (targets + all cascade descendants).
+        let mut all_hide: Vec<SessionKey> = Vec::new();
+        let mut cross_machine_cascade: Vec<SessionKey> = Vec::new();
+        let mut local_hide: Vec<SessionKey> = Vec::new();
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut remote_hide_by_machine: std::collections::BTreeMap<
+            String,
+            Vec<SessionKey>,
+        > = std::collections::BTreeMap::new();
+
+        for (target, _) in &local_targets {
+            self.gx_store_untrack_untouched_draft(target);
+            for child in cascade_close_sessions(&self.gx_store.core, target) {
+                if !all_hide.contains(&child) {
+                    all_hide.push(child.clone());
+                }
+                if child.machine != MachineId::Local {
+                    if !cross_machine_cascade.contains(&child) {
+                        cross_machine_cascade.push(child);
+                    }
+                } else if !local_hide.contains(&child) {
+                    local_hide.push(child);
+                }
+            }
+            if !all_hide.contains(target) {
+                all_hide.push(target.clone());
+            }
+            if !local_hide.contains(target) {
+                local_hide.push(target.clone());
+            }
+        }
+        for (machine_id, targets) in &remote_targets {
+            let hide_list = remote_hide_by_machine
+                .entry(machine_id.clone())
+                .or_default();
+            for (target, _) in targets {
+                self.gx_store_untrack_untouched_draft(target);
+                for child in cascade_close_sessions(&self.gx_store.core, target) {
+                    if !all_hide.contains(&child) {
+                        all_hide.push(child.clone());
+                    }
+                    if child.machine != target.machine {
+                        if !cross_machine_cascade.contains(&child) {
+                            cross_machine_cascade.push(child);
+                        }
+                    } else if !hide_list.contains(&child) {
+                        hide_list.push(child);
+                    }
+                }
+                if !all_hide.contains(target) {
+                    all_hide.push(target.clone());
+                }
+                if !hide_list.contains(target) {
+                    hide_list.push(target.clone());
+                }
+            }
+        }
+
+        // Resolve replacement focus BEFORE hiding so focus moves cleanly off any closing row.
+        let replacement_local = self
+            .gx_store
+            .core
+            .focus()
+            .focused_session
+            .clone()
+            .filter(|focused| focused.machine.is_local() && all_hide.contains(focused))
+            .and_then(|focused| {
+                // Find the first running local row in the same project not in `all_hide`.
+                let loaded = self
+                    .gx_store
+                    .core
+                    .presentation()
+                    .loaded(&MachineId::Local)?;
+                loaded
+                    .server_sessions()
+                    .filter(|row| {
+                        row.project_id == focused.project_id
+                            && row.lifecycle_state == LifecycleState::Running
+                            && row.listed_in_sidebar()
+                    })
+                    .map(|row| SessionKey::local(&row.project_id, &row.session_id))
+                    .find(|candidate| !all_hide.contains(candidate))
+            });
+
+        // Hide everything in ONE pass before rebuilding the sidebar once.
+        if !all_hide.is_empty() {
+            self.gx_store_hide_sessions_atomically(&all_hide, cx);
+        }
+        if let Some(replacement) = replacement_local {
+            self.gx_store_focus_replacement_session(&replacement, cx);
+        }
+
+        // Run any non-batchable items (Claude cloud sleep, browser tabs, pending rows) normally.
+        for message in passthrough {
+            self.dispatch_native_sidebar_command(message, cx);
+        }
+
+        let client_prefix = if cfg!(ghostex_web) { "web" } else { "desktop" };
+        let close_source_label = format!("{client_prefix}.{close_door}");
+
+        // Local batch: one `/api/closeSessions` RPC.
+        if !local_targets.is_empty() {
+            self.gx_store.sidebar_lifecycle.closes += local_targets.len() as u64;
+            let sessions_json: Vec<Value> = local_targets
+                .iter()
+                .map(|(key, _)| json!({ "projectId": key.project_id, "sessionId": key.session_id }))
+                .collect();
+            let params = json!({
+                "sessions": sessions_json,
+                "reason": "gpui-sidebar",
+                "closeSource": close_source_label,
+                "respectClaudeCloudSleep": true,
+            });
+            let cross = cross_machine_cascade.clone();
+            cx.spawn(async move |this, cx| {
+                let result = close_local_sessions_batch(params).await;
+                let _ = this.update(cx, |this, cx| match result {
+                    Ok(response) => {
+                        this.gx_store.sidebar_lifecycle.closes_accepted +=
+                            local_targets.len() as u64;
+                        let kept = kept_open_sessions_from_response(&MachineId::Local, &response);
+                        for (key, restorable) in &local_targets {
+                            if !kept.contains(key) {
+                                close_went_through(key);
+                                if *restorable {
+                                    this.gx_store_record_closed_session(key.clone());
+                                }
+                            }
+                        }
+                        if !kept.is_empty() {
+                            this.gx_store_unhide_sessions_atomically(&kept, cx);
+                        }
+                        if !cross.is_empty() {
+                            this.gx_store_schedule_remote_cascade_unhide(cross, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.gx_store.sidebar_lifecycle.closes_restored +=
+                            local_targets.len() as u64;
+                        this.gx_store_unhide_sessions_atomically(&local_hide, cx);
+                        if !cross.is_empty() {
+                            this.gx_store_unhide_sessions_atomically(&cross, cx);
+                        }
+                        if let Some((first, _)) = local_targets.first() {
+                            this.gx_store_say_close_failed(first, true, &error, cx);
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+
+        // Remote batches: one `/api/closeSessions` RPC per remote machine, falling back to
+        // children-first `/api/killSession` for older remote daemons that predate `/api/closeSessions`.
+        #[cfg(not(ghostex_web))]
+        for (machine_id, targets) in remote_targets {
+            use crate::app::helpers::gpui_normalize_remote_machine_id;
+            use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
+            let hide_list = remote_hide_by_machine
+                .remove(&machine_id)
+                .unwrap_or_default();
+            let Some(normalized) = gpui_normalize_remote_machine_id(&machine_id) else {
+                self.gx_store_unhide_sessions_atomically(&hide_list, cx);
+                continue;
+            };
+            let reached = self.gpui_remote_gxserver_chat_target(&normalized).is_some();
+            let ordered_keys = ghostex_gx_core::sort_sessions_children_first(
+                &self.gx_store.core,
+                &targets.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            );
+            let sessions_json: Vec<Value> = ordered_keys
+                .iter()
+                .map(|key| json!({ "projectId": key.project_id, "sessionId": key.session_id }))
+                .collect();
+            let params = json!({
+                "sessions": sessions_json,
+                "reason": "gpui-sidebar",
+                "closeSource": close_source_label,
+                "respectClaudeCloudSleep": true,
+            });
+            let timeout = Duration::from_millis(ghostex_gx_core::REMOTE_AWAITED_TIMEOUT_MS);
+            let batch_task = self.start_gpui_remote_sidebar_rpc(
+                normalized.as_str(),
+                "/api/closeSessions",
+                Some(params),
+                timeout,
+                GpuiRemoteSidebarRpcMode::Awaited,
+                cx,
+            );
+            let close_source_for_fallback = close_source_label.clone();
+            let cross = cross_machine_cascade.clone();
+            cx.spawn(async move |this, cx| {
+                let batch_result = batch_task.await;
+                match batch_result {
+                    Ok(response) => {
+                        let _ = this.update(cx, |this, cx| {
+                            let machine = MachineId::Remote(machine_id.clone());
+                            let kept = kept_open_sessions_from_response(&machine, &response);
+                            for (key, restorable) in &targets {
+                                if !kept.contains(key) {
+                                    close_went_through(key);
+                                    if *restorable {
+                                        this.gx_store_record_closed_session(key.clone());
+                                    }
+                                }
+                            }
+                            if !kept.is_empty() {
+                                this.gx_store_unhide_sessions_atomically(&kept, cx);
+                            }
+                            if !cross.is_empty() {
+                                this.gx_store_schedule_remote_cascade_unhide(cross, cx);
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        // Older remote gxserver without `/api/closeSessions`: fall back to
+                        // children-first `/api/killSession` calls so workers still never pop out.
+                        let mut any_ok = false;
+                        let mut failed_keys: Vec<SessionKey> = Vec::new();
+                        let mut last_error = error;
+                        for key in &ordered_keys {
+                            let kill_params = json!({
+                                "projectId": key.project_id,
+                                "sessionId": key.session_id,
+                                "reason": "gpui-sidebar",
+                                "closeSource": close_source_for_fallback,
+                            });
+                            let sent = this.update(cx, |this, cx| {
+                                this.start_gpui_remote_sidebar_rpc(
+                                    normalized.as_str(),
+                                    "/api/killSession",
+                                    Some(kill_params),
+                                    timeout,
+                                    GpuiRemoteSidebarRpcMode::Awaited,
+                                    cx,
+                                )
+                            });
+                            let Ok(task) = sent else {
+                                return;
+                            };
+                            match task.await {
+                                Ok(_) => {
+                                    any_ok = true;
+                                    close_went_through(key);
+                                }
+                                Err(err) => {
+                                    last_error = err;
+                                    failed_keys.push(key.clone());
+                                }
+                            }
+                        }
+                        let _ = this.update(cx, |this, cx| {
+                            for (key, restorable) in &targets {
+                                if *restorable && !failed_keys.contains(key) {
+                                    this.gx_store_record_closed_session(key.clone());
+                                }
+                            }
+                            if !failed_keys.is_empty() {
+                                let to_unhide = if any_ok {
+                                    failed_keys.clone()
+                                } else {
+                                    hide_list.clone()
+                                };
+                                this.gx_store_unhide_sessions_atomically(&to_unhide, cx);
+                                if let Some(first) = failed_keys.first() {
+                                    this.gx_store_say_close_failed(first, reached, &last_error, cx);
+                                }
+                            }
+                            if !cross.is_empty() {
+                                if any_ok {
+                                    this.gx_store_schedule_remote_cascade_unhide(cross, cx);
+                                } else {
+                                    this.gx_store_unhide_sessions_atomically(&cross, cx);
+                                }
+                            }
+                        });
+                    }
+                }
+            })
+            .detach();
+        }
+        #[cfg(ghostex_web)]
+        let _ = (remote_targets, remote_hide_by_machine);
+    }
+
     fn gx_store_apply_close_answer(
         &mut self,
         request: &CloseRequest,
         answer: CloseAnswer,
+        kept_open: &[SessionKey],
         round_trip_ms: u64,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -676,7 +1156,15 @@ impl GhostexGpuiApp {
             }
             _ => self.gx_store.sidebar_lifecycle.closes_restored += 1,
         }
-        self.gx_store_run_close_follow_ups(apply_close_answer(request, answer), cx);
+        let mut follow_ups = apply_close_answer(request, answer);
+        if answer == CloseAnswer::Accepted {
+            for session in kept_open {
+                follow_ups.push(CloseFollowUp::Unhide {
+                    session: session.clone(),
+                });
+            }
+        }
+        self.gx_store_run_close_follow_ups(follow_ups, cx);
         if answer != CloseAnswer::Accepted {
             // The row came back; without a word that looks like a click that did nothing.
             self.gx_store_say_close_failed(&request.session, true, "", cx);

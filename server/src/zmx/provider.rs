@@ -917,11 +917,36 @@ type BackgroundTeardownPayload = (
     Option<BackgroundTeardownContext>,
 );
 
-pub(crate) fn kill_and_cache_session_provider(
+pub(crate) struct PendingBackgroundKill {
+    zmx_name: String,
+    zmx_executable_path: String,
+    teardown_guard: PendingTeardownGuard,
+    previous_teardown: Vec<TeardownBarrier>,
+    context: Option<BackgroundTeardownContext>,
+}
+
+impl PendingBackgroundKill {
+    /// Launches the background `zmx kill` teardown after its SQLite transaction commits.
+    pub(crate) fn spawn(self) {
+        spawn_background_teardown_with_barrier(
+            self.zmx_name,
+            self.zmx_executable_path,
+            self.teardown_guard,
+            self.previous_teardown,
+            self.context,
+        );
+    }
+}
+
+/// Registers the background teardown barrier, invalidates the zmx identity cache, and commits the
+/// lifecycle update in SQLite (joining the caller's transaction when one is active) without
+/// spawning background teardown threads yet. Callers running multiple closes in one
+/// `presentation_write` transaction call [`PendingBackgroundKill::spawn`] after `tx.commit()`.
+pub(crate) fn prepare_and_write_lifecycle_kill_in_tx(
     repository: &DomainRepository<'_>,
     lifecycle: &LifecycleParams,
     lifecycle_state: &str,
-) -> ZmxEndpointResult<(ProviderKill, Value)> {
+) -> ZmxEndpointResult<(ProviderKill, Value, Option<PendingBackgroundKill>)> {
     let session = require_session(repository, lifecycle)?;
     let zmx = require_zmx()?;
     let zmx_name = provider_zmx_session_name(&session)?;
@@ -944,10 +969,6 @@ pub(crate) fn kill_and_cache_session_provider(
         update.insert("lifecycleState".to_string(), json!(lifecycle_state));
         update.insert("providerState".to_string(), Value::Object(provider_state));
         let updated = repository.update_session_for_lifecycle(&update)?;
-        // Every close passes here; closing a box session stops its box (agentbox/lifecycle.rs).
-        if lifecycle_state == "stopped" {
-            crate::agentbox::stop_session_box_in_background(repository, &updated);
-        }
         let kill = ProviderKill {
             error: None,
             exit_code: 0,
@@ -974,16 +995,35 @@ pub(crate) fn kill_and_cache_session_provider(
             db_path,
             server_id: repository.server_id.clone(),
         });
-        spawn_background_teardown_with_barrier(
+        let pending = PendingBackgroundKill {
             zmx_name,
-            zmx.executable_path,
+            zmx_executable_path: zmx.executable_path,
             teardown_guard,
             previous_teardown,
             context,
-        );
-        return Ok((kill, updated));
+        };
+        return Ok((kill, updated, Some(pending)));
     }
-    kill_and_cache_session_provider_sync(repository, lifecycle, lifecycle_state)
+    let (kill, updated) =
+        kill_and_cache_session_provider_sync(repository, lifecycle, lifecycle_state)?;
+    Ok((kill, updated, None))
+}
+
+pub(crate) fn kill_and_cache_session_provider(
+    repository: &DomainRepository<'_>,
+    lifecycle: &LifecycleParams,
+    lifecycle_state: &str,
+) -> ZmxEndpointResult<(ProviderKill, Value)> {
+    let (kill, updated, pending) =
+        prepare_and_write_lifecycle_kill_in_tx(repository, lifecycle, lifecycle_state)?;
+    // Every close passes here; closing a box session stops its box (agentbox/lifecycle.rs).
+    if lifecycle_state == "stopped" {
+        crate::agentbox::stop_session_box_in_background(repository, &updated);
+    }
+    if let Some(pending) = pending {
+        pending.spawn();
+    }
+    Ok((kill, updated))
 }
 
 /// Synchronous kill + cache commit for callers that must observe daemon exit before returning

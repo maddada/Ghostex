@@ -594,7 +594,8 @@ pub(super) async fn route_agents_http(
         | "/api/transitionSession"
         | "/api/sleepSession"
         | "/api/wakeSession"
-        | "/api/killSession" => {
+        | "/api/killSession"
+        | "/api/closeSessions" => {
             // A chat on Skip permissions starts its own new terminal with a command; everyone else
             // goes on into the refusal below.
             if crate::agents::own_terminal::lets_through(
@@ -657,7 +658,7 @@ pub(super) async fn route_agents_http(
             }
             if matches!(
                 endpoint.path.as_str(),
-                "/api/killSession" | "/api/transitionSession"
+                "/api/killSession" | "/api/transitionSession" | "/api/closeSessions"
             ) {
                 if let crate::security::Principal::Session {
                     project_id,

@@ -24,15 +24,14 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork,
-    close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
-    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
-    terminal_lifecycle_fallback_focus,
+    RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork, SessionKey,
+    cascade_close_sessions, close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
+    kept_open_sessions_from_response, owns_remote_session_message, plan_remote_session_action,
+    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
 use super::diagnostics::{record, routine_logging_enabled};
-use super::host::now_ms;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_normalize_remote_machine_id;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
@@ -167,21 +166,23 @@ impl GhostexGpuiApp {
         let restorable_close = plan.kind == RemoteActionKind::Close
             && !keeps_row_on_close
             && session_is_restorable_on_close(&self.gx_store.core, &plan.session);
+        let cascade_sessions: Vec<SessionKey> =
+            if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
+                cascade_close_sessions(&self.gx_store.core, &plan.session)
+            } else {
+                Vec::new()
+            };
+        let cross_machine_cascade: Vec<SessionKey> = cascade_sessions
+            .iter()
+            .filter(|key| key.machine != plan.session.machine)
+            .cloned()
+            .collect();
         let hid_row_on_close = if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
             self.gx_store_untrack_untouched_draft(&plan.session);
             let replacement = terminal_lifecycle_fallback_focus(&self.gx_store.core, &plan.session);
-            let output = self.gx_store.core.handle(
-                Event::Intent(Intent::HideSession {
-                    session: plan.session.clone(),
-                }),
-                now_ms(),
-            );
-            let hidden = !output.changes.is_empty();
-            if hidden {
-                self.gx_store.sidebar_list.note_changes(&output.changes);
-                self.gx_store_update_sidebar_list(cx);
-                self.gx_store_publish_workspace_focus(cx);
-            }
+            let mut to_hide = cascade_sessions.clone();
+            to_hide.push(plan.session.clone());
+            let hidden = self.gx_store_hide_sessions_atomically(&to_hide, cx);
             if let Some(replacement) = replacement {
                 self.gx_store_focus_remote_replacement(&replacement, cx);
             }
@@ -223,6 +224,7 @@ impl GhostexGpuiApp {
             let mut index = 0;
             let mut any_leg_failed = false;
             let mut close_error = None;
+            let mut close_kept_open: Vec<SessionKey> = Vec::new();
             let outcome = loop {
                 let Some(leg) = plan.legs.get(index) else {
                     break RemoteStep::Done;
@@ -261,6 +263,9 @@ impl GhostexGpuiApp {
                 }
                 if let (true, Err(error)) = (is_close, &result) {
                     close_error = Some(error.clone());
+                } else if let (true, Ok(answer)) = (is_close, &result) {
+                    close_kept_open =
+                        kept_open_sessions_from_response(&plan.session.machine, answer);
                 }
                 if this
                     .update(cx, |this, cx| {
@@ -313,19 +318,19 @@ impl GhostexGpuiApp {
                 if stopped {
                     this.gx_store.sidebar_remote.counters.stopped += 1;
                 } else if any_leg_failed && hid_row_on_close {
-                    let output = this.gx_store.core.handle(
-                        Event::Intent(Intent::UnhideSession {
-                            session: plan.session.clone(),
-                        }),
-                        now_ms(),
-                    );
-                    if !output.changes.is_empty() {
-                        this.gx_store.sidebar_list.note_changes(&output.changes);
-                        this.gx_store_update_sidebar_list(cx);
-                        this.gx_store_publish_workspace_focus(cx);
-                    }
+                    let mut to_unhide = vec![plan.session.clone()];
+                    to_unhide.extend(cascade_sessions.iter().cloned());
+                    this.gx_store_unhide_sessions_atomically(&to_unhide, cx);
                 } else if !any_leg_failed && restorable_close {
                     this.gx_store_record_closed_session(plan.session.clone());
+                }
+                if is_close && !any_leg_failed {
+                    if !close_kept_open.is_empty() {
+                        this.gx_store_unhide_sessions_atomically(&close_kept_open, cx);
+                    }
+                    if !cross_machine_cascade.is_empty() {
+                        this.gx_store_schedule_remote_cascade_unhide(cross_machine_cascade, cx);
+                    }
                 }
                 if is_close && close_error.is_none() {
                     super::sidebar_lifecycle::close_went_through(&plan.session);

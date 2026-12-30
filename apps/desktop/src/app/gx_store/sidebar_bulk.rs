@@ -113,8 +113,16 @@ impl GhostexGpuiApp {
         let asked = command[ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE] == true;
         let before = self.gx_store.session_close_confirmed;
         self.gx_store.session_close_confirmed = before || asked;
-        for message in messages {
-            self.dispatch_native_sidebar_command(message, cx);
+        let all_closes = !messages.is_empty()
+            && messages
+                .iter()
+                .all(|m| m.get("type").and_then(Value::as_str) == Some("closeSession"));
+        if all_closes && messages.len() > 1 {
+            self.gx_store_run_batch_close(messages, cx);
+        } else {
+            for message in messages {
+                self.dispatch_native_sidebar_command(message, cx);
+            }
         }
         self.gx_store.session_close_confirmed = before;
     }

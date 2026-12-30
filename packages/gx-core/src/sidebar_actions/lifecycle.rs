@@ -346,7 +346,21 @@ pub(super) fn replacement_focus_for_transition(
     session: &SessionKey,
     focused: Option<&SessionKey>,
 ) -> Option<SessionKey> {
-    if focused != Some(session) {
+    replacement_focus_excluding(core, session, focused, &[])
+}
+
+/// Same as [`replacement_focus_for_transition`], skipping every session in `excluded` (such as a
+/// coordinator's cascade-closing threads or other sessions in a batch close) and also firing when
+/// the focused session is one of the excluded descendants.
+pub(super) fn replacement_focus_excluding(
+    core: &Core,
+    session: &SessionKey,
+    focused: Option<&SessionKey>,
+    excluded: &[SessionKey],
+) -> Option<SessionKey> {
+    let focused_is_closing = focused == Some(session)
+        || focused.is_some_and(|focused| excluded.iter().any(|key| key == focused));
+    if !focused_is_closing {
         return None;
     }
     let ordered = transition_session_ids(core, session);
@@ -358,9 +372,17 @@ pub(super) fn replacement_focus_for_transition(
             .collect(),
         None => ordered.iter().collect(),
     };
+    let is_excluded = |candidate: &str| {
+        candidate == session.session_id
+            || excluded.iter().any(|key| {
+                key.machine == session.machine
+                    && key.project_id == session.project_id
+                    && key.session_id == candidate
+            })
+    };
     rotated
         .into_iter()
-        .find(|candidate| **candidate != session.session_id && is_running(core, session, candidate))
+        .find(|candidate| !is_excluded(candidate) && is_running(core, session, candidate))
         .map(|candidate| SessionKey {
             machine: session.machine.clone(),
             project_id: session.project_id.clone(),
