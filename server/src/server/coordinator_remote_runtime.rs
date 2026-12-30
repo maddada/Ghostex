@@ -144,7 +144,12 @@ fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord
     remote_rpc(
         computer,
         "/api/readSessionChat",
-        json!({ "projectId": thread.project_id, "sessionId": thread.session_id, "limit": 1 }),
+        json!({
+            "projectId": thread.project_id,
+            "sessionId": thread.session_id,
+            "limit": 1,
+            "omitPictures": true,
+        }),
     )
     .is_some_and(|chat| chat.pointer("/lifecycle/state").and_then(Value::as_str) == Some("working"))
 }
@@ -1506,6 +1511,7 @@ fn check_remote_stall(
     let ids = json!({ "projectId": thread.project_id, "sessionId": thread.session_id });
     let mut chat_params = ids.clone();
     chat_params["limit"] = json!(REMOTE_STALL_CHAT_ROWS);
+    chat_params["omitPictures"] = json!(true);
     let chat = remote_rpc(computer, "/api/readSessionChat", chat_params);
     let reading = remote_chat_reading(chat.as_ref());
     let screen = if reading.rows.is_some() && watch.wants_screen(now) {
@@ -1716,6 +1722,7 @@ async fn deliver(
     let chat_params = json!({
         "projectId": report.thread.project_id,
         "sessionId": report.thread.session_id,
+        "omitPictures": true,
         // A round of quiet is checked against the same page its watch hashed.
         "limit": match report.kind {
             RemoteReport::Stalled { .. } | RemoteReport::TurnEnded { .. } => REMOTE_STALL_CHAT_ROWS,

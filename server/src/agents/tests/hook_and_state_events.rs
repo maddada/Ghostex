@@ -405,3 +405,73 @@ fn agent_hook_reconciles_metadata_title_before_first_prompt_reason() {
         Some(&json!("Please summarize this repository"))
     );
 }
+
+/// An agent that answers before its session's switch has ended: the turn counts, its conversation
+/// id is asked for again, and the id alone then links the chat without announcing the turn twice.
+#[test]
+fn a_conversation_id_reported_during_an_agent_switch_is_taken_once_the_switch_ends() {
+    let (temp, db) = open_test_database();
+    let repository = DomainRepository::new(&db, "test-server");
+    let (lifecycle, session) =
+        create_agent_session(&repository, "claude", "old-conversation", temp.path());
+    let mut runtime_settings = object_field(&session, "runtimeSettings");
+    runtime_settings.remove("agentSessionId");
+    runtime_settings.remove("agentSessionPath");
+    let mut update = lifecycle_update(&lifecycle);
+    update.insert(
+        "runtimeSettings".to_string(),
+        Value::Object(runtime_settings),
+    );
+    repository.update_session(&update).expect("switched row");
+    let ingest = |event: Value| {
+        let mut params = event.as_object().cloned().expect("hook params");
+        params.insert("projectId".to_string(), json!(lifecycle.project_id));
+        params.insert("sessionId".to_string(), json!(lifecycle.session_id));
+        ingest_agent_hook_event(&repository, &lifecycle, &params, temp.path()).expect("ingest")
+    };
+    let linked = || {
+        repository
+            .get_session(&lifecycle.project_id, &lifecycle.session_id)
+            .expect("read session")
+            .expect("session")
+            .pointer("/runtimeSettings/agentSessionId")
+            .cloned()
+    };
+    let id_alone = json!({
+        "agentName": "claude", "agentSessionId": "new-conversation", "eventName": "ConversationId",
+    });
+
+    let switch = DraftAgentSwitch::begin(&lifecycle.project_id, &lifecycle.session_id)
+        .expect("begin switch");
+    let result = ingest(json!({
+        "agentName": "claude", "agentSessionId": "new-conversation",
+        "eventName": "UserPromptSubmit", "status": "working",
+    }));
+    assert_eq!(result.get(CONVERSATION_ID_HELD_KEY), Some(&json!(true)));
+    assert_eq!(
+        result.pointer("/activity/activity"),
+        Some(&json!("working"))
+    );
+    // Whoever reports it, no id is taken while the switch runs.
+    let result = ingest(id_alone.clone());
+    assert_eq!(result.get(CONVERSATION_ID_HELD_KEY), Some(&json!(true)));
+    assert_eq!(linked(), None);
+    drop(switch);
+
+    let result = ingest(id_alone);
+    assert_eq!(result.get(CONVERSATION_ID_HELD_KEY), None);
+    assert_eq!(result.get("activity"), None);
+    assert_eq!(result.get("enteredAttention"), Some(&json!(false)));
+    assert_eq!(linked(), Some(json!("new-conversation")));
+
+    // The old agent, another program, reports late: nothing changes.
+    let result = ingest(json!({
+        "agentName": "codex", "agentSessionId": "old-conversation", "eventName": "Stop",
+        "status": "idle",
+    }));
+    assert_eq!(
+        result.get("reason"),
+        Some(&json!("agent-hook-agent-mismatch"))
+    );
+    assert_eq!(linked(), Some(json!("new-conversation")));
+}
