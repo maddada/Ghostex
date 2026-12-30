@@ -58,6 +58,26 @@ pub fn sanitize_workspace_instructions(raw: &str) -> String {
         .collect()
 }
 
+/// Drops an incomplete trailing UTF-8 character split by a byte-length truncation, without
+/// disturbing earlier invalid bytes or valid trailing bytes after an invalid byte.
+fn trim_incomplete_trailing_utf8(buf: &mut Vec<u8>) {
+    // An incomplete UTF-8 sequence at the end is a leading byte followed by 0..=2 continuation
+    // bytes (`10xxxxxx`); stepping back over up to 3 continuation bytes also covers a complete
+    // 4-byte character so `from_utf8` sees it whole.
+    let mut start = buf.len();
+    while start > 0 && buf.len() - start < 3 && (buf[start - 1] & 0b1100_0000) == 0b1000_0000 {
+        start -= 1;
+    }
+    if start > 0 {
+        start -= 1;
+        if std::str::from_utf8(&buf[start..])
+            .is_err_and(|err| err.valid_up_to() == 0 && err.error_len().is_none())
+        {
+            buf.truncate(start);
+        }
+    }
+}
+
 /// Bounded read of at most `MAX_WORKSPACE_INSTRUCTIONS_BYTES` bytes from `path`.
 /// Returns `Ok(None)` when the file does not exist, or `Ok(Some((sanitized_text, truncated)))`.
 fn read_bounded_instructions_file(path: &Path) -> std::io::Result<Option<(String, bool)>> {
@@ -72,20 +92,7 @@ fn read_bounded_instructions_file(path: &Path) -> std::io::Result<Option<(String
     let truncated = buf.len() > MAX_WORKSPACE_INSTRUCTIONS_BYTES;
     if truncated {
         buf.truncate(MAX_WORKSPACE_INSTRUCTIONS_BYTES);
-        // Drop any partial trailing UTF-8 sequence split at the byte boundary.
-        while !buf.is_empty() && std::str::from_utf8(&buf).is_err() {
-            let valid_up_to = std::str::from_utf8(&buf)
-                .err()
-                .map(|err| err.valid_up_to())
-                .unwrap_or(0);
-            if buf.len() - valid_up_to <= 3 {
-                buf.truncate(valid_up_to);
-                break;
-            } else {
-                // Invalid UTF-8 earlier in the file; fall through to lossy decoding.
-                break;
-            }
-        }
+        trim_incomplete_trailing_utf8(&mut buf);
     }
     let decoded = String::from_utf8_lossy(&buf);
     let cleaned = sanitize_workspace_instructions(&decoded);
@@ -217,4 +224,98 @@ pub fn read_workspace_instructions_note(
     let path = workspace_instructions_file(paths, workspace_id);
     let (content, _truncated) = read_bounded_instructions_file(&path).ok()??;
     format_workspace_instructions_note(workspace_name, &content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_read_trims_split_utf8_at_boundary() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (label, ch, keep_prefix) in [
+            ("2-byte", "é", MAX_WORKSPACE_INSTRUCTIONS_BYTES - 1),
+            ("3-byte", "—", MAX_WORKSPACE_INSTRUCTIONS_BYTES - 2),
+            ("4-byte", "😀", MAX_WORKSPACE_INSTRUCTIONS_BYTES - 2),
+            ("4-byte-3", "😀", MAX_WORKSPACE_INSTRUCTIONS_BYTES - 3),
+        ] {
+            let mut bytes = vec![b'a'; keep_prefix];
+            bytes.extend_from_slice(ch.as_bytes());
+            bytes.extend_from_slice(b"tail");
+            let path = dir.path().join(format!("{label}.md"));
+            fs::write(&path, &bytes).expect("write");
+
+            let (content, truncated) = read_bounded_instructions_file(&path)
+                .expect("read")
+                .expect("exists");
+            assert!(truncated, "{label}: expected truncated");
+            assert_eq!(content.len(), keep_prefix, "{label}: split char dropped");
+            assert!(
+                !content.contains('\u{FFFD}'),
+                "{label}: no replacement char"
+            );
+        }
+    }
+
+    #[test]
+    fn bounded_read_trims_split_utf8_even_with_earlier_invalid_byte() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut bytes = vec![b'a'; MAX_WORKSPACE_INSTRUCTIONS_BYTES - 2];
+        bytes[10] = 0xFF;
+        // 4-byte emoji split across the 32 KiB boundary (only 2 bytes fit in the first 32 KiB).
+        bytes.extend_from_slice("😀".as_bytes());
+        bytes.extend_from_slice(b"more");
+        let path = dir.path().join("invalid-early-and-split-tail.md");
+        fs::write(&path, &bytes).expect("write");
+
+        let (content, truncated) = read_bounded_instructions_file(&path)
+            .expect("read")
+            .expect("exists");
+        assert!(truncated);
+        assert!(
+            content.contains('\u{FFFD}'),
+            "earlier invalid byte decoded lossily"
+        );
+        assert!(
+            content.ends_with("aaaa"),
+            "split trailing UTF-8 dropped instead of turning into trailing U+FFFD"
+        );
+    }
+
+    #[test]
+    fn bounded_read_keeps_valid_trailing_ascii_after_invalid_byte() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut bytes = vec![b'a'; MAX_WORKSPACE_INSTRUCTIONS_BYTES - 2];
+        bytes.push(0xFF);
+        bytes.push(b'!');
+        bytes.extend_from_slice(b"extra");
+        let path = dir.path().join("invalid-near-end.md");
+        fs::write(&path, &bytes).expect("write");
+
+        let (content, truncated) = read_bounded_instructions_file(&path)
+            .expect("read")
+            .expect("exists");
+        assert!(truncated);
+        assert!(
+            content.ends_with("\u{FFFD}!"),
+            "valid trailing ASCII after invalid byte must not be dropped"
+        );
+    }
+
+    #[test]
+    fn bounded_read_keeps_complete_four_byte_char_at_boundary() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut bytes = vec![b'a'; MAX_WORKSPACE_INSTRUCTIONS_BYTES - 4];
+        bytes.extend_from_slice("😀".as_bytes());
+        bytes.extend_from_slice(b"extra");
+        let path = dir.path().join("complete-4-byte.md");
+        fs::write(&path, &bytes).expect("write");
+
+        let (content, truncated) = read_bounded_instructions_file(&path)
+            .expect("read")
+            .expect("exists");
+        assert!(truncated);
+        assert!(content.ends_with('😀'));
+        assert!(!content.contains('\u{FFFD}'));
+    }
 }

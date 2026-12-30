@@ -393,6 +393,18 @@ const SENT: &[&str] = &[
     "Get piece of work number 42 done.",
     "Answer a whole Live page with one word.",
     "Earn all 20 badges.",
+    // What an update is and how it was installed (server/src/updates/items.rs and missing.rs, and
+    // apps/desktop/src/app/updates/items.rs).
+    "Agent",
+    "Account switcher",
+    "installer",
+    "its own updater",
+    "Tool",
+    "Dictation app",
+    "Extension",
+    "Remote machine",
+    "Part of Ghostex",
+    "Lets your phones reach this computer from anywhere",
     // What a cloud box service offers and asks for (packages/gx-cloud/src/services.rs).
     "Free plan with one box and a card, which isn't charged. Then from $20 a month.",
     "Free for 7 days with a card. Then from $20 a month.",
