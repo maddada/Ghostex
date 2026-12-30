@@ -649,28 +649,17 @@ int32_t GhostexGpuiSparkleInstallUnattended(void) {
 
 /*
  Called at DowngradeStage::PreparingInstall before Ghostex quits to swap in an
- older version: blocks any new Sparkle check/relaunch, turns off automatic
- downloads/checks, and dismisses any open Sparkle update window so a downloaded
- Sparkle update cannot race with the downgrade swap on quit.
+ older version: blocks any new Sparkle check/relaunch/willInstallUpdate and
+ dismisses any open Sparkle update window so a downloaded Sparkle update cannot
+ race with the downgrade swap on quit. Does NOT mutate Sparkle's persisted
+ `automaticallyChecksForUpdates` / `automaticallyDownloadsUpdates` defaults so
+ a rolled-back or failed downgrade leaves the user's update settings intact.
 */
 void GhostexGpuiSparkleCancelPendingInstall(void) {
   @autoreleasepool {
     GhostexGpuiSparkleRunOnMain(^{
       gGhostexGpuiDowngradeInProgress = YES;
       gGhostexGpuiSparkleUnattended = NO;
-      id updater = gGhostexGpuiSparkleUpdater;
-      if (updater != nil) {
-        @try {
-          if ([updater respondsToSelector:@selector(setAutomaticallyChecksForUpdates:)]) {
-            [updater setValue:@(NO) forKey:@"automaticallyChecksForUpdates"];
-          }
-          if ([updater respondsToSelector:@selector(setAutomaticallyDownloadsUpdates:)]) {
-            [updater setValue:@(NO) forKey:@"automaticallyDownloadsUpdates"];
-          }
-        } @catch (NSException *exception) {
-          (void)exception;
-        }
-      }
       id driver = gGhostexGpuiSparkleUserDriver;
       if (driver != nil &&
           [driver respondsToSelector:@selector(dismissUpdateInstallation)]) {
@@ -680,6 +669,18 @@ void GhostexGpuiSparkleCancelPendingInstall(void) {
           (void)exception;
         }
       }
+    });
+  }
+}
+
+/*
+ Re-enables Sparkle update checks if launching the swap helper fails before
+ Ghostex quits.
+*/
+void GhostexGpuiSparkleResetDowngradeInProgress(void) {
+  @autoreleasepool {
+    GhostexGpuiSparkleRunOnMain(^{
+      gGhostexGpuiDowngradeInProgress = NO;
     });
   }
 }

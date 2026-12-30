@@ -130,17 +130,24 @@ write_failed() {
 	esc=$(printf '%s' "$detail" | sed 's/\\/\\\\/g; s/"/\\"/g')
 	printf '{"to":"%s","code":"%s","detail":"%s"}\n' "$target_ver" "$code" "$esc" >"$failed_marker"
 }
+cleanup_staged() {
+	if [ "$is_kept" != "1" ] && [ -n "$cleanup_dir" ] && [ -d "$cleanup_dir" ]; then
+		rm -rf "$cleanup_dir"
+	fi
+}
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
 	sleep 0.2
 	waited=$((waited + 1))
-	[ "$waited" -lt 900 ] || { echo "Ghostex did not quit; nothing changed"; write_failed swapRollback "Ghostex did not quit in time."; exit 1; }
+	[ "$waited" -lt 900 ] || { echo "Ghostex did not quit; nothing changed"; write_failed swapRollback "Ghostex did not quit in time."; cleanup_staged; exit 1; }
 done
+mkdir -p "$keep_dir"
 aside="$keep_dir/going-back-from.app"
 rm -rf "$aside"
 if ! mv "$app" "$aside"; then
 	echo "could not move the running app aside; nothing changed"
 	write_failed swapRollback "Could not replace the installed Ghostex app."
+	cleanup_staged
 	open "$app"
 	exit 1
 fi
@@ -148,15 +155,14 @@ if ! mv "$kept" "$app"; then
 	echo "could not put the older app in place; putting the running one back"
 	mv "$aside" "$app"
 	write_failed swapRollback "Could not move the chosen version into place."
+	cleanup_staged
 	open "$app"
 	exit 1
 fi
 if [ "$is_kept" = "1" ]; then
 	rm -f "$keep_dir/kept.json"
 fi
-if [ -n "$cleanup_dir" ] && [ -d "$cleanup_dir" ]; then
-	rm -rf "$cleanup_dir"
-fi
+cleanup_staged
 if [ -n "$bundle_id" ] && [ -n "$skip_build" ]; then
 	existing=$(defaults read "$bundle_id" SUSkippedVersion 2>/dev/null || true)
 	best=$skip_build
@@ -264,8 +270,14 @@ function WriteFailed($code, $detail) {
     $parent = Split-Path -Parent $FailedMarker
     if ($parent) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     $obj = [ordered]@{ to = $TargetVersion; code = $code; detail = $detail }
-    Set-Content -LiteralPath $FailedMarker -Value ($obj | ConvertTo-Json -Compress) -Encoding UTF8
+    $json = $obj | ConvertTo-Json -Compress
+    [IO.File]::WriteAllText($FailedMarker, $json, (New-Object System.Text.UTF8Encoding($false)))
   } catch {}
+}
+function CleanupStaged {
+  if ($IsKeptSwap -ne 1 -and $CleanupDir -and (Test-Path -LiteralPath $CleanupDir)) {
+    Remove-Item -LiteralPath $CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 $sep = [IO.Path]::DirectorySeparatorChar
 $trayHelper = [IO.Path]::Combine($App, 'resources', 'native', 'ghostex-tray.exe')
@@ -286,8 +298,8 @@ function LeftOver($folder) {
   $keep = @(($native + 'wmx.exe'), ($native + 'ghostex.exe'))
   @(RunningFrom $folder | Where-Object { $p = $_.Path; -not ($keep | Where-Object { $p.Equals($_, [StringComparison]::OrdinalIgnoreCase) }) })
 }
-Note "going back to $TargetVersion: $Kept -> $App"
-try { Wait-Process -Id $ProcessId -Timeout 180 -ErrorAction Stop } catch { if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Note 'Ghostex did not quit; nothing changed'; WriteFailed 'swapRollback' 'Ghostex did not quit in time.'; exit 1 } }
+Note "going back to ${TargetVersion}: $Kept -> $App"
+try { Wait-Process -Id $ProcessId -Timeout 180 -ErrorAction Stop } catch { if (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Note 'Ghostex did not quit; nothing changed'; WriteFailed 'swapRollback' 'Ghostex did not quit in time.'; CleanupStaged; exit 1 } }
 PauseTray
 $asideName = (Split-Path -Leaf $App) + '.going-back-from'
 Get-ChildItem -LiteralPath (Split-Path -Parent $App) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($asideName, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
@@ -303,15 +315,13 @@ for ($i = 0; $i -lt 40 -and -not $moved; $i++) {
     Start-Sleep -Milliseconds 500
   }
 }
-if (-not $moved) { Note 'could not move the running app aside; nothing changed'; WriteFailed 'swapRollback' 'Could not replace the installed Ghostex folder.'; StartGhostex; exit 1 }
+if (-not $moved) { Note 'could not move the running app aside; nothing changed'; WriteFailed 'swapRollback' 'Could not replace the installed Ghostex folder.'; CleanupStaged; StartGhostex; exit 1 }
 try { Move-Item -LiteralPath $Kept -Destination $App -ErrorAction Stop }
-catch { Note "could not put the older app in place ($_); putting the running one back"; Rename-Item -LiteralPath $aside -NewName (Split-Path -Leaf $App); WriteFailed 'swapRollback' "Could not move the chosen version into place ($($_))."; StartGhostex; exit 1 }
+catch { Note "could not put the older app in place ($_); putting the running one back"; Rename-Item -LiteralPath $aside -NewName (Split-Path -Leaf $App); WriteFailed 'swapRollback' "Could not move the chosen version into place ($($_))."; CleanupStaged; StartGhostex; exit 1 }
 if ($IsKeptSwap -eq 1) {
   Remove-Item -LiteralPath (Join-Path (Split-Path -Parent $Kept) 'kept.json') -Force -ErrorAction SilentlyContinue
 }
-if ($CleanupDir -and (Test-Path -LiteralPath $CleanupDir)) {
-  Remove-Item -LiteralPath $CleanupDir -Recurse -Force -ErrorAction SilentlyContinue
-}
+CleanupStaged
 function OldVersion { @(LeftOver $App) + @(LeftOver $aside) }
 OldVersion | ForEach-Object { Note "stopping $($_.Name) ($($_.Id)), left running by the version gone back from"; Stop-Process -InputObject $_ -Force -ErrorAction SilentlyContinue }
 for ($i = 0; $i -lt 40 -and (OldVersion).Count -gt 0; $i++) { Start-Sleep -Milliseconds 250 }
@@ -399,6 +409,13 @@ write_failed() {
 	esc=$(printf '%s' "$detail" | sed 's/\\/\\\\/g; s/"/\\"/g')
 	printf '{"to":"%s","code":"%s","detail":"%s"}\n' "$target_ver" "$code" "$esc" >"$failed_marker"
 }
+start_installed() {
+	if [ -x "$install/ghostex-gpui-runtime" ]; then
+		exec "$install/ghostex-gpui-runtime" >/dev/null 2>&1
+	else
+		exec "$install/Ghostex" >/dev/null 2>&1
+	fi
+}
 waited=0
 while kill -0 "$pid" 2>/dev/null; do
 	sleep 0.2
@@ -410,20 +427,20 @@ rm -rf "$aside"
 if ! mv "$install" "$aside"; then
 	echo "could not move the install copy aside; nothing changed"
 	write_failed swapRollback "Could not replace the installed Ghostex folder."
-	exec "$install/Ghostex" >/dev/null 2>&1
+	start_installed
 fi
 if ! mv "$kept" "$install"; then
 	echo "could not put the kept copy in place; putting the running one back"
 	mv "$aside" "$install"
 	write_failed swapRollback "Could not move the chosen version into place."
-	exec "$install/Ghostex" >/dev/null 2>&1
+	start_installed
 fi
 if [ "$is_kept" = "1" ]; then
 	rm -f "$keep_dir/kept.json"
 fi
 rm -rf "$aside"
 echo "went back to $target_ver; starting $install"
-exec "$install/Ghostex" >/dev/null 2>&1
+start_installed
 "#;
 
 /// Linux AppImage downloaded-version swap: `$1` pid, `$2` verified older AppImage, `$3` install
@@ -441,16 +458,39 @@ write_failed() {
 	esc=$(printf '%s' "$detail" | sed 's/\\/\\\\/g; s/"/\\"/g')
 	printf '{"to":"%s","code":"%s","detail":"%s"}\n' "$target_ver" "$code" "$esc" >"$failed_marker"
 }
+start_installed() {
+	if [ -x "$install/ghostex-gpui-runtime" ]; then
+		exec "$install/ghostex-gpui-runtime" >/dev/null 2>&1
+	else
+		exec "$install/Ghostex" >/dev/null 2>&1
+	fi
+}
+wait_for_exit() {
+	waited=0
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 0.2
+		waited=$((waited + 1))
+		[ "$waited" -lt 900 ] || return 1
+	done
+	return 0
+}
 if command -v flock >/dev/null 2>&1; then
 	exec 9>"$lock"
-	flock -n 9 || { echo "another update or downgrade is running"; exit 0; }
+	if ! flock -n 9; then
+		echo "another update or downgrade is running; restoring Ghostex after exit"
+		wait_for_exit || { echo "Ghostex did not quit; nothing changed"; write_failed swapRollback "Ghostex did not quit in time."; rm -f "$new"; exit 1; }
+		write_failed swapRollback "Another Ghostex update or downgrade was already in progress."
+		rm -f "$new"
+		exec 9>&-
+		start_installed
+	fi
 fi
-waited=0
-while kill -0 "$pid" 2>/dev/null; do
-	sleep 0.2
-	waited=$((waited + 1))
-	[ "$waited" -lt 900 ] || { echo "Ghostex did not quit; nothing changed"; write_failed swapRollback "Ghostex did not quit in time."; exit 1; }
-done
+if ! wait_for_exit; then
+	echo "Ghostex did not quit; nothing changed"
+	write_failed swapRollback "Ghostex did not quit in time."
+	rm -f "$new"
+	exit 1
+fi
 stamp="$install/.ghostex-appimage"
 old_id=$(cat "$stamp" 2>/dev/null || true)
 snapshot="$install.downgrade-previous"
@@ -459,24 +499,38 @@ if ! cp -al "$install" "$snapshot"; then
 	echo "could not snapshot the install copy; nothing changed"
 	rm -rf "$snapshot"
 	write_failed swapRollback "Could not snapshot the running Ghostex copy."
+	rm -f "$new"
 	exec 9>&-
-	exec "$install/Ghostex" >/dev/null 2>&1
+	start_installed
 fi
-"$new" >/dev/null 2>&1 &
-launcher=$!
 installed() { id=$(cat "$stamp" 2>/dev/null || true); [ -n "$id" ] && [ "$id" != "$old_id" ]; }
-while ! installed; do
-	if ! kill -0 "$launcher" 2>/dev/null; then
-		installed && break
+run_appimage_once() {
+	if [ "${1:-0}" = "1" ]; then
+		APPIMAGE_EXTRACT_AND_RUN=1 "$new" 9>&- >/dev/null 2>&1 &
+	else
+		"$new" 9>&- >/dev/null 2>&1 &
+	fi
+	launcher=$!
+	while ! installed; do
+		if ! kill -0 "$launcher" 2>/dev/null; then
+			installed && return 0
+			return 1
+		fi
+		sleep 0.3
+	done
+	return 0
+}
+if ! run_appimage_once 0; then
+	echo "direct AppImage launch exited before installing; retrying with APPIMAGE_EXTRACT_AND_RUN=1"
+	if ! run_appimage_once 1; then
 		echo "the chosen version did not install; putting $old_id back"
 		rm -rf "$install" && mv "$snapshot" "$install"
 		write_failed swapRollback "The older AppImage could not install (missing FUSE or full disk)."
 		rm -f "$new"
 		exec 9>&-
-		exec "$install/Ghostex" >/dev/null 2>&1
+		start_installed
 	fi
-	sleep 0.3
-done
+fi
 echo "installed $(cat "$stamp")"
 rm -rf "$snapshot"
 if [ -n "$source" ] && [ -f "$source" ]; then

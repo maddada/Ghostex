@@ -21,7 +21,7 @@ use super::releases::{
     windows_version_feed_url,
 };
 use super::verify_windows::{
-    MAX_NUPKG_BYTES, WINDOWS_PUBLISHER_NAME, WINDOWS_REQUIRED_SIGNED_BINARIES, WindowsReleaseAsset,
+    MAX_NUPKG_BYTES, WINDOWS_PUBLISHER_CN, WINDOWS_REQUIRED_SIGNED_BINARIES, WindowsReleaseAsset,
     parse_all_windows_feed_assets, parse_windows_feed_asset, safe_nupkg_app_relative_path,
     validate_nuspec_xml, verify_nupkg_file_checksum, windows_channel,
 };
@@ -154,6 +154,26 @@ pub(crate) fn resolve_version_plan(
             DowngradeInstallMethod::Unavailable(UnavailableReason::NoInternet),
         ),
     }
+}
+
+/// Verifies a locally kept Windows app folder matches `target_version` before backing up data.
+pub(crate) fn verify_kept_swap_ready(
+    kept_dir: &Path,
+    target_version: &str,
+) -> Result<(), DowngradeError> {
+    let sq_version = fs::read_to_string(kept_dir.join("sq.version")).map_err(|_| {
+        DowngradeError::VerificationFailed {
+            detail: "Kept Windows version is missing sq.version.".to_string(),
+        }
+    })?;
+    validate_nuspec_xml(&sq_version, target_version)
+        .map_err(|detail| DowngradeError::VerificationFailed { detail })?;
+    if !kept_dir.join("Ghostex.exe").is_file() {
+        return Err(DowngradeError::VerificationFailed {
+            detail: "Kept Windows version is missing Ghostex.exe.".to_string(),
+        });
+    }
+    Ok(())
 }
 
 /// Downloads, checksum-verifies, unpacks, Authenticode-verifies, backs up data, and starts the
@@ -304,6 +324,7 @@ pub(crate) fn run_download_and_swap(
     })?;
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    super::downgrade::sleep_running_native_chats_best_effort(version);
     if let Err(detail) = swap::start_staged(version, &app_staged, false, Some(&stage_root)) {
         let _ = fs::remove_dir_all(&app_staged);
         return Err(DowngradeError::SwapLaunchFailed { detail });
@@ -370,7 +391,12 @@ fn extract_and_verify_nupkg(
         if entry.is_dir() {
             continue;
         }
-        let Some(relative) = safe_nupkg_app_relative_path(entry.name()) else {
+        let entry_name = entry
+            .name()
+            .map_err(|error| DowngradeError::VerificationFailed {
+                detail: format!("Downloaded Windows package has an unreadable entry name: {error}"),
+            })?;
+        let Some(relative) = safe_nupkg_app_relative_path(entry_name.as_ref()) else {
             continue;
         };
         let target = dest_dir.join(&relative);
@@ -404,18 +430,21 @@ fn extract_and_verify_nupkg(
     Ok(())
 }
 
-/// Checks Valid, timestamped Authenticode signatures on all required binaries in `staged_dir`,
-/// requiring the signer certificate to match the running `Ghostex.exe`'s valid signer thumbprint
-/// or Ghostex's Certum publisher subject (`WINDOWS_PUBLISHER_NAME`).
+/// Checks Valid, timestamped Authenticode signatures on EVERY `.exe`, `.dll`, and `.node` inside
+/// `staged_dir` outside `code-server/` (matching `tooling/release-gpui/certum-verify-package.ps1`),
+/// requires all core executables to be present, and requires each signer certificate to match
+/// either the running `Ghostex.exe`'s valid signer thumbprint or the exact Certum Common Name
+/// (`WINDOWS_PUBLISHER_CN`).
 fn verify_windows_authenticode(
     staged_dir: &Path,
     current_dir: &Path,
 ) -> Result<(), DowngradeError> {
     const SCRIPT: &str = r#"
 param(
+  [Parameter(Mandatory = $true)][string]$StagedDir,
   [string]$CurrentExe,
-  [string]$Publisher,
-  [Parameter(ValueFromRemainingArguments = $true)][string[]]$Files
+  [Parameter(Mandatory = $true)][string]$PublisherCn,
+  [Parameter(ValueFromRemainingArguments = $true)][string[]]$RequiredRelative
 )
 $ErrorActionPreference = 'Stop'
 $expectedThumb = $null
@@ -425,20 +454,33 @@ if ($CurrentExe -and (Test-Path -LiteralPath $CurrentExe)) {
     $expectedThumb = $cur.SignerCertificate.Thumbprint
   }
 }
-foreach ($f in $Files) {
-  if (-not (Test-Path -LiteralPath $f)) {
-    Write-Error "Missing required Windows executable: $f"
+$root = (Resolve-Path -LiteralPath $StagedDir).Path.TrimEnd('\', '/')
+foreach ($rel in $RequiredRelative) {
+  $full = Join-Path $root ($rel -replace '/', '\')
+  if (-not (Test-Path -LiteralPath $full)) {
+    Write-Error "Missing required Windows executable: $rel"
     exit 2
   }
-  $sig = Get-AuthenticodeSignature -LiteralPath $f
+}
+$files = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object {
+  $rel = $_.FullName.Substring($root.Length)
+  ($_.Extension -match '^\.(exe|dll|node)$') -and ($rel -notmatch '[\\/]code-server[\\/]')
+})
+if ($files.Count -eq 0) {
+  Write-Error "No Windows executables found to verify."
+  exit 2
+}
+foreach ($item in $files) {
+  $sig = Get-AuthenticodeSignature -LiteralPath $item.FullName
   if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate -or -not $sig.TimeStamperCertificate) {
-    Write-Error "Invalid Authenticode signature on $f (status=$($sig.Status))"
+    Write-Error "Invalid Authenticode signature on $($item.FullName) (status=$($sig.Status))"
     exit 3
   }
   $thumbOk = $expectedThumb -and ($sig.SignerCertificate.Thumbprint -eq $expectedThumb)
-  $pubOk = $sig.SignerCertificate.Subject -and ($sig.SignerCertificate.Subject.IndexOf($Publisher, [StringComparison]::OrdinalIgnoreCase) -ge 0)
-  if (-not ($thumbOk -or $pubOk)) {
-    Write-Error "Untrusted Authenticode signer on $f ($($sig.SignerCertificate.Subject))"
+  $cn = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+  $cnOk = $cn -ceq $PublisherCn
+  if (-not ($thumbOk -or $cnOk)) {
+    Write-Error "Untrusted Authenticode signer on $($item.FullName) (CN=$cn)"
     exit 4
   }
 }
@@ -459,12 +501,14 @@ exit 0
             "-File",
         ])
         .arg(&script_path)
+        .arg("-StagedDir")
+        .arg(staged_dir)
         .arg("-CurrentExe")
         .arg(current_dir.join("Ghostex.exe"))
-        .arg("-Publisher")
-        .arg(WINDOWS_PUBLISHER_NAME);
+        .arg("-PublisherCn")
+        .arg(WINDOWS_PUBLISHER_CN);
     for rel in WINDOWS_REQUIRED_SIGNED_BINARIES {
-        command.arg(staged_dir.join(rel));
+        command.arg(rel);
     }
     let output = command
         .creation_flags(CREATE_NO_WINDOW)

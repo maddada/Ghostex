@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::backup::{SPACE_MARGIN_BYTES, create_data_backup, estimate_backup_bytes, free_bytes_at};
 use super::keep::kept_app_path;
@@ -368,6 +368,101 @@ pub(crate) fn native_chats_sleep_for(version: &str) -> bool {
     super::older(version, "15.1.0")
 }
 
+/// Best-effort sleep of currently running Native (ACP / Non-CLI) chats before switching to a
+/// version older than 15.1.0 (PR #3317 Option A). Leaves plain terminals and terminal agents
+/// running untouched. Never blocks more than ~10 seconds total and never fails or stalls the
+/// downgrade when `gxserver` is down or slow.
+pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
+    if !native_chats_sleep_for(target_version) {
+        return;
+    }
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(10);
+    let list_timeout = Duration::from_millis(1500);
+    let Ok(result) =
+        crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+            "/api/listSessions",
+            &serde_json::json!({ "includeStopped": false, "slim": true }),
+            list_timeout,
+        )
+    else {
+        return;
+    };
+    let sessions = collect_running_native_sessions(&result);
+    if sessions.is_empty() {
+        return;
+    }
+    let mut slept = 0usize;
+    for (project_id, session_id) in sessions {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining < Duration::from_millis(300) {
+            break;
+        }
+        let call_timeout = remaining.min(Duration::from_secs(2));
+        // Omit `sleepTrigger` so gxserver treats this as an explicit sleep (does not decline on
+        // keep-awake leases, queued prompts, or never-prompted rows) while preserving history and
+        // queued prompts in `state.db`.
+        if crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+            "/api/sleepSession",
+            &serde_json::json!({
+                "projectId": project_id,
+                "sessionId": session_id,
+            }),
+            call_timeout,
+        )
+        .is_ok()
+        {
+            slept += 1;
+        }
+    }
+    // `/api/sleepSession` commits `lifecycleState = "sleeping"` immediately and tears down zmx +
+    // acp-host on a background thread (~0.6-0.7 s normally); give gxserver up to ~2 s (within the
+    // 10 s total budget) to finish teardown before the swap replaces it.
+    if slept > 0
+        && let Some(remaining) = deadline.checked_duration_since(Instant::now())
+    {
+        let settle = remaining.min(Duration::from_secs(2));
+        if !settle.is_zero() {
+            std::thread::sleep(settle);
+        }
+    }
+}
+
+fn collect_running_native_sessions(list_result: &serde_json::Value) -> Vec<(String, String)> {
+    let Some(sessions) = list_result
+        .get("sessions")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    sessions
+        .iter()
+        .filter(|session| {
+            let lifecycle = session
+                .get("lifecycleState")
+                .and_then(serde_json::Value::as_str);
+            let is_native = session
+                .pointer("/runtimeSettings/nonCliMode")
+                .and_then(serde_json::Value::as_bool)
+                .or_else(|| {
+                    session
+                        .pointer("/runtimeSettings/acpMode")
+                        .and_then(serde_json::Value::as_bool)
+                })
+                == Some(true);
+            lifecycle == Some("running") && is_native
+        })
+        .filter_map(|session| {
+            let project_id = session.get("projectId")?.as_str()?.trim();
+            let session_id = session.get("sessionId")?.as_str()?.trim();
+            (!project_id.is_empty() && !session_id.is_empty())
+                .then(|| (project_id.to_string(), session_id.to_string()))
+        })
+        .collect()
+}
+
 /// Blocking: call on a background executor from a direct user click.
 /// Nothing on disk marks this version as skipped until `DowngradeStage::PreparingInstall`, so
 /// cancelling or failing earlier leaves updates unchanged.
@@ -381,11 +476,18 @@ pub(crate) fn start_downgrade(
         let _ = events.send(DowngradeEvent::Failed(DowngradeError::AlreadyInProgress));
         return;
     }
-    let _guard = InProgressGuard;
+    let guard = InProgressGuard;
 
     let result = run_downgrade_inner(version, &cancel, &events);
     match result {
-        Ok(()) => {}
+        Ok(keep_latched_until_exit) => {
+            // Once ReadyToQuit has been emitted and the swap helper is running, keep the guard
+            // latched for the rest of this process's lifetime so a delayed quit cannot spawn a
+            // second helper.
+            if keep_latched_until_exit {
+                std::mem::forget(guard);
+            }
+        }
         Err(DowngradeError::Cancelled) => {
             let _ = events.send(DowngradeEvent::Cancelled);
         }
@@ -400,11 +502,13 @@ pub(crate) fn launch_story() -> LaunchStory {
     super::launch_story()
 }
 
+/// Returns `Ok(true)` once `ReadyToQuit` has been emitted (keep `DOWNGRADE_IN_PROGRESS` latched
+/// until process exit), or `Ok(false)` for `PackageCommand` (where Ghostex stays open).
 fn run_downgrade_inner(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
-) -> Result<(), DowngradeError> {
+) -> Result<bool, DowngradeError> {
     let support = downgrade_support();
     if !support.can_downgrade {
         return Err(DowngradeError::NotReleaseInstall);
@@ -446,7 +550,8 @@ fn run_downgrade_inner(
     if support.kept_local_version.as_deref() == Some(version)
         && let Some(kept_path) = kept_app_path()
     {
-        return run_kept_swap(version, &kept_path, cancel, events);
+        run_kept_swap(version, &kept_path, cancel, events)?;
+        return Ok(true);
     }
 
     if index.offline && !matches!(support.install_kind, InstallKind::LinuxPackage(_)) {
@@ -455,12 +560,14 @@ fn run_downgrade_inner(
 
     #[cfg(target_os = "macos")]
     {
-        super::downgrade_macos::run_download_and_swap(&target, cancel, events)
+        super::downgrade_macos::run_download_and_swap(&target, cancel, events)?;
+        Ok(true)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = target;
-        super::downgrade_windows::run_download_and_swap(version, cancel, events)
+        super::downgrade_windows::run_download_and_swap(version, cancel, events)?;
+        Ok(true)
     }
     #[cfg(target_os = "linux")]
     {
@@ -488,6 +595,10 @@ fn run_kept_swap(
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
     #[cfg(target_os = "macos")]
     super::downgrade_macos::verify_kept_swap_ready(kept_path, version)?;
+    #[cfg(target_os = "windows")]
+    super::downgrade_windows::verify_kept_swap_ready(kept_path, version)?;
+    #[cfg(target_os = "linux")]
+    super::downgrade_linux::verify_kept_swap_ready(kept_path, version)?;
 
     let backup_bytes = estimate_backup_bytes();
     let probe = storage_probe_path();
@@ -512,11 +623,15 @@ fn run_kept_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    sleep_running_native_chats_best_effort(version);
     #[cfg(target_os = "macos")]
     super::downgrade_macos::prepare_kept_swap();
 
-    swap::start_staged(version, kept_path, true, None)
-        .map_err(|detail| DowngradeError::SwapLaunchFailed { detail })?;
+    if let Err(detail) = swap::start_staged(version, kept_path, true, None) {
+        #[cfg(target_os = "macos")]
+        super::downgrade_macos::restore_after_swap_launch_failure();
+        return Err(DowngradeError::SwapLaunchFailed { detail });
+    }
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::ReadyToQuit));
     Ok(())
 }
@@ -769,5 +884,55 @@ mod tests {
         catalog2.versions[1].is_previous = false;
         catalog2.versions[2].is_previous = true;
         assert_eq!(catalog2.default_selection(), Some("15.0.2"));
+    }
+
+    #[test]
+    fn collects_only_running_native_sessions_for_pre_15_1_downgrade() {
+        assert!(native_chats_sleep_for("15.0.2"));
+        assert!(native_chats_sleep_for("14.3.0"));
+        assert!(!native_chats_sleep_for("15.1.0"));
+        assert!(!native_chats_sleep_for("15.1.1"));
+
+        let list = serde_json::json!({
+            "sessions": [
+                {
+                    "projectId": "p1",
+                    "sessionId": "native_running_acp",
+                    "lifecycleState": "running",
+                    "runtimeSettings": { "acpMode": true }
+                },
+                {
+                    "projectId": "p1",
+                    "sessionId": "native_running_noncli",
+                    "lifecycleState": "running",
+                    "runtimeSettings": { "nonCliMode": true, "acpMode": false }
+                },
+                {
+                    "projectId": "p1",
+                    "sessionId": "native_sleeping",
+                    "lifecycleState": "sleeping",
+                    "runtimeSettings": { "nonCliMode": true, "acpMode": true }
+                },
+                {
+                    "projectId": "p1",
+                    "sessionId": "terminal_running",
+                    "lifecycleState": "running",
+                    "runtimeSettings": { "nonCliMode": false, "acpMode": false }
+                },
+                {
+                    "projectId": "p1",
+                    "sessionId": "plain_shell",
+                    "lifecycleState": "running",
+                    "runtimeSettings": {}
+                }
+            ]
+        });
+        assert_eq!(
+            collect_running_native_sessions(&list),
+            vec![
+                ("p1".to_string(), "native_running_acp".to_string()),
+                ("p1".to_string(), "native_running_noncli".to_string()),
+            ]
+        );
     }
 }

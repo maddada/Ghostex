@@ -145,6 +145,14 @@ pub(crate) fn prepare_kept_swap() {
     }
 }
 
+/// Restores Sparkle update checks if launching the swap helper fails before Ghostex quits.
+pub(crate) fn restore_after_swap_launch_failure() {
+    unsafe {
+        crate::app::helpers::os_cli::native_event_queue::GhostexGpuiSparkleResetDowngradeInProgress(
+        );
+    }
+}
+
 /// Downloads, cryptographically verifies, extracts, backs up data, and stages a macOS downgrade.
 pub(crate) fn run_download_and_swap(
     release: &OfficialRelease,
@@ -184,21 +192,15 @@ pub(crate) fn run_download_and_swap(
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
     let app_bytes = directory_bytes(&running).max(expected_length.saturating_mul(3));
     let backup_bytes = super::backup::estimate_backup_bytes();
-    let required = expected_length
-        .saturating_add(app_bytes)
-        .saturating_add(backup_bytes)
-        .saturating_add(SPACE_MARGIN_BYTES);
-    if let Some(available) = free_bytes_at(&parent)
-        && available < required
-    {
-        return Err(DowngradeError::DiskFull {
-            required_bytes: required,
-            available_bytes: available,
-            path: parent,
-        });
-    }
-
     let dmg_stage = stage_dir();
+    check_macos_disk_space(
+        &dmg_stage,
+        &parent,
+        expected_length,
+        app_bytes,
+        backup_bytes,
+    )?;
+
     fs::create_dir_all(&dmg_stage).map_err(|error| DowngradeError::SwapLaunchFailed {
         detail: format!("Could not create download directory: {error}"),
     })?;
@@ -328,15 +330,83 @@ pub(crate) fn run_download_and_swap(
         return Err(DowngradeError::Cancelled);
     }
 
-    // Point of no return: neutralize Sparkle install-on-quit, record skip, spawn swap.
+    // Point of no return: sleep incompatible Native chats (if target < 15.1), neutralize Sparkle
+    // install-on-quit, record skip, spawn swap.
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    super::downgrade::sleep_running_native_chats_best_effort(version);
     neutralize_sparkle_pending_install(&running);
     if let Err(detail) = swap::start_staged(version, &staged_app, false, Some(&same_vol_stage)) {
+        restore_after_swap_launch_failure();
         let _ = fs::remove_dir_all(&same_vol_stage);
         return Err(DowngradeError::SwapLaunchFailed { detail });
     }
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::ReadyToQuit));
     Ok(())
+}
+
+/// Checks free space on BOTH the data volume (DMG download + backup) and the app parent volume
+/// (staged `Ghostex.app` copy), combining them when both paths live on the same volume.
+fn check_macos_disk_space(
+    dmg_stage: &Path,
+    app_parent: &Path,
+    dmg_bytes: u64,
+    app_bytes: u64,
+    backup_bytes: u64,
+) -> Result<(), DowngradeError> {
+    let same_volume = volume_id_of(dmg_stage)
+        .zip(volume_id_of(app_parent))
+        .is_none_or(|(a, b)| a == b);
+    if same_volume {
+        let required = dmg_bytes
+            .saturating_add(app_bytes)
+            .saturating_add(backup_bytes)
+            .saturating_add(SPACE_MARGIN_BYTES);
+        if let Some(available) = free_bytes_at(app_parent)
+            && available < required
+        {
+            return Err(DowngradeError::DiskFull {
+                required_bytes: required,
+                available_bytes: available,
+                path: app_parent.to_path_buf(),
+            });
+        }
+        return Ok(());
+    }
+    let data_required = dmg_bytes
+        .saturating_add(backup_bytes)
+        .saturating_add(SPACE_MARGIN_BYTES);
+    if let Some(available) = free_bytes_at(dmg_stage)
+        && available < data_required
+    {
+        return Err(DowngradeError::DiskFull {
+            required_bytes: data_required,
+            available_bytes: available,
+            path: dmg_stage.to_path_buf(),
+        });
+    }
+    let app_required = app_bytes.saturating_add(SPACE_MARGIN_BYTES);
+    if let Some(available) = free_bytes_at(app_parent)
+        && available < app_required
+    {
+        return Err(DowngradeError::DiskFull {
+            required_bytes: app_required,
+            available_bytes: available,
+            path: app_parent.to_path_buf(),
+        });
+    }
+    Ok(())
+}
+
+fn volume_id_of(path: &Path) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt as _;
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if let Ok(meta) = fs::metadata(p) {
+            return Some(meta.dev());
+        }
+        cur = p.parent();
+    }
+    None
 }
 
 /// Checks that the running app is a signed Developer ID bundle and both its parent folder and the

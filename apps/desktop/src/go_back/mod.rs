@@ -330,6 +330,8 @@ fn consume_failed_marker(path: &Path) -> Option<(String, DowngradeError)> {
 }
 
 fn parse_failed_marker(bytes: &[u8]) -> Option<(String, DowngradeError)> {
+    // PowerShell 5.1's `Set-Content -Encoding UTF8` prepends a UTF-8 BOM; strip it defensively.
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let marker: SwapFailedMarker = serde_json::from_slice(bytes).ok()?;
     if marker.to.trim().is_empty() {
         return None;
@@ -362,10 +364,20 @@ fn record_launch(
 ) -> LaunchStory {
     if let Some((to, error)) = failed_swap {
         // The swap helper rolled back to this version: undo the skip we wrote before quitting so
-        // updates are left as they were.
-        state.skipped.retain(|skipped| skipped != version);
+        // updates are left as they were. Also reconcile `state.version` if another version was
+        // installed manually before this launch.
+        let aborted_from = state.going_back_from.take();
+        state.skipped.retain(|skipped| {
+            skipped != version && aborted_from.as_deref() != Some(skipped.as_str())
+        });
         state.going_back_to = None;
-        state.going_back_from = None;
+        if state.version.as_deref() != Some(version) {
+            state.version = Some(version.to_string());
+            state.since_ms = now;
+            state.crashes = 0;
+            state.previous_version = None;
+            state.skipped.retain(|skipped| older(version, skipped));
+        }
         state.running = true;
         return LaunchStory::GoBackFailed { to, error };
     }
@@ -628,5 +640,37 @@ mod tests {
         assert_eq!(parse_plain_version("15.0.2 "), None);
         assert_eq!(parse_plain_version("../15.0.2"), None);
         assert_eq!(parse_plain_version("15.0"), None);
+    }
+
+    #[test]
+    fn failed_marker_parses_with_utf8_bom_and_reconciles_manual_version_change() {
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(br#"{"to":"14.3.0","code":"swapRollback","detail":"locked"}"#);
+        let (to, err) = parse_failed_marker(&with_bom).expect("BOM-prefixed marker must parse");
+        assert_eq!(to, "14.3.0");
+        assert_eq!(
+            err,
+            DowngradeError::SwapRollback {
+                detail: "locked".to_string()
+            }
+        );
+
+        let mut state = GoBackState {
+            version: Some("15.1.0".to_string()),
+            since_ms: 1_000,
+            previous_version: Some("15.0.2".to_string()),
+            running: true,
+            crashes: 1,
+            skipped: vec!["15.1.0".to_string()],
+            going_back_to: Some("14.3.0".to_string()),
+            going_back_from: Some("15.1.0".to_string()),
+        };
+        let story = record_launch(&mut state, "15.1.1", 5_000, Some((to, err)));
+        assert!(matches!(story, LaunchStory::GoBackFailed { .. }));
+        assert_eq!(state.version.as_deref(), Some("15.1.1"));
+        assert_eq!(state.since_ms, 5_000);
+        assert_eq!(state.crashes, 0);
+        assert_eq!(state.previous_version, None);
+        assert!(state.skipped.is_empty());
     }
 }
