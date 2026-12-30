@@ -59,7 +59,8 @@ pid=$1 app=$2 kept=$3 keep_dir=$4 log=$5 bundle_id=$6 skip_build=$7
 exec >>"$log" 2>&1
 echo "$(date '+%F %T') going back: $kept -> $app"
 # Sparkle's waiting installer, found by its path: Ghostex cancelled the update, but may quit first.
-ps -axo pid=,args= | while read -r helper args; do
+# -ww: without a terminal, ps may cut a long path short.
+ps -axww -o pid=,args= | while read -r helper args; do
 	case "$args" in
 	"$app/Contents/Frameworks/Sparkle.framework/"*) kill "$helper" && echo "stopped a waiting update ($helper)" ;;
 	esac
