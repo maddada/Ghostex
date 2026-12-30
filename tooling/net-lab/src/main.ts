@@ -70,6 +70,13 @@ async function measure(checkout: string, server: string | undefined, runs: numbe
   const inside = Bun.spawn(['unshare', '-Urnm', '--propagation', 'private', '--kill-child', '--fork', '--pid', '--mount-proc', process.execPath, join(LAB, 'src/inside.ts'), JSON.stringify({ setup, cases: wanted(), runs })], {
     stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
   });
+  // Whoever stops this stops the lab with it.
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
+    process.once(signal, () => {
+      inside.kill('SIGKILL');
+      process.exit(1);
+    });
+  }
   const decoder = new TextDecoder();
   let rest = '';
   for await (const chunk of inside.stdout) {

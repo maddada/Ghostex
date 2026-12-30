@@ -136,10 +136,12 @@ export class Lab {
 
   /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. */
   killConnections(): void {
-    const ports = [...new Set([...this.network.in('phone', ['ss', '-Htn', 'state', 'established']).matchAll(/^\s*\d+\s+\d+\s+\S+:(\d+)\s/gm)].map(([, port]) => port))];
-    if (ports.length === 0) return;
-    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'out', 'tcp', 'sport', `{ ${ports.join(', ')} }`, 'drop']);
-    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
+    const outside = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/)[2] ?? '').filter((local) => local !== '' && !/127\.0\.0\.1|\[::1\]/.test(local));
+    const ports = [...new Set(outside.map((local) => local.slice(local.lastIndexOf(':') + 1)))];
+    if (ports.length === 0) throw new Error('net-lab: the phone has no connection to silence.');
+    // Never on the phone itself: the app reaches the server through ports of its own.
+    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'out', 'oifname', '!=', 'lo', 'tcp', 'sport', `{ ${ports.join(', ')} }`, 'drop']);
+    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'iifname', '!=', 'lo', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
   }
 
   /** Tailscale runs on the phone, and nothing it sends reaches the computer. */
