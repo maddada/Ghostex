@@ -198,6 +198,8 @@ impl GhostexGpuiApp {
         }
         // Settings > Browser's sign-in rows act on this window's workspace.
         request.window_workspace_id = self.gx_store_window_non_default_workspace_id();
+        request.sidebar_workspaces = (self.gx_store_workspaces_state())
+            .and_then(|workspaces| serde_json::to_value(workspaces).ok());
         // The React page got its gxserver RPC from the page bootstrap; here it is the local token.
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
         let voices_ready = crate::app::read_aloud::voice_options_if_ready();

@@ -5,7 +5,9 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
-use super::steady::{RoomSide, room_for, skeleton, unseen, waiting_name, waiting_words};
+use super::steady::{
+    RoomSide, room_for, skeleton, unseen, waiting_bar, waiting_name, waiting_words,
+};
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,6 +17,7 @@ use gpui::{
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use gpui_component::{h_flex, v_flex};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -99,6 +102,8 @@ pub(crate) struct RowSpec {
     pub(crate) issue_press: Option<BoundPress>,
     /// What of the row an answer still brings.
     coming: Option<Coming>,
+    /// See [`RowSpec::in_parts`].
+    in_parts: bool,
 }
 
 /// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
@@ -109,6 +114,40 @@ enum Coming {
     Row(usize),
     /// Its name; the control has skeletons of its own where it needs them.
     Name(usize),
+}
+
+thread_local! {
+    static ROWS_ARE_COMING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Every row that `draw` makes is still to come ([`RowSpec::coming`]), and what its readout says as
+/// well. So the functions that draw a part of a page also draw its skeleton, from a likely answer:
+/// each row is exactly as high as it will be. A row whose name only the answer brings asks
+/// [`rows_are_coming`] and is a [`RowSpec::coming_row`] then; one that is partly known is drawn
+/// [`RowSpec::in_parts`].
+pub(crate) fn coming_rows<R>(draw: impl FnOnce() -> R) -> R {
+    struct Before(bool);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            ROWS_ARE_COMING.set(self.0);
+        }
+    }
+    let _before = Before(ROWS_ARE_COMING.replace(true));
+    draw()
+}
+
+/// Whether [`coming_rows`] draws now, from an answer that is only the likely one.
+pub(crate) fn rows_are_coming() -> bool {
+    ROWS_ARE_COMING.get()
+}
+
+/// `part` of a row that is drawn [`RowSpec::in_parts`]: its skeleton while [`rows_are_coming`].
+pub(crate) fn row_part(p: &SettingsPalette, part: impl IntoElement) -> AnyElement {
+    if rows_are_coming() {
+        skeleton(p, part).into_any_element()
+    } else {
+        part.into_any_element()
+    }
 }
 
 impl RowSpec {
@@ -185,6 +224,13 @@ impl RowSpec {
             coming: Some(Coming::Name(index)),
             ..Self::default()
         }
+    }
+
+    /// Also while [`rows_are_coming`] the row stands as it is, for one that is partly known: its
+    /// control makes a [`row_part`] of what an answer brings.
+    pub(crate) fn in_parts(mut self) -> Self {
+        self.in_parts = true;
+        self
     }
 
     pub(crate) fn readout(mut self, readout: impl Into<SharedString>) -> Self {
@@ -688,6 +734,9 @@ fn setting_row_bound(
     } else {
         (ROW_MIN_HEIGHT, ROW_PADDING_X)
     };
+    if rows_are_coming() && spec.coming.is_none() && !spec.in_parts {
+        spec.coming = Some(Coming::Control);
+    }
     // Read-only while the main computer is offline: the control is dimmed and the row no longer
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
@@ -737,15 +786,17 @@ fn setting_row_bound(
         ));
     }
     if let Some(readout) = spec.readout.clone() {
-        label_line = label_line.child(
+        label_line = label_line.child(if rows_are_coming() {
+            waiting_bar(p, 96.0, 18.57).flex_shrink_0().ml(px(8.0))
+        } else {
             div()
                 .flex_shrink_0()
                 .ml(px(8.0))
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(p.muted))
-                .child(readout),
-        );
+                .child(readout)
+        });
     }
     if let Some(badge) = spec.badge.clone() {
         label_line = label_line.child(title_badge(badge, p));

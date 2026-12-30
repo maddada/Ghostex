@@ -803,6 +803,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "settings"
     };
     let mut request = SettingsOpenRequest::from_open_message(modal_id, &open_message);
+    request.sidebar_workspaces = settings_workspaces::known_to_the_app(&state);
     if state == "pick-color" {
         request.open_color_picker = Some("workspaceBackgroundColor".to_string());
     }

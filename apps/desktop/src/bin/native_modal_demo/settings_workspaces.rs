@@ -42,6 +42,15 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
     })
 }
 
+/// The workspaces as the sidebar would know them, before the page's own read.
+pub(super) fn known_to_the_app(state: &str) -> Option<Value> {
+    if !state.starts_with("workspaces-") {
+        return None;
+    }
+    let answer = rpc(state, "/api/readWorkspaces", &Value::Null)?.ok()?;
+    answer.get("sidebarWorkspaces").cloned()
+}
+
 fn workspaces() -> Value {
     json!({
         "sidebarWorkspaces": {
