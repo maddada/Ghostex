@@ -174,6 +174,12 @@ impl GhostexGpuiApp {
                     Some(hud) => {
                         this.gx_store.hud.sources.sidebar_hud = Some(hud);
                         this.gx_store_hud_sources_changed(cx);
+                        // Settings > Agents also lists the agents the HUD leaves out: the ones that
+                        // are off, and the user's own that no new chat offers.
+                        this.dispatch_open_gpui_app_modal_message(
+                            json!({ "type": "agentRosterChanged" }),
+                            cx,
+                        );
                     }
                 }
                 if this.gx_store.hud.local_read.finish() {

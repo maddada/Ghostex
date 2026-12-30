@@ -155,6 +155,8 @@ pub(crate) struct AgentsTab {
     /// Its answer takes long or failed, so what waits for it is dimmed.
     roster_late: bool,
     roster_reading: bool,
+    /// An agent changed while the list was being read (`roster_changed`).
+    roster_again: bool,
     /// Why the last read of it failed.
     roster_error: Option<String>,
     /// The `hud.agents` the roster was read against; a change re-reads it.
@@ -234,11 +236,10 @@ impl AgentsTab {
             |page: &mut Self, store, event: &SettingsStoreEvent, cx| {
                 match event {
                     SettingsStoreEvent::HostPayload(kind) if kind == "agentHookStatus" => {}
-                    // An agent was deleted, or Undo brought it back.
+                    // An agent was deleted, or Undo brought it back, or this page, another window
+                    // or another program saved one.
                     SettingsStoreEvent::HostPayload(kind) if kind == "agentRosterChanged" => {
-                        if page.active {
-                            page.roster_refresh(cx);
-                        }
+                        page.roster_changed(cx);
                         return;
                     }
                     _ => return,
@@ -293,6 +294,7 @@ impl AgentsTab {
             roster_fresh: false,
             roster_late: false,
             roster_reading: false,
+            roster_again: false,
             roster_error: None,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
