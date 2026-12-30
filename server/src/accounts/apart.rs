@@ -206,7 +206,7 @@ fn owner(
     }
     let transcript = runtime["agentSessionPath"]
         .as_str()
-        .and_then(|path| std::fs::canonicalize(path).ok())
+        .and_then(|path| resolved(Path::new(path)))
         .or_else(|| {
             // The path a switch would find, when the stored one is gone or was never known.
             let id = runtime["agentSessionId"]
@@ -214,7 +214,7 @@ fn owner(
                 .filter(|id| conversation_link::is_conversation_id(id))?;
             let found = crate::agent_transcripts::find_claude_transcript(id)
                 .or_else(|| crate::agent_transcripts::find_codex_transcript(id))?;
-            std::fs::canonicalize(found).ok()
+            resolved(&found)
         })?;
     let inside = |folder: PathBuf| {
         std::fs::canonicalize(folder).is_ok_and(|folder| transcript.starts_with(folder))
@@ -230,6 +230,19 @@ fn owner(
         .filter(|a| a.provider == Provider::Codex && !a.selector.is_empty() && ids.contains(&a.id))
         .find(|a| codex_home(&home, &a.selector).is_ok_and(inside))
         .map(|a| a.id.clone())
+}
+
+/// Where a conversation's file really lies. Codex packs one that is idle for a week into
+/// `<name>.zst`, and gxserver reads that through a plain copy in a folder of its own.
+fn resolved(transcript: &Path) -> Option<PathBuf> {
+    let source = crate::codex_rollout_archive::source_rollout_path(transcript);
+    let file = std::fs::canonicalize(source.parent()?)
+        .ok()?
+        .join(source.file_name()?);
+    match std::fs::canonicalize(&file) {
+        Ok(real) => Some(real),
+        Err(_) => file.with_extension("jsonl.zst").is_file().then_some(file),
+    }
 }
 
 /// Gives a chat without an account the account kept apart that its conversation belongs to, so it
@@ -580,6 +593,9 @@ mod tests {
         let linked = profile.join("projects/p/own.jsonl");
         assert_eq!(at(linked.clone()).as_deref(), Some("claude-work"));
         assert_eq!(at(shared.join("shared.jsonl")), None);
+        // Packed by Codex: only `<name>.zst` is there.
+        std::fs::write(own.join("packed.jsonl.zst"), "").unwrap();
+        assert_eq!(at(own.join("packed.jsonl")).as_deref(), Some("claude-work"));
         // The account a chat runs on decides, wherever its file lies.
         let runs_on = json!({ "accountId": "claude-other", "agentSessionPath": linked });
         assert_eq!(of(runs_on).as_deref(), Some("claude-other"));
