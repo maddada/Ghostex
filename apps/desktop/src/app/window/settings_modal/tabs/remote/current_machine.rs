@@ -3,7 +3,10 @@
 //! is off" with a link that highlights that group's row.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{settings_icon, skeleton, waiting_bar};
+use super::super::super::store::SettingsStore;
 use super::RemoteTab;
+use super::paired_devices::{COMPUTERS, PHONES};
+use super::server_links::LINKED;
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -74,7 +77,10 @@ pub(super) fn ssh_row(
     );
     let off = match ssh {
         Some(on) => !on,
-        None => tab.store.read(cx).skeleton_rows(SSH_OFF, 0) > 0,
+        None => {
+            let store = tab.store.read(cx);
+            store.skeleton_rows(SSH_OFF, off_by_guess(store)) > 0
+        }
     };
     let turn_on = off.then(|| {
         let ways = super::ssh_row::ways_to_turn_on(tab, t, "current-machine-ssh", window, cx);
@@ -94,6 +100,13 @@ pub(super) fn ssh_row(
         .child(row)
         .children(turn_on)
         .into_any_element()
+}
+
+/// The guess while nobody looked yet, which nothing keeps: SSH is off on a new computer, and on where
+/// a device already comes in.
+fn off_by_guess(store: &SettingsStore) -> usize {
+    let nobody = |list: &&str| store.known_rows(list).is_none_or(|rows| rows == 0);
+    usize::from([PHONES, COMPUTERS, LINKED].iter().all(nobody))
 }
 
 /// The setup steps' SSH line: "SSH access is on", or "SSH access is off" with a link to its row.
