@@ -33,7 +33,9 @@ impl GhostexGpuiApp {
         };
         // CDXC:Coordinators 2026-11-25 WHY: the crown is what names a coordinator, and a user who did not know it could not tell the coordinator from its workers, so it says so in the sidebar's tooltip (a gold one says main coordinator, CDXC:Coordinators 2026-11-12), plus what a click does while it folds threads. Chief of Staff's crown and a clock keep their own meaning.
         let is_coord = super::threads::is_coordinator(session);
-        let crown_tooltip = (((is_coord && !session.is_chief) || (!is_coord && fold.is_some()))
+        // A GBot's chat wears no crown (icons.rs), so only its fold has something to say.
+        let crowned = is_coord && !session.is_chief && !super::gbots_rows::is_gbots_chat(session);
+        let crown_tooltip = ((crowned || (!session.is_chief && fold.is_some()))
             && !(delayed || closing)
             && self.native_sidebar.pointer_inside
             && self.native_sidebar.menu.is_none()

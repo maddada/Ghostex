@@ -565,7 +565,11 @@ impl GhostexGpuiApp {
         let lead_fold = (!coordinator)
             .then(|| crate::app::native_sidebar::threads::coordinator_fold_state(session))
             .flatten();
-        let has_identity = coordinator || lead_fold.is_some();
+        // A GBot's own chat has no crown (icons.rs), and its agent's logo already ends the card.
+        let plain_bot_chat = crate::app::native_sidebar::gbots_rows::is_gbots_chat(session)
+            && !crate::app::native_sidebar::gbots_rows::opened_by_ghostex_ai(session)
+            && crate::app::native_sidebar::threads::coordinator_fold_state(session).is_none();
+        let has_identity = (coordinator && !plain_bot_chat) || lead_fold.is_some();
         let agent = || {
             div()
                 .w(px(status::STATUS_SLOT_WIDTH * scale))

@@ -370,8 +370,15 @@ pub(crate) fn session_row(
         },
         None => tooltip,
     };
-    // An agent's terminal names the chat that opened it, on the card's last line.
-    let tooltip = match opened_by_title(session, &key.machine, context.store) {
+    let opened_by_chief = session
+        .gbots_chat
+        .as_ref()
+        .is_some_and(|chat| chat.opened_by == "chief");
+    // An agent's terminal names the chat that opened it, on the card's last line, and a GBot's
+    // chat says when Ghostex AI opened it.
+    let opener = opened_by_title(session, &key.machine, context.store)
+        .or_else(|| opened_by_chief.then(|| super::chief::CHIEF_TITLE.to_string()));
+    let tooltip = match opener {
         Some(title) => format!("{tooltip}\nOpened by {title}"),
         None => tooltip,
     };
@@ -460,10 +467,8 @@ pub(crate) fn session_row(
         is_autopilot_supervisor: false,
         muted: false,
         named_by_computer: false,
-        opened_by_chief: session
-            .gbots_chat
-            .as_ref()
-            .is_some_and(|chat| chat.opened_by == "chief"),
+        is_gbots_chat: session.gbots_chat.is_some(),
+        opened_by_chief,
         gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
         gbots_last_message: session
             .gbots_chat
