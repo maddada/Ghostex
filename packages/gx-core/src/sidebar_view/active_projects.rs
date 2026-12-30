@@ -135,6 +135,20 @@ impl ActiveFacts {
         facts
     }
 
+    /// What several views know together. The Unified sidebar works a computer's view out again only
+    /// for that computer's own changes, so one alone can miss a computer that loaded after it.
+    pub(crate) fn of_all<'a>(views: impl Iterator<Item = &'a Self>) -> Self {
+        let mut all = Self::default();
+        for facts in views {
+            all.ghostex_ai.extend(facts.ghostex_ai.iter().cloned());
+            all.asked_elsewhere
+                .extend(facts.asked_elsewhere.iter().cloned());
+            all.agents_folders
+                .extend(facts.agents_folders.iter().cloned());
+        }
+        all
+    }
+
     /// Ghostex AI's threads stay in the project they work in (CDXC:Chief 2026-12-28 in chief.rs).
     fn started_by_ghostex_ai(&self, row: &SessionRow) -> bool {
         let is = |keys: &BTreeSet<SessionKey>, key: &Option<SessionKey>| {

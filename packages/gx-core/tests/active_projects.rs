@@ -240,16 +240,19 @@ fn only_the_project_the_user_works_on_is_listed_with_its_coordinators_threads() 
 
 /// The Unified sidebar's cards under Active projects, each with its threads.
 fn unified(core: &Core) -> Vec<(String, Vec<String>)> {
-    let lanes: Vec<(MachineId, SidebarViewModel)> =
-        [MachineId::Local, MachineId::Remote(OTHER.to_string())]
-            .into_iter()
-            .map(|machine| {
-                let mut model = SidebarViewModel::new();
-                let inputs = neutral_indicator_inputs(&inputs(), &machine);
-                model.update(core, &inputs, &Default::default(), NOW_MS);
-                (machine, model)
-            })
-            .collect();
+    let other = MachineId::Remote(OTHER.to_string());
+    cards(&[lane(core, MachineId::Local), lane(core, other)])
+}
+
+/// One computer's list as the Unified sidebar reads it.
+fn lane(core: &Core, machine: MachineId) -> (MachineId, SidebarViewModel) {
+    let mut model = SidebarViewModel::new();
+    let inputs = neutral_indicator_inputs(&inputs(), &machine);
+    model.update(core, &inputs, &Default::default(), NOW_MS);
+    (machine, model)
+}
+
+fn cards(lanes: &[(MachineId, SidebarViewModel)]) -> Vec<(String, Vec<String>)> {
     let machines: Vec<UnifiedMachineInput<'_>> = lanes
         .iter()
         .map(|(machine, model)| UnifiedMachineInput {
@@ -344,6 +347,23 @@ fn what_ghostex_ai_here_started_on_another_computer_keeps_its_project_once_it_is
     assert!(!unified(&with("other"))
         .iter()
         .any(|(card, _)| card == "other"));
+}
+
+#[test]
+fn a_computer_that_loads_later_brings_what_its_ghostex_ai_asked_for_here() {
+    let started = json!([
+        { "serverId": "S1h", "projectId": "site", "sessionId": "asked",
+          "threadState": "finished", "startedByCoordinator": true },
+    ]);
+    let asked = chat("site", "asked", json!({ "startedByCoordinator": true }));
+    let asked = [asked];
+    let here: (&[(&str, &str)], &[Value]) = (&[SITE], &asked);
+    let before = core(here, (&[], &[]));
+    let after = core(here, (&[HOME], &[ghostex_ai(started)]));
+    // This computer's list is not worked out again when the other one loads.
+    let other = MachineId::Remote(OTHER.to_string());
+    let lanes = [lane(&before, MachineId::Local), lane(&after, other)];
+    assert!(cards(&lanes).iter().any(|(card, _)| card == "asked"));
 }
 
 #[test]

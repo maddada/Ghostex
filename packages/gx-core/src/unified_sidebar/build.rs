@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::keys::{MachineId, ProjectKey, SessionKey};
-use crate::sidebar_view::active_projects::{active_projects, ActiveGroup};
+use crate::sidebar_view::active_projects::{active_projects, ActiveFacts, ActiveGroup};
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::spaces::space_of_project;
 use crate::sidebar_view::{
@@ -648,6 +648,10 @@ pub fn build_unified_sidebar_folded(
     // Those of a project that is not active, which go again unless their coordinator is listed.
     let mut lent: HashSet<usize> = HashSet::new();
     let mut repo_icons = super::repo_icon::RepoIcons::default();
+    let active_facts = scope
+        .filter(|scope| scope.is_active_projects())
+        .map(|_| ActiveFacts::of_all(views.iter().map(|view| view.active_facts.as_ref())))
+        .unwrap_or_default();
     for machine in machines {
         options.machines.push(UnifiedFilterOption {
             key: machine_key(&machine.machine).to_string(),
@@ -662,9 +666,9 @@ pub fn build_unified_sidebar_folded(
                 || ((scope.every_machine || scope.machine == machine.machine)
                     && machine.spaces.is_some())
         });
-        let active_owners = scoped
-            .filter(|scope| scope.is_active_projects())
-            .map(|_| active_project_groups(machine.view, &folds.opened_last, now_ms));
+        let active_owners = scoped.filter(|scope| scope.is_active_projects()).map(|_| {
+            active_project_groups(machine.view, &active_facts, &folds.opened_last, now_ms)
+        });
         // A thread whose own project is not active still nests under its coordinator's card.
         let led_here = |key: &SessionKey| {
             borrowed.contains(key)
@@ -1060,6 +1064,7 @@ fn tie_break(left: &UnifiedRow, right: &UnifiedRow) -> std::cmp::Ordering {
 /// listed in another project than their coordinator's, each with the coordinator's group.
 fn active_project_groups(
     view: &SidebarView,
+    facts: &ActiveFacts,
     opened: &OpenedLast,
     now_ms: u64,
 ) -> (HashMap<String, Stay>, HashMap<SessionKey, String>) {
@@ -1084,7 +1089,7 @@ fn active_project_groups(
         });
     }
     let group_of = |project: &ProjectKey| project.to_sidebar_group_id();
-    let found = active_projects(&groups, &view.active_facts, &group_of, now_ms);
+    let found = active_projects(&groups, facts, &group_of, now_ms);
     owners.extend(found.until.into_keys().map(|owner| (owner, Stay::Yes)));
     (owners, found.led_from)
 }
