@@ -1454,12 +1454,27 @@ async fn app_item(state: &AppState) -> Value {
         item.insert("settledState".into(), json!(settled));
     }
     let auto_update = status["autoUpdate"] == true;
+    let ends_sessions = cfg!(windows);
     let note = if available && !supported {
         text("unsupportedReason")
     } else if phase == "ready" && auto_update {
-        Some("Downloaded; waits until you're away. Agents keep running.".to_string())
+        Some(
+            if ends_sessions {
+                "Downloaded; waits until you're away. Idle agents end."
+            } else {
+                "Downloaded; waits until you're away. Agents keep running."
+            }
+            .to_string(),
+        )
     } else if available && auto_update {
-        Some("Auto-update waits until you're away; agents keep running.".to_string())
+        Some(
+            if ends_sessions {
+                "Auto-update waits until you're away; idle agents end."
+            } else {
+                "Auto-update waits until you're away; agents keep running."
+            }
+            .to_string(),
+        )
     } else if available {
         // Short enough for two lines of Settings > Updates' card (the remote tile audit, finding 9:
         // the longer note ended "your agents keep runni…").
@@ -1468,6 +1483,7 @@ async fn app_item(state: &AppState) -> Value {
         None
     };
     item.insert("note".into(), json!(note));
+    item.insert("endsSessions".into(), json!(ends_sessions));
     // Linux: how this computer updates Ghostex (app_update/linux_install.rs); the desktop card
     // shows its command with Copy command, and its release page link.
     if status["linuxUpdate"].is_object() {

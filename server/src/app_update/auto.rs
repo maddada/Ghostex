@@ -12,6 +12,8 @@ use super::status::{ask_app, AppAnswer};
 use crate::client_presence::ActivePresence;
 use crate::domain::DomainRepository;
 use crate::free_computers::{Own, Use};
+#[cfg(any(windows, test))]
+use crate::presentation::attention_state_with_local_lookups;
 use crate::presentation::presentation_activity;
 use crate::server::AppState;
 use crate::storage::open_gxserver_database;
@@ -334,7 +336,38 @@ async fn run_pass(state: &Arc<AppState>) {
     let _ = start_install(state, "auto").await;
 }
 
-/// A running session whose agent is working (one waiting on the user is not: its question survives the restart).
+/// Whether `session` holds an automatic Ghostex update on native Windows, where replacing the app
+/// folder ends `wmx.exe` and every open terminal or agent:
+/// - any working agent,
+/// - any agent waiting for an answer from the user (approval, prompt, question, connector card;
+///   not a plain finished-turn badge),
+/// - any open plain terminal (no agent, because Windows cannot tell whether a foreground command
+///   is running inside it; see `zmx/foreground_job.rs`).
+/// Idle agent chats do not hold the update: they stay in the list and resume when written to.
+#[cfg(any(windows, test))]
+fn windows_session_holds_auto_update(session: &Value, now: &str) -> bool {
+    let activity = presentation_activity(session, now);
+    if activity == "working" {
+        return true;
+    }
+    if activity == "attention"
+        && attention_state_with_local_lookups(session, now, false)
+            .get("kind")
+            .and_then(Value::as_str)
+            != Some("finished")
+    {
+        return true;
+    }
+    session.get("kind").and_then(Value::as_str) == Some("terminal")
+        || session
+            .get("agentId")
+            .and_then(Value::as_str)
+            .is_none_or(|id| id.trim().is_empty() || id == "terminal")
+}
+
+/// A running session whose agent is working (on macOS/Linux/WSL one waiting on the user is not:
+/// its question survives the restart; on native Windows an update ends `wmx.exe`, so waiting
+/// agents and open plain terminals also hold the automatic update).
 fn any_agent_working(state: &AppState) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
@@ -344,9 +377,18 @@ fn any_agent_working(state: &AppState) -> bool {
         return true;
     };
     let now = now_iso();
-    sessions
-        .iter()
-        .any(|session| presentation_activity(session, &now) == "working")
+    #[cfg(windows)]
+    {
+        sessions
+            .iter()
+            .any(|session| windows_session_holds_auto_update(session, &now))
+    }
+    #[cfg(not(windows))]
+    {
+        sessions
+            .iter()
+            .any(|session| presentation_activity(session, &now) == "working")
+    }
 }
 
 #[cfg(test)]
@@ -744,5 +786,61 @@ mod tests {
             Some("auto")
         );
         handle.abort();
+    }
+
+    #[test]
+    fn windows_holds_for_working_or_waiting_agents_and_open_terminals_not_idle_agents() {
+        let now = "2026-12-30T08:00:00Z";
+        let working_agent = serde_json::json!({
+            "id": "S1",
+            "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentActivity": { "activity": "working", "lastChangedAt": now }
+            }
+        });
+        let waiting_agent = serde_json::json!({
+            "id": "S2",
+            "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentActivity": {
+                    "activity": "attention",
+                    "attentionSource": "approval",
+                    "lastChangedAt": now
+                }
+            }
+        });
+        let finished_agent = serde_json::json!({
+            "id": "S3",
+            "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentActivity": {
+                    "activity": "attention",
+                    "attentionSource": "turnComplete",
+                    "lastChangedAt": now
+                }
+            }
+        });
+        let idle_agent = serde_json::json!({
+            "id": "S4",
+            "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentActivity": { "activity": "idle", "lastChangedAt": now }
+            }
+        });
+        let plain_terminal = serde_json::json!({
+            "id": "T1",
+            "kind": "terminal",
+            "lifecycleState": "running",
+        });
+
+        assert!(windows_session_holds_auto_update(&working_agent, now));
+        assert!(windows_session_holds_auto_update(&waiting_agent, now));
+        assert!(!windows_session_holds_auto_update(&finished_agent, now));
+        assert!(!windows_session_holds_auto_update(&idle_agent, now));
+        assert!(windows_session_holds_auto_update(&plain_terminal, now));
     }
 }

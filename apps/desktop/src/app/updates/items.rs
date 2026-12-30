@@ -161,14 +161,24 @@ impl GhostexGpuiApp {
                     && status["phase"] == "ready"
                     && status["autoUpdate"] == true
                 {
+                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
                     item.insert(
                         "note".into(),
-                        json!("Downloaded; waits until you're away. Agents keep running."),
+                        json!(if ends_sessions {
+                            "Downloaded; waits until you're away. Idle agents end."
+                        } else {
+                            "Downloaded; waits until you're away. Agents keep running."
+                        }),
                     );
                 } else if available && status["autoUpdate"] == true {
+                    let ends_sessions = text(status, "platform").as_deref() == Some("windows");
                     item.insert(
                         "note".into(),
-                        json!("Auto-update waits until you're away; agents keep running."),
+                        json!(if ends_sessions {
+                            "Auto-update waits until you're away; idle agents end."
+                        } else {
+                            "Auto-update waits until you're away; agents keep running."
+                        }),
                     );
                 } else if available {
                     item.insert(
@@ -177,6 +187,10 @@ impl GhostexGpuiApp {
                     );
                 }
                 let supported = status["supported"] == true;
+                item.insert(
+                    "endsSessions".into(),
+                    json!(text(status, "platform").as_deref() == Some("windows")),
+                );
                 item.insert("state".into(), json!(state));
                 item.insert("canUpdate".into(), json!(supported && available && !busy));
                 item.insert("canAuto".into(), json!(supported));

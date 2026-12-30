@@ -11192,5 +11192,9 @@
   "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Memasang pembaruan Ghostex di komputer itu sendiri saat kamu sedang pergi dan tidak ada agennya yang bekerja. Sesi tetap berjalan selama mulai ulang.",
   "Auto-update waits until you're away; agents keep running.": "Pembaruan otomatis menunggu sampai kamu pergi; agen tetap berjalan.",
   "Installs Ghostex updates while you're away and no agent is working.": "Memasang pembaruan Ghostex saat kamu sedang pergi dan tidak ada agen yang bekerja.",
-  "Downloaded; waits until you're away. Agents keep running.": "Sudah diunduh; menunggu sampai kamu pergi. Agen tetap berjalan."
+  "Downloaded; waits until you're away. Agents keep running.": "Sudah diunduh; menunggu sampai kamu pergi. Agen tetap berjalan.",
+  "Auto-update waits until you're away; idle agents end.": "Pembaruan otomatis menunggu hingga Anda pergi; agen yang diam akan berhenti.",
+  "Downloaded; waits until you're away. Idle agents end.": "Diunduh; menunggu hingga Anda pergi. Agen yang diam akan berhenti.",
+  "Installs Ghostex updates while you're away and nothing is working. Idle agents end, your chats stay.": "Memasang pembaruan Ghostex saat Anda pergi dan tidak ada yang sedang bekerja. Agen yang diam berhenti, obrolan Anda tetap ada.",
+  "Installs Ghostex updates on that computer by itself while you're away and nothing is working there. Idle agents end, their chats stay.": "Memasang pembaruan Ghostex di komputer itu secara otomatis saat Anda pergi dan tidak ada yang sedang bekerja di sana. Agen yang diam berhenti, obrolannya tetap ada."
 }

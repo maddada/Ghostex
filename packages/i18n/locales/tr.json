@@ -11194,5 +11194,9 @@
   "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Uzaktayken ve ajanlarından hiçbiri çalışmazken o bilgisayarda Ghostex güncellemelerini kendiliğinden kurar. Oturumlar yeniden başlatma boyunca çalışmaya devam eder.",
   "Auto-update waits until you're away; agents keep running.": "Otomatik güncelleme siz uzaklaşana kadar bekler; ajanlar çalışmaya devam eder.",
   "Installs Ghostex updates while you're away and no agent is working.": "Uzaktayken ve hiçbir ajan çalışmıyorken Ghostex güncellemelerini kurar.",
-  "Downloaded; waits until you're away. Agents keep running.": "İndirildi; siz uzaklaşana kadar bekler. Ajanlar çalışmaya devam eder."
+  "Downloaded; waits until you're away. Agents keep running.": "İndirildi; siz uzaklaşana kadar bekler. Ajanlar çalışmaya devam eder.",
+  "Auto-update waits until you're away; idle agents end.": "Otomatik güncelleme siz ayrılana kadar bekler; boşta duran ajanlar kapanır.",
+  "Downloaded; waits until you're away. Idle agents end.": "İndirildi; siz ayrılana kadar bekliyor. Boşta duran ajanlar kapanır.",
+  "Installs Ghostex updates while you're away and nothing is working. Idle agents end, your chats stay.": "Siz yokken ve hiçbir şey çalışmıyorken Ghostex güncellemelerini yükler. Boşta duran ajanlar kapanır, sohbetleriniz kalır.",
+  "Installs Ghostex updates on that computer by itself while you're away and nothing is working there. Idle agents end, their chats stay.": "Siz yokken ve orada hiçbir şey çalışmıyorken o bilgisayara Ghostex güncellemelerini kendiliğinden yükler. Boşta duran ajanlar kapanır, sohbetleri kalır."
 }

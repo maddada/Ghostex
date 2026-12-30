@@ -417,7 +417,9 @@ const SENT: &[&str] = &[
     // Settings > Updates: Ghostex card note when Auto-update is on (server/src/updates/items.rs,
     // apps/desktop/src/app/updates/items.rs).
     "Auto-update waits until you're away; agents keep running.",
+    "Auto-update waits until you're away; idle agents end.",
     "Downloaded; waits until you're away. Agents keep running.",
+    "Downloaded; waits until you're away. Idle agents end.",
 ];
 
 /// `message` in the current language when it is one of [`SENT`], else as it came.

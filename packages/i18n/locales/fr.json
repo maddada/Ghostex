@@ -11193,5 +11193,9 @@
   "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Installe seul les mises à jour de Ghostex sur cet ordinateur quand vous êtes absent et qu'aucun de ses agents ne travaille. Les sessions continuent de s'exécuter pendant le redémarrage.",
   "Auto-update waits until you're away; agents keep running.": "La mise à jour automatique attend votre absence ; les agents continuent de fonctionner.",
   "Installs Ghostex updates while you're away and no agent is working.": "Installe les mises à jour de Ghostex quand vous êtes absent et qu'aucun agent ne travaille.",
-  "Downloaded; waits until you're away. Agents keep running.": "Téléchargée ; attend votre absence. Les agents continuent de fonctionner."
+  "Downloaded; waits until you're away. Agents keep running.": "Téléchargée ; attend votre absence. Les agents continuent de fonctionner.",
+  "Auto-update waits until you're away; idle agents end.": "La mise à jour automatique attend votre absence ; les agents inactifs s'arrêtent.",
+  "Downloaded; waits until you're away. Idle agents end.": "Téléchargée ; attend votre absence. Les agents inactifs s'arrêtent.",
+  "Installs Ghostex updates while you're away and nothing is working. Idle agents end, your chats stay.": "Installe les mises à jour de Ghostex pendant votre absence quand rien ne travaille. Les agents inactifs s'arrêtent, vos discussions restent.",
+  "Installs Ghostex updates on that computer by itself while you're away and nothing is working there. Idle agents end, their chats stay.": "Installe les mises à jour de Ghostex sur cet ordinateur pendant votre absence quand rien n'y travaille. Les agents inactifs s'arrêtent, leurs discussions restent."
 }

@@ -11196,5 +11196,9 @@
   "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Автоматически устанавливает обновления Ghostex на том компьютере, пока вы отошли и ни один из его агентов не работает. Сессии продолжают работать во время перезапуска.",
   "Auto-update waits until you're away; agents keep running.": "Автообновление ждёт, пока вы отойдёте; агенты продолжают работать.",
   "Installs Ghostex updates while you're away and no agent is working.": "Устанавливает обновления Ghostex, пока вы отошли и ни один агент не работает.",
-  "Downloaded; waits until you're away. Agents keep running.": "Загружено; ждёт, пока вы отойдёте. Агенты продолжают работать."
+  "Downloaded; waits until you're away. Agents keep running.": "Загружено; ждёт, пока вы отойдёте. Агенты продолжают работать.",
+  "Auto-update waits until you're away; idle agents end.": "Автообновление ждёт, пока вы отойдёте; неактивные агенты завершатся.",
+  "Downloaded; waits until you're away. Idle agents end.": "Загружено; ждёт, пока вы отойдёте. Неактивные агенты завершатся.",
+  "Installs Ghostex updates while you're away and nothing is working. Idle agents end, your chats stay.": "Устанавливает обновления Ghostex, пока вы отошли и ничего не работает. Неактивные агенты завершаются, ваши чаты сохраняются.",
+  "Installs Ghostex updates on that computer by itself while you're away and nothing is working there. Idle agents end, their chats stay.": "Устанавливает обновления Ghostex на этом компьютере автоматически, пока вы отошли и там ничего не работает. Неактивные агенты завершаются, их чаты сохраняются."
 }
