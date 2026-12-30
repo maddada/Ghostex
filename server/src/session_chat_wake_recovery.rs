@@ -455,7 +455,7 @@ mod tests {
     struct TestEnv {
         _dir: tempfile::TempDir,
         paths: GxserverPaths,
-        db: Connection,
+        db: crate::storage::GxserverDatabase,
         project_id: String,
         coord_id: String,
         thread_id: String,
