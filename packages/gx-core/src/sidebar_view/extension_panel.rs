@@ -55,6 +55,8 @@ pub struct ExtensionModeButton {
     /// The icon gxserver serves (`/ext/<id>/<icon>`).
     pub icon: Option<String>,
     pub selected: bool,
+    /// It is a page that fills the sidebar, so it can't sit below the Projects list.
+    pub fills_sidebar: bool,
     /// What the panel asks the button to show; `None` while its mode is on screen, where the
     /// button is the way back to Ghostex's own list.
     pub badge: Option<ExtensionModeBadge>,
@@ -238,13 +240,14 @@ pub fn extension_sidebar_view(
         if let Some(mode_entry) = &sidebar.mode {
             // A docked extension sits below the Projects list instead of a button at the top;
             // never both.
-            let is_docked = dock.contains(id);
+            let is_docked = extension_is_docked(Some(panels), dock, id);
             let selected = !is_docked && mode.extension_id() == Some(id.as_str());
             let button = ExtensionModeButton {
                 extension_id: id.clone(),
                 title: mode_entry.title.clone(),
                 icon: mode_entry.icon.clone().or_else(|| entry.icon.clone()),
                 selected,
+                fills_sidebar: sidebar.page.is_some(),
                 badge: sidebar
                     .document
                     .badge
@@ -360,6 +363,20 @@ fn dock_view(
             .unwrap_or(EXTENSION_DOCK_DEFAULT_HEIGHT),
         folded: dock.folded,
     })
+}
+
+/// Whether the extension sits below the Projects list. A page that fills the sidebar never does,
+/// even when the extension was moved there before it became one.
+pub fn extension_is_docked(
+    panels: Option<&ExtensionPanels>,
+    dock: &ExtensionDock,
+    extension_id: &str,
+) -> bool {
+    let page = panels
+        .and_then(|panels| panels.0.get(extension_id))
+        .and_then(|entry| entry.sidebar.as_ref())
+        .and_then(|sidebar| sidebar.page.as_ref());
+    page.is_none() && dock.contains(extension_id)
 }
 
 /// Whether the saved mode is an extension's that no longer offers one (turned off, uninstalled,
@@ -761,6 +778,7 @@ mod mode_row_tests {
                 title: format!("Sidebar {index}"),
                 icon: None,
                 selected: on == Some(index),
+                fills_sidebar: false,
                 badge: None,
             })
             .collect()

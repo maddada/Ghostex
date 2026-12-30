@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
                     app.toggle_native_sidebar_extension_mode(&extension_id, cx);
                 }))
         };
-        with_mode_menu(button, &mode.extension_id, appearance.scale, cx).into_any_element()
+        with_mode_menu(button, mode, appearance.scale, cx).into_any_element()
     }
 
     /// The three dots, or the way back while a sidebar behind them is on.
@@ -165,7 +165,7 @@ impl GhostexGpuiApp {
         let key = "extension-mode-dots".to_string();
         if let Some(mode) = row.on_behind_dots() {
             let button = self.extension_way_back_button(key, appearance, cx);
-            return with_mode_menu(button, &mode.extension_id, scale, cx).into_any_element();
+            return with_mode_menu(button, mode, scale, cx).into_any_element();
         }
         let icon = titlebar_svg_icon(
             crate::app::consts::TITLEBAR_ICON_DOTS,
@@ -316,14 +316,18 @@ impl GhostexGpuiApp {
     }
 }
 
-/// A button's right-click menu, which moves its sidebar below the Projects list (dock.rs).
+/// A button's right-click menu, which moves its sidebar below the Projects list (dock.rs); none for
+/// a page that fills the sidebar.
 fn with_mode_menu(
     button: Stateful<Div>,
-    extension_id: &str,
+    mode: &ExtensionModeButton,
     scale: f32,
     cx: &mut gpui::Context<GhostexGpuiApp>,
 ) -> Stateful<Div> {
-    let menu = super::dock::mode_button_menu(extension_id);
+    if mode.fills_sidebar {
+        return button;
+    }
+    let menu = super::dock::mode_button_menu(&mode.extension_id);
     button.on_mouse_down(
         MouseButton::Right,
         cx.listener(move |_, event: &MouseDownEvent, window, cx| {

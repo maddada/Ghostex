@@ -34,7 +34,8 @@ mod web;
 use std::sync::Arc;
 
 use ghostex_gx_core::extension_panel::{
-    ExtensionPanelUiState, ExtensionSidebarView, extension_mode_is_gone, extension_sidebar_view,
+    ExtensionPanelUiState, ExtensionSidebarView, extension_is_docked, extension_mode_is_gone,
+    extension_sidebar_view,
 };
 use ghostex_gx_core::{MachineId, SidebarMode};
 use ghostex_gx_protocol::extension_panel::ExtensionPanels;
@@ -117,7 +118,9 @@ impl GhostexGpuiApp {
         let dock = self.gx_store_extension_dock();
         // An extension below the Projects list is never the mode above it as well.
         let mode = if extension_mode_is_gone(panels, &saved)
-            || saved.extension_id().is_some_and(|id| dock.contains(id))
+            || saved
+                .extension_id()
+                .is_some_and(|id| extension_is_docked(panels, dock, id))
         {
             SidebarMode::Projects
         } else {
