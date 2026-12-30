@@ -1704,7 +1704,9 @@ pub(super) async fn route_sessions_http(
                 )
             },
         ).await,
-        "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
+        "/api/readCoordinatorSettings"
+        | "/api/readCoordinatorShape"
+        | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
                 state.clone(),

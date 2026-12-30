@@ -28,6 +28,8 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, post_store_message, store_machine_gxserver_rpc};
+pub(crate) use super::autopilot_log::SUMMARY_ROWS;
+use super::autopilot_log::summary_rows;
 use super::machine_picker;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
@@ -51,8 +53,8 @@ const REFRESH_EVERY: Duration = Duration::from_secs(15);
 pub(super) const LOG_PAGE: u64 = 50;
 /// How many rows stood there the last time, for their skeletons (`SettingsStore::skeleton_rows`):
 /// under the switch (none while Autopilot is off), and under the supervisor's settings.
-const SCOPE_ROWS: &str = "autopilot/scope";
-const SUPERVISOR_LINES: &str = "autopilot/supervisorLines";
+pub(crate) const SCOPE_ROWS: &str = "autopilot/scope";
+pub(crate) const SUPERVISOR_LINES: &str = "autopilot/supervisorLines";
 
 pub(crate) fn autopilot_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| AutopilotTab::new(store.clone(), cx)).into()
@@ -355,9 +357,6 @@ impl AutopilotTab {
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): while Autopilot is off its page is
         // this one choice (and what it did); every choice under it shows once it is on.
         if !on {
-            if !coming {
-                self.remember(SCOPE_ROWS, 0, cx);
-            }
             return settings_section(p, "", None, None, rows);
         }
         let scope = config["scope"].as_str().unwrap_or("all").to_string();
@@ -382,12 +381,7 @@ impl AutopilotTab {
             |page: &mut Self, value, _, cx| page.set(json!({ "scope": value }), cx),
             cx,
         ));
-        // Projects I pick lists every project with its switch; Every session lists only the ones
-        // taken out (CDXC:Autopilot 2026-11-14 on `left_out_note`).
-        let projects: Vec<Value> = list(view, "projects")
-            .into_iter()
-            .filter(|project| scope == "projects" || (scope == "all" && project["in"] == false))
-            .collect();
+        let projects = listed_projects(view);
         let named = |name: &str| {
             list(view, "projects")
                 .iter()
@@ -466,9 +460,6 @@ impl AutopilotTab {
                     cx,
                 ));
             }
-        } else {
-            // Without the switch itself.
-            self.remember(SCOPE_ROWS, rows.len() - 1, cx);
         }
         settings_section(p, "", None, None, rows)
     }
@@ -715,7 +706,7 @@ impl AutopilotTab {
             cx,
         ));
         if coming {
-            let last_time = self.store.read(cx).skeleton_rows(SUPERVISOR_LINES, 1);
+            let last_time = self.store.read(cx).skeleton_rows(SUPERVISOR_LINES, 2);
             for index in 0..last_time {
                 rows.push(
                     div()
@@ -855,9 +846,35 @@ impl AutopilotTab {
                 ],
             ));
         }
-        self.remember(SUPERVISOR_LINES, 1 + usize::from(!notes.is_empty()), cx);
         settings_section(p, "Supervisor", None, None, rows)
     }
+}
+
+/// The projects under Which sessions: Projects I pick lists every project with its switch; Every
+/// session lists only the ones taken out (CDXC:Autopilot 2026-11-14 on `left_out_note`).
+fn listed_projects(view: &Value) -> Vec<Value> {
+    let scope = view["config"]["scope"].as_str().unwrap_or("all");
+    list(view, "projects")
+        .into_iter()
+        .filter(|project| scope == "projects" || (scope == "all" && project["in"] == false))
+        .collect()
+}
+
+/// How many rows an `/api/autopilot` answer gives the page's lists; nothing of one that doesn't say
+/// whether Autopilot is on. The app also asks before the page was ever opened (first_shapes.rs).
+pub(crate) fn rows_of(view: &Value) -> Option<[(&'static str, usize); 3]> {
+    let scope = if view["config"]["enabled"].as_bool()? {
+        // Which sessions, and what is listed under it.
+        1 + listed_projects(view).len() + list(view, "sessions").len()
+    } else {
+        0
+    };
+    let notes = !text(&view["supervisor"], "notesDir").is_empty();
+    Some([
+        (SCOPE_ROWS, scope),
+        (SUPERVISOR_LINES, 1 + usize::from(notes)),
+        (SUMMARY_ROWS, summary_rows(view)),
+    ])
 }
 
 /// What the page draws of an answer, for the next visit. A note says what Autopilot saw, which can be
@@ -1210,6 +1227,11 @@ impl Render for AutopilotTab {
             return settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx);
         }
         let (view, coming) = self.view_or_likely(cx);
+        if !coming {
+            for (list, rows) in rows_of(&view).into_iter().flatten() {
+                self.remember(list, rows, cx);
+            }
+        }
         let enabled = view["config"]["enabled"].as_bool() == Some(true);
         let shown = |section: &str| {
             let result = search.section(section);
@@ -1316,6 +1338,36 @@ mod tests {
             page.view = Some(answer.clone());
             assert_eq!(page.view_or_likely(cx), (answer, false));
         });
+    }
+
+    #[test]
+    fn an_answer_gives_the_rows_the_page_draws() {
+        let answer = |enabled: bool, scope: &str| {
+            json!({
+                "config": { "enabled": enabled, "scope": scope },
+                "projects": [{ "in": true }, { "in": false }, { "in": true }],
+                "sessions": [{ "on": true }],
+                "supervisor": { "notesDir": "/notes" },
+                "summary": { "parked": [{}, {}] },
+                "log": [{}],
+            })
+        };
+        let rows = |scope: usize, supervisor: usize, summary: usize| {
+            Some([
+                (SCOPE_ROWS, scope),
+                (SUPERVISOR_LINES, supervisor),
+                (SUMMARY_ROWS, summary),
+            ])
+        };
+        assert_eq!(rows_of(&answer(true, "projects")), rows(5, 2, 3));
+        // Every session lists only the project taken out.
+        assert_eq!(rows_of(&answer(true, "all")), rows(3, 2, 3));
+        assert_eq!(rows_of(&answer(true, "sessions")), rows(2, 2, 3));
+        // Off, with something done in the last day, and never used.
+        assert_eq!(rows_of(&answer(false, "all")), rows(0, 2, 3));
+        let never = json!({ "config": { "enabled": false } });
+        assert_eq!(rows_of(&never), rows(0, 1, 0));
+        assert_eq!(rows_of(&json!({})), None);
     }
 
     fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<AutopilotTab> {

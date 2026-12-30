@@ -9,8 +9,8 @@ use super::model::SettingsTabId;
 use super::store::SettingsStore;
 use super::tabs::general::muted;
 use super::tabs::{
-    accounts, cloud_boxes, integrations, media_gen, projects, remote, secrets, voice_agent,
-    voice_dictate, workspaces,
+    accounts, autopilot, cloud_boxes, coordinators, integrations, media_gen, projects, remote,
+    secrets, voice_agent, voice_dictate, workspaces,
 };
 use serde_json::{Value, json};
 
@@ -69,6 +69,32 @@ pub(crate) const FIRST_READS: &[FirstRead] = &[
             rows: workspaces::shape::shape(answered),
             services_on: None,
         },
+    },
+    FirstRead {
+        page: SettingsTabId::Coordinators,
+        lists: &[
+            coordinators::COMPUTERS,
+            coordinators::AWAY_AFTER,
+            coordinators::SWITCH_TO,
+        ],
+        services: false,
+        next: |answered| in_turn(answered, [(coordinators::SHAPE, json!({}))]),
+        shape: |_, answered| rows(coordinators::shape(said(answered, 0)).into_iter().flatten()),
+    },
+    FirstRead {
+        page: SettingsTabId::Autopilot,
+        lists: &[
+            autopilot::SCOPE_ROWS,
+            autopilot::SUPERVISOR_LINES,
+            autopilot::SUMMARY_ROWS,
+        ],
+        services: false,
+        next: |answered| {
+            // The page's own read. Of the log it needs only whether there is one.
+            let read = ("/api/autopilot", json!({ "op": "read", "limit": 1 }));
+            in_turn(answered, [read])
+        },
+        shape: |_, answered| rows(autopilot::rows_of(said(answered, 0)).into_iter().flatten()),
     },
     FirstRead {
         page: SettingsTabId::Dictation,
@@ -258,6 +284,8 @@ mod tests {
                 },
             } }),
             (voice_agent::shape::SHAPE, _) => json!({ "keys": {} }),
+            (coordinators::SHAPE, _) => json!({ "computers": 1 }),
+            ("/api/autopilot", _) => json!({ "config": { "enabled": false } }),
             ("/api/readDictateShape", _) => json!({ "settings": { "engine": "openai" } }),
             (remote::shape::SHAPE, _) => json!({
                 "phones": 1, "computersLetIn": 0, "links": 0, "helperMissing": 0, "fallsBack": 0,

@@ -1342,7 +1342,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => remote_allowed(path),
         // The desktop asks it by itself, only for its own page's skeletons.
-        "/api/readDevicesShape"
+        "/api/readCoordinatorShape"
+        | "/api/readDevicesShape"
         | "/api/readDictateShape"
         | "/api/readVoiceAgentShape"
         | crate::accounts::shape::ENDPOINT => full_local(path),

@@ -586,6 +586,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     }
                     return;
                 }
+                if let Some(answer) = settings_coordinators::made_up(&path, &params) {
+                    cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
                 let result = match settings_f1::rpc(&host_state, &path, &params) {
                     settings_f1::Answer::Never => return,
                     settings_f1::Answer::Reply(result) => result,

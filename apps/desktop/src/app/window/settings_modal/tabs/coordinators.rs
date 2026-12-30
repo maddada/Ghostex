@@ -46,9 +46,11 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The page's name for the answers it keeps while the app runs (fields/steady.rs).
 const PAGE: &str = "coordinators";
 /// The rows that only some setups have, for their skeletons (`SettingsStore::skeleton_rows`).
-const COMPUTERS: &str = "coordinators/computers";
-const AWAY_AFTER: &str = "coordinators/awayAfter";
-const SWITCH_TO: &str = "coordinators/switchTo";
+pub(crate) const COMPUTERS: &str = "coordinators/computers";
+pub(crate) const AWAY_AFTER: &str = "coordinators/awayAfter";
+pub(crate) const SWITCH_TO: &str = "coordinators/switchTo";
+/// What gxserver says about them before the page was ever opened (first_shapes.rs).
+pub(crate) const SHAPE: &str = "/api/readCoordinatorShape";
 /// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 /// The kinds of work: the setup's key, what the page sends, the row's title.
@@ -137,6 +139,25 @@ fn number_options(usual: &[u64], saved: u64, label: impl Fn(u64) -> String) -> V
         .into_iter()
         .map(|number| option(label(number), number.to_string()))
         .collect()
+}
+
+/// The rows only some setups have, for this visit's own answer and for [`shape`].
+fn rows_of(computers: usize, away: bool, switches: bool) -> [(&'static str, usize); 3] {
+    [
+        (COMPUTERS, computers),
+        (AWAY_AFTER, usize::from(away)),
+        (SWITCH_TO, usize::from(switches)),
+    ]
+}
+
+/// The rows [`SHAPE`] tells of; nothing of an answer that has no number.
+pub(crate) fn shape(answer: &Value) -> Option<[(&'static str, usize); 3]> {
+    let computers = usize::try_from(answer["computers"].as_u64()?).ok()?;
+    Some(rows_of(
+        computers,
+        answer["waitsForAway"] == true,
+        answer["switchesAgent"] == true,
+    ))
 }
 
 /// Whether some computer waits until the user is away, so I'm away after shows.
@@ -421,7 +442,8 @@ impl CoordinatorsTab {
         let known = machine_picker::store_choices(store).len().max(1);
         let computers = vec![json!({ "rule": "always" }); store.skeleton_rows(COMPUTERS, known)];
         let away = store.skeleton_rows(AWAY_AFTER, 0) > 0;
-        let switches = store.skeleton_rows(SWITCH_TO, 0) > 0;
+        // Switch agent is what a coordinator does until the user picks something else.
+        let switches = store.skeleton_rows(SWITCH_TO, 1) > 0;
         let likely = json!({
             "setup": { "lowUsage": { "choice": if switches { "switch" } else { "ask" } } },
             "computers": computers,
@@ -437,14 +459,11 @@ impl CoordinatorsTab {
         if self.machine.is_some() {
             return;
         }
-        let rows = [
-            (COMPUTERS, view["computers"].as_array().map_or(0, Vec::len)),
-            (AWAY_AFTER, usize::from(waits_for_away(view))),
-            (
-                SWITCH_TO,
-                usize::from(view["setup"]["lowUsage"]["choice"] == "switch"),
-            ),
-        ];
+        let rows = rows_of(
+            view["computers"].as_array().map_or(0, Vec::len),
+            waits_for_away(view),
+            view["setup"]["lowUsage"]["choice"] == "switch",
+        );
         self.store.update(cx, |store, cx| {
             for (list, count) in rows {
                 store.remember_rows(list, count, cx);
@@ -1072,6 +1091,35 @@ mod tests {
             page.unread = Some("no answer".to_string());
             assert_eq!(page.view_or_likely(cx), Some((likely, true)));
         });
+    }
+
+    #[gpui::test]
+    fn the_first_visit_has_the_rows_gxserver_told(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, _host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| CoordinatorsTab::new(store, cx)));
+        page.update(cx, |page, cx| {
+            // Before anything is known, what a new computer does.
+            let (likely, _) = page.view_or_likely(cx).unwrap();
+            assert_eq!(likely["setup"]["lowUsage"]["choice"], "switch");
+
+            let told =
+                shape(&json!({ "computers": 2, "waitsForAway": true, "switchesAgent": false }));
+            let told = told.unwrap();
+            assert_eq!(told, [(COMPUTERS, 2), (AWAY_AFTER, 1), (SWITCH_TO, 0)]);
+            page.remember_rows(
+                &json!({
+                    "setup": { "lowUsage": { "choice": "ask" } },
+                    "computers": [{ "rule": "always" }, { "rule": "away" }],
+                }),
+                cx,
+            );
+            let store = page.store.read(cx);
+            for (list, rows) in told {
+                assert_eq!(store.known_rows(list), Some(rows), "{list}");
+            }
+        });
+        assert_eq!(shape(&json!({})), None);
     }
 
     #[gpui::test]
