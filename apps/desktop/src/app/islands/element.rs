@@ -331,7 +331,7 @@ impl IslandsStage {
                 let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
-                    self.bar(bar, content.w, tile, window, cx)
+                    self.bar(bar, content.w, false, tile, window, cx)
                         .into_any_element()
                 };
                 let mut pictures = self.pictures.borrow_mut();
@@ -449,7 +449,8 @@ impl IslandsStage {
                         let cut = under > 0.0;
                         let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
                         let bar = bar.left(px(x)).top(px(y)).w(px(room));
-                        let bar = self.bar(bar, room, tile, window, cx);
+                        let touches_top = self.touches_top(tile.id);
+                        let bar = self.bar(bar, room, touches_top, tile, window, cx);
                         let place = Rect::new(slid + past, -1.0, room, bar_height);
                         body.child(match cut {
                             true => at(place).overflow_hidden().child(bar).into_any_element(),

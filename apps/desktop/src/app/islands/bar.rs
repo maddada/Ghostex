@@ -47,6 +47,13 @@ const TAB_READABLE: f32 = 110.0;
 /// Kept free beside an island's tabs, to pick the island up by.
 const GRIP: f32 = 20.0;
 const BAR_GROUP: &str = "island-bar";
+const PILL_GROUP: &str = "island-drag-pill";
+/// The centered top pill drag handle's grab box and visible pill, at 100% zoom.
+const PILL_HIT_W: f32 = 48.0;
+const PILL_HIT_H: f32 = 12.0;
+const PILL_W: f32 = 28.0;
+const PILL_H: f32 = 3.0;
+const PILL_TOP: f32 = 3.0;
 /// A button there is nothing to press for.
 pub(super) const FAINT: f32 = 0.35;
 /// keys.rs's.
@@ -207,7 +214,8 @@ pub(super) fn button_that_says(
         .flex()
         .items_center()
         .justify_center()
-        // Pressing a button is not picking up the island.
+        // Pressing a button is not picking up the island or dragging the window.
+        .when(cfg!(target_os = "windows"), |button| button.occlude())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tooltip(move |window, cx| titlebar_tooltip(tip.clone(), window, cx))
         .child(titlebar_svg_icon(icon, size * scale, titlebar_icon_color()))
@@ -244,15 +252,28 @@ impl IslandsStage {
         })))
     }
 
+    /// Whether `id` sits at the top of the window (full height, maximized, or top of a stack).
+    pub(super) fn touches_top(&self, id: TileId) -> bool {
+        self.scene
+            .lanes
+            .lane_of(id)
+            .and_then(|lane| lane.find(id))
+            .is_some_and(|at| at.tile == 0)
+    }
+
     /// Fills `bar`, which is where the bar goes, `width` wide.
     ///
     /// CDXC:Islands 2026-12-28 DECISION:
     /// User: "flow title and buttons on the top right of flow pane and notifications dropdown aren't affected in the main window of ghostex by me doing cmd + = and cmd + - please fix". So all of a pane's bar is drawn at the chat's size (`chat_scale`), its height and what can be pressed too. What fits is worked out in the lengths it has at 100%, `width` too, and only what is drawn is multiplied by `scale`, so at any zoom it looks as it does at 100% in a window that much narrower or wider.
     /// SEE-ALSO: `Scene::header` in packages/islands-core (the bar's height, for hits and drops).
+    ///
+    /// CDXC:Islands 2026-12-30 DECISION:
+    /// User (Q3868 top-pill, Q3869 handle-only, Q3870 zoom-window, Q3871 title-drags): hovering any Flow pane titlebar reveals a centered top pill drag handle with zero layout shift; only the handle moves the pane (top or lower stacked panes, and double-clicking the handle toggles Fill). Grabbing anywhere else on a top-row pane's titlebar (including its title text on narrow panes, outside buttons, tabs, address and handle) moves the Ghostex window, and double-clicking it zooms or maximizes the window; lower stacked panes never move the window and empty titlebar space only focuses them.
     pub(super) fn bar(
         &self,
         bar: Div,
         width: f32,
+        touches_top: bool,
         tile: &Tile,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -406,6 +427,46 @@ impl IslandsStage {
                         .children(add_tab_btn)
                 }
             });
+        let pill = (width >= 36.0).then(|| {
+            let pill_hit_w = (width - 16.0).clamp(24.0, PILL_HIT_W);
+            let pill_w = (pill_hit_w - 8.0).clamp(16.0, PILL_W);
+            let pill_max_left = (width - END - buttons - pill_hit_w).max(0.0);
+            let pill_left = ((width - pill_hit_w) * 0.5).min(pill_max_left).max(0.0);
+            div()
+                .id("pane-drag-handle")
+                .group(PILL_GROUP)
+                .aria_label(ghostex_i18n::tr("Move pane").to_string())
+                .absolute()
+                .top_0()
+                .left(at_scale(pill_left))
+                .w(at_scale(pill_hit_w))
+                .h(at_scale(PILL_HIT_H))
+                .flex()
+                .justify_center()
+                .cursor_grab()
+                .opacity(0.0)
+                .group_hover(BAR_GROUP, |handle| handle.opacity(1.0))
+                .hover(|handle| handle.opacity(1.0))
+                .when(cfg!(target_os = "windows"), |handle| handle.occlude())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |stage, event, window, cx| {
+                        cx.stop_propagation();
+                        stage.grab(DragSource::Tile(id), event, window, cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .w(at_scale(pill_w))
+                        .h(at_scale(PILL_H))
+                        .mt(at_scale(PILL_TOP))
+                        .rounded_full()
+                        .bg(titlebar_text_color().opacity(0.38))
+                        .group_hover(PILL_GROUP, |pill| {
+                            pill.bg(titlebar_active_text_color().opacity(0.80))
+                        }),
+                )
+        });
         bar.id("bar")
             .group(BAR_GROUP)
             .flex()
@@ -413,13 +474,14 @@ impl IslandsStage {
             .pl(at_scale(start))
             .pr(at_scale(END))
             .gap(at_scale(GAP))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |stage, event, window, cx| {
-                    cx.stop_propagation();
-                    stage.grab(DragSource::Tile(id), event, window, cx);
-                }),
-            )
+            .map(|bar| {
+                if touches_top {
+                    crate::app::render::window_drag_region::window_drag_region(bar)
+                } else {
+                    // Lower stacked panes never move the window and only move by their handle.
+                    bar.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |stage, event: &MouseDownEvent, window, cx| {
@@ -433,6 +495,8 @@ impl IslandsStage {
                 div()
                     .flex_none()
                     .mr(at_scale(space))
+                    .when(cfg!(target_os = "windows"), |group| group.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(buttons)
                     .on_prepaint(move |at, _, _| spare(at))
             }))
@@ -448,6 +512,7 @@ impl IslandsStage {
                     .justify_center()
                     .child(controls)
             }))
+            .children(pill)
             .on_prepaint(move |at, _, _| place.set(Some(at)))
             .child(
                 div()
@@ -464,10 +529,13 @@ impl IslandsStage {
                     .flex()
                     .items_center()
                     .gap(at_scale(GAP))
+                    .when(cfg!(target_os = "windows"), |buttons| buttons.occlude())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(!menu_open && !picking && !current, |buttons| {
                         buttons
                             .opacity(0.0)
                             .group_hover(BAR_GROUP, |buttons| buttons.opacity(1.0))
+                            .hover(|buttons| buttons.opacity(1.0))
                     })
                     .child({
                         let anchor = more_owner.clone();

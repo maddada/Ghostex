@@ -468,6 +468,7 @@ impl GhostexGpuiApp {
         let gap = fit.gap * scale;
         let fold_all = fit.fold_all;
         h_flex()
+            .id("native-sidebar-top-row")
             .w_full()
             .h(px(row_height))
             .mt(px(rows_drop))

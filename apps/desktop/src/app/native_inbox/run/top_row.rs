@@ -167,12 +167,16 @@ impl InboxPage {
         };
         Some(
             h_flex()
+                .id("inbox-run-top-bar")
                 .flex_shrink_0()
                 .w_full()
                 .h(self.top_height())
                 .pr(at(EDGE) + px(caption))
                 .border_b_1()
                 .border_color(hsla(p.hairline))
+                .when(self.in_flow.is_some(), |bar| {
+                    crate::app::render::window_drag_region::window_drag_region(bar)
+                })
                 .child(left)
                 .child(
                     div()

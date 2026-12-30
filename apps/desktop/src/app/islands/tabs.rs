@@ -104,6 +104,7 @@ impl IslandsStage {
         let mark = self.scene.tab_mark().filter(|(into, _)| *into == tile.id);
         div()
             .id("tabs")
+            .when(cfg!(target_os = "windows"), |tabs| tabs.occlude())
             .flex_none()
             .max_w(px(room * scale))
             .h_full()
