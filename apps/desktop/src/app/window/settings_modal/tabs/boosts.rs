@@ -580,6 +580,7 @@ impl BoostsTab {
             p,
             &prompt_state,
             140.0,
+            14,
             false,
             saving,
             window,

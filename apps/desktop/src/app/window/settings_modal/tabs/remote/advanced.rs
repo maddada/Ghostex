@@ -297,7 +297,7 @@ pub(super) fn advanced_rows(
                         ))
                     } else {
                         this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                            &t.p, &textarea, 64.0, true, off, window, cx,
+                            &t.p, &textarea, 64.0, 12, true, off, window, cx,
                         )))
                     }
                 })

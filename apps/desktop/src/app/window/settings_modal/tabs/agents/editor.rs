@@ -413,7 +413,7 @@ impl AgentsTab {
                 "agent-editor-command-row",
                 command_spec,
                 None,
-                settings_textarea(p, command_state, 64.0, false, false, window, cx),
+                settings_textarea(p, command_state, 64.0, 12, false, false, window, cx),
                 cx,
             ));
         }

@@ -554,7 +554,7 @@ pub(crate) fn render_editor(
             "action-editor-url-row",
             RowSpec::new("URL").wide(),
             None,
-            settings_textarea(p, &state, 64.0, false, false, window, cx),
+            settings_textarea(p, &state, 64.0, 12, false, false, window, cx),
             cx,
         ));
     } else {
@@ -578,7 +578,7 @@ pub(crate) fn render_editor(
             "action-editor-command-row",
             RowSpec::new("Command").wide(),
             None,
-            settings_textarea(p, &state, 64.0, false, false, window, cx),
+            settings_textarea(p, &state, 64.0, 12, false, false, window, cx),
             cx,
         ));
         rows.push(switch_row(

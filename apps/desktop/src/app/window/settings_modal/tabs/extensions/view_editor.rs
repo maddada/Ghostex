@@ -379,7 +379,7 @@ impl ExtensionsTab {
                     window,
                     cx,
                 );
-                let control = settings_textarea(p, &area, 64.0, false, false, window, cx);
+                let control = settings_textarea(p, &area, 64.0, 8, false, false, window, cx);
                 rows.push(setting_row(
                     p,
                     "view-editor-command-row",

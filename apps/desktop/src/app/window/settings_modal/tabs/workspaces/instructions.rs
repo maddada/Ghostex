@@ -294,7 +294,7 @@ impl WorkspacesTab {
         };
         let height = self.box_height(at, "lines", &input, LINES, cx);
         let off = state.saving || locked;
-        let mut input = settings_textarea(p, &input, height, true, off, window, cx);
+        let mut input = settings_textarea(p, &input, height, LINES.1, true, off, window, cx);
         if unread {
             input = skeleton(p, input).w_full().into_any_element();
         }

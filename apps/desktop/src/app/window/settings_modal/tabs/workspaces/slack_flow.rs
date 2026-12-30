@@ -35,8 +35,7 @@ pub(crate) struct SlackFlowState {
 }
 
 impl SlackFlowState {
-    /// Its rows stand in for the ones still to come, with so many mapped `channels` and `lines` of
-    /// instructions.
+    /// Its rows stand in for the ones still to come, with so many mapped `channels`.
     pub(super) fn likely(can_edit: bool, channels: usize) -> Self {
         let channels: Vec<Value> = (0..channels)
             .map(|at| json!({ "channelId": format!("coming-{at}") }))
@@ -651,7 +650,16 @@ impl WorkspacesTab {
             .w_full()
             .gap(px(8.0))
             .child(
-                match settings_textarea(p, &input, height, true, locked, window, cx) {
+                match settings_textarea(
+                    p,
+                    &input,
+                    height,
+                    TEAM_INSTRUCTIONS_LINES.1,
+                    true,
+                    locked,
+                    window,
+                    cx,
+                ) {
                     input if rows_are_coming() => skeleton(p, input).w_full().into_any_element(),
                     input => input,
                 },

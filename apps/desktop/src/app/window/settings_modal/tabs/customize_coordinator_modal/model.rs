@@ -463,6 +463,9 @@ impl CustomizeDraft {
     }
 }
 
+/// The text box grows up to this many lines, then it scrolls.
+pub(super) const MOST_LINES: usize = 18;
+
 pub(crate) struct CustomizeSheet {
     pub(super) focus: FocusHandle,
     pub(super) scope_project_id: Option<String>,

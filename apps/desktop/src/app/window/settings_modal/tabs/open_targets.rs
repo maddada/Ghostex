@@ -8,7 +8,7 @@ use super::super::fields::toggle_from_row;
 use super::super::fields::{
     ButtonVariant, FieldStates, SettingsPage, card_inset, settings_button, settings_icon,
     settings_icon_button, settings_list_item, settings_section, settings_text_input,
-    switch_control,
+    switch_control, with_room_for_text,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -18,13 +18,15 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, Focusable as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, img,
-    linear_color_stop, linear_gradient, px,
+    linear_color_stop, linear_gradient, px, rems,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use serde_json::{Map, Value, json};
 use web_time::{SystemTime, UNIX_EPOCH};
 
+/// The box for the arguments grows up to this many lines, then it scrolls.
+const ARGS_LINES: usize = 12;
 const MODULE: &str = super::super::catalog::module::OPEN_TARGETS;
 const ICON_FOLDER_OPEN: &str = "modals/settings/folder-open.svg";
 const ICON_CODE_DOTS: &str = "modals/settings/code-dots.svg";
@@ -347,7 +349,7 @@ impl OpenTargetsTab {
         });
         let args = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(2, 12)
+                .auto_grow(2, ARGS_LINES)
                 .placeholder(crate::app::window::native_modal_kit::tr_text(
                     "Optional arguments, one per line",
                 ))
@@ -718,7 +720,11 @@ impl Render for OpenTargetsTab {
                                     p.hairline
                                 }))
                                 .bg(hsla(p.input_background()))
-                                .child(
+                                .text_size(px(14.0))
+                                .line_height(rems(1.25))
+                                .child(with_room_for_text(
+                                    &args,
+                                    ARGS_LINES,
                                     Textarea::new(&args)
                                         .with_size(ComponentSize::Small)
                                         .appearance(false)
@@ -729,7 +735,8 @@ impl Render for OpenTargetsTab {
                                         .py(px(0.0))
                                         .text_size(px(14.0))
                                         .text_color(hsla(p.foreground)),
-                                ),
+                                    cx,
+                                )),
                         )
                         .child(
                             h_flex()

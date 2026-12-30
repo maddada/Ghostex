@@ -502,7 +502,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 }
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 230.0, false, saving, window, cx,
+                        p, input, 230.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -545,7 +545,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -588,7 +588,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -675,7 +675,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(
@@ -741,7 +741,7 @@ pub(crate) fn render_customize_sheet<V: HasCustomizeCoordinator>(
                 right_children.push(header.into_any_element());
                 if let Some(ref input) = input {
                     right_children.push(settings_textarea(
-                        p, input, 240.0, false, saving, window, cx,
+                        p, input, 240.0, MOST_LINES, false, saving, window, cx,
                     ));
                 }
                 right_children.push(

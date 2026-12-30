@@ -574,7 +574,7 @@ pub(super) fn apply_pending_text<V: HasCustomizeCoordinator>(
     }
     let input = cx.new(|cx| {
         TextareaState::new(window, cx)
-            .auto_grow(10, 18)
+            .auto_grow(10, MOST_LINES)
             .placeholder(crate::app::window::native_modal_kit::tr_text(
                 "Write instructions here...",
             ))
