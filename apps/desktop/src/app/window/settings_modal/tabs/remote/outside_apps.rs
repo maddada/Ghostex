@@ -220,14 +220,16 @@ pub(super) fn outside_apps_sections(
     let state = tab.outside_apps.state.clone().unwrap_or(Value::Null);
     let apps = state["apps"].as_array().cloned().unwrap_or_default();
     let newer = state["fromNewer"].as_array().cloned().unwrap_or_default();
-    let mut rows: Vec<AnyElement> = Vec::new();
+    // Above the apps: this list's length is unknown until the answer comes, the card on top is not.
+    let mut rows: Vec<AnyElement> = way_notice(tab, t, &state, cx).into_iter().collect();
     for app in &apps {
         rows.push(app_row(tab, t, &state, app, cx));
     }
     for app in &newer {
         rows.push(newer_row(tab, t, app, cx));
     }
-    if rows.is_empty() {
+    let none = apps.is_empty() && newer.is_empty();
+    if none {
         let line = if tab.outside_apps.unread {
             "Ghostex on this computer didn't answer. It may need an update."
         } else if state.is_null() {
@@ -241,7 +243,6 @@ pub(super) fn outside_apps_sections(
             true,
         )));
     }
-    let none = apps.is_empty() && newer.is_empty();
     // The window that connects one is the desktop app's.
     let connect = (!cfg!(ghostex_web)).then_some(connect);
     rows.extend(
@@ -250,11 +251,9 @@ pub(super) fn outside_apps_sections(
             .clone()
             .map(|error| card_inset(error_line(t, error))),
     );
+    let way = way_rows(tab, t, &state, none, cx);
     let mut sections = Vec::new();
-    if !none {
-        let rows = way_rows(tab, t, &state, cx);
-        sections.extend(devices_section(t, "", None, None, rows));
-    }
+    sections.extend(devices_section(t, "", None, None, way));
     sections.extend(devices_section(t, "Your apps", None, connect, rows));
     if !none {
         let log = row_button(
@@ -283,10 +282,13 @@ pub(super) fn outside_apps_sections(
 }
 
 /// The switch for all of them, and how they come in.
+///
+/// CDXC:OutsideApps 2026-12-30 DECISION: user, 29 December, for every Settings page: "if loading finishes stuff doesn't shift". Both rows stand there from the first picture and in every state, locked while there is no answer or no app; only their values change, and what comes and goes is below them.
 fn way_rows(
     tab: &RemoteTab,
     t: &RemoteTokens,
     state: &Value,
+    none: bool,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
     let on = state["on"] == true;
@@ -296,7 +298,8 @@ fn way_rows(
         "outside-apps-on",
         "Let other apps in",
         on,
-        busy,
+        // Without an app there is nobody to let in; while its window is open it can be ended.
+        busy || (none && !on),
         None,
         |tab: &mut RemoteTab, next, _, cx| {
             let op = if next { "switchOn" } else { "off" };
@@ -304,7 +307,7 @@ fn way_rows(
         },
         cx,
     );
-    let mut rows = vec![setting_row(
+    let switch_row = setting_row(
         &t.p,
         "outsideAppsOn",
         RowSpec::new("Let other apps in").description(
@@ -313,30 +316,48 @@ fn way_rows(
         None,
         switch,
         cx,
-    )];
-    if !on {
-        return rows;
-    }
+    );
     let own = state["way"] == "own";
-    let way = if own {
-        text(state, "ownAddress").to_string()
+    let way = if state.is_null() {
+        "…"
+    } else if !on {
+        if none { "None yet" } else { "Closed" }
+    } else if state["opening"] == true {
+        "Opening the address…"
+    } else if own {
+        text(state, "ownAddress")
     } else {
-        "Ghostex's tunnel".to_string()
+        "Ghostex's tunnel"
     };
     let help = if own {
         "Apps reach this computer at your own address. Connect an app lets you change it."
     } else {
         "Apps reach this computer at an address from OpenTunnel, a service Ghostex doesn't run. Connect an app lets you use your own address."
     };
-    let value = value_text(t, way).into_any_element();
-    rows.push(info_row(t, "outsideAppsWay", "Address", help, value));
+    let value = value_text(t, way.to_string()).into_any_element();
+    vec![
+        switch_row,
+        info_row(t, "outsideAppsWay", "Address", help, value),
+    ]
+}
+
+/// What is wrong with the address, while they may come in.
+fn way_notice(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    state: &Value,
+    cx: &mut Context<RemoteTab>,
+) -> Option<AnyElement> {
+    if state["on"] != true {
+        return None;
+    }
     if state["addressLost"] == true {
         let new_address = row_button(
             t,
             "outside-apps-new-address",
             "Get a new address",
             tab.outside_apps.busy.as_deref() == Some(""),
-            busy,
+            tab.outside_apps.busy.is_some(),
             None,
             |tab: &mut RemoteTab, _, cx| {
                 tab.change_outside_apps("", json!({ "op": "newAddress" }), cx)
@@ -344,7 +365,7 @@ fn way_rows(
             cx,
         );
         let line = "The address is gone. With a new one, every app has to be connected again.";
-        rows.push(card_inset(
+        return Some(card_inset(
             h_flex()
                 .w_full()
                 .flex_wrap()
@@ -360,13 +381,9 @@ fn way_rows(
                 )
                 .child(new_address),
         ));
-    } else if let Some(problem) = state["problem"].as_str() {
-        rows.push(card_inset(error_line(t, problem.to_string())));
-    } else if state["opening"] == true {
-        let line = ghostex_i18n::tr("Opening the address…").to_string();
-        rows.push(card_inset(detail(t, line, true)));
     }
-    rows
+    let problem = state["problem"].as_str()?;
+    Some(card_inset(error_line(t, problem.to_string())))
 }
 
 fn glyph(t: &RemoteTokens, app: &Value) -> AnyElement {
