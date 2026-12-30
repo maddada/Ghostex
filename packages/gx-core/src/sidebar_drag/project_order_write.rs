@@ -62,15 +62,13 @@ pub fn plan_project_order_write(
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    let dropped = message.get("droppedGroupId").and_then(Value::as_str);
-    let dropped = dropped.and_then(ProjectKey::parse_sidebar_group_id);
+    let placed = message.get("placedGroupIds").and_then(Value::as_array);
+    let placed: Vec<ProjectKey> = (placed.into_iter().flatten())
+        .filter_map(|id| ProjectKey::parse_sidebar_group_id(id.as_str()?))
+        .collect();
     // `remoteReferences.some(Boolean)`: a remote PROJECT group id, never a user-made group's.
     if group_ids.iter().any(is_remote_group_id) {
-        return Some(plan_remote_project_order(
-            core,
-            &group_ids,
-            dropped.as_ref(),
-        ));
+        return Some(plan_remote_project_order(core, &group_ids, &placed));
     }
     let project_ids: Vec<String> = group_ids
         .iter()
@@ -85,8 +83,7 @@ pub fn plan_project_order_write(
     if !project_ids.is_empty() {
         let normalized = normalize_project_order(core, inputs, &project_ids);
         let saved = &document.project_order;
-        let dropped = dropped.as_ref();
-        let normalized = names_in_order(core, &MachineId::Local, &normalized, saved, dropped);
+        let normalized = names_in_order(core, &MachineId::Local, &normalized, saved, &placed);
         // Another computer's projects placed by a drag in the one list keep their places
         // (`sidebar_view/merged_order.rs`): this order names this computer's projects only.
         let normalized = keep_missing_ids(&document.project_order, &normalized, |id| {
@@ -240,29 +237,27 @@ fn normalize_project_order(
 
 /// The projects of a computer as its saved order names them (`gbots.rs` `place_name`). A bot nobody
 /// has put anywhere gets no place from the drag of something else, so it stays on top, where
-/// pinning it still moves it. Only what is under the dropped row gets one with it: a new bot stands
-/// before everything that has a place.
+/// pinning it still moves it; only those of `placed` do (`ProjectWrite::GroupOrder`).
 fn names_in_order(
     core: &Core,
     machine: &MachineId,
     project_ids: &[String],
     saved: &[String],
-    dropped: Option<&ProjectKey>,
+    placed: &[ProjectKey],
 ) -> Vec<String> {
     let store = core.presentation();
     let loaded = store.loaded(machine);
-    let mut is_under = false;
     let name = |id: &String| {
         let bot = ProjectKey {
             machine: machine.clone(),
             project_id: id.clone(),
         };
-        is_under |= dropped == Some(&bot);
         let project = loaded.and_then(|loaded| loaded.project(id));
         let is_gbot = project.is_some_and(|project| project.gbots_bot.is_some());
-        let placed = place_name(true, id);
-        match is_gbot && (is_under || saved.contains(&placed) || has_place(store, &bot)) {
-            true => placed,
+        let name = place_name(true, id);
+        match is_gbot && (placed.contains(&bot) || saved.contains(&name) || has_place(store, &bot))
+        {
+            true => name,
             false => id.clone(),
         }
     };
@@ -283,7 +278,7 @@ fn remote_project_of(group_id: &str) -> Option<ProjectKey> {
 fn plan_remote_project_order(
     core: &Core,
     group_ids: &[&str],
-    dropped: Option<&ProjectKey>,
+    placed: &[ProjectKey],
 ) -> OrderWritePlan {
     let projects: Vec<Option<ProjectKey>> =
         group_ids.iter().map(|id| remote_project_of(id)).collect();
@@ -305,7 +300,7 @@ fn plan_remote_project_order(
         .flatten()
         .map(|project| project.project_id)
         .collect();
-    let project_order = names_in_order(core, &machine, &project_order, &[], dropped);
+    let project_order = names_in_order(core, &machine, &project_order, &[], placed);
     let held_projects = core
         .presentation()
         .machine(&machine)

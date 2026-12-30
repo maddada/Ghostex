@@ -309,13 +309,13 @@ fn the_star_has_a_bot_the_user_wrote_to_and_none_that_ran_by_itself() {
 
 /// The project order a drag saves.
 fn order_of(core: &Core, inputs: &SidebarInputs, write: &ProjectWrite) -> Option<Vec<String>> {
-    let ProjectWrite::GroupOrder { group_ids, dropped } = write else {
+    let ProjectWrite::GroupOrder { group_ids, placed } = write else {
         return None;
     };
     let message = json!({
         "type": "syncGroupOrder",
         "groupIds": group_ids,
-        "droppedGroupId": dropped,
+        "placedGroupIds": placed,
     });
     let saved = WorkspaceGroupsDocument::default();
     let plan = plan_project_order_write(core, inputs, &saved, &message)?;
@@ -386,6 +386,23 @@ fn a_drag_gives_no_place_to_the_new_bots_above_it() {
     );
 }
 
+/// What is dropped on a Space goes to its top (the 2026-09-08 decision in project_move.rs), above
+/// the new bots there. Those at Home stay new.
+#[test]
+fn a_project_dropped_on_a_space_stands_above_its_new_bots() {
+    let mut setup = Setup {
+        spaces: spaces(&["shop", "site", "ada"]),
+        ..Setup::default()
+    };
+    let (spaces, order) = dropped(&setup, "loose", WORK).expect("Work takes it");
+    assert!(order.contains(&"gbot:ada".to_string()), "{order:?}");
+    assert!(order.contains(&"bo".to_string()), "{order:?}");
+    setup.spaces = spaces;
+    setup.order = order.into_iter().map(|name| &*name.leak()).collect();
+    assert_eq!(setup.drawn(WORK), ["loose", "ada", "shop", "site"]);
+    assert_eq!(setup.drawn(HOME_SPACE_ID), ["bo"]);
+}
+
 /// Move Project Up and Down never step over a bot, which can be in another Space.
 #[test]
 fn a_project_steps_over_projects_only() {
@@ -436,8 +453,7 @@ fn a_drop_on_a_space_moves_the_bot_there_and_one_on_home_takes_it_back() {
     let (spaces, order) = dropped(&setup, "ada", WORK).expect("Work takes it");
     let members = &spaces["spaces"][WORK]["memberProjectIds"];
     assert_eq!(*members, json!(["ada", "shop", "site"]));
-    // It leads there as a new one: nobody said where among the others it goes.
-    assert_eq!(order.first().map(String::as_str), Some("ada"));
+    assert_eq!(order.first().map(String::as_str), Some("gbot:ada"));
     let placed = Setup {
         spaces,
         ..Setup::default()

@@ -35,12 +35,15 @@ use crate::project_docs::{
     reorder_spaces, toggle_space_member, CollectionsDocument, DropPosition, SpaceMemberKind,
     SpacesDocument,
 };
+use crate::sidebar_view::gbots::bot_stands_at_home;
 use crate::sidebar_view::home_space::{stands_at_home, HOME_SPACE_ID};
 use crate::sidebar_view::machine_spaces::section_spaces_enabled;
-use crate::sidebar_view::spaces::resolve_selected_space;
+use crate::sidebar_view::spaces::{resolve_selected_space, space_claims_project, SpacesState};
 use crate::sidebar_view::{SidebarInputs, OTHER_SPACE_ID};
 
-use super::project_inventory::{project_section, selected_machine, ProjectSection};
+use super::project_inventory::{
+    project_section, selected_machine, ProjectGroupRow, ProjectSection,
+};
 
 /// The payload types this file answers.
 pub const PROJECT_MOVE_COMMAND_TYPES: &[&str] = &[
@@ -63,11 +66,12 @@ pub enum ProjectWrite {
     EditSpaces { document: SpacesDocument },
     /// `sidebarStore.setState({ groupOrder })` plus `post({ type: 'syncGroupOrder', groupIds })`.
     /// The order goes into the store so the rows move under the user's finger, and the message is
-    /// what edits the workspace session groups document's `projectOrder`. `dropped` is the row that
-    /// was dropped above or below another, the message's `droppedGroupId`.
+    /// what edits the workspace session groups document's `projectOrder`. `placed` (the message's
+    /// `placedGroupIds`) are the rows whose bots get a place by it when they have none: a bot
+    /// nobody has put anywhere stands before every row with a place, also before the dropped one.
     GroupOrder {
         group_ids: Vec<String>,
-        dropped: Option<String>,
+        placed: Vec<String>,
     },
     /// The one list's order after a drag there (`merged_project_move.rs`): `group_ids` as the list
     /// draws them, for the drop line, and `project_ids`, every computer's projects by workspace
@@ -341,8 +345,8 @@ fn plan_move_group(
         &next,
     );
     writes.push(ProjectWrite::GroupOrder {
+        placed: from_row_on(&next, group_id),
         group_ids: next,
-        dropped: Some(group_id.to_string()),
     });
     Some(ProjectMovePlan::of(writes))
 }
@@ -499,9 +503,7 @@ fn plan_move_to_space(
             document: move_projects_to_collection(collections, &member_ids, None),
         });
     }
-    writes.push(ProjectWrite::EditSpaces {
-        document: move_members_to_space(spaces, space_id, kind, &member_ids),
-    });
+    let document = move_members_to_space(spaces, space_id, kind, &member_ids);
     // The moved groups go to the FRONT of the order, which is what puts a project the user just
     // filed at the top of the Space they filed it into.
     let remaining: Vec<String> = section
@@ -509,12 +511,46 @@ fn plan_move_to_space(
         .into_iter()
         .filter(|id| !moved_group_ids.contains(id))
         .collect();
+    // The new bots of that Space go under them, so what was dropped is at its top.
+    let in_space = rows_in_space(section, collections, &document.state, space_id);
+    let placed = moved_group_ids.iter().cloned().chain(in_space).collect();
+    writes.push(ProjectWrite::EditSpaces { document });
     let group_ids: Vec<String> = moved_group_ids.into_iter().chain(remaining).collect();
-    writes.push(ProjectWrite::GroupOrder {
-        group_ids,
-        dropped: None,
-    });
+    writes.push(ProjectWrite::GroupOrder { group_ids, placed });
     Some(ProjectMovePlan::of(writes))
+}
+
+/// The rows of a section in a Space where a GBot can be; Other has none.
+fn rows_in_space(
+    section: &ProjectSection,
+    collections: &CollectionsDocument,
+    spaces: &SpacesState,
+    space_id: &str,
+) -> Vec<String> {
+    let folders = section.collection_id_by_project(collections);
+    let is_in = |row: &&ProjectGroupRow| {
+        let Some(project_id) = row.project_id.as_deref() else {
+            return false;
+        };
+        let mut folders = folders.iter();
+        let folder = folders.find(|(project, _)| project == project_id);
+        let folder = folder.map(|(_, folder)| folder.as_str());
+        match space_id {
+            HOME_SPACE_ID => bot_stands_at_home(spaces, project_id, folder),
+            space_id => spaces.spaces.get(space_id).is_some_and(|space| {
+                let parent = row.parent_project_id.as_deref();
+                space_claims_project(space, project_id, folder, parent)
+            }),
+        }
+    };
+    let rows = section.rows.iter().filter(is_in);
+    rows.map(|row| row.group_id.clone()).collect()
+}
+
+/// `row` and every row under it.
+fn from_row_on(group_ids: &[String], row: &str) -> Vec<String> {
+    let rows = group_ids.iter().skip_while(|id| *id != row);
+    rows.cloned().collect()
 }
 
 /// `runNativeProjectDrop`'s `moveToCollection` arm: the family joins the named collection, or
@@ -581,7 +617,7 @@ fn plan_move_collection(
     };
     let mut group_ids = remaining;
     let at = at.min(group_ids.len());
-    let dropped = moved_group_ids.first().cloned();
+    let first = moved_group_ids.first().cloned().unwrap_or_default();
     for (offset, group_id) in moved_group_ids.into_iter().enumerate() {
         group_ids.insert(at + offset, group_id);
     }
@@ -589,8 +625,8 @@ fn plan_move_collection(
     // raw group order and posts it, so a collection dropped between a project and its worktree
     // really does land there until the next projection rebuilds the order.
     Some(ProjectMovePlan::of(vec![ProjectWrite::GroupOrder {
+        placed: from_row_on(&group_ids, &first),
         group_ids,
-        dropped,
     }]))
 }
 
