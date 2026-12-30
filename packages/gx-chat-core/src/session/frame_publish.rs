@@ -179,6 +179,9 @@ pub fn side_state_moves_with_folded(
             .quote_pills
             .is_some_and(|pills| session.quote_pills != pills)
         || side
+            .queue_paused
+            .is_some_and(|paused| session.queue_paused != paused)
+        || side
             .switch_to_native_queued
             .is_some_and(|queued| session.switch_to_native_queued != queued)
         || side

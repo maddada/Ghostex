@@ -862,6 +862,22 @@ impl NativeChatView {
             this.send(true, window, cx);
             cx.stop_propagation();
             window.prevent_default();
+        } else if key.key == "tab"
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.control
+            && !key.modifiers.platform
+            && !tab_indents()
+            && (!this.draft.trim().is_empty() || this.attachments_on_their_way())
+            && this.snapshot["queue"]["capabilities"]["canStash"] == true
+        {
+            // CDXC:SessionChat 2026-12-30 DECISION:
+            // User (Q3826): Shift+Tab stashes what's in the chat box straight into the queue as
+            // paused (even when the agent is free), unless `chatTabIndents` is on — for people
+            // with Tab indents on, there is no hotkey by default and Shift+Tab keeps unindenting.
+            this.submit("stash", window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
         } else if key.key == "escape" && !key.modifiers.shift && this.dismiss_compact_prompt(cx) {
             // Escape closes an open compact-before-sending prompt without interrupting the agent.
             cx.stop_propagation();
@@ -1278,7 +1294,7 @@ pub(in crate::app) fn tab_queues() -> bool {
 /// mouse, and Escape interrupts the agent, so the way out is Tab's own: Shift+Tab takes an indent
 /// away and leaves the box when there is none to take, and Tab in an empty box moves on as it does
 /// with the setting off.
-fn tab_indents() -> bool {
+pub(super) fn tab_indents() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("chatTabIndents")

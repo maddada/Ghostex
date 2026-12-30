@@ -728,6 +728,12 @@ pub struct ChatSideState {
     /// keep plain quotes. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_pills: Option<bool>,
+    /// True when this gxserver honours `paused: true` on `queueSessionChatPrompt` (so Stash can
+    /// queue a message already paused even while the agent is idle) and keeps a queued row's
+    /// pictures when `removeSessionChatQueuedPrompt` runs with `edit: true`. Older gxservers never
+    /// write it. Absent means unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_paused: Option<bool>,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     /// Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]

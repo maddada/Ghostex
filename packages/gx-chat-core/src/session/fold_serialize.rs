@@ -366,6 +366,7 @@ pub(crate) mod tests {
             connectors_reload: Some(ghostex_gx_protocol::ConnectorsReload { pending: flag }),
             non_cli_mode: Some(flag),
             quote_pills: Some(!flag),
+            queue_paused: Some(!flag),
             switch_to_native_queued: Some(!flag),
             switch_to_native_wait: Some(format!("wait {tag}")),
             removed_question_ids: Some(vec![format!("removed {tag}")]),

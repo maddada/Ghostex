@@ -334,6 +334,9 @@ impl SessionChatQueueSnapshot {
         // never writes it, and its chats keep plain quotes (CDXC:SessionChat 2026-11-28 WHY on
         // gx-chat-core `quote_draft_text`).
         target.insert("quotePills".to_string(), json!(true));
+        // This gxserver honours `paused: true` on `queueSessionChatPrompt` (Stash, Q3826) and
+        // preserves queued `imagePaths` when removed with `edit: true`. Older gxservers omit it.
+        target.insert("queuePaused".to_string(), json!(true));
         target.insert(
             "switchToNativeQueued".to_string(),
             json!(self.switch_to_native_queued),
@@ -922,13 +925,21 @@ pub fn handle_session_chat_queue_endpoint(
             } else {
                 None
             };
+            let is_edit = params.get("edit").and_then(Value::as_bool) == Some(true);
             let transaction =
                 rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
                     .map_err(sql_error)?;
-            let prompt = match entry {
+            let mut prompt = match entry {
                 Some(entry) => entry,
                 None => remove_prompt(&transaction, &project_id, &session_id, &prompt_id)?,
             };
+            if is_edit && !prompt.image_paths.is_empty() {
+                prompt.image_paths = crate::session_chat_queue_attachments::keep_for_edit(
+                    paths,
+                    &prompt_id,
+                    &prompt.image_paths,
+                )?;
+            }
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
