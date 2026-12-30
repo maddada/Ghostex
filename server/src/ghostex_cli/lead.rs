@@ -28,6 +28,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let rest = &args[1..];
     match first {
         "guide" => {
+            crate::ghostex_cli::computers::refuse_other_computer(rest, "ghostex lead guide")?;
             print!("{LEAD_GUIDE_MD}");
             Ok(())
         }

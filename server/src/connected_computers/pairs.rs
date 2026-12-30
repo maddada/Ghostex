@@ -1639,6 +1639,7 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/watchAgentMessageDelivery"
                 | "/api/readSidebarHud"
                 | "/api/listAgentTypes"
+                | "/api/listCoordinators"
                 | crate::free_computers::READ_ENDPOINT
                 | crate::accounts::reset_asks::READ_ENDPOINT
         )

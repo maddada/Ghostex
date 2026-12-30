@@ -1027,6 +1027,7 @@ fn is_safe_idempotent_read(method: &Method, forwarded: &str) -> bool {
     *method == Method::GET
         || forwarded == "/api/health/server"
         || forwarded == "/api/checkAgentSessionWrite"
+        || forwarded == "/api/listCoordinators"
         || super::reachability::is_background_read_route(forwarded)
 }
 

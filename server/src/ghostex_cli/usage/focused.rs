@@ -650,6 +650,7 @@ Usage:
 Keys:
   Keys are the camelCase settings keys from the built-in catalog (ghostex guide
   settings). list prints every key with its current value; get explains one.
+  Settings commands only run on this computer and refuse `--computer <name>`.
 
 Values:
   boolean   true or false (also on/off, yes/no)
