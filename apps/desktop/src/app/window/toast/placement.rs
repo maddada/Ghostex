@@ -42,6 +42,11 @@ const ANCHOR_GAP: f32 = 12.0;
 const RAIL_BOTTOM_MARGIN: f32 = 12.0;
 /// The least room a stack keeps from the window's edges.
 const EDGE_MARGIN: f32 = 8.0;
+/// How wide a notice beside the sidebar is, until a title needs more.
+///
+/// CDXC:AppModal 2026-12-30 DECISION:
+/// User, of the toast beside the collapsed sidebar, which was as wide as every other (356px): "make this less width please by default by 25% width it's too wide". A longer title still widens it, up to `BesideSidebar::widest`.
+const BESIDE_WIDTH: f32 = 267.0;
 /// The narrowest a notice beside the sidebar gets: its dot, a few letters and a whole Undo.
 const BESIDE_MIN_WIDTH: f32 = 160.0;
 /// The narrowest a main toast gets when dodging into a side column beside a windowed web page.
@@ -602,12 +607,11 @@ impl ToastPlacement {
         }
         if let Some(beside) = self.beside {
             let edge = area.left() + px(beside.edge);
-            let usual = px(GPUI_APP_TOAST_WIDTH);
-            let wanted =
-                title_width(&beside.view, window, cx).clamp(usual, px(beside.widest).max(usual));
+            let wanted = title_width(&beside.view, window, cx)
+                .clamp(px(BESIDE_WIDTH), px(beside.widest.max(BESIDE_WIDTH)));
             let width = beside_width(area, edge, wanted);
             let view = beside.view;
-            // Beside the collapsed rail the card has full toast width, so Undo stays inline.
+            // Beside the collapsed rail the card has room for the word Undo.
             view.read(cx).set_compact_sidebar(false);
             let (mut stack, mut size) = Self::laid_out(view.clone(), width, window, cx);
             let mut origin = beside_origin(area, edge, size, card_shift);
@@ -868,6 +872,7 @@ impl GhostexGpuiApp {
                     chat: gpui::WeakEntity::new_invalid(),
                     command: serde_json::json!({ "settingsUndo": true }),
                     label: None,
+                    clock: Default::default(),
                     run: undo,
                 }))),
                 loading: false,
@@ -887,7 +892,9 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<GhostexGpuiApp>,
     ) {
         if toasts.is_empty() {
-            *view = None;
+            if let Some(view) = view.take() {
+                view.read(cx).let_undo_clocks_run();
+            }
         } else if let Some(view) = view {
             view.update(cx, |view, cx| view.set_toasts(toasts, cx));
         } else {
@@ -945,7 +952,7 @@ mod beside_tests {
     fn card(width: f32, edge: f32, close_on_left: bool) -> (f32, f32) {
         let outset = px(GPUI_APP_TOAST_CLOSE_OUTSET);
         let shift = if close_on_left { outset } else { px(0.0) };
-        let card = beside_width(area(width), px(edge), px(GPUI_APP_TOAST_WIDTH));
+        let card = beside_width(area(width), px(edge), px(BESIDE_WIDTH));
         let size = gpui::size(card + outset, px(60.0));
         let origin = beside_origin(area(width), px(edge), size, shift);
         // The × itself stays off the rail too.
@@ -961,7 +968,7 @@ mod beside_tests {
             for close_on_left in [true, false] {
                 let (left, right) = card(1650.0, edge, close_on_left);
                 assert_eq!(left, edge + ANCHOR_GAP);
-                assert_eq!(right - left, GPUI_APP_TOAST_WIDTH);
+                assert_eq!(right - left, BESIDE_WIDTH);
             }
         }
     }

@@ -192,7 +192,7 @@ fn without(command: &Value, fields: &[&str]) -> Value {
 }
 
 /// Whether `command` is one `item` offers: an answer (with a note where it takes one), its Seen, its
-/// Approve, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, words or ticks
+/// Merge or Seen under Review, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, words or ticks
 /// sent through its Reply, or the words of its Comment + queue.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];

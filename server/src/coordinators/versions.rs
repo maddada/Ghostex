@@ -216,7 +216,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "2.29",
         instructions: "f8730c2cc6b4c001",
-        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Ghostex AI and restore archived chats. Disk review is read-only.",
     },
     CoordinatorRelease {
         version: "2.30",
@@ -342,6 +342,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.54",
         instructions: "c28fe6143886679f",
         changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
+    },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "da27e3dd9e11deb1",
+        changes: "- **A ready pull request asks by itself:** once a pull request the user may merge is ready, the finished item or status that links it becomes a ping marked **Merge?** with **Merge** and **Not yet**. Link it and don't ask a second time. Their answer arrives as a message: **Merge** means go ahead, merge it or pass it on to the thread that did the work; after **Not yet**, leave it open and ask again only when something changed. Add `--look-only` to `item done`, `coordinator answer` or `needs-you status` when someone else merges it or it isn't time yet.\n- **Review is only for looking:** its button says **Seen**, no longer **Approve**, and is no yes to anything.",
     },
 ];
 

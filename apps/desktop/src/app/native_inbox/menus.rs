@@ -3,8 +3,8 @@
 //! (native_sidebar/actions.rs).
 
 use ghostex_gx_chat_core::extras::inbox_hints::PINGS_READ;
-use ghostex_gx_chat_core::extras::inbox_snooze_all;
 use ghostex_gx_chat_core::extras::page_menu::{self, PageAction};
+use ghostex_gx_chat_core::extras::{inbox_review, inbox_snooze_all};
 use ghostex_gx_core::{InboxList, InboxMark, InboxProject, InboxStepId, MachineId, SessionKey};
 use ghostex_gx_protocol::suggestion_ratings;
 use gpui::prelude::FluentBuilder as _;
@@ -19,8 +19,8 @@ use super::parts::{icon_button, small_button};
 use super::rows::text;
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::{
-    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, can_sweep, done_words,
-    offered,
+    InboxItemRef, InboxSweep, InboxWrite, SnoozeSection, can_read_pings, done_words, merge_picks,
+    offered, sweep_count,
 };
 use crate::app::native_sidebar::menus::{
     MenuOwner, SidebarMenuAlign, SidebarMenuOpener, press_position, record_menu_owner,
@@ -84,7 +84,7 @@ pub(super) fn choices(session: &SessionKey, row: &Value) -> Vec<Value> {
 pub(super) enum MenuPlace {
     /// A row's, and its right click's.
     Row,
-    /// The item's that is open in Catch up, whose bar has Approve, Reply, Snooze and Seen, and whose
+    /// The item's that is open in Catch up, whose bar has Seen or Merge, Reply, Snooze and Seen, and whose
     /// page has its own Ask for changes.
     CatchUp,
     /// The card's its row opened, whose foot has the same but Snooze.
@@ -238,6 +238,7 @@ pub(super) fn item_menu(
                 .collect(),
         );
     };
+    let merges = inbox_review::merges(row);
     let rows = menu.iter().filter_map(|entry| {
         let label = text(entry, "label");
         if entry["heading"] == true {
@@ -253,15 +254,17 @@ pub(super) fn item_menu(
         }
         let in_bar = matches!(action, "approve" | "reply" | "askForChanges")
             || (action == "snooze" && place == MenuPlace::CatchUp)
-            || (action == "seen" && !row["review"].is_object());
+            || (action == "seen" && !merges);
         if on_screen && in_bar {
             return None;
         }
         match action {
-            "approve" => {
+            "approve" if merges => {
                 let approve = &row["review"]["approve"]["command"];
                 item(label, "check", run("approved", "Approved", approve))
             }
+            // From a Ghostex where Review was approved: its other row marks it seen.
+            "approve" => None,
             "reply" => item(label, "arrow-back-up", write("reply")),
             "askForChanges" => item(label, "edit", write("askForChanges")),
             "markAnswered" => item(
@@ -274,10 +277,8 @@ pub(super) fn item_menu(
                 "icon": "moon",
                 "children": snooze_rows(row, |command| run("snoozed", "Snoozed", command)),
             })),
-            "seen" if row["review"].is_object() => {
-                item(label, "x", run("notNeeded", "Dismissed", &row["read"]))
-            }
-            "seen" => item(label, "check", run("read", "Seen", &row["read"])),
+            "seen" if merges => item(label, "x", run("notNeeded", "Dismissed", &row["read"])),
+            "seen" => item("Seen", "check", run("read", "Seen", &row["read"])),
             // Catch up's bar has it.
             "dismiss" if place == MenuPlace::CatchUp && row["link"].is_null() => None,
             "dismiss" => {
@@ -521,9 +522,16 @@ fn sweep_rows<'a>(
         let command = json!({ "type": "inboxMenu", "op": "readPings" });
         row("Mark all pings as read", "mail-opened", PINGS_READ, command)
     });
-    let sweeps = offered(projects).into_iter().map(|sweep| {
+    let sweeps = offered(projects.clone()).into_iter().map(|sweep| {
         let (label, icon) = sweep.menu_row();
-        row(label, icon, sweep.hint(), sweep_command(sweep))
+        let count = (projects.clone())
+            .map(|project| sweep_count(project, sweep))
+            .sum();
+        let mut command = sweep_command(sweep);
+        if sweep == InboxSweep::MergePings {
+            command["picks"] = projects.clone().flat_map(merge_picks).collect();
+        }
+        row(label, icon, &sweep.hint(count), command)
     });
     read.into_iter().chain(sweeps).collect()
 }
@@ -537,12 +545,16 @@ pub(super) fn suggestions_menu<'a>(
     projects: impl Iterator<Item = &'a InboxProject> + Clone,
 ) -> Vec<Value> {
     (InboxSweep::FOR_SUGGESTIONS.into_iter())
-        .filter(|sweep| projects.clone().any(|project| can_sweep(project, *sweep)))
         .map(|sweep| {
+            let of = projects.clone();
+            (sweep, of.map(|project| sweep_count(project, sweep)).sum())
+        })
+        .filter(|(_, count): &(_, usize)| *count > 0)
+        .map(|(sweep, count)| {
             let (label, icon) = sweep.menu_row();
             let mut command = sweep_command(sweep);
             command["all"] = json!(true);
-            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(), "command": command })
+            json!({ "label": label, "icon": icon, "tooltip": sweep.hint(count), "command": command })
         })
         .collect()
 }
@@ -884,7 +896,8 @@ impl GhostexGpuiApp {
                 if op == "readPings" {
                     self.gx_store_read_inbox_pings(project, cx);
                 } else if let Some(sweep) = InboxSweep::named(text(command, "sweep")) {
-                    self.gx_store_sweep_inbox(sweep, project, cx);
+                    let picks = command["picks"].as_array().map_or(&[][..], Vec::as_slice);
+                    self.gx_store_sweep_inbox(sweep, project, picks, cx);
                 }
             }
             "snoozeAll" => {

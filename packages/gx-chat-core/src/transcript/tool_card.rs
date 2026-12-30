@@ -989,7 +989,7 @@ pub fn live_card_id(messages: &[ChatRow], working: bool) -> Option<String> {
             if message.blocks.iter().any(has_call) {
                 first_call = Some(message);
             }
-        } else if !crate::transcript::published_pages::is_published_page_row(message) {
+        } else if !crate::transcript::inbox_deliveries::is_delivered_row(message) {
             return matches!(message.role, ChatRole::Assistant | ChatRole::Reasoning)
                 .then(|| message.id.clone());
         } else if let Some(call) = first_call {

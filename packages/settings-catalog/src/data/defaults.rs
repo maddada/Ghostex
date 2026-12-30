@@ -363,6 +363,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("defaultProjectsFolder", J::Str("")),
     // Empty keeps No project chats starting in the home folder, as before the setting existed.
     ("noProjectChatsFolder", J::Str("")),
+    // Empty is ~/Agents (packages/paths/src/agents_folder.rs).
+    ("agentsFolder", J::Str("")),
     // CDXC:Git 2026-05-15-14:33:
     // Project-header git stats should hide the changed-file count by default and
     // show only added/removed line counts. Users can opt back into the file

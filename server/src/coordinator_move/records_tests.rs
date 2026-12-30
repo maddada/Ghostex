@@ -62,6 +62,11 @@ fn a_whole_one(db: &Connection, key: &Key) {
              VALUES (?1, ?2, 'L1', 'A key', 'given', 5)",
             "secret line",
         ),
+        (
+            "INSERT INTO session_inbox_deliveries (projectId, sessionId, deliveryId, place, kind, title, threadRef, atMs) \
+             VALUES (?1, ?2, 'S1', 'finished', 'result', 'It is live', 'P1:G5', 5)",
+            "delivery",
+        ),
     ] {
         db.execute(sql, params![key.0, key.1]).expect(what);
     }
@@ -260,8 +265,15 @@ fn workers_are_named_with_their_computer() {
         records.rows["coordinator_coming_pages"][0]["builderServerId"],
         "S1"
     );
+    let sender = |records: &Records| {
+        records.rows["session_inbox_deliveries"][0]["threadRef"]
+            .as_str()
+            .map(str::to_string)
+    };
+    assert_eq!(sender(&records).as_deref(), Some("S1:P1:G5"));
     // And back again.
     records.name_computers("S2", "S1");
+    assert_eq!(sender(&records).as_deref(), Some("P1:G5"));
     assert_eq!(
         records.rows["coordinator_coming_pages"][0]["builderServerId"],
         Value::Null

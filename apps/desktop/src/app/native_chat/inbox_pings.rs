@@ -83,10 +83,19 @@ impl NativeChatView {
                     ),
             )
             .child({
-                // While the pings show, a ⋯ holds Snooze all (a submenu of the dock row's snooze
+                // While the pings show, a ⋯ holds Merge everything (CDXC:Inbox 2026-12-30 in
+                // gx-chat-core extras/inbox_dismiss_all.rs), Snooze all (a submenu of the dock row's snooze
                 // lengths), Mark all as read and Dismiss all, which are rare on pings
                 // (CDXC:Coordinators 2026-12-12 in gx-chat-core extras/inbox_pings.rs).
                 let mut rows = Vec::new();
+                if value["mergeAll"]["command"].is_object() {
+                    rows.push(json!({
+                        "label": text(&value["mergeAll"], "label"),
+                        "tooltip": text(&value["mergeAll"], "hint"),
+                        "iconPath": "titlebar/git-merge.svg",
+                        "command": value["mergeAll"]["command"],
+                    }));
+                }
                 rows.extend(snooze_all_row(&snooze_all));
                 if mark_all.is_object() {
                     rows.push(json!({

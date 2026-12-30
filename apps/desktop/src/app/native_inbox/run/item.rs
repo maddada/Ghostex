@@ -25,7 +25,7 @@ use crate::app::native_chat::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{COMMAND_TEXT, ROW_TEXT, at, icon_at, icon_button};
-use crate::app::native_inbox::rows::{row_rating, text};
+use crate::app::native_inbox::rows::{review_press, row_rating, text};
 use crate::app::screenshot_mode::{masked_command, masked_string};
 use crate::app::window::native_modal_kit::{
     MarkdownBox, ModalPalette, hsla, neutral_button_fills, ui_focus_ring_inset,
@@ -56,9 +56,9 @@ impl InboxPage {
         let (body, answers) = match entry.row["page"].is_object() {
             true => {
                 let body = self.run_page(run, &step, note, p, window, cx);
-                // A page has its own Submit; one for review is approved in the row, or here.
+                // A page has its own Send; one for review has its button in the row, or here.
                 let approves = !gone
-                    && entry.row["review"]["approve"]["command"].is_object()
+                    && review_press(&entry.row).is_some()
                     && !self.approves_in_row(&entry.row, gone, p);
                 (body, approves.then(|| self.run_answers(entry, p, cx)))
             }

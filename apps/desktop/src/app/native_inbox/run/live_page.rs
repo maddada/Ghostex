@@ -47,7 +47,7 @@ const PAGE_RESTS_SCRIPT: &str = r#";(() => {
     addEventListener(kind, later, { capture: true, passive: true });
 })();"#;
 
-/// Lets the page hand over its buttons and its count, and say when the pointer is at its top edge.
+/// Lets the page hand over its count, and say when the pointer is at its top edge.
 const CATCH_UP_BAR_SCRIPT: &str = include_str!("catch_up_bar.js");
 
 /// What the page handed over, shared with its bridge: a page that is opened ahead of its turn has
@@ -55,9 +55,6 @@ const CATCH_UP_BAR_SCRIPT: &str = include_str!("catch_up_bar.js");
 #[derive(Default)]
 pub(super) struct HandedBar {
     bar: SendBar,
-    /// The page was told that the row has no room for its two buttons. A new document starts
-    /// without knowing.
-    floats: bool,
 }
 
 /// The page on screen, shared with the browser's own handlers.
@@ -266,7 +263,6 @@ impl InboxPage {
         if again {
             surface.update(cx, |surface, _| surface.reload());
         }
-        self.place_page_buttons(&surface, cx);
         if self.look_mut().wants_picture() {
             self.picture_new_page(cx);
         }
@@ -601,24 +597,7 @@ impl InboxPage {
         });
     }
 
-    /// The page's two buttons stand in the row under it, or float over it where the row has no room
-    /// for them or isn't there.
-    fn place_page_buttons(&mut self, surface: &Entity<CefSurface>, cx: &mut Context<Self>) {
-        let floats = self.look().is_bare() || !self.row_takes_page_buttons();
-        let mut handed = self.run_view.live.view.handed.borrow_mut();
-        if !handed.bar.page_has_bar() || handed.floats == floats {
-            return;
-        }
-        handed.floats = floats;
-        let script = format!(
-            "window.__ghostexKit&&__ghostexKit.barSends&&__ghostexKit.barSends({});",
-            !floats
-        );
-        surface.update(cx, |surface, _| surface.execute_app_owned_script(&script));
-    }
-
-    /// What the page on screen says in Catch up's own rows. A page of an older server never hands
-    /// over the two buttons, which float over it.
+    /// What the page on screen says in Catch up's own rows.
     pub(super) fn page_bar(&self) -> Option<PageBar> {
         let live = &self.run_view.live;
         if live.hidden {
@@ -638,20 +617,15 @@ impl InboxPage {
                 good: item.tone == "good",
                 bad: item.tone == "error",
                 presses: item.kind != ItemKind::Text && !item.disabled,
-                disabled: item.disabled,
                 focused: item.focused,
             })
         };
-        // The box under the page has its own Send.
-        let writes = live.change_box.shown().is_some();
         Some(PageBar {
             count: item("status").or_else(|| item("count")),
-            ask: item("ask").filter(|_| !writes),
-            send: item("send").filter(|_| !writes),
         })
     }
 
-    /// Presses the page's own button.
+    /// Presses the page's own count.
     pub(super) fn press_page(&mut self, id: &'static str, cx: &mut Context<Self>) {
         let Some(surface) = self.live_page_on_screen() else {
             return;

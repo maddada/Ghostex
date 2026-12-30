@@ -234,7 +234,7 @@ pub(super) async fn route_projects_http(
                     .is_some_and(|project| crate::chief::stays_out_of_recent(db, &project))
                 {
                     return Err(DomainStateError::bad_request(
-                        "Main Hub's project stays open: Ghostex AI runs in it.",
+                        "The home folder's project stays open: Ghostex AI runs in it.",
                     ));
                 }
                 let project = repository.close_project_to_recent(&project_id)?;
