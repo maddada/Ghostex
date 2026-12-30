@@ -6,7 +6,8 @@
 // paths resolving unchanged from the per-concern files below.
 use super::{
     ResolvedWindowsTerminalBackend, WindowsTerminalBackendPreference, WindowsWslGhostexCliStatus,
-    WindowsWslReadiness, WindowsWslSetupPhase, current_preference, native, native_package,
+    WindowsWslReadiness, WindowsWslSetupPhase, WslScriptOutcome, current_preference, native,
+    native_package,
 };
 
 mod backend;
