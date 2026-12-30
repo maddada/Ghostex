@@ -82,6 +82,22 @@ fn it_shows_and_changes_only_records_that_check_out() {
 }
 
 #[test]
+fn a_page_remembers_no_addresses_and_nobody_who_waits() {
+    let one = Computer::new(1);
+    let mut shown = one.sees(&one.mesh(), None);
+    shown.status["easy"] = json!({"on":true,"doors":{"S2":{"address":"tc1-door"}}});
+    shown.status["phones"] = json!({"takes":true,"waiting":["phone-key"]});
+    let panel = Panel {
+        shown: Some(shown),
+        ..Default::default()
+    };
+    let kept = panel.known().shown.unwrap();
+    assert!(kept.mesh.is_some() && kept.status["easy"]["on"] == true);
+    let all = kept.status.to_string();
+    assert!(!all.contains("tc1-door") && !all.contains("phone-key"));
+}
+
+#[test]
 fn a_mesh_is_not_changed_until_the_user_says_it_is_theirs() {
     let (a, stranger) = (Computer::new(1), Computer::new(9));
     let mine = a.mesh();

@@ -149,6 +149,20 @@ pub fn list_paired_devices_json(db: &Connection) -> Result<Value> {
     Ok(Value::Array(listed.collect()))
 }
 
+/// Adds `serverId` to every paired computer whose server id is pinned to its pairing, so an app
+/// ends the right pairing with the computer it removes: two computers can have one name. One
+/// without a pin has none, and no app may guess it: it keeps a row and a Remove of its own.
+pub fn with_server_ids(paths: &GxserverPaths, mut devices: Value) -> Value {
+    let links = super::server_links::read_checked(paths).unwrap_or_default();
+    for device in devices.as_array_mut().into_iter().flatten() {
+        let pin = device["id"].as_str().and_then(|id| links.door.get(id));
+        if let Some(pin) = pin {
+            device["serverId"] = json!(pin.server_id);
+        }
+    }
+    devices
+}
+
 /*
 CDXC:RemotePairing 2026-10-31 WHY:
 Unpairing reverses everything pairing did, key line first (its API token goes with the row, CDXC:RemotePairing 2026-10-25 in `auth.rs`): on a Windows administrator account removing it needs a UAC prompt the user can decline, and a device whose row went first would keep SSH access with nothing left to click Remove on. With the key first, a declined or failed removal leaves the device listed so Remove can be retried, and a failure after it leaves only a row without access. Then the phone's push registration, so a failure to delete it also leaves the device listed for another Remove instead of a token nothing links back to (only an entry in `push-relay-registrations.json` stays there while that file cannot be read, and gets no push once the row is gone: `pairing_stands` in push/relay_registrations.rs); the push store lock is held until the row is gone so a registration racing the unpair cannot add the token back. Then the row, then its tailcat allow-list entry. Supersedes the 2026-10-08 order, which had no push step. Returns the removed record, or `None` when no such device exists.

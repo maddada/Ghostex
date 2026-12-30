@@ -764,9 +764,8 @@ fn settings_moved(
         || settings
             .tool_cards
             .is_some_and(|enabled| enabled != state.transcript_view.tool_cards)
-        || settings
-            .detailed_default
-            .is_some_and(|detailed| detailed != state.transcript_view.detailed_default)
+        || ghostex_gx_chat_core::transcript::view_level::default_from(settings)
+            .is_some_and(|level| level != state.transcript_view.default_level)
         || settings.marked_heading_strength.is_some_and(|strength| {
             ghostex_gx_chat_core::transcript::marked_sections::heading_strength(strength)
                 != state.core.marked_heading_strength
@@ -1234,7 +1233,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             .entry(name)
                             .or_insert(0) += 1;
                     }
-                    Routed::Renderer(request) => {
+                    Routed::Renderer(mut request) => {
                         if request.kind
                             == ghostex_gx_chat_core::RequestKind::Other(
                                 effects::UNROUTED.to_string(),
@@ -1249,6 +1248,7 @@ fn drive_chat(world: &mut World, key: &str, events: Vec<Event>) {
                             continue;
                         }
                         saves::note_draft_save(world, &session_key, &request);
+                        saves::mark_save_before_message(world, key, &mut request);
                         requests.push(adopt_park_answer(world, key, *request));
                     }
                     // A gesture the core asked to have replayed at itself, which joins this

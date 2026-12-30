@@ -225,6 +225,17 @@ pub(crate) fn is_holding_reports(coordinator: &SessionKey) -> bool {
         .is_some_and(|gate| gate.holding.contains(coordinator))
 }
 
+/// Whether something for `coordinator` waits for its compaction, or it compacts now.
+pub(crate) fn compaction_holds(coordinator: &SessionKey) -> bool {
+    compaction_gate().lock().map_or(true, |gate| {
+        gate.holding.contains(coordinator)
+            || gate
+                .queued_notes
+                .get(coordinator)
+                .is_some_and(|notes| !notes.is_empty())
+    })
+}
+
 /// The most thread notes one compacting coordinator holds; a note past it is refused, so a thread
 /// (or a connected computer) cannot fill memory while the coordinator compacts (security review of
 /// #996, finding 5). Each thread's report still comes when the coordinator is back.

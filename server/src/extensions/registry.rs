@@ -144,6 +144,11 @@ impl ExtensionRegistry {
         Ok(snapshot)
     }
 
+    /// The catalog of the last read that worked, at once and without the network.
+    pub(crate) fn cached_catalog(&self) -> ExtensionResult<ExtensionCatalogSnapshot> {
+        super::catalog::cached_catalog(&self.extensions_dir)
+    }
+
     /// The catalog read in the last [`RECENT_CATALOG_TTL`], or a fresh read that the next Store
     /// requests reuse.
     fn recent_catalog(&self) -> ExtensionResult<ExtensionCatalogSnapshot> {

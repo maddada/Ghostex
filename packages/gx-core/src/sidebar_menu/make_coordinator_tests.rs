@@ -55,6 +55,12 @@ fn labels(items: &[MenuItem]) -> Vec<String> {
 }
 
 fn offers_make_coordinator(row: &SessionRow, is_remote: bool) -> bool {
+    menu_labels(row, is_remote, false)
+        .iter()
+        .any(|label| label == "Make Coordinator")
+}
+
+fn menu_labels(row: &SessionRow, is_remote: bool, has_other_computers: bool) -> Vec<String> {
     let group = group(is_remote);
     let settings = SidebarSettings::from_settings_json(&json!({}), Default::default());
     let catalog = TagCatalog::default();
@@ -65,12 +71,11 @@ fn offers_make_coordinator(row: &SessionRow, is_remote: bool) -> bool {
         catalog: &catalog,
         below: &[],
         has_inactive_threads: false,
+        has_other_computers,
         now_ms: 0,
         group_moves: None,
     };
     labels(&session_menu(&input))
-        .iter()
-        .any(|label| label == "Make Coordinator")
 }
 
 #[test]
@@ -88,4 +93,20 @@ fn a_remote_coordinator_is_not_offered_it_again() {
     let mut coordinator = row("claude");
     coordinator.is_coordinator = true;
     assert!(!offers_make_coordinator(&coordinator, true));
+}
+
+#[test]
+fn a_coordinator_moves_only_where_there_is_another_computer() {
+    let offers = |row: &SessionRow, elsewhere: bool| {
+        menu_labels(row, false, elsewhere)
+            .iter()
+            .any(|label| label == "Move Coordinator…")
+    };
+    let mut coordinator = row("claude");
+    assert!(!offers(&coordinator, true));
+    coordinator.is_coordinator = true;
+    assert!(offers(&coordinator, true));
+    assert!(!offers(&coordinator, false));
+    coordinator.is_chief = true;
+    assert!(!offers(&coordinator, true));
 }

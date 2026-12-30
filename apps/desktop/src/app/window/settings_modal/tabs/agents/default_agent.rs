@@ -2,7 +2,8 @@
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, static_note,
+    ButtonVariant, RowSpec, fitted_select_width, keep_answer, setting_row, settings_button,
+    static_note,
 };
 use super::super::super::model::{DefaultAgentAction, DefaultAgentFacts, SettingsModalCommand};
 use super::super::super::palette::SettingsPalette;
@@ -11,6 +12,7 @@ use super::AgentsTab;
 use super::model::AgentButton;
 use super::roster::lower_first;
 use super::select::DropdownOption;
+use super::still;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
 use std::rc::Rc;
@@ -21,6 +23,10 @@ pub(super) const DEFAULT_AGENT: &str =
 pub(super) const PROMPT_AGENT_LABEL: &str = "Agent for Ghostex's own prompts";
 /// Wide enough for "Last one you picked" beside its logo.
 const CONTROL_WIDTH: f32 = 224.0;
+/// The same in the longest language.
+const CONTROL_WIDTH_MAX: f32 = 300.0;
+/// The logo and its gap.
+const LOGO_ROOM: f32 = 24.0;
 /// How many projects the line under the row names before it counts the rest.
 const NAMED_OTHERS: usize = 3;
 /// A select with this many options gets a search box.
@@ -68,6 +74,15 @@ impl AgentsTab {
                 .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
     }
 
+    /// The saved agent was deleted. The choice stays saved, so Undo brings it back too.
+    pub(super) fn agent_deleted(&self, agent_id: &str) -> bool {
+        !agent_id.is_empty()
+            && self
+                .roster
+                .as_ref()
+                .is_some_and(|roster| !roster.iter().any(|agent| agent.agent_id == agent_id))
+    }
+
     /// How a saved agent reads that the launcher's list left out: that list has no agent that is
     /// off and, while those are hidden, none that only runs in a terminal
     /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
@@ -98,6 +113,7 @@ impl AgentsTab {
                 action,
                 reply: Box::new(move |facts: DefaultAgentFacts, cx| {
                     let _ = page.update(cx, |page, cx| {
+                        keep_answer(still::PAGE, None, still::DEFAULT_AGENT, facts.clone());
                         if page.default_agent_facts != facts {
                             page.default_agent_facts = facts;
                             cx.notify();
@@ -124,9 +140,10 @@ impl AgentsTab {
         let everywhere = values.string("newSessionAgentScope") == "everywhere";
         // An agent that only runs in a terminal can't start a chat while those are hidden, so new
         // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
-        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
+        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs). One that was deleted
+        // has no name to show any more, and new chats do without it as well.
         let terminal_shown = self.terminal_agents_shown(cx);
-        let saved = if self.terminal_agent_hidden(&saved, cx) {
+        let saved = if self.terminal_agent_hidden(&saved, cx) || self.agent_deleted(&saved) {
             String::new()
         } else {
             saved
@@ -191,6 +208,13 @@ impl AgentsTab {
                     .filter(|_| saved.is_empty()),
             },
         );
+        let width = LOGO_ROOM
+            + fitted_select_width(
+                options.iter().map(|option| option.label.as_str()),
+                CONTROL_WIDTH - LOGO_ROOM,
+                CONTROL_WIDTH_MAX - LOGO_ROOM,
+                window,
+            );
         let control = self.dropdown(
             p,
             DEFAULT_AGENT,
@@ -198,7 +222,7 @@ impl AgentsTab {
             Some(&shown),
             "",
             options.len() >= SEARCHABLE_OPTIONS,
-            Some(CONTROL_WIDTH),
+            Some(width),
             false,
             None,
             |page, value, _window, cx| page.pick_default_agent(value, cx),

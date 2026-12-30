@@ -22,6 +22,7 @@
 //! token file once this computer has an owner device.
 
 pub(crate) mod chat_asks;
+pub(crate) mod computer_keys;
 mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod mesh_sign;
@@ -44,6 +45,8 @@ use ghostex_gx_protocol::approval::{
 };
 use serde_json::{Value, json};
 
+#[cfg(not(ghostex_web))]
+pub(crate) use places::{HeldBack, held_back, read_own_ask};
 use places::{approver_places, owner_refusal, page_click_refusal};
 
 use crate::app::helpers::{
@@ -83,6 +86,9 @@ struct OwnerSession {
     /// The `addApproverKey` request enrolling the owner key there waits on (another owner key is
     /// enrolled on that computer): later attempts read it instead of asking again.
     waiting_approval: Option<String>,
+    /// The no that request got, by its id: only for the words on a page ([`read_own_ask`]).
+    #[cfg(not(ghostex_web))]
+    refused_ask: Option<(String, HeldBack)>,
     /// That request was denied or lapsed: no more asking there on this app's own (at connect, in
     /// the background) until the app restarts.
     gave_up: bool,
@@ -289,8 +295,8 @@ fn is_door_call(path: &str, params: &Value) -> bool {
     }
 }
 
-/// Share link's "Keep a copy online" and a page's Send to Claude, which gxserver takes from the
-/// user's own click only (`makes_owner_clicks` in server/src/security/policy.rs).
+/// Share link's "Keep a copy online", a page's Send to Claude and a project's leads switch, which
+/// gxserver takes from the user's own click only (`makes_owner_clicks` in server/src/security/policy.rs).
 ///
 /// CDXC:Sharing 2026-12-29 FIX:
 /// 15.0.0 sent both with the token file, so with a phone paired the user's own click was refused: "Only you, from Ghostex on your computer or phone, can put a page online." They need the owner session here and their routes in gxserver's `DOOR_SESSION_ENDPOINTS`; with only one of the two they fail for everyone.
@@ -301,6 +307,9 @@ fn is_page_click(path: &str, params: &Value) -> bool {
                 && params.get("online") == Some(&Value::Bool(true))
         }
         "/api/sendPageToClaude" => true,
+        // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
+        // session alone (server/src/agents/lead_links/project_switch.rs).
+        "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),
         _ => false,
     }
 }
@@ -2633,7 +2642,7 @@ mod door_call_tests {
     /// What gxserver takes from the user's own click only goes with the owner session; a plain
     /// share link and reading the shares go as every other call.
     #[test]
-    fn putting_a_page_online_or_sending_it_to_claude_goes_as_the_owner() {
+    fn the_users_own_clicks_go_as_the_owner() {
         let page = |online| json!({ "op": "createPage", "pageId": "p", "online": online });
         assert!(is_door_call("/api/sharing", &page(true)));
         assert!(is_door_call(
@@ -2642,5 +2651,8 @@ mod door_call_tests {
         ));
         assert!(!is_door_call("/api/sharing", &page(false)));
         assert!(!is_door_call("/api/sharing", &json!({ "op": "read" })));
+        let leads = |op| json!({ "op": op, "projectId": "P1", "on": true });
+        assert!(is_door_call("/api/projectLeads", &leads("set")));
+        assert!(!is_door_call("/api/projectLeads", &leads("list")));
     }
 }

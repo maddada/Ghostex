@@ -19,16 +19,19 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     reorder_handle, reorder_order, reorder_row, reorder_scroll_container, settings_icon,
-    settings_section, switch_control, wrapped_tooltip_text,
+    settings_section, switch_control, waiting_bar, wrapped_tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::ghost_icon_button;
+use super::cli::{cli_definition, ghost_icon_button, update_button_width};
 use super::icons;
 use super::logos::agent_icon_tile;
 use super::model::{AgentButton, HookStatus, hook_agent_id, last_used_label, supports_accept_all};
-use super::row_controls::{ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_PERMISSION_WIDTH};
+use super::row_controls::{
+    ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_MODEL_WIDTH_LEAST, ROW_PERMISSION_WIDTH,
+};
+use super::status::RowProblem;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -50,16 +53,86 @@ fn custom_tag_color(p: &SettingsPalette) -> gpui::Rgba {
     }
 }
 
-/// Below this width of the list the two dropdowns take a line of their own: beside them and Update
-/// a version needs what is left.
+/// Below this width of the list the two dropdowns take a line of their own.
 const WIDE_LIST: f32 = 820.0;
+/// What a row holds beside its name, its button and the two dropdowns: borders, sides, grip,
+/// logo, switch, arrow and gaps.
+const ROW_AROUND: f32 = 246.0;
+/// The least room for a name ("Antigravity"); its versions then stand on two lines.
+const ROW_NAME_ROOM: f32 = 74.0;
+/// A row's name, a line of its second line, and a row with one of them.
+const NAME_LINE: f32 = 20.0;
+const NOTE_LINE: f32 = 18.5714;
+const ROW_HEIGHT: f32 = 67.0;
+/// About "Version 2.1.267".
+pub(super) const WAITING_NOTE: f32 = 92.0;
 /// The logo tile of a row and what is left of it, which the second line starts under.
 const NARROW_INDENT: f32 = 94.0;
 
+/// Where a row's two dropdowns stand and how wide they are, the same for every row.
+#[derive(Clone, Copy)]
+pub(super) struct RowLayout {
+    list: Option<gpui::Pixels>,
+    /// The room of the widest button.
+    button: f32,
+    /// On a line of their own.
+    narrow: bool,
+    model: f32,
+    permission: f32,
+}
+
+impl RowLayout {
+    /// The model takes its whole width where the name, the row's button (`button`) and what the
+    /// agent may do leave it; they move below the name only where its least width has no room
+    /// either.
+    fn new(list: Option<gpui::Pixels>, button: f32, permission: f32) -> Self {
+        let layout = |narrow, model| Self {
+            list,
+            button,
+            narrow,
+            model,
+            permission,
+        };
+        let Some(width) = list.map(f32::from) else {
+            return layout(false, ROW_MODEL_WIDTH);
+        };
+        let fits = |model: f32| width - ROW_AROUND - button - permission - model >= ROW_NAME_ROOM;
+        if width < WIDE_LIST || !fits(ROW_MODEL_WIDTH_LEAST) {
+            layout(true, ROW_MODEL_WIDTH)
+        } else if fits(ROW_MODEL_WIDTH) {
+            layout(false, ROW_MODEL_WIDTH)
+        } else {
+            layout(false, ROW_MODEL_WIDTH_LEAST)
+        }
+    }
+
+    /// The room of a row's words beside a button this wide and both dropdowns.
+    pub(super) fn least_words(list: Option<gpui::Pixels>, button: f32, permission: f32) -> f32 {
+        Self::new(list, button, permission).words(Some(button), true, true)
+    }
+
+    /// The room of a row's words beside its button (`None` without one) and its dropdowns.
+    fn words(self, button: Option<f32>, model: bool, menus: bool) -> f32 {
+        let list = self.list.map_or(0.0, f32::from);
+        let mut room = list - ROW_AROUND - button.unwrap_or(-ROW_CONTROL_GAP);
+        if !self.narrow && menus {
+            room -= self.permission + if model { self.model } else { -ROW_CONTROL_GAP };
+        }
+        room
+    }
+}
+
 /// A row's second line, and what its tooltip says.
+#[derive(Default)]
 pub(super) struct RowNote {
     pub(super) line: String,
     pub(super) words: String,
+    /// What is left of `line` where all of it has no room.
+    pub(super) start: Option<String>,
+    /// As many lines as the row has room for on this visit (still.rs); at most two without it.
+    pub(super) lines: Option<usize>,
+    /// The words are still being read: a quiet bar stands in for them.
+    pub(super) waiting: bool,
 }
 
 impl From<String> for RowNote {
@@ -67,22 +140,38 @@ impl From<String> for RowNote {
         Self {
             words: line.clone(),
             line,
+            ..Self::default()
         }
     }
 }
 
 impl RowNote {
-    /// `note` with `more` behind it, or `more` alone.
-    fn joined(note: Option<Self>, more: &str) -> Self {
-        match note {
-            Some(note) => Self {
-                line: format!("{} · {more}", note.line),
-                words: format!("{} · {more}", note.words),
-            },
-            None => more.to_string().into(),
+    pub(super) fn waiting() -> Self {
+        Self {
+            waiting: true,
+            ..Self::default()
         }
     }
+
+    /// `parts` behind each other. The problem is what is left where not all of them have room.
+    pub(super) fn of(parts: Vec<NotePart>) -> Option<Self> {
+        let joined = |text: fn(&Self) -> &str| {
+            let texts: Vec<&str> = parts.iter().map(|(_, note)| text(note)).collect();
+            texts.join(" · ")
+        };
+        let problem = parts.iter().find(|(part, _)| *part == PROBLEM);
+        (!parts.is_empty()).then(|| Self {
+            line: joined(|note| &note.line),
+            words: joined(|note| &note.words),
+            start: problem.map(|(_, note)| note.line.clone()),
+            ..Self::default()
+        })
+    }
 }
+
+/// One thing a row's second line says, and its name in still.rs `hold_note`.
+pub(super) type NotePart = (&'static str, RowNote);
+const PROBLEM: &str = "problem";
 
 /// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
 pub(super) fn lower_first(text: &str) -> String {
@@ -115,6 +204,7 @@ impl AgentsTab {
         if self.open_agent.take().is_some() {
             self.cli_close_page();
         }
+        self.held.own_page = None;
         self.program_details = false;
         self.open_menu = None;
     }
@@ -138,16 +228,10 @@ impl AgentsTab {
 
     /// The agents of the list on this pass: every listed one but those under Needs you.
     pub(super) fn listed_agents(&mut self, cx: &Context<Self>) -> Vec<AgentButton> {
-        let agents = self.ordered_agents(cx);
-        let status = self.local_hook_status(cx);
-        let broken: Vec<String> = self
-            .problems(&agents, status.as_ref(), self.hook_status_loading)
+        let broken = self.needs_you(cx).agents;
+        self.ordered_agents(cx)
             .into_iter()
-            .map(|(agent, _)| agent.agent_id)
-            .collect();
-        agents
-            .into_iter()
-            .filter(|agent| !broken.contains(&agent.agent_id))
+            .filter(|agent| !agent.enabled || !broken.contains(&agent.agent_id))
             .collect()
     }
 
@@ -163,6 +247,7 @@ impl AgentsTab {
         let any_listed = !self.ordered_agents(cx).is_empty();
         let agents = self.listed_agents(cx);
         let unlisted = self.unlisted_agents(cx);
+        let pending = self.roster_pending(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(tidy) = self.render_tidy_up(p, &all, cx) {
             rows.push(tidy);
@@ -170,13 +255,25 @@ impl AgentsTab {
         // No agent on: a notice card in the list's place.
         // A Settings search shows only matching rows, so the card waits until the search is cleared.
         let searching = self.store.read(cx).is_searching();
-        let notice = (!any_listed && !searching)
+        let notice = (!any_listed && !searching && !pending)
             .then(|| self.render_no_agents_notice(p, !unlisted.is_empty(), cx));
-        let narrow = self
-            .list_width
-            .get()
-            .is_some_and(|width| f32::from(width) < WIDE_LIST);
-        if !agents.is_empty() {
+        let permission_width = self.permission_width(
+            agents.iter().filter(|agent| agent.enabled),
+            ROW_PERMISSION_WIDTH,
+            window,
+            cx,
+        );
+        let button = if pending {
+            update_button_width(window)
+        } else {
+            self.held_button_room(&agents, status.as_ref(), loading, window, cx)
+        };
+        let layout = RowLayout::new(self.list_width.get(), button, permission_width);
+        if pending {
+            // The card as high as the rows known so far, until the list is.
+            let height = ROW_HEIGHT * agents.len().max(1) as f32;
+            rows.push(div().w_full().h(px(height)).into_any_element());
+        } else if !agents.is_empty() {
             let handle = self
                 .store
                 .update(cx, |store, _| store.scroll_handle(SettingsTabId::Agents));
@@ -191,7 +288,7 @@ impl AgentsTab {
                     index,
                     status.as_ref(),
                     loading,
-                    narrow,
+                    layout,
                     window,
                     cx,
                 );
@@ -217,7 +314,7 @@ impl AgentsTab {
             rows.push(list.into_any_element());
         }
         // The dropdowns' column names, over them while they sit on the row.
-        let columns = (!narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
+        let columns = (!layout.narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
             let column = |label: &'static str, width: f32| {
                 div()
                     .w(px(width))
@@ -230,8 +327,8 @@ impl AgentsTab {
             h_flex()
                 .gap(px(ROW_CONTROL_GAP))
                 .pr(px(COLUMNS_END))
-                .child(column("Model", ROW_MODEL_WIDTH))
-                .child(column("What it may do", ROW_PERMISSION_WIDTH))
+                .child(column("Model", layout.model))
+                .child(column("What it may do", layout.permission))
                 .into_any_element()
         });
         let section = settings_section(p, "Your agents", None, columns, rows);
@@ -248,9 +345,8 @@ impl AgentsTab {
                     let Some(now) = bounds.first().map(|bounds| bounds.size.width) else {
                         return;
                     };
-                    let is_narrow = |width: gpui::Pixels| f32::from(width) < WIDE_LIST;
-                    let before = width.replace(Some(now));
-                    if before.is_some_and(is_narrow) != is_narrow(now) {
+                    // The rows are measured at their real width before an answer comes.
+                    if width.replace(Some(now)) != Some(now) {
                         let page = page.clone();
                         cx.defer(move |cx| {
                             let _ = page.update(cx, |_, cx| cx.notify());
@@ -325,6 +421,9 @@ impl AgentsTab {
                 v_flex()
                     .flex_1()
                     .min_w_0()
+                    // A row is as high with one line as with two.
+                    .min_h(px(NAME_LINE + NOTE_LINE))
+                    .justify_center()
                     .child(
                         h_flex()
                             .min_w_0()
@@ -337,24 +436,33 @@ impl AgentsTab {
                                     .whitespace_nowrap()
                                     .text_ellipsis()
                                     .text_size(px(14.0))
-                                    .line_height(px(20.0))
+                                    .line_height(px(NAME_LINE))
                                     .text_color(hsla(p.foreground))
                                     .child(name.to_string()),
                             )
                             .children(tag),
                     )
                     .children(note.map(|note| {
+                        if note.waiting {
+                            return waiting_bar(p, WAITING_NOTE, NOTE_LINE).into_any_element();
+                        }
                         div()
                             .id(SharedString::from(format!("agent-row-subtitle-{agent_id}")))
                             .min_w_0()
                             .overflow_hidden()
-                            .line_clamp(2)
+                            .line_clamp(note.lines.unwrap_or(2))
+                            .when_some(note.lines, |this, lines| {
+                                this.h(px(NOTE_LINE * lines as f32))
+                            })
                             .text_ellipsis()
                             .text_size(px(13.0))
-                            .line_height(px(18.5714))
+                            .line_height(px(NOTE_LINE))
                             .text_color(hsla(p.muted))
-                            .tooltip(wrapped_tooltip_text(note.words))
+                            .when(!note.words.is_empty(), |this| {
+                                this.tooltip(wrapped_tooltip_text(note.words))
+                            })
                             .child(tr_text(note.line))
+                            .into_any_element()
                     })),
             )
             .into_any_element()
@@ -409,13 +517,13 @@ impl AgentsTab {
     }
 
     /// The row's second line: what a custom agent is, or the version of a built-in one and the
-    /// newer one that is out.
+    /// newer one that is out. The version is last, as it is what comes last.
     fn row_note(
         &mut self,
         agent: &AgentButton,
         cli_agent: &str,
         cx: &mut Context<Self>,
-    ) -> Option<RowNote> {
+    ) -> Vec<NotePart> {
         if !agent.enabled {
             let off = match &agent.last_used_at {
                 Some(at) => format!(
@@ -425,15 +533,12 @@ impl AgentsTab {
                 ),
                 None => "Off".to_string(),
             };
-            return Some(off.into());
+            return vec![("off", off.into())];
         }
         if !agent.is_default {
             if agent.terminal_only && !self.terminal_agents_shown(cx) {
-                return Some(
-                    "Runs only in a terminal, and Settings > General hides those"
-                        .to_string()
-                        .into(),
-                );
+                let hidden = "Runs only in a terminal, and Settings > General hides those";
+                return vec![("hidden", hidden.to_string().into())];
             }
             let works_like = match agent.icon.as_deref() {
                 Some("acp") => "Any ACP agent".to_string(),
@@ -448,20 +553,24 @@ impl AgentsTab {
                         .unwrap_or_else(|| "No command yet".to_string()),
                 },
             };
-            return Some(works_like.into());
+            return vec![("works like", works_like.into())];
         }
-        let mut note = self.cli_version_note(cli_agent);
+        let mut parts: Vec<NotePart> = Vec::new();
         if agent.terminal_only {
-            note = Some(RowNote::joined(note, ghostex_i18n::tr("Terminal only")));
+            let words = ghostex_i18n::tr("Terminal only").to_string();
+            parts.push(("terminal", words.into()));
         }
         let memory_on = super::memory::memory_agent(&agent.agent_id).is_some_and(|memory_agent| {
             self.ensure_memory_status(cx);
             self.memory_warning(memory_agent)
         });
         if memory_on {
-            note = Some(RowNote::joined(note, ghostex_i18n::tr("Memory is on")));
+            let words = ghostex_i18n::tr("Memory is on").to_string();
+            parts.push(("memory", words.into()));
         }
-        note
+        let version = self.cli_version_note(cli_agent);
+        parts.extend(version.map(|version| ("version", version)));
+        parts
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -472,46 +581,36 @@ impl AgentsTab {
         index: usize,
         status: Option<&HookStatus>,
         loading: bool,
-        narrow: bool,
+        layout: RowLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let narrow = layout.narrow;
         let agent_id = agent.agent_id.clone();
         let cli_agent = self.cli_agent_id(agent);
         let name = agent.name.clone();
-        let grip = reorder_handle(
-            p,
-            LIST,
-            index,
-            name.clone(),
-            div()
-                .size(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .hover(|this| {
-                    this.bg(hsla(if p.light {
-                        rgb(0xf1f1f1)
-                    } else {
-                        css_fade(rgb(0x262626), 0.5)
-                    }))
-                })
-                .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted))
-                .into_any_element(),
-        );
-        let note = self.row_note(agent, &cli_agent, cx);
-        let main = self.agent_row_name(
-            p,
-            &agent_id,
-            &name,
-            agent.icon.as_deref(),
-            custom_tag(p, agent),
-            note,
-            !agent.enabled,
-            cx,
-        );
+        let waits = self.list_waits().is_some();
+        let grip = div()
+            .size(px(28.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted));
+        let grip = if waits {
+            grip.flex_shrink_0().opacity(0.5).into_any_element()
+        } else {
+            let grip = grip.hover(|this| {
+                this.bg(hsla(if p.light {
+                    rgb(0xf1f1f1)
+                } else {
+                    css_fade(rgb(0x262626), 0.5)
+                }))
+            });
+            reorder_handle(p, LIST, index, name.clone(), grip.into_any_element())
+        };
         let row_status = self.render_row_status(p, agent, status, loading, cx);
+        let mut has_model = false;
         let pickers = agent.enabled.then(|| {
             // Side by side on a line of their own, else under their column names.
             let slot = |width: f32, control: Option<AnyElement>| {
@@ -520,13 +619,14 @@ impl AgentsTab {
                     .when(!narrow, |this| this.w(px(width)).flex_shrink_0())
                     .children(control)
             };
-            let model = match self.model_control(p, agent, ROW_MODEL_WIDTH, false, window, cx) {
+            let model = match self.model_control(p, agent, layout.model, false, window, cx) {
                 Some(super::row_controls::ModelControl::Pick { control, .. }) => Some(control),
                 _ => None,
             };
             let permission = (agent.icon.as_deref() != Some("acp")
                 && supports_accept_all(&agent.agent_id, agent.icon.as_deref()))
-            .then(|| self.permission_control(p, agent, ROW_PERMISSION_WIDTH, window, cx));
+            .then(|| self.permission_control(p, agent, layout.permission, window, cx));
+            has_model = model.is_some();
             let empty = model.is_none() && permission.is_none();
             // Without a model the version line gets its room; What it may do keeps its own, so a
             // model stays under its column's name. With neither, the line gets both.
@@ -537,13 +637,45 @@ impl AgentsTab {
                         this.w_full().flex_wrap().pl(px(NARROW_INDENT)).pb(px(12.0))
                     })
                     .when(!narrow, |this| this.flex_shrink_0())
-                    .children(model.map(|model| slot(ROW_MODEL_WIDTH, Some(model))))
+                    .children(model.map(|model| slot(layout.model, Some(model))))
                     .when(!narrow || permission.is_some(), |this| {
-                        this.child(slot(ROW_PERMISSION_WIDTH, permission))
+                        this.child(slot(layout.permission, permission))
                     })
             })
         });
         let pickers = pickers.flatten();
+        let problem = self.row_problem(agent, status, loading);
+        let mut parts = self.row_note(agent, &cli_agent, cx);
+        if let Some(word) = self.row_problem_word(agent, status, loading) {
+            parts.insert(0, (PROBLEM, word.to_string().into()));
+        }
+        let mut note = self.hold_note(&agent_id, parts);
+        if agent.enabled {
+            let button = (!row_status.is_empty()).then(|| match problem {
+                Some(RowProblem::HookOff { .. }) => layout.button,
+                _ => update_button_width(window),
+            });
+            let room = layout.words(button, has_model, pickers.is_some());
+            note = match note.or_else(|| self.note_to_come(agent, &cli_agent, cx)) {
+                // An agent without a program Ghostex knows has no second line.
+                None if cli_definition(&cli_agent).is_none() => {
+                    self.hold_no_lines(&agent_id);
+                    None
+                }
+                // With nothing to say yet it stays empty: the name is where it will be over words.
+                note => self.hold_lines(&agent_id, note.unwrap_or_default(), room, window),
+            };
+        }
+        let main = self.agent_row_name(
+            p,
+            &agent_id,
+            &name,
+            agent.icon.as_deref(),
+            custom_tag(p, agent),
+            note,
+            !agent.enabled,
+            cx,
+        );
         let switch = self.agent_switch(p, agent, cx);
         let arrow = self.agent_row_arrow(p, &agent_id, &name, cx);
         let hover = p.raised_hover;

@@ -42,19 +42,7 @@ impl AccountsTab {
         }) else {
             return;
         };
-        let name = account.name();
-        let mut draft = EditorDraft {
-            name: name.clone(),
-            saved_name: name,
-            indicator: account.indicator(),
-            remove: false,
-            advanced: false,
-            editing: false,
-            confirm_reset: None,
-            reset_busy: false,
-            reset_notice: None,
-            swap_target: String::new(),
-        };
+        let mut draft = EditorDraft::new(&account);
         apply(&mut draft);
         self.editors.insert(id.to_string(), draft);
     }

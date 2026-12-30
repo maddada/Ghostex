@@ -35,7 +35,7 @@ mod codex;
 mod latest;
 
 #[path = "session_chat_rewind_native.rs"]
-mod native;
+pub(crate) mod native;
 
 #[path = "session_chat_rewind_step.rs"]
 mod step;
@@ -203,7 +203,7 @@ fn agent_busy(message: impl Into<String>) -> DomainStateError {
 fn before_compaction() -> DomainStateError {
     DomainStateError {
         code: "beforeCompaction",
-        message: "Claude Code can't go back this far, because this message was compacted before Claude Code last started. Pick a later message.".to_string(),
+        message: "Claude Code can't go back this far, because this message was compacted before Claude Code last started. Pick a later message, or use Fork from here.".to_string(),
     }
 }
 

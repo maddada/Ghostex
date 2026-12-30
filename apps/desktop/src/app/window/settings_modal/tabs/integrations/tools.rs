@@ -60,6 +60,13 @@ pub(super) struct ManagedToolsState {
 }
 
 impl ManagedToolsState {
+    /// The first answer is on its way.
+    pub(super) fn reading(&self) -> bool {
+        self.tools.is_none() && self.error.is_none()
+    }
+}
+
+impl ManagedToolsState {
     pub(super) fn confirming_uninstall(&self, beads_on: bool) -> bool {
         self.confirm_uninstall
             .as_deref()

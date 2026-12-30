@@ -182,7 +182,7 @@ pub struct PanelsState {
     /// Presses on the row of a suggestion gxserver has not answered for yet, by the suggestion's id
     /// lowercased (`extras::suggestion_queue::press`).
     pub queueing_presses: Vec<(String, crate::action::UserAction)>,
-    /// Live page submissions (`Send to agent`, `Submit`, `Seen`, `Archive`) started on
+    /// Live page submissions (`Send`, `Seen`, `Archive`) started on
     /// this client, keyed by lowercased `pageId`: hides the page across Inbox, Work panel, Catch
     /// up, Open Questions, and transcript in the same frame and holds until server confirms or
     /// rolls back cleanly on terminal failure.
@@ -379,7 +379,7 @@ pub struct PendingSecretCall {
     pub kind: String,
 }
 
-/// An optimistic Live page submission (Send to agent, Submit, Seen/Archive).
+/// An optimistic Live page submission (Send, Seen/Archive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPageSubmit {
     pub seen_only: bool,

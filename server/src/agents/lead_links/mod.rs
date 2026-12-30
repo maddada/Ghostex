@@ -28,17 +28,19 @@
 //! still no Link menu item.
 //!
 //! CDXC:LeadLinks 2026-12-16 DECISION:
-//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs).
+//! User (Q1720, after the leads vs Coordinator v2 comparison for GitHub #1697): "Keep and grow". Lead links stay a supported second way beside coordinators, not frozen or retired: what lead users ask for can be added. Agents still use them only when the user says "use ghostex leads command" (CDXC:LeadLinks 2026-12-16 in ghostex_cli/agents/command.rs), or enabled leads for their project in its settings (2026-12-29 in project_switch.rs).
 //! SEE-ALSO: server/src/server/lead_runtime.rs (the watcher), server/src/storage/migrations/0084_lead_links.sql,
 //! server/src/ghostex_cli/agents/guide_leads.md, packages/gx-core/src/sidebar_view/rows.rs (nesting).
 
 mod consent;
 mod held;
+mod project_switch;
 mod records;
 mod remote;
 
 pub(crate) use consent::*;
 pub(crate) use held::*;
+pub(crate) use project_switch::*;
 pub(crate) use records::*;
 pub(crate) use remote::*;
 
@@ -1172,7 +1174,7 @@ pub fn handle_lead_links_endpoint(
                 let mut above = leads_above(db, lead)?;
                 above.reverse();
                 result["reportsTo"] = json!(above.iter().map(entry).collect::<Vec<_>>());
-                result["leadEnabled"] = json!(is_lead_enabled(db, lead));
+                result["leadEnabled"] = json!(is_lead_enabled(db, lead) || project_allows_leads(db, &lead.0)?);
             }
             Ok(LeadLinksOutput {
                 result,

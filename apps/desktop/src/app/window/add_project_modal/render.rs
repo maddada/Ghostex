@@ -1641,7 +1641,7 @@ impl GpuiAddProjectModalWindow {
                 options,
                 self.machine_id.as_deref().unwrap_or_default(),
                 ComputerDropdownLook {
-                    disabled: self.busy.is_some(),
+                    disabled: self.busy.is_some().into(),
                     open_now,
                     ..ComputerDropdownLook::default()
                 },

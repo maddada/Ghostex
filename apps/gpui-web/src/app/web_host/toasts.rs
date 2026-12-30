@@ -18,7 +18,7 @@ use crate::app::window::toast::{
 #[derive(Default)]
 pub(crate) struct WebToasts {
     toasts: Vec<GpuiAppToast>,
-    view: Option<Entity<GpuiAppToastWindow>>,
+    pub(super) view: Option<Entity<GpuiAppToastWindow>>,
     id_counter: u64,
     epoch: u64,
 }
@@ -120,6 +120,14 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+    }
+
+    /// The web build shows no "Closed" notice, so there is none to take back.
+    pub(crate) fn sidebar_undo_drop_close(
+        &mut self,
+        _session: &ghostex_gx_core::SessionKey,
+        _cx: &mut Context<Self>,
+    ) {
     }
 
     /// The web build records no Undo of its own for list actions.
@@ -349,12 +357,13 @@ impl GhostexGpuiApp {
         }
         let state = &mut self.web_host.toasts;
         GpuiAppToastWindow::sync_view(&mut state.view, state.toasts.clone(), cx);
+        self.hand_toasts_to_settings(self.web_host.toasts.view.clone(), cx);
     }
 
     /// The page's toasts above the controls of the chat they came from or the open chat, or at
     /// the bottom centre with no chat drawn (window/toast/placement.rs, as the desktop places them).
     pub(crate) fn render_web_toasts(&self) -> Option<AnyElement> {
-        let view = self.web_host.toasts.view.clone()?;
+        let view = self.toasts_for_main_window(&self.web_host.toasts.view)?;
         let mut chats = Vec::new();
         if let Some(open) = self.web_visible_session()
             && let Some((_, chat)) = self.native_chats.get(open)

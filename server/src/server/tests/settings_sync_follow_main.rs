@@ -6,6 +6,7 @@
 use std::fs;
 
 use super::*;
+use ghostex_settings_catalog::ToJson as _;
 use tokio::time::{timeout, Duration};
 
 pub(super) struct Computer {
@@ -125,6 +126,49 @@ impl Computer {
 
     async fn status(&self) -> Value {
         self.call("/api/readSettingsSync", json!({})).await
+    }
+
+    /// About > Reset all settings, as the app does it (tabs/about/reset.rs).
+    async fn reset(&self) {
+        let answer = self.call("/api/stopSettingsSync", json!({})).await;
+        self.save_defaults(answer["stopped"].as_bool().expect("an answer"));
+    }
+
+    /// The one save of a reset: every setting's default, and the Sync switches off with `sync_off`.
+    fn save_defaults(&self, sync_off: bool) {
+        let mut settings = self.settings();
+        for (key, value) in settings.as_object_mut().expect("settings") {
+            if let Some(default) = ghostex_settings_catalog::default_value(key) {
+                *value = default.to_json().to_value();
+            }
+        }
+        for category in ghostex_gx_core::settings_sync::SYNC_CATEGORIES {
+            let key = category.setting_key;
+            settings[key] = json!(!sync_off && default_of(key) == json!(true));
+        }
+        self.write(settings);
+    }
+
+    /// The Sync switches this computer's settings file doesn't say are off.
+    fn not_off(&self) -> Vec<&'static str> {
+        let settings = self.settings();
+        ghostex_gx_core::settings_sync::SYNC_CATEGORIES
+            .iter()
+            .filter(|category| category.available)
+            .map(|category| category.setting_key)
+            .filter(|key| settings.get(*key) != Some(&json!(false)))
+            .collect()
+    }
+
+    /// gxserver starts again on the same files.
+    async fn restart(&mut self) {
+        self.state = test_app_state_for(self.state.paths.clone(), self.id);
+        let (send, app) = self.state.event_hub.client_channel();
+        self.state
+            .event_hub
+            .register_renderer_client("renderer-follow-main", send)
+            .await;
+        self.app = app;
     }
 }
 
@@ -476,6 +520,28 @@ async fn a_computer_nobody_heard_from_stops_everything_else_from_turning_on_by_i
 }
 
 #[tokio::test]
+async fn right_after_a_switch_went_off_the_main_computer_is_the_one_not_heard_from() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({}))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+    let mut off = laptop.settings();
+    off["syncEverythingElse"] = json!(false);
+    laptop.write(off);
+
+    let asked = json!({ "switches": ["syncEverythingElse"] });
+    let preview = laptop.call("/api/previewSettingsSync", asked.clone()).await;
+    assert_eq!(preview["main"]["known"], json!(true));
+    assert_eq!(preview["categories"][0]["mainKnown"], json!(false));
+
+    meet(&mut main, &mut laptop).await;
+    let preview = laptop.call("/api/previewSettingsSync", asked).await;
+    assert_eq!(preview["categories"][0]["mainKnown"], json!(true));
+    changes(&preview, "S2b");
+}
+
+#[tokio::test]
 async fn without_a_main_computer_everything_else_stays_on_each_computer() {
     let on = |copy: bool| existing(json!({ "chatCopyOnSelect": copy, "syncEverythingElse": true }));
     let mut one = Computer::new("S1a", on(true)).await;
@@ -591,4 +657,251 @@ async fn a_refused_go_back_changes_nothing_on_any_computer() {
     assert!(words(&laptop).contains("My own words."));
     assert_eq!(main.settings()["completionSound"], json!("glass"));
     assert!(words(&main).contains("The office's words."));
+}
+
+// About > Reset all settings (follow_main.rs `stop_sharing`). One setting of Everything else, one of
+// Sidebar organization, one that always syncs, and one that belongs to each computer.
+const COPY: &str = "chatCopyOnSelect";
+const EMPTY: &str = "sidebarHideProjectsWithoutSessions";
+const SENDS: &str = "chatEnterSends";
+const LEVEL: &str = "agentPermissionLevel";
+
+fn default_of(key: &str) -> Value {
+    ghostex_settings_catalog::default_value(key)
+        .unwrap_or_else(|| panic!("{key} has a default"))
+        .to_json()
+        .to_value()
+}
+
+fn changed(key: &str) -> Value {
+    json!(default_of(key) != json!(true))
+}
+
+fn assert_kept(computer: &Computer, name: &str) {
+    let settings = computer.settings();
+    assert_eq!(settings[COPY], changed(COPY), "{name}: Everything else");
+    assert_eq!(settings[EMPTY], changed(EMPTY), "{name}: the sidebar");
+}
+
+fn assert_reset(computer: &Computer, name: &str) {
+    let settings = computer.settings();
+    for key in [COPY, EMPTY, SENDS] {
+        // A setting the file doesn't have is at its default.
+        let value = settings
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| default_of(key));
+        assert_eq!(value, default_of(key), "{name}: {key}");
+    }
+}
+
+/// A main computer with settings of its own in every kind of group.
+async fn main_with_settings() -> Computer {
+    Computer::new(
+        "S1a",
+        existing(json!({
+            "syncSpaces": true, "syncBoosts": true, LEVEL: "risky",
+            COPY: changed(COPY), EMPTY: changed(EMPTY), SENDS: changed(SENDS),
+        })),
+    )
+    .await
+}
+
+async fn turn_on_everything_else(main: &Computer) {
+    main.call(
+        "/api/turnOnSettingsSync",
+        json!({ "switches": ["syncEverythingElse"] }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_reset_while_the_main_computer_is_away_changes_only_what_always_syncs() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    let mut desk = Computer::new("S3c", existing(json!({ LEVEL: "all" }))).await;
+    follow(&mut main, &mut laptop).await;
+    follow_too(&mut main, &mut desk).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+    meet(&mut main, &mut desk).await;
+    for (computer, name) in [(&laptop, "the laptop"), (&desk, "the desk")] {
+        assert_kept(computer, name);
+        assert_eq!(computer.settings()[SENDS], changed(SENDS), "{name}");
+    }
+
+    // The main computer is away. The laptop is reset, and the desk's user changes a setting.
+    laptop.reset().await;
+    let mut own = desk.settings();
+    own["chatTypeToReply"] = changed("chatTypeToReply");
+    desk.write(own);
+    meet(&mut laptop, &mut desk).await;
+    assert_kept(&desk, "the desk, while the main one is away");
+    assert_eq!(desk.settings()[SENDS], default_of(SENDS), "always syncs");
+    assert_eq!(desk.not_off(), Vec::<&str>::new());
+
+    // It is back, and meets the others in turn: nothing follows again.
+    for _ in 0..2 {
+        meet(&mut main, &mut desk).await;
+        meet(&mut main, &mut laptop).await;
+        meet(&mut laptop, &mut desk).await;
+    }
+    assert_kept(&main, "the main one");
+    assert_kept(&desk, "the desk");
+    assert_reset(&laptop, "the laptop");
+    for computer in [&main, &laptop, &desk] {
+        assert_eq!(computer.not_off(), Vec::<&str>::new(), "{}", computer.id);
+    }
+    assert_eq!(main.settings()[LEVEL], json!("risky"));
+    assert_eq!(desk.settings()[LEVEL], json!("all"));
+    assert_eq!(
+        desk.settings()["chatTypeToReply"],
+        changed("chatTypeToReply"),
+        "what was changed on the desk meanwhile"
+    );
+    // Later choices stay where they are made.
+    let mut later = main.settings();
+    later[COPY] = default_of(COPY);
+    main.write(later);
+    meet(&mut main, &mut desk).await;
+    assert_kept(&desk, "the desk, later");
+}
+
+#[tokio::test]
+async fn a_reset_just_after_a_switch_went_on_elsewhere_sends_no_defaults() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({}))).await;
+    follow(&mut main, &mut laptop).await;
+    // The laptop hears that Everything else is on for everyone, but its file doesn't say so yet.
+    turn_on_everything_else(&main).await;
+    // An open app saves right away. This test says nothing about an app that takes long to answer:
+    // saved after the laptop's reset, that switch counts as a new edit and turns on again.
+    main.app_saves().await;
+    let from_main = exchange(&main, &laptop, json!([])).await;
+    exchange(&laptop, &main, from_main).await;
+    laptop.app_saves_nothing().await;
+    assert_ne!(laptop.settings()["syncEverythingElse"], json!(true));
+
+    laptop.reset().await;
+    meet(&mut main, &mut laptop).await;
+    assert_kept(&main, "the main one");
+    assert_reset(&laptop, "the laptop");
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_reset_without_a_main_computer_leaves_the_other_one_its_sidebar() {
+    let mut desk = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    decided_long_ago(&desk);
+    decided_long_ago(&laptop);
+    meet(&mut desk, &mut laptop).await;
+    assert_eq!(laptop.settings()[EMPTY], changed(EMPTY), "shared before");
+
+    laptop.reset().await;
+    meet(&mut desk, &mut laptop).await;
+    assert_kept(&desk, "the desk");
+    assert_eq!(desk.settings()["syncSpaces"], json!(true), "its own switch");
+    assert_eq!(desk.settings()[SENDS], default_of(SENDS), "always syncs");
+    assert_reset(&laptop, "the laptop");
+    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_reset_of_the_main_computer_leaves_the_others_their_settings_also_after_a_restart() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+    assert_kept(&laptop, "the laptop, before");
+
+    main.reset().await;
+    main.restart().await;
+    meet(&mut main, &mut laptop).await;
+    main.restart().await;
+    laptop.restart().await;
+    meet(&mut main, &mut laptop).await;
+    assert_kept(&laptop, "the laptop");
+    assert_reset(&main, "the main one");
+    assert_eq!(main.not_off(), Vec::<&str>::new());
+    assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_new_installs_switches_are_written_as_off_also_when_the_defaults_never_come() {
+    // Every switch is on without being in the file: a new install.
+    let own = json!({ COPY: changed(COPY), EMPTY: changed(EMPTY) });
+    let mut one = Computer::new("S1a", own).await;
+    let mut other = Computer::new("S2b", json!({})).await;
+    meet(&mut one, &mut other).await;
+    assert_ne!(one.not_off(), Vec::<&str>::new());
+
+    // The app gets as far as gxserver's step, and no defaults are saved.
+    let answer = one.call("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(answer, json!({ "stopped": true }));
+    one.app_saves().await;
+    assert_eq!(one.not_off(), Vec::<&str>::new());
+    assert_kept(&one, "nothing is lost");
+    one.restart().await;
+    meet(&mut one, &mut other).await;
+    assert_eq!(one.not_off(), Vec::<&str>::new());
+    assert_kept(&one, "nothing is lost after a restart");
+}
+
+#[tokio::test]
+async fn a_computer_alone_keeps_the_default_switches_in_a_reset() {
+    let mut one = main_with_settings().await;
+    let mut other = Computer::new("S2b", existing(json!({}))).await;
+    decided_long_ago(&one);
+    let answer = one.call("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(answer, json!({ "stopped": false }));
+    one.reset().await;
+    one.app_saves().await;
+    assert_eq!(one.settings()["syncSpaces"], default_of("syncSpaces"));
+    assert_eq!(one.settings()["syncBoosts"], default_of("syncBoosts"));
+
+    // One that is away counts, one that was removed doesn't.
+    meet(&mut one, &mut other).await;
+    let answer = one.call("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(answer, json!({ "stopped": true }));
+    one.call(
+        "/api/removeSettingsSyncComputer",
+        json!({ "serverId": other.id }),
+    )
+    .await;
+    let answer = one.call("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(answer, json!({ "stopped": false }));
+}
+
+/// The one way it follows again: the main computer's user chose so meanwhile.
+#[tokio::test]
+async fn a_switch_the_main_computer_turned_on_again_while_away_wins_over_the_reset() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({ "syncSpaces": true }))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+
+    laptop.reset().await;
+    let mut off = main.settings();
+    off["syncEverythingElse"] = json!(false);
+    main.write(off);
+    main.status().await;
+    turn_on_everything_else(&main).await;
+    main.app_saves().await;
+    meet(&mut main, &mut laptop).await;
+    assert_kept(&main, "the main one");
+    assert_eq!(laptop.settings()["syncEverythingElse"], json!(true));
+    assert_eq!(
+        laptop.settings()[COPY],
+        changed(COPY),
+        "the main one's again"
+    );
+    assert_eq!(
+        laptop.settings()[EMPTY],
+        default_of(EMPTY),
+        "that one stays off"
+    );
 }

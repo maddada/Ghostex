@@ -31,7 +31,7 @@ fn poke() -> &'static Notify {
 /// Something new was put in an Inbox: the next look does not wait for the pause of a slow one.
 ///
 /// CDXC:Inbox 2026-12-26 DECISION:
-/// User: "When I'm in catchup and new inbox items come in, please show them in their correct spot. Don't keep them hidden from me until I close it". With hundreds of chats the pause grows to `LATEST`, so what is really new says so here. Only for a page or a to-do, which come now and then: called for every change of a session, the looks would cost far more than their `SHARE`.
+/// User: "When I'm in catchup and new inbox items come in, please show them in their correct spot. Don't keep them hidden from me until I close it". With hundreds of chats the pause grows to `LATEST`, so what is really new says so here. Only for a page, a to-do, or a thread's card that is over (coordinators/card_wake.rs), which come now and then: called for every change of a session, the looks would cost far more than their `SHARE`.
 pub(crate) fn hurry() {
     if RUNNING.load(Ordering::SeqCst) {
         arrival().notify_one();

@@ -5,7 +5,7 @@
 //! SEE-ALSO: server/src/zmx/provider.rs (session starts and wakes), server/src/accounts/restart.rs (in-place account switch), server/src/agents/drafts.rs (draft agent switch), server/src/accounts/launch.rs (one-shot jobs, and `claude_account_argv` for Claude cloud sessions).
 //! CDXC:AgentProviders 2026-11-07 WHY:
 //! claude-swap 0.30.0 (realiti4/claude-swap#516, the fix for #515) reads the default login's identity from `~/.claude.json` even with `CLAUDE_CONFIG_DIR` already set, takes its shortcut onto that login and drops the variable, so the route below no longer gets past it: on 1.0.0 a signed-out default login that `~/.claude.json` still names put every new session on that account back at "Login expired". Ghostex's build of Claude Swap (claude_swap_build.rs) carries realiti4/claude-swap#563 and #711, where cswap itself skips the shortcut when the default login holds no usable token, or has expired while the slot holds a newer one. The route stays for the cases only Ghostex can tell (Claude reports the login signed out while its tokens are still there, or the slot's saved copy is newer) and for a cswap older than 0.30.0.
-use super::claude_resets::ClaudeSlot;
+use super::{claude_resets::ClaudeSlot, restore::SignIn};
 use std::{
     collections::HashMap,
     path::Path,
@@ -223,6 +223,108 @@ fn signed_out_default_profile(home: &Path, slot: &str) -> Option<String> {
     .then(|| slot.session_dir())
 }
 
+/// The sign-ins of the account that its slot holds: the saved one and the one before it.
+pub(crate) fn saved_sign_ins(home: &Path, selector: &str, email: &str) -> Vec<SignIn> {
+    let saved = super::restore::saved_login(home, selector, email).ok();
+    let previous = super::restore::previous_login(home, selector, email);
+    [saved.flatten(), previous]
+        .into_iter()
+        .flatten()
+        .filter_map(|login| SignIn::read(&login))
+        .collect()
+}
+
+/// The account a sign-in was just made for, and what is known of it.
+pub(crate) struct SignedIn<'a> {
+    /// The folder the sign-in was made in.
+    pub(crate) profile: &'a Path,
+    pub(crate) selector: &'a str,
+    pub(crate) email: &'a str,
+    pub(crate) organization: &'a str,
+    /// What its slot held before ([`saved_sign_ins`]).
+    pub(crate) earlier: Vec<SignIn>,
+}
+
+/// Puts the sign-in just made, and saved in its slot, into the default login of the same account
+/// too. `save_again` saves it in the slot once more. False when an older sign-in can still take its
+/// place.
+///
+/// CDXC:AgentProviders 2026-12-29 WHY:
+/// A sign-in through Ghostex reached the account's Claude Swap slot only. When the account is also the computer's default login, Claude Swap took the older sign-in there for a renewed copy at its next usage read and saved it over the new one (`_resync_rotated_backup`, the same in 1.0.0 and 1.9.0). The user lost three sign-ins that way in two days, each within 10 minutes. It hits every sign-in made before the old one is over, which is when the reminder (sign_in_ends.rs) asks for it. restore.rs never switches the default login because that moves it to another account; here it stays on its own.
+pub(crate) fn follow_new_sign_in(
+    home: &Path,
+    cswap: &Path,
+    signed_in: &SignedIn,
+    save_again: impl Fn() -> bool,
+) -> bool {
+    use super::{claude_resets, claude_resets::Whose, replaced_login, restore};
+    if !crate::agent_data_access::sign_ins_allowed() {
+        return true;
+    }
+    replaced_login::clear_left(home);
+    // The browser sign-in behind it is done: one slow answer of the Keychain must not waste it.
+    let new = (0..3).find_map(|_| restore::login_in(signed_in.profile));
+    let Some(new) = new.and_then(|login| SignIn::read(&login)) else {
+        return false;
+    };
+    for attempt in 0..4 {
+        claude_resets::forget_keychain_reads();
+        let saved = restore::saved_login(home, signed_in.selector, signed_in.email);
+        let is_saved = saved
+            .ok()
+            .flatten()
+            .and_then(|login| SignIn::read(&login))
+            .is_some_and(|saved| saved.is(&new));
+        let own_login = restore::default_login(home);
+        let own = match &own_login {
+            Ok(login) => match login.as_deref().and_then(SignIn::read) {
+                Some(own) => Some(own),
+                // Signed out, or on a one-year token: Claude Swap saves neither over a sign-in.
+                None => return is_saved || save_again(),
+            },
+            Err(()) => None,
+        };
+        let is_own = own.as_ref().is_some_and(|own| own.is(&new));
+        if is_saved && is_own {
+            return true;
+        }
+        if attempt == 3 {
+            break;
+        }
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        let (Some(own), Ok(Some(login))) = (own, &own_login) else {
+            continue;
+        };
+        // A forced switch replaces whatever is there, so it has to be this account's.
+        if !is_own && !signed_in.earlier.iter().any(|login| own.has_key_of(login)) {
+            match claude_resets::whose(login, signed_in.email, signed_in.organization) {
+                Whose::This => {}
+                // Claude Swap saves neither over a sign-in.
+                Whose::Another | Whose::Refused => return is_saved || save_again(),
+                Whose::NoAnswer => continue,
+            }
+        }
+        // An account list read meanwhile can have put the older sign-in back already.
+        if !is_saved && !save_again() {
+            continue;
+        }
+        let Some(note) = replaced_login::Note::write(own) else {
+            continue;
+        };
+        let mut switch = crate::platform::process::background_command(cswap);
+        switch
+            .args(["switch", signed_in.selector, "--force", "--json"])
+            .current_dir(home)
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+        note.run(switch);
+        note.clear(home, cswap);
+    }
+    false
+}
+
 /// Whether the default login certainly holds no working credential: no credential material at all, read the way Claude Swap reads a profile's (no non-empty `~/.claude/.credentials.json` and, on macOS, a Keychain miss), or material Claude itself reports signed out. A Keychain or a Claude that cannot answer counts as signed in, which leaves cswap's own choice alone.
 pub(super) fn default_login_signed_out(home: &Path) -> bool {
     let file = std::fs::read_to_string(
@@ -306,7 +408,7 @@ pub(super) fn claude_renews(home: &Path) -> bool {
 }
 
 /// What `command` printed, if it finished within `limit`.
-fn output_within(mut command: std::process::Command, limit: Duration) -> Option<String> {
+pub(super) fn output_within(mut command: std::process::Command, limit: Duration) -> Option<String> {
     use std::{io::Read, process::Stdio};
     let mut child = command
         .stdin(Stdio::null())

@@ -3,7 +3,80 @@
 //! shared/account-usage-windows.ts (deleted 2026-10-01), shared/account-display.ts (deleted 2026-10-01) (Hide emails) and
 //! shared/reset-countdown.ts (deleted 2026-10-01).
 use super::super::super::catalog::{module, settings_catalog};
+use chrono::Datelike as _;
+use ghostex_i18n::{Language, language, tr, tr_args, tr_sent_with};
 use serde_json::Value;
+
+/// The short weekdays from Monday on, translated where [`day_and_time`] shows one.
+const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// "Fri 21:29", with the day in the app's language.
+pub(super) fn day_and_time(at: chrono::DateTime<chrono::Local>) -> String {
+    let day = WEEKDAYS[at.weekday().num_days_from_monday() as usize];
+    format!("{} {}", tr(day), at.format("%-H:%M"))
+}
+
+/// A day as `english` writes it (strftime); in another language 2027-12-28, with the time after it
+/// when `english` has one, as the Achievements page writes its days.
+pub(super) fn date(at: chrono::DateTime<chrono::Local>, english: &str) -> String {
+    let format = if language() == Language::English {
+        english
+    } else if english.contains("%M") {
+        "%Y-%m-%d %H:%M"
+    } else {
+        "%Y-%m-%d"
+    };
+    at.format(format).to_string()
+}
+
+/// "45m" or "2h 14m", with the app's language's own units.
+fn short_time(minutes: i64) -> String {
+    let (hours, minutes) = ((minutes / 60).to_string(), (minutes % 60).to_string());
+    if hours == "0" {
+        tr_args("{count}m", &[("count", &minutes)])
+    } else {
+        tr_args(
+            "{hours}h {minutes}m",
+            &[("hours", &hours), ("minutes", &minutes)],
+        )
+    }
+}
+
+/// An age as gxserver writes it ("3 hours", "1 day", "under a minute") in the short form of
+/// [`short_time`], which reads the same in every sentence.
+fn age_words(age: &str) -> String {
+    match age.split_once(' ') {
+        Some((count, "minute" | "minutes")) => tr_args("{count}m", &[("count", count)]),
+        Some((count, "hour" | "hours")) => tr_args("{count}h", &[("count", count)]),
+        Some((count, "day" | "days")) => tr_args("{count}d", &[("count", count)]),
+        Some(("under", _)) => tr_args("{count}m", &[("count", "<1")]),
+        _ => age.to_string(),
+    }
+}
+
+/// When a limit starts over, in the app's language.
+pub(super) enum Reset {
+    Now,
+    /// Within a day: "2h 14m".
+    In(String),
+    /// Later: the local weekday and time, "Thu 9:00".
+    At(String),
+}
+
+impl Reset {
+    pub(super) fn at(rfc3339: &str) -> Option<Self> {
+        let reset = chrono::DateTime::parse_from_rfc3339(rfc3339).ok()?;
+        let seconds = reset.timestamp() - chrono::Utc::now().timestamp();
+        let minutes = seconds / 60;
+        Some(if seconds <= 0 {
+            Reset::Now
+        } else if minutes < 24 * 60 {
+            Reset::In(short_time(minutes.max(1)))
+        } else {
+            Reset::At(day_and_time(reset.with_timezone(&chrono::Local)))
+        })
+    }
+}
 
 /// The providers whose accounts run sessions: they have rules and a helper tool.
 pub(crate) const PROVIDERS: [&str; 2] = ["claude", "codex"];
@@ -80,31 +153,25 @@ impl UsageWindow {
         }
     }
 
-    /// "resets in 2h 14m" within a day, otherwise the local weekday and time ("resets Thu 9:00").
+    pub(super) fn reset(&self) -> Option<Reset> {
+        Reset::at(self.resets_at.as_deref()?)
+    }
+
+    /// "resets in 2h 14m", "resets Thu 9:00" or "resets now".
     pub(crate) fn reset_text(&self) -> Option<String> {
-        let reset = chrono::DateTime::parse_from_rfc3339(self.resets_at.as_deref()?).ok()?;
-        let seconds = reset.timestamp() - chrono::Utc::now().timestamp();
-        if seconds <= 0 {
-            return Some("resets now".into());
-        }
-        let minutes = seconds / 60;
-        Some(if minutes < 60 {
-            format!("resets in {}m", minutes.max(1))
-        } else if minutes < 24 * 60 {
-            format!("resets in {}h {}m", minutes / 60, minutes % 60)
-        } else {
-            let local = reset.with_timezone(&chrono::Local);
-            format!("resets {}", local.format("%a %-H:%M"))
+        Some(match self.reset()? {
+            Reset::Now => tr("resets now").to_string(),
+            Reset::In(time) => tr_args("resets in {time}", &[("time", &time)]),
+            Reset::At(day) => tr_args("resets {day}", &[("day", &day)]),
         })
     }
 
     /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" or "now".
     pub(crate) fn reset_time(&self) -> Option<String> {
-        let text = self.reset_text()?;
-        let time = text
-            .strip_prefix("resets in ")
-            .or_else(|| text.strip_prefix("resets "));
-        Some(time.unwrap_or(&text).to_string())
+        Some(match self.reset()? {
+            Reset::Now => tr("now").to_string(),
+            Reset::In(time) | Reset::At(time) => time,
+        })
     }
 
     /// The window's short name: `5h`, `7d`, `Fable`, `<Model> 7d`, or `<n>h` / `<n>d` from its
@@ -328,12 +395,19 @@ impl Account {
         !self.user_disabled() && self.raw["showInTitlebar"].as_bool() == Some(true)
     }
 
+    /// Why its usage can't be read, in the app's language: gxserver's words, or another program's
+    /// as they came.
     pub(crate) fn usage_error(&self) -> Option<String> {
         self.raw
             .get("usageError")
             .and_then(Value::as_str)
             .filter(|error| !error.is_empty())
-            .map(str::to_string)
+            .map(|error| {
+                tr_sent_with(error, |place, words| match place {
+                    "age" => age_words(words),
+                    _ => words.to_string(),
+                })
+            })
     }
 
     /// The wizard gave the account a one-year sign-in, and nobody signs in here any more
@@ -347,10 +421,10 @@ impl Account {
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         else {
-            return Some("One-year sign-in".to_string());
+            return Some(tr("One-year sign-in").to_string());
         };
-        let day = ends.with_timezone(&chrono::Local).format("%-d %b %Y");
-        Some(format!("Sign-in ends {day}"))
+        let day = date(ends.with_timezone(&chrono::Local), "%-d %b %Y");
+        Some(tr_args("Sign-in ends {day}", &[("day", &day)]))
     }
 
     fn goes_without_sign_in(&self) -> bool {
@@ -369,12 +443,7 @@ impl Account {
         }
         let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;
         let since = chrono::DateTime::parse_from_rfc3339(since).ok()?;
-        Some(
-            since
-                .with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string(),
-        )
+        Some(date(since.with_timezone(&chrono::Local), "%-d %b, %H:%M"))
     }
 
     /// The sign-in ends within the week (gxserver's `signInEndsSoon`, server/src/accounts/sign_in_ends.rs):
@@ -397,14 +466,17 @@ impl Account {
         }
         let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
         if !self.sign_in_ends_soon() {
-            let day = ends.with_timezone(&chrono::Local).format("%-d %b");
-            return Some(format!("Sign-in ends {day}"));
+            let day = date(ends.with_timezone(&chrono::Local), "%-d %b");
+            return Some(tr_args("Sign-in ends {day}", &[("day", &day)]));
         }
         Some(
             match (ends.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {
-                ..=0 => "Sign-in ends within a day".to_string(),
-                1 => "Sign-in ends in 1 day".to_string(),
-                days => format!("Sign-in ends in {days} days"),
+                ..=0 => tr("Sign-in ends within a day").to_string(),
+                1 => tr("Sign-in ends in 1 day").to_string(),
+                days => tr_args(
+                    "Sign-in ends in {count} days",
+                    &[("count", &days.to_string())],
+                ),
             },
         )
     }
@@ -813,12 +885,23 @@ impl HelperTool {
     }
 }
 
-/// `ACTION_WORDS`.
-pub(crate) fn action_words(action: &str) -> (&'static str, &'static str, &'static str) {
+/// "Installing Claude Swap…" and the like, while the helper `name` works.
+pub(super) fn running_words(action: &str, name: &str) -> String {
+    let named = [("name", name)];
     match action {
-        "install" => ("Installing", "installed", "install failed"),
-        "update" => ("Updating", "updated", "update failed"),
-        "reinstall" => ("Reinstalling", "reinstalled", "reinstall failed"),
-        _ => ("Uninstalling", "uninstalled", "uninstall failed"),
+        "install" => tr_args("Installing {name}…", &named),
+        "update" => tr_args("Updating {name}…", &named),
+        "reinstall" => tr_args("Reinstalling {name}…", &named),
+        _ => tr_args("Uninstalling {name}…", &named),
+    }
+}
+
+/// `ACTION_WORDS`, done and failed.
+pub(crate) fn action_words(action: &str) -> (&'static str, &'static str) {
+    match action {
+        "install" => ("installed", "install failed"),
+        "update" => ("updated", "update failed"),
+        "reinstall" => ("reinstalled", "reinstall failed"),
+        _ => ("uninstalled", "uninstall failed"),
     }
 }

@@ -185,7 +185,7 @@ impl MainComputerView {
             options,
             self.main.as_deref().unwrap_or_default(),
             ComputerDropdownLook {
-                disabled: self.saving,
+                disabled: self.saving.into(),
                 ..ComputerDropdownLook::default()
             },
             |view: &mut Self, id, _, cx| {

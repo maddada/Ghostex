@@ -9,6 +9,8 @@ use super::*;
 impl GhostexGpuiApp {
     pub(super) fn air_computers(
         &mut self,
+        waits: bool,
+        dialogs: Vec<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -29,11 +31,10 @@ impl GhostexGpuiApp {
                 &p,
                 "Your projects can run on any of your computers. You see the same chats on all of them.",
             ))
-            .children(checks.notice.clone().map(note))
-            .when(checks.reports.is_empty(), |page| {
+            .when(waits, |page| {
                 page.child(muted(tr_text("Looking for your computers…")))
             })
-            .child(self.computer_list(checks, cx))
+            .children((!waits).then(|| self.computer_list(checks, cx)))
             .child(h_flex().child(air_pill(
                 &p,
                 "air-add-computer",
@@ -43,6 +44,7 @@ impl GhostexGpuiApp {
                 add,
             )))
             .children(self.mesh_dialog(window, cx))
+            .children(dialogs)
             .into_any_element()
     }
 }

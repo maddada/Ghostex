@@ -46,11 +46,13 @@ pub(crate) mod service_row;
 pub(crate) mod sized_button;
 pub(crate) mod slider;
 pub(crate) mod spent;
+pub(crate) mod steady;
 pub(crate) mod stock_segmented;
 pub(crate) mod sub_page;
 pub(crate) mod tag_list;
 pub(crate) mod text;
 pub(crate) mod textarea;
+pub(crate) mod word_width;
 
 pub(crate) use advanced::*;
 pub(crate) use checkbox::*;
@@ -90,11 +92,13 @@ pub(crate) use service_row::*;
 pub(crate) use sized_button::*;
 pub(crate) use slider::*;
 pub(crate) use spent::*;
+pub(crate) use steady::*;
 pub(crate) use stock_segmented::*;
 pub(crate) use sub_page::*;
 pub(crate) use tag_list::*;
 pub(crate) use text::*;
 pub(crate) use textarea::*;
+pub(crate) use word_width::*;
 
 use super::store::SettingsStore;
 use gpui::{Entity, SharedString, Subscription};

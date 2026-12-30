@@ -28,7 +28,7 @@ pub(crate) struct ComputerIcons {
     /// The drawing each computer wears unpicked (its system's logo), by machine id.
     defaults: HashMap<String, String>,
     /// The saved computers connected now, whose icon can be changed from here.
-    connected: HashSet<String>,
+    pub(super) connected: HashSet<String>,
     /// The short name picked for each computer, by machine id; `None` when it reads the default
     /// (CDXC:RemoteMachines 2026-12-05 in gx-core computer_short_names.rs).
     short_names: HashMap<String, Option<String>>,

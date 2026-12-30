@@ -104,7 +104,9 @@ function* rustFiles(path) {
 /** The app-owned part of a file, with literals broken over lines by a trailing `\` joined again. */
 function drawnText(file) {
   const text = readFileSync(join(root, file), 'utf8');
-  const tests = text.indexOf('#[cfg(test)]');
+  // `#[cfg(all(test, …))]` too, but only at the tests themselves: above a `mod tests;` it stands at
+  // the top of the file.
+  const tests = text.search(/#\[cfg\(test\)\]|#\[cfg\(all\(test,[^\n]*\)\)\]\nmod \w+ \{/);
   return (tests >= 0 ? text.slice(0, tests) : text).replace(/\\\n\s*/g, '');
 }
 

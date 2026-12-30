@@ -1,5 +1,7 @@
 //! What is wrong right now, at the top of the page: a limit that stops work, and a service that
-//! refused its key. Each says what still works and has the one button that helps.
+//! refused its key. Each says what still works and has the one button that helps. One that comes up
+//! while the page is open would push all of it down, so until the page opens again its own row says
+//! it ([`CloudBoxesTab::came_late`]).
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -11,6 +13,8 @@ use ghostex_gx_protocol::cloud_box::{CloudProviderConnectionState, CloudSpendSta
 use gpui::{AnyElement, Context};
 
 const ICON: &str = "titlebar/alert-circle.svg";
+pub(super) const MONTH_REACHED: &str = "cloud-boxes-month-reached";
+pub(super) const DAY_REACHED: &str = "cloud-boxes-day-reached";
 
 /// "1 January", the day after the month `YYYY-MM`.
 fn next_month(month: &str) -> Option<String> {
@@ -20,8 +24,13 @@ fn next_month(month: &str) -> Option<String> {
 }
 
 impl CloudBoxesTab {
+    /// Whether the page was already drawn without this notice, so it isn't at the top.
+    pub(super) fn came_late(&self, id: &str) -> bool {
+        (self.cloud.top_notices.as_ref()).is_some_and(|top| !top.iter().any(|known| known == id))
+    }
+
     pub(super) fn cloud_notices(
-        &self,
+        &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -34,10 +43,13 @@ impl CloudBoxesTab {
                 }),
             )
         };
+        let mut ids = Vec::new();
         let mut cards = Vec::new();
         if let Some(spend) =
             (self.month_spend(cx)).filter(|spend| spend.state == CloudSpendState::Reached)
+            && !self.came_late(MONTH_REACHED)
         {
+            ids.push(MONTH_REACHED.to_string());
             let body = match next_month(&spend.month) {
                 Some(day) => ghostex_i18n::tr_args(
                     "No new box starts until {day} unless you raise it. Boxes that are awake keep running.",
@@ -49,14 +61,10 @@ impl CloudBoxesTab {
                 .to_string(),
             };
             cards.push(
-                NoticeCard::new(
-                    "cloud-boxes-month-reached",
-                    ICON,
-                    "This month's limit is reached",
-                )
-                .body(body)
-                .action(raise(LimitBox::Month, cx))
-                .render(&colors),
+                NoticeCard::new(MONTH_REACHED, ICON, "This month's limit is reached")
+                    .body(body)
+                    .action(raise(LimitBox::Month, cx))
+                    .render(&colors),
             );
         }
         if self
@@ -64,20 +72,25 @@ impl CloudBoxesTab {
             .limit
             .as_ref()
             .is_some_and(|limit| limit.reached())
+            && !self.came_late(DAY_REACHED)
         {
+            ids.push(DAY_REACHED.to_string());
             cards.push(
-                NoticeCard::new("cloud-boxes-day-reached", ICON, "Today's limit is reached")
+                NoticeCard::new(DAY_REACHED, ICON, "Today's limit is reached")
                     .body("Builds on boxes stopped, and agents ask you before they start one. The count starts again at midnight.")
                     .action(raise(LimitBox::Day, cx))
                     .render(&colors),
             );
         }
         for (id, name) in LISTED {
+            let notice = format!("cloud-boxes-refused-{id}");
             let Some(provider) = (self.cloud.provider(id))
                 .filter(|provider| provider.state == CloudProviderConnectionState::Expired)
+                .filter(|_| !self.came_late(&notice))
             else {
                 continue;
             };
+            ids.push(notice.clone());
             let (body, button) = if connects_by_key(provider) {
                 (
                     "Ghostex can't see or stop its boxes until you paste a new one.",
@@ -91,7 +104,7 @@ impl CloudBoxesTab {
             };
             cards.push(
                 NoticeCard::new(
-                    format!("cloud-boxes-refused-{id}"),
+                    notice,
                     ICON,
                     ghostex_i18n::tr_args("{service} refused your key", &[("service", name)]),
                 )
@@ -115,6 +128,7 @@ impl CloudBoxesTab {
                 .render(&colors),
             );
         }
+        self.cloud.top_notices.get_or_insert(ids);
         cards
     }
 }

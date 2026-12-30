@@ -5,11 +5,12 @@ use std::borrow::Cow;
 
 use ghostex_gx_protocol::{LifecycleState, PresentationSession};
 
-use super::store::{MachinePresentation, PresentationStore};
+use super::store::{MachinePresentation, PresentationStore, SideStateUpdate};
 use crate::change::{ChangeSummary, IgnoredReason};
-use crate::keys::{ProjectKey, SessionKey};
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::overlay::{
-    is_pending_session_id, PatchVerdict, PendingSession, ProjectRename, SessionPatch, StoredPatch,
+    is_pending_session_id, DocumentEdit, PatchVerdict, PendingSession, ProjectRename, SessionPatch,
+    StoredPatch,
 };
 
 impl PresentationStore {
@@ -255,6 +256,48 @@ impl PresentationStore {
         if let Some(project) = entry.loaded_project_mut(&key.project_id) {
             project.title = rename.base_title;
             summary.note_project_changed(key.clone());
+        }
+        summary
+    }
+
+    /// Shows project groups or Spaces the user changed on another computer before it has answered.
+    /// `ends` when that failed, or had its time: that computer's own are shown again unless they
+    /// were changed once more since.
+    pub fn edit_document(
+        &mut self,
+        machine: &MachineId,
+        document: SideStateUpdate,
+        ends: bool,
+    ) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let (side, overlays) = (&mut entry.side, &mut entry.overlays);
+        let mut summary = ChangeSummary::default();
+        match document {
+            SideStateUpdate::ProjectCollections(document) => {
+                let (edit, held) = (
+                    &mut overlays.project_collections,
+                    &mut side.project_collections,
+                );
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.project_collections = before != *held;
+            }
+            SideStateUpdate::Spaces(document) => {
+                let (edit, held) = (&mut overlays.spaces, &mut side.spaces);
+                let before = held.clone();
+                match ends {
+                    true => DocumentEdit::end(edit, held, &document),
+                    false => DocumentEdit::show(edit, held, document),
+                }
+                summary.side_state.spaces = before != *held;
+            }
+            // Nothing else is changed on another computer.
+            _ => return ChangeSummary::ignored(IgnoredReason::NotOwnedYet),
         }
         summary
     }

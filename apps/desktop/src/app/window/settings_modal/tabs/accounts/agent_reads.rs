@@ -147,15 +147,19 @@ impl AccountsTab {
             Some(true) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                SIGN_INS_TITLE,
-                div().child(ALLOWED_LINE).into_any_element(),
+                ghostex_i18n::tr(SIGN_INS_TITLE),
+                div()
+                    .child(ghostex_i18n::tr(ALLOWED_LINE))
+                    .into_any_element(),
                 Some(change(cx)),
             ),
             Some(false) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                SIGN_INS_TITLE,
-                div().child(DENIED_LINE).into_any_element(),
+                ghostex_i18n::tr(SIGN_INS_TITLE),
+                div()
+                    .child(ghostex_i18n::tr(DENIED_LINE))
+                    .into_any_element(),
                 Some(change(cx)),
             ),
             _ => {
@@ -190,14 +194,20 @@ impl AccountsTab {
                     .when(changing, |row| row.child(change(cx)));
                 let detail = v_flex()
                     .gap(px(8.0))
-                    .child(div().child(ASK_LINE))
-                    .when(changing, |body| body.child(div().child("Don’t allow turns off these features. Saved logins stay on disk and running cloud boxes keep their copy.")))
+                    .child(div().child(ghostex_i18n::tr(ASK_LINE)))
+                    .when(changing, |body| body.child(div().child(ghostex_i18n::tr("Don’t allow turns off these features. Saved logins stay on disk and running cloud boxes keep their copy."))))
                     .when(open, |this| {
-                        this.child(div().text_color(hsla(p.muted)).child(DETAILS_LINE))
+                        this.child(div().text_color(hsla(p.muted)).child(ghostex_i18n::tr(DETAILS_LINE)))
                     })
                     .child(buttons.mt(px(2.0)))
                     .into_any_element();
-                settings_list_item_wrapped_with_icon(p, icon, SIGN_INS_TITLE, detail, None)
+                settings_list_item_wrapped_with_icon(
+                    p,
+                    icon,
+                    ghostex_i18n::tr(SIGN_INS_TITLE),
+                    detail,
+                    None,
+                )
             }
         }
     }
@@ -232,7 +242,9 @@ impl AccountsTab {
             settings_list_item_wrapped(
                 p,
                 title,
-                div().child(OUTSIDE_CHATS_LINE).into_any_element(),
+                div()
+                    .child(ghostex_i18n::tr(OUTSIDE_CHATS_LINE))
+                    .into_any_element(),
                 Some(switch.into_any_element()),
             ),
             press,

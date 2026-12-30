@@ -15,12 +15,14 @@
 //! computer is picked.
 //! SEE-ALSO: apps/desktop/src/app/window/agents_hub/window.rs (`initial_agent`), apps/desktop/src/app/delayed_send/app_modal_sidebar_command/dispatch.rs (`openAgentSyncAgent`).
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, RowSpec, setting_row, settings_button_sized,
+    ButtonSize, ButtonVariant, RowSpec, keep_answer, last_answer, setting_row,
+    settings_button_sized,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
 use super::AgentsTab;
 use super::model::AgentButton;
+use super::still;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px,
 };
@@ -84,6 +86,9 @@ impl AgentsTab {
                             })
                         })
                         .cloned();
+                    if let Some(entry) = page.skills.entry.clone() {
+                        keep_answer(still::PAGE, None, still::SKILLS, entry);
+                    }
                     cx.notify();
                 });
             },
@@ -91,9 +96,16 @@ impl AgentsTab {
         );
     }
 
-    /// Forgets the answer, so the next visit or computer reads it again.
-    pub(super) fn reset_skill_agents(&mut self) {
-        self.skills = SkillsState::default();
+    /// Starts with the last answer; this visit reads it again.
+    pub(super) fn recall_skill_agents(&mut self) {
+        self.skills = SkillsState {
+            entry: last_answer(still::PAGE, None, still::SKILLS),
+            asked: false,
+        };
+    }
+
+    pub(super) fn skill_agents_known(&self) -> bool {
+        self.skills.entry.is_some()
     }
 
     /// Reads the check again while keeping the last answer on screen until the new one arrives

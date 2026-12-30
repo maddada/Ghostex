@@ -1315,6 +1315,9 @@ pub struct TransferOutcome {
     pub num_map: HashMap<i64, i64>,
     pub request_map: HashMap<i64, i64>,
     pub attached_threads: HashSet<(String, String, String)>,
+    pub numbers_preserved: bool,
+    pub item_outcomes_moved: usize,
+    pub item_outcomes_skipped: usize,
 }
 
 fn push_bounded_history(history: &mut Vec<WorkEvent>, event: WorkEvent) {
@@ -1451,6 +1454,35 @@ pub fn transfer_items_with_exclusions(
     tag_state: &mut TransferTagState,
     now: &str,
 ) -> Result<TransferOutcome, DomainStateError> {
+    transfer_items_with_exclusions_and_numbers(
+        db,
+        source_key,
+        dest_key,
+        refs,
+        all_open,
+        dry_run,
+        exclude_numbers,
+        tag_state,
+        now,
+        false,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn transfer_items_with_exclusions_and_numbers(
+    db: &Connection,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    refs: &[String],
+    all_open: bool,
+    dry_run: bool,
+    exclude_numbers: &HashSet<i64>,
+    tag_state: &mut TransferTagState,
+    now: &str,
+    preserve_numbers: bool,
+    carry_outcomes: bool,
+) -> Result<TransferOutcome, DomainStateError> {
     if source_key == dest_key {
         return Err(bad(
             "Source and destination coordinators are the same session.",
@@ -1467,6 +1499,8 @@ pub fn transfer_items_with_exclusions(
             exclude_numbers,
             tag_state,
             now,
+            preserve_numbers,
+            carry_outcomes,
         );
     }
     let outer_autocommit = db.is_autocommit();
@@ -1481,6 +1515,8 @@ pub fn transfer_items_with_exclusions(
             exclude_numbers,
             tag_state,
             now,
+            preserve_numbers,
+            carry_outcomes,
         )
     })?;
     if outer_autocommit && !outcome.transferred.is_empty() {
@@ -1500,6 +1536,8 @@ fn transfer_items_with_exclusions_inner(
     exclude_numbers: &HashSet<i64>,
     tag_state: &mut TransferTagState,
     now: &str,
+    preserve_numbers: bool,
+    carry_outcomes: bool,
 ) -> Result<TransferOutcome, DomainStateError> {
     let source_items = list_work_items(db, source_key)?;
     let source_by_num: HashMap<i64, &WorkItem> = source_items
@@ -1549,8 +1587,19 @@ fn transfer_items_with_exclusions_inner(
         }
         wanted
     };
+    let source_max_number = if preserve_numbers {
+        super::work::max_work_item_number(db, source_key)?
+    } else {
+        0
+    };
     if selected.is_empty() {
-        return Ok(TransferOutcome::default());
+        if preserve_numbers && !dry_run && source_max_number > 0 {
+            super::work::raise_work_number_floor(db, dest_key, source_max_number)?;
+        }
+        return Ok(TransferOutcome {
+            numbers_preserved: preserve_numbers,
+            ..TransferOutcome::default()
+        });
     }
 
     let source_requests: HashMap<i64, UserRequest> = list_user_requests(db, source_key)?
@@ -1568,7 +1617,8 @@ fn transfer_items_with_exclusions_inner(
     // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `import-hygiene-and-r-remap`):
     // Reserve past BOTH `coordinator_user_requests` and any `R<n>` already referenced on
     // destination work items so transferred requests never collide with destination R# numbers.
-    let max_item_req: i64 = list_work_items(db, dest_key)?
+    let dest_existing_items = list_work_items(db, dest_key)?;
+    let max_item_req: i64 = dest_existing_items
         .iter()
         .flat_map(|it| it.requests.iter())
         .filter_map(|r| request_number_of(&r.id))
@@ -1576,10 +1626,33 @@ fn transfer_items_with_exclusions_inner(
         .unwrap_or(0);
     let mut next_req_num: i64 = max_table_req.max(max_item_req) + 1;
     let mut next_num = next_item_number(db, dest_key)?;
+    let mut dest_taken: HashSet<i64> = if preserve_numbers {
+        let mut taken: HashSet<i64> = dest_existing_items.iter().map(|it| it.number).collect();
+        for arch in list_archived_items(db, dest_key)? {
+            taken.insert(arch.number);
+        }
+        taken
+    } else {
+        HashSet::new()
+    };
     let mut num_map: HashMap<i64, i64> = HashMap::new();
+    let mut numbers_preserved = preserve_numbers;
     for item in &selected {
-        num_map.insert(item.number, next_num);
-        next_num += 1;
+        if preserve_numbers && !dest_taken.contains(&item.number) {
+            dest_taken.insert(item.number);
+            num_map.insert(item.number, item.number);
+            next_num = next_num.max(item.number + 1);
+        } else {
+            if preserve_numbers {
+                numbers_preserved = false;
+            }
+            while dest_taken.contains(&next_num) {
+                next_num += 1;
+            }
+            dest_taken.insert(next_num);
+            num_map.insert(item.number, next_num);
+            next_num += 1;
+        }
     }
 
     // Reserve/remap open ask Q-tags up front so `wait --on Q<n>` on sibling items remaps too.
@@ -1832,6 +1905,9 @@ fn transfer_items_with_exclusions_inner(
                 insert_work_item_strict(db, dest_key, dest)?;
                 write_work_item_row(db, source_key, src)?;
             }
+            if preserve_numbers && source_max_number > 0 {
+                super::work::raise_work_number_floor(db, dest_key, source_max_number)?;
+            }
             Ok(())
         })();
         match write_result {
@@ -1848,12 +1924,159 @@ fn transfer_items_with_exclusions_inner(
         }
     }
 
+    let (item_outcomes_moved, item_outcomes_skipped) =
+        super::active_pipeline::copy_item_outcomes_for_handoff(
+            db,
+            source_key,
+            dest_key,
+            &num_map,
+            carry_outcomes,
+            dry_run,
+        );
+
     Ok(TransferOutcome {
         transferred,
         num_map,
         request_map,
         attached_threads,
+        numbers_preserved,
+        item_outcomes_moved,
+        item_outcomes_skipped,
     })
+}
+
+/// Restores open work items moved to `dest_key` back to `source_key` when an uncommitted handoff
+/// is cancelled (`op: "cancel"`), inside the caller's write transaction.
+/// Uses the persisted `dest_to_src` (`new_num -> old_num`) mapping from the handoff record (falling
+/// back to history markers only if the mapping is empty) to restore exact original numbers,
+/// `parent_number`, `W<n>` waits, `Q<n>` asks/waits (via `tag_remap`), and `R<n>` request links.
+pub(crate) fn restore_transferred_items_on_cancel(
+    db: &Connection,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    dest_to_src: &HashMap<i64, i64>,
+    tag_remap: &HashMap<String, String>,
+    now: &str,
+) -> Result<usize, DomainStateError> {
+    let dest_items = list_work_items(db, dest_key)?;
+    let source_items = list_work_items(db, source_key)?;
+    let source_by_num: HashMap<i64, WorkItem> =
+        source_items.into_iter().map(|it| (it.number, it)).collect();
+    let marker = format!("Transferred from {} (", source_key.1);
+    let external_wait_prefix = format!("{} (", source_key.1);
+
+    // Build effective reverse map (`dest_num -> orig_num`) from the persisted handoff map, always
+    // filling any missing entries from history markers (e.g. a transfer started on 15.0.0 and
+    // resumed on 15.1 where only newly transferred items are in `itemNumberMap`).
+    let mut effective_map: HashMap<i64, i64> = dest_to_src.clone();
+    for item in &dest_items {
+        if item.dropped_at.is_some() {
+            continue;
+        }
+        if let Some(orig_num) = item.history.iter().rev().find_map(|ev| {
+            let rest = ev.text.strip_prefix(&marker)?;
+            let old_ref = rest.strip_suffix(')')?;
+            item_number_of(old_ref)
+        }) {
+            effective_map.entry(item.number).or_insert(orig_num);
+        }
+    }
+
+    let mut restored = 0usize;
+    for mut item in dest_items {
+        if item.dropped_at.is_some() {
+            continue;
+        }
+        let Some(&orig_num) = effective_map.get(&item.number) else {
+            continue;
+        };
+        let dest_num = item.number;
+        item.number = orig_num;
+        item.dropped_at = None;
+        item.updated_at = now.to_string();
+        item.parent_number = item
+            .parent_number
+            .and_then(|parent_dest| effective_map.get(&parent_dest).copied())
+            .filter(|&parent_orig| parent_orig != orig_num)
+            .or_else(|| {
+                source_by_num
+                    .get(&orig_num)
+                    .and_then(|orig_src| orig_src.parent_number)
+                    .filter(|&parent_orig| parent_orig != orig_num)
+            });
+        if let Some(orig_src) = source_by_num.get(&orig_num) {
+            item.requests = orig_src.requests.clone();
+        }
+        for ask in &mut item.asks {
+            if ask.is_open() && !ask.tag.trim().is_empty() {
+                let upper = ask.tag.trim().to_ascii_uppercase();
+                if let Some(mapped) = tag_remap.get(&upper) {
+                    ask.tag = mapped.clone();
+                }
+            }
+        }
+        for wait in &mut item.waits {
+            let trimmed = wait.on.trim().to_string();
+            if let Some(rest) = trimmed
+                .strip_prefix(&external_wait_prefix)
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                if let Some(orig_w) = item_number_of(rest) {
+                    wait.on = format!("W{orig_w}");
+                    continue;
+                }
+            }
+            if trimmed.starts_with(['W', 'w', 'B', 'b']) {
+                if let Some(dest_w) = item_number_of(&trimmed) {
+                    if let Some(&orig_w) = effective_map.get(&dest_w) {
+                        wait.on = format!("W{orig_w}");
+                    } else {
+                        // Item created in the successor (not mapped from source): namespace it so
+                        // it never points at an unrelated item on source.
+                        wait.on = format!("{} (W{dest_w})", dest_key.1);
+                    }
+                    continue;
+                }
+            }
+            if let Some(q_num) = TransferTagState::parse_q_number(&trimmed) {
+                let upper = format!("Q{q_num}");
+                if let Some(mapped) = tag_remap.get(&upper) {
+                    wait.on = mapped.clone();
+                }
+            }
+        }
+        push_bounded_history(
+            &mut item.history,
+            WorkEvent {
+                at: now.to_string(),
+                kind: "transfer".to_string(),
+                text: format!("Restored after handoff to {} was cancelled", dest_key.1),
+                status: item.status.clone(),
+            },
+        );
+        if source_by_num.contains_key(&orig_num) {
+            write_work_item_row(db, source_key, &item)?;
+        } else {
+            insert_work_item_strict(db, source_key, &item)?;
+        }
+        db.execute(
+            "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
+            params![dest_key.0, dest_key.1, dest_num],
+        )
+        .map_err(sql_error)?;
+        restored += 1;
+    }
+    db.execute(
+        "UPDATE coordinator_user_requests SET skippedReason = '', skippedAt = NULL \
+         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND skippedReason = ?3",
+        params![
+            source_key.0,
+            source_key.1,
+            format!("Transferred to {}", dest_key.1)
+        ],
+    )
+    .map_err(sql_error)?;
+    Ok(restored)
 }
 
 #[cfg(test)]

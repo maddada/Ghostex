@@ -19,8 +19,8 @@ use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::model_picker::{ModelPickerConfig, ModelPickerEvent, ModelPickerField};
 use super::super::fields::{
     ButtonVariant, CONTROL_HEIGHT, FieldStates, PageAction, RowSpec, SettingsPage, custom_note,
-    push_power_user_flags, reset_key, segmented_field, setting_row, settings_button,
-    settings_section, text_field, toggle_field, toggle_field_with,
+    keep_answer, last_answer, push_power_user_flags, reset_key, segmented_field, setting_row,
+    settings_button, settings_section, text_field, toggle_field, toggle_field_with,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -95,6 +95,8 @@ pub(crate) struct BackgroundModelTab {
     picker_error: Option<String>,
     /// Daily activity counter from gxserver (`runsToday`, `errorsToday`, `lastError`, ...).
     activity: Option<Value>,
+    /// This visit's read of it came back without one.
+    activity_failed: bool,
     status_asked: bool,
     /// In-flight and most recent Test button result.
     testing: bool,
@@ -127,12 +129,23 @@ fn default_text(key: &str) -> String {
         .to_string()
 }
 
+/// The Mode row's line about today's runs.
+fn activity_hint(activity: Option<&Value>, failed: bool) -> String {
+    match activity {
+        Some(activity) => format_activity_line(activity),
+        None if failed => "Can't be read right now".to_string(),
+        None => "Reading…".to_string(),
+    }
+}
+
 fn format_activity_line(activity: &Value) -> String {
     let runs = activity["runsToday"].as_u64().unwrap_or(0);
+    // Broadcast mode masks what the error says.
     let last_error = activity["lastError"]
         .as_str()
         .map(str::trim)
-        .filter(|text| !text.is_empty());
+        .filter(|text| !text.is_empty())
+        .map(crate::app::screenshot_mode::mask_for_screen);
     let last_error_job = activity["lastErrorJob"]
         .as_str()
         .map(str::trim)
@@ -164,7 +177,10 @@ fn format_test_outcome(outcome: &TestOutcome) -> String {
                 format!("Working · {secs:.1}s")
             }
         }
-        TestOutcome::Err(error) => format!("Test failed: {error}"),
+        TestOutcome::Err(error) => format!(
+            "Test failed: {}",
+            crate::app::screenshot_mode::mask_for_screen(error)
+        ),
     }
 }
 
@@ -291,7 +307,8 @@ impl BackgroundModelTab {
             asking_label: None,
             label_tried: None,
             picker_error: None,
-            activity: None,
+            activity: last_answer("backgroundModel", None, "activity"),
+            activity_failed: false,
             status_asked: false,
             testing: false,
             test_result: None,
@@ -387,6 +404,7 @@ impl BackgroundModelTab {
             return;
         }
         self.status_asked = true;
+        self.activity_failed = false;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -395,12 +413,17 @@ impl BackgroundModelTab {
             CALL_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    // What the last visit knew makes way too: it may be another day's.
+                    page.activity = result
+                        .as_ref()
+                        .ok()
+                        .map(|answer| answer["activity"].clone())
+                        .filter(Value::is_object);
+                    page.activity_failed = page.activity.is_none();
+                    cx.notify();
                     if let Ok(answer) = result
                         && answer.is_object()
                     {
-                        if answer["activity"].is_object() {
-                            page.activity = Some(answer["activity"].clone());
-                        }
                         let agent = answer["agent"].as_str().unwrap_or_default();
                         let model = answer["model"].as_str().unwrap_or_default();
                         let effort = answer["effort"].as_str().unwrap_or_default();
@@ -408,7 +431,6 @@ impl BackgroundModelTab {
                             page.label =
                                 Some((pick_key(agent, model, effort), answer["label"].clone()));
                         }
-                        cx.notify();
                     }
                 });
             },
@@ -584,8 +606,9 @@ impl BackgroundModelTab {
                 agent != default_text(TITLE_AGENT) || !model.is_empty() || !effort.is_empty(),
             );
             if let Some(activity) = self.activity.as_ref() {
-                mode_spec = mode_spec.hint(format_activity_line(activity));
+                keep_answer("backgroundModel", None, "activity", activity.clone());
             }
+            mode_spec = mode_spec.hint(activity_hint(self.activity.as_ref(), self.activity_failed));
 
             let reset: PageAction<Self> = Rc::new(|page: &mut Self, _window, cx| {
                 page.test_result = None;
@@ -662,7 +685,7 @@ impl BackgroundModelTab {
 
                 let mut model_hints: Vec<String> = Vec::new();
                 if let Some(error) = self.picker_error.clone() {
-                    model_hints.push(error);
+                    model_hints.push(crate::app::screenshot_mode::masked_string(error));
                 } else if let Some(outcome) = self.test_result.as_ref() {
                     model_hints.push(format_test_outcome(outcome));
                 } else if let Some(fallback) = fallback_message {
@@ -984,5 +1007,22 @@ impl Render for BackgroundModelTab {
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activity_hint;
+    use serde_json::json;
+
+    #[test]
+    fn the_mode_row_reads_only_until_the_answer() {
+        assert_eq!(activity_hint(None, false), "Reading…");
+        assert_eq!(activity_hint(None, true), "Can't be read right now");
+        let activity = json!({ "runsToday": 2 });
+        assert_eq!(
+            activity_hint(Some(&activity), false),
+            "2 runs today · No errors"
+        );
     }
 }

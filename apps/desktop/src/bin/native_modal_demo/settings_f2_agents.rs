@@ -183,11 +183,24 @@ fn lived_in_agents() -> Value {
     json!(list)
 }
 
+/// gxserver's `readSidebarHud { includeAgentRoster }` in the `agents-list` states: every agent, on
+/// and off.
+pub(super) fn roster() -> Option<Value> {
+    state()
+        .starts_with("agents-list")
+        .then(|| json!({ "agentRoster": lived_in_agents() }))
+}
+
 pub(super) fn extend_sidebar_state(message: &mut Value) {
     message["hud"]["agents"] = if state() == "agents-empty" {
         json!([])
-    } else if state().starts_with("agents-list") {
-        lived_in_agents()
+    } else if let Some(roster) = roster() {
+        // The app's own list has only the ones that are on.
+        let on = roster["agentRoster"].as_array().into_iter().flatten();
+        json!(
+            on.filter(|agent| agent["enabled"] == true)
+                .collect::<Vec<_>>()
+        )
     } else {
         default_agent_buttons()
     };

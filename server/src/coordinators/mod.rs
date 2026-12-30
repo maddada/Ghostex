@@ -47,6 +47,7 @@ mod left_over_points;
 mod link_purpose;
 mod live;
 mod main_coordinator;
+pub(crate) mod main_import_confirm;
 mod open_points;
 mod own_rows;
 mod panel;
@@ -75,6 +76,7 @@ mod restore;
 mod role;
 mod role_addresses;
 pub(crate) mod rollover;
+mod screen_questions;
 mod seen_threads;
 mod session_cache;
 mod session_work;
@@ -143,12 +145,12 @@ pub use drift::*;
 pub(crate) use earlier_turns::*;
 pub use endpoint::*;
 pub use finished_workers::*;
-pub(crate) use handoff::handle_role_handoff_http;
 pub use handoff::{
     find_imported_item, handoff_item_fingerprint, list_handoffs, read_handoff,
     record_imported_item, session_in_active_handoff, ReceiptEntry, RoleHandoffRecord,
     TransferReceipt, ROLE_HANDOFF_ENDPOINT,
 };
+pub(crate) use handoff::{handle_role_handoff_http, on_a_handoff};
 pub(crate) use held_done_cards::*;
 pub use held_reports::*;
 pub use idle_compaction::*;
@@ -212,6 +214,7 @@ pub use role_addresses::{
     PreviousRoleTarget, RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
+pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{
@@ -240,8 +243,10 @@ pub use title::*;
 pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
 pub use v2_numbers_page::*;
-pub(crate) use v2_rollout::rollout_write_generation;
+#[cfg(test)]
+pub(crate) use v2_rollout::create_successor_session_params;
 pub use v2_rollout::*;
+pub(crate) use v2_rollout::{rollout_write_generation, Allowed};
 pub use version_upgrades::*;
 pub use versions::*;
 pub(crate) use waiting_asks::*;

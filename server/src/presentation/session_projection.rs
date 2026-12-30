@@ -511,6 +511,11 @@ pub(crate) fn project_presentation_session_with_local_lookups(
         "sideChatParentSessionId",
         crate::side_chats::parent_of(session),
     );
+    // The chat that opened this terminal (agents/own_terminal.rs), named on its hover card.
+    if let Some((project_id, session_id)) = crate::agents::own_terminal::opener_of(session) {
+        output.insert("openedByProjectId".to_string(), project_id.into());
+        output.insert("openedBySessionId".to_string(), session_id.into());
+    }
     let is_flow_chat = crate::flow_agent::is_flow_chat(session);
     if is_flow_chat {
         output.insert("isFlowChat".to_string(), Value::Bool(true));

@@ -60,6 +60,7 @@ pub(crate) use composer_repaint::claude_composer_needs_redraw;
 mod answer_http;
 mod antigravity_question_answer;
 mod antigravity_row_answer;
+mod approval_prompt_guard;
 mod ask_answer_keys;
 mod busy_input_wait;
 pub(crate) mod claude_queue_pull;
@@ -96,6 +97,8 @@ use antigravity_row_answer::write_antigravity_row_key;
 pub(crate) use antigravity_row_answer::{
     answer_antigravity_row, antigravity_row_pick_on_screen, refresh_card_after_refusal,
 };
+pub use approval_prompt_guard::ApprovalKey;
+use approval_prompt_guard::{approval_key_steps, APPROVAL_SCREEN_UNREAD};
 pub use ask_answer_keys::*;
 pub use busy_input_wait::*;
 pub(crate) use claude_queue_pull::*;

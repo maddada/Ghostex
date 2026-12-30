@@ -26,7 +26,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use ghostex_gx_core::{SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
+use ghostex_gx_core::{SessionKey, SidebarUndoStep, plan_sidebar_undo, sidebar_undo_title};
 use serde_json::{Value, json};
 
 use crate::app::window::toast::{
@@ -127,6 +127,42 @@ impl crate::GhostexGpuiApp {
             return;
         };
         self.show_sidebar_undo(id, title, None, Some(row), cx);
+    }
+
+    /// Takes the "Closed" notice back when that Close did not happen. A notice that stands for more
+    /// than this one session keeps the rest.
+    pub(crate) fn sidebar_undo_drop_close(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let left = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let pending = state.pending.as_mut()?;
+            let steps = pending.steps.len();
+            pending
+                .steps
+                .retain(|step| step.reopen.as_ref() != Some(session));
+            if pending.steps.len() == steps {
+                return None;
+            }
+            // Only a notice still on screen gets its words again.
+            let shown = pending
+                .shown_at
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(UNDO_SHOWN_MS));
+            let title = sidebar_undo_title(&pending.steps).filter(|_| shown);
+            let row = pending.steps.last().map(|s| s.sidebar_session_id.clone());
+            let id = pending.id;
+            if pending.steps.is_empty() {
+                state.pending = None;
+            }
+            Some((id, title, row))
+        });
+        match left {
+            Some((id, Some(title), row)) => self.show_sidebar_undo(id, title, None, row, cx),
+            Some((_, None, _)) => self.remove_gpui_app_toast(TOAST_ID, cx),
+            None => {}
+        }
     }
 
     /// The notice for one drop, or a change to Ghostex Flow's lanes: `text` says what changed,

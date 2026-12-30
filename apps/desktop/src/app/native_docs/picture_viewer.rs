@@ -39,6 +39,8 @@ pub(crate) struct DocsPictureViewer {
     picture: Arc<gpui::Image>,
     /// The file's full path, for Copy path.
     path: String,
+    /// The picture's download as Files had it when this opened, `None` where it offers none.
+    download: Option<super::download::DocsDownload>,
     /// The other computer the picture is on.
     computer: Option<String>,
     natural: Option<Size<Pixels>>,
@@ -103,6 +105,7 @@ impl GhostexGpuiApp {
                 reference.remote_machine_id,
             ))
         });
+        let download = self.native_docs_download_of(path);
         let parent = self.parent_ns_view;
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
@@ -171,6 +174,7 @@ impl GhostexGpuiApp {
                                     app,
                                     picture,
                                     path: full_path,
+                                    download,
                                     computer,
                                     natural,
                                     zoom: 0,
@@ -460,6 +464,24 @@ impl Render for DocsPictureViewer {
                     cx.notify();
                 },
             ))
+            .children(self.download.clone().map(|file| {
+                self.action_button(
+                    "docs-picture-download",
+                    ghostex_i18n::tr("Download"),
+                    "titlebar/download.svg",
+                    completed == Some("Downloading"),
+                    &p,
+                    cx,
+                    move |this, cx| {
+                        let file = file.clone();
+                        let _ = this
+                            .app
+                            .update(cx, |app, cx| app.native_docs_start_download(file, cx));
+                        this.completed = Some("Downloading");
+                        cx.notify();
+                    },
+                )
+            }))
             .child(self.action_button(
                 "docs-picture-copy",
                 "Copy image",

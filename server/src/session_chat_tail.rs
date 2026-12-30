@@ -13,10 +13,11 @@ use crate::session_chat_branch::{
     BranchVerdict,
 };
 use crate::session_chat_decode_commandcode::{
-    decode_commandcode_transcript_entry_record, decode_commandcode_turn_lifecycle_record,
+    decode_commandcode_transcript_entry_record_with_pictures,
+    decode_commandcode_turn_lifecycle_record,
 };
 use crate::session_chat_decode_pi::{
-    decode_pi_transcript_entry_record, decode_pi_turn_lifecycle_record,
+    decode_pi_transcript_entry_record_with_pictures, decode_pi_turn_lifecycle_record,
 };
 use crate::session_chat_tail_growth::TailGrowth;
 
@@ -389,17 +390,23 @@ pub fn read_session_chat_transcript_tail_file(
     let version = branch_enabled
         .then(|| read_transcript_file_version(file_path).ok())
         .flatten();
-    let boundary =
-        session_chat_branch_boundary(file_path, version.as_ref(), end_offset.map(|_| end), decode);
+    let branch_decode = if claude_decoder_pictures(decode).is_some() {
+        decode_claude_transcript_line as SessionChatLineDecoder
+    } else {
+        decode
+    };
+    let boundary = session_chat_branch_boundary(
+        file_path,
+        version.as_ref(),
+        end_offset.map(|_| end),
+        branch_decode,
+    );
     let mut branch = ActiveBranchScan::new(file_path, branch_enabled, boundary);
 
     // Only Codex rollouts start with a `session_meta` header; skip the header read and JSON parse
     // completely for Claude and all other non-Codex transcripts, and reuse the already-open handle
     // for Codex so we never double-open the file.
-    let may_be_codex = std::ptr::fn_addr_eq(
-        decode,
-        decode_codex_transcript_line as SessionChatLineDecoder,
-    );
+    let may_be_codex = codex_decoder_pictures(decode).is_some();
     let mut codex_stats = crate::session_chat_codex_stats::CodexSessionStats::default();
     let codex_header_record: Option<Map<String, Value>> = if may_be_codex {
         let header = read_first_line(&file, file_size)?;
@@ -581,6 +588,7 @@ pub fn read_session_chat_transcript_tail_file(
         .as_ref()
         .map(|version| Some(version.identity.clone()));
     while cursor > 0 && scanning {
+        crate::session_chat_one_read::keep_reading()?;
         let start = cursor.saturating_sub(piece as u64);
         piece = (piece * 2).min(TAIL_CHUNK_BYTES);
         let length = (cursor - start) as usize;
@@ -854,12 +862,13 @@ leaf; chat history is the root-to-leaf ancestry, not every line ever appended
 to the file. Read the tree once, then apply the same tail/pagination contract
 as the linear transcript reader to the decoded active branch.
 */
-pub(crate) fn read_pi_session_chat_transcript_tail_file(
+pub(crate) fn read_pi_session_chat_transcript_tail_file_with_pictures(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,
     limit: usize,
     include_trailing_line: bool,
     end_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> std::io::Result<SessionChatTailFileResult> {
     let file = File::open(file_path)?;
     let file_size = file.metadata()?.len();
@@ -874,6 +883,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
     let mut malformed_record_count = 0usize;
     let mut oversized_record_count = 0usize;
     loop {
+        crate::session_chat_one_read::keep_reading()?;
         let line_offset = offset;
         let mut bytes = Vec::new();
         let read = reader.read_until(b'\n', &mut bytes)?;
@@ -934,16 +944,16 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
 
     // Command Code writes the same tree with its own content blocks (session_chat_decode_commandcode.rs).
     let (decode_entry, decode_lifecycle): (
-        fn(&Map<String, Value>, &str) -> Vec<SessionChatMessage>,
+        fn(&Map<String, Value>, &str, DecodePictures) -> Vec<SessionChatMessage>,
         fn(&Map<String, Value>, &str) -> Option<SessionChatTurnLifecycle>,
     ) = if agent == SessionChatTranscriptAgent::CommandCode {
         (
-            decode_commandcode_transcript_entry_record,
+            decode_commandcode_transcript_entry_record_with_pictures,
             decode_commandcode_turn_lifecycle_record,
         )
     } else {
         (
-            decode_pi_transcript_entry_record,
+            decode_pi_transcript_entry_record_with_pictures,
             decode_pi_turn_lifecycle_record,
         )
     };
@@ -958,7 +968,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         if let Some(next) = decode_lifecycle(&entry.record, &fallback_id) {
             lifecycle = Some(next);
         }
-        for mut message in decode_entry(&entry.record, &fallback_id) {
+        for mut message in decode_entry(&entry.record, &fallback_id, pictures) {
             message.byte_offset = Some(entry.offset);
             chronological.push((message, entry.offset));
         }
@@ -1046,6 +1056,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read_session_chat_transcript_tail_file_for_agent(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,
@@ -1054,17 +1065,19 @@ fn read_session_chat_transcript_tail_file_for_agent(
     include_trailing_line: bool,
     end_offset: Option<u64>,
     decode_lifecycle: Option<SessionChatLifecycleDecoder>,
+    pictures: DecodePictures,
 ) -> std::io::Result<SessionChatTailFileResult> {
     if matches!(
         agent,
         SessionChatTranscriptAgent::Pi | SessionChatTranscriptAgent::CommandCode
     ) {
-        read_pi_session_chat_transcript_tail_file(
+        read_pi_session_chat_transcript_tail_file_with_pictures(
             agent,
             file_path,
             limit,
             include_trailing_line,
             end_offset,
+            pictures,
         )
     } else {
         read_session_chat_transcript_tail_file(
@@ -1096,13 +1109,32 @@ pub enum SessionChatTailPage {
 
 /// Answered from the last read of the same rows while the file is unchanged
 /// (session_chat_tail_cache.rs, GitHub #668). Returns an `Arc` so cache hits never deep-clone
-/// the page's messages.
+/// the page's messages. Skips saving inline transcript pictures.
 #[track_caller]
 pub fn read_session_chat_tail_page(
     agent: SessionChatTranscriptAgent,
     file_path: &Path,
     limit: usize,
     before_offset: Option<u64>,
+) -> std::io::Result<Arc<SessionChatTailPage>> {
+    read_session_chat_tail_page_with_pictures(
+        agent,
+        file_path,
+        limit,
+        before_offset,
+        DecodePictures::Skip,
+    )
+}
+
+/// [`read_session_chat_tail_page`] with explicit picture handling (`DecodePictures::Save` for
+/// opened chats, `DecodePictures::ExistingOnly` for read-only path checks).
+#[track_caller]
+pub fn read_session_chat_tail_page_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+    limit: usize,
+    before_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> std::io::Result<Arc<SessionChatTailPage>> {
     if agent == SessionChatTranscriptAgent::OpenCode && before_offset.is_none() {
         crate::session_chat_opencode::refresh_for_path(file_path);
@@ -1112,8 +1144,9 @@ pub fn read_session_chat_tail_page(
         file_path,
         limit,
         before_offset,
+        pictures,
         std::panic::Location::caller(),
-        || read_session_chat_tail_page_uncached(agent, file_path, limit, before_offset),
+        || read_session_chat_tail_page_uncached(agent, file_path, limit, before_offset, pictures),
     )
 }
 
@@ -1122,8 +1155,9 @@ fn read_session_chat_tail_page_uncached(
     file_path: &Path,
     limit: usize,
     before_offset: Option<u64>,
+    pictures: DecodePictures,
 ) -> std::io::Result<(SessionChatTailPage, Option<TailGrowth>)> {
-    let decode = session_chat_line_decoder(agent);
+    let decode = session_chat_line_decoder_with_pictures(agent, pictures);
     let decode_lifecycle = session_chat_lifecycle_decoder(agent);
     match read_session_chat_transcript_tail_file_for_agent(
         agent,
@@ -1133,6 +1167,7 @@ fn read_session_chat_tail_page_uncached(
         true,
         before_offset,
         decode_lifecycle,
+        pictures,
     ) {
         Ok(mut result) => Ok((
             SessionChatTailPage::Page {

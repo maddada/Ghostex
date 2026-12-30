@@ -969,7 +969,7 @@ impl ControlPanel {
             options,
             &value,
             fields::ComputerDropdownLook {
-                disabled: self.busy,
+                disabled: self.busy.into(),
                 ..fields::ComputerDropdownLook::fill()
             },
             |this: &mut Self, value, _, cx| {
