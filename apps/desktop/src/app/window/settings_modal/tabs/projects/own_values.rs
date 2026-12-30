@@ -7,8 +7,8 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
 use super::items::ProjectItem;
 use super::value_row::{
-    EditRow, RowControls, TextKind, TextSpec, ValueRow, ValueState, edit_row, first_line,
-    page_action, row_button, save_button, value_row_until_read,
+    EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, first_line, page_action,
+    row_button, save_button, to_come, value_row, value_row_to_come,
 };
 use super::{PAGE, ProjectsTab};
 use gpui::{AnyElement, Context, SharedString, Window};
@@ -376,7 +376,7 @@ impl ProjectsTab {
             && !self.setup_files.contains_key(&project.project_id)
             && (own.is_empty() || shared.is_empty());
         let from_file = file.as_ref().filter(|file| file.trusted && own.is_empty());
-        let (shown, mut state) = if !own.is_empty() {
+        let (shown, state) = if !own.is_empty() {
             (own.clone(), several.then_some(ValueState::OnlyHere))
         } else if let Some(file) = from_file {
             (file.command.clone(), Some(ValueState::OwnFile))
@@ -385,9 +385,7 @@ impl ProjectsTab {
         } else {
             (String::new(), None)
         };
-        let mut line = if shown.is_empty() && unread {
-            String::new()
-        } else if shown.is_empty() {
+        let mut line = if shown.is_empty() {
             ghostex_i18n::tr(value.nothing()).to_string()
         } else {
             first_line(&shown)
@@ -407,19 +405,20 @@ impl ProjectsTab {
         if !own.is_empty() {
             let project = project.clone();
             let falls_back = !shared.is_empty() || file.as_ref().is_some_and(|file| file.trusted);
-            controls.push(row_button(
+            let back = row_button(
                 p,
                 format!("{key}-put-back"),
                 if falls_back { "Put back" } else { "Remove" },
                 false,
                 move |tab, _window, cx| tab.save_own_value(&project, value, "", cx),
                 cx,
-            ));
+            );
+            controls.push(if unread { to_come(p, back) } else { back });
         }
         // An earlier visit's file is only shown.
         let read = from_file.is_none() || self.setup_files_read.contains(&project.project_id);
         let waiting = self.setup_files_wait.off(read, false, cx);
-        controls.push({
+        let change = {
             let (key, seed) = (key.clone(), shown.clone());
             row_button(
                 p,
@@ -433,31 +432,23 @@ impl ProjectsTab {
                 move |tab, _window, cx| tab.open_text(&key, seed.clone(), cx),
                 cx,
             )
-        });
-        let mut may_come: Vec<RowControls> = Vec::new();
-        if unread && own.is_empty() {
-            let change = row_button(p, format!("{key}-room"), "Change", false, |_, _, _| {}, cx);
-            may_come.push((Some(ValueState::OwnFile), vec![change]));
-        } else if unread {
-            // Whether its first button says Put back or Remove: it comes with the answer.
-            let known = controls.split_off(1);
-            let change = row_button(p, format!("{key}-room"), "Change", false, |_, _, _| {}, cx);
-            controls.push(change);
-            may_come.push((state.take(), std::mem::replace(&mut controls, known)));
+        };
+        let coming = unread && own.is_empty();
+        controls.push(if coming { to_come(p, change) } else { change });
+        let row = ValueRow {
+            key: key.into(),
+            label: value.label().into(),
+            help: Some(value.help().into()),
+            value: line,
+            full,
+            state,
+            controls,
+        };
+        if coming {
+            value_row_to_come(p, row, None)
+        } else {
+            value_row(p, row)
         }
-        value_row_until_read(
-            p,
-            ValueRow {
-                key: key.into(),
-                label: value.label().into(),
-                help: Some(value.help().into()),
-                value: line,
-                full,
-                state,
-                controls,
-            },
-            may_come,
-        )
     }
 
     #[allow(clippy::too_many_arguments)]

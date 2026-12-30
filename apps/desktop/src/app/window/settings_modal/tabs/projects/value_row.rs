@@ -3,15 +3,15 @@
 //! where the text stays a draft until one of its Save buttons (or Enter) saves it.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, FieldStates, Off, PageAction, ROW_PADDING_X, ROW_PADDING_Y, RoomSide, icon,
-    room_for, settings_button, settings_icon, settings_list_item, settings_text_input,
-    settings_textarea, tooltip_text, waiting_bar,
+    ButtonVariant, FieldStates, Off, PageAction, ROW_PADDING_X, ROW_PADDING_Y, icon,
+    settings_button, settings_icon, settings_list_item, settings_text_input, settings_textarea,
+    skeleton, tooltip_text, waiting_name, waiting_words,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ProjectsTab;
 use super::items::line_with_full;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
@@ -59,47 +59,61 @@ pub(super) struct ValueRow {
     pub(super) controls: Vec<AnyElement>,
 }
 
-/// The state word and the buttons at a row's right.
-pub(super) type RowControls = (Option<ValueState>, Vec<AnyElement>);
-
 /// A row that shows a value.
 pub(super) fn value_row(p: &SettingsPalette, row: ValueRow) -> AnyElement {
-    value_row_until_read(p, row, Vec::new())
-}
-
-/// [`value_row`] while an answer is still to come: with the room of the controls it may bring, and
-/// a quiet bar where the value isn't known. With no `may_come` it is the finished row.
-pub(super) fn value_row_until_read(
-    p: &SettingsPalette,
-    row: ValueRow,
-    may_come: Vec<RowControls>,
-) -> AnyElement {
-    let group = SharedString::from(format!("projects-row-{}", row.key));
+    let group = row_group(&row.key);
     let title = row_title(p, &row.key, &row.label, row.help.clone(), &group);
     let full = row.full.unwrap_or_else(|| row.value.clone());
-    let value = if !row.value.is_empty() {
-        Some(line_with_full(
-            format!("{}-value", row.key),
-            row.value,
-            &full,
-            p.muted,
-        ))
-    } else {
-        (!may_come.is_empty()).then(|| waiting_bar(p, 180.0, 18.2).into_any_element())
+    let value = (!row.value.is_empty())
+        .then(|| line_with_full(format!("{}-value", row.key), row.value, &full, p.muted));
+    let state = row.state.map(|state| state_word(p, state));
+    let controls = row_controls(state, row.controls);
+    row_frame(p, &row.key, group, title, value, controls)
+}
+
+/// [`value_row`] while its answer is still to come. `row` has the likely value and state: skeletons
+/// of their size stand in their places. Its controls are drawn as they are given, so one that comes
+/// with the answer is given as [`to_come`]. `unnamed` is the row's place in its list when the name
+/// comes with the answer too.
+pub(super) fn value_row_to_come(
+    p: &SettingsPalette,
+    row: ValueRow,
+    unnamed: Option<usize>,
+) -> AnyElement {
+    let group = row_group(&row.key);
+    let title = match unnamed {
+        Some(index) => waiting_name(p, index, 18.9),
+        None => row_title(p, &row.key, &row.label, row.help, &group),
     };
-    let controls = row_controls(p, (row.state, row.controls));
-    let controls = if may_come.is_empty() {
-        controls
-    } else {
-        let may_come = may_come
-            .into_iter()
-            .filter_map(|controls| row_controls(p, controls))
-            .collect();
-        Some(room_for(RoomSide::End, controls, may_come).into_any_element())
-    };
+    let value = (!row.value.is_empty()).then(|| {
+        let likely = div().whitespace_nowrap().child(row.value);
+        waiting_words(p, likely, 180.0, 18.2).into_any_element()
+    });
+    let state = (row.state).map(|state| skeleton(p, state_word(p, state)).flex_shrink_0());
+    let controls = row_controls(state, row.controls);
+    row_frame(p, &row.key, group, title, value, controls)
+}
+
+/// The skeleton of a control that comes with the answer.
+pub(super) fn to_come(p: &SettingsPalette, control: impl IntoElement) -> AnyElement {
+    skeleton(p, control).flex_shrink_0().into_any_element()
+}
+
+fn row_group(key: &str) -> SharedString {
+    format!("projects-row-{key}").into()
+}
+
+fn row_frame(
+    p: &SettingsPalette,
+    key: &str,
+    group: SharedString,
+    title: Div,
+    value: Option<AnyElement>,
+    controls: Option<AnyElement>,
+) -> AnyElement {
     let wash = switch_row_wash(p.foreground);
     div()
-        .id(SharedString::from(format!("{}-row", row.key)))
+        .id(SharedString::from(format!("{key}-row")))
         .group(group)
         .w_full()
         .hover(move |this| this.bg(hsla(wash)))
@@ -107,7 +121,8 @@ pub(super) fn value_row_until_read(
         .into_any_element()
 }
 
-fn row_controls(p: &SettingsPalette, (state, buttons): RowControls) -> Option<AnyElement> {
+/// The state word and the buttons at a row's right.
+fn row_controls(state: Option<Div>, buttons: Vec<AnyElement>) -> Option<AnyElement> {
     (state.is_some() || !buttons.is_empty()).then(|| {
         h_flex()
             .flex_wrap()
@@ -115,7 +130,7 @@ fn row_controls(p: &SettingsPalette, (state, buttons): RowControls) -> Option<An
             .items_center()
             .gap_x(px(CONTROLS_GAP))
             .gap_y(px(8.0))
-            .children(state.map(|state| state_word(p, state)))
+            .children(state)
             .children(buttons)
             .into_any_element()
     })
