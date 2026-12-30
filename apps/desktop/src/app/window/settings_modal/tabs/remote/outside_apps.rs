@@ -123,7 +123,11 @@ fn app_line(app: &Value, now: i64) -> String {
         count => ghostex_i18n::tr_args("{n} projects", &[("n", &count.to_string())]),
     });
     if app["signedIn"] != true {
-        parts.push(ghostex_i18n::tr("Signed out, connect it again").to_string());
+        // In front: a line that is too long loses its end, and many languages need more room.
+        parts.insert(
+            0,
+            ghostex_i18n::tr("Signed out, connect it again").to_string(),
+        );
     } else if let Some(at) = app["lastUsedAtMs"].as_i64().filter(|at| *at > 0) {
         parts.push(ago(now, at));
     }
