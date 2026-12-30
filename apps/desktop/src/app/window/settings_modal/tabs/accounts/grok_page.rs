@@ -3,7 +3,7 @@
 //! that switches between them are app/claude_web/grok.rs.
 //!
 //! CDXC:Settings 2026-12-30 DECISION:
-//! User, on the page of drawings (Q3687): "The Grok accounts your chats use" and "The logins of the Grok Bot page", both in Settings > Accounts. This is the second: the rows moved here from Settings > Grok Bot Embed, which keeps the start page. Names only, because grok.com's page is not read: no email, usage or signed-in state. Shown while the Grok Bot page can open (its extension on, the built-in browser installed) and the page shows this computer, whose app keeps the browser profiles. An empty setting is one login named Grok (id `default`); editing it saves it. The last login stays. Removing one drops it from the list; the Grok page clears its browser profile the next time it opens, as this window can't reach the browser engine.
+//! User picked on the page of drawings (Q3687): "The Grok accounts your chats use" and "The logins of the Grok Bot page", both in Settings > Accounts. This is the second: the rows moved here from Settings > Grok Bot Embed, which keeps the start page. Names only, because grok.com's page is not read: no email, usage or signed-in state. Shown while the Grok Bot page can open (its extension on, the built-in browser installed) and the page shows this computer, whose app keeps the browser profiles. An empty setting is one login named Grok (id `default`); editing it saves it. The last login stays. Removing one drops it from the list; the Grok page clears its browser profile the next time it opens, as this window can't reach the browser engine.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     FieldStates, RowSpec, SettingsPage as _, SizedButtonSize, SizedButtonVariant, setting_row,
@@ -295,7 +295,7 @@ impl AccountsTab {
         let (title, detail, controls) = if self.grok_login_remove && !only_one {
             (
                 tr_args("Remove {name}?", &[("name", &name)]),
-                "It is signed out of grok.com. You can add a login again at any time.",
+                "Its sign-in on this computer is cleared when the Grok Bot page opens next. You can add a login again at any time.",
                 actions(vec![
                     self.confirm_grok_remove_button(p, id, cx),
                     self.ask_grok_remove_button(p, "Cancel", false, false, cx),
@@ -305,7 +305,7 @@ impl AccountsTab {
         } else {
             (
                 tr("Remove from Ghostex").to_string(),
-                "Signs this login out of grok.com.",
+                "Its sign-in on this computer is cleared when the Grok Bot page opens next.",
                 self.ask_grok_remove_button(p, "Remove…", true, only_one, cx),
             )
         };
