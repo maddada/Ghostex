@@ -11340,5 +11340,10 @@
  "{price} / 1,000 letters": "{price} / 1,000文字",
  "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "コンピューターに接続できません。電源が入っているか確認してください。入っている場合は、「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Ghostex をオンにしてください。",
- "{version} is available": "{version} を利用できます"
+ "{version} is available": "{version} を利用できます",
+ "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "各カードにあるスイッチで、デフォルトはオフです。オンにすると、チェックで見つかったアップデートを、使用していないときだけ Ghostex が自動でインストールします(エージェントはセッションが作業していないとき、その他のツールはどのエージェントも作業していないとき、Ghostex 本体は離席中でどのエージェントも作業していないとき)。Ghostex 自身のカードでは「このマシンを最新に保つ」です。",
+ "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "離席中でそのコンピューターのエージェントがどれも作業していない間に、Ghostex が自動でアップデートをインストールします。セッションは再起動後も続行します。",
+ "Auto-update waits until you're away; agents keep running.": "自動アップデートは離席するまで待機します。エージェントは動き続けます。",
+ "Installs Ghostex updates while you're away and no agent is working.": "離席中でどのエージェントも作業していない間に Ghostex のアップデートをインストールします。",
+ "Downloaded; waits until you're away. Agents keep running.": "ダウンロード済み。離席するまで待機します。エージェントは動き続けます。"
 }

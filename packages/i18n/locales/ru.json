@@ -11339,5 +11339,10 @@
  "{price} / 1,000 letters": "{price} / 1000 знаков",
  "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Не удаётся связаться с компьютером. Проверьте, что он включён. Если да, включите Ghostex в разделе Системные настройки > Конфиденциальность и безопасность > Локальная сеть.",
- "{version} is available": "Доступна версия {version}"
+ "{version} is available": "Доступна версия {version}",
+ "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "Переключатель на каждой карточке, по умолчанию выключен: Ghostex сам устанавливает обновления этого элемента, только пока он не используется (агент, пока ни одна его сессия не работает, остальные инструменты, пока не работает ни один агент, сам Ghostex, пока вы отошли и не работает ни один агент), как только проверка их находит. На карточке самого Ghostex он называется «Поддерживать этот компьютер в актуальном состоянии».",
+ "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Автоматически устанавливает обновления Ghostex на том компьютере, пока вы отошли и ни один из его агентов не работает. Сессии продолжают работать во время перезапуска.",
+ "Auto-update waits until you're away; agents keep running.": "Автообновление ждёт, пока вы отойдёте; агенты продолжают работать.",
+ "Installs Ghostex updates while you're away and no agent is working.": "Устанавливает обновления Ghostex, пока вы отошли и ни один агент не работает.",
+ "Downloaded; waits until you're away. Agents keep running.": "Загружено; ждёт, пока вы отойдёте. Агенты продолжают работать."
 }

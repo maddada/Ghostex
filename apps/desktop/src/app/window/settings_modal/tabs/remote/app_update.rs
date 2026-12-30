@@ -221,7 +221,7 @@ pub(super) fn dialog_update_section(
                     .child(switch)
                     .child(detail(
                         t,
-                        "Installs Ghostex updates on that computer by itself while none of its agents is working. Sessions keep running through the restart.",
+                        "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.",
                         true,
                     ))
                     .into_any_element()

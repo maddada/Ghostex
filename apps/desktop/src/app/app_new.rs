@@ -35,6 +35,7 @@ impl GhostexGpuiApp {
         cx: &mut App,
     ) -> Result<Entity<Self>> {
         use crate::app::workspace_windows::{WorkspaceWindowStart, workspace_window_state_path};
+        crate::app::os_integration::app_update_remote_control::note_app_started();
         let lead = start.lead();
         let workspace_window_slot = start.slot();
         let system_color_scheme_is_light = refresh_gpui_system_appearance(cx);
