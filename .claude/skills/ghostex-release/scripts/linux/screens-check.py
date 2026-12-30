@@ -872,8 +872,16 @@ class Room:
                 self.check(what, False, "not tried: the area picture is still open")
                 continue
             app, window = self.other_app()
-            # Its keys don't reach X11, where Ghostex listens for the shortcut.
-            self.open_area(self.desktop.x11.press)
+            # Wayland keys go to foot and XTest is dropped while X11 has no focus, so Hyprland sends the shortcut to Ghostex.
+            covers, bare = self.open_area(lambda *_: self.desktop.do(
+                f'hl.dsp.send_shortcut({{ mods = "CTRL ALT SHIFT", key = "A", window = "address:{main["address"]}" }})'))
+            if bare:
+                self.check(what, False, f"the area picture did not cover {', '.join(bare)}: {covers}")
+                ended = not covers
+                app.kill()
+                app.wait()
+                time.sleep(0.5)
+                continue
             if closes:
                 app.kill()
                 time.sleep(0.5)
