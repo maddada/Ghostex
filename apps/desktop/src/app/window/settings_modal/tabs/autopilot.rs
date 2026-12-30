@@ -18,10 +18,10 @@ use super::super::super::native_modal_kit::{MODAL_MONO_FONT, looks_like_path, pa
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, SettingsPage, SliderBinding,
-    SliderSaver, advanced_fold_header, say_unread, segmented_field, select_field, settings_button,
-    settings_section, slider_number_field_with, static_note, toggle_field_with, unread_line,
-    waiting_bar,
+    ButtonVariant, FieldStates, Off, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, SettingsPage,
+    SliderBinding, SliderSaver, Wait, advanced_fold_header, keep_answer, last_answer, say_unread,
+    segmented_field, select_field, settings_button, settings_section, slider_number_field_with,
+    static_note, toggle_field_with, unread_line, waiting_bar,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -39,6 +39,11 @@ use std::time::Duration;
 
 mod supervisor_picker;
 
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "autopilot";
+/// The most sessions left for the user the summary lists.
+pub(super) const PARKED: usize = 5;
+const SWEEP: &str = "autopilotSweepMinutes";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the open page reads the log and the summary again.
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
@@ -56,8 +61,12 @@ pub(crate) fn autopilot_tab_view(store: &Entity<SettingsStore>, cx: &mut App) ->
 pub(crate) struct AutopilotTab {
     pub(super) store: Entity<SettingsStore>,
     fields: FieldStates,
-    /// The last `/api/autopilot` answer, with this page's unsaved changes applied.
+    /// The last `/api/autopilot` answer, with this page's unsaved changes applied. Until this
+    /// visit's own came (`fresh`) it is what an earlier visit drew ([`to_keep`]), to look at only.
     pub(super) view: Option<Value>,
+    pub(super) fresh: bool,
+    /// Since when this visit waits for its own answer.
+    wait: Wait,
     /// Why the last change wasn't saved, or that the background service isn't reachable at all.
     pub(super) error: Option<String>,
     /// Why Autopilot couldn't be read, said in one line under the page's title.
@@ -94,6 +103,8 @@ impl AutopilotTab {
             let active = store.read(cx).active_tab() == SettingsTabId::Autopilot;
             if active && !page.was_active {
                 machine_picker::request_machine_states(&page.store, cx);
+                page.fresh = false;
+                page.wait = Wait::begin(cx);
                 page.reload(cx);
             }
             page.was_active = active;
@@ -114,7 +125,9 @@ impl AutopilotTab {
         Self {
             store,
             fields: FieldStates::default(),
-            view: None,
+            view: last_answer(PAGE, None, "view"),
+            fresh: false,
+            wait: Wait::begin(cx),
             error: None,
             unread: None,
             reading: false,
@@ -132,6 +145,21 @@ impl AutopilotTab {
         self.store.read(cx).request().gxserver_rpc_available
     }
 
+    /// Whether what changes a setting is off: what it shows is from an earlier visit.
+    pub(super) fn holds(&self, cx: &App) -> Off {
+        let failed = self.unread.is_some() || self.error.is_some();
+        self.wait.off(self.fresh, failed, cx)
+    }
+
+    /// Takes the shown computer's own answer.
+    pub(super) fn take(&mut self, answer: Value) {
+        keep_answer(PAGE, self.machine.as_deref(), "view", to_keep(&answer));
+        self.view = Some(answer);
+        self.fresh = true;
+        self.error = None;
+        self.unread = None;
+    }
+
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.call(json!({ "op": "read" }), cx);
     }
@@ -144,6 +172,12 @@ impl AutopilotTab {
             return;
         }
         let read = params["op"] == "read";
+        if !read && self.holds(cx).locked() {
+            // Changed with the keys before this visit's own answer: the slider goes back.
+            self.fields.sliders.remove(SWEEP);
+            cx.notify();
+            return;
+        }
         let shared_change = params["op"] == "set"
             && params["patch"]
                 .as_object()
@@ -184,11 +218,7 @@ impl AutopilotTab {
                     match result {
                         // A read that lands while a change is saving would undo it on screen.
                         Ok(_) if read && page.saving > 0 => {}
-                        Ok(answer) => {
-                            page.view = Some(answer);
-                            page.error = None;
-                            page.unread = None;
-                        }
+                        Ok(answer) => page.take(answer),
                         Err(error) if read && !is_service_unreachable(&error) => {
                             page.unread = Some(error);
                         }
@@ -208,7 +238,9 @@ impl AutopilotTab {
 
     /// Changes some of Autopilot's choices: on screen at once, then saved.
     fn set(&mut self, patch: Value, cx: &mut Context<Self>) {
-        if let (Some(config), Some(patch_fields)) = (
+        let held = self.holds(cx).locked();
+        if let (false, Some(config), Some(patch_fields)) = (
+            held,
             self.view
                 .as_mut()
                 .and_then(|view| view.get_mut("config"))
@@ -234,7 +266,8 @@ impl AutopilotTab {
         self.call(json!({ "op": "set", "patch": patch }), cx);
     }
 
-    /// Follows the computer picker: a newly picked computer clears the page and reads its Autopilot.
+    /// Follows the computer picker: a newly picked computer shows what an earlier visit read of it,
+    /// if any did, and reads its Autopilot.
     fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
         let machine = machine_picker::picked_machine_choice(&self.store, cx)
             .and_then(|choice| choice.machine_id);
@@ -242,7 +275,9 @@ impl AutopilotTab {
             return;
         }
         self.machine = machine.clone();
-        self.view = None;
+        self.view = last_answer(PAGE, self.machine.as_deref(), "view");
+        self.fresh = false;
+        self.wait = Wait::begin(cx);
         self.error = None;
         self.unread = None;
         for picker in self.pickers.clone() {
@@ -284,6 +319,7 @@ impl AutopilotTab {
         coming: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let held = self.holds(cx);
         let config = view["config"].clone();
         let on = config["enabled"].as_bool() == Some(true);
         let covered = view["watching"]["covered"].as_u64().unwrap_or(0);
@@ -302,7 +338,10 @@ impl AutopilotTab {
         let mut rows = vec![toggle_field_with(
             p,
             "autopilotEnabled",
-            RowSpec::new("Autopilot").description(status).coming(coming),
+            RowSpec::new("Autopilot")
+                .description(status)
+                .coming(coming)
+                .held(held),
             on,
             None,
             |page: &mut Self, checked, _, cx| page.set(json!({ "enabled": checked }), cx),
@@ -325,7 +364,8 @@ impl AutopilotTab {
                 "sessions" => "Only sessions you put in one by one, with the Autopilot pill in their chat.",
                 _ => "Every session, coordinators and threads included. A project's right-click menu (More > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
             })
-            .coming(coming),
+            .coming(coming)
+            .held(held),
             None,
             &[
                 option("Every session", "all"),
@@ -354,7 +394,7 @@ impl AutopilotTab {
             let name = text(project, "name");
             let inside = project["in"].as_bool() == Some(true);
             let id = row_id(format!("autopilot-project-{project_id}"));
-            let mut spec = RowSpec::new(name.clone()).dependent();
+            let mut spec = RowSpec::new(name.clone()).dependent().held(held);
             // Two projects with one name ("Ghostex", "ghostex") show their folders.
             if named(&name) > 1 {
                 spec = spec.description(home_relative(&text(project, "path")));
@@ -390,7 +430,8 @@ impl AutopilotTab {
                 } else {
                     "Set from its chat's Autopilot pill."
                 })
-                .dependent(),
+                .dependent()
+                .held(held),
                 session_on,
                 None,
                 move |page: &mut Self, checked, _, cx| {
@@ -428,9 +469,11 @@ impl AutopilotTab {
     }
 
     fn set_project(&mut self, project_id: &str, on: bool, cx: &mut Context<Self>) {
+        let held = self.holds(cx).locked();
         if let Some(projects) = self
             .view
             .as_mut()
+            .filter(|_| !held)
             .and_then(|view| view.get_mut("projects"))
             .and_then(Value::as_array_mut)
         {
@@ -456,6 +499,7 @@ impl AutopilotTab {
         coming: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let held = self.holds(cx);
         let config = view["config"].clone();
         let mut rows = vec![padded_text(
             p,
@@ -468,7 +512,7 @@ impl AutopilotTab {
         rows.push(segmented_field(
             p,
             "autopilotAnswerQuestions",
-            RowSpec::new("When it asks a question").coming(coming).description(match question.as_str() {
+            RowSpec::new("When it asks a question").coming(coming).held(held).description(match question.as_str() {
                 "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
                 "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
                 minutes => format!(
@@ -493,7 +537,7 @@ impl AutopilotTab {
         rows.push(segmented_field(
             p,
             "autopilotAnswerLivePages",
-            RowSpec::new("When it shows a Live page").coming(coming).description(match live_pages.as_str() {
+            RowSpec::new("When it shows a Live page").coming(coming).held(held).description(match live_pages.as_str() {
                 "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
                 "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
                 minutes => format!(
@@ -518,7 +562,7 @@ impl AutopilotTab {
         rows.push(toggle_field_with(
             p,
             "autopilotAnswerApprovals",
-            RowSpec::new("Answer approval cards").coming(coming).description(
+            RowSpec::new("Answer approval cards").coming(coming).held(held).description(
                 match (answers_cards, config["tier"].as_str()) {
                     (false, _) => "Approval cards wait for you.",
                     // Safe steps, chosen on an older Ghostex or a phone of one.
@@ -540,7 +584,7 @@ impl AutopilotTab {
         rows.push(toggle_field_with(
             p,
             "autopilotUseLimitResets",
-            RowSpec::new("Use a limit reset when an account hits its limit").coming(coming).description(
+            RowSpec::new("Use a limit reset when an account hits its limit").coming(coming).held(held).description(
                 "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the Activity log and the bell. Off by default; only you can turn it on.",
             ),
             config["useLimitResets"].as_bool() == Some(true),
@@ -559,6 +603,7 @@ impl AutopilotTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let held = self.holds(cx);
         let config = view["config"].clone();
         let supervisor = config["supervisor"]
             .as_str()
@@ -574,7 +619,7 @@ impl AutopilotTab {
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Supervisor,
-                    RowSpec::new("Supervisor model").coming(coming).description(
+                    RowSpec::new("Supervisor model").coming(coming).held(held).description(
                         "The agent that wakes only for judgment calls. It runs commands without asking and starts on whichever of your accounts has room.",
                     ),
                     window,
@@ -583,7 +628,7 @@ impl AutopilotTab {
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Fallback,
-                    RowSpec::new("When it's at its limit").coming(coming).description(if automatic {
+                    RowSpec::new("When it's at its limit").coming(coming).held(held).description(if automatic {
                         "Opus 5.6 or GPT 6.2 Sol, whichever has room."
                     } else {
                         "Then Opus 5.6 or GPT 6.2 Sol."
@@ -597,7 +642,7 @@ impl AutopilotTab {
                 self,
                 p,
                 "autopilotSupervisor",
-                RowSpec::new("Supervisor model").description(
+                RowSpec::new("Supervisor model").held(held).description(
                     "The agent that wakes only for judgment calls. It starts on whichever of your accounts has room.",
                 ),
                 None,
@@ -618,7 +663,7 @@ impl AutopilotTab {
             self,
             p,
             "autopilotCheckup",
-            RowSpec::new("Supervisor check-up").coming(coming).description(
+            RowSpec::new("Supervisor check-up").coming(coming).held(held).description(
                 "Ghostex looks for sessions that seem stuck in ways its rules don't settle, and wakes the supervisor only when it finds one.",
             ),
             None,
@@ -655,12 +700,12 @@ impl AutopilotTab {
         rows.push(slider_number_field_with(
             self,
             p,
-            RowSpec::new("Look at every session every (minutes)").coming(coming).description(
+            RowSpec::new("Look at every session every (minutes)").coming(coming).held(held).description(
                 "A session whose turn ends is looked at right away; the sweep catches the rest, like a command that hangs.",
             ),
             None,
             SliderBinding {
-                key: "autopilotSweepMinutes",
+                key: SWEEP,
                 min: 1.0,
                 max: 10.0,
                 step: 1.0,
@@ -787,6 +832,69 @@ impl AutopilotTab {
         self.remember(SUPERVISOR_LINES, 1 + usize::from(!notes.is_empty()), cx);
         settings_section(p, "Supervisor", None, None, rows)
     }
+}
+
+/// What the page draws of an answer, for the next visit. A note says what Autopilot saw, which can be
+/// a command: only its length is kept, for the room of its line. Of the log it is the newest title.
+fn to_keep(answer: &Value) -> Value {
+    let part = |of: &Value, keys: &[&str]| {
+        let kept = keys.iter().filter_map(|key| {
+            let value = of.get(*key)?;
+            Some((key.to_string(), value.clone()))
+        });
+        Value::Object(kept.collect())
+    };
+    let config = part(
+        &answer["config"],
+        &[
+            "answerAfterMinutes",
+            "answerApprovals",
+            "answerLivePages",
+            "answerLivePagesAfterMinutes",
+            "answerQuestions",
+            "checkupMinutes",
+            "enabled",
+            "enabledAt",
+            "scope",
+            "supervisor",
+            "sweepSeconds",
+            "tier",
+            "useLimitResets",
+        ],
+    );
+    let mut summary = part(
+        &answer["summary"],
+        &["actions", "keptMoving", "parkedCount", "failed"],
+    );
+    let parked = list(&answer["summary"], "parked").into_iter().take(PARKED);
+    summary["parked"] = (parked.map(|session| {
+        let mut kept = part(&session, &["title", "project", "at"]);
+        kept["noteLength"] = json!(text(&session, "note").chars().count());
+        kept
+    }))
+    .collect();
+    let newest = list(answer, "log").into_iter().take(1);
+    let mut kept = part(
+        answer,
+        &["projects", "sessions", "watching", "supervisorLabels"],
+    );
+    kept["config"] = config;
+    kept["summary"] = summary;
+    kept["log"] = newest.map(|entry| part(&entry, &["title", "at"])).collect();
+    kept["supervisor"] = part(
+        &answer["supervisor"],
+        &[
+            "agent",
+            "label",
+            "lastWakeAt",
+            "notesDir",
+            "projectId",
+            "sessionId",
+            "waiting",
+            "wakes",
+        ],
+    );
+    kept
 }
 
 /// When it asks a question: `wait`, or the minutes it waits before answering. An old saved Heal
@@ -1063,7 +1171,8 @@ impl Render for AutopilotTab {
         if self.machine.is_none() {
             let _ = super::super::fields::primary_line::followed_marker("autopilotShared", cx);
         }
-        if self.view.is_none() && unreachable {
+        // What an earlier visit knew doesn't stand under a service that isn't there.
+        if !self.fresh && unreachable {
             return settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx);
         }
         let (view, coming) = self.view_or_likely(cx);
@@ -1145,9 +1254,11 @@ impl Render for AutopilotTab {
 
 #[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
-    use super::super::sync::tests::settings;
+    use super::super::sync::tests::{Host, settings};
     use super::*;
     use gpui::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[gpui::test]
     fn the_first_visit_waits_with_the_rows_of_the_last_time(cx: &mut TestAppContext) {
@@ -1171,5 +1282,83 @@ mod tests {
             page.view = Some(answer.clone());
             assert_eq!(page.view_or_likely(cx), (answer, false));
         });
+    }
+
+    fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<AutopilotTab> {
+        let page = cx.update(|cx| cx.new(|cx| AutopilotTab::new(store.clone(), cx)));
+        cx.run_until_parked();
+        page
+    }
+
+    /// Answers the oldest open `/api/autopilot` question.
+    fn answer(host: &Rc<RefCell<Host>>, result: Result<Value, String>, cx: &mut TestAppContext) {
+        let at = (host.borrow().asked.iter()).position(|(path, _)| path == "/api/autopilot");
+        let (_, reply) = (host.borrow_mut().asked).remove(at.expect("Autopilot was asked for"));
+        cx.update(|cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn holds(page: &Entity<AutopilotTab>, cx: &mut TestAppContext) -> Off {
+        page.read_with(cx, |page, cx| page.holds(cx))
+    }
+
+    #[gpui::test]
+    fn the_next_visit_shows_what_was_known_and_changes_nothing_with_it(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Autopilot, cx)
+        });
+        let page = open(&store, cx);
+        let state = json!({
+            "config": { "enabled": true, "scope": "all", "rules": "s3cret" },
+            "projects": [{ "projectId": "p1", "name": "Atlas", "in": false }],
+            "summary": { "actions": 4, "parked": [
+                { "title": "Boats", "project": "Atlas", "note": "Asked to run: s3cret" },
+            ] },
+            "log": [
+                { "title": "Boats", "at": "2026-12-30T08:00:00Z", "saw": "s3cret", "did": "s3cret" },
+                { "title": "Older" },
+            ],
+        });
+        answer(&host, Ok(state.clone()), cx);
+        assert_eq!(holds(&page, cx), Off::No);
+        drop(page);
+
+        host.borrow_mut().asked.clear();
+        let again = open(&store, cx);
+        assert_eq!(holds(&again, cx), Off::Waits);
+        again.read_with(cx, |page, cx| {
+            let (view, coming) = page.view_or_likely(cx);
+            assert!(!coming);
+            assert_eq!(view["config"]["enabled"], true);
+            assert_eq!(view["projects"], state["projects"]);
+            assert_eq!(view["summary"]["parked"][0]["title"], "Boats");
+            assert_eq!(view["summary"]["parked"][0]["noteLength"], 20);
+            assert_eq!(list(&view, "log").len(), 1);
+            assert!(!view.to_string().contains("s3cret"));
+        });
+
+        // Neither a switch nor a project changes, and nothing is sent.
+        let sent = host.borrow().sent.len();
+        again.update(cx, |page, cx| {
+            page.set(json!({ "enabled": false }), cx);
+            page.set_project("p1", true, cx);
+            let (view, _) = page.view_or_likely(cx);
+            assert_eq!(view["config"]["enabled"], true);
+            assert_eq!(view["projects"], state["projects"]);
+        });
+        assert_eq!(host.borrow().sent.len(), sent);
+
+        // A read that fails leaves it there, off.
+        answer(&host, Err("no answer".to_string()), cx);
+        assert_eq!(holds(&again, cx), Off::Yes);
+        assert!(again.read_with(cx, |page, _| page.view.is_some()));
+
+        again.update(cx, |page, cx| page.reload(cx));
+        answer(&host, Ok(state), cx);
+        assert_eq!(holds(&again, cx), Off::No);
+        again.update(cx, |page, cx| page.set(json!({ "enabled": false }), cx));
+        assert_eq!(host.borrow().sent.len(), sent + 2);
     }
 }

@@ -6,7 +6,8 @@ use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
 use super::steady::{
-    RoomSide, room_for, skeleton, unseen, waiting_bar, waiting_name, waiting_words,
+    Off, RoomSide, locked_cover, room_for, skeleton, unseen, waiting_bar, waiting_name,
+    waiting_words,
 };
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
@@ -104,6 +105,8 @@ pub(crate) struct RowSpec {
     coming: Option<Coming>,
     /// See [`RowSpec::in_parts`].
     in_parts: bool,
+    /// Whether its control is off ([`RowSpec::held`]).
+    held: Off,
 }
 
 /// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
@@ -230,6 +233,13 @@ impl RowSpec {
     /// control makes a [`row_part`] of what an answer brings.
     pub(crate) fn in_parts(mut self) -> Self {
         self.in_parts = true;
+        self
+    }
+
+    /// The control shows what an earlier visit knew and waits for this visit's own answer: nothing
+    /// on the row changes the setting. The page refuses the change too, for one made with the keys.
+    pub(crate) fn held(mut self, held: Off) -> Self {
+        self.held = held;
         self
     }
 
@@ -740,7 +750,7 @@ fn setting_row_bound(
     // Read-only while the main computer is offline: the control is dimmed and the row no longer
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
-    let toggle = toggle.filter(|_| !read_only && spec.coming.is_none());
+    let toggle = toggle.filter(|_| !read_only && spec.coming.is_none() && !spec.held.locked());
     let control = if matches!(spec.coming, Some(Coming::Control | Coming::Row(_))) {
         skeleton(p, control)
             .when(spec.wide, |control| control.w_full())
@@ -917,6 +927,14 @@ fn setting_row_bound(
         .issue
         .clone()
         .map(|issue| row_issue_icon(p, &id, issue, spec.issue_press.clone()));
+    // On the control's own box, so nothing gets another size by it.
+    let held = |control: Div| {
+        control
+            .when(spec.held.dimmed(), |control| control.opacity(0.5))
+            .when(spec.held.locked(), |control| {
+                control.relative().child(locked_cover())
+            })
+    };
     let wash = switch_row_wash(p.foreground);
     let toggles = toggle.is_some();
     let row = div()
@@ -942,14 +960,14 @@ fn setting_row_bound(
             .items_stretch()
             .gap(px(10.0))
             .child(text)
-            .child(
+            .child(held(
                 div()
                     .w_full()
                     .min_w_0()
                     .pl(px(control_inset))
                     .flex()
                     .child(control),
-            )
+            ))
             .into_any_element()
     } else {
         row.items_center()
@@ -958,7 +976,7 @@ fn setting_row_bound(
             .gap_x(px(CONTROL_GAP))
             .gap_y(px(8.0))
             .child(text)
-            .child(
+            .child(held(
                 div()
                     .flex_shrink_0()
                     .max_w_full()
@@ -970,7 +988,7 @@ fn setting_row_bound(
                     .gap(px(8.0))
                     .children(issue)
                     .child(control),
-            )
+            ))
             .into_any_element()
     }
 }

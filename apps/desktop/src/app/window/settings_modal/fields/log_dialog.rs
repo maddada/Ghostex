@@ -9,7 +9,7 @@ use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button};
 use super::dialog_sheet::settings_dialog_sheet;
 use super::row::settings_list_item;
-use super::steady::skeleton;
+use super::steady::{Off, skeleton};
 use crate::app::screenshot_mode::screenshot_mode_on;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -42,18 +42,20 @@ fn shown_summary(summary: &str, broadcast_mode: bool) -> String {
 }
 
 /// The page's row for a log: its name, `summary` under it, and Open log, which runs `on_open`
-/// (the page then keeps the handle [`open_log_dialog`] returns).
+/// (the page then keeps the handle [`open_log_dialog`] returns) unless it is `off`.
 pub(crate) fn settings_log_row<V: 'static>(
     p: &SettingsPalette,
     id: &'static str,
     label: impl Into<SharedString>,
     summary: impl Into<SharedString>,
+    off: impl Into<Off>,
     on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let summary: SharedString = summary.into();
     let summary = shown_summary(&summary, screenshot_mode_on());
-    log_row(p, id, label.into(), div().child(summary), on_open, cx)
+    let summary = div().child(summary);
+    log_row(p, id, label.into(), summary, off.into(), on_open, cx)
 }
 
 /// [`settings_log_row`] while the log is still to come: what stands under its name is a skeleton.
@@ -66,7 +68,7 @@ pub(crate) fn settings_log_row_coming<V: 'static>(
 ) -> AnyElement {
     let likely = div().child(ghostex_i18n::tr("Nothing yet"));
     let summary = div().flex().child(skeleton(p, likely));
-    log_row(p, id, label.into(), summary, on_open, cx)
+    log_row(p, id, label.into(), summary, Off::No, on_open, cx)
 }
 
 fn log_row<V: 'static>(
@@ -74,6 +76,7 @@ fn log_row<V: 'static>(
     id: &'static str,
     label: SharedString,
     summary: Div,
+    off: Off,
     on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -83,7 +86,7 @@ fn log_row<V: 'static>(
         "Open log",
         None,
         ButtonVariant::Outline,
-        false,
+        off,
         None,
         on_open,
         cx,
