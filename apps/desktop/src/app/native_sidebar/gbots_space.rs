@@ -20,6 +20,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
+pub(crate) use super::gbots_main_card::forget_main_computer;
 use super::gbots_rows::{GbotLook, gbots_command};
 use super::model::{NativeSidebarGroup, NativeSidebarSession, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;

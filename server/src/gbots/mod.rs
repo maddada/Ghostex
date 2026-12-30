@@ -109,6 +109,7 @@ pub use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use folder::write_atomic as write_private_file;
 pub(crate) use level::{chat_follows, FOLLOW as FOLLOWS_COMPUTER};
+pub(crate) use main_computer::forget_group as forget_main_computer;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,

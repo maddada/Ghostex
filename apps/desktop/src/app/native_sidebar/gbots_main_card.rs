@@ -4,6 +4,8 @@
 //!
 //! CDXC:GBots 2026-12-10 DECISION in server/src/gbots/main_computer/mod.rs (the main computer, the
 //! card asking before a move, a GBot finishing its reply first, waiting for a computer that is off).
+//! A pick that changes settings on another computer is asked in Settings > Sync, with the list of
+//! what changes (CDXC:SettingsSync 2026-12-28 DECISION in settings_modal/tabs/sync/turn_on.rs).
 //! SEE-ALSO: apps/mobile/app/src/components/sessions/GbotsMainCard.tsx (the phone's same card).
 
 use std::sync::Mutex;
@@ -23,6 +25,7 @@ use super::appearance::SidebarAppearance;
 use super::gbots_rows::gbots_command;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::*;
+use crate::app::window::settings_modal::tabs::sync::turn_on::WhatChanges;
 
 /// How long the card trusts gxserver's last answer; shorter while a move runs.
 const FRESH: Duration = Duration::from_secs(20);
@@ -115,6 +118,11 @@ fn button(
     }
 }
 
+/// The main computer was picked in Settings: the card's answer is from before it.
+pub(crate) fn forget_main_computer() {
+    with_state(|state| state.at = None);
+}
+
 impl GhostexGpuiApp {
     /// gxserver's main computer answer (`/api/gbots` `main`), asked again when it is stale.
     pub(crate) fn native_gbots_main_status(&self, cx: &mut gpui::Context<Self>) -> Option<Value> {
@@ -176,8 +184,47 @@ impl GhostexGpuiApp {
         if let Some(params) = params.as_object_mut() {
             params.remove("type");
         }
+        if params["op"] == "mainPick" {
+            self.pick_native_gbots_main(params, cx);
+            return;
+        }
         with_state(|state| state.asking = true);
         self.ask_native_gbots_main(params, cx);
+    }
+
+    /// Reads what a pick changes on the other computers: it is made at once when nothing does,
+    /// else Settings > Sync asks about it.
+    fn pick_native_gbots_main(&self, params: Value, cx: &mut gpui::Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let server_id = text(&params, "serverId").to_string();
+            let answer = crate::app::gx_store::gx_rpc(
+                None,
+                "/api/previewSettingsSync",
+                json!({ "mainServerId": &server_id }),
+            )
+            .await;
+            let _ = this.update(cx, |app, cx| match answer {
+                Ok(answer) if WhatChanges::of(&answer, |_| true).nothing => {
+                    with_state(|state| state.asking = true);
+                    app.ask_native_gbots_main(params, cx);
+                }
+                Ok(_) => app.open_gpui_settings_modal(
+                    crate::app::model::GpuiAppModalKind::Settings,
+                    &json!({
+                        "type": "open", "modal": "settings", "initialTab": "sync",
+                        "initialMainComputer": server_id,
+                    }),
+                    cx,
+                ),
+                Err(error) => app.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    "Main computer not changed",
+                    &error.message,
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     /// "On <computer>" (or "Pick main computer") beside the header's title; a menu picks the main

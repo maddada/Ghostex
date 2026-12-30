@@ -175,6 +175,9 @@ pub(crate) fn handle_settings_sync_http(
         }
         _ => Ok(status(engine)),
     });
+    if endpoint_path == "/api/setSettingsSyncPrimary" {
+        crate::gbots::forget_main_computer();
+    }
     super::nudge_settings_sync();
     match result {
         Ok(result) => routed_json(

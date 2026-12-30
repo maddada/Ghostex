@@ -115,25 +115,178 @@ struct ComputerChanges {
     known: bool,
 }
 
-impl Pending {
-    fn picks_main(&self) -> bool {
-        matches!(self.ask, Ask::Main(_))
+/// What an answer of `/api/previewSettingsSync` says, in words. Gx Air asks with it too
+/// (air/main_computer.rs), and so does the phone (its settingsSync/mainComputerQuestion.ts).
+pub(crate) struct WhatChanges {
+    computers: Vec<ComputerChanges>,
+    pub(crate) count: usize,
+    /// What changes; empty when that isn't known.
+    pub(crate) says: String,
+    /// What isn't known about it.
+    pub(crate) unknown: Option<String>,
+    /// Something of it is in the copy each computer keeps. Spaces have a backup file of their own
+    /// instead (server spaces_bridge.rs).
+    pub(crate) keeps_copy: bool,
+    /// Nothing would change on any computer, and every one of them is known.
+    pub(crate) nothing: bool,
+}
+
+impl WhatChanges {
+    /// `counted` tells which categories' changes count: a switch can be left off in the confirm.
+    pub(crate) fn of(answer: &Value, counted: impl Fn(&Value) -> bool) -> Self {
+        let main = super::short_id(&text(&answer["main"], "name"));
+        let main_known = flag(&answer["main"], "known");
+        let categories = list(answer, "categories");
+        let computers = ComputerChanges::of(&categories, counted);
+        let changing: Vec<String> = computers
+            .iter()
+            .filter(|computer| !computer.changes.is_empty())
+            .map(|computer| computer.name.clone())
+            .collect();
+        let changing = changing.join(", ");
+        let count: usize = computers
+            .iter()
+            .map(|computer| computer.changes.len())
+            .sum();
+        // Put together from every computer: no list of changes, so said in words.
+        let merged: Vec<String> = categories
+            .iter()
+            .filter(|category| flag(category, "merged"))
+            .map(|category| tr_sent(&text(category, "label")))
+            .collect();
+        // The main computer is known, but it hasn't said yet what it has for one of these.
+        let main_silent = main_known
+            && categories
+                .iter()
+                .any(|category| category["mainKnown"] == json!(false));
+        let first = if !main_known {
+            tr_args(
+                "Your other computers and phones will use {computer}'s settings for what syncs.",
+                &[("computer", &main)],
+            )
+        } else {
+            match count {
+                0 if main_silent || !merged.is_empty() => String::new(),
+                0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
+                1 => tr_args(
+                    "1 setting on {computer} changes.",
+                    &[("computer", &changing)],
+                ),
+                count => tr_args(
+                    "{count} settings on {computers} change.",
+                    &[("count", &count.to_string()), ("computers", &changing)],
+                ),
+            }
+        };
+        let mut says = vec![first.to_string()];
+        if !merged.is_empty() {
+            says.push(tr_args(
+                "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.",
+                &[("categories", &merged.join(", ")), ("computer", &main)],
+            ));
+        }
+        says.retain(|sentence| !sentence.is_empty());
+        let unknown_there: Vec<String> = computers
+            .iter()
+            .filter(|computer| !computer.known)
+            .map(|computer| computer.name.clone())
+            .collect();
+        let unknown = if !main_known {
+            Some(tr_args(
+                "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
+                &[("computer", &main)],
+            ).to_string())
+        } else if main_silent {
+            Some(tr_args(
+                "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.",
+                &[("computer", &main)],
+            ).to_string())
+        } else if !unknown_there.is_empty() {
+            Some(tr_args(
+                "Not known yet for {computers}: an older Ghostex, or not on lately. Update Ghostex there first to see what changes.",
+                &[("computers", &unknown_there.join(", "))],
+            ).to_string())
+        } else {
+            None
+        };
+        Self {
+            nothing: main_known && merged.is_empty() && unknown_there.is_empty() && count == 0,
+            keeps_copy: categories
+                .iter()
+                .any(|category| text(category, "settingKey") != "syncSpaces"),
+            count,
+            says: says.join(" "),
+            unknown,
+            computers,
+        }
     }
 
-    fn computers(&self) -> Vec<ComputerChanges> {
-        let mut computers: Vec<(String, ComputerChanges)> = Vec::new();
-        for category in list(&self.answer, "categories") {
-            if !self.picks_main() && !self.chosen.contains(&text(&category, "settingKey")) {
+    /// The words of the button that opens or closes the list.
+    pub(crate) fn show_label(&self, open: bool) -> String {
+        if open {
+            return "Hide the list".to_string();
+        }
+        match self.count {
+            1 => tr("Show the setting").to_string(),
+            count => tr_args(
+                "Show the {count} settings",
+                &[("count", &count.to_string())],
+            )
+            .to_string(),
+        }
+    }
+
+    /// Every change, computer by computer.
+    pub(crate) fn list(&self, p: &SettingsPalette) -> AnyElement {
+        let groups = self
+            .computers
+            .iter()
+            .filter(|computer| !computer.changes.is_empty())
+            .map(|computer| {
+                v_flex()
+                    .w_full()
+                    .pb(px(8.0))
+                    .child(
+                        div()
+                            .pt(px(4.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(Hsla::from(p.foreground))
+                            .child(crate::app::screenshot_mode::masked_string(
+                                // Only "this computer" is ours to write with a capital.
+                                if computer.name == tr(THIS) {
+                                    capital(&computer.name)
+                                } else {
+                                    computer.name.clone()
+                                },
+                            )),
+                    )
+                    .children(change_rows(p, &computer.changes))
+            });
+        div()
+            .id("sync-turn-on-list")
+            .w_full()
+            .max_h(px(260.0))
+            .overflow_y_scroll()
+            .children(groups)
+            .into_any_element()
+    }
+}
+
+impl ComputerChanges {
+    fn of(categories: &[Value], counted: impl Fn(&Value) -> bool) -> Vec<Self> {
+        let mut computers: Vec<(String, Self)> = Vec::new();
+        for category in categories {
+            if !counted(category) {
                 continue;
             }
-            for computer in list(&category, "computers") {
+            for computer in list(category, "computers") {
                 let id = text(&computer, "serverId");
                 let index = computers.iter().position(|(known, _)| *known == id);
                 let index = index.unwrap_or_else(|| {
                     let name = text(&computer, "name");
                     computers.push((
                         id,
-                        ComputerChanges {
+                        Self {
                             name: if flag(&computer, "thisComputer") {
                                 tr(THIS).to_string()
                             } else {
@@ -155,17 +308,22 @@ impl Pending {
             .map(|(_, computer)| computer)
             .collect()
     }
+}
+
+impl Pending {
+    fn picks_main(&self) -> bool {
+        matches!(self.ask, Ask::Main(_))
+    }
+
+    fn what_changes(&self) -> WhatChanges {
+        WhatChanges::of(&self.answer, |category| {
+            self.picks_main() || self.chosen.contains(&text(category, "settingKey"))
+        })
+    }
 
     /// Nothing would change on any computer, and every one of them is known.
     fn changes_nothing(&self) -> bool {
-        flag(&self.answer["main"], "known")
-            && !list(&self.answer, "categories")
-                .iter()
-                .any(|category| flag(category, "merged"))
-            && self
-                .computers()
-                .iter()
-                .all(|computer| computer.known && computer.changes.is_empty())
+        self.what_changes().nothing
     }
 }
 
@@ -279,7 +437,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
         let p = &p.nested_dialog();
         let main = super::short_id(&text(&pending.answer["main"], "name"));
         let categories = list(&pending.answer, "categories");
-        let computers = pending.computers();
+        let changes = pending.what_changes();
         let picks_main = pending.picks_main();
 
         let title = match (&pending.ask, categories.as_slice()) {
@@ -296,62 +454,8 @@ pub(crate) trait AsksFirst: Sized + 'static {
                 &[("computer", &main)],
             ),
         };
-        let changing: Vec<String> = computers
-            .iter()
-            .filter(|computer| !computer.changes.is_empty())
-            .map(|computer| computer.name.clone())
-            .collect();
-        let changing = changing.join(", ");
-        let count: usize = computers
-            .iter()
-            .map(|computer| computer.changes.len())
-            .sum();
-        let main_known = flag(&pending.answer["main"], "known");
-        // Put together from every computer: no list of changes, so said in words.
-        let merged: Vec<&Value> = categories
-            .iter()
-            .filter(|category| flag(category, "merged"))
-            .collect();
-        // The main computer is known, but it hasn't said yet what it has for one of these.
-        let main_silent = main_known
-            && categories
-                .iter()
-                .any(|category| category["mainKnown"] == json!(false));
-        let first = if !main_known {
-            tr_args(
-                "Your other computers and phones will use {computer}'s settings for what syncs.",
-                &[("computer", &main)],
-            )
-        } else {
-            match count {
-                0 if main_silent || !merged.is_empty() => String::new(),
-                0 => tr("Nothing changes on the computers Ghostex knows about.").into(),
-                1 => tr_args(
-                    "1 setting on {computer} changes.",
-                    &[("computer", &changing)],
-                ),
-                count => tr_args(
-                    "{count} settings on {computers} change.",
-                    &[("count", &count.to_string()), ("computers", &changing)],
-                ),
-            }
-        };
-        let mut description = vec![first.to_string()];
-        if !merged.is_empty() {
-            let names: Vec<String> = merged
-                .iter()
-                .map(|category| tr_sent(&text(category, "label")))
-                .collect();
-            description.push(tr_args(
-                "{categories}: what your computers have is put together. Where two differ, {computer}'s is used.",
-                &[("categories", &names.join(", ")), ("computer", &main)],
-            ));
-        }
-        // Spaces have a backup file of their own instead (server spaces_bridge.rs).
-        if categories
-            .iter()
-            .any(|category| text(category, "settingKey") != "syncSpaces")
-        {
+        let mut description = vec![changes.says.clone()];
+        if changes.keeps_copy {
             description.push(
                 tr("Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back.")
                     .to_string(),
@@ -359,36 +463,17 @@ pub(crate) trait AsksFirst: Sized + 'static {
         }
         description.retain(|sentence| !sentence.is_empty());
         let description = description.join(" ");
-        let unknown: Vec<String> = computers
-            .iter()
-            .filter(|computer| !computer.known)
-            .map(|computer| computer.name.clone())
-            .collect();
 
         let mut body: Vec<AnyElement> = Vec::new();
-        let muted = |line: String| {
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.0))
-                .text_color(Hsla::from(p.muted))
-                .child(crate::app::screenshot_mode::masked_string(line))
-                .into_any_element()
-        };
-        if !main_known {
-            body.push(muted(tr_args(
-                "{computer} has an older Ghostex or hasn't been on lately, so what changes isn't known yet. Update Ghostex there first to see it.",
-                &[("computer", &main)],
-            ).to_string()));
-        } else if main_silent {
-            body.push(muted(tr_args(
-                "{computer} hasn't sent its settings for this yet, so what changes isn't known. Cancel and try again in a moment to see it.",
-                &[("computer", &main)],
-            ).to_string()));
-        } else if !unknown.is_empty() {
-            body.push(muted(tr_args(
-                "Not known yet for {computers}: an older Ghostex, or not on lately. Update Ghostex there first to see what changes.",
-                &[("computers", &unknown.join(", "))],
-            ).to_string()));
+        if let Some(unknown) = &changes.unknown {
+            body.push(
+                div()
+                    .text_size(px(13.0))
+                    .line_height(px(18.0))
+                    .text_color(Hsla::from(p.muted))
+                    .child(crate::app::screenshot_mode::masked_string(unknown.clone()))
+                    .into_any_element(),
+            );
         }
         // Several switches at once: each can be left off.
         if !picks_main && categories.len() > 1 {
@@ -450,7 +535,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
             });
             body.push(v_flex().w_full().children(rows).into_any_element());
         }
-        if count > 0 {
+        if changes.count > 0 {
             let show_list = pending.show_list;
             body.push(
                 div()
@@ -458,18 +543,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
                     .child(settings_button(
                         p,
                         "sync-turn-on-show",
-                        if show_list {
-                            "Hide the list".to_string()
-                        } else {
-                            match count {
-                                1 => tr("Show the setting").to_string(),
-                                count => tr_args(
-                                    "Show the {count} settings",
-                                    &[("count", &count.to_string())],
-                                )
-                                .to_string(),
-                            }
-                        },
+                        changes.show_label(show_list),
                         None,
                         ButtonVariant::Outline,
                         false,
@@ -485,38 +559,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
                     .into_any_element(),
             );
             if show_list {
-                let groups = computers
-                    .iter()
-                    .filter(|computer| !computer.changes.is_empty())
-                    .map(|computer| {
-                        v_flex()
-                            .w_full()
-                            .pb(px(8.0))
-                            .child(
-                                div()
-                                    .pt(px(4.0))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(Hsla::from(p.foreground))
-                                    .child(crate::app::screenshot_mode::masked_string(
-                                        // Only "this computer" is ours to write with a capital.
-                                        if computer.name == tr(THIS) {
-                                            capital(&computer.name)
-                                        } else {
-                                            computer.name.clone()
-                                        },
-                                    )),
-                            )
-                            .children(change_rows(p, &computer.changes))
-                    });
-                body.push(
-                    div()
-                        .id("sync-turn-on-list")
-                        .w_full()
-                        .max_h(px(260.0))
-                        .overflow_y_scroll()
-                        .children(groups)
-                        .into_any_element(),
-                );
+                body.push(changes.list(p));
             }
         }
         let nothing_chosen = !picks_main && pending.chosen.is_empty();

@@ -120,7 +120,15 @@ impl SyncTab {
         )
         .detach();
         cx.spawn(async move |page, cx| {
-            let _ = page.update(cx, |page, cx| page.reload(cx));
+            let _ = page.update(cx, |page, cx| {
+                page.reload(cx);
+                let picked = page.store.update(cx, |store, _| {
+                    store.request_mut().initial_main_computer.take()
+                });
+                if let Some(server_id) = picked {
+                    page.ask_first(turn_on::Ask::Main(server_id), cx);
+                }
+            });
         })
         .detach();
         Self {
@@ -1124,6 +1132,24 @@ pub(crate) mod tests {
         assert_eq!(sent(&host), Vec::<String>::new());
         press_everything(cx);
         assert_eq!(sent(&host), ["/api/removeSettingsSyncComputer"]);
+    }
+
+    #[gpui::test]
+    fn a_pick_from_the_gbots_list_is_asked_here_once(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        store.update(cx, |store, _| {
+            store.request_mut().initial_main_computer = Some("a".to_string());
+        });
+        let visit = |cx: &mut TestAppContext| {
+            let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store.clone(), cx)));
+            cx.run_until_parked();
+            let asked: Vec<String> = (host.borrow_mut().asked.drain(..))
+                .map(|ask| ask.0)
+                .collect();
+            (page, asked)
+        };
+        assert_eq!(visit(cx).1, [READ_PATH, "/api/previewSettingsSync"]);
+        assert_eq!(visit(cx).1, [READ_PATH]);
     }
 
     #[gpui::test]
