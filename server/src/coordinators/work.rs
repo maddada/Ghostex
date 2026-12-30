@@ -1122,7 +1122,7 @@ pub(crate) fn write_work_item_row(
         ],
     )
     .map_err(sql_error)?;
-    Ok(())
+    crate::inbox_deliveries::note_asks(db, (&key.0, &key.1), item).map_err(sql_error)
 }
 
 /// Inserts a brand-new work item row (`INSERT`, never `ON CONFLICT DO UPDATE`).
@@ -1172,7 +1172,10 @@ fn try_insert_work_item_row(
             item.parent_number,
         ],
     ) {
-        Ok(_) => Ok(true),
+        Ok(_) => {
+            crate::inbox_deliveries::note_asks(db, (&key.0, &key.1), item).map_err(sql_error)?;
+            Ok(true)
+        }
         Err(error) if is_unique_constraint_error(&error) => Ok(false),
         Err(error) => Err(sql_error(error)),
     }

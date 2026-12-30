@@ -64,7 +64,7 @@ pub(crate) enum FollowedTable {
     ChatQueues,
 }
 
-const TABLES: [(&str, FollowedTable); 15] = [
+const TABLES: [(&str, FollowedTable); 16] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",
@@ -85,6 +85,7 @@ const TABLES: [(&str, FollowedTable); 15] = [
     ("session_chat_delivered_drafts", FollowedTable::ChatQueues),
     ("session_agent_restarts", FollowedTable::ChatQueues),
     ("session_secret_lines", FollowedTable::ChatQueues),
+    ("session_inbox_deliveries", FollowedTable::ChatQueues),
     ("session_chat_first_messages", FollowedTable::ChatQueues),
 ];
 

@@ -45,8 +45,8 @@ use crate::events::EventPayload;
 /// `gx-chat-core`'s state frame apply (checked against 11.2.1's core too).
 /// `sessionWork` (an ordinary session's own work items) came after 11.2.1: an older core ignores
 /// it, and every core that reads it reads a missing one as unchanged. The same goes for `needsYou`,
-/// which holds up to a day of read cards.
-const OMITTABLE_FIELDS: [&str; 7] = [
+/// which holds up to a day of read cards, and `inboxDeliveries`, which came with this field.
+const OMITTABLE_FIELDS: [&str; 8] = [
     "coordinatorThreads",
     "resourceIndex",
     "draft",
@@ -54,6 +54,7 @@ const OMITTABLE_FIELDS: [&str; 7] = [
     "agentMessageDeliveries",
     "sessionWork",
     "needsYou",
+    "inboxDeliveries",
 ];
 
 /// What one socket last sent of each omittable field, per chat.

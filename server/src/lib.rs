@@ -118,6 +118,7 @@ pub mod http_agent;
 pub mod http_client;
 pub mod identity;
 pub mod ids;
+mod inbox_deliveries;
 pub(crate) mod inbox_list;
 pub(crate) mod joined_chat;
 /// The language files gxserver downloads for the app (CDXC:Languages 2026-12-03).
