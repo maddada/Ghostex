@@ -15,6 +15,7 @@ mod found;
 mod hotkeys;
 mod icons;
 mod names;
+pub(crate) use names::parse_history_id;
 mod pages;
 mod preview;
 mod projects;

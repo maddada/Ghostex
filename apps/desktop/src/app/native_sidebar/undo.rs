@@ -281,6 +281,7 @@ impl crate::GhostexGpuiApp {
         if modifiers.platform || modifiers.control {
             return;
         }
+        super::delete_chat::note_typed();
         STATE.with(|state| {
             if let Some(pending) = state.borrow_mut().pending.as_mut() {
                 pending.typed = true;
@@ -295,6 +296,18 @@ impl crate::GhostexGpuiApp {
         id: Option<u64>,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        // Cmd+Z takes back what came last, a deleted chat (delete_chat.rs) or a list action.
+        if id.is_none()
+            && let Some(deleted_at) = super::delete_chat::undo_shown_at()
+            && STATE.with(|state| {
+                let state = state.borrow();
+                let shown_at = state.pending.as_ref().and_then(|pending| pending.shown_at);
+                shown_at.is_none_or(|at| at < deleted_at)
+            })
+        {
+            self.undo_deleted_chats(cx);
+            return true;
+        }
         let pending = STATE.with(|state| {
             let mut state = state.borrow_mut();
             let live = state.pending.as_ref().is_some_and(|pending| {

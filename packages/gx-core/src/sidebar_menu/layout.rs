@@ -196,6 +196,8 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
     row("makeCoordinator", "Make Coordinator", COORDINATOR_ICON),
     row("postponeBy", "Postpone By", "clock"),
     keyed(confirmed(row("close", "Close", "x")), "closeFocusedSession"),
+    // The desktop's own (delete_chat.rs); the phone's menus don't have it.
+    confirmed(row("delete", "Delete", "trash")),
     // A spot's own.
     keyed(
         toggle("pin", "Pin", "pin-outline", "Unpin", "pin-filled"),
@@ -561,6 +563,9 @@ pub fn session_menu_layout(spot: SessionMenuSpot) -> Vec<LayoutNode> {
     layout.push(LayoutNode::More(more));
     layout.push(LayoutNode::Separator);
     layout.extend(nodes(SHARED_AFTER));
+    if matches!(spot, SessionMenuSpot::Sidebar | SessionMenuSpot::ChatBox) {
+        layout.push(LayoutNode::Row("delete"));
+    }
     layout
 }
 

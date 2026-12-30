@@ -929,45 +929,6 @@ pub(crate) fn gpui_remote_previous_session_source_for_reference<'a>(
         .find(|source| source.remote_machine_id == reference.remote_machine_id)
 }
 
-pub(crate) fn gpui_delete_previous_session_from_history_id(
-    history_id: &str,
-    remote_sources: &[GpuiRemotePreviousSessionSource],
-) {
-    if let Some(reference) = gpui_remote_previous_session_reference_from_history_id(history_id) {
-        let Some(remote_source) =
-            gpui_remote_previous_session_source_for_reference(remote_sources, &reference)
-        else {
-            return;
-        };
-        let _ = gpui_remote_gxserver_rpc_result(
-            &remote_source.target,
-            "/api/removeSession",
-            &serde_json::json!({
-                "projectId": reference.project_id.as_str(),
-                "reason": "deletePreviousSession",
-                "sessionId": reference.session_id.as_str(),
-            }),
-            Duration::from_secs(10),
-        );
-        return;
-    }
-
-    let Some((project_id, session_id)) =
-        gpui_previous_session_reference_from_history_id(history_id)
-    else {
-        return;
-    };
-    let _ = gpui_gxserver_rpc_result(
-        "/api/removeSession",
-        &serde_json::json!({
-            "projectId": project_id,
-            "reason": "deletePreviousSession",
-            "sessionId": session_id,
-        }),
-        Duration::from_secs(10),
-    );
-}
-
 /// Restores a closed session on the computer that owns it, through that gxserver's
 /// `/api/restorePreviousSession` (CDXC:Sessions 2026-10-14 in server/src/previous_session_restore.rs),
 /// and names the new session for the attach that follows.

@@ -399,6 +399,8 @@ pub async fn run_gxserver_foreground(
         let repository = DomainRepository::new(&db, &metadata.server_id);
         super::left_workers_refresh::remember_places(&state, &repository);
     }
+    // Before any request: a chat deleted just before the server stopped shows in no list.
+    super::session_delete_http::resume(&state);
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.

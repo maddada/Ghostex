@@ -478,6 +478,9 @@ pub(crate) struct QuickAccessMenuItem {
     /// Asks "Are you sure?" in its own place before it runs (gx-core confirm_in_place.rs).
     #[serde(default)]
     pub(crate) confirm: bool,
+    /// It was pressed by its key, so the menu opens with it asking.
+    #[serde(default)]
+    pub(crate) asking: bool,
     #[serde(default)]
     pub(crate) disabled: bool,
     #[serde(default)]

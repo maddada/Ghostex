@@ -58,6 +58,11 @@ pub fn session_history_id(session: &SessionKey) -> String {
     }
 }
 
+/// The session a [`session_history_id`] names.
+pub fn session_key_from_history_id(history_id: &str) -> Option<SessionKey> {
+    crate::quick_access::parse_history_id(history_id)
+}
+
 /// Whether closing `session` leaves a restorable Previous Sessions row on gxserver.
 ///
 /// Drafts and Quick Automations rows do not enter Previous Sessions when closed, so they are kept

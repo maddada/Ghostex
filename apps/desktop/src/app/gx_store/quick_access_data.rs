@@ -35,6 +35,16 @@ impl GhostexGpuiApp {
                 .map(|(machine, _)| machine.clone())
                 .filter(|machine| !machine.is_local()),
         );
+        let deletes_chats = machines
+            .iter()
+            .filter(|machine| {
+                presentation
+                    .loaded_live(machine)
+                    .and_then(|loaded| loaded.capabilities.as_ref())
+                    .is_some_and(|capabilities| capabilities.delete_session)
+            })
+            .map(|machine| machine.remote_id().unwrap_or_default().to_string())
+            .collect();
         let cache_key: crate::app::quick_access::host::QuickAccessGroupsCacheKey = machines
             .iter()
             .map(|machine| {
@@ -123,6 +133,7 @@ impl GhostexGpuiApp {
                 })
                 .unwrap_or(Value::Null),
             groups,
+            deletes_chats,
             command_run_states,
             local_custom_tags,
             remote_custom_tags,
