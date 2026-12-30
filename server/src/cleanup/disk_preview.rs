@@ -919,7 +919,7 @@ mod tests {
         let backups_dir = paths.root_dir.join("backups");
         std::fs::create_dir_all(&backups_dir).expect("backups dir");
 
-        let state = crate::server::tests::test_app_state(paths);
+        let state = crate::server::tests::helpers::test_app_state(paths);
         let db = crate::storage::open_gxserver_database(&state.paths).expect("db");
         let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
 
