@@ -892,10 +892,9 @@ if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
 var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
 function showTip(target){
-  var label=target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+  var label=target.getAttribute("data-gx-tip"),keys=(target.getAttribute("data-gx-tip-keys")||"").trim();if(!label&&!keys||target.disabled||!document.body)return;
   /* The window draws the bar and its tooltips itself (kit/send_bar.js). */
   if(target.closest(".gx-send")&&document.documentElement.getAttribute("data-gx-bar")==="window")return;
-  var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
   var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
   /* CDXC:Tooltips 2026-12-13 DECISION: "doesn't have an action next to the hotkey" — name both actions in a two-row tooltip. Keep the 2026-12-12 shortcut-only rule for a single visible button label. */
   if(!(more&&moreKeys)&&target.matches("button,[role=button]")){
@@ -1523,7 +1522,7 @@ function setupTabs(){
     include_str!("kit/mentions.js"),
     include_str!("kit/example.js"),
     include_str!("kit/section_numbers.js"),
-    r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and has the bar every page has (kit/send_bar.js), with Seen where a question page says Submit; it says Send to agent once the reader types a reply, and sends `{"seen": true, "reply": …}` as the answers.
+    r#"/* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and has the bar every page has (kit/send_bar.js), with Seen where a question page says Send; it says Send too once the reader types a reply, and sends `{"seen": true, "reply": …}` as the answers.
    CDXC:LivePages 2026-12-27 DECISION: User, of a page without questions, which ended with a wide bar of its own: "i dont like the the experience when the page has this button at the bottom is different than live page that has submit at the bottom pls makje them same / and please show ask for changes in same spot also / and top bar needs to be same between the 2 u know?" So both kinds of page are set up by the same code (`setup`) and share one bar: never give either a bar, a button size or a place of its own. Supersedes the part of the SessionChat 2026-11-11 DECISION (publish.rs) by which the reader scrolls to the end to press it; the reply box stays there.
    CDXC:Coordinators 2026-12-23 DECISION: User, on the Catch up page, picked "One Reply and one Read for a Live page": a Catch up whose own bar has both opens the page with `gx-bar=1`, and the page leaves out its reply box and Seen (`bare`, kit/setup.js) but keeps Ask for changes, which that bar does not have. An older app opens it without, so its page keeps them. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");(document.querySelector("gx-page")||document.body).append(r);setup(r);}

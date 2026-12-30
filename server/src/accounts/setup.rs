@@ -294,6 +294,10 @@ pub(crate) fn dispatch(
             }
             drop(pair.master);
             let transcript = output.join().unwrap_or_default();
+            if provider == Provider::Claude {
+                // Cancel ends it wherever it is.
+                super::replaced_login::clear_left(&state.paths.home_dir);
+            }
             let report = serde_json::from_slice::<Value>(
                 &std::fs::read(result_dir.path().join(RESULT_FILE)).unwrap_or_default(),
             )

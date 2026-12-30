@@ -2256,7 +2256,10 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             &plan.session,
             prompt,
             &sender,
-            false,
+            crate::session_chat_queue::SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
         )
         .await
         .and_then(|d| {

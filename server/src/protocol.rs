@@ -517,6 +517,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/unpackChatMove"
         | "/api/finishChatMove"
         | "/api/cancelChatMove"
+        | "/api/coordinatorMove"
         | "/api/moveDraftSession"
         // CDXC:AgentBox 2026-10-01 WHY: same reasoning as switchDraftAgent above; where a draft
         // runs is decided by the daemon that owns the row and runs its CLI.
