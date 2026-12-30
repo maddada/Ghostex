@@ -165,6 +165,11 @@ CREATE INDEX IF NOT EXISTS idx_search_items_ts_doc
     ON search_items(ts DESC, doc_id ASC, kind, agent, project);
 "#;
 
+/// CDXC:PromptSearch 2026-12-30 WHY:
+/// `source_path <> ''` lets SQLite use the index of one file's rows, which leaves out empty paths. Without it every finished turn read the rows of all chats' answers (44 MB in 10,800 reads instead of 1.6 MB in 400 on the user's computer, 433 GB in 5 hours).
+const ANSWER_KEYS_OF_FILE: &str = "SELECT item_key FROM search_items WHERE source_path = ?1 AND source_path <> '' AND kind = 'agent_answer'";
+const DELETE_ANSWERS_OF_FILE: &str = "DELETE FROM search_items WHERE source_path = ?1 AND source_path <> '' AND kind = 'agent_answer'";
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnswerSyncStats {
     pub files_indexed: usize,
@@ -994,18 +999,12 @@ impl SearchStore {
             return None;
         }
         if new_keys.is_empty() {
-            let _ = tx.execute(
-                "DELETE FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
-                [&path_str],
-            );
+            let _ = tx.execute(DELETE_ANSWERS_OF_FILE, [&path_str]);
         } else {
             let mut stale_keys = Vec::new();
             let mut found = 0;
-            if let Ok(mut select_stmt) = tx.prepare_cached(
-                "SELECT item_key FROM search_items WHERE source_path = ?1 AND kind = 'agent_answer'",
-            ) {
-                if let Ok(rows) =
-                    select_stmt.query_map([&path_str], |row| row.get::<_, String>(0))
+            if let Ok(mut select_stmt) = tx.prepare_cached(ANSWER_KEYS_OF_FILE) {
+                if let Ok(rows) = select_stmt.query_map([&path_str], |row| row.get::<_, String>(0))
                 {
                     for key in rows.flatten() {
                         found += usize::from(stored.contains(&key));
@@ -1807,6 +1806,23 @@ mod tests {
             session: "sess-1".to_string(),
             ts,
             meta: Meta::default(),
+        }
+    }
+
+    #[test]
+    fn one_chats_answers_are_found_by_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SearchStore::open(dir.path()).expect("open search store");
+        for query in [ANSWER_KEYS_OF_FILE, DELETE_ANSWERS_OF_FILE] {
+            let plan: String = store
+                .conn
+                .query_row(
+                    &format!("EXPLAIN QUERY PLAN {query}"),
+                    ["/a.jsonl"],
+                    |row| row.get(3),
+                )
+                .unwrap();
+            assert!(plan.contains("idx_search_items_source_path"), "{plan}");
         }
     }
 
