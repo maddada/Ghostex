@@ -1062,7 +1062,7 @@ impl InboxPage {
             return true;
         }
         let answers = bar::run_item_answers(row);
-        if (answers.get(place)).is_some_and(|answer| answer["comments"] == true) {
+        if (answers.get(place)).is_some_and(|answer| answer["comment"].is_object()) {
             if !self.too_soon() {
                 self.open_run_reply(&on, InboxWrite::Comment, window, cx);
             }

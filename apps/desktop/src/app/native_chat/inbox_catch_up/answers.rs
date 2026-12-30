@@ -6,15 +6,20 @@
 //! each answer, not on the bar) and "Allow inside" (a thread's approval is answered here, its
 //! command shown, without opening the thread).
 use super::super::ask_card::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
+use super::super::suggestion_queue::queue_answer_icon;
 use super::low_room::{
     AnswerWords, answer_lines, answers_per_line, key_over, short_answers_per_line,
 };
 use super::*;
+use ghostex_gx_chat_core::extras::suggestion_queue::in_card_order;
 
 /// The answers' gap, and what of an answer is not its words: its number, its gaps and its edges.
 const GAP: f32 = 6.0;
 const AROUND_WORDS: f32 = 52.0;
 const MORE_SIZE: f32 = 12.5;
+/// The icon in front of a suggestion's answers, and what it takes with its gap.
+const ICON_SIZE: f32 = 18.0;
+const ICON_ROOM: f32 = ICON_SIZE + 10.0;
 
 /// Which of the four number keys (Settings > Hotkeys) an answer's place has.
 const HOTKEYS: [&str; 4] = [
@@ -27,7 +32,7 @@ const HOTKEYS: [&str; 4] = [
 /// The numbered answers of what is on screen: an ask's, Approve on what is for review, and on the
 /// last card the Catch up that is left.
 ///
-/// A suggestion's Comment + queue comes after its Queue it: `comment` is its box
+/// A suggestion's Comment + queue is among them: `comment` is its box
 /// (gx-chat-core `extras::suggestion_queue::comment`), where the others have a `command`.
 pub(super) fn of(value: &Value) -> Value {
     let mut answers = match value["phase"].as_str() {
@@ -41,11 +46,12 @@ pub(super) fn of(value: &Value) -> Value {
         && comment.is_object()
         && let Some(list) = answers.as_array_mut()
     {
-        list.push(json!({
+        let comment = json!({
             "label": comment["label"],
             "comment": comment,
             "busy": value["ask"]["row"]["busy"],
-        }));
+        });
+        *list = in_card_order(std::mem::take(list), Some(comment));
     }
     answers
 }
@@ -144,6 +150,10 @@ impl NativeChatView {
         let s = p.scale;
         let fills = p.neutral_button_fills();
         let words = |answer: &Value| {
+            if queue_answer_icon(answer).is_some() {
+                let label = ghostex_i18n::tr(&text(answer, "label")).to_string();
+                return (label, String::new());
+            }
             let label = crate::app::screenshot_mode::masked_string(text(answer, "label"));
             let long = text(answer, "tooltip");
             let mut description = text(answer, "description");
@@ -166,6 +176,8 @@ impl NativeChatView {
                     AnswerWords {
                         label: if answer["recommended"] == true {
                             label + RECOMMENDED_STAR_ROOM * s
+                        } else if queue_answer_icon(answer).is_some() {
+                            label + ICON_ROOM * s
                         } else {
                             label
                         },
@@ -194,11 +206,7 @@ impl NativeChatView {
                 let recommended = answer["recommended"] == true;
                 let busy = answer["busy"] == true;
                 let comment = answer["comment"].clone();
-                let icon = if comment.is_object() {
-                    Some(super::super::suggestion_queue::COMMENT_ICON)
-                } else {
-                    (answer["queues"] == true).then_some(super::super::suggestion_queue::QUEUE_ICON)
-                };
+                let icon = queue_answer_icon(answer);
                 let queues = icon.is_some();
                 let command = answer["command"].clone();
                 div()
@@ -226,20 +234,21 @@ impl NativeChatView {
                     .chat_cursor_pointer()
                     .when(busy, |row| row.opacity(0.5))
                     .when(!key.is_empty(), |row| row.child(key_cap(&key, p)))
-                    // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION,
-                    // suggestion_queue.rs), and so is Comment + queue beside it.
                     .when_some(icon, |row, icon| {
-                        let tip = label.clone();
                         row.justify_center()
-                            .tooltip(move |window, cx| {
-                                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
-                            })
                             .child(
                                 gpui::svg()
                                     .path(icon)
-                                    .size(px(18.0 * s))
+                                    .flex_shrink_0()
+                                    .size(px(ICON_SIZE * s))
                                     .my(px(1.5 * s))
                                     .text_color(p.foreground),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(label.clone()),
                             )
                     })
                     .when(!queues, |row| {
