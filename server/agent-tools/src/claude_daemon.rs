@@ -276,7 +276,7 @@ pub fn read_saved_session_token(
     let token = entry["token"]
         .as_str()
         .map(str::trim)
-        .filter(|token| token.starts_with("gxs_"))?;
+        .filter(|token| session_token::is_token(token))?;
     let file = entry["file"]
         .as_str()
         .zip(auth_token_file.parent())

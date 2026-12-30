@@ -16,7 +16,8 @@ pub const SESSION_TOKEN_PREFIX: &str = "gxs_";
 /// Prefix of the desktop app's in-memory owner session.
 pub const OWNER_TOKEN_PREFIX: &str = "gxo_";
 pub use ghostex_agent_tools::session_token::{
-    FILE_ENV as SESSION_TOKEN_FILE_ENV, VALUE_ENV as SESSION_TOKEN_ENV,
+    FILE_ENV as SESSION_TOKEN_FILE_ENV, IN_FILE as SESSION_TOKEN_IN_FILE,
+    VALUE_ENV as SESSION_TOKEN_ENV,
 };
 
 /// One session's token.
@@ -265,7 +266,9 @@ impl SessionTokens {
     }
 
     pub fn resolve(&self, token: &str) -> Option<Principal> {
-        if !token.starts_with(SESSION_TOKEN_PREFIX) && !token.starts_with(OWNER_TOKEN_PREFIX) {
+        if !ghostex_agent_tools::session_token::is_token(token)
+            && !token.starts_with(OWNER_TOKEN_PREFIX)
+        {
             return None;
         }
         self.inner
@@ -284,7 +287,7 @@ impl SessionTokens {
 
     /// Whether `token` is a live session's own token (`gxs_`).
     pub fn is_session_token(&self, token: &str) -> bool {
-        token.starts_with(SESSION_TOKEN_PREFIX)
+        ghostex_agent_tools::session_token::is_token(token)
             && matches!(self.resolve(token), Some(Principal::Session { .. }))
     }
 
@@ -355,7 +358,7 @@ impl SessionTokens {
     pub fn restore(&self, saved: Vec<PersistedSessionToken>) {
         let mut tokens = self.write();
         for entry in saved {
-            if !entry.token.starts_with(SESSION_TOKEN_PREFIX) {
+            if !ghostex_agent_tools::session_token::is_token(&entry.token) {
                 continue;
             }
             tokens.by_hash.insert(

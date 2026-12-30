@@ -11,16 +11,24 @@ use std::path::{Path, PathBuf};
 
 /// Names the file that holds the session's token.
 pub const FILE_ENV: &str = "GHOSTEX_SESSION_TOKEN_FILE";
-/// The token itself, in sessions an older Ghostex started.
+/// The token itself in sessions an older Ghostex started, or [`IN_FILE`] beside [`FILE_ENV`].
 pub const VALUE_ENV: &str = "GHOSTEX_SESSION_TOKEN";
+/// Fixed value set in [`VALUE_ENV`] beside [`FILE_ENV`]. Keeps running sessions working with an
+/// older `ghostex`; never a token of its own.
+pub const IN_FILE: &str = "gxs_in-file";
 const PREFIX: &str = "gxs_";
+
+/// Whether `value` has the form of a session token (and is not [`IN_FILE`]).
+pub fn is_token(value: &str) -> bool {
+    value.starts_with(PREFIX) && value != IN_FILE
+}
 
 /// What a set of variables says about the session's token. No `Debug`: it holds the token.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Held {
     /// No session's variables.
     None,
-    /// A file is named but gives no token: its session has ended.
+    /// The session's key file is missing or unreadable: its session has ended.
     Ended,
     Token {
         token: String,
@@ -69,9 +77,10 @@ pub fn held_in(get: impl Fn(&str) -> Option<String>) -> Held {
             None => Held::Ended,
         };
     }
-    match read(VALUE_ENV).filter(|token| token.starts_with(PREFIX)) {
-        Some(token) => Held::Token { token, file: None },
-        None => Held::None,
+    match read(VALUE_ENV) {
+        Some(token) if token == IN_FILE => Held::Ended,
+        Some(token) if token.starts_with(PREFIX) => Held::Token { token, file: None },
+        _ => Held::None,
     }
 }
 
@@ -79,7 +88,7 @@ pub fn held_in(get: impl Fn(&str) -> Option<String>) -> Held {
 pub fn read_file(file: &Path) -> Option<String> {
     let text = std::fs::read_to_string(file).ok()?;
     let token = text.trim();
-    token.starts_with(PREFIX).then(|| token.to_string())
+    is_token(token).then(|| token.to_string())
 }
 
 /// The variable this process names a session's token with, readable or not.
@@ -89,13 +98,17 @@ pub fn named_by() -> Option<&'static str> {
         .find(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
 }
 
-/// Both variables for a program that is to speak with `token`; `None` takes one away. The value
-/// goes in only for a session that has no file (one an older Ghostex started).
+/// Both variables for a program that is to speak with `token`; `None` takes one away. When a file
+/// is named, [`VALUE_ENV`] holds [`IN_FILE`], which keeps running sessions working with an older
+/// `ghostex`.
 pub fn variables(token: &str, file: Option<&Path>) -> [(&'static str, Option<OsString>); 2] {
-    [
-        (FILE_ENV, file.map(|file| file.as_os_str().to_owned())),
-        (VALUE_ENV, file.is_none().then(|| OsString::from(token))),
-    ]
+    match file {
+        Some(file) => [
+            (FILE_ENV, Some(file.as_os_str().to_owned())),
+            (VALUE_ENV, Some(OsString::from(IN_FILE))),
+        ],
+        None => [(FILE_ENV, None), (VALUE_ENV, Some(OsString::from(token)))],
+    }
 }
 
 /// The path of a token file as `auth/security.json` keeps it: inside the auth folder, or beside
@@ -130,6 +143,9 @@ mod tests {
         assert!(held_with(&[(FILE_ENV, named), (VALUE_ENV, "gxs_value")])
             .token()
             .is_some_and(|token| token == "gxs_from_file"));
+        assert!(held_with(&[(FILE_ENV, named), (VALUE_ENV, IN_FILE)])
+            .token()
+            .is_some_and(|token| token == "gxs_from_file"));
     }
 
     #[test]
@@ -149,17 +165,30 @@ mod tests {
         let named = file.to_str().unwrap();
         assert!(held_with(&[(FILE_ENV, named)]) == Held::Ended);
         assert!(held_with(&[(FILE_ENV, named), (VALUE_ENV, "gxs_value")]) == Held::Ended);
+        assert!(held_with(&[(FILE_ENV, named), (VALUE_ENV, IN_FILE)]) == Held::Ended);
         std::fs::write(&file, "the owner's token").unwrap();
+        assert!(held_with(&[(FILE_ENV, named)]) == Held::Ended);
+        std::fs::write(&file, IN_FILE).unwrap();
         assert!(held_with(&[(FILE_ENV, named)]) == Held::Ended);
     }
 
     #[test]
-    fn a_program_gets_the_value_only_when_there_is_no_file() {
+    fn the_in_file_value_alone_is_never_a_token_or_missing_session() {
+        assert!(!is_token(IN_FILE));
+        assert!(is_token("gxs_real"));
+        assert!(held_with(&[(VALUE_ENV, IN_FILE)]) == Held::Ended);
+        assert!(held_with(&[(VALUE_ENV, IN_FILE)]).is_of_a_session());
+        assert!(held_with(&[(VALUE_ENV, " gxs_in-file ")]) == Held::Ended);
+        assert!(held_with(&[(FILE_ENV, " "), (VALUE_ENV, IN_FILE)]) == Held::Ended);
+    }
+
+    #[test]
+    fn a_program_gets_the_in_file_value_beside_a_file_and_the_token_without_one() {
         let with_file = variables("gxs_a", Some(Path::new("/keys/a.key")));
         assert!(with_file[0] == (FILE_ENV, Some("/keys/a.key".into())));
-        assert!(with_file[1] == (VALUE_ENV, None));
+        assert!(with_file[1] == (VALUE_ENV, Some(IN_FILE.into())));
         let without = variables("gxs_a", None);
-        assert!(without[0] == (FILE_ENV, None) && without[1].1.is_some());
+        assert!(without[0] == (FILE_ENV, None) && without[1] == (VALUE_ENV, Some("gxs_a".into())));
     }
 
     #[test]

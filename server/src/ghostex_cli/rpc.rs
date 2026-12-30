@@ -1184,7 +1184,7 @@ pub fn ended_session() -> CliError {
 /// (CDXC:Security 2026-12-26 in security/session_tokens.rs). Never the token file, which may do
 /// more than the session may.
 fn present_session_token(held: &str) -> Option<String> {
-    if !held.starts_with(crate::security::SESSION_TOKEN_PREFIX) {
+    if !session_token::is_token(held) {
         return None;
     }
     let session = std::env::var("GHOSTEX_GLOBAL_SESSION_REF").ok()?;

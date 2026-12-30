@@ -940,7 +940,15 @@ mod tests {
             assert!(run_cli_daemon_adoption(&["agents", "whoami"], &inspector));
             let expected = if by_file { "gxs_file_b" } else { "gxs_token_b" };
             assert_eq!(session_token::held().token().as_deref(), Some(expected));
-            assert_eq!(env::var_os("GHOSTEX_SESSION_TOKEN").is_some(), !by_file);
+            assert_eq!(
+                env::var("GHOSTEX_SESSION_TOKEN").ok().as_deref(),
+                Some(if by_file {
+                    session_token::IN_FILE
+                } else {
+                    "gxs_token_b"
+                })
+            );
+            assert_eq!(env::var_os("GHOSTEX_SESSION_TOKEN_FILE").is_some(), by_file);
         }
     }
 

@@ -402,6 +402,11 @@ pub(crate) fn start_session_provider_with_observed_state(
             nothing_runs,
             api_chat,
         )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })
     };
     // Asked after the token, which it is made from.
     let channel_secret_file = |nothing_runs| {
@@ -412,7 +417,8 @@ pub(crate) fn start_session_provider_with_observed_state(
             nothing_runs,
         )
     };
-    let command: Box<dyn FnOnce(bool) -> String> = if should_start_with_startup_text {
+    type StartCommand<'a> = Box<dyn FnOnce(bool) -> ZmxEndpointResult<String> + 'a>;
+    let command: StartCommand<'_> = if should_start_with_startup_text {
         crate::agent_folder_trust::trust_session_folder_before_launch(
             repository,
             &lifecycle.project_id,
@@ -544,7 +550,7 @@ pub(crate) fn start_session_provider_with_observed_state(
         };
         Box::new(move |nothing_runs| {
             input.session_token_file =
-                session_token_file(&input.coordinator_environment, nothing_runs);
+                session_token_file(&input.coordinator_environment, nothing_runs)?;
             if let Some(file) = has_host
                 .then(|| channel_secret_file(nothing_runs))
                 .flatten()
@@ -554,7 +560,7 @@ pub(crate) fn start_session_provider_with_observed_state(
                     file.to_string_lossy().into_owned(),
                 ));
             }
-            build_zmx_run_command(input)
+            Ok(build_zmx_run_command(input))
         })
     } else {
         let mut input = ZmxShellProviderCommandInput {
@@ -569,8 +575,8 @@ pub(crate) fn start_session_provider_with_observed_state(
             session_token_file: None,
         };
         Box::new(move |nothing_runs| {
-            input.session_token_file = session_token_file(&[], nothing_runs);
-            build_zmx_shell_provider_command(input)
+            input.session_token_file = session_token_file(&[], nothing_runs)?;
+            Ok(build_zmx_shell_provider_command(input))
         })
     };
     let was_stopped_before_start =

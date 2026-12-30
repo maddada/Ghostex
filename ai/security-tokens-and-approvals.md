@@ -49,7 +49,7 @@ every route as `RouteHttpRequest::caller`.
 | --- | --- | --- |
 | `Owner { device_id }` | `gxo_…`, in the desktop app's memory only | Opened with the owner key (`/api/openOwnerSession`). gxserver keeps only its hash (newest four per device), so it survives a gxserver restart. Since the owner-only door (below), the app opens it on its own computer's gxserver and sends it only with pairing codes and Approve (`owner_security::door_token`); its other calls use the token file. |
 | `Device { device_id }` | `gxd_…`, bound to the phone's device key | A paired phone; `device_id` is its row in Paired devices (pairing v2, see below). |
-| `Session { project_id, session_id, role }` | `gxs_…`, in the file the session's `GHOSTEX_SESSION_TOKEN_FILE` names (see "Session keys" below) | Issued when an agent or terminal starts (zmx and wmx), a new one when its terminal really starts again with nothing of it running, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
+| `Session { project_id, session_id, role }` | `gxs_…`, in the file `GHOSTEX_SESSION_TOKEN_FILE` names (`GHOSTEX_SESSION_TOKEN` holds `gxs_in-file`; see "Session keys" below) | Issued when an agent or terminal starts (zmx and wmx), a new one when its terminal really starts again with nothing of it running, revoked when the session is deleted (and by a 5-minute sweep for sessions deleted another way). `role` from the coordinator markers: `agent`, `coordinator`, `thread`; `head` is never stored (see "Chief's head role" below). The `ghostex` CLI inside a session sends it. |
 | `LocalAgent` | the token file `gxserver/auth/token` | You: the desktop app (for every call but pairing codes and Approve), the GPUI web build, the CLI in your own terminal, a phone on its SSH login, and another computer's app through its SSH tunnel. Hooks, plugins and older sessions use it too, and any agent can read it, so once the computer has an owner device it no longer keeps the door (below). |
 | `Peer { server_id, name }` | a connected computer's grant | Keeps `PEER_ALLOWED_ENDPOINTS`. |
 | `Guest { share_id }` | `gxshare_…` | Keeps `GUEST_ENDPOINTS`. |
@@ -81,7 +81,8 @@ only.** Any program of the same user can still open a 0600 file: the same-user l
   `auth/session-keys/` (0700). Those of GBot API chats are in `session-keys-api/` beside the auth
   folder, which can be passed through but not listed (0300): their sandbox closes the auth folder. A
   fork keeps the sandbox but no mark of it, so the start also looks at the command. On Windows theirs
-  are with the others.
+  are with the others. `GHOSTEX_SESSION_TOKEN` is also set to the fixed value `gxs_in-file` (never
+  a token of its own), which keeps running sessions working with an older `ghostex`.
 - **Read it only through `ghostex_agent_tools::session_token`.** A named file that can't be read means
   the session has ended (`Held::Ended`): refuse, never fall back to `auth/token` and never take it for
   "no session" (`Held::None`), or what an ended session left running would act as the user.
@@ -96,8 +97,10 @@ only.** Any program of the same user can still open a 0600 file: the same-user l
   `GHOSTEX_ACP_CHANNEL_SECRET`, and outlive the update. Both are still read, and the older channel
   secret (made from ids only) still counts, until the session's terminal starts again. That code can go
   once no session can still run that was started before the first release with the files.
-- **Going back a version** with sessions running: an older `ghostex` doesn't know the file variable and
-  an older gxserver refuses the new channel secret, so those sessions must be started again.
+- **Going back a version** with sessions running: `ghostex` in a running session keeps working with
+  `GHOSTEX_SESSION_TOKEN=gxs_in-file`; an older gxserver refuses the new channel secret, and an
+  older Claude SessionStart hook or a Native host started inside that shell sends `gxs_in-file` as
+  it is, so running Native chats must be put to sleep and woken.
 
 ## The owner-only door (W524, 16 Nov)
 

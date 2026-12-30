@@ -43,7 +43,7 @@ pub use policy::{
 pub use presence::{requester_for, PresenceGrant, PresenceOutcome};
 pub use session_tokens::{
     SessionTokens, OWNER_TOKEN_PREFIX, SESSION_TOKEN_ENV, SESSION_TOKEN_FILE_ENV,
-    SESSION_TOKEN_PREFIX,
+    SESSION_TOKEN_IN_FILE, SESSION_TOKEN_PREFIX,
 };
 
 use std::{path::PathBuf, sync::Arc};
@@ -583,10 +583,10 @@ pub fn install(state: &SecurityState) {
     let _ = INSTALLED.set(state.clone());
 }
 
-/// The file with the token of a session starting now, exported as [`SESSION_TOKEN_FILE_ENV`]; `None`
-/// before [`install`] (tests) or when it can't be saved (the session then has no token of its own; the
-/// `ghostex` CLI in it falls back to the token file, which may do what you may, except keep the
-/// door once this computer has an owner device: `SecurityState::keeps_door` in policy.rs). `coordinator_environment` is the session's coordinator variables
+/// The file with the token of a session starting now, exported as [`SESSION_TOKEN_FILE_ENV`];
+/// `Ok(None)` before [`install`] (tests) or when `SecurityState` has no disk store, and `Err` when
+/// the key file or `security.json` can't be written (so the session refuses to start without a key
+/// of its own). `coordinator_environment` is the session's coordinator variables
 /// (`coordinators::coordinator_launch_environment`), which give its role. `nothing_runs` is what
 /// `run_zmx_start_command` found: only then does the session get a new token. `api_chat` is a GBot
 /// API chat (session_token_files.rs).
@@ -596,8 +596,10 @@ pub fn session_token_file_for_launch(
     coordinator_environment: &[(&'static str, String)],
     nothing_runs: bool,
     api_chat: bool,
-) -> Option<PathBuf> {
-    let state = INSTALLED.get()?;
+) -> std::io::Result<Option<PathBuf>> {
+    let Some(state) = INSTALLED.get() else {
+        return Ok(None);
+    };
     let role = coordinator_environment
         .iter()
         .find(|(key, _)| *key == crate::coordinators::COORDINATOR_ROLE_ENV)
@@ -607,16 +609,12 @@ pub fn session_token_file_for_launch(
             _ => SessionRole::Agent,
         })
         .unwrap_or(SessionRole::Agent);
-    let token = if nothing_runs {
-        state.renew_session_token(project_id, session_id, role, api_chat)
+    if nothing_runs {
+        state.renew_session_token(project_id, session_id, role, api_chat)?;
     } else {
-        state.issue_session_token(project_id, session_id, role, api_chat)
-    };
-    if let Err(error) = token {
-        eprintln!("[gxserver] a session starts without a key of its own: {error}");
-        return None;
+        state.issue_session_token(project_id, session_id, role, api_chat)?;
     }
-    state.session_token_file(project_id, session_id)
+    Ok(state.session_token_file(project_id, session_id))
 }
 
 /// The token session `session_id` holds now, for its Native host's channel secret, which is made

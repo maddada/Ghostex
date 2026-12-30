@@ -32,7 +32,8 @@ pub(crate) struct ZmxRunCommandInput {
     /// thread's agent (coordinators/launch_env.rs); empty for every other session.
     pub(crate) coordinator_environment: Vec<(&'static str, String)>,
     /// The file with the session's own `gxs_` token, exported as `GHOSTEX_SESSION_TOKEN_FILE`
-    /// (crate::security). The token itself is never in a script: `sh -c` shows it to `ps`.
+    /// alongside `GHOSTEX_SESSION_TOKEN=gxs_in-file` (keeps running sessions working with an older
+    /// `ghostex`). The token itself is never in a script: `sh -c` shows it to `ps`.
     pub(crate) session_token_file: Option<PathBuf>,
 }
 
@@ -49,12 +50,19 @@ impl ZmxRunCommandInput {
 
 pub(crate) fn session_token_environment(file: Option<&Path>) -> Vec<(&'static str, String)> {
     file.map(|file| {
-        (
-            crate::security::SESSION_TOKEN_FILE_ENV,
-            file.to_string_lossy().into_owned(),
-        )
+        [
+            (
+                crate::security::SESSION_TOKEN_FILE_ENV,
+                file.to_string_lossy().into_owned(),
+            ),
+            (
+                crate::security::SESSION_TOKEN_ENV,
+                crate::security::SESSION_TOKEN_IN_FILE.to_string(),
+            ),
+        ]
     })
     .into_iter()
+    .flatten()
     .collect()
 }
 

@@ -186,24 +186,32 @@ pub(crate) fn create_started_workspace_terminal(
         zmx_name: zmx_name.clone(),
     };
     let global_session_ref = string_field(&session, "globalRef");
-    let start_command = |nothing_runs| {
-        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
-            cwd: cwd.clone(),
-            global_session_ref: global_session_ref.clone(),
-            gxserver_auth_token_file: Some(context.auth_token_file.clone()),
-            gxserver_base_url: Some(context.base_url.clone()),
-            gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
-            prompt_editor: prompt_editor.clone(),
-            session_name: zmx_name.clone(),
-            zmx_executable_path: zmx.executable_path.clone(),
-            session_token_file: crate::security::session_token_file_for_launch(
-                &project_id,
-                &session_id,
-                &[],
-                nothing_runs,
-                false,
-            ),
-        })
+    let start_command = |nothing_runs| -> ZmxEndpointResult<String> {
+        let session_token_file = crate::security::session_token_file_for_launch(
+            &project_id,
+            &session_id,
+            &[],
+            nothing_runs,
+            false,
+        )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })?;
+        Ok(build_zmx_shell_provider_command(
+            ZmxShellProviderCommandInput {
+                cwd: cwd.clone(),
+                global_session_ref: global_session_ref.clone(),
+                gxserver_auth_token_file: Some(context.auth_token_file.clone()),
+                gxserver_base_url: Some(context.base_url.clone()),
+                gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
+                prompt_editor: prompt_editor.clone(),
+                session_name: zmx_name.clone(),
+                zmx_executable_path: zmx.executable_path.clone(),
+                session_token_file,
+            },
+        ))
     };
     let new_terminal = || Ok(());
     if let Err(error) =

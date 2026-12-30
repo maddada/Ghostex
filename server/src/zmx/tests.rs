@@ -802,11 +802,14 @@ fn a_started_session_shows_neither_of_its_keys() {
         session_token_file: Some(token_file.clone()),
     });
     let file_name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let marker = crate::security::SESSION_TOKEN_IN_FILE;
     for start in [&agent, &terminal] {
         let shown = shown_by_start(start);
         assert!(shown.contains(&file_name(&token_file)));
+        assert!(shown.contains(marker));
         assert!(!shown.contains(&token) && !shown.contains(&secret));
-        assert!(!shown.contains("gxs_") && !shown.contains("gxacp_"));
+        let without_marker = shown.replace(marker, "");
+        assert!(!without_marker.contains("gxs_") && !without_marker.contains("gxacp_"));
     }
     // The host's file is named to the host's start only, and taken away after it.
     let shown = shown_by_start(&agent);

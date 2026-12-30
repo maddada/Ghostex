@@ -355,4 +355,17 @@ mod tests {
         keys.state.revoke_session_token("P1", "G1");
         assert!(!folder.exists());
     }
+
+    #[test]
+    fn a_session_fails_to_issue_when_its_key_file_cannot_be_written() {
+        let keys = Keys::new();
+        // A regular file where `session-keys/` would be created blocks writing the key file.
+        fs::write(keys.auth_dir.join(FOLDER), "not a folder").unwrap();
+        assert!(keys
+            .state
+            .issue_session_token("P1", "G1", SessionRole::Agent, false)
+            .is_err());
+        assert!(keys.state.session_tokens.held("P1", "G1").is_none());
+        assert!(keys.state.session_token_file("P1", "G1").is_none());
+    }
 }

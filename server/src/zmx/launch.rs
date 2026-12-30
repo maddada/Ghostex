@@ -83,7 +83,7 @@ pub(crate) fn run_zmx_start_command(
     session_name: &str,
     _zmx_executable_path: &str,
     may_start: impl FnOnce() -> ZmxEndpointResult<()>,
-    script: impl FnOnce(bool) -> String,
+    script: impl FnOnce(bool) -> ZmxEndpointResult<String>,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, _waited) = match gate.try_lock() {
@@ -102,7 +102,7 @@ pub(crate) fn run_zmx_start_command(
     let script = script(nothing_runs(
         &alive,
         super::endpoint::native_host_process(session_name),
-    ));
+    ))?;
     /*
     CDXC:Zmx 2026-09-01:
     Linux's start is a plain detached `zmx run`, so a zero exit means the
@@ -179,7 +179,7 @@ pub(crate) fn run_zmx_start_command(
     session_name: &str,
     zmx_executable_path: &str,
     may_start: impl FnOnce() -> ZmxEndpointResult<()>,
-    script: impl FnOnce(bool) -> String,
+    script: impl FnOnce(bool) -> ZmxEndpointResult<String>,
 ) -> ZmxEndpointResult<ZmxStartOutcome> {
     let gate = zmx_start_gate(session_name);
     let (_start_guard, waited) = match gate.try_lock() {
@@ -201,7 +201,7 @@ pub(crate) fn run_zmx_start_command(
     let script = script(nothing_runs(
         &alive,
         super::endpoint::native_host_process(session_name),
-    ));
+    ))?;
     let job = MacosZmxLaunchdJob::new(session_name)?;
     let foreground = script.contains(ZMX_DETACHED_RUN_ARGUMENTS)
         && current_zmx_supports_foreground(zmx_executable_path);

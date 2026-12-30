@@ -176,6 +176,7 @@ impl Computer {
 const CALL: &[&str] = &["autopilot", "status"];
 const FILE: &str = "GHOSTEX_SESSION_TOKEN_FILE";
 const VALUE: &str = "GHOSTEX_SESSION_TOKEN";
+const IN_FILE: &str = "gxs_in-file";
 const REFERENCE: &str = "GHOSTEX_GLOBAL_SESSION_REF";
 
 #[test]
@@ -183,11 +184,16 @@ fn a_command_speaks_as_the_session_whose_key_it_holds() {
     let computer = Computer::new();
     let file = computer.key_file();
     fs::write(&file, SESSION).unwrap();
-    let (_, said, calls) = computer.run(CALL, &[(FILE, &file)]);
-    assert!(
-        !calls.is_empty() && calls.iter().all(|call| *call == "session"),
-        "{calls:?} {said}"
-    );
+    for variables in [
+        vec![(FILE, file.as_path())],
+        vec![(FILE, file.as_path()), (VALUE, Path::new(IN_FILE))],
+    ] {
+        let (_, said, calls) = computer.run(CALL, &variables);
+        assert!(
+            !calls.is_empty() && calls.iter().all(|call| *call == "session"),
+            "{calls:?} {said}"
+        );
+    }
 
     let (_, said, calls) = computer.run(CALL, &[(VALUE, Path::new(OLDER))]);
     assert!(
@@ -202,11 +208,17 @@ fn a_command_of_an_ended_session_never_speaks_as_the_user() {
     let computer = Computer::new();
     let gone = computer.key_file();
     let in_folder = |name: &str| computer.folder.path().join(name);
-    let (empty, closed, owners) = (in_folder("empty"), in_folder("closed"), in_folder("owners"));
+    let (empty, closed, owners, marker) = (
+        in_folder("empty"),
+        in_folder("closed"),
+        in_folder("owners"),
+        in_folder("marker"),
+    );
     fs::write(&empty, "").unwrap();
     fs::write(&closed, SESSION).unwrap();
     fs::set_permissions(&closed, fs::Permissions::from_mode(0)).unwrap();
     symlink(computer.home().join("state/gxserver/auth/token"), &owners).unwrap();
+    fs::write(&marker, IN_FILE).unwrap();
     // SAFETY: only reads this process's user id; root opens every file.
     let closed = if unsafe { libc::geteuid() } == 0 {
         &gone
@@ -218,8 +230,15 @@ fn a_command_of_an_ended_session_never_speaks_as_the_user() {
         vec![(FILE, empty.as_path())],
         vec![(FILE, closed.as_path())],
         vec![(FILE, owners.as_path())],
+        vec![(FILE, marker.as_path())],
         vec![(FILE, gone.as_path()), (REFERENCE, Path::new("S1:P1:G1"))],
         vec![(FILE, gone.as_path()), (VALUE, Path::new(OLDER))],
+        vec![(FILE, gone.as_path()), (VALUE, Path::new(IN_FILE))],
+        vec![(VALUE, Path::new(IN_FILE))],
+        vec![
+            (VALUE, Path::new(IN_FILE)),
+            (REFERENCE, Path::new("S1:P1:G1")),
+        ],
     ] {
         let (ok, said, calls) = computer.run(CALL, &variables);
         assert!(!ok && calls.is_empty(), "{calls:?} {said}");
@@ -235,10 +254,12 @@ fn inherited_names_without_a_key_prove_no_session() {
         ("ZMX_SESSION", "S1-P1-G1"),
         (REFERENCE, "S1:P1:G1"),
         (FILE, "/nonexistent/session.key"),
+        (VALUE, IN_FILE),
     ] {
         let (ok, said, calls) = computer.run(&["agents", "whoami"], &[(name, Path::new(value))]);
         assert!(!ok, "{name} {said}");
         assert!(!calls.contains(&"session"), "{name} {calls:?}");
+        assert!(!calls.contains(&"user"), "{name} {calls:?}");
     }
 }
 
@@ -257,6 +278,11 @@ fn sending_as_the_user_is_refused_with_a_sessions_key_file() {
         );
         assert!(!ok && said.contains(FILE), "{said}");
     }
+    let (ok, said, _) = computer.run(
+        &["agents", "send", "--as-user", "S1:P1:G2", "hello"],
+        &[(VALUE, Path::new(IN_FILE))],
+    );
+    assert!(!ok && said.contains(VALUE), "{said}");
 }
 
 /// Another computer is asked with that computer's own key, so gxserver here never sees the call:
@@ -274,10 +300,16 @@ fn an_ended_session_reaches_no_other_computer_as_the_user() {
     let (_, said, _) = send("send-text", &[]);
     assert!(!computer.acted().is_empty(), "{said}");
     for verb in ["send-text", "send-message", "send-session-chat-message"] {
-        let (ok, said, _) = send(verb, &[(FILE, &gone)]);
-        let acted = computer.acted();
-        assert!(!ok && acted.is_empty(), "{verb} {acted:?}");
-        assert!(said.contains("has ended"), "{verb} {said}");
+        for variables in [
+            vec![(FILE, gone.as_path())],
+            vec![(FILE, gone.as_path()), (VALUE, Path::new(IN_FILE))],
+            vec![(VALUE, Path::new(IN_FILE))],
+        ] {
+            let (ok, said, _) = send(verb, &variables);
+            let acted = computer.acted();
+            assert!(!ok && acted.is_empty(), "{verb} {acted:?}");
+            assert!(said.contains("has ended"), "{verb} {said}");
+        }
     }
 }
 
@@ -299,6 +331,7 @@ fn in_a_pane(computer: &Computer, agent: &str, script: &str) -> (String, Vec<&'s
         .env("ZMX_SESSION", "S1-P1-G1")
         .env(REFERENCE, "S1:P1:G1")
         .env(FILE, computer.key_file())
+        .env(VALUE, IN_FILE)
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -333,7 +366,9 @@ fn dropping_the_key_inside_a_session_never_makes_the_user() {
 #[test]
 fn a_command_of_a_codex_that_hides_the_key_takes_it_from_that_codex() {
     let computer = Computer::new();
-    let hidden = format!("env -u {FILE} -u {REFERENCE} -u ZMX_SESSION ./ghostex autopilot status");
+    let hidden = format!(
+        "env -u {FILE} -u {VALUE} -u {REFERENCE} -u ZMX_SESSION ./ghostex autopilot status"
+    );
     let (said, calls) = in_a_pane(&computer, "codex", &hidden);
     assert_eq!(calls, ["session"], "{said}");
 }
@@ -358,6 +393,7 @@ fn a_host_takes_its_secret_file_and_hands_it_to_no_agent() {
         .env(REFERENCE, "S1:P1:G1")
         .env("GHOSTEX_SESSION_ID", "S1-P1-G1")
         .env(FILE, computer.key_file())
+        .env(VALUE, IN_FILE)
         .env("GHOSTEX_ACP_CHANNEL_SECRET_FILE", &secret)
         .env(
             "GHOSTEX_GXSERVER_BASE_URL",
@@ -379,6 +415,6 @@ fn a_host_takes_its_secret_file_and_hands_it_to_no_agent() {
     let _ = host.kill();
     let _ = host.wait();
     assert!(!secret.exists(), "the host left its secret's file");
-    assert!(noted.contains(FILE), "{noted}");
+    assert!(noted.contains(FILE) && noted.contains(VALUE), "{noted}");
     assert!(!noted.contains("GHOSTEX_ACP_CHANNEL_SECRET"), "{noted}");
 }
