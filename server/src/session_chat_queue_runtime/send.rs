@@ -1296,6 +1296,9 @@ async fn send_session_chat_message_to_agent(
     } else {
         target
     };
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     // A draft whose Run on row picked a box has no agent to type into yet: its first message
     // creates the box (agents/draft_run_location.rs).
     if let Some(sent) = super::box_first_send::send_pending_box_first_message(
@@ -1327,6 +1330,9 @@ async fn send_session_chat_message_to_agent(
         .pointer("/runtimeSettings/claudeCloud")
         .is_some_and(Value::is_object)
     {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         super::cloud_send::send_claude_cloud_message(
             state,
             project_id,
@@ -1388,6 +1394,8 @@ async fn send_session_chat_message_to_agent(
                 hex::encode(Sha256::digest(identity.as_bytes()))
             )
         });
+        let delivery_wanted =
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths);
         let archive = tokio::task::spawn_blocking(move || {
             let mut archive =
                 crate::session_chat_local_command::prepare_session_chat_local_command(&message);
@@ -1398,6 +1406,9 @@ async fn send_session_chat_message_to_agent(
             }
             let client =
                 crate::session_chat_opencode::ensure_conversation(&send_id, directory.as_deref())?;
+            if delivery_wanted.as_ref().is_some_and(|wanted| !wanted()) {
+                return Err(crate::accounts::continuation::not_ready_error());
+            }
             if interrupt {
                 crate::session_chat_opencode::interrupt(&send_id, None)?;
             }
@@ -1568,9 +1579,13 @@ async fn send_session_chat_message_to_agent(
             let _ = crate::accounts::recovery::user_action(state, project_id, session_id, false);
         }
         // The terminal path below checks this on its fresh screen reading; here the check runs as the
-        // message is handed over, so Stop always wins (CDXC:AgentProviders 2026-12-23 in
-        // accounts/continuation.rs).
-        let wanted = crate::accounts::continuation::still_wanted_check(state, &target, source);
+        // message is handed over, so Stop, Pause and a late rewind failure always win
+        // (CDXC:AgentProviders 2026-12-23 in accounts/continuation.rs; CDXC:SessionChat 2026-12-30
+        // in session_chat_queue.rs).
+        let wanted = combine_still_wanted(
+            crate::accounts::continuation::still_wanted_check(state, &target, source),
+            crate::session_chat_queue::current_delivery_wanted_check(&state.paths),
+        );
         if wanted.as_ref().is_some_and(|wanted| !wanted()) {
             return Err(crate::accounts::continuation::not_ready_error());
         }
@@ -1732,6 +1747,9 @@ async fn send_session_chat_message_to_agent(
     // DeepSeek Harness takes it through Ghostex's dsh-tui plugin or dsh-tui's inject socket
     // (CDXC:DshChatChannel 2026-11-05 in dsh_chat_plugin.rs).
     if terminal_agent.as_deref() == Some("dsh") {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         if let Some(sent) = super::dsh_channel_send::send_dsh_channel_message(
             state,
             &target,
@@ -2096,6 +2114,9 @@ async fn send_session_chat_message_to_agent(
     );
     let mid_turn_probe = super::agent_mid_turn_probe(state, &target, terminal_agent.as_deref());
     if interrupt && !claude_send_now && mid_turn_probe.mid_turn().await {
+        if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+            return Err(crate::accounts::continuation::not_ready_error());
+        }
         let mut interrupt_steps =
             crate::session_chat_send::session_chat_interrupt_escape_steps(agent.as_deref());
         interrupt_steps.push(crate::session_chat_send::SessionChatSendStep::SleepMs(
@@ -2162,6 +2183,9 @@ async fn send_session_chat_message_to_agent(
     }
     let retry_steps = (image_paths.is_empty() && !capture_local_output).then(|| steps.clone());
     let heal_steps = retry_steps.clone();
+    if !crate::session_chat_queue::current_delivery_still_wanted(&state.paths) {
+        return Err(crate::accounts::continuation::not_ready_error());
+    }
     let send_started_ms = chrono::Utc::now().timestamp_millis();
     let mut sent = crate::session_chat_send::execute_session_chat_send(
         &target.project_id,
@@ -2579,5 +2603,17 @@ pub(super) fn prompt_source_for_message_source(
         | SessionChatMessageSource::AccountSwitch(_)
         | SessionChatMessageSource::ManualQueue => Some("queue"),
         SessionChatMessageSource::GhostexNote => None,
+    }
+}
+
+fn combine_still_wanted(
+    first: Option<crate::pi_chat_channel::StillWanted>,
+    second: Option<crate::pi_chat_channel::StillWanted>,
+) -> Option<crate::pi_chat_channel::StillWanted> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(Arc::new(move || a() && b())),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
     }
 }

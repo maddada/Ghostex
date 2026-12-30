@@ -5,7 +5,15 @@
 .gx-ql-mark{flex:0 1 4px;min-height:1px;box-sizing:border-box;width:10px;border-radius:2px;background:color-mix(in srgb,var(--gx-fg) 62%,transparent);transition:width .16s ease,background-color .16s ease}
 .gx-ql-mark[data-state=suggested]{background:color-mix(in srgb,var(--gx-fg) 27%,transparent)}
 .gx-ql-mark[data-state=open]{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-fg) 46%,transparent)}
+.gx-ql-mark[data-state=waiting]{background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
 .gx-ql-mark.gx-on{width:16px}
+/* The arrows to the question before and after, their point over the marks' middle. They hang outside the box, so the marks stay in the middle of the window. */
+.gx-ql-step{position:absolute;right:calc(var(--gx-ql-right,4px) - 6px);display:grid;place-items:center;width:22px;height:22px;margin:0;padding:0;border:0;border-radius:7px;background:none;color:color-mix(in srgb,var(--gx-fg) 62%,transparent);cursor:pointer;outline:none;transition:color .16s ease,opacity .16s ease}
+.gx-ql-up{bottom:100%}
+.gx-ql-down{top:100%}
+.gx-ql-step:hover{color:var(--gx-fg)}
+.gx-ql-step[aria-disabled=true]{opacity:.4;color:color-mix(in srgb,var(--gx-fg) 62%,transparent);cursor:default}
+.gx-ql-step:focus-visible{box-shadow:inset 0 0 0 2px var(--gx-muted)}
 .gx-ql-rail:focus-visible{box-shadow:inset 0 0 0 2px var(--gx-muted);border-radius:8px}
 .gx-ql-list{display:flex;flex-direction:column;gap:1px;box-sizing:border-box;padding:6px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--gx-fg) 28%,transparent) transparent;opacity:0;visibility:hidden;font:13px/1.4 var(--font-sans);text-align:left;transition:opacity .14s ease,transform .14s ease,visibility 0s .14s}
 .gx-ql-list.gx-on{opacity:1;visibility:visible;transform:none;transition:opacity .14s ease,transform .14s ease}
@@ -42,5 +50,5 @@ html[data-gx-bar=bottom] .gx-ql-row{padding:10px 12px;font-size:15px}
 html[data-gx-bar=bottom] .gx-ql-dot{height:21px}
 html[data-gx-bar=bottom] .gx-ql-answer{font-size:13px;line-height:19px}
 html[data-gx-thumbnail] #gx-ql{display:none}
-@media (prefers-reduced-motion:reduce){.gx-ql-list,.gx-ql-list.gx-on,.gx-ql-mark{transition:none}.gx-ql-here{animation:none;outline-color:color-mix(in srgb,var(--gx-fg) 60%,transparent)}}
+@media (prefers-reduced-motion:reduce){.gx-ql-list,.gx-ql-list.gx-on,.gx-ql-mark,.gx-ql-step{transition:none}.gx-ql-here{animation:none;outline-color:color-mix(in srgb,var(--gx-fg) 60%,transparent)}}
 
