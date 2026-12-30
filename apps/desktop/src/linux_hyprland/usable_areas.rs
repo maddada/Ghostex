@@ -328,20 +328,22 @@ impl OwnWindow {
                 .cloned()
         };
         let active = ask_hyprland("j/activewindow").filter(own);
-        // Asked after Hyprland was: once a window closes, the active one is the main window.
+        let title = title(native);
+        // Asked after Hyprland was: once a window closes, the active one is the main window, and
+        // when two windows open together X11 and Hyprland can name different ones.
         if active_window() == Some(native)
-            && let Some(client) = active
+            && let Some(client) = active.as_ref()
+            && active_matches_title(client, title.as_deref())
         {
-            let monitor = on(&client)?;
+            let monitor = on(client)?;
             return Some(Self {
-                client,
+                client: client.clone(),
                 monitor,
                 active: true,
             });
         }
         let clients = ask_hyprland("j/clients")?;
         let all: Vec<_> = clients.as_array()?.iter().filter(|it| own(it)).collect();
-        let title = title(native);
         let mut same: Vec<_> = all
             .iter()
             .copied()
@@ -356,7 +358,10 @@ impl OwnWindow {
                     .is_some_and(|(counted, shown)| alike(counted.shows(frame), shown))
             };
             if same.is_empty() {
-                same = all;
+                same = all
+                    .into_iter()
+                    .filter(|client| fallback_matches_title(client, title.as_deref()))
+                    .collect();
             }
             same.retain(|client| there(client));
         }
@@ -370,6 +375,22 @@ impl OwnWindow {
             client,
         })
     }
+}
+
+/// Whether Hyprland's active client can be the X11 window with `title`: when X11 has a title,
+/// Hyprland's active window must carry the same one, or two windows opening together get swapped.
+fn active_matches_title(client: &serde_json::Value, title: Option<&str>) -> bool {
+    title.is_none_or(|name| client["title"].as_str() == Some(name))
+}
+
+/// Whether `client` may be matched by geometry when Hyprland doesn't list a window under `title`
+/// yet: an untitled client may still be that window, but one with another title is not.
+fn fallback_matches_title(client: &serde_json::Value, title: Option<&str>) -> bool {
+    title.is_none_or(|name| {
+        client["title"]
+            .as_str()
+            .is_none_or(|known| known.is_empty() || known == name)
+    })
 }
 
 /// The workspace in use, before a window opens on it (`return_opened_window`).
@@ -818,6 +839,34 @@ mod tests {
         assert!(!alike(
             shown_by(&plain, &x11, left),
             shown_by(&scaled, &x11, left)
+        ));
+    }
+
+    #[test]
+    fn active_window_fast_path_rejects_a_client_with_another_title() {
+        let screen_1 = json!({ "title": "Ghostex Capture, screen 1" });
+        let screen_2 = json!({ "title": "Ghostex Capture, screen 2" });
+        let untitled = json!({ "title": "" });
+        assert!(active_matches_title(
+            &screen_2,
+            Some("Ghostex Capture, screen 2")
+        ));
+        assert!(!active_matches_title(
+            &screen_1,
+            Some("Ghostex Capture, screen 2")
+        ));
+        assert!(!active_matches_title(
+            &untitled,
+            Some("Ghostex Capture, screen 2")
+        ));
+        assert!(active_matches_title(&screen_1, None));
+        assert!(fallback_matches_title(
+            &untitled,
+            Some("Ghostex Capture, screen 2")
+        ));
+        assert!(!fallback_matches_title(
+            &screen_1,
+            Some("Ghostex Capture, screen 2")
         ));
     }
 }
