@@ -53,8 +53,9 @@ fn parts() -> (String, Vec<(String, String)>) {
     let mut sections: Vec<(String, String)> = Vec::new();
     let mut in_fence = false;
     for line in lines {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
+        // A sentence can wrap right before "```questions block (`…`)": that opens nothing, as in Markdown.
+        if let Some(info) = line.trim_start().strip_prefix("```") {
+            in_fence = !in_fence && !info.contains('`');
         }
         if !in_fence && line.starts_with("## ") {
             sections.push((line[3..].to_string(), String::new()));
@@ -340,6 +341,13 @@ mod tests {
         for by_hand in ["<gx-question", "<!doctype", ".gx-options", "color-scheme"] {
             assert!(!text.contains(by_hand), "{by_hand}");
         }
+    }
+
+    #[test]
+    fn every_part_of_the_guide_is_found_by_itself() {
+        let titles: Vec<String> = parts().1.into_iter().map(|(title, _)| title).collect();
+        let written = SKILL.lines().filter(|line| line.starts_with("## "));
+        assert_eq!(titles.len(), written.count(), "{titles:?}");
     }
 
     #[test]

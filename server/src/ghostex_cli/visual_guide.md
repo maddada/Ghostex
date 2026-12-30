@@ -418,8 +418,8 @@ it before.
 
 ### Ask on the page
 
-Ask only what the reader can answer by seeing something. Plain questions go in a
-```questions block (`ghostex visual guide forms`).
+Ask only what the reader can answer by seeing something. Plain questions go in
+a ```questions block (`ghostex visual guide forms`).
 
 - **Which part:** choices in words `question`; looks to choose from `options` (a card
   each, with a picture or a drawing); a longer list to pick from `rows`. Never list
