@@ -835,7 +835,7 @@ mod tests {
         core.handle(
             Event::Intent(Intent::FocusSession {
                 session: coord.clone(),
-                visible: true,
+                visible: None,
             }),
             0,
         );
