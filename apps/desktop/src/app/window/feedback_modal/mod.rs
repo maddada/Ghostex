@@ -6,6 +6,7 @@ mod images;
 mod offline_issue;
 mod render;
 mod state;
+mod username;
 
 pub(crate) use agent_pill::{FEEDBACK_AGENT_PICK_STORAGE_KEY, FeedbackAgentPick};
 #[cfg_attr(ghostex_web, allow(unused_imports))]
@@ -16,3 +17,5 @@ pub(crate) use offline_issue::FeedbackScrubContext;
 #[cfg_attr(ghostex_web, allow(unused_imports))]
 pub(crate) use offline_issue::{issue_with_note, scrub_personal_data};
 pub(crate) use state::*;
+#[cfg_attr(ghostex_web, allow(unused_imports))]
+pub(crate) use username::github_username;

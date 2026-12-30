@@ -254,6 +254,8 @@ pub struct GhostexGpuiApp {
     pub(crate) updater_started: bool,
     #[allow(dead_code)] // read by the windows and linux update check paths
     pub(crate) update_checking: bool,
+    /// The downgrade window's report and progress (app/downgrade_lifecycle.rs).
+    pub(crate) downgrade: crate::app::downgrade_lifecycle::DowngradeUnderWay,
     /// A What's New picture made big (app/whats_new_picture.rs).
     pub(crate) whats_new_picture: Option<gpui::WindowHandle<gpui_component::Root>>,
     pub(crate) update_available: bool,

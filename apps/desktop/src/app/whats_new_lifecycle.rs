@@ -104,15 +104,20 @@ impl GhostexGpuiApp {
     pub(crate) fn open_whats_new(&mut self, cx: &mut gpui::Context<Self>) {
         whats_new::seen::note_clicked();
         let news = whats_new::news();
+        let downgrades = crate::go_back::downgrade::downgrade_support().can_downgrade;
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
             WhatsNewCommand::Close => app.leave_whats_new(cx),
             WhatsNewCommand::ShowBig { pictures, index } => {
                 app.open_whats_new_picture(pictures, index, cx)
             }
+            WhatsNewCommand::Downgrade => {
+                app.leave_whats_new(cx);
+                app.open_downgrade(true, cx);
+            }
             WhatsNewCommand::Report => {
                 app.leave_whats_new(cx);
-                app.open_gpui_feedback_modal(false, cx);
+                app.open_gpui_feedback_modal(true, cx);
             }
         });
         let (width, height) = self.gpui_native_modal_size_on_screen(
@@ -128,6 +133,7 @@ impl GhostexGpuiApp {
                 let load = Arc::new(whats_new::pictures::load);
                 cx.new(|cx| {
                     WhatsNewModalWindow::new(version, news, palette, load, host, window, cx)
+                        .with_downgrade(downgrades)
                 })
             },
             cx,

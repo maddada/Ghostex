@@ -1,7 +1,7 @@
 //! Images pasted or dropped into a report's message: what the relay accepts, and the thumbnail
 //! strip. For Send Bug / Feedback and the report before a downgrade (window/downgrade_modal/).
 
-use crate::app::window::native_modal_kit::*;
+use super::super::native_modal_kit::*;
 use base64::Engine as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

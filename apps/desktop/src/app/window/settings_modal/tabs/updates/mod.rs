@@ -29,9 +29,9 @@
 mod card;
 mod checks;
 mod downloads;
-mod go_back;
 mod release_notes;
 pub(super) mod switch;
+mod this_version;
 
 pub(super) use card::spinner;
 
@@ -75,10 +75,6 @@ pub(crate) struct UpdatesTab {
     /// The last "Update all machines": each computer's id and name with the ids it was sent, so
     /// the lines under the picker can say how each went. Kept until the page closes.
     all_run: Vec<(String, String, Vec<String>)>,
-    /// Go back was pressed and its confirm shows (go_back.rs).
-    confirm_go_back: bool,
-    /// Copy command was pressed on a deb or rpm install's Go back row.
-    go_back_copied: bool,
     /// The Linux Ghostex card whose update command was just copied (its id).
     linux_command_copied: Option<String>,
     /// Checking for updates is open (closed by default, checks.rs).
@@ -183,8 +179,6 @@ impl UpdatesTab {
             filter: "all".to_string(),
             pending_auto: HashMap::new(),
             all_run,
-            confirm_go_back: false,
-            go_back_copied: false,
             linux_command_copied: None,
             confirm_switch: None,
             checks_open,
@@ -940,9 +934,9 @@ impl Render for UpdatesTab {
             blocks.push(PageBlock::section(downloads::DOWNLOADS_SECTION, section));
         }
         if shown_id == THIS_COMPUTER
-            && let Some(section) = self.go_back_section(&p, payload.as_ref(), cx)
+            && let Some(section) = self.this_version_section(&p, payload.as_ref(), cx)
         {
-            blocks.push(PageBlock::section("goBack", section));
+            blocks.push(PageBlock::section("thisVersion", section));
         }
         blocks.push(PageBlock::plain(
             div()

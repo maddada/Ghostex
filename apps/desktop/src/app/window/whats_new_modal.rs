@@ -42,7 +42,9 @@ pub(crate) enum WhatsNewCommand {
         pictures: Vec<BigPicture>,
         index: usize,
     },
-    /// The last line's button.
+    /// The last line's button, on a computer that can go back.
+    Downgrade,
+    /// The last line's button elsewhere.
     Report,
 }
 
@@ -76,6 +78,8 @@ pub(crate) struct WhatsNewModalWindow {
     /// The picture on top, as an index into `shots`.
     shown: usize,
     full: bool,
+    /// This computer can go back to an older version from here.
+    downgrades: bool,
     scroll: ScrollHandle,
     fit: ModalFit,
     focus_handle: FocusHandle,
@@ -132,9 +136,16 @@ impl WhatsNewModalWindow {
             shots,
             shown: 0,
             full: false,
+            downgrades: false,
             scroll: ScrollHandle::new(),
             focus_handle,
         }
+    }
+
+    /// With Downgrade as the last line's button.
+    pub(crate) fn with_downgrade(mut self, downgrades: bool) -> Self {
+        self.downgrades = downgrades;
+        self
     }
 
     /// The pictures that are here or still coming.
@@ -393,10 +404,17 @@ impl WhatsNewModalWindow {
             .child(modal_natural_action_button(
                 &p,
                 "whats-new-report",
-                "Report a bug",
+                match self.downgrades {
+                    true => "Downgrade…",
+                    false => "Report a bug",
+                },
                 ModalButtonTone::Neutral,
                 |this: &mut Self, window, cx| {
-                    this.close_and_send(WhatsNewCommand::Report, window, cx)
+                    let command = match this.downgrades {
+                        true => WhatsNewCommand::Downgrade,
+                        false => WhatsNewCommand::Report,
+                    };
+                    this.close_and_send(command, window, cx)
                 },
                 cx,
             ))

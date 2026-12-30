@@ -1,5 +1,6 @@
 use super::images::{FEEDBACK_MAX_IMAGES, TakesImages as _};
-use super::state::{FeedbackStep, GpuiFeedbackModalWindow, github_username};
+use super::state::{FeedbackStep, GpuiFeedbackModalWindow};
+use super::username::github_username;
 use crate::app::window::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

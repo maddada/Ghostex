@@ -1,5 +1,5 @@
 //! Preview of the What's New window. States: `full` (the changelog open), `fixes` (a release with
-//! only fixes), `offline` (no picture can be loaded); the default shows the newest folder of
+//! only fixes), `offline` (no picture can be loaded), `report` (a computer that can't go back); the default shows the newest folder of
 //! whats-new/ in the repository, or the one GHOSTEX_NATIVE_MODAL_DEMO_RELEASE names.
 use super::whats_new::*;
 use super::whats_new_modal::*;
@@ -63,6 +63,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let host: WhatsNewHost = Rc::new(|command, cx: &mut App| match command {
         WhatsNewCommand::Close => cx.quit(),
         WhatsNewCommand::ShowBig { index, .. } => eprintln!("show picture {index} big"),
+        WhatsNewCommand::Downgrade => {
+            eprintln!("downgrade");
+            cx.quit();
+        }
         WhatsNewCommand::Report => {
             eprintln!("report");
             cx.quit();
@@ -76,7 +80,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         move |window, cx| {
             cx.new(|cx| {
                 let mut view =
-                    WhatsNewModalWindow::new(shown, news, palette, load, host, window, cx);
+                    WhatsNewModalWindow::new(shown, news, palette, load, host, window, cx)
+                        .with_downgrade(state != "report");
                 if state == "full" {
                     view.toggle_full(cx);
                 }

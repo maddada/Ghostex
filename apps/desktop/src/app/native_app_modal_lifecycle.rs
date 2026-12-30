@@ -441,6 +441,8 @@ impl GhostexGpuiApp {
                 self.open_gpui_update_available_modal(open_message, cx);
             }
             GpuiAppModalKind::WhatsNew => self.open_whats_new(cx),
+            // Never from a message (downgrade_lifecycle.rs opens it).
+            GpuiAppModalKind::Downgrade => {}
             GpuiAppModalKind::NewCoordinator => {
                 self.open_gpui_new_coordinator_modal(open_message, cx);
             }

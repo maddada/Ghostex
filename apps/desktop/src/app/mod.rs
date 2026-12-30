@@ -95,6 +95,8 @@ pub(crate) mod delayed_send_sessions;
 pub(crate) mod delete_worktree_modal_lifecycle;
 pub(crate) mod display_scale_offer;
 pub(crate) mod docs_annotation_feedback;
+pub(crate) mod downgrade_lifecycle;
+mod downgrade_words;
 pub(crate) mod drag_resize;
 pub(crate) mod easy_connect_helper_notice_lifecycle;
 pub(crate) mod edit_project_modal_lifecycle;

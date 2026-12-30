@@ -22,6 +22,7 @@ mod cli_argument_forward;
 mod component_store;
 mod crash_report;
 mod data_url_image;
+mod downgrade_report;
 mod fold_motion;
 #[cfg(all(feature = "freeze-detector", unix))]
 mod freeze_detector;

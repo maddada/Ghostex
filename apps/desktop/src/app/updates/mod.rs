@@ -12,7 +12,6 @@
 //! Every connected computer's own items come from its gxserver through its tunnel (remote.rs), and
 //! the list is grouped by computer, this one first.
 //! SEE-ALSO: app/window/settings_modal/tabs/updates/ (the page), app/titlebar/updates_menu.rs.
-mod go_back;
 mod items;
 mod notification;
 mod password;
@@ -465,8 +464,11 @@ impl GhostexGpuiApp {
             "unchecked": unchecked,
             // This computer, then each remote computer, with the line an offline one shows.
             "computers": self.update_computers_payload(),
-            // Settings > Updates > Go back (go_back.rs).
-            "goBack": go_back::offer_payload(),
+            // Settings > Updates > This version, which only this computer's app can do.
+            "thisApp": {
+                "version": crate::go_back::THIS_VERSION,
+                "canDowngrade": crate::go_back::downgrade::downgrade_support().can_downgrade,
+            },
         });
         // CDXC:Updates 2026-11-19 WHY: the watch publishes whenever a computer's list comes back,
         // and each publish redrew every workspace window whole even when nothing it shows had
@@ -605,7 +607,9 @@ impl GhostexGpuiApp {
                 };
                 self.install_updates(ids, cx);
             }
-            Some("goBack") => self.go_back_from_settings(cx),
+            // Both only open their window; what happens is the user's own click there.
+            Some("whatsNew") => self.open_whats_new(cx),
+            Some("downgrade") => self.open_downgrade(false, cx),
             Some("dismiss") => {
                 if let Some(id) = command.get("id").and_then(Value::as_str) {
                     let error = command

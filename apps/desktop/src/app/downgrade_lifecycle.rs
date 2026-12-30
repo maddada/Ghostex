@@ -1,0 +1,430 @@
+//! Downgrade, the app's side: opens the window, sends its report, starts the agent that adds to
+//! it, and runs what the user picked there (go_back/downgrade.rs does the work).
+//!
+//! CDXC:Updates 2026-12-30 WHY:
+//! A downgrade starts in one place, `start_downgrade_picked`, and only the window's own Downgrade button reaches it. What's New and Settings > Updates open the window and nothing more, and its modal id is not one a page, an extension or an agent can open (`GpuiAppModalKind::Downgrade`), so none of them can move this computer to an older version.
+//! SEE-ALSO: window/downgrade_modal/ (what it shows), downgrade_report/ (the report), whats_new_lifecycle.rs.
+
+use crate::app::consts::*;
+use crate::app::core::*;
+use crate::app::downgrade_words::{failed, going, in_words, not_sent, version_row};
+use crate::app::gx_store::{
+    gx_rpc_with_timeout, read_preference_value, write_client_document_value,
+};
+use crate::app::model::app_modal_kind::*;
+use crate::app::window::downgrade_modal::*;
+use crate::app::window::{
+    FEEDBACK_AGENT_PICK_STORAGE_KEY, FEEDBACK_GITHUB_USERNAME_STORAGE_KEY, FeedbackAgentPick,
+};
+use crate::downgrade_report::{Facts, Filed, cleaned, kept, payload, send};
+use crate::go_back::THIS_VERSION;
+use crate::go_back::downgrade::*;
+use crate::prelude::*;
+use futures::StreamExt as _;
+use gpui::{AppContext as _, Context};
+use serde_json::{Value, json};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// The agent is only started here; its brief waits in its chat.
+const AGENT_START_TIMEOUT: Duration = Duration::from_secs(60);
+/// Lets the main window draw first.
+const STORY_AFTER: Duration = Duration::from_millis(1500);
+/// Another window (first-run setup, a crash report) goes first.
+const STORY_LOOKS_AGAIN: Duration = Duration::from_secs(3);
+/// The report that waits gets a moment for the network to come up.
+const KEPT_REPORTS_AFTER: Duration = Duration::from_secs(20);
+
+/// What the open window has going.
+#[derive(Default)]
+pub(crate) struct DowngradeUnderWay {
+    /// The report that could not be sent, until the user goes on without it.
+    unsent: Option<Value>,
+    note: Option<ReportNote>,
+    versions: Vec<DowngradeVersion>,
+    cancel: Option<Arc<AtomicBool>>,
+}
+
+impl GhostexGpuiApp {
+    /// Opens the report that comes before a downgrade.
+    pub(crate) fn open_downgrade(&mut self, from_whats_new: bool, cx: &mut Context<Self>) {
+        self.open_downgrade_at(DowngradeStep::Report { sending: false }, from_whats_new, cx);
+    }
+
+    fn open_downgrade_at(
+        &mut self,
+        step: DowngradeStep,
+        from_whats_new: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let facts = cx.background_executor().spawn(async move { Facts::read() });
+        let palette = self.gpui_native_dialog_palette();
+        cx.spawn(async move |this, cx| {
+            let facts = facts.await;
+            let _ = this.update(cx, |app, cx| {
+                app.downgrade = DowngradeUnderWay::default();
+                let private = crate::app::feedback_modal_lifecycle::feedback_scrub_context();
+                let config = DowngradeModalConfig {
+                    palette,
+                    current: THIS_VERSION.to_string(),
+                    step,
+                    from_whats_new,
+                    github: read_preference_value(FEEDBACK_GITHUB_USERNAME_STORAGE_KEY)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default(),
+                    added: facts.lines(),
+                    cleaned: {
+                        let private = private.clone();
+                        Rc::new(move |text| cleaned(text, &private))
+                    },
+                    chats_go_on: downgrade_support().keeps_sessions_running,
+                };
+                let host = app.native_app_modal_host(cx, move |app, command, cx| match command {
+                    DowngradeCommand::Close => app.leave_downgrade(cx),
+                    DowngradeCommand::BackToWhatsNew => {
+                        app.leave_downgrade(cx);
+                        app.open_whats_new(cx);
+                    }
+                    DowngradeCommand::Send(report) => {
+                        app.send_downgrade_report(report, facts.clone(), private.clone(), cx)
+                    }
+                    DowngradeCommand::SkipReport => app.go_on_without_report(cx),
+                    DowngradeCommand::LoadVersions => app.load_downgrade_versions(cx),
+                    DowngradeCommand::Start(version) => app.start_downgrade_picked(version, cx),
+                    DowngradeCommand::Cancel => {
+                        if let Some(cancel) = &app.downgrade.cancel {
+                            cancel.store(true, Ordering::Release);
+                        }
+                    }
+                    DowngradeCommand::RunInTerminal { id, version } => {
+                        app.leave_downgrade(cx);
+                        let args = Some(json!({ "version": version }));
+                        app.gx_store_open_shown_command_terminal(None, id, args, cx);
+                    }
+                });
+                app.open_native_app_modal(
+                    GpuiAppModalKind::Downgrade,
+                    DOWNGRADE_MODAL_WIDTH,
+                    DOWNGRADE_MODAL_INITIAL_HEIGHT,
+                    move |window, cx| {
+                        cx.new(|cx| DowngradeModalWindow::new(config, host, window, cx))
+                    },
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    fn leave_downgrade(&mut self, cx: &mut Context<Self>) {
+        self.release_native_app_modal_window(GpuiAppModalKind::Downgrade, cx);
+    }
+
+    fn show_downgrade_step(&mut self, step: DowngradeStep, cx: &mut Context<Self>) {
+        self.update_native_app_modal(
+            GpuiAppModalKind::Downgrade,
+            cx,
+            |view: &mut DowngradeModalWindow, _, cx| view.show(step, cx),
+        );
+    }
+
+    fn send_downgrade_report(
+        &mut self,
+        report: WrittenReport,
+        facts: Facts,
+        private: crate::app::window::FeedbackScrubContext,
+        cx: &mut Context<Self>,
+    ) {
+        let payload = payload(
+            &report.text,
+            report.github.as_deref(),
+            report.images.clone(),
+            &facts,
+            &private,
+        );
+        let sending = cx.background_executor().spawn(async move {
+            if let Some(name) = &report.github {
+                let _ = write_client_document_value(
+                    FEEDBACK_GITHUB_USERNAME_STORAGE_KEY,
+                    Some(name.as_str()),
+                );
+            }
+            let sent = send(&payload);
+            (sent, payload, report)
+        });
+        cx.spawn(async move |this, cx| {
+            let (sent, payload, report) = sending.await;
+            let _ = this.update(cx, |app, cx| match sent {
+                Ok(filed) => {
+                    app.downgrade.note = Some(ReportNote::Sent);
+                    app.show_downgrade_step(DowngradeStep::Version(Some(ReportNote::Sent)), cx);
+                    if report.with_agent {
+                        app.let_an_agent_add(filed, report, cx);
+                    }
+                }
+                Err(why) => {
+                    note("report.notSent", json!({ "why": format!("{why:?}") }));
+                    app.downgrade.unsent = why.goes_later().then_some(payload);
+                    app.show_downgrade_step(not_sent(&why), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Starts the agent that adds to a report which is on GitHub already. Nothing waits for it: when
+    /// it doesn't start, the window says only that the report was sent.
+    fn let_an_agent_add(&mut self, filed: Filed, report: WrittenReport, cx: &mut Context<Self>) {
+        let stored = read_preference_value(FEEDBACK_AGENT_PICK_STORAGE_KEY);
+        let pick = FeedbackAgentPick::from_storage(stored.ok().flatten().as_deref());
+        let mut params = json!({
+            "app": "desktop",
+            "message": report.text,
+            "images": report.images,
+            "issue": {
+                "number": filed.number,
+                "url": filed.url,
+                "version": THIS_VERSION,
+                "followUpToken": filed.follow_up_token,
+            },
+        });
+        if let Some(name) = report.github {
+            params["githubUsername"] = json!(name);
+        }
+        if let Some(pick) = pick {
+            params["agentId"] = json!(pick.agent_id);
+            if let Some(model) = pick.model {
+                params["model"] = json!(model);
+            }
+        }
+        cx.spawn(async move |this, cx| {
+            let path = "/api/startFeedbackAgent";
+            let started = gx_rpc_with_timeout(None, path, params, AGENT_START_TIMEOUT).await;
+            let _ = this.update(cx, |app, cx| match started {
+                Ok(_) => {
+                    app.downgrade.note = Some(ReportNote::AgentAdds);
+                    app.update_native_app_modal(
+                        GpuiAppModalKind::Downgrade,
+                        cx,
+                        |view: &mut DowngradeModalWindow, _, cx| {
+                            view.set_note(ReportNote::AgentAdds, cx)
+                        },
+                    );
+                }
+                Err(error) => note("report.noAgent", json!({ "why": error.message })),
+            });
+        })
+        .detach();
+    }
+
+    /// Downgrade anyway: the report is kept, and goes out when it can.
+    fn go_on_without_report(&mut self, cx: &mut Context<Self>) {
+        let Some(report) = self.downgrade.unsent.take() else {
+            return self.show_downgrade_step(DowngradeStep::Version(None), cx);
+        };
+        let keeping = cx
+            .background_executor()
+            .spawn(async move { kept::keep(&report) });
+        cx.spawn(async move |this, cx| {
+            let kept = keeping.await;
+            let _ = this.update(cx, |app, cx| {
+                if let Err(error) = &kept {
+                    note("report.notKept", json!({ "why": error.to_string() }));
+                }
+                app.downgrade.note = kept.is_ok().then_some(ReportNote::Kept);
+                app.show_downgrade_step(DowngradeStep::Version(app.downgrade.note), cx);
+            });
+        })
+        .detach();
+    }
+
+    fn load_downgrade_versions(&mut self, cx: &mut Context<Self>) {
+        let catalog = cx
+            .background_executor()
+            .spawn(async move { fetch_downgrade_catalog() });
+        cx.spawn(async move |this, cx| {
+            let catalog = catalog.await;
+            let _ = this.update(cx, |app, cx| {
+                let (versions, first) = match catalog {
+                    Ok(catalog) => {
+                        let first = catalog.default_selection().map(str::to_string);
+                        let rows = catalog.versions.iter().map(version_row).collect();
+                        app.downgrade.versions = catalog.versions;
+                        (Versions::Here(rows), first)
+                    }
+                    Err(error) => (Versions::Failed(in_words(&error)), None),
+                };
+                app.update_native_app_modal(
+                    GpuiAppModalKind::Downgrade,
+                    cx,
+                    |view: &mut DowngradeModalWindow, _, cx| view.set_versions(versions, first, cx),
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// The only place a downgrade starts: the version picked in the window's own list.
+    fn start_downgrade_picked(&mut self, version: String, cx: &mut Context<Self>) {
+        let picked = self
+            .downgrade
+            .versions
+            .iter()
+            .find(|entry| entry.version == version);
+        let Some(picked) = picked.filter(|entry| entry.is_usable()).cloned() else {
+            return;
+        };
+        if let DowngradeInstallMethod::ManualDownload { release_url } = &picked.install_method {
+            cx.open_url(release_url);
+            return self.show_downgrade_step(DowngradeStep::Version(self.downgrade.note), cx);
+        }
+        let kept_here = picked.is_kept_local;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.downgrade.cancel = Some(cancel.clone());
+        self.show_downgrade_step(
+            going(&version, &DowngradeStage::CheckingSpace, kept_here),
+            cx,
+        );
+
+        let (events, from_engine) = std::sync::mpsc::channel();
+        let (sender, mut receiver) = futures::channel::mpsc::unbounded();
+        let to = version.clone();
+        std::thread::spawn(move || start_downgrade(&to, cancel, events));
+        std::thread::spawn(move || {
+            while let Ok(event) = from_engine.recv() {
+                if sender.unbounded_send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let mut ended = false;
+            while let Some(event) = receiver.next().await {
+                ended = !matches!(event, DowngradeEvent::Stage(_));
+                let version = version.clone();
+                let quits = event == DowngradeEvent::Stage(DowngradeStage::ReadyToQuit);
+                let there = this.update(cx, |app, cx| {
+                    app.downgrade_event(version, event, kept_here, cx)
+                });
+                if there.is_err() || quits || ended {
+                    return;
+                }
+            }
+            // The engine went away without a last word.
+            if !ended {
+                let _ = this.update(cx, |app, cx| {
+                    let step = failed(
+                        &version,
+                        &DowngradeError::SwapLaunchFailed {
+                            detail: String::new(),
+                        },
+                    );
+                    app.downgrade.cancel = None;
+                    app.show_downgrade_step(step, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn downgrade_event(
+        &mut self,
+        to: String,
+        event: DowngradeEvent,
+        kept_here: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let step = match event {
+            DowngradeEvent::Stage(stage) => {
+                let step = going(&to, &stage, kept_here);
+                if stage == DowngradeStage::ReadyToQuit {
+                    self.show_downgrade_step(step, cx);
+                    GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
+                    cx.quit();
+                    return;
+                }
+                return self.update_downgrade_progress(step, cx);
+            }
+            DowngradeEvent::ReadyForPackageCommand {
+                command,
+                run_in_terminal_id,
+                ..
+            } => DowngradeStep::Command {
+                to,
+                command,
+                run_in_terminal: run_in_terminal_id,
+                copied: false,
+            },
+            DowngradeEvent::Failed(error) => {
+                note("failed", json!({ "to": to, "why": format!("{error:?}") }));
+                failed(&to, &error)
+            }
+            DowngradeEvent::Cancelled => DowngradeStep::Version(self.downgrade.note),
+        };
+        self.downgrade.cancel = None;
+        self.show_downgrade_step(step, cx);
+    }
+
+    fn update_downgrade_progress(&mut self, step: DowngradeStep, cx: &mut Context<Self>) {
+        self.update_native_app_modal(
+            GpuiAppModalKind::Downgrade,
+            cx,
+            |view: &mut DowngradeModalWindow, _, cx| view.set_progress(step, cx),
+        );
+    }
+
+    /// Once per launch, from the lead window: says that a downgrade worked or didn't, and sends the
+    /// reports that wait.
+    pub(crate) fn tell_downgrade_story(&mut self, cx: &mut Context<Self>) {
+        cx.background_executor()
+            .spawn({
+                let wait = cx.background_executor().timer(KEPT_REPORTS_AFTER);
+                async move {
+                    wait.await;
+                    for issue in kept::send_waiting() {
+                        note("report.keptSent", json!({ "issue": issue.number }));
+                    }
+                }
+            })
+            .detach();
+        let step = match launch_story() {
+            LaunchStory::WentBack { from } => DowngradeStep::Arrived { from },
+            LaunchStory::GoBackFailed { to, error } => failed(&to, &error),
+            _ => return,
+        };
+        cx.spawn(async move |this, cx| {
+            let mut wait = STORY_AFTER;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = STORY_LOOKS_AGAIN;
+                let step = step.clone();
+                let opened = this.update(cx, |app, cx| {
+                    // Not over another app, nor over a window that is already up.
+                    let free = crate::app::window_activation::may_take_keyboard(cx)
+                        && !app.has_open_app_modal();
+                    if free {
+                        app.open_downgrade_at(step, false, cx);
+                    }
+                    free
+                });
+                if !matches!(opened, Ok(false)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+/// A line in the app's log.
+fn note(event: &str, details: Value) {
+    use crate::support_logs::{GpuiSupportLog, append_always};
+    append_always(
+        GpuiSupportLog::HostLifecycle,
+        &format!("downgrade.{event}"),
+        details,
+    );
+}

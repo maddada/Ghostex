@@ -1,6 +1,7 @@
 use super::agent_pill::{FeedbackAgentOptions, FeedbackAgentPick};
 use super::images::{AttachedImages, TakesImages};
 use super::offline_issue::{FeedbackScrubContext, offline_issue};
+use super::username::github_username;
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout, write_client_document_value};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::native_modal_kit::*;
@@ -87,23 +88,6 @@ pub(crate) struct FeedbackModalConfig {
 
 /// Client storage's `feedbackGithubUser` store: the GitHub username the last feedback named.
 pub(crate) const FEEDBACK_GITHUB_USERNAME_STORAGE_KEY: &str = "ghostex.feedback.githubUsername";
-
-/// The username in the field, without its `@`: `Ok(None)` when the field is empty, `Err` when it
-/// is not a GitHub username (letters, digits and single hyphens, no hyphen at either end, up to 39
-/// characters).
-pub(super) fn github_username(raw: &str) -> Result<Option<&str>, ()> {
-    let name = raw.trim();
-    let name = name.strip_prefix('@').unwrap_or(name);
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let valid = name.len() <= 39
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--");
-    if valid { Ok(Some(name)) } else { Err(()) }
-}
 
 pub(super) enum FeedbackStep {
     /// The message and its pasted images.

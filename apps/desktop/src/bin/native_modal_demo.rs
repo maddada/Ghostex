@@ -130,6 +130,19 @@ mod delayed_send_modal;
 mod delete_worktree_demo;
 #[path = "../app/window/delete_worktree_modal.rs"]
 mod delete_worktree_modal;
+#[path = "native_modal_demo/downgrade.rs"]
+mod downgrade_demo;
+#[path = "../app/window/downgrade_modal/mod.rs"]
+mod downgrade_modal;
+/// The parts of Send Bug / Feedback the downgrade window's report shares.
+mod feedback_modal {
+    #[path = "../../app/window/feedback_modal/images.rs"]
+    mod images;
+    #[path = "../../app/window/feedback_modal/username.rs"]
+    mod username;
+    pub(crate) use images::{AttachedImages, TakesImages};
+    pub(crate) use username::github_username;
+}
 #[path = "../app/window/easy_fallback.rs"]
 mod easy_fallback;
 #[path = "native_modal_demo/extension_menu.rs"]
@@ -978,6 +991,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "crash-report" => crash_report_demo::open(&demo, cx),
         "update-available" => update_available_demo::open(&demo, cx),
         "whats-new" => whats_new_demo::open(&demo, cx),
+        "downgrade" => downgrade_demo::open(&demo, cx),
         "notice-modal" => notice_modal_demo::open(&demo, cx),
         "remote-screen-bar" => remote_screen_bar_demo::open(&demo, cx),
         "updates-menu" => updates_menu_demo::open(&demo, cx),

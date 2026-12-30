@@ -286,7 +286,7 @@ impl LinuxUpdate {
             release_url: plan
                 .get("releaseUrl")
                 .and_then(Value::as_str)
-                .unwrap_or(super::go_back::RELEASES_URL)
+                .unwrap_or(super::this_version::RELEASES_URL)
                 .to_string(),
             appimage: plan.get("kind").and_then(Value::as_str) == Some("appimage"),
             here: item["computer"]
