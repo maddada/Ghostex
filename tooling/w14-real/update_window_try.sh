@@ -34,7 +34,7 @@ put "$(find "$RUNNER_TEMP/signed" -name "*-arm64.dmg" | head -1)"; codesign --ve
 [ "$(ver)" = "$TO" ]; ok $? "it calls itself $(ver)"; MINE=$(print); flow; ok $? "Flow is on"; defaults write com.madda.ghostex.host SUFeedURL "$FEED"
 
 # 2. What's New opens by itself, once
-open "$APP"; ready; serves "$TO"; ok $? "it runs"; sleep 3; front; gone "it shows Flow, not Classic" "Check out Flow mode"; sees "What's New opened by itself" "Facing issues" 30; pic 1-by-itself
+open "$APP"; ready; serves "$TO"; ok $? "it runs"; sleep 6; pic 0-untouched; front; gone "it shows Flow, not Classic" "Check out Flow mode"; sees "What's New opened by itself" "Facing issues" 30; pic 1-by-itself
 dismiss; ok $? "Dismiss is there"; gone "Dismiss closes it" "Facing issues"; pic 2-dismissed
 osascript -e 'tell application "Ghostex" to quit' >/dev/null 2>&1; for i in $(seq 20); do [ -z "$(apid)" ] && break; sleep .5; done; open "$APP"; ready; sleep 12; front; gone "it stays away at the next start" "Facing issues"; pic 3-next-start
 
