@@ -1957,15 +1957,17 @@ mod account_switch_tests {
     #[test]
     fn only_grok_in_the_terminal_switches_with_line_breaks_in_its_command() {
         let project = json!({"path": "/tmp/p", "customAgents": [], "launchSettings": {}});
-        let resume = |agent: &str| {
+        let resume = |agent: &str, note: &str| {
             let session = json!({"agentId": agent, "runtimeSettings": {
-                "agentCommand": format!("{agent} --rules 'one\ntwo'"),
+                "agentCommand": format!("{agent} --rules '{note}'"),
                 "agentSessionId": "3b3ced0c-fc12-49be-a39d-ddbeef9feabd",
             }});
             account_switch_resume_command(&project, &session, &normalize_agent_settings(None))
         };
-        assert!(resume("grok").is_some_and(|command| command.contains("'one\ntwo'")));
-        assert_eq!(resume("claude"), None);
+        assert!(resume("grok", "one\ntwo").is_some_and(|command| command.contains("'one\ntwo'")));
+        assert_eq!(resume("grok", "one\rtwo"), None);
+        assert_eq!(resume("claude", "one\ntwo"), None);
+        assert!(resume("claude", "one two").is_some());
     }
 }
 
