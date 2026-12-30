@@ -267,6 +267,11 @@ fn install_job(
                 .unwrap_or_default()
         ))
     } else if field("status") == Some("failed") {
+        let why = field("error")
+            .filter(|error| !error.is_empty())
+            .map(str::to_string)
+            .or(progress)
+            .unwrap_or_else(|| "no output".to_string());
         Some(match operation.as_str() {
             "update" => ghostex_i18n::tr_args(
                 "The last update did not finish: {error}",
@@ -1861,5 +1866,36 @@ impl IntegrationsTab {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail(job: Value) -> Option<String> {
+        install_job(Some(&json!({ "job": job })), "A tool", "job", "plan", None).detail
+    }
+
+    /// The reason, else the last line the job wrote, else that it wrote nothing.
+    #[test]
+    fn a_failed_job_says_why() {
+        let failed = |operation: &str, error: &str, output: &str| {
+            detail(json!({
+                "status": "failed", "operation": operation, "error": error, "output": output,
+            }))
+        };
+        assert_eq!(
+            failed("update", "The disk is full", "Downloading\n").as_deref(),
+            Some("The last update did not finish: The disk is full"),
+        );
+        assert_eq!(
+            failed("install", "", "Downloading\nUnpacking\n\n").as_deref(),
+            Some("The last install did not finish: Unpacking"),
+        );
+        assert_eq!(
+            failed("repair", "", "").as_deref(),
+            Some("The last repair did not finish: no output"),
+        );
     }
 }

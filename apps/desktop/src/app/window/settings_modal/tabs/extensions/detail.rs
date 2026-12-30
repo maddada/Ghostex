@@ -122,7 +122,7 @@ impl ExtensionsTab {
                             .text_size(px(13.0))
                             .line_height(px(21.13))
                             .text_color(hsla(p.muted))
-                            .child(crate::app::window::native_modal_kit::tr_text(description)),
+                            .child(description),
                     ),
             )
             .into_any_element()
