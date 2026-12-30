@@ -246,6 +246,7 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.close_more_menu(cx);
+        self.close_split_menu(cx);
         let look = desktop::look(window, cx);
         self.window_fit.place = Some(cx.spawn_in(window, async move |this, cx| {
             let desktop = look.await;

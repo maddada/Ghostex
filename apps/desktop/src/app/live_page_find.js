@@ -9,7 +9,7 @@
   if (window.top !== window || window.__gxFind) return;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'IFRAME', 'OBJECT', 'AUDIO', 'VIDEO', 'CANVAS']);
   // The page's own row of buttons and what opens from it, none of its words (as kit/print.css leaves them out).
-  const ROW = '.gx-send,.gx-float,.gx-bar-panels,.gx-bar-line,.gx-window-keys,.gx-change-drawer';
+  const ROW = '.gx-send,.gx-float,.gx-bar-panels,.gx-bar-line,.gx-window-keys,.gx-change-drawer,.gx-notes-drawer';
   // What a page changes to show a part or hide it.
   const SHOWS = ['hidden', 'class', 'style', 'open'];
   const ALL = 'gx-find', HERE = 'gx-find-here';

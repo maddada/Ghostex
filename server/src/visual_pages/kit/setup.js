@@ -99,6 +99,8 @@ function setup(root){
     notes=el("textarea","gx-text");notes.setAttribute("aria-labelledby","gx-notes-title");notes.placeholder=seen?"Write a reply about the page, or paste images (optional)":"Write anything more, or paste images (optional)";notes.__gxThumbs=true;
     notes.addEventListener("input",changed);notesHead.append(notesTitle);notesCard.append(notesHead,notes);
   }else if(last&&last.text)last.el.setAttribute("data-gx-own-notes","");
+  var ownNotes=!notes&&last&&!last.isChoice&&!last.choices.length&&OWN_NOTES.test(last.title)&&last.text?last.text:null;
+  var notesTarget=notes||ownNotes;
   var bar=el("div","gx-send"),button=el("button","gx-send-button"),label=el("span"),status=el("span","gx-send-status"),sendCount=el("span","gx-send-count");
   [[sendCount,"count"],[status,"status"],[button,"send"]].forEach(function(i){i[0].setAttribute("data-gx-item",i[1]);});
   var panels=el("div");
@@ -106,8 +108,78 @@ function setup(root){
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Mark as seen":"Send");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";askChanges.setAttribute("data-gx-item","ask");
-  /* CDXC:LivePages 2026-12-26 DECISION: User, on the page "Ask for changes: 8 ways it could look" (Q3014), picked "B. The chat box, floating" and wrote: "i want the button for ask for changes to be left of the submit button and i want when i click it then i get option B but with nice animatino please! for fade in and out. And hovering on "ask for cahnges" should show explanation about that we'll ask agent to modify this live page and send it again". So it stands beside Submit (`seat`, kit/send_bar.js), both step aside while the box is open (`data-gx-asking`), and the box has no title, line or Cancel: its x, or Escape, closes it and keeps the words. */
-  askChanges.setAttribute("data-gx-tip","We'll ask the agent to change this page and send it to you again.");
+  askChanges.setAttribute("data-gx-tip","The agent changes this page and sends it to you again.");
+  /* CDXC:LivePages 2026-12-30 DECISION: User (Q3852, Q3853): "write notes" goes in the split button dropdown on desktop and the bottom ⋯ menu on phone; whatever is typed in it goes straight into "Anything else?" at the end of the page. Desktop shows a reply-box-style floating composer; phone shows a 3-line floating text box above the Send button bar. */
+  var writeNotes=el("button","gx-write-notes","Write notes");writeNotes.type="button";writeNotes.setAttribute("data-gx-item","notes");
+  writeNotes.setAttribute("data-gx-tip",seen?"Added to Reply about this page at the end.":"Added to Anything else at the end of the page.");
+  var notesDrawer=el("div","gx-notes-drawer"),notesInput=el("textarea","gx-notes-input gx-text"),notesTopClose=el("button","gx-notes-x"),notesFoot=el("div","gx-notes-foot"),notesHint=el("span","gx-notes-hint"),notesClose=el("button","gx-notes-close"),notesAttach=el("button","gx-notes-attach"),notesMic=el("button","gx-notes-mic"),notesDone=el("button","gx-notes-done");
+  notesDrawer.id="gx-notes-drawer";notesDrawer.hidden=true;notesDrawer.setAttribute("role","dialog");notesDrawer.setAttribute("aria-label","Write notes");
+  notesInput.setAttribute("aria-label","Write notes");notesInput.placeholder=seen?"Write a reply about the page, or paste images\u2026":"Write notes for Anything else, or paste images\u2026";
+  function drawerIcon(btn,words,path){btn.type="button";btn.setAttribute("aria-label",words);btn.setAttribute("data-gx-tip",words);btn.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';}
+  drawerIcon(notesTopClose,"Close",'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+  drawerIcon(notesClose,"Close",'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');notesClose.setAttribute("data-gx-tip-keys","Esc");
+  notesAttach.type="button";notesAttach.innerHTML=CLIP_ICON;notesAttach.setAttribute("aria-label","Attach images");notesAttach.setAttribute("data-gx-tip","Attach images");
+  notesMic.type="button";notesMic.hidden=true;
+  drawerIcon(notesDone,"Done",'<path d="M5 12l5 5L20 7"/>');notesDone.setAttribute("data-gx-tip",seen?"Done \u00b7 saved in Reply about this page":"Done \u00b7 saved in Anything else");
+  notesFoot.append(notesClose,notesHint,notesAttach,notesMic,notesDone);
+  notesDrawer.append(notesTopClose,notesInput,notesFoot);
+  richBox(notesInput);
+  var syncingNotes=false;
+  function syncNotesHint(text,error){
+    if(text!=null){notesHint.textContent=text;notesHint.classList.toggle("gx-error",!!error);return;}
+    notesHint.classList.remove("gx-error");
+    var has=!!(notesTarget&&notesTarget.value.trim());
+    notesHint.textContent=has?(seen?"Saved to Reply about this page":"Saved to Anything else"):(seen?"Goes to Reply about this page":"Goes to Anything else");
+  }
+  function pullNotesFromTarget(){
+    if(!notesTarget||syncingNotes)return;
+    syncingNotes=true;
+    try{if(notesInput.value!==notesTarget.value){notesInput.value=notesTarget.value;renderBox(notesInput);}syncNotesHint();}
+    finally{syncingNotes=false;}
+  }
+  if(notesTarget){
+    notesInput.addEventListener("input",function(){
+      if(syncingNotes||notesTarget.readOnly)return;
+      syncingNotes=true;
+      try{notesTarget.value=notesInput.value;edited(notesTarget);pills(notesInput);syncNotesHint();}
+      finally{syncingNotes=false;}
+    });
+    notesTarget.addEventListener("input",pullNotesFromTarget);
+  }
+  function notifyNotesHost(open){
+    if(window.ReactNativeWebView)try{window.ReactNativeWebView.postMessage(JSON.stringify({type:"notesBox",open:!!open}));}catch(x){}
+  }
+  function hideNotesDrawer(){
+    if(!notesDrawer||notesDrawer.hidden)return;
+    notesDrawer.hidden=true;
+    document.documentElement.removeAttribute("data-gx-notes-open");
+    notifyNotesHost(false);
+  }
+  function openNotesDrawer(toggle){
+    if(!notesTarget||notesTarget.readOnly||button.disabled||window.__gxReadOnly||previewState)return false;
+    if(toggle&&!notesDrawer.hidden){hideNotesDrawer();return false;}
+    hideChangeDrawer();
+    pullNotesFromTarget();
+    notesDrawer.hidden=false;
+    document.documentElement.setAttribute("data-gx-notes-open","");
+    notifyNotesHost(true);
+    notesInput.focus();
+    return true;
+  }
+  window.__ghostexKit.notesBox=function(action){
+    if(action==="close")hideNotesDrawer();
+    else if(action==="open")openNotesDrawer(false);
+    else if(action==="toggle")openNotesDrawer(true);
+  };
+  writeNotes.addEventListener("click",function(){openNotesDrawer(true);});
+  notesClose.addEventListener("click",hideNotesDrawer);
+  notesTopClose.addEventListener("click",hideNotesDrawer);
+  notesDone.addEventListener("click",hideNotesDrawer);
+  notesDrawer.addEventListener("keydown",function(e){
+    if(notesDrawer.hidden)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();hideNotesDrawer();}
+    else if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing){e.preventDefault();e.stopPropagation();pressSend();}
+  });
   var changeDrawer=el("div","gx-change-drawer"),changeInput=el("textarea","gx-change-input"),changeFoot=el("div","gx-change-foot"),changeHint=el("span","gx-change-hint"),changeCancel=el("button","gx-change-cancel"),changeSend=el("button","gx-change-send");
   changeDrawer.id="gx-change-drawer";changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");changeInput.setAttribute("aria-label","What should change?");changeHint.setAttribute("role","alert");
   function changeIcon(button,words,path){button.type="button";button.setAttribute("aria-label",words);button.setAttribute("data-gx-tip",words);button.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';}
@@ -157,6 +229,7 @@ function setup(root){
   function typingElsewhere(){var a=document.activeElement;return !!a&&a!==changeInput&&a.matches(".gx-box:not([contenteditable=false]),textarea:not([readonly]),input:not([type=checkbox],[type=radio],[type=button],[type=submit])");}
   function openChangeBox(pressed,byItself){
     if(button.disabled||exported||(window.ghostex&&(ghostex.shared||ghostex.answered||ghostex.withdrawn))||window.__gxReadOnly)return false;
+    hideNotesDrawer();
     changeHint.classList.remove("gx-error");
     if(hostBox("askChanges",{toggle:!!pressed})){hideChangeDrawer();return false;}
     syncChangeDrawer();
@@ -227,8 +300,9 @@ function setup(root){
   function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
   function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}
   var canShowAskChanges=!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
-  button.type="button";button.append(label);button.hidden=bare;bar.append(sendCount,status);if(canShowAskChanges)bar.append(askChanges);bar.append(button);if(notesCard)root.append(notesCard);
-  document.body.append(changeDrawer);barText(label,seen?"Seen":"Send");
+  var canShowWriteNotes=!!notesTarget&&!window.__gxReadOnly;
+  button.type="button";button.append(label);button.hidden=bare;bar.append(sendCount,status);if(canShowAskChanges)bar.append(askChanges);if(canShowWriteNotes)bar.append(writeNotes);bar.append(button);if(notesCard)root.append(notesCard);
+  document.body.append(changeDrawer,notesDrawer);barText(label,seen?"Seen":"Send");
   var row=root.__gxRow=sendBar(root,bar,button,label,sendCount,status,panels);
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){row.say(long,short,full,error);}
@@ -236,14 +310,16 @@ function setup(root){
   function lock(){place.keep(lockAll,{anywhere:true});}
   /* A page's copy online keeps the answers itself while the computer they go to is off (theme.rs `arrived`). */
   function sayWhere(){say(ghostex.kept||(one&&one.left()!=null?"All "+questions.length+" sent":"The agent has your answers"),"");}
-  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();changeDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else sayWhere();if(row)row.close();if(one)one.close();}
+  function lockAll(){if(dictStop)dictStop();hideChangeDrawer();hideNotesDrawer();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;if(folk){folk.hide();folk.paint();}askChanges.remove();writeNotes.remove();changeDrawer.remove();notesDrawer.remove();barText(label,seen?"Seen":"Answered");button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");if(seen)say(replied?"Sent to the agent and marked seen":"Marked seen",replied?"Sent":"Seen");else sayWhere();if(row)row.close();if(one)one.close();}
   function reviewOnly(){
     hideChangeDrawer();
+    hideNotesDrawer();
     questions.forEach(function(q){q.lock(true);});
     if(notes)notes.readOnly=true;
     syncOptions();allPills();
-    button.disabled=askChanges.disabled=true;
+    button.disabled=askChanges.disabled=writeNotes.disabled=true;
     askChanges.remove();
+    writeNotes.remove();
     button.removeAttribute("data-gx-tip");
     if(row)row.close();
     if(one)one.close();
@@ -421,6 +497,7 @@ function setup(root){
     function enterPreview(entry){place.keep(function(){showPreview(entry);},{anywhere:true,still:true});}
     function showPreview(entry){
       folk.hide();
+      hideNotesDrawer();
       if(dictStop)dictStop();
       if(!previewState){
         previewState={
@@ -510,7 +587,7 @@ function setup(root){
       if(target)enterPreview(target);
     };
   }
-  if(!window.ghostex){button.disabled=true;askChanges.remove();changeDrawer.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
+  if(!window.ghostex){button.disabled=true;askChanges.remove();writeNotes.remove();changeDrawer.remove();notesDrawer.remove();if(row)row.close();say("Can't send here",null,"This Ghostex can't send answers from a page; type them in the chat.");return;}
   document.addEventListener("gx-people",function(e){
     var since=e.detail&&e.detail.since||0;
     if(outsideBar){peopleCame(since);return;}
@@ -535,9 +612,9 @@ function setup(root){
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){askChanges.remove();changeDrawer.remove();if(notes)notes.placeholder=notes.placeholder.replace(", or paste images","");barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
+  if(exported){askChanges.remove();changeDrawer.remove();notesAttach.hidden=true;notesInput.placeholder=notesInput.placeholder.replace(", or paste images","");if(notes)notes.placeholder=notes.placeholder.replace(", or paste images","");barText(label,"Export answers","Export");button.setAttribute("data-gx-tip",sendTip("Export answers"));}
   prefill();questions.forEach(function(q){q.suggested=answerOf(q);});
-  var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);opened();syncOptions();
+  var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved,true);pullNotesFromTarget();opened();syncOptions();
   syncAnswerButton();
   /* Pasted images: see the Clipboard DECISIONs on KIT_SCRIPT. */
   var pendingImages=0,kept={},keptSize=0,savedThumbs=ghostex.__draft&&ghostex.__draft("thumbs");
@@ -551,7 +628,7 @@ function setup(root){
     img.onerror=function(){URL.revokeObjectURL(url);resolve(null);};img.src=url;});}
   function keepThumb(path,file){shrink(file).then(function(d){if(!d||keptSize+d.length>24000||button.disabled)return;kept[path]=small[path]=d;keptSize+=d.length;if(ghostex.__saveDraft)ghostex.__saveDraft("thumbs",kept);});}
   function nextImage(){var top=0;boxes().forEach(function(t){t.value.replace(/\[Image #(\d+)\]\(/g,function(_,n){top=Math.max(top,+n);});});return top+1;}
-  function hint(area,text,error){var h=area.__gxHint;if(!h){h=el("div","gx-paste");(area.__gxPills||area.__gxBox||area).after(h);area.__gxHint=h;}h.textContent=text||"";h.classList.toggle("gx-error",!!error);h.hidden=!text;}
+  function hint(area,text,error){if(area===notesInput){syncNotesHint(text||null,error);return;}var h=area.__gxHint;if(!h){h=el("div","gx-paste");(area.__gxPills||area.__gxBox||area).after(h);area.__gxHint=h;}h.textContent=text||"";h.classList.toggle("gx-error",!!error);h.hidden=!text;}
   /* Every picture is copied into the page at once: on Android its bytes stay in the other app or the photo picker, which may be gone or have changed them by the time an earlier picture is saved, and the web view refuses a changed file. */
   function hold(file){var held=new Response(file).arrayBuffer().then(function(bytes){return new Blob([bytes],{type:file.type});},function(){throw new Error("The image could not be read. Try adding it again.");});held.catch(function(){});return held;}
   /* A phone's link to the computer may still be coming back when the reader returns from its photo picker, or from the app the picture was copied in, so a request that never got through goes again for a while; an answer from the computer, refusal or not, is final. */
@@ -594,7 +671,7 @@ function setup(root){
     var original=area.value,ed=area.__gxBox,start=at?at.start:original.length,paths=[],holds=files.map(hold);
     var batch={area:area,original:original,start:start,end:at?at.end:start,pictures:exported?[]:holds.map(carried)};
     savingImages.push(batch);pendingImages++;tellHost();hint(area,files.length>1?"Saving the images…":"Saving the image…");
-    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs)keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){return new Promise(function(go){whenWritten(area,go);});}).then(function(){
+    return holds.reduce(function(chain,held,i){return chain.then(function(){return held;}).then(function(f){return upload(f).then(function(p){paths.push(p);if(batch.pictures[i])batch.pictures[i].path=p;knownImage(p,f);if(area.__gxThumbs||(area===notesInput&&notesTarget&&notesTarget.__gxThumbs))keepThumb(p,f);});});},Promise.resolve()).then(function(){hint(area,"");},function(error){hint(area,error&&error.message||"The image could not be saved.",true);}).then(function(){return new Promise(function(go){whenWritten(area,go);});}).then(function(){
       pendingImages--;savingImages.splice(savingImages.indexOf(batch),1);if(!paths.length)return;
       var caret=ed&&document.activeElement===ed?caretIn(ed):null,fresh=area.value===original,s=placeImages(batch,paths);
       edited(area);
@@ -603,14 +680,28 @@ function setup(root){
     });
   }
   root.addEventListener("input",function(e){if(e.target&&e.target.matches&&e.target.matches("textarea.gx-note,textarea.gx-text"))pills(e.target);},true);
-  root.addEventListener("paste",function(e){
+  function handlePasteImages(e){
     var t=e.target,ed=t&&t.closest&&t.closest(".gx-box"),area=ed?ed.__gxArea:t&&t.matches&&t.matches("textarea.gx-note,textarea.gx-text")?t:null;
     if(!area||area.readOnly||button.disabled)return;
     var files=[];Array.prototype.forEach.call(e.clipboardData&&e.clipboardData.items||[],function(i){if(i.kind==="file"&&/^image\//.test(i.type)){var f=i.getAsFile();if(f)files.push(f);}});
     if(!files.length)return;
     e.preventDefault();
     addImages(area,files,ed&&caretIn(ed));
-  },true);
+  }
+  root.addEventListener("paste",handlePasteImages,true);
+  notesDrawer.addEventListener("paste",handlePasteImages,true);
+  if(!exported&&notesTarget){
+    notesAttach.addEventListener("mousedown",function(e){e.preventDefault();});
+    notesAttach.addEventListener("click",function(){
+      if(notesTarget.readOnly||button.disabled)return;
+      var ed=notesInput.__gxBox,before=notesInput.value,at=ed&&caretIn(ed),pick=el("input");pick.type="file";pick.accept="image/png,image/jpeg,image/gif,image/webp,image/bmp";pick.multiple=true;pick.hidden=true;
+      document.body.append(pick);
+      function finish(){pick.remove();if(!notesTarget.readOnly&&!button.disabled&&ed&&document.activeElement!==ed){ed.focus();setCaret(ed,at&&notesInput.value===before?at.end:notesInput.value.length);}}
+      pick.addEventListener("cancel",finish);
+      pick.addEventListener("change",function(e){e.stopPropagation();var files=Array.prototype.slice.call(pick.files||[]);finish();if(files.length&&!notesTarget.readOnly&&!button.disabled)addImages(notesInput,files,notesInput.value===before?at:null);});
+      pick.click();
+    });
+  }
   /* The box and its buttons (Attach, the microphone), which sit over its top right corner. */
   function fieldOf(area){var field=area.parentNode;if(!field.classList.contains("gx-field")){field=el("div","gx-field");area.before(field);field.append(area,area.__gxBox);}return field;}
   /* Attach: see the Clipboard 2026-12-24 DECISION on KIT_SCRIPT. An exported page has nowhere to save a picture. */
@@ -640,33 +731,40 @@ function setup(root){
     var dictPhase="idle",dictTarget=null,keyboard=!window.matchMedia||matchMedia("(pointer:fine)").matches;
     dictStop=function(){if(dictPhase!=="idle")dictateHost("cancel");};
     /* Only a changed icon is redrawn, and the icon takes no pointer: a new icon under a press loses its click (CDXC:Dictate 2026-11-21 WHY in apps/desktop/src/app/page_dictation.rs). */
-    var micLook=function(){boxes().forEach(function(a){var m=a.__gxMic;if(!m)return;
+    var micLook=function(){boxes().concat(notesTarget?[notesInput]:[]).forEach(function(a){var m=a.__gxMic;if(!m)return;
       var mine=!!dictTarget&&dictTarget.area===a,rec=mine&&(dictPhase==="recording"||dictPhase==="starting"),busy=mine&&dictPhase==="transcribing",tip=rec?"Stop and transcribe":busy?"Transcribing…":"Dictate";
       m.classList.toggle("gx-mic-on",rec);m.classList.toggle("gx-mic-busy",busy);var icon=rec?STOP_ICON:busy?SPIN_ICON:MIC_ICON;if(m.__gxIcon!==icon){m.innerHTML=icon;m.__gxIcon=icon;}
       m.setAttribute("aria-label",tip);m.setAttribute("data-gx-tip",tip);m.setAttribute("aria-pressed",rec?"true":"false");m.disabled=button.disabled||(dictPhase!=="idle"&&!mine);});};
     var dictHint=function(a,text,error){hint(a,text,error);a.__gxDictHint=!!text&&!error;};
-    boxes().forEach(function(area){
-      var ed=area.__gxBox;if(!ed||area.__gxMic)return;
-      var field=fieldOf(area),m=el("button","gx-mic");field.classList.add("gx-dictates");field.append(m);m.type="button";area.__gxMic=m;
-      /* The press leaves the keyboard and the caret in the box, which shows where the words will land. */
+    function wireMic(area,m){
+      var ed=area.__gxBox;if(!ed)return;
+      area.__gxMic=m;
       m.addEventListener("mousedown",function(e){e.preventDefault();});
       m.addEventListener("click",function(){
         if(area.readOnly||button.disabled)return;
-        if(dictPhase==="idle"){if(document.activeElement!==ed)area.focus();var c=caretIn(ed),v=area.value;dictTarget={area:area,value:v,start:c?c.start:v.length,end:c?c.end:v.length};boxes().forEach(function(b){if(b.__gxDictHint)dictHint(b,"");});}
+        if(dictPhase==="idle"){if(document.activeElement!==ed)area.focus();var c=caretIn(ed),v=area.value;dictTarget={area:area,value:v,start:c?c.start:v.length,end:c?c.end:v.length};boxes().concat(notesTarget?[notesInput]:[]).forEach(function(b){if(b.__gxDictHint)dictHint(b,"");});}
         else if(!dictTarget||dictTarget.area!==area||dictPhase==="transcribing")return;
         dictateHost("toggle");
       });
+    }
+    boxes().forEach(function(area){
+      var ed=area.__gxBox;if(!ed||area.__gxMic)return;
+      var field=fieldOf(area),m=el("button","gx-mic");field.classList.add("gx-dictates");field.append(m);m.type="button";
+      wireMic(area,m);
       boxState(area);
     });
+    if(notesTarget){notesMic.hidden=false;wireMic(notesInput,notesMic);}
     micLook();
     /* Escape cancels a recording or a transcription (the recording is kept on the computer). */
-    root.addEventListener("keydown",function(e){if(e.key==="Escape"&&dictPhase!=="idle"){e.preventDefault();e.stopPropagation();dictateHost("cancel");}},true);
+    function cancelDictOnEsc(e){if(e.key==="Escape"&&dictPhase!=="idle"){e.preventDefault();e.stopPropagation();dictateHost("cancel");}}
+    root.addEventListener("keydown",cancelDictOnEsc,true);
+    notesDrawer.addEventListener("keydown",cancelDictOnEsc,true);
     window.addEventListener("gx-dictation",function(e){
       var d=e.detail||{},t=dictTarget,a=t&&t.area;
       if(typeof d.phase==="string"){dictPhase=d.phase;
         if(a){if(d.phase==="starting")dictHint(a,"Starting the microphone…");else if(d.phase==="recording")dictHint(a,keyboard?"Listening… press the microphone again to transcribe, or Escape to cancel.":"Listening… tap the microphone again to transcribe.");else if(d.phase==="transcribing")dictHint(a,"Transcribing…");
           /* A cancel kept the recording (`restorable`, CDXC:Dictate 2026-11-21 in apps/desktop/src/app/voice_agent/dictation.rs): say so, with Restore, which types it into this box. */
-          else if(d.restorable&&!a.readOnly&&!button.disabled){dictHint(a,"Dictation cancelled. Your recording is kept.");var r=el("button","gx-dict-restore","Restore");r.type="button";r.setAttribute("data-gx-tip","Transcribe the cancelled recording into this box");r.addEventListener("mousedown",function(e){e.preventDefault();});r.addEventListener("click",function(){dictateHost("restore");});a.__gxHint.append(r);}
+          else if(d.restorable&&!a.readOnly&&!button.disabled){dictHint(a,"Dictation cancelled. Your recording is kept.");var r=el("button","gx-dict-restore","Restore");r.type="button";r.setAttribute("data-gx-tip","Transcribe the cancelled recording into this box");r.addEventListener("mousedown",function(e){e.preventDefault();});r.addEventListener("click",function(){dictateHost("restore");});(a===notesInput?notesHint:a.__gxHint).append(r);}
           else if(a.__gxDictHint)dictHint(a,"");}}
       if(typeof d.text==="string"&&d.text.trim()&&a)whenWritten(a,function(){
         if(a.readOnly||button.disabled)dictHint(a,"Your answers were already sent, so the dictated words were not added.",true);
@@ -680,7 +778,7 @@ function setup(root){
   allPills();
   setupOutsideAnswers();
   /* A newer draft than the one the page was served came after it loaded (PAGE_API's "gx-draft", sent only before the reader changed anything): show it. */
-  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}opened();if(folk)folk.load();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncAnswerButton();if(one)one.start();});
+  document.addEventListener("gx-draft",function(){if(button.disabled||previewState)return;var s=ghostex.__draft("kit"),t=ghostex.__draft("thumbs");boxes().forEach(function(b){b.value="";});if(s&&typeof s==="object")restore(s,true);else{restore({});prefill();}pullNotesFromTarget();opened();if(folk)folk.load();if(t&&typeof t==="object")Object.keys(t).forEach(function(k){keepSmall(k,t[k]);});syncOptions();allPills();syncAnswerButton();if(one)one.start();});
   function send(out,sent){
     if(ghostex.answered||button.disabled)return;
     if(pendingImages){say("Saving image",null,"Wait for the image to finish saving.",true);return;}

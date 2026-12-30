@@ -326,7 +326,7 @@ function beaconFits(b){try{return new Blob([b]).size<=65536;}catch(e){return b.l
 /* The last edit here came after the answers were sent on another device: Ghostex refused it, so it is nowhere but on this page. */
 var late=false;
 /* Whether a reload would lose something of the reader's: an edit Ghostex doesn't have, or words in Ask for changes, which no draft keeps. */
-function unkept(){var box=document.querySelector(".gx-change-input");return dirty||posting||late||writing()||document.documentElement.hasAttribute("data-gx-asking")||!!(box&&box.value.trim());}
+function unkept(){var box=document.querySelector(".gx-change-input");return dirty||posting||late||writing()||document.documentElement.hasAttribute("data-gx-asking")||document.documentElement.hasAttribute("data-gx-notes-open")||!!(box&&box.value.trim());}
 function settled(status){return status>=200&&status<300||status===404||status===409;}
 function due(){timer=0;post();}
 function retry(){pause=later(pause);clearTimeout(timer);timer=setTimeout(due,pause);}

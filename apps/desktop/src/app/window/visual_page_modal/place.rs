@@ -69,6 +69,7 @@ impl GpuiVisualPageModalWindow {
             control_button("visual-page-place", place_icon, place_label, glass).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.close_more_menu(cx);
+                    this.close_split_menu(cx);
                     (this.host)(VisualPageModalCommand::MovePlace, cx)
                 }),
             )
@@ -84,16 +85,23 @@ pub(super) fn close_more_menu_on_press_beside(
     let own_window = gpui::Window::window_handle(window).window_id();
     cx.observe_global_in::<MainWindowPointerPress>(window, move |this, window, cx| {
         let press = *cx.global::<MainWindowPointerPress>();
-        let on_its_button = this
+        let on_more_button = this
             .more_button
+            .get()
+            .is_some_and(|button| button.contains(&window.mouse_position()));
+        let on_split_button = this
+            .split_button
             .get()
             .is_some_and(|button| button.contains(&window.mouse_position()));
         if press.window == own_window
             && this.more_menu.is_some()
             && this.snooze_popover.is_none()
-            && !on_its_button
+            && !on_more_button
         {
             this.close_more_menu(cx);
+        }
+        if press.window == own_window && this.split_menu.is_some() && !on_split_button {
+            this.close_split_menu(cx);
         }
     })
 }

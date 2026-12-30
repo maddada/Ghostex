@@ -306,11 +306,14 @@ pub(crate) struct GpuiVisualPageModalWindow {
     refreshing: bool,
     /// The open ⋯ menu (`more_menu.rs`), and where its button was last drawn.
     more_menu: Option<more_menu::OpenMoreMenu>,
+    /// The open split Send button dropdown (`send_bar.rs`), and where its button was last drawn.
+    split_menu: Option<send_bar::OpenSplitMenu>,
     /// The page's send bar, drawn in the window's row (`send_bar.rs`).
     send_bar: send_bar::SendBar,
     /// The Snooze lengths' Custom… picker (`snooze_popover.rs`).
     snooze_popover: Option<gpui::AnyWindowHandle>,
     more_button: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    split_button: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// The project and session that published the page, as gxserver names them
     /// (`readVisualPageSource`, `source.rs`), for the menu's Snooze.
     page_session: Option<(String, String)>,
@@ -519,12 +522,14 @@ impl GpuiVisualPageModalWindow {
             remote,
             source_changed: false,
             more_menu: None,
+            split_menu: None,
             send_bar: send_bar::SendBar::default(),
             snooze_popover: None,
             page_session: None,
             page_starred: None,
             page_theme: None,
             more_button: Rc::default(),
+            split_button: Rc::default(),
             refreshing: false,
             counted_press: None,
             page_context_menu: None,
@@ -1117,6 +1122,7 @@ impl GpuiVisualPageModalWindow {
                 surface.update(cx, |view, _| view.stop_page_video());
             }
             self.close_more_menu(cx);
+            self.close_split_menu(cx);
             self.dismiss_page_context_menu(cx);
             if let Some(dictation) = &self.dictation {
                 dictation.cancel(cx);
@@ -1150,8 +1156,12 @@ impl GpuiVisualPageModalWindow {
         if event.keystroke.key == "escape" {
             window.prevent_default();
             cx.stop_propagation();
-            // Escape closes the ⋯ menu, the page's right-click menu or a small window over the page
-            // first, then the window.
+            // Escape closes the split menu, ⋯ menu, the page's right-click menu or a small window
+            // over the page first, then the window.
+            if self.split_menu.is_some() {
+                self.dismiss_split_menu(cx);
+                return;
+            }
             if self.more_menu.is_some() {
                 self.dismiss_more_menu(cx);
                 return;
@@ -1304,7 +1314,9 @@ impl GpuiVisualPageModalWindow {
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
             + if refresh { REFRESH_ROOM } else { 0.0 };
-        let group = self.bar_group(taken, glass, window, cx);
+        let split_width = self.split_button_width(window);
+        let split = self.bar_split(window, cx);
+        let group = self.bar_group(taken + split_width, glass, window, cx);
         let focused = self.send_bar.focused_button.clone();
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
             let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
@@ -1326,7 +1338,7 @@ impl GpuiVisualPageModalWindow {
                 .child(notice)
         });
         let space = div().flex_1();
-        let status = h_flex().size_full().gap(px(8.0));
+        let status = h_flex().size_full().items_center().gap(px(8.0));
         let status = if on_left {
             status
                 .pl(px(12.0))
@@ -1335,6 +1347,7 @@ impl GpuiVisualPageModalWindow {
                 .children(notice)
                 .child(space)
                 .children(group)
+                .children(split)
         } else {
             status
                 .pl(px(CONTROL_INSET - strip))
@@ -1343,10 +1356,12 @@ impl GpuiVisualPageModalWindow {
                 .children(notice)
                 .child(space)
                 .children(spinner)
+                .children(split)
         };
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
+                this.close_split_menu(cx);
                 (this.host)(VisualPageModalCommand::Close, cx)
             }),
         );
@@ -1355,6 +1370,7 @@ impl GpuiVisualPageModalWindow {
         let hide = control_button("visual-page-hide", ICON_HIDE, "Hide", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
+                this.close_split_menu(cx);
                 (this.host)(VisualPageModalCommand::Hide, cx)
             }),
         );
@@ -1371,6 +1387,7 @@ impl GpuiVisualPageModalWindow {
         )
         .on_click(cx.listener(|this, _, _, cx| {
             this.close_more_menu(cx);
+            this.close_split_menu(cx);
             this.toggle_keep_open(cx);
         }));
         // The ⋯ menu (Export page, Import answers, Open in browser) is one button among these
@@ -1434,7 +1451,10 @@ impl GpuiVisualPageModalWindow {
         let trails = trailing_close.is_some();
         let drag_band = div().id("visual-page-drag-band").on_mouse_down(
             gpui::MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.close_more_menu(cx)),
+            cx.listener(|this, _, _, cx| {
+                this.close_more_menu(cx);
+                this.close_split_menu(cx);
+            }),
         );
         h_flex()
             .flex_shrink_0()
@@ -1886,6 +1906,9 @@ fn dismiss_page_context_menu_on_click_away(
                 // live page by clicking on the live page").
                 if this.more_menu.is_some() {
                     this.close_more_menu(cx);
+                }
+                if this.split_menu.is_some() {
+                    this.close_split_menu(cx);
                 }
                 if this
                     .page_context_menu

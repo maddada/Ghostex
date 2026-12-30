@@ -1,6 +1,6 @@
-//! What stands at the outer end of a Live page's bar, across from the window's round buttons: what
-//! its send bar says (`send_bar.rs`), such as "4 suggested". It fades in once the page handed it
-//! over.
+//! What stands in a Live page's top row: its count/status across from the window's round buttons,
+//! and its unified split Send button (`send_bar.rs`) at the top right. Both fade in once the page
+//! handed its bar over.
 
 use std::time::{Duration, Instant};
 
@@ -26,10 +26,11 @@ impl GpuiVisualPageModalWindow {
     /// its bar said until it says something new, so the count does not blink.
     pub(super) fn send_bar_changed(&mut self, state: &Value, cx: &mut Context<Self>) {
         self.send_bar.read(state);
-        // The menu's rows depend on it (Ask for changes).
+        // The menus' rows depend on it (Ask for changes, Write notes).
         if self.more_menu.is_some() {
             self.refresh_more_menu(cx);
         }
+        self.refresh_split_menu(cx);
         if !state.is_null() && self.send_bar.page_has_bar() {
             self.bar_group.count_since.get_or_insert_with(Instant::now);
         }
@@ -42,13 +43,15 @@ impl GpuiVisualPageModalWindow {
             cx.background_executor().timer(BAR_AFTER_PAGE).await;
             let _ = this.update(cx, |this, cx| {
                 if this.send_bar.forget_last_page() {
+                    this.close_split_menu(cx);
                     cx.notify();
                 }
             });
         }));
     }
 
-    /// The count for a bar where the window's controls take `taken` points.
+    /// The count/status for a bar where the window's controls and split Send button take `taken`
+    /// points.
     pub(super) fn bar_group(
         &mut self,
         taken: f32,
@@ -64,6 +67,23 @@ impl GpuiVisualPageModalWindow {
         let bar = self.send_bar(room, glass, window, cx)?;
         let bar = gpui::div().flex_none().opacity(shows).child(bar);
         Some(bar.into_any_element())
+    }
+
+    /// The split Send button in the top row, faded in with the bar.
+    pub(super) fn bar_split(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let shows = shown(self.bar_group.count_since, window, cx)?;
+        let split = self.send_split_button(window, cx)?;
+        Some(
+            gpui::div()
+                .flex_none()
+                .opacity(shows)
+                .child(split)
+                .into_any_element(),
+        )
     }
 }
 
