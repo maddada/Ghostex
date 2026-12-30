@@ -13210,5 +13210,10 @@
   "~{words} words": "~{words} kelime",
   "~{words} words · Inheriting default": "~{words} kelime · Varsayılan devralınıyor",
   "~{words} words · {characters} chars": "~{words} kelime · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi)."
+  " repo. Reviewed and tested by @maddada.": " (@maddada tarafından incelendi ve test edildi).",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Yerel bir ajan işin bazı bölümlerini Claude'un bulutuna verir ve onları burada kontrol eder.",
+  "Move pane": "Paneli taşı",
+  "Updates in the chat": "Sohbette ilerleme bilgileri",
+  "Could not reach this account's computer to refresh usage.": "Kullanımı yenilemek için bu hesabın bilgisayarına ulaşılamadı.",
+  "Could not refresh this account's usage right now.": "Bu hesabın kullanımı şu anda yenilenemedi."
 }

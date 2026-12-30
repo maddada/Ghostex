@@ -13212,5 +13212,10 @@
   "~{words} words": "Слов: ~{words}",
   "~{words} words · Inheriting default": "Слов: ~{words} · Наследует значение по умолчанию",
   "~{words} words · {characters} chars": "Слов: ~{words} · Символов: {characters}",
-  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada."
+  " repo. Reviewed and tested by @maddada.": " (репозиторий). Проверены и протестированы @maddada.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Локальный агент передаёт части работы в облако Claude и проверяет их здесь.",
+  "Move pane": "Переместить панель",
+  "Updates in the chat": "Сообщения о ходе работы в чате",
+  "Could not reach this account's computer to refresh usage.": "Не удалось связаться с компьютером этого аккаунта, чтобы обновить использование.",
+  "Could not refresh this account's usage right now.": "Сейчас не удалось обновить использование этого аккаунта."
 }
