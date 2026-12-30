@@ -300,6 +300,57 @@ fn the_answer_to_ghostex_s_reminder_stays_in_view() {
     assert_eq!(seen, ["asked", "ok"], "{lines:?}");
 }
 
+/// "Thanks" gets only an "ok", also after the reminder. The reports after it bring no more of them:
+/// an "ok" to a report is dropped before anything folds (`session/appended_notes.rs`).
+#[test]
+fn a_thank_you_brings_no_more_oks_into_view() {
+    let reminder =
+        format!("{STILL_WAITS_OPEN}Thanks\". Your turn ended without one. {STILL_WAITS_END}");
+    for (reminded, joined) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut rows = vec![row("asked", "user", "Thanks", 0)];
+        rows.extend(call("first", 2_000));
+        if joined {
+            rows.push(row("joined", "user", REPORT, 3_000));
+            rows.extend(call("joined", 4_000));
+        }
+        rows.push(row("ok", "assistant", "ok", 6_000));
+        if reminded {
+            rows.push(row("reminder", "user", &reminder, 9_000));
+            rows.extend(call("reminder", 10_000));
+            rows.push(row("second-ok", "assistant", "ok", 12_000));
+        }
+        for turn in 0..4_i64 {
+            let at = 60_000 * (turn + 1);
+            rows.push(row(&format!("report-{turn}"), "user", REPORT, at));
+            rows.extend(call(&format!("turn-{turn}"), at + 1_000));
+            // One more report joins that turn.
+            rows.push(row(&format!("more-{turn}"), "user", REPORT, at + 2_000));
+            rows.extend(call(&format!("more-{turn}"), at + 3_000));
+            rows.push(row(&format!("ok-{turn}"), "assistant", "ok", at + 5_000));
+        }
+        let (seen, lines) = quiet(rows.clone(), &[]);
+        assert_eq!(seen, ["asked", "ok"], "{reminded} {joined} {lines:?}");
+        // The next words show once; the ones after them are about reports alone again.
+        for (turn, id) in [(5_i64, "words"), (6, "more-words")] {
+            let at = 60_000 * turn;
+            rows.push(row(&format!("report-{turn}"), "user", REPORT, at));
+            rows.extend(call(&format!("turn-{turn}"), at + 1_000));
+            rows.push(row(
+                id,
+                "assistant",
+                "The lake thread carries on.",
+                at + 5_000,
+            ));
+        }
+        let (seen, lines) = quiet(rows, &[]);
+        assert_eq!(
+            seen,
+            ["asked", "ok", "words"],
+            "{reminded} {joined} {lines:?}"
+        );
+    }
+}
+
 #[test]
 fn words_about_a_report_alone_still_fold_beside_a_line() {
     let mut rows = chat();
