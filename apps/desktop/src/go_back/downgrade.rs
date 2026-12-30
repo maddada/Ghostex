@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use super::backup::{
     DAMAGED_NOTICE_PAUSE, SPACE_MARGIN_BYTES, create_data_backup, estimate_backup_bytes,
-    free_bytes_at, wait_damaged_notice_cancellable,
+    free_bytes_at, restart_local_gxserver_if_stopped, wait_damaged_notice_cancellable,
 };
 use super::keep::kept_app_path;
 use super::releases::{
@@ -547,21 +547,48 @@ pub(crate) fn start_downgrade(
         return;
     }
     let guard = InProgressGuard;
+    let server_stopped = AtomicBool::new(false);
 
-    let result = run_downgrade_inner(version, &cancel, &events);
+    let result = run_downgrade_inner(version, &cancel, &events, &server_stopped);
+    finish_downgrade_with_server_restart(
+        result,
+        &server_stopped,
+        restart_local_gxserver_if_stopped,
+        guard,
+        &events,
+    );
+}
+
+/// Completes a downgrade attempt: keeps `guard` latched only when `ReadyToQuit` succeeded
+/// (`Ok(true)`), and restarts local `gxserver` on every other outcome (cancel, error, or
+/// `PackageCommand`) if this run stopped it for backup.
+fn finish_downgrade_with_server_restart<R>(
+    result: Result<bool, DowngradeError>,
+    server_stopped: &AtomicBool,
+    restart_if_stopped: R,
+    guard: InProgressGuard,
+    events: &Sender<DowngradeEvent>,
+) where
+    R: FnOnce(&AtomicBool),
+{
     match result {
-        Ok(keep_latched_until_exit) => {
+        Ok(true) => {
             // Once ReadyToQuit has been emitted and the swap helper is running, keep the guard
             // latched for the rest of this process's lifetime so a delayed quit cannot spawn a
-            // second helper.
-            if keep_latched_until_exit {
-                std::mem::forget(guard);
-            }
+            // second helper. Do not restart gxserver: Ghostex is quitting to swap versions.
+            std::mem::forget(guard);
+        }
+        Ok(false) => {
+            // PackageCommand keeps Ghostex open; ensure gxserver is running again if backup
+            // stopped it (idempotent if run_package_command already restarted it).
+            restart_if_stopped(server_stopped);
         }
         Err(DowngradeError::Cancelled) => {
+            restart_if_stopped(server_stopped);
             let _ = events.send(DowngradeEvent::Cancelled);
         }
         Err(error) => {
+            restart_if_stopped(server_stopped);
             let _ = events.send(DowngradeEvent::Failed(error));
         }
     }
@@ -578,6 +605,7 @@ fn run_downgrade_inner(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<bool, DowngradeError> {
     let support = downgrade_support();
     if !support.can_downgrade {
@@ -620,7 +648,7 @@ fn run_downgrade_inner(
     if support.kept_local_version.as_deref() == Some(version)
         && let Some(kept_path) = kept_app_path()
     {
-        run_kept_swap(version, &kept_path, cancel, events)?;
+        run_kept_swap(version, &kept_path, cancel, events, server_stopped)?;
         return Ok(true);
     }
 
@@ -630,13 +658,13 @@ fn run_downgrade_inner(
 
     #[cfg(target_os = "macos")]
     {
-        super::downgrade_macos::run_download_and_swap(&target, cancel, events)?;
+        super::downgrade_macos::run_download_and_swap(&target, cancel, events, server_stopped)?;
         Ok(true)
     }
     #[cfg(target_os = "windows")]
     {
         let _ = target;
-        super::downgrade_windows::run_download_and_swap(version, cancel, events)?;
+        super::downgrade_windows::run_download_and_swap(version, cancel, events, server_stopped)?;
         Ok(true)
     }
     #[cfg(target_os = "linux")]
@@ -647,11 +675,12 @@ fn run_downgrade_inner(
             version,
             cancel,
             events,
+            server_stopped,
         )
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = target;
+        let _ = (target, server_stopped);
         Err(DowngradeError::NotReleaseInstall)
     }
 }
@@ -661,6 +690,7 @@ fn run_kept_swap(
     kept_path: &Path,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
     #[cfg(target_os = "macos")]
@@ -687,7 +717,7 @@ fn run_kept_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup = create_data_backup(THIS_VERSION, version, cancel)?;
+    let backup = create_data_backup(THIS_VERSION, version, cancel, server_stopped)?;
     if cancel.load(Ordering::Acquire) {
         return Err(DowngradeError::Cancelled);
     }
@@ -1048,5 +1078,69 @@ mod tests {
         assert!(!any_account_apart(&serde_json::json!({})));
         assert!(mixes_accounts("15.0.2"));
         assert!(!mixes_accounts("15.1.0"));
+    }
+
+    #[test]
+    fn stopped_server_restarts_once_on_cancel_or_error_and_not_on_ready_to_quit() {
+        use std::sync::atomic::AtomicUsize;
+
+        let run_case = |outcome: Result<bool, DowngradeError>, initially_stopped: bool| {
+            let server_stopped = AtomicBool::new(initially_stopped);
+            let starts = AtomicUsize::new(0);
+            let (tx, rx) = std::sync::mpsc::channel();
+            // Do not touch the global DOWNGRADE_IN_PROGRESS latch by letting ReadyToQuit leak
+            // across parallel tests; only verify guard drop / restart behavior.
+            let guard = InProgressGuard;
+            finish_downgrade_with_server_restart(
+                outcome,
+                &server_stopped,
+                |flag| {
+                    if flag.swap(false, Ordering::AcqRel) {
+                        starts.fetch_add(1, Ordering::AcqRel);
+                    }
+                },
+                guard,
+                &tx,
+            );
+            (starts.load(Ordering::Acquire), rx.try_recv().ok())
+        };
+
+        // Stopped for backup, then cancelled -> exactly one server start + Cancelled event.
+        assert_eq!(
+            run_case(Err(DowngradeError::Cancelled), true),
+            (1, Some(DowngradeEvent::Cancelled))
+        );
+        // Stopped for backup, then DiskFull / BackupFailed / SwapLaunchFailed -> one start.
+        assert_eq!(
+            run_case(
+                Err(DowngradeError::DiskFull {
+                    required_bytes: 100,
+                    available_bytes: 10,
+                    path: PathBuf::from("/tmp"),
+                }),
+                true
+            )
+            .0,
+            1
+        );
+        assert_eq!(
+            run_case(
+                Err(DowngradeError::BackupFailed {
+                    detail: "failed".to_string(),
+                }),
+                true
+            )
+            .0,
+            1
+        );
+        // Stopped for backup, then PackageCommand finished -> one start (idempotent).
+        assert_eq!(run_case(Ok(false), true), (1, None));
+        // Stopped for backup, then ReadyToQuit -> 0 starts (Ghostex is quitting to swap).
+        assert_eq!(run_case(Ok(true), true), (0, None));
+        // Never stopped, then cancelled -> 0 starts.
+        assert_eq!(
+            run_case(Err(DowngradeError::Cancelled), false),
+            (0, Some(DowngradeEvent::Cancelled))
+        );
     }
 }

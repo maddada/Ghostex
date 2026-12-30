@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::backup::{
     DAMAGED_NOTICE_PAUSE, SPACE_MARGIN_BYTES, create_data_backup, directory_bytes, free_bytes_at,
-    wait_damaged_notice_cancellable,
+    restart_local_gxserver_if_stopped, wait_damaged_notice_cancellable,
 };
 use super::downgrade::{
     DowngradeError, DowngradeEvent, DowngradeInstallMethod, DowngradeStage, InstallKind,
@@ -361,14 +361,15 @@ pub(crate) fn run_download_or_package(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<bool, DowngradeError> {
     match install_kind {
         InstallKind::LinuxAppImage => {
-            run_appimage_download(version, cancel, events)?;
+            run_appimage_download(version, cancel, events, server_stopped)?;
             Ok(true)
         }
         InstallKind::LinuxPackage(manager) => {
-            run_package_command(manager, version, cancel, events)?;
+            run_package_command(manager, version, cancel, events, server_stopped)?;
             Ok(false)
         }
         InstallKind::LinuxManual => Err(DowngradeError::NotReleaseInstall),
@@ -380,6 +381,7 @@ fn run_appimage_download(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let install =
         crate::linux_updater::appimage_install().ok_or(DowngradeError::NotReleaseInstall)?;
@@ -511,7 +513,7 @@ fn run_appimage_download(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup = match create_data_backup(THIS_VERSION, version, cancel) {
+    let backup = match create_data_backup(THIS_VERSION, version, cancel, server_stopped) {
         Ok(backup) => backup,
         Err(error) => {
             let _ = fs::remove_file(&finished);
@@ -551,6 +553,7 @@ fn run_package_command(
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let Some((command, _, _)) =
         package_downgrade_spec(manager, version, std::env::consts::ARCH, Path::new("/"))
@@ -561,7 +564,11 @@ fn run_package_command(
     };
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::CheckingSpace));
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup = create_data_backup(THIS_VERSION, version, cancel)?;
+    let backup = create_data_backup(THIS_VERSION, version, cancel, server_stopped)?;
+    // If a damaged database required stopping gxserver for its raw copy, bring gxserver back up
+    // right away before probing `gxserver_reachable()` so "Run in terminal" stays available and
+    // closing or copying the command never leaves gxserver off.
+    restart_local_gxserver_if_stopped(server_stopped);
     if cancel.load(Ordering::Acquire) {
         return Err(DowngradeError::Cancelled);
     }
