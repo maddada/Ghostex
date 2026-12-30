@@ -131,7 +131,8 @@ impl GhostexGpuiApp {
             .aria_selected(selected)
             .w_full()
             .h(px(56.0 * scale))
-            .px(px(12.0 * scale))
+            .pl(px(12.0 * scale))
+            .pr(px(6.0 * scale))
             .gap(px(14.0 * scale))
             .rounded(px(ROW_RADIUS * scale))
             .map(|row| gx_air_row_fill(row, selected, appearance))
@@ -147,7 +148,14 @@ impl GhostexGpuiApp {
                 13.0,
                 appearance,
             ))
-            .children(dot(row_dot, scale))
+            // The room of the other rows' fold button, so all dots stand in one line.
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(4.0 * scale))
+                    .children(dot(row_dot, scale))
+                    .child(div().size(px(24.0 * scale))),
+            )
             .on_click(cx.listener(|app, _, window, cx| {
                 cx.stop_propagation();
                 app.gx_air_keep_started_draft();
