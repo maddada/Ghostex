@@ -380,6 +380,7 @@ pub(crate) mod session_chat_tool_outputs;
 pub mod session_chat_trust_memory;
 pub(crate) mod session_chat_update_hint;
 pub(crate) mod session_chat_view;
+pub(crate) mod session_chat_wake_recovery;
 pub mod session_chat_watchdog;
 pub mod session_chat_workspace_trust;
 pub mod session_chat_zcode;

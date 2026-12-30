@@ -677,6 +677,40 @@ fn publish(state: &AppState, project_id: &str, session_id: &str) {
     )();
 }
 
+/// Clears the session's send-failure card, red dot and notification when `prompt_id` matches the
+/// stored failure record (or when no `failed` row remains in the session's queue).
+pub(crate) fn clear_send_failure_for_prompt(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) {
+    let matches_card = registry()
+        .lock()
+        .ok()
+        .and_then(|registry| {
+            registry
+                .cards
+                .get(&card_key(project_id, session_id))
+                .map(|failure| failure.prompt_id == prompt_id)
+        })
+        .unwrap_or(false);
+    let clear = matches_card
+        || open_gxserver_database(&state.paths).is_ok_and(|db| {
+            let stored_matches = DomainRepository::new(&db, state.metadata.server_id.as_str())
+                .get_session(project_id, session_id)
+                .ok()
+                .flatten()
+                .and_then(|session| session_send_failure(&session))
+                .is_some_and(|failure| failure.prompt_id == prompt_id);
+            stored_matches
+                || !crate::session_chat_queue::has_failed_prompts_in(&db, project_id, session_id)
+        });
+    if clear {
+        clear_send_failure(state, project_id, session_id);
+    }
+}
+
 /// The user dealt with it, or it stopped being true: the card, the dot and the bell's row go.
 pub(crate) fn clear_send_failure(state: &AppState, project_id: &str, session_id: &str) {
     let (had_card, had_held) = registry()

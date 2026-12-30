@@ -3194,6 +3194,83 @@ pub(crate) fn hold_queued_prompt_for_wake(
     })
 }
 
+/// Fast check for whether a session currently has any `failed` row in its prompt queue.
+pub(crate) fn has_failed_prompts_in(db: &Connection, project_id: &str, session_id: &str) -> bool {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state = 'failed')",
+        params![project_id, session_id],
+        |row| row.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
+/// Moves a `failed` prompt back to `queued` with `errorMessage = NULL` (used when a session wakes
+/// or recovers after a wake failure). Returns `true` only if the row was still `failed`.
+pub(crate) fn requeue_failed_prompt_in(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<bool, DomainStateError> {
+    with_write_tx(db, |db| {
+        let is_failed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed')",
+                params![prompt_id, project_id, session_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !is_failed {
+            return Ok(false);
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)? as i64;
+        let changed = db
+            .execute(
+                r#"
+                UPDATE session_chat_queued_prompts
+                SET state = 'queued',
+                    errorMessage = NULL,
+                    updatedAt = ?4,
+                    version = ?5
+                WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed'
+                "#,
+                params![prompt_id, project_id, session_id, now_iso(), next_version],
+            )
+            .map_err(sql_error)?;
+        Ok(changed > 0)
+    })
+}
+
+/// Deletes a `failed` prompt (used when a session recovers and drops a stale automatic report or
+/// obsolete delivery notice). Returns `true` only if the row was still `failed`.
+pub(crate) fn delete_failed_prompt_in(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<bool, DomainStateError> {
+    with_write_tx(db, |db| {
+        let is_failed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed')",
+                params![prompt_id, project_id, session_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !is_failed {
+            return Ok(false);
+        }
+        bump_queue_version(db, project_id, session_id)?;
+        let changed = db
+            .execute(
+                "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed'",
+                params![prompt_id, project_id, session_id],
+            )
+            .map_err(sql_error)?;
+        Ok(changed > 0)
+    })
+}
+
 pub(crate) fn fail_prompt(
     db: &Connection,
     project_id: &str,

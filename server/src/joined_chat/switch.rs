@@ -957,6 +957,7 @@ async fn switch(
         Start::Up => {
             let (worker, params) = (state.clone(), params.clone());
             let (to_id, to_name) = (plan.to_id.clone(), plan.to_name.clone());
+            let (pid, sid) = (project_id.clone(), session_id.clone());
             let _ = blocking(move || {
                 let db = open(&worker)?;
                 let role = Role::of(&db, &plan.session);
@@ -975,6 +976,10 @@ async fn switch(
                     stopped,
                     last_words,
                     params.contains_key(COORDINATOR_TOLD),
+                );
+                crate::session_chat_send_failure::clear_send_failure(&worker, &pid, &sid);
+                crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                    &worker, &db, &pid, &sid,
                 );
                 Ok(())
             })

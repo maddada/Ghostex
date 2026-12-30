@@ -1598,7 +1598,7 @@ pub(crate) fn cycle(
         ),
     };
     let params = json!({"projectId":session["projectId"],"sessionId":session["sessionId"]});
-    crate::zmx::dispatch_zmx_lifecycle_endpoint(
+    let output = crate::zmx::dispatch_zmx_lifecycle_endpoint(
         repository,
         path,
         params.as_object().unwrap(),
@@ -1609,6 +1609,24 @@ pub(crate) fn cycle(
         crate::zmx::ZmxEndpointError::Domain(e) => e,
         crate::zmx::ZmxEndpointError::DependencyUnavailable(s) => store::error(s),
     })?;
+    if matches!(path, "/api/wakeSession" | "/api/startSessionProvider") {
+        if let (Some(project_id), Some(session_id)) =
+            (session["projectId"].as_str(), session["sessionId"].as_str())
+        {
+            if crate::session_chat_wake_recovery::wake_result_succeeded_cleanly(
+                &output.result,
+                project_id,
+                session_id,
+            ) {
+                crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                    state,
+                    repository.db,
+                    project_id,
+                    session_id,
+                );
+            }
+        }
+    }
     Ok(())
 }
 #[cfg(test)]

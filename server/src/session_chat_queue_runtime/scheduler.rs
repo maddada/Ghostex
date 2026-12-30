@@ -1489,7 +1489,7 @@ fn not_running_head<'a>(
         Some(head) if head.startup_send => NotRunningHead::CheckWake(&head.id),
         Some(head)
             if lifecycle == Some("sleeping")
-                && crate::session_chat_send_wake::wakes_sleeping_session_for(&head.created_at) =>
+                && crate::session_chat_send_wake::prompt_wakes_sleeping_session(head) =>
         {
             NotRunningHead::HoldAndWake(&head.id)
         }

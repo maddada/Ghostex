@@ -1750,6 +1750,28 @@ async fn send_session_chat_message_to_agent(
                         draft_before_send.as_ref(),
                     );
                 }
+                if source == SessionChatMessageSource::Composer {
+                    crate::session_chat_send_failure::clear_send_failure(
+                        state,
+                        &target.project_id,
+                        &target.session_id,
+                    );
+                }
+                {
+                    let (recover_state, pid, sid) = (
+                        state.clone(),
+                        target.project_id.clone(),
+                        target.session_id.clone(),
+                    );
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+                            &recover_state,
+                            &pid,
+                            &sid,
+                        );
+                    })
+                    .await;
+                }
                 Ok(text.len())
             }
             Err(error) => Err(error),
@@ -2586,6 +2608,19 @@ async fn send_session_chat_message_to_agent(
     } else {
         promote_draft_session_after_send(state, &target.project_id, &target.session_id);
         unpark_session_after_send(state, &target.project_id, &target.session_id);
+        let (recover_state, pid, sid) = (
+            state.clone(),
+            target.project_id.clone(),
+            target.session_id.clone(),
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+                &recover_state,
+                &pid,
+                &sid,
+            );
+        })
+        .await;
     }
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {

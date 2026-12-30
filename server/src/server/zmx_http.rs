@@ -256,6 +256,17 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                             &lifecycle.session_id,
                             None,
                         );
+                    } else if crate::session_chat_wake_recovery::wake_result_succeeded_cleanly(
+                        &output.result,
+                        &lifecycle.project_id,
+                        &lifecycle.session_id,
+                    ) {
+                        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                            state,
+                            &db,
+                            &lifecycle.project_id,
+                            &lifecycle.session_id,
+                        );
                     }
                 }
             }
