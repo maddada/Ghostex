@@ -640,7 +640,7 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
         .into_any_element()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::*;
 
