@@ -230,6 +230,67 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
     names.collect::<rusqlite::Result<_>>().map_err(internal)
 }
 
+/// A worker of the coordinator `coordinator` has another address: what it keeps about that worker
+/// names it as before. `from` is its server, project and session there; it is in the chat `to` here.
+pub(super) fn name_worker(
+    db: &Connection,
+    coordinator: &Key,
+    from: &(String, String, String),
+    to: &Key,
+) -> Result<()> {
+    let mut statement = db
+        .prepare(
+            "SELECT itemNumber, threadsJson FROM coordinator_work_items \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+        )
+        .map_err(internal)?;
+    let items = statement
+        .query_map(params![coordinator.0, coordinator.1], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(internal)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(internal)?;
+    for (number, text) in items {
+        let mut threads: Value = serde_json::from_str(&text).map_err(internal)?;
+        let mut found = false;
+        for thread in threads.as_array_mut().into_iter().flatten() {
+            let its = thread["serverId"] == from.0
+                && thread["projectId"] == from.1
+                && thread["sessionId"] == from.2;
+            if its {
+                found = true;
+                thread["serverId"] = json!("");
+                thread["projectId"] = json!(to.0);
+                thread["sessionId"] = json!(to.1);
+            }
+        }
+        if found {
+            db.execute(
+                "UPDATE coordinator_work_items SET threadsJson = ?4 WHERE coordinatorProjectId = ?1 \
+                 AND coordinatorSessionId = ?2 AND itemNumber = ?3",
+                params![coordinator.0, coordinator.1, number, threads.to_string()],
+            )
+            .map_err(internal)?;
+        }
+    }
+    for (table, whose, here) in [
+        ("coordinator_board_items", "thread", "''"),
+        ("coordinator_coming_pages", "builder", "NULL"),
+    ] {
+        db.execute(
+            &format!(
+                "UPDATE {table} SET {whose}ServerId = {here}, {whose}ProjectId = ?6, \
+                 {whose}SessionId = ?7 WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 \
+                 AND {whose}ServerId = ?3 AND {whose}ProjectId = ?4 AND {whose}SessionId = ?5"
+            ),
+            params![coordinator.0, coordinator.1, from.0, from.1, from.2, to.0, to.1],
+        )
+        .map_err(internal)?;
+    }
+    Ok(())
+}
+
 impl Records {
     /// Everything of the coordinator in the chat `key`. The caller holds a transaction, so it is
     /// all of one moment.

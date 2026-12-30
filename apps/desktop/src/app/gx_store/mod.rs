@@ -74,6 +74,7 @@ pub(crate) mod computer_input_report;
 pub(crate) mod computer_presence;
 pub(crate) mod coordinator_actions;
 mod coordinator_carry;
+mod coordinator_crew;
 pub(crate) mod coordinator_move;
 mod coordinator_move_finish;
 mod create;

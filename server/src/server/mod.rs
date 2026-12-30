@@ -202,6 +202,7 @@ pub mod presentation_delta;
 mod previous_session_restore_http;
 mod session_keep_open;
 mod session_made;
+pub(crate) use session_made::own_work;
 pub(crate) mod subworker_runtime;
 pub(crate) use previous_session_restore_http::handle_restore_previous_session_http;
 pub(crate) mod held_answers;

@@ -676,6 +676,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | "/api/keepCoordinatorThreadHere"
         | "/api/renameRemoteSession"
         // Stable role addresses, resumable verified handoffs, and safe archive/cleanup previews
         // (GitHub #1604).

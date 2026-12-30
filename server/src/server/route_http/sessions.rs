@@ -1522,6 +1522,7 @@ pub(super) async fn route_sessions_http(
         | "/api/setCoordinatorThreadResolved"
         | "/api/sessionTaskWait"
         | "/api/renameCoordinatorThread"
+        | crate::coordinators::stays_here::ENDPOINT
         | "/api/coordinatorThreadTitleReminder"
         | "/api/coordinatorBoard"
         | "/api/coordinatorWork"

@@ -11,6 +11,10 @@
 //! | `close` | old | closes the row there |
 //! | `takeBack` | old | the new one refused it, or `forced`: it goes on here |
 //! | `told` | the copy that lost | the other one has these messages; false while there are more, else its row closes |
+//! | `crewLook`, `crewThere` | old, new | which workers can follow, and why the others stay (crew.rs) |
+//! | `crewAhead`, `crewAheadThere` | old, new | a worker's commits, while it still works |
+//! | `crewPack` | old | stops a worker; then `receive` and the rest, as with a coordinator |
+//! | `crewSeen`, `crewStays` | new | the app is still at it; a worker stays where it is |
 //! | `list`, `overrule`, `follow` | any | what is unfinished; which of two copies goes on; whom a worker reports to |
 //!
 //! Each may be asked again with the same answer.
@@ -20,8 +24,12 @@ use std::sync::Arc;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
+use super::durable;
 use super::ledger::{self, Lineage, Place};
-use super::{afterwards, arriving, internal, leaving, look, workers, Key, Result};
+use super::{
+    afterwards, arriving, crew, crew_arriving, crew_leaving, internal, leaving, look, workers, Key,
+    Result,
+};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
 use crate::joined_chat::switch;
 use crate::protocol::rpc_success;
@@ -109,6 +117,17 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
             let names = (asked.text("fromName")?, asked.text("toName")?);
             leaving::pack(state, asked.key()?, names, asked.yes("stopWorking")).await
         }
+        "crewLook" => match asked.yes("one") {
+            true => crew_leaving::look(state, asked.key()?).await,
+            false => {
+                let all = crew_leaving::look_at_all(state, asked.key()?).await?;
+                Ok(json!({ "workers": all }))
+            }
+        },
+        "crewPack" => {
+            let names = (asked.text("fromName")?, asked.text("toName")?);
+            crew_leaving::pack(state, asked.key()?, names, asked.texts("have")).await
+        }
         "cancel" => leaving::end(state, &asked.text("moveId")?).await,
         "handOver" => {
             let (id, seal) = (asked.text("moveId")?, asked.text("seal")?);
@@ -167,7 +186,37 @@ fn at_once(state: &AppState, db: &Connection, action: &str, asked: &mut Asked) -
         "receive" => {
             let pack = asked.take("pack");
             let chat = asked.text("sessionId").ok();
-            arriving::receive(state, pack, &asked.text("projectId")?, chat.as_deref())
+            let followers = match asked.take("followers") {
+                Value::Null => Vec::new(),
+                followers => serde_json::from_value(followers).map_err(internal)?,
+            };
+            let project_id = asked.text("projectId")?;
+            arriving::receive(state, pack, &project_id, chat.as_deref(), followers)
+        }
+        "crewThere" => {
+            let look = asked.take("look");
+            let called = asked.text("toName").unwrap_or_default();
+            crew_arriving::there(state, db, &asked.text("projectId")?, &called, &look)
+        }
+        "crewAhead" => crew_leaving::ahead(state, db, &asked.key()?, &asked.texts("have")),
+        "crewAheadThere" => {
+            let sent = asked.take("sent");
+            crew_arriving::ahead(state, db, &asked.text("projectId")?, &sent)
+        }
+        "crewSeen" => {
+            durable::write(db, |step| crew::seen(step, &asked.key()?))?;
+            Ok(json!({ "seen": true }))
+        }
+        "crewStays" => {
+            let worker = asked.place("worker");
+            let its = (worker.project_id, worker.session_id);
+            crew::stays(
+                db,
+                &asked.key()?,
+                &worker.server_id,
+                &its,
+                &asked.text("why")?,
+            )
         }
         "packAgain" => leaving::pack_again(state, db, &asked.text("moveId")?),
         "renew" => leaving::renew(db, &asked.text("moveId")?),
@@ -223,6 +272,17 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
             "sessionId": key.1,
         }));
     }
+    // Workers that follow a coordinator here and haven't come: the app goes on with them.
+    let mut crews = Vec::new();
+    for (key, crew) in crew::all(db)? {
+        crews.push(json!({
+            "projectId": key.0,
+            "sessionId": key.1,
+            "serverId": crew.server_id,
+            "computer": crew.computer,
+            "workers": crew.coming().collect::<Vec<_>>(),
+        }));
+    }
     let mut arrived = Vec::new();
     for row in ledger::arrived(db)? {
         // The ones on a third computer, which still name the coordinator as it was called before.
@@ -249,5 +309,6 @@ fn list(db: &Connection, server_id: &str) -> Result<Value> {
         "copies": copies,
         "arrived": arrived,
         "asleep": afterwards::waiting(db, server_id)?,
+        "crews": crews,
     }))
 }

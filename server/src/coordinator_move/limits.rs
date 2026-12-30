@@ -25,6 +25,7 @@ const CHANGES: &[&str] = &[
     "/api/resolveCoordinatorThread",
     "/api/acknowledgeCoordinatorThreads",
     "/api/renameCoordinatorThread",
+    "/api/keepCoordinatorThreadHere",
     "/api/linkRemoteCoordinatorThread",
     "/api/updateRemoteCoordinatorThread",
     "/api/repointRemoteCoordinatorThread",
@@ -63,6 +64,14 @@ const CHAT_CHANGES: &[&str] = &[
     "/api/clearSessionConversation",
     "/api/compactSessionConversation",
     "/api/restorePreviousSession",
+];
+
+/// The requests that give a coordinator one more worker.
+const NEW_WORKERS: &[&str] = &[
+    "/api/createAgentSession",
+    "/api/createWorktreeSession",
+    "/api/linkCoordinatorThread",
+    "/api/linkRemoteCoordinatorThread",
 ];
 
 /// What those that also read are asked with when they only do that.
@@ -116,7 +125,7 @@ fn named(body: &Value) -> Vec<Key> {
 /// Why this request doesn't go through now, when it would change a coordinator that is on its way,
 /// or bring one back that left.
 pub(crate) fn refused(state: &AppState, path: &str, body: &Value) -> Option<DomainStateError> {
-    if !CHANGES.contains(&path) && !CHAT_CHANGES.contains(&path) {
+    if !CHANGES.contains(&path) && !CHAT_CHANGES.contains(&path) && !NEW_WORKERS.contains(&path) {
         return None;
     }
     if only_reads(path, body["params"]["op"].as_str()) {
@@ -131,6 +140,14 @@ pub(crate) fn refused(state: &AppState, path: &str, body: &Value) -> Option<Doma
 }
 
 fn why_not(db: &Connection, path: &str, named: Vec<Key>) -> Result<Option<DomainStateError>> {
+    if NEW_WORKERS.contains(&path) {
+        for key in &named {
+            // One started in the place of a worker that is on its way would do its task twice.
+            if let Some(reason) = super::crew::waits_for_them(db, key)? {
+                return Ok(Some(refuse(reason)));
+            }
+        }
+    }
     // Almost always there is none.
     let any: bool = db
         .query_row(
@@ -167,15 +184,15 @@ fn why_not(db: &Connection, path: &str, named: Vec<Key>) -> Result<Option<Domain
                 return Ok(Some(refuse(super::whereabouts(&row))));
             }
             if let Some(row) = ledger::open_move(db, &key)? {
-                let computer = &row.other.computer;
+                let (it, computer) = (row.called(), &row.other.computer);
                 return Ok(Some(refuse(match row.state {
                     State::Released => format!(
-                        "This coordinator is on its way to {computer}. Do this there once it has arrived."
+                        "This {it} is on its way to {computer}. Do this there once it has arrived."
                     ),
                     State::Received => {
-                        format!("This coordinator is on its way here from {computer}.")
+                        format!("This {it} is on its way here from {computer}.")
                     }
-                    _ => format!("This coordinator is moving to {computer}. Try again in a minute."),
+                    _ => format!("This {it} is moving to {computer}. Try again in a minute."),
                 })));
             }
         }

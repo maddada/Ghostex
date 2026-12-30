@@ -13,7 +13,7 @@ use super::ledger::{self, Incoming, Lineage, Move, Place, State, With};
 use super::parcel::{self, Contents, Parcel};
 use super::records::Records;
 use super::workers::{self, Worker};
-use super::{afterwards, durable, internal, refuse, Key, Result};
+use super::{afterwards, crew, crew_arriving, durable, internal, refuse, Key, Result};
 use crate::acp::AcpApprovalLevel;
 use crate::agents::{self, object_field};
 use crate::coordinators::{self, Allowed};
@@ -35,25 +35,30 @@ struct Arrived {
     joined: JoinedChat,
     /// The conversation so far, for its agent.
     said: String,
+    /// The workers that follow it.
+    crew: Option<crew::Crew>,
 }
 
 /// One step of one move at a time: a second "take it in" must not write into the folder of a chat
 /// that opens meanwhile.
-fn one_at_a_time() -> MutexGuard<'static, ()> {
+pub(super) fn one_at_a_time() -> MutexGuard<'static, ()> {
     static ONE: Mutex<()> = Mutex::new(());
     ONE.lock().unwrap_or_else(|error| error.into_inner())
 }
 
 /// The move as this computer's, to which the coordinator goes.
-fn coming(db: &Connection, move_id: &str) -> Result<Move> {
+pub(super) fn coming(db: &Connection, move_id: &str) -> Result<Move> {
     let row = ledger::known(db, move_id)?;
     match row.side.as_str() {
         "new" => Ok(row),
-        _ => Err(refuse("The coordinator doesn't come to this computer.")),
+        _ => Err(refuse(format!(
+            "The {} doesn't come to this computer.",
+            row.called()
+        ))),
     }
 }
 
-fn answer(state: &AppState, row: &Move) -> Value {
+pub(super) fn answer(state: &AppState, row: &Move) -> Value {
     json!({
         "moveId": row.id,
         "state": row.state.name(),
@@ -65,23 +70,51 @@ fn answer(state: &AppState, row: &Move) -> Value {
     })
 }
 
-/// How the coordinator's agent starts here.
+/// How the agent of what comes starts here.
 pub(super) struct Plan {
-    project: Value,
+    pub(super) project: Value,
     /// What was asked for, and what the row is made of.
-    asked: Map<String, Value>,
-    params: Map<String, Value>,
-    family: String,
+    pub(super) asked: Map<String, Value>,
+    pub(super) params: Map<String, Value>,
+    pub(super) family: String,
 }
 
-/// The coordinator's agent as this computer starts it: with its model when it is here, and never
-/// allowed more without asking than `allowed`, what it was where it comes from.
-fn plan(
+/// What comes besides its chat.
+#[derive(Default)]
+pub(super) struct As {
+    /// What the user calls it.
+    pub(super) called: &'static str,
+    pub(super) runtime: Map<String, Value>,
+    pub(super) asked: Map<String, Value>,
+    /// Another agent or model isn't taken in its place.
+    pub(super) exactly: bool,
+}
+
+fn a_coordinator(questions: &Map<String, Value>) -> As {
+    let mut runtime = questions.clone();
+    runtime.insert(
+        coordinators::COORDINATOR_ROLE_SETTING.to_string(),
+        json!(coordinators::COORDINATOR_ROLE_SKILL),
+    );
+    let mut asked = Map::new();
+    // Some agents take a model at their start only as a coordinator's.
+    asked.insert("coordinator".into(), json!({}));
+    As {
+        called: "coordinator",
+        runtime,
+        asked,
+        exactly: false,
+    }
+}
+
+/// The agent as this computer starts it: with its model when it is here, and never allowed more
+/// without asking than `allowed`, what it was where it comes from.
+pub(super) fn plan(
     db: &Connection,
     server_id: &str,
     project_id: &str,
     chat: &Pack,
-    questions: &Map<String, Value>,
+    comes_as: &As,
     allowed: Allowed,
 ) -> Result<Plan> {
     let project = DomainRepository::new(db, server_id)
@@ -89,14 +122,11 @@ fn plan(
         .ok_or_else(|| DomainStateError::not_found("That project isn't on this computer."))?;
     crate::project_folder_move::refuse_if_moving(project_id, None)?;
     let mut runtime = chat.runtime();
-    runtime.extend(questions.clone());
-    runtime.insert(
-        coordinators::COORDINATOR_ROLE_SETTING.to_string(),
-        json!(coordinators::COORDINATOR_ROLE_SKILL),
-    );
+    runtime.extend(comes_as.runtime.clone());
     let mut failed = None;
-    for (agent, model, effort) in chat.launches() {
-        let mut asked = Map::new();
+    let ways = if comes_as.exactly { 1 } else { usize::MAX };
+    for (agent, model, effort) in chat.launches().into_iter().take(ways) {
+        let mut asked = comes_as.asked.clone();
         for (name, value) in [
             ("projectId", json!(project_id)),
             ("agentId", json!(agent)),
@@ -104,8 +134,6 @@ fn plan(
             ("draft", json!(false)),
             ("requireLaunchCommand", json!(true)),
             ("runtimeSettings", json!(runtime)),
-            // Some agents take a model at their start only as a coordinator's.
-            ("coordinator", json!({})),
         ] {
             asked.insert(name.to_string(), value);
         }
@@ -135,8 +163,8 @@ fn plan(
             // out: another agent in its place isn't what they moved.
             Ok(params) if grows(&params) => {
                 return Err(refuse(format!(
-                    "On {} the command of {} in Settings > Agents asks less than this coordinator does. Take that option out of the command there.",
-                    chat.to_name, chat.agent_name
+                    "On {} the command of {} in Settings > Agents asks less than this {} does. Take that option out of the command there.",
+                    chat.to_name, chat.agent_name, comes_as.called
                 )));
             }
             Ok(params) => {
@@ -152,8 +180,8 @@ fn plan(
     }
     if let Some(error) = failed {
         eprintln!(
-            "A coordinator can't start on this computer: {}",
-            error.message
+            "A {} can't start on this computer: {}",
+            comes_as.called, error.message
         );
     }
     Err(chat.cannot_start())
@@ -169,7 +197,8 @@ pub(super) fn can_start(
     allowed: Allowed,
 ) -> Result<Allowed> {
     let server_id = state.metadata.server_id.as_str();
-    let plan = plan(db, server_id, project_id, chat, &Map::new(), allowed)?;
+    let comes_as = a_coordinator(&Map::new());
+    let plan = plan(db, server_id, project_id, chat, &comes_as, allowed)?;
     // Its folder is looked for too.
     DomainRepository::new(db, server_id).kept_session_row(&plan.project, &plan.params, "G0000")?;
     Ok(Allowed::at_start(db, &plan.project, &plan.params))
@@ -359,8 +388,12 @@ pub(super) fn receive(
     pack: Value,
     project_id: &str,
     chat: Option<&str>,
+    followers: Vec<crew::Follower>,
 ) -> Result<Value> {
     let parcel = Parcel::of(pack)?;
+    if parcel.is_worker() {
+        return crew_arriving::receive(state, parcel, project_id, chat);
+    }
     let server_id = state.metadata.server_id.as_str();
     let from = Place::of(&parcel.from);
     if from.server_id == server_id {
@@ -370,7 +403,7 @@ pub(super) fn receive(
     let db = switch::open(state)?;
     let path = parcel::file(state, &parcel.move_id)?;
     let is_new = ledger::find(&db, &parcel.move_id)?.is_none();
-    let contents = parcel.open()?;
+    let contents: Contents = parcel.open()?;
     if is_new {
         // Before it claims anything here.
         plan(
@@ -378,7 +411,7 @@ pub(super) fn receive(
             server_id,
             project_id,
             &contents.chat,
-            &contents.questions,
+            &a_coordinator(&contents.questions),
             contents.approval,
         )?;
     }
@@ -397,7 +430,8 @@ pub(super) fn receive(
         })
     })?;
     if row.state == State::Received && !path.is_file() {
-        take_in(state, &db, &row, contents, &path)?;
+        let crew = crew::Crew::new(&from.server_id, &from.computer, followers);
+        take_in(state, &db, &row, contents, crew, &path)?;
     }
     Ok(answer(state, &row))
 }
@@ -407,6 +441,7 @@ fn take_in(
     db: &Connection,
     row: &Move,
     mut contents: Contents,
+    crew: crew::Crew,
     path: &Path,
 ) -> Result<()> {
     let server_id = state.metadata.server_id.as_str();
@@ -430,7 +465,7 @@ fn take_in(
         server_id,
         &row.key.0,
         &contents.chat,
-        &contents.questions,
+        &a_coordinator(&contents.questions),
         contents.approval,
     )?;
     let session = DomainRepository::new(db, server_id).kept_session_row(
@@ -460,8 +495,13 @@ fn take_in(
         contents.chat.to_name
     );
     contents.chat.asks.check_pages(state)?;
+    let line = match crew.line() {
+        Some(coming) => format!("{line} {coming}"),
+        None => line,
+    };
     let arrived = Arrived {
         said: lead_in::with_line(said, &line),
+        crew: (!crew.workers.is_empty()).then_some(crew),
         joined: landed.joined,
         contents,
     };
@@ -479,7 +519,7 @@ fn take_in(
 }
 
 /// Waits until the disk has every file in `folder` and its name.
-fn sync_all(folder: &Path) -> Result<()> {
+pub(super) fn sync_all(folder: &Path) -> Result<()> {
     for entry in std::fs::read_dir(folder).map_err(internal)? {
         let entry = entry.map_err(internal)?;
         match entry.file_type().map_err(internal)?.is_dir() {
@@ -492,14 +532,14 @@ fn sync_all(folder: &Path) -> Result<()> {
 }
 
 /// Keeps what other parts remember of these tables from being read before the write is through.
-struct Writes {
+pub(super) struct Writes {
     _sessions: crate::domain::SessionsWriteGuard,
     _threads: coordinators::CoordinatorThreadsWriteGuard,
     _remote_threads: coordinators::RemoteThreadsWriteGuard,
 }
 
 impl Writes {
-    fn begin() -> Self {
+    pub(super) fn begin() -> Self {
         Self {
             _sessions: crate::domain::SessionsWriteGuard::new(),
             _threads: coordinators::CoordinatorThreadsWriteGuard::new(),
@@ -534,7 +574,8 @@ fn put_in(
         workers: led,
         approval,
     } = &arrived.contents;
-    let plan = plan(db, server_id, project_id, chat, questions, *approval)?;
+    let comes_as = a_coordinator(questions);
+    let plan = plan(db, server_id, project_id, chat, &comes_as, *approval)?;
     let session = repository.kept_session_row(&plan.project, &plan.params, session_id)?;
     repository.insert_kept_session(&session)?;
     let session = agents::apply_created_session_identity(&repository, &session, &plan.params)?;
@@ -548,12 +589,55 @@ fn put_in(
     };
     let role =
         Role::of(db, &session).told(state, db, &plan.project, &session, &to, &arrived.joined)?;
-    let mut joined = arrived.joined.clone();
-    joined.lead_in = lead_in::with_role(role, Some(arrived.said.clone())).map(|text| LeadIn {
+    let said = lead_in::with_role(role, Some(arrived.said.clone()));
+    let mut counts = put_chat_in(
+        state,
+        db,
+        row,
+        chat,
+        &session,
+        &arrived.joined,
+        said,
+        for_good,
+    )?;
+    // One that has this name here already keeps it.
+    let _ =
+        coordinators::ensure_default_coordinator_role_address(db, server_id, &row.key, &chat.title);
+    if for_good {
+        if let Some(crew) = &arrived.crew {
+            crew::begin(db, &row.key, crew)?;
+        }
+    }
+
+    if let Value::Object(records) = Records::read(db, &row.key)?.counts() {
+        counts.extend(records);
+    }
+    counts.insert("workers".into(), json!(workers));
+    nothing_is_missing(&row.counts, &counts)
+}
+
+/// Gives the row `session` its conversation, its queue, its unsent text and what waits for the user in
+/// it, in the caller's transaction. Answers how many there are now.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn put_chat_in(
+    state: &AppState,
+    db: &Connection,
+    row: &Move,
+    chat: &Pack,
+    session: &Value,
+    joined: &JoinedChat,
+    said: Option<String>,
+    for_good: bool,
+) -> Result<Map<String, Value>> {
+    let server_id = state.metadata.server_id.as_str();
+    let repository = DomainRepository::new(db, server_id);
+    let (project_id, session_id) = (&row.key.0, &row.key.1);
+    let mut joined = joined.clone();
+    joined.lead_in = said.map(|text| LeadIn {
         text,
         sent_at: None,
     });
-    let mut runtime = object_field(&session, "runtimeSettings");
+    let mut runtime = object_field(session, "runtimeSettings");
     joined.write_to(&mut runtime);
     chat.asks.write_to(&mut runtime);
     let mut update = chat.columns();
@@ -591,18 +675,19 @@ fn put_in(
         computer: "this computer".to_string(),
     };
     moved_away::came_back(&repository, &chat.refs, &here)?;
-    // One that has this name here already keeps it.
-    let _ =
-        coordinators::ensure_default_coordinator_role_address(db, server_id, &row.key, &chat.title);
 
-    let mut counts = Records::read(db, &row.key)?.counts();
     let queue = crate::session_chat_queue::read_snapshot(db, project_id, session_id)?.queue;
     let reminders = crate::automations::pending_reminders(db, project_id, session_id)?;
-    counts["workers"] = json!(workers);
-    counts["messages"] = json!(queue.len());
-    counts["pages"] = json!(pages.len());
-    counts["reminders"] = json!(reminders.len());
-    let packed = row.counts.as_object();
+    let mut counts = Map::new();
+    counts.insert("messages".into(), json!(queue.len()));
+    counts.insert("pages".into(), json!(pages.len()));
+    counts.insert("reminders".into(), json!(reminders.len()));
+    Ok(counts)
+}
+
+/// Compares what was packed with what is here now.
+pub(super) fn nothing_is_missing(packed: &Value, counts: &Map<String, Value>) -> Result<()> {
+    let packed = packed.as_object();
     let missing = packed.into_iter().flatten().find(|(what, count)| {
         // A newer Ghostex here may count more kinds than were packed.
         counts.get(what.as_str()) != Some(*count)
@@ -651,6 +736,9 @@ pub(super) fn open_here(
     let _one = one_at_a_time();
     let db = switch::open(state)?;
     let row = coming(&db, move_id)?;
+    if row.is_worker() {
+        return crew_arriving::open_here(state, &db, row, secret);
+    }
     let path = parcel::file(state, move_id)?;
     let mut arrived = Arrived::default();
     if row.state == State::Received {
@@ -684,7 +772,7 @@ pub(super) fn open_here(
         &state.metadata.server_id,
         &row.key.0,
         &contents.chat,
-        &contents.questions,
+        &a_coordinator(&contents.questions),
         contents.approval,
     );
     show(state, &db, &row.key);
@@ -693,7 +781,7 @@ pub(super) fn open_here(
 }
 
 /// Tells everyone here of the new row.
-fn show(state: &AppState, db: &Connection, key: &Key) {
+pub(super) fn show(state: &AppState, db: &Connection, key: &Key) {
     let repository = DomainRepository::new(db, &state.metadata.server_id);
     crate::session_chat_resources::invalidate_session(&key.0, &key.1);
     let _ = crate::server::restore_parked_project_for_new_session(state, db, &repository, &key.0);
@@ -714,6 +802,9 @@ pub(super) fn drop_it(state: &AppState, db: &Connection, move_id: &str) -> Resul
     if refused {
         let _ = std::fs::remove_file(&path);
         if let Some(row) = came {
+            if row.is_worker() {
+                crew_arriving::undo(db, &row.id);
+            }
             let folder = history::folder(&state.paths.app_data_dir, &row.key.0, &row.key.1);
             let _ = std::fs::remove_dir_all(folder);
         }

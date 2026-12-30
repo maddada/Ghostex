@@ -253,6 +253,8 @@ pub(crate) struct GxStoreHost {
     pub(crate) coordinator_move: Option<super::coordinator_move::CoordinatorMove>,
     /// Moves that lost their connection half way (`coordinator_move_finish.rs`).
     pub(super) coordinator_moves_left: super::coordinator_move_finish::MovesLeft,
+    /// How many coordinators' workers this app is bringing now.
+    pub(super) coordinator_crews_on_the_way: usize,
     #[cfg(target_os = "windows")]
     pub(crate) terminal_title_settle:
         super::terminal_lifecycle::terminal_events::TerminalTitleSettle,

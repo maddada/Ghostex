@@ -141,7 +141,7 @@ impl Computer {
     }
 
     fn receive(&self, parcel: &Parcel) -> Result<Value> {
-        arriving::receive(&self.state, json!(parcel), &self.project, None)
+        arriving::receive(&self.state, json!(parcel), &self.project, None, Vec::new())
     }
 
     fn let_go(&self, parcel: &Parcel, to: &Place) -> Result<String> {
@@ -1146,8 +1146,15 @@ fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
         )
         .expect("the id it had");
     let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
-    let receive =
-        |chat: &str| arriving::receive(&new.state, again["pack"].clone(), &new.project, Some(chat));
+    let receive = |chat: &str| {
+        arriving::receive(
+            &new.state,
+            again["pack"].clone(),
+            &new.project,
+            Some(chat),
+            Vec::new(),
+        )
+    };
     // Another chat has the id by now: it can't be given to this one.
     let taken = new.chat("Painter", json!({ "agentName": "claude" }));
     assert!(receive(&taken.1).is_err());
@@ -1436,3 +1443,6 @@ fn a_card_to_take_over_a_coordinator_here_stays_here() {
     assert!(asks(&old, &here).is_empty());
     assert!(!takeover::has_any_pending_tag(&old.db(), &here, &tag));
 }
+
+#[path = "crew_steps_tests.rs"]
+mod crew_steps;

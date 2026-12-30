@@ -1385,6 +1385,41 @@ pub(super) fn rename(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
+/// `stays` keeps one of the coordinator's threads on this computer when the user moves the
+/// coordinator to another one with its workers (server/src/coordinators/stays_here.rs).
+pub(super) fn stays(parsed: &ParsedArgs) -> CliResult<()> {
+    let [reference] = parsed.rest.as_slice() else {
+        return Err(CliError::Other(
+            "Usage: ghostex coordinator stays <thread-ref> [--off] [--coordinator <ref>] [--json]\n\
+             The thread stays on this computer when you move to another one with your workers."
+                .into(),
+        ));
+    };
+    let stays = !parsed.flags.truthy("off");
+    let (coordinator, _) = target_coordinator(parsed)?;
+    let (thread, flags) = resolve_thread_session(reference, &server_flags(&parsed.flags))?;
+    let global_ref = agents::text(&thread, "globalRef").to_string();
+    let result = call_gxserver_rpc(
+        "/api/keepCoordinatorThreadHere",
+        &json!({
+            "coordinatorProjectId": coordinator["projectId"],
+            "coordinatorSessionId": coordinator["sessionId"],
+            "projectId": thread["projectId"],
+            "sessionId": thread["sessionId"],
+            "stays": stays,
+        }),
+        &flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&result);
+    } else if stays {
+        println!("{global_ref} stays on this computer when you move to another one.");
+    } else {
+        println!("{global_ref} may move with you to another computer.");
+    }
+    Ok(())
+}
+
 /// `rename-self` is a thread renaming its own session when its orchestrator starts it on a task
 /// its title does not describe; gxserver refuses it when the user renamed the thread
 /// (server/src/coordinators/rename.rs).

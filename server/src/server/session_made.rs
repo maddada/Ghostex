@@ -401,6 +401,92 @@ pub(super) fn left_work(
     None
 }
 
+/// Where a session's own work is, for one that goes to another computer (coordinator_move/).
+#[derive(Debug, Default)]
+pub(crate) struct OwnWork {
+    /// The worktrees, clones and copies of a checkout it made or worked in.
+    pub(crate) folders: BTreeSet<PathBuf>,
+    pub(crate) branches: BTreeSet<String>,
+    /// A file it changed and didn't commit in the project's own folder, which others share.
+    pub(crate) edited: Option<String>,
+}
+
+/// Reads the whole transcript once. An error says what can't be told.
+pub(crate) fn own_work(
+    session: &Value,
+    shared: Option<&str>,
+    main: Option<&str>,
+) -> std::result::Result<OwnWork, String> {
+    let unread = |_| "its history can't be read".to_string();
+    let root = |folder: Option<&str>| match folder.map(git_root) {
+        None => Ok(None),
+        Some(Ok(root)) => Ok(root),
+        Some(Err(_)) => Err("its project folder can't be read".to_string()),
+    };
+    let (shared_root, main_root) = (root(shared)?, root(main)?);
+    let uncommitted = match shared_root.as_deref() {
+        None => Vec::new(),
+        Some(root) => {
+            uncommitted_files(root).ok_or_else(|| format!("git can't read {}", root.display()))?
+        }
+    };
+    let Some(path) = transcript_of(session) else {
+        // Kept in a database, or gone: only files nobody committed could be its own.
+        return match uncommitted.is_empty() {
+            true => Ok(OwnWork::default()),
+            false => Err("nobody can tell which open changes in the project are its own".into()),
+        };
+    };
+    let read = |take: &mut dyn FnMut(&str)| {
+        let file = std::fs::File::open(&path).map_err(|_| unread(()))?;
+        let reader = std::io::BufReader::with_capacity(256 * 1024, file);
+        match each_line(reader, |line| {
+            take(line);
+            true
+        }) {
+            true => Ok(()),
+            false => Err(unread(())),
+        }
+    };
+    let mut extractor = TranscriptExtractor::default();
+    let mut edited = None;
+    read(&mut |line| {
+        extractor.read(line);
+        if edited.is_none() && !uncommitted.is_empty() && !is_output(line) {
+            edited = edits_one_of(line, &uncommitted).map(str::to_string);
+        }
+    })?;
+    let from: Vec<PathBuf> = [session["cwd"].as_str(), shared]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from)
+        .collect();
+    let made = (extractor.facts).resolve(&from, shared_root.as_deref(), main_root.as_deref());
+    let mut folders = made.folders;
+    if made.unsure {
+        // A name kept in a variable or a script: the project's worktrees it names anywhere count.
+        let worktrees = (shared_root.as_deref())
+            .map_or(Some(Vec::new()), worktrees_of)
+            .ok_or_else(|| unread(()))?;
+        read(&mut |line| {
+            if !is_output(line) {
+                let named = worktrees
+                    .iter()
+                    .filter(|(_, name)| line.contains(name.as_str()));
+                folders.extend(named.map(|(folder, _)| folder.clone()));
+            }
+        })?;
+        if folders.is_empty() {
+            return Err("it made a folder or a branch whose name can't be read".into());
+        }
+    }
+    Ok(OwnWork {
+        folders,
+        branches: made.branches,
+        edited,
+    })
+}
+
 /// A clean checkout nobody ever committed in: made to read or run something.
 fn was_only_read(folder: &Path) -> bool {
     let git = |args: &[&str]| {

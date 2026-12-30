@@ -38,6 +38,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/setCoordinatorThreadResolved",
     super::task_wait::ENDPOINT,
     "/api/renameCoordinatorThread",
+    super::stays_here::ENDPOINT,
     "/api/coordinatorThreadTitleReminder",
     "/api/checkAgentSessionWrite",
     "/api/coordinatorBoard",
@@ -836,6 +837,13 @@ pub fn handle_coordinator_endpoint(
         }
         "/api/renameCoordinatorThread" => {
             let (result, thread_key) = super::rename::rename_thread(repository, db, params)?;
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions: vec![thread_key],
+            })
+        }
+        super::stays_here::ENDPOINT => {
+            let (result, thread_key) = super::stays_here::keep_thread_here(repository, db, params)?;
             Ok(CoordinatorEndpointOutput {
                 result,
                 changed_sessions: vec![thread_key],

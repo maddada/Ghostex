@@ -33,6 +33,8 @@ const FOLLOWED_AT_MOST: usize = 5;
 const CHANGED: &str = "coordinatorChanged";
 /// The computer has nothing, or not all, of that move (server `NOT_KNOWN_CODE`).
 const NOT_KNOWN: &str = "moveNotKnown";
+/// Another app is bringing that worker (server `UNDER_WAY_CODE`).
+const UNDER_WAY: &str = "moveUnderWay";
 /// Messages came that the new computer doesn't have (server `MAIL_WAITS_CODE`).
 const MAIL_WAITS: &str = "moveMailWaits";
 
@@ -54,6 +56,53 @@ pub(super) struct Trip {
     pub(super) to_name: String,
     /// The user agreed that what its agent is doing stops.
     pub(super) stop: bool,
+    /// The workers that follow it.
+    pub(super) crew: Vec<Follower>,
+}
+
+/// A worker that follows its coordinator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Follower {
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    pub(crate) title: String,
+    /// Its project on the new computer.
+    pub(crate) to_project: String,
+}
+
+impl Follower {
+    fn to_value(&self) -> Value {
+        json!({
+            "projectId": self.project_id, "sessionId": self.session_id,
+            "title": self.title, "toProject": self.to_project,
+        })
+    }
+
+    fn of(value: &Value) -> Self {
+        Self {
+            project_id: text(value, "projectId"),
+            session_id: text(value, "sessionId"),
+            title: text(value, "title"),
+            to_project: text(value, "toProject"),
+        }
+    }
+}
+
+/// What became of the workers.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CrewWent {
+    pub(crate) came: Vec<String>,
+    /// Those that stayed, by name, and why.
+    pub(crate) stayed: Vec<(String, String)>,
+    /// An answer is missing: the rest goes on by itself once both computers are connected.
+    pub(crate) left: bool,
+}
+
+/// The coordinator on its new computer, whose workers follow.
+pub(super) struct Lead<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) session_id: &'a str,
+    pub(super) old_server: &'a str,
 }
 
 /// The coordinator is open on the new computer.
@@ -96,7 +145,7 @@ fn is_older(error: &GxRpcError) -> bool {
     ) && error.message.contains("/api/")
 }
 
-fn why(error: GxRpcError, computer: &str) -> String {
+pub(super) fn why(error: GxRpcError, computer: &str) -> String {
     if is_older(&error) {
         tr_args(
             "Update Ghostex on {computer} first.",
@@ -194,7 +243,13 @@ where
         })?;
         let move_id = text(&packed, "moveId");
         let received = match self
-            .bring(&move_id, &packed["pack"], &trip.to_project, None)
+            .bring(
+                &move_id,
+                &packed["pack"],
+                &trip.to_project,
+                None,
+                &trip.crew,
+            )
             .await
         {
             Ok(received) => received,
@@ -230,9 +285,12 @@ where
         pack: &Value,
         to_project: &str,
         chat: Option<&str>,
+        crew: &[Follower],
     ) -> Result<Value, GxRpcError> {
+        let crew: Vec<Value> = crew.iter().map(Follower::to_value).collect();
         let receive = json!({
             "action": "receive", "projectId": to_project, "sessionId": chat, "pack": pack,
+            "followers": crew,
         });
         let mut bringing = std::pin::pin!(self.ask(Side::New, receive));
         loop {
@@ -294,7 +352,7 @@ where
             // As the chat it was: the old computer closes and tells its workers for that one.
             let [project, chat] = ["projectId", "sessionId"].map(|key| text(place, key));
             let brought = self
-                .bring(move_id, &packed["pack"], &project, Some(&chat))
+                .bring(move_id, &packed["pack"], &project, Some(&chat), &[])
                 .await;
             opened = match brought {
                 Ok(there) if reference(&there) == reference(place) => {
@@ -371,6 +429,135 @@ where
         false
     }
 
+    /// The workers of a coordinator that is open on the new computer follow it, one after the other.
+    pub(super) async fn bring_crew(
+        &self,
+        lead: &Lead<'_>,
+        crew: &[Follower],
+        (from_name, to_name): (&str, &str),
+    ) -> CrewWent {
+        let mut went = CrewWent::default();
+        for worker in crew {
+            let seen = json!({
+                "action": "crewSeen", "projectId": lead.project_id, "sessionId": lead.session_id,
+            });
+            let _ = (self.ask)(Side::New, seen).await;
+            let why = match self.bring_worker(worker, from_name, to_name).await {
+                Ok(()) => {
+                    went.came.push(worker.title.clone());
+                    continue;
+                }
+                Err(Stopped::OnItsWay) => {
+                    went.left = true;
+                    continue;
+                }
+                Err(Stopped::Asks(why) | Stopped::StaysThere(why)) => why,
+            };
+            let stays = json!({
+                "action": "crewStays", "projectId": lead.project_id, "sessionId": lead.session_id,
+                "why": why,
+                "worker": {
+                    "serverId": lead.old_server,
+                    "projectId": worker.project_id, "sessionId": worker.session_id,
+                },
+            });
+            // Until the coordinator knows, it waits for this one.
+            went.left |= self.ask(Side::New, stays).await.is_err();
+            went.stayed.push((worker.title.clone(), why));
+        }
+        went
+    }
+
+    async fn bring_worker(
+        &self,
+        worker: &Follower,
+        from_name: &str,
+        to_name: &str,
+    ) -> Result<(), Stopped> {
+        // No answer before it stops means only that nobody knows: it is tried again later.
+        let before = not_known_or_stays;
+        let look = json!({
+            "action": "crewLook", "one": true,
+            "projectId": worker.project_id, "sessionId": worker.session_id,
+        });
+        let look = (self.ask(Side::Old, look).await).map_err(|error| before(error, from_name))?;
+        if let Some(why) = look["stays"].as_str() {
+            return Err(Stopped::StaysThere(why.to_string()));
+        }
+        let there = crew_there(worker, to_name, &look);
+        let there = (self.ask(Side::New, there).await).map_err(|error| before(error, to_name))?;
+        if let Some(why) = there["stays"].as_str() {
+            return Err(Stopped::StaysThere(why.to_string()));
+        }
+        let mut have = there["have"].as_array().cloned().unwrap_or_default();
+        if look["code"]["places"]
+            .as_array()
+            .is_some_and(|all| !all.is_empty())
+        {
+            // Most of its code goes while it still works. Without this it only stands still longer.
+            let ahead = json!({
+                "action": "crewAhead", "have": have,
+                "projectId": worker.project_id, "sessionId": worker.session_id,
+            });
+            if let Ok(sent) = self.ask(Side::Old, ahead).await {
+                let ahead = json!({
+                    "action": "crewAheadThere", "projectId": worker.to_project, "sent": sent,
+                });
+                if let Ok(got) = self.ask(Side::New, ahead).await {
+                    have.extend(got["have"].as_array().cloned().unwrap_or_default());
+                }
+            }
+        }
+        match self
+            .pack_and_bring_worker(worker, &have, from_name, to_name)
+            .await
+        {
+            Err(Failed::Changed(_)) => self
+                .pack_and_bring_worker(worker, &have, from_name, to_name)
+                .await
+                .map_err(Stopped::from),
+            went => went.map_err(Stopped::from),
+        }
+    }
+
+    async fn pack_and_bring_worker(
+        &self,
+        worker: &Follower,
+        have: &[Value],
+        from_name: &str,
+        to_name: &str,
+    ) -> Result<(), Failed> {
+        // Not asked again, as with a coordinator: a lost answer ends by itself after five minutes,
+        // and then the next try takes it.
+        let pack = json!({
+            "action": "crewPack", "have": have,
+            "projectId": worker.project_id, "sessionId": worker.session_id,
+            "fromName": from_name, "toName": to_name,
+        });
+        let packed = (self.ask)(Side::Old, pack)
+            .await
+            .map_err(|error| Failed::For(not_known_or_stays(error, from_name)))?;
+        let move_id = text(&packed, "moveId");
+        let brought = self
+            .bring(&move_id, &packed["pack"], &worker.to_project, None, &[])
+            .await;
+        let received = match brought {
+            Ok(received) => received,
+            Err(error) => {
+                self.call_off(&move_id).await;
+                return Err(Failed::For(not_known_or_stays(error, to_name)));
+            }
+        };
+        let mut place = received.clone();
+        place["computer"] = json!(to_name);
+        let row = json!({
+            "moveId": move_id, "other": place,
+            "seal": received["seal"], "counts": received["counts"],
+        });
+        // A row that is still open closes later.
+        self.finish(&row, from_name).await.map(|_| ())
+    }
+
     /// Both are connected: goes on with every move from the old one to the new one that stopped
     /// after the key was out, ends those that can't go on, and puts a copy to sleep that another
     /// one follows. Answers whether something is still left, to be tried again: also when an
@@ -416,6 +603,25 @@ where
                 let drop = json!({ "action": "drop", "moveId": row["moveId"] });
                 left |= is_missing(&(self.ask)(Side::New, drop).await);
             }
+        }
+        // Workers whose coordinator came and that didn't, because an app or a connection went away.
+        for crew in rows(&new, "crews") {
+            if crew["serverId"] != old["serverId"] {
+                continue;
+            }
+            let [project_id, session_id, old_server] =
+                ["projectId", "sessionId", "serverId"].map(|name| text(&crew, name));
+            let lead = Lead {
+                project_id: &project_id,
+                session_id: &session_id,
+                old_server: &old_server,
+            };
+            let workers: Vec<Follower> = rows(&crew, "workers").iter().map(Follower::of).collect();
+            let to_name = text(&new, "computer");
+            left |= self
+                .bring_crew(&lead, &workers, (from_name, &to_name))
+                .await
+                .left;
         }
         for (earlier, later) in earlier_and_later(&rows(&old, "copies"), &rows(&new, "copies")) {
             left |= self.overrule(Side::Old, earlier, &new, later).await;
@@ -486,6 +692,20 @@ where
             answer => is_missing(&answer),
         }
     }
+}
+
+fn not_known_or_stays(error: GxRpcError, computer: &str) -> Stopped {
+    match error.unanswered || has_code(&error, UNDER_WAY) {
+        true => Stopped::OnItsWay,
+        false => Stopped::StaysThere(why(error, computer)),
+    }
+}
+
+/// Asks the new computer whether the worker of `look` can come.
+pub(super) fn crew_there(worker: &Follower, to_name: &str, look: &Value) -> Value {
+    json!({
+        "action": "crewThere", "projectId": worker.to_project, "toName": to_name, "look": look,
+    })
 }
 
 /// The one of the two computers that `side` isn't.

@@ -65,8 +65,11 @@ fn is_something<R>(old: &Listed<R>, new: &Listed<R>) -> bool {
         of.rows("asleep")
             .any(|row| row["other"]["serverId"].as_str() == Some(other.server_id()))
     };
+    // Its coordinator is on the new one, and they still have to follow.
+    let follow = (new.rows("crews")).any(|crew| crew["serverId"].as_str() == Some(old.server_id()));
     old.has("released", new)
         || new.has("received", old)
+        || follow
         || (copies(old) && copies(new))
         || tells(old, new)
         || tells(new, old)
@@ -188,8 +191,14 @@ impl GhostexGpuiApp {
                 executor.timer(pause).await;
                 let Ok(computers) = this.update(cx, |this, _| {
                     this.gx_store.coordinator_moves_left.again = false;
-                    this.computers_for_moves()
+                    // The workers this app is bringing now: it comes here again after the last one.
+                    let brings = this.gx_store.coordinator_crews_on_the_way > 0;
+                    this.gx_store.coordinator_moves_left.running = !brings;
+                    (!brings).then(|| this.computers_for_moves())
                 }) else {
+                    return;
+                };
+                let Some(computers) = computers else {
                     return;
                 };
                 let alone = computers.len() < 2;

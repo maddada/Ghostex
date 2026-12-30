@@ -87,6 +87,7 @@ mod skill_to_thread;
 mod sleep_threads;
 mod smoke_sessions;
 mod stale_report;
+pub(crate) mod stays_here;
 mod stall;
 pub(crate) mod standing_rules;
 mod state;

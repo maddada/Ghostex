@@ -12,7 +12,8 @@ use ghostex_i18n::{tr, tr_args};
 use serde_json::{Value, json};
 
 use super::GxRpcError;
-use super::coordinator_carry::{Arrived, Between, Side, Stopped, Trip};
+use super::coordinator_carry::{Arrived, Between, Follower, Side, Stopped, Trip};
+use super::coordinator_crew::Crew;
 use super::git::calls::{self, Remote};
 use super::unified_new_session::no_project_row;
 use crate::GhostexGpuiApp;
@@ -27,7 +28,8 @@ use gpui::AppContext as _;
 /// The coordinator the window is about, and how its move goes.
 #[derive(Clone)]
 pub(crate) struct CoordinatorMove {
-    session: SessionKey,
+    pub(super) session: SessionKey,
+    pub(super) crew: Crew,
     busy: bool,
     /// What its agent is doing, which the move ends: the user is asked first.
     stops: Option<String>,
@@ -79,7 +81,7 @@ pub(super) fn not_connected() -> GxRpcError {
     GxRpcError::unanswered(MOVE_PATH, "That computer isn't connected.")
 }
 
-fn machine_of(machine_id: &str) -> MachineId {
+pub(super) fn machine_of(machine_id: &str) -> MachineId {
     match machine_id {
         LOCAL_MACHINE_ID => MachineId::Local,
         id => MachineId::Remote(id.to_string()),
@@ -104,6 +106,7 @@ impl GhostexGpuiApp {
             .filter(|about| about.moving() && about.session == session);
         let about = under_way.unwrap_or(CoordinatorMove {
             session,
+            crew: Crew::default(),
             busy: false,
             stops: None,
             error: None,
@@ -114,6 +117,12 @@ impl GhostexGpuiApp {
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
             MoveCoordinatorCommand::Move { machine_id, stop } => {
                 app.move_coordinator_to(machine_id, stop, cx)
+            }
+            MoveCoordinatorCommand::Crew { machine_id, on } => {
+                app.move_coordinator_crew(machine_id, on, cx)
+            }
+            MoveCoordinatorCommand::Worker { id, goes } => {
+                app.move_coordinator_worker(id, goes, cx)
             }
             MoveCoordinatorCommand::StartHere => app.start_coordinator_here(cx),
             MoveCoordinatorCommand::Cancel => {
@@ -334,7 +343,8 @@ impl GhostexGpuiApp {
             coordinator: self.coordinator_known_title(session),
             rows,
             moves: tr("The chat, goal, notes, rules, open work").to_string(),
-            stays: match workers {
+            crew: (workers > 0).then(|| about.crew.drawn()),
+            stays: match workers - workers.min(about.crew.followers().len()) {
                 0 => tr("Finished work").to_string(),
                 1 => tr("Finished work, and 1 worker that reports to it there").to_string(),
                 count => tr_args(
@@ -398,6 +408,9 @@ impl GhostexGpuiApp {
             from_name: self.computer_called(&session.machine),
             to_name: self.computer_called(&machine),
             stop,
+            crew: (self.gx_store.coordinator_move.as_ref())
+                .map(|about| about.crew.followers())
+                .unwrap_or_default(),
         };
         self.say_move_coordinator(&session, true, None, None, cx);
         self.gx_store_say_row_work(&session, Some(RowWork::Moving), cx);
@@ -420,7 +433,8 @@ impl GhostexGpuiApp {
             }
             let _ = this.update(cx, |this, cx| {
                 this.gx_store_say_row_work(&session, None, cx);
-                this.coordinator_move_ended(&session, &machine, result, cx);
+                let crew = trip.crew.clone();
+                this.coordinator_move_ended(&session, &machine, result, crew, cx);
             });
         })
         .detach();
@@ -431,6 +445,7 @@ impl GhostexGpuiApp {
         session: &SessionKey,
         machine: &MachineId,
         result: Result<Arrived, Stopped>,
+        crew: Vec<Follower>,
         cx: &mut gpui::Context<Self>,
     ) {
         match result {
@@ -448,6 +463,12 @@ impl GhostexGpuiApp {
                 // Elsewhere by now, the user may be typing: that chat stays in front.
                 let waits_for_it =
                     its_window || self.gx_store_focused_session().as_ref() == Some(session);
+                let old_server = arrived.before.split(':').next().unwrap_or_default();
+                let there = (
+                    arrived.project_id.clone(),
+                    arrived.session_id.clone(),
+                    old_server.to_string(),
+                );
                 let now = SessionKey {
                     machine: machine.clone(),
                     project_id: arrived.project_id,
@@ -461,6 +482,11 @@ impl GhostexGpuiApp {
                     let name = self.coordinator_known_title(session);
                     let computer = self.computer_called(machine);
                     self.say_coordinator_is_there(&name, &computer, cx);
+                }
+                if !crew.is_empty() {
+                    let name = self.coordinator_known_title(session);
+                    self.bring_coordinator_crew(name, session, machine, there, crew, cx);
+                    return;
                 }
                 // Workers on a third computer hear of it, and a row that is still open closes.
                 self.finish_coordinator_moves(cx);
@@ -529,7 +555,11 @@ impl GhostexGpuiApp {
 
     /// The coordinator's project as `machine` has it: the same repository's main checkout, and its
     /// No project for one in No project.
-    fn same_project_on(&self, session: &SessionKey, machine: &MachineId) -> Option<String> {
+    pub(super) fn same_project_on(
+        &self,
+        session: &SessionKey,
+        machine: &MachineId,
+    ) -> Option<String> {
         let store = self.gx_store.core.presentation();
         let there = store.loaded(machine)?;
         let here = match &session.machine {

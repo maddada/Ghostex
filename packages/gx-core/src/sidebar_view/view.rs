@@ -1391,6 +1391,8 @@ pub struct SessionRow {
     /// gxserver `startedByCoordinator`: a coordinator started it as a thread, also one on another
     /// computer (which leaves `coordinator_parent` empty on this computer's own row).
     pub started_by_coordinator: bool,
+    /// It stays when its coordinator moves to another computer (gxserver `staysOnThisComputer`).
+    pub stays_on_this_computer: bool,
     /// The session leads others through lead links (gxserver `isLead`, server/src/agents/lead_links):
     /// its linked sessions nest under it, folding and counted like a coordinator's threads
     /// (`folds_threads`).
