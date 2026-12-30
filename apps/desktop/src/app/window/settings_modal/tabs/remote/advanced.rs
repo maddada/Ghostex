@@ -8,10 +8,11 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     FieldStates, RowCardTone, RowSpec, editor_row, full_value_tooltip, row_card, settings_textarea,
-    short_id, short_path, short_version, with_row_card,
+    short_id, short_path, short_version, waiting_bar, with_row_card,
 };
 use super::RemoteTab;
 use super::model::*;
+use super::reach::shown_status;
 use super::style::*;
 use super::tailscale::copy_icon_button;
 use gpui::prelude::FluentBuilder as _;
@@ -113,9 +114,7 @@ fn ports_input(
         |tab: &mut RemoteTab, input, event: &InputEvent, _window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                let shown = tab
-                    .easy_connect
-                    .as_ref()
+                let shown = shown_status(tab)
                     .map(|status| format_easy_connect_ports(&status.ports))
                     .unwrap_or_default();
                 if tab.advanced.ports_draft.is_some() || text != shown {
@@ -147,8 +146,20 @@ fn row_value(t: &RemoteTokens, mono: bool) -> gpui::Div {
         .when(mono, |this| this.font_family(MODAL_MONO_FONT))
 }
 
+/// What stands for a value that only Easy Connect's answer tells: a quiet bar until it comes, and
+/// that it can't be checked when the read failed. Never "Not found" or "Turn on Easy Connect",
+/// which only an answer can say.
+fn not_known_yet(tab: &RemoteTab, t: &RemoteTokens, width: f32) -> AnyElement {
+    if tab.request_error.is_some() {
+        value_text(t, "Can’t check right now").into_any_element()
+    } else {
+        waiting_bar(&t.p, width, 18.57).into_any_element()
+    }
+}
+
 /// The page's rows: the Relay picker, then the ports, keys, pairing address, binary, gxserver and
-/// raw status.
+/// raw status. Until Easy Connect answers they show what the last opening knew, and nothing can be
+/// changed.
 pub(super) fn advanced_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
@@ -157,6 +168,7 @@ pub(super) fn advanced_rows(
 ) -> Vec<AnyElement> {
     let rpc = tab.rpc_available(cx);
     let status = tab.easy_connect.clone();
+    let shown = shown_status(tab).cloned();
     let api_port = tab
         .pairing
         .as_ref()
@@ -165,7 +177,7 @@ pub(super) fn advanced_rows(
         .unwrap_or(GXSERVER_LOCAL_API_PORT);
     let ports_value = tab.advanced.ports_draft.clone().unwrap_or_else(|| {
         format_easy_connect_ports(
-            status
+            shown
                 .as_ref()
                 .map(|status| status.ports.as_slice())
                 .unwrap_or(&[]),
@@ -179,17 +191,21 @@ pub(super) fn advanced_rows(
         "servedPorts",
         "Easy Connect served ports",
         "Comma-separated local ports exposed to paired phones.",
-        remote_input(
-            &t.p,
-            &input,
-            32.0,
-            12.0,
-            Some(220.0),
-            false,
-            fields_disabled,
-            window,
-            cx,
-        ),
+        if shown.is_some() {
+            remote_input(
+                &t.p,
+                &input,
+                32.0,
+                12.0,
+                Some(220.0),
+                false,
+                fields_disabled,
+                window,
+                cx,
+            )
+        } else {
+            not_known_yet(tab, t, 120.0)
+        },
     );
     let ports_card = tab.advanced.ports_error.clone().map(|error| {
         row_card(
@@ -212,7 +228,8 @@ pub(super) fn advanced_rows(
             "remote-advanced-keys-toggle",
             if keys_open { "Hide list" } else { "Edit list" },
             false,
-            false,
+            // An empty box would say that no device is let in.
+            fields_disabled,
             None,
             |tab: &mut RemoteTab, _window, cx| {
                 tab.advanced.keys_open = !tab.advanced.keys_open;
@@ -332,13 +349,16 @@ pub(super) fn advanced_rows(
                 cx,
             ))
             .into_any_element(),
-        None => row_value(t, false)
-            .child(if status.as_ref().is_some_and(|status| status.enabled) {
-                "Not published yet"
-            } else {
-                "Turn on Easy Connect"
-            })
-            .into_any_element(),
+        None => match &status {
+            Some(status) => row_value(t, false)
+                .child(if status.enabled {
+                    "Not published yet"
+                } else {
+                    "Turn on Easy Connect"
+                })
+                .into_any_element(),
+            None => not_known_yet(tab, t, 110.0),
+        },
     };
     rows.push(info_row(
         t,
@@ -348,7 +368,7 @@ pub(super) fn advanced_rows(
         pairing_value,
     ));
     // Its path cut to the last two folders and its version number; both whole on hover.
-    let binary = status
+    let binary = shown
         .as_ref()
         .filter(|status| status.binary_found)
         .and_then(|status| {
@@ -375,6 +395,7 @@ pub(super) fn advanced_rows(
                 on_screen(full).to_string(),
             ))
             .into_any_element(),
+        None if shown.is_none() => not_known_yet(tab, t, 140.0),
         None => row_value(t, true)
             .child(ghostex_i18n::tr("Not found"))
             .into_any_element(),
@@ -390,17 +411,21 @@ pub(super) fn advanced_rows(
         "gxserver",
         "gxserver",
         "Local API the app and phones talk to.",
-        row_value(t, true)
-            .max_w_full()
-            .child(format!(
-                "127.0.0.1:{api_port} · {}",
-                if rpc && status.is_some() {
-                    "running"
-                } else {
-                    "unreachable"
-                }
-            ))
-            .into_any_element(),
+        if status.is_none() && rpc && tab.request_error.is_none() {
+            not_known_yet(tab, t, 160.0)
+        } else {
+            row_value(t, true)
+                .max_w_full()
+                .child(format!(
+                    "127.0.0.1:{api_port} · {}",
+                    if rpc && status.is_some() {
+                        "running"
+                    } else {
+                        "unreachable"
+                    }
+                ))
+                .into_any_element()
+        },
     ));
     let raw_open = tab.advanced.raw_open;
     rows.push(editor_row(
