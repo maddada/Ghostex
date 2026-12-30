@@ -8,8 +8,8 @@
 //! (`addRemoteMachine`), and a program that took it over could add its own that way, so those alone
 //! never count: they are on the card, or wait in Settings › Devices.
 use super::mesh::{
-    Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back, look,
-    nobody_approved,
+    Ask, Came, Candidate, Change, NOT_OWNER, Target, UNCONFIRMED, access_off, comes_back,
+    denied_there, look, nobody_approved,
 };
 use super::mesh_easy::is_setting_up;
 use super::mesh_saved::{
@@ -341,12 +341,12 @@ impl GhostexGpuiApp {
                         if background && (error == quiet || error.starts_with(NOT_OWNER)) =>
                     {
                         if outdated.contains(&panel.notice) {
-                            panel.notice.clear();
+                            panel.notice_is_over();
                         }
                     }
                     Some(error) if in_its_row.contains(error) => {}
                     Some(error) => panel.notice = error.clone(),
-                    None if !joined.is_empty() => panel.notice.clear(),
+                    None if !joined.is_empty() => panel.notice_is_over(),
                     None => {}
                 }
                 app.connect_window_joined(&joined, cx);
@@ -394,10 +394,22 @@ impl GhostexGpuiApp {
                 continue;
             }
             let _ = this.update(cx, |app, cx| {
+                let panel = &mut app.native_sidebar.checks.mesh;
                 // It still asks for that Approve.
-                let notice = &mut app.native_sidebar.checks.mesh.notice;
-                if own_ask_words(&target).is_some_and(|pin| notice.ends_with(&pin)) {
-                    notice.clear();
+                if own_ask_words(&target).is_some_and(|pin| panel.notice.ends_with(&pin)) {
+                    let asked = match &panel.ask {
+                        Some(Ask::Add(new, ..)) if new.machine == target.machine_id => {
+                            Some(new.name.clone())
+                        }
+                        _ => None,
+                    };
+                    match (asked, held_back(&target)) {
+                        (Some(name), Some(HeldBack::Denied)) => panel.notice = denied_there(&name),
+                        (Some(name), Some(HeldBack::Lapsed)) => {
+                            panel.notice = nobody_approved(&name)
+                        }
+                        _ => panel.notice_is_over(),
+                    }
                 }
                 cx.notify();
             });

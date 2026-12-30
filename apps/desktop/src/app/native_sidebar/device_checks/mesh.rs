@@ -88,9 +88,19 @@ impl Panel {
     /// The mesh as it is `now`. A question about connecting a computer goes once that one is in.
     pub(super) fn show(&mut self, now: Shown) {
         let came = matches!(&self.ask, Some(Ask::Add(new, ..)) if now.has(&new.server));
-        self.ask.take_if(|_| came && !self.busy);
+        if self.ask.take_if(|_| came && !self.busy).is_some() {
+            self.notice.clear();
+        }
         self.old &= now.stale;
         self.keep(now);
+    }
+
+    /// The notice is no longer true. An open question keeps its line until the next press: without
+    /// it the buttons jump, and nothing says why it didn't work.
+    pub(super) fn notice_is_over(&mut self) {
+        if self.ask.is_none() {
+            self.notice.clear();
+        }
     }
 
     pub(super) fn keep(&mut self, now: Shown) {
@@ -564,6 +574,13 @@ pub(super) fn nobody_approved(name: &str) -> String {
     )
 }
 
+pub(super) fn denied_there(name: &str) -> String {
+    ghostex_i18n::tr_args(
+        "Your request was denied on {name}. Restart Ghostex to ask again.",
+        &[("name", name)],
+    )
+}
+
 pub(super) fn approve_there(name: &str, pin: &str) -> String {
     ghostex_i18n::tr_args(
         "Press Approve on {name}. PIN: {pin}",
@@ -610,10 +627,7 @@ pub(super) async fn call(target: Target, name: &str, mut params: Value) -> Resul
                     &[("name", name)],
                 )
             } else if elsewhere && e.message.starts_with(ASK_DENIED) {
-                ghostex_i18n::tr_args(
-                    "Your request was denied on {name}. Restart Ghostex to ask again.",
-                    &[("name", name)],
-                )
+                denied_there(name)
             } else if elsewhere && e.message.starts_with(ASK_EXPIRED) {
                 nobody_approved(name)
             } else if e.message.starts_with(ASK_EXPIRED) || elsewhere && e.unanswered {
@@ -1502,6 +1516,10 @@ impl GhostexGpuiApp {
                 panel.busy = false;
                 let went = result.as_ref().map(|_| ()).map_err(String::clone);
                 let came = adding && matches!(result, Ok(Done::Said(_)));
+                // Before the notice, which can be about one that is in.
+                if let Ok(answer) = answer {
+                    panel.show(answer);
+                }
                 match result {
                     Ok(Done::Said(done)) => {
                         panel.notice = done;
@@ -1517,9 +1535,6 @@ impl GhostexGpuiApp {
                         }
                     }
                     Err(error) => panel.notice = error,
-                }
-                if let Ok(answer) = answer {
-                    panel.show(answer);
                 }
                 if removing {
                     app.left_the_group(went, cx);
