@@ -740,6 +740,22 @@ pub(crate) fn home() -> Result<PathBuf, DomainStateError> {
         .find(|p| p.is_absolute())
         .ok_or_else(|| DomainStateError::bad_request("The server's home directory is unavailable."))
 }
+/// Grok Build's sandbox can be turned on after a chat was made, so its next start and a fork ask
+/// again, as [`launch_command`] does for a new chat.
+pub(crate) fn refuse_under_grok_sandbox(session: &Value) -> Result<(), DomainStateError> {
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountId"].is_null() || runtime["accountProvider"] != Provider::Grok.id() {
+        return Ok(());
+    }
+    match runtime["accountSlot"]
+        .as_str()
+        .and_then(super::grok_homes::sandbox_refusal)
+    {
+        Some(why) => Err(DomainStateError::bad_request(why)),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn validate_session(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -750,6 +766,7 @@ pub(crate) fn validate_session(
     else {
         return Ok(());
     };
+    refuse_under_grok_sandbox(session)?;
     let registry = store::read(repository.db)?;
     let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
         let runtime = &session["runtimeSettings"];
