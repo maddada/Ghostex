@@ -324,6 +324,18 @@ pub(crate) async fn settled(key: &Key, _quiet: &Quiet) {
     }
 }
 
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// A "go back" that fails late pauses what waits in the chat. A move that stopped the agent in the
+/// middle of one took those messages along unpaused, and they went out at the new place.
+pub(crate) fn not_going_back(key: &Key) -> Result<(), DomainStateError> {
+    match crate::session_chat_rewind::rewind_in_flight(&key.0, &key.1) {
+        true => Err(refuse(
+            "This chat is going back to an earlier message. Try again in a moment.",
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Stops the agent of the chat `session`, whose turn is over or may end (`switch::stop_for_move`).
 pub(crate) async fn stand_still(
     state: &Arc<AppState>,
@@ -332,6 +344,7 @@ pub(crate) async fn stand_still(
     quiet: Quiet,
 ) -> Result<Still, DomainStateError> {
     let moving = Moving::begin(key);
+    not_going_back(key)?;
     let was_running = crate::presentation::effective_lifecycle_state(session) == "running";
     if was_running {
         switch::lifecycle(state, "/api/sleepSession", &key.0, &key.1)
@@ -438,6 +451,7 @@ async fn pack(
         if let Some(reason) = switch::kept_apart(&db, &session) {
             return Err(refuse(reason));
         }
+        not_going_back(&wanted)?;
         match open_asks::refusal(&worker, &db, &wanted) {
             Some(refusal) => Err(refusal),
             None => Ok(session),
