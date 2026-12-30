@@ -8,6 +8,7 @@
 //! CDXC:Sessions 2026-12-31 WHY:
 //! The rest is the choice that loses least:
 //! - It is the user's click. A session's own sign-in, another computer's and a guest's are refused.
+//! - A chat goes only when the app said that it showed the Undo (session_delete.rs `shown`).
 //! - What goes is what Ghostex keeps of the chat. The agent's own file of the conversation stays, as it does when a closed chat is removed. So do its forks and the chat it was forked from.
 //! - A turn that runs is stopped at once, as Stop does; the agent itself ends with the removal, so an Undo gives back a chat that is still open.
 //! - A coordinator's threads stay open. Only a Close takes them along (coordinator_close.rs).
@@ -45,8 +46,13 @@ pub(crate) async fn handle_session_delete_http(
             },
         );
     }
+    // The app's second word on its Delete: the Undo stands on the screen.
+    let shown = body["params"]["undoShown"].as_i64();
     let result =
         match read_domain_rpc_params(body).and_then(|params| session_delete::key_of(&params)) {
+            Ok(key) if endpoint_path == session_delete::DELETE_ENDPOINT && shown.is_some() => {
+                offered(state, key, shown.unwrap_or_default()).await
+            }
             Ok(key) if endpoint_path == session_delete::UNDO_ENDPOINT => undo(state, key).await,
             Ok(key) => delete(state, caller, key).await,
             Err(error) => Err(error),
@@ -83,6 +89,19 @@ async fn delete(
         "undoUntil": mark.until_ms,
         "stopped": working,
     }))
+}
+
+async fn offered(
+    state: &Arc<AppState>,
+    key: Key,
+    until_ms: i64,
+) -> Result<Value, DomainStateError> {
+    let state = Arc::clone(state);
+    blocking_section(move || {
+        session_delete::shown(&open(&state)?, &key, until_ms)?;
+        Ok(json!({ "projectId": key.0, "sessionId": key.1 }))
+    })
+    .await
 }
 
 /// Answers the mark, whether it is new, and whether the chat's agent is at work.
@@ -245,7 +264,7 @@ pub(super) fn remove(state: &AppState, key: &Key, now: i64, tries: u32) -> Step 
     let hidden = session_delete::is_deleted(&key.0, &key.1);
     match session_delete::begin_removal(&db, key, now) {
         Ok(true) => {}
-        // Taken back.
+        // Taken back, or no app offered an Undo.
         Ok(false) if !session_delete::is_deleted(&key.0, &key.1) => {
             if hidden {
                 announce(state, &db, &repository, key);

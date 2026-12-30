@@ -35,7 +35,9 @@ const SHOWN: Duration = Duration::from_secs(10);
 const UNDO_FOR: Duration = Duration::from_secs(55);
 /// How long a chat stays on the toast when others join it, each of which shows it anew.
 const JOINS_FOR: Duration = Duration::from_secs(45);
+const SAY_AGAIN_AFTER: Duration = Duration::from_secs(3);
 const TOAST_ID: &str = "chat-deleted";
+const SAY_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 struct Deleted {
@@ -51,9 +53,11 @@ struct Deleted {
 #[derive(Default)]
 struct Toast {
     chats: Vec<Deleted>,
+    #[cfg_attr(ghostex_web, allow(dead_code))] // undo.rs reads it, which a page doesn't have
     came_at: Option<Instant>,
     until: Option<Instant>,
     /// A key was typed since: Cmd+Z is the text's again (undo.rs).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
     typed: bool,
 }
 
@@ -194,14 +198,34 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let answer = call(remote.clone(), "/api/deleteSession", &chat.session).await;
             let error = match answer {
-                Ok(_) => {
-                    let _ = this.update(cx, |this, cx| this.say_chat_deleted(chat, cx));
+                Ok(answer) => {
+                    let (session, until) = (chat.session.clone(), chat.at + UNDO_FOR);
+                    let shown = this.update(cx, |this, cx| this.say_chat_deleted(chat, cx));
+                    if shown.is_err() {
+                        return;
+                    }
+                    // gxserver lets a chat go only once it knows that its Undo was offered, so a
+                    // Delete that comes late, after it was taken back below, deletes nothing.
+                    while Instant::now() < until {
+                        let undo_until = &answer["undoUntil"];
+                        match say_undo_shown(remote.clone(), &session, undo_until).await {
+                            Err(error) if error.code.is_none() => {}
+                            _ => return,
+                        }
+                        cx.background_executor().timer(SAY_AGAIN_AFTER).await;
+                    }
+                    // It never heard: the chat is back there.
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_deleted_chat(&session, true, cx);
+                        this.search_shows_chat_again(&session, cx);
+                    });
                     return;
                 }
                 Err(error) => error,
             };
-            // Without gxserver's own answer the chat may be deleted all the same, and would be gone
-            // a minute later without an Undo ever shown. An Undo is harmless when it isn't.
+            // Without gxserver's own answer the chat may be deleted all the same, also after this
+            // Undo, when the Delete is still on its way. It would be out of the list for a minute, so
+            // the toast has an Undo too. That is harmless for a chat that isn't deleted.
             let undone = match error.code {
                 Some(_) => Ok(Value::Null),
                 None => call(remote, "/api/undoDeleteSession", &chat.session).await,
@@ -215,7 +239,7 @@ impl GhostexGpuiApp {
                 let focused = &this.gx_store.core.focus().focused_session;
                 chat.focused &= focused.is_none() || *focused == next;
                 this.deleted_chat_is_back(&chat, cx);
-                if undone.is_ok() {
+                if error.code.is_some() {
                     this.chat_not_deleted(&error.message, cx);
                 } else {
                     this.offer_undo_again(
@@ -425,6 +449,19 @@ impl GhostexGpuiApp {
 /// The removal has started or is done: gxserver has no way back any more.
 fn is_gone(error: &GxRpcError) -> bool {
     error.code.as_deref() == Some("notFound")
+}
+
+async fn say_undo_shown(
+    remote: Remote,
+    session: &SessionKey,
+    undo_until: &Value,
+) -> Result<Value, GxRpcError> {
+    let params = json!({
+        "projectId": session.project_id,
+        "sessionId": session.session_id,
+        "undoShown": undo_until,
+    });
+    gx_rpc_with_timeout(remote, "/api/deleteSession", params, SAY_TIMEOUT).await
 }
 
 async fn call(remote: Remote, path: &str, session: &SessionKey) -> Result<Value, GxRpcError> {
