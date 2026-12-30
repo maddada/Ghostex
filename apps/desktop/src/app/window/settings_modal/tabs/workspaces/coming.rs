@@ -149,10 +149,14 @@ impl WorkspacesTab {
     ) -> Vec<AnyElement> {
         let claude = self.likely_accounts(at, AccountsOf::Claude, workspace, cx);
         let codex = self.likely_accounts(at, AccountsOf::Codex, workspace, cx);
+        let grok = self.likely_accounts(at, AccountsOf::Grok, workspace, cx);
         let claude = std::mem::replace(&mut self.claude_accounts, claude);
         let codex = std::mem::replace(&mut self.codex_accounts, codex);
+        let grok = std::mem::replace(&mut self.grok_accounts, grok);
         let rows = coming_rows(|| self.accounts_rows(p, workspace, cx));
-        (self.claude_accounts, self.codex_accounts) = (claude, codex);
+        self.claude_accounts = claude;
+        self.codex_accounts = codex;
+        self.grok_accounts = grok;
         rows
     }
 
@@ -178,6 +182,7 @@ impl WorkspacesTab {
         let (list, guess) = match of {
             AccountsOf::Claude => ("claude", 1),
             AccountsOf::Codex => ("codex", 0),
+            AccountsOf::Grok => ("grok", 0),
         };
         let count = self
             .last_rows(at, list, guess, cx)
@@ -203,6 +208,7 @@ impl WorkspacesTab {
         self.remember(at, "unseen", unseen, cx);
         self.remember(at, "claude", shown(&self.claude_accounts), cx);
         self.remember(at, "codex", shown(&self.codex_accounts), cx);
+        self.remember(at, "grok", shown(&self.grok_accounts), cx);
     }
 
     /// Whether the workspace `id` has a team and whether the user owns it: as it is, or as it was
