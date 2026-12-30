@@ -7449,6 +7449,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "コンピューターがバッテリーで動作している間、アニメーションまたは動画を一時停止します。Ghostex がバックグラウンドまたは非表示のときは常に一時停止します。",
   "Pause {count} sessions and continue": "セッション{count}件を一時停止して続行",
   "Paused": "一時停止中",
+  "Side chats can't be stashed": "サイドチャットは一時退避できません",
+  "Send the message instead.": "代わりにメッセージを送信してください。",
   "Paused by Anthropic for now.": "現在、Anthropic により一時停止されています。",
   "Paused supervisor wakes until an eligible account resets.": "使用できるアカウントの上限がリセットされるまで、スーパーバイザーの起動を一時停止しました。",
   "Paused while artwork is on": "アートワークがオンの間は一時停止",

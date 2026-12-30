@@ -320,6 +320,8 @@ const SENT: &[&str] = &[
     "The agent already has this message.",
     "This message can't be paused. Update Ghostex on the computer this chat runs on.",
     "Update Ghostex on this computer to stash messages.",
+    "Side chats can't be stashed",
+    "Send the message instead.",
     "{computer} is offline. It stays here until you press Retry, and is paused there then.",
     // Why a signed-in account shows no usage (server/src/accounts/helpers.rs, and
     // SIGN_INS_NOT_ALLOWED in agent_data_access.rs).

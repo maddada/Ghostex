@@ -7445,6 +7445,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "Jeda animasi atau video saat komputer Anda memakai baterai. Selalu dijeda saat Ghostex berada di latar belakang atau tersembunyi.",
   "Pause {count} sessions and continue": "Jeda {count} sesi dan lanjutkan",
   "Paused": "Dijeda",
+  "Side chats can't be stashed": "Chat Samping tidak bisa disimpan sementara",
+  "Send the message instead.": "Kirim saja pesannya.",
   "Paused by Anthropic for now.": "Dijeda oleh Anthropic untuk sementara.",
   "Paused supervisor wakes until an eligible account resets.": "Supervisor tidak dibangunkan lagi sampai ada akun yang memenuhi syarat direset.",
   "Paused while artwork is on": "Dijeda selama karya seni aktif",

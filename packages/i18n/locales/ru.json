@@ -7448,6 +7448,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "Приостанавливать анимацию или видео, пока компьютер работает от батареи. Всегда приостанавливается, когда Ghostex в фоне или скрыт.",
   "Pause {count} sessions and continue": "Приостановить сессии ({count}) и продолжить",
   "Paused": "Приостановлено",
+  "Side chats can't be stashed": "Боковые чаты нельзя отложить",
+  "Send the message instead.": "Вместо этого отправьте сообщение.",
   "Paused by Anthropic for now.": "Пока приостановлено Anthropic.",
   "Paused supervisor wakes until an eligible account resets.": "Пробуждения супервайзера приостановлены, пока не сбросится лимит подходящего аккаунта.",
   "Paused while artwork is on": "Приостановлено, пока включена иллюстрация",

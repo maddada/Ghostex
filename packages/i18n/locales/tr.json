@@ -7447,6 +7447,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "Bilgisayarınız pille çalışırken animasyonu veya videoyu duraklatın. Ghostex arka plandayken veya gizliyken her zaman duraklar.",
   "Pause {count} sessions and continue": "{count} oturumu duraklat ve devam et",
   "Paused": "Duraklatıldı",
+  "Side chats can't be stashed": "Yan sohbetler kenara alınamaz",
+  "Send the message instead.": "Bunun yerine mesajı gönderin.",
   "Paused by Anthropic for now.": "Şimdilik Anthropic tarafından duraklatıldı.",
   "Paused supervisor wakes until an eligible account resets.": "Uygun bir hesap sıfırlanana kadar süpervizörün uyandırılması duraklatıldı.",
   "Paused while artwork is on": "Görsel açıkken duraklatılır",

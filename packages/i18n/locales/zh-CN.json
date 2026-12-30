@@ -7451,6 +7451,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "电脑使用电池供电时暂停动画或视频。Ghostex 在后台或隐藏时始终会暂停。",
   "Pause {count} sessions and continue": "暂停 {count} 个会话并继续",
   "Paused": "已暂停",
+  "Side chats can't be stashed": "侧边聊天无法暂存",
+  "Send the message instead.": "请直接发送这条消息。",
   "Paused by Anthropic for now.": "已被 Anthropic 暂时停用。",
   "Paused supervisor wakes until an eligible account resets.": "已暂停唤醒监督者，直到有可用账户的限额重置。",
   "Paused while artwork is on": "艺术图开启时暂停",

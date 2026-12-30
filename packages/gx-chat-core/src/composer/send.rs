@@ -277,9 +277,9 @@ pub fn begin_with_pause(
         }),
         (_, version) => version,
     };
-    // A side chat starts now whatever the main agent is doing: it is never queued behind it,
-    // unless the user explicitly stashed it as paused.
-    let side_chat = !start_paused && crate::composer::side_chat::starts_side_chat(state, text);
+    // A side chat starts now whatever the main agent is doing: it is never queued behind it, and
+    // Stash refuses it (`actions::submit_now`).
+    let side_chat = crate::composer::side_chat::starts_side_chat(state, text);
     let mode = if side_chat && mode == SubmissionMode::Queue {
         SubmissionMode::Send
     } else if collected

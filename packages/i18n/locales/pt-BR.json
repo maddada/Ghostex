@@ -7447,6 +7447,8 @@
   "Pause the animation or video while your computer runs on battery. It always pauses while Ghostex is in the background or hidden.": "Pausa a animação ou o vídeo enquanto o seu computador funciona na bateria. Ela sempre pausa enquanto o Ghostex está em segundo plano ou oculto.",
   "Pause {count} sessions and continue": "Pausar {count} sessões e continuar",
   "Paused": "Pausado",
+  "Side chats can't be stashed": "Chats laterais não podem ser guardados",
+  "Send the message instead.": "Em vez disso, envie a mensagem.",
   "Paused by Anthropic for now.": "Pausado pela Anthropic por enquanto.",
   "Paused supervisor wakes until an eligible account resets.": "Pausou os despertares do supervisor até o limite de uma conta elegível ser redefinido.",
   "Paused while artwork is on": "Pausado enquanto a arte está ativada",

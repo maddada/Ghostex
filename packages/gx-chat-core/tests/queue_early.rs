@@ -3,6 +3,7 @@
 //! agent (`composer/queue_early.rs`). gxserver is a stand-in whose answers the test hands out.
 
 use ghostex_gx_chat_core::composer::document::queue;
+use ghostex_gx_chat_core::composer::side_chat::starts_side_chat;
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatRpcMethod, Effect, Event, QueuedPrompt, RpcOutcome, StorageKey,
     UserAction,
@@ -400,8 +401,8 @@ fn a_message_dropped_on_one_that_is_on_its_way_stays() {
     assert!(presses.is_empty());
 }
 
-/// Stash (Q3826): queues directly as paused on the first frame, skips Unsend, never converts `/btw`
-/// to Send, and sends `paused: true` on `QueueSessionChatPrompt`.
+/// Stash (Q3826): queues directly as paused on the first frame, skips Unsend, and sends
+/// `paused: true` on `QueueSessionChatPrompt`.
 #[test]
 fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
     let mut host = Host::new(Vec::new());
@@ -410,7 +411,7 @@ fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
     host.act(json!({
         "type": "queue",
         "paused": true,
-        "text": "/btw check later",
+        "text": "check later",
         "sendRequestId": "m1",
         "unsendMs": 5000,
         "draftVersion": { "draftId": "d1", "revision": 1 }
@@ -424,7 +425,36 @@ fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
     assert_eq!(shown.wait_label.value().map(String::as_str), Some("Paused"));
     let call = host.call(QUEUE).expect("queues right away");
     assert_eq!(call["paused"], true);
-    assert_eq!(call["text"], "/btw check later");
+    assert_eq!(call["text"], "check later");
+}
+
+/// Side chat messages never reach the main agent, which Resume or Send now on a stashed one would
+/// do: Stash says no, and the words stay in the chat box.
+#[test]
+fn stashing_a_side_chat_message_is_refused_and_leaves_it_in_the_box() {
+    for text in ["/btw check later", "/side check later"] {
+        let mut host = Host::new(Vec::new());
+        host.core.state_mut().session.queue_paused = true;
+        assert!(starts_side_chat(host.core.state(), text), "{text}");
+        host.act(json!({
+            "type": "queue",
+            "paused": true,
+            "text": text,
+            "sendRequestId": "m1",
+            "unsendMs": 0,
+            "draftVersion": { "draftId": "d1", "revision": 1 }
+        }));
+        assert!(host.out.is_empty(), "nothing leaves: {:?}", host.out);
+        assert!(host.rows().is_empty());
+        assert_eq!(
+            host.toasts,
+            ["Side chats can't be stashed. Send the message instead."]
+        );
+        assert!(host
+            .host_actions
+            .iter()
+            .any(|(action, params)| action == "submissionFailed" && params["text"] == text));
+    }
 }
 
 /// Against an older gxserver (`queue_paused == false`), Stash refuses instead of risking delivery

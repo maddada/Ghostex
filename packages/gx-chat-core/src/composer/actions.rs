@@ -784,6 +784,17 @@ pub(super) fn submit_now(
             text_param(action),
         )];
     }
+    // A side chat message never reaches the main agent, and Resume or Send now on a stashed one
+    // would take it there, so its words stay in the chat box.
+    if start_paused && crate::composer::side_chat::starts_side_chat(state, text_param(action)) {
+        return vec![
+            Effect::Toast {
+                level: "warning".to_string(),
+                message: SIDE_CHAT_NOT_STASHED.to_string(),
+            },
+            crate::composer::send::submission_failed(SubmissionMode::Queue, text_param(action)),
+        ];
+    }
     let mode = match action.kind {
         ActionKind::Queue if start_paused => SubmissionMode::Queue,
         ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
@@ -1220,6 +1231,8 @@ fn insert_attachments(action: &UserAction) -> Vec<Effect> {
         from_history: false,
     }]
 }
+
+const SIDE_CHAT_NOT_STASHED: &str = "Side chats can't be stashed. Send the message instead.";
 
 /// The chat box takes the text back, but the row's pictures are the queue's own copies.
 pub(super) const PICTURES_NOT_EDITED: &str =
