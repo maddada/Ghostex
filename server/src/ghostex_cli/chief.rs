@@ -98,7 +98,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             if dry_run {
                 println!(
-                    "Pinned Chief handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
+                    "Ghostex AI handoff dry run: {} -> agent {} (role:chief, open items: {}, threads: {})",
                     result.pointer("/current/globalRef").and_then(Value::as_str).unwrap_or("-"),
                     result["targetAgentId"].as_str().unwrap_or("-"),
                     result.pointer("/counts/openWorkItems").and_then(Value::as_u64).unwrap_or(0),
@@ -106,7 +106,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 );
             } else {
                 println!(
-                    "Pinned Chief handed off: {} -> {} (role:chief)",
+                    "Ghostex AI handed off: {} -> {} (role:chief)",
                     result
                         .pointer("/previous/globalRef")
                         .and_then(Value::as_str)
