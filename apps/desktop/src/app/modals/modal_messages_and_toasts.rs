@@ -333,6 +333,8 @@ impl GhostexGpuiApp {
         };
         if sidebar {
             self.sidebar_toast_ids.insert(toast.id.clone());
+        } else {
+            self.sidebar_toast_ids.remove(&toast.id);
         }
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
@@ -345,30 +347,29 @@ impl GhostexGpuiApp {
         {
             *existing = toast;
         } else {
-            let is_sidebar = self.sidebar_toast_ids.contains(&toast.id);
             self.app_toasts.push(toast);
-            let max_visible = if is_sidebar {
-                GPUI_SIDEBAR_TOAST_MAX_VISIBLE
-            } else {
-                GPUI_APP_TOAST_MAX_VISIBLE
-            };
-            while self
+        }
+        let max_visible = if sidebar {
+            GPUI_SIDEBAR_TOAST_MAX_VISIBLE
+        } else {
+            GPUI_APP_TOAST_MAX_VISIBLE
+        };
+        while self
+            .app_toasts
+            .iter()
+            .filter(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
+            .count()
+            > max_visible
+        {
+            if let Some(oldest) = self
                 .app_toasts
                 .iter()
-                .filter(|item| self.sidebar_toast_ids.contains(&item.id) == is_sidebar)
-                .count()
-                > max_visible
+                .position(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
             {
-                if let Some(oldest) = self
-                    .app_toasts
-                    .iter()
-                    .position(|item| self.sidebar_toast_ids.contains(&item.id) == is_sidebar)
-                {
-                    let removed = self.app_toasts.remove(oldest);
-                    self.sidebar_toast_ids.remove(&removed.id);
-                } else {
-                    break;
-                }
+                let removed = self.app_toasts.remove(oldest);
+                self.sidebar_toast_ids.remove(&removed.id);
+            } else {
+                break;
             }
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {

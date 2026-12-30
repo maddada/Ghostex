@@ -1033,9 +1033,13 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
-                // Beside a button they get one line each, ending in …, until the toast is hovered.
-                let has_button = matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
-                let line = |line: gpui::Div| match (hovered, has_button) {
+                // Beside an inline button they get one line each, ending in …, until the toast is
+                // hovered. Inside the sidebar, Undo sits on a bottom row (`action_below`), so the
+                // title and detail keep full card width and wrap normally.
+                let action_below = self.action_below.get();
+                let has_inline_button =
+                    !action_below && matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
+                let line = |line: gpui::Div| match (hovered, has_inline_button) {
                     (true, _) => line,
                     (false, true) => one_line(line),
                     // Only a raw error is longer, which would reach past the window's top.
@@ -1066,7 +1070,6 @@ impl Render for GpuiAppToastWindow {
                             )
                             .child(Self::render_switch_request_countdown_bar(toast, sr, light))
                         } else {
-                            let action_below = self.action_below.get();
                             let undo_word = match &toast.action {
                                 Some(GpuiAppToastAction::ChatUndo(undo)) => {
                                     Some(self.render_chat_undo_word(
