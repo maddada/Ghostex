@@ -119,6 +119,25 @@
     removeEventListener('touchmove', stopScrolling, PINNED);
     if (held && !held.touched && held.y > 0) scrollBack(held.y);
   };
+  const flushScroll = () => {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    if (!scrollUrl || holding || restoring) return;
+    const y = Math.round(scrollY);
+    if (y === savedY) return;
+    savedY = y;
+    const body = JSON.stringify({ y });
+    try {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', scrollUrl, false);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.send(body);
+      return;
+    } catch (_) {}
+    if (navigator.sendBeacon && navigator.sendBeacon(scrollUrl, body)) return;
+    fetch(scrollUrl, { method: 'POST', body, keepalive: true }).catch(() => {});
+  };
+
   Object.defineProperty(window, '__ghostexPageScroll', {
     value: Object.freeze({
       hold() {
@@ -133,6 +152,7 @@
         setTimeout(() => { if (holding) release(); }, 15000);
       },
       release,
+      flush: flushScroll,
     }),
   });
 

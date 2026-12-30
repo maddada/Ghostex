@@ -151,6 +151,61 @@ pub(crate) fn in_flight_page_actions(chat_machine_id: &str, cx: &App) -> Vec<Val
         .collect()
 }
 
+#[cfg(not(ghostex_web))]
+fn action_closes_page(action: &PendingAction, page_id: &str, machine_id: Option<&str>) -> bool {
+    if action.failure.is_some() {
+        return false;
+    }
+    let closes = matches!(
+        action.kind,
+        PendingActionKind::PageSend
+            | PendingActionKind::PageArchive
+            | PendingActionKind::PageChange
+            | PendingActionKind::PageDismiss
+            | PendingActionKind::PageSnooze
+    );
+    if !closes {
+        return false;
+    }
+    let Some(action_page_id) = action
+        .id
+        .rsplit('\u{1f}')
+        .next()
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let target_machine = machine_id.unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    action_page_id.eq_ignore_ascii_case(page_id)
+        && machine_matches(action.machine_id.as_deref(), target_machine)
+}
+
+/// Whether a Live page's answers or close action (Send, Archive, Ask for changes, Dismiss, Snooze)
+/// are currently waiting in the in-memory pending actions queue (including during the Unsend
+/// window or while a remote computer is offline).
+#[cfg(not(ghostex_web))]
+pub(crate) fn page_answers_wait(page_id: &str, machine_id: Option<&str>, cx: &App) -> bool {
+    let Some(queue) = cx.try_global::<PendingActions>() else {
+        return false;
+    };
+    queue
+        .queued
+        .iter()
+        .any(|queued| action_closes_page(&queued.action, page_id, machine_id))
+}
+
+/// Same check against the persisted `pendingActions` store on disk, used during startup restore
+/// before `attach()` finishes loading the queue asynchronously.
+#[cfg(not(ghostex_web))]
+pub(crate) fn page_answers_wait_on_disk(page_id: &str, machine_id: Option<&str>) -> bool {
+    scan_record_raw(STORE, KEY_PREFIX, now_ms())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, raw)| serde_json::from_str::<PendingAction>(&raw).ok())
+        .filter(|action| !action.needs_a_new_click())
+        .any(|action| action_closes_page(&action, page_id, machine_id))
+}
+
 /// What an open chat hears when a page's action is queued. `undo_ms` is how long it can be taken
 /// back, for the chat whose Catch up shows its Undo.
 fn pending_chat_action(action: &PendingAction, page_id: &str, undo_ms: i64) -> Option<Value> {
@@ -1441,4 +1496,72 @@ fn publish(cx: &mut App) {
             app.update(cx, |_, cx| cx.notify());
         }
     });
+}
+
+#[cfg(all(test, not(ghostex_web)))]
+mod tests {
+    use super::*;
+
+    fn sample_action(
+        id: &str,
+        kind: PendingActionKind,
+        machine_id: Option<&str>,
+        failure: Option<&str>,
+    ) -> PendingAction {
+        PendingAction {
+            id: id.to_string(),
+            kind,
+            subject: "Review".to_string(),
+            machine_id: machine_id.map(str::to_string),
+            url: "http://127.0.0.1:58744/visual/abc/answers".to_string(),
+            body: "{}".to_string(),
+            created_at_ms: 1,
+            attempts: 0,
+            failure: failure.map(str::to_string),
+            waits: None,
+        }
+    }
+
+    #[test]
+    fn action_closes_page_matches_pending_page_actions_and_ignores_others() {
+        let send_local = sample_action(
+            "page\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::PageSend,
+            None,
+            None,
+        );
+        assert!(action_closes_page(&send_local, "0123ABCD", None));
+        assert!(action_closes_page(&send_local, "0123abcd", Some("local")));
+        assert!(!action_closes_page(&send_local, "0123abcd", Some("mac16")));
+        assert!(!action_closes_page(&send_local, "deadbeef", None));
+
+        let dismiss_remote = sample_action(
+            "pageMenu\u{1f}mac16\u{1f}0123abcd",
+            PendingActionKind::PageDismiss,
+            Some("mac16"),
+            None,
+        );
+        assert!(action_closes_page(
+            &dismiss_remote,
+            "0123abcd",
+            Some("mac16")
+        ));
+        assert!(!action_closes_page(&dismiss_remote, "0123abcd", None));
+
+        let failed = sample_action(
+            "page\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::PageSend,
+            None,
+            Some("offline"),
+        );
+        assert!(!action_closes_page(&failed, "0123abcd", None));
+
+        let share = sample_action(
+            "share\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::ShareLink,
+            None,
+            None,
+        );
+        assert!(!action_closes_page(&share, "0123abcd", None));
+    }
 }

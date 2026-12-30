@@ -326,7 +326,7 @@ impl CardFrame {
         self
     }
 
-    pub(super) fn track_scroll(mut self, scroll: ScrollHandle) -> Self {
+    pub(crate) fn track_scroll(mut self, scroll: ScrollHandle) -> Self {
         self.scroll = Some(scroll);
         self
     }

@@ -41,6 +41,9 @@ const FADE_STEPS: usize = 22;
 pub(crate) struct ReadOn {
     handle: ScrollHandle,
     more: Rc<Cell<bool>>,
+    /// One-shot vertical scroll position (pixels from top) to restore after a restart once layout
+    /// knows the card's scrollable height.
+    restore_y: Rc<Cell<Option<f32>>>,
 }
 
 /// What lies under a [`ReadOn`]'s text, which it fades into.
@@ -101,8 +104,25 @@ impl ReadOn {
 
     /// Back to the first line, for the next thing it shows.
     pub(crate) fn to_top(&self) {
+        self.restore_y.set(None);
         self.handle.set_offset(gpui::point(px(0.0), px(0.0)));
         self.more.set(false);
+    }
+
+    /// Current vertical scroll position in pixels from the top.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn scroll_y(&self) -> f32 {
+        (-f32::from(self.handle.offset().y)).max(0.0)
+    }
+
+    /// Restores a saved scroll position as soon as the scrolled card lays out.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn restore_scroll_y(&self, y: f32) {
+        if y.is_finite() && y > 0.5 {
+            self.restore_y.set(Some(y));
+        } else {
+            self.restore_y.set(None);
+        }
     }
 
     fn scrolled(
@@ -132,10 +152,28 @@ impl ReadOn {
 
     /// Looks after each layout whether it goes on below, and draws again when that changed.
     fn watch(&self, edge: Pixels, redraw: impl Fn(&mut gpui::App) + 'static) -> AnyElement {
-        let (handle, more) = (self.handle.clone(), self.more.clone());
+        let (handle, more, restore_y) = (
+            self.handle.clone(),
+            self.more.clone(),
+            self.restore_y.clone(),
+        );
         let redraw = Rc::new(redraw);
         gpui::canvas(
             move |_, _, cx| {
+                if let Some(target) = restore_y.get() {
+                    let max_y = f32::from(handle.max_offset().y);
+                    if max_y > 0.5 {
+                        restore_y.set(None);
+                        let current_y = (-f32::from(handle.offset().y)).max(0.0);
+                        // Respect the reader if they already scrolled before restore fired.
+                        if current_y < 1.0 {
+                            let y = target.min(max_y).max(0.0);
+                            handle.set_offset(gpui::point(px(0.0), px(-y)));
+                            let redraw = redraw.clone();
+                            cx.defer(move |cx| redraw(cx));
+                        }
+                    }
+                }
                 let below = handle.max_offset().y + handle.offset().y > edge;
                 if more.replace(below) != below {
                     let redraw = redraw.clone();

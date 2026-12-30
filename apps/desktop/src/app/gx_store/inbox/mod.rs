@@ -466,6 +466,8 @@ impl GhostexGpuiApp {
             open.change().sync(&list);
         }
         self.let_go_of_answered_notice();
+        #[cfg(not(ghostex_web))]
+        self.try_restore_open_inbox_reading(cx);
         self.refresh_open_inbox_projects_menu();
         cx.notify();
     }

@@ -109,6 +109,12 @@ pub(crate) struct CoordinatorBoardView {
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
+    /// Scroll handle of the open floating Inbox card's body (`dock_ask_modal.rs`).
+    pub(in crate::app::native_chat) dock_modal_scroll: gpui::ScrollHandle,
+    /// One-shot vertical scroll position (pixels from top) to restore on the floating Inbox card
+    /// after a restart once layout computes its scrollable height.
+    pub(in crate::app::native_chat) dock_modal_restore_scroll_y:
+        std::rc::Rc<std::cell::Cell<Option<f32>>>,
     /// Read message was pressed on this Being built page, at this time: its panel opens once the
     /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
     pub(in crate::app::native_chat) being_built_asked: Option<(String, web_time::Instant)>,

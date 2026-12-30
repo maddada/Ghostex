@@ -322,6 +322,8 @@ impl GhostexGpuiApp {
                 media_gen_takeover: None,
                 achievements_takeover: None,
                 live_pages_takeover: None,
+                #[cfg(not(ghostex_web))]
+                pending_open_reading_restore: None,
                 sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),
@@ -734,6 +736,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                #[cfg(not(ghostex_web))]
+                this.start_reopen_open_reading(cx);
                 #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
                 crate::app::islands::control::listen(window, cx);
             }

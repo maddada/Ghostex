@@ -87,6 +87,30 @@ pub(in crate::app::native_inbox) struct ReplyBox {
     _events: Subscription,
 }
 
+/// What [`InboxPage`] captures of an open Inbox card / Catch up item before a restart, so it can
+/// reopen at the exact same scroll position, ticks, and unsent reply/comment text (never secrets).
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InboxRunUiSnapshot {
+    pub(crate) scroll_y: f32,
+    pub(crate) wants_full: bool,
+    pub(crate) reply_write: Option<InboxWrite>,
+    pub(crate) reply_text: Option<String>,
+    pub(crate) tick_labels: Vec<String>,
+}
+
+/// Pending UI state to restore on the matching Inbox item once it draws after a restart.
+#[cfg(not(ghostex_web))]
+#[derive(Clone, Debug)]
+pub(crate) struct PendingInboxRunUiRestore {
+    pub(crate) item_key: String,
+    pub(crate) scroll_y: f32,
+    pub(crate) wants_full: bool,
+    pub(crate) reply_write: Option<InboxWrite>,
+    pub(crate) reply_text: Option<String>,
+    pub(crate) tick_labels: Vec<String>,
+}
+
 /// What the page itself keeps of the run it draws.
 #[derive(Default)]
 pub(in crate::app::native_inbox) struct RunView {
@@ -106,6 +130,15 @@ pub(in crate::app::native_inbox) struct RunView {
     drafts: HashMap<(String, InboxWrite), String>,
     /// The answers ticked where several can be.
     ticks: BTreeSet<usize>,
+    /// Scroll handle for the floating notice card's body (`floating.rs`).
+    card_scroll: ScrollHandle,
+    /// One-shot vertical scroll offset (pixels from top) restored after a restart on the floating
+    /// notice card once layout knows its scrollable height.
+    restore_card_scroll_y: Rc<Cell<Option<f32>>>,
+    /// One-shot UI state (ticks, reply box text, scroll, full-page mode) restored on the reopened
+    /// item after a restart.
+    #[cfg(not(ghostex_web))]
+    pending_restore: Option<PendingInboxRunUiRestore>,
     snooze_button: MenuOwner,
     more_button: MenuOwner,
     /// What was on the page under the floating card, for its glass.
@@ -128,6 +161,73 @@ pub(in crate::app::native_inbox) struct RunView {
 }
 
 impl InboxPage {
+    /// The Live page browser currently mounted in Inbox Catch up, if any (for quit flush).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_live_page_surface(&self) -> Option<Entity<crate::app::element::CefSurface>> {
+        self.run_view.live.surface()
+    }
+
+    /// Captures scroll position, ticked choices, full-page mode, and any non-secret reply/comment
+    /// draft for the currently open Inbox item (for reopening at the same spot after a restart).
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn open_run_ui_snapshot(&self, cx: &gpui::App) -> InboxRunUiSnapshot {
+        let floats = self.run_floats(cx);
+        let scroll_y = if floats {
+            (-f32::from(self.run_view.card_scroll.offset().y)).max(0.0)
+        } else {
+            self.deck.text.scroll_y()
+        };
+        let (reply_write, reply_text) = if let Some(reply) = &self.run_view.reply {
+            let text = reply.input.read(cx).value().to_string();
+            (Some(reply.write), Some(text))
+        } else if let Some(run) = self.run(cx)
+            && let Some(InboxStepId(key)) = run.current()
+        {
+            // Also keep an unsent draft put aside for the current item, if any.
+            let found = [InboxWrite::Reply, InboxWrite::Comment]
+                .into_iter()
+                .find_map(|write| {
+                    self.run_view
+                        .drafts
+                        .get(&(key.clone(), write))
+                        .filter(|words| !words.is_empty())
+                        .map(|words| (write, words.clone()))
+                });
+            match found {
+                Some((write, words)) => (Some(write), Some(words)),
+                None => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        let tick_labels = self
+            .run(cx)
+            .and_then(|run| self.run_item(&run))
+            .map(|(_, row)| self.run_picks(&row))
+            .unwrap_or_default();
+        InboxRunUiSnapshot {
+            scroll_y,
+            wants_full: self.run_view.wants_full,
+            reply_write,
+            reply_text,
+            tick_labels,
+        }
+    }
+
+    /// Stages UI state to restore once the reopened Inbox item draws after a restart.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn stage_run_ui_restore(&mut self, restore: PendingInboxRunUiRestore) {
+        if let (Some(write), Some(text)) = (restore.reply_write, restore.reply_text.as_ref()) {
+            if !text.is_empty() {
+                self.run_view
+                    .drafts
+                    .insert((restore.item_key.clone(), write), text.clone());
+            }
+        }
+        self.run_view.wants_full = restore.wants_full;
+        self.run_view.pending_restore = Some(restore);
+    }
+
     pub(super) fn run(&self, cx: &gpui::App) -> Option<Rc<InboxRun>> {
         self.app.upgrade()?.read(cx).inbox_run()
     }
@@ -384,6 +484,40 @@ impl InboxPage {
         self.run_view.came = Some(Instant::now());
         self.run_view.asks = None;
         self.run_view.ticks.clear();
+        self.run_view
+            .card_scroll
+            .set_offset(gpui::point(px(0.0), px(0.0)));
+        self.run_view.restore_card_scroll_y.set(None);
+        #[cfg(not(ghostex_web))]
+        if let Some(pending) = self.run_view.pending_restore.take() {
+            if run.current().is_some_and(|on| on.0 == pending.item_key) {
+                if let Some((_, row)) = self.run_item(run) {
+                    if !pending.tick_labels.is_empty() {
+                        let choices = row["choices"].as_array().into_iter().flatten();
+                        self.run_view.ticks = choices
+                            .enumerate()
+                            .filter(|(_, choice)| {
+                                pending
+                                    .tick_labels
+                                    .iter()
+                                    .any(|label| choice["label"] == label.as_str())
+                            })
+                            .map(|(place, _)| place)
+                            .collect();
+                    }
+                }
+                self.run_view.wants_full = pending.wants_full;
+                if pending.scroll_y > 0.5 {
+                    if self.run_floats(cx) {
+                        self.run_view
+                            .restore_card_scroll_y
+                            .set(Some(pending.scroll_y));
+                    } else {
+                        self.deck.text.restore_scroll_y(pending.scroll_y);
+                    }
+                }
+            }
+        }
         self.run_view.reveal.set(true);
         self.put_secret_aside(cx);
         self.take_keyboard_after_draw(window, cx);

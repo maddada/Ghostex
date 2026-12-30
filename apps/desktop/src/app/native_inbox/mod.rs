@@ -36,6 +36,8 @@ pub(crate) use page_actions::PageAnswerChange;
 #[cfg(not(ghostex_web))]
 pub(crate) use page_actions::import_page_answers;
 pub(crate) use rows::{is_notice, row_icon};
+#[cfg(not(ghostex_web))]
+pub(crate) use run::PendingInboxRunUiRestore;
 
 #[cfg(not(ghostex_web))]
 use ghostex_gx_core::SessionKey;

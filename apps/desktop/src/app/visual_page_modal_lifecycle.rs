@@ -476,6 +476,8 @@ impl GhostexGpuiApp {
         message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         let text = |key: &str| {
             message
                 .get(key)

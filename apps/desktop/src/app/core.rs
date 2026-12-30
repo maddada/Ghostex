@@ -417,6 +417,11 @@ pub struct GhostexGpuiApp {
         Option<Entity<crate::app::native_achievements::AchievementsPage>>,
     /// The Live pages place while its takeover is on (app/native_live_pages/).
     pub(crate) live_pages_takeover: Option<Entity<crate::app::native_live_pages::LivePagesPage>>,
+    /// One-shot startup restore of whatever Live page or Inbox card was open in front when Ghostex
+    /// last closed (app/reopen_open_reading.rs).
+    #[cfg(not(ghostex_web))]
+    pub(crate) pending_open_reading_restore:
+        Option<crate::app::reopen_open_reading::PendingReadingRestore>,
     /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
     pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
