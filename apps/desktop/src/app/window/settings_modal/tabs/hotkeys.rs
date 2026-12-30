@@ -622,12 +622,9 @@ impl HotkeysTab {
                         RowCardTone::Warning,
                         INPUT_SOURCE_TITLE,
                     )
-                    .body(format!(
-                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
-                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
-                    ))
+                    .body(ghostex_i18n::tr_args("macOS uses {hotkey} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.", &[("hotkey", &super::super::fields::format_hotkey_label("ctrl+alt+space")), ("fallback", &fallback)]))
                     .action(NoticeAction::primary(
-                        format!("Use {fallback}"),
+                        ghostex_i18n::tr_args("Use {fallback}", &[("fallback", &fallback)]),
                         bind_press(cx, |page: &mut Self, _window, cx| {
                             page.hotkey_recorded("toggleDictation", "ctrl+alt+d".to_string(), cx);
                         }),

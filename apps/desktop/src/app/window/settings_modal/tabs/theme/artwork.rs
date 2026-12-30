@@ -725,9 +725,7 @@ impl ThemeTab {
         settings_section(
             &p,
             "Artwork",
-            Some(SharedString::from(format!(
-                "Painted behind the sidebar and the work area in {mode} mode, with any theme. Pick None to see through the window with Window transparency."
-            ))),
+            Some(SharedString::from(ghostex_i18n::tr(if self.store.read(cx).setup_light() { "Painted behind the sidebar and the work area in light mode, with any theme. Pick None to see through the window with Window transparency." } else { "Painted behind the sidebar and the work area in dark mode, with any theme. Pick None to see through the window with Window transparency." }).to_string())),
             Some(pager),
             rows,
         )

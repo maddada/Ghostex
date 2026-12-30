@@ -491,7 +491,11 @@ pub(crate) fn render_editor(
         if editor.name_placeholder != Some(action_type) {
             editor.name_placeholder = Some(action_type);
             name_state.update(cx, |input, cx| {
-                input.set_placeholder(placeholder, window, cx)
+                input.set_placeholder(
+                    crate::app::window::native_modal_kit::tr_text(placeholder),
+                    window,
+                    cx,
+                )
             });
         }
         if focus_name {

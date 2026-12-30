@@ -466,7 +466,10 @@ impl ThemeCx {
     /// already shows is "More <title> settings", as on the General pages (`GeneralCx::section_title`).
     pub(super) fn section_title(&self, anchor: &str, title: &str) -> String {
         if self.flags_pass && self.shown_above_fold.iter().any(|shown| shown == anchor) {
-            format!("More {title} settings")
+            ghostex_i18n::tr_args(
+                "More {title} settings",
+                &[("title", ghostex_i18n::tr(title))],
+            )
         } else {
             title.to_string()
         }
@@ -710,22 +713,11 @@ impl ThemeTab {
         let previewing = auto && light != crate::app::helpers::real_system_uses_light_appearance();
         let title = if light { "Light setup" } else { "Dark setup" };
         let description = if previewing {
-            format!(
-                "Showing your {} look while you change it. Ghostex goes back to your computer\u{2019}s {} mode when you flip back or leave Themes.",
-                if light { "light" } else { "dark" },
-                if light { "dark" } else { "light" },
-            )
+            ghostex_i18n::tr(if light { "Showing your light look while you change it. Ghostex goes back to your computer’s dark mode when you flip back or leave Themes." } else { "Showing your dark look while you change it. Ghostex goes back to your computer’s light mode when you flip back or leave Themes." }).to_string()
         } else if auto {
-            format!(
-                "Everything on this page is your {} look. Fonts and sizes are shared by both setups.",
-                if light { "light" } else { "dark" },
-            )
+            ghostex_i18n::tr(if light { "Everything on this page is your light look. Fonts and sizes are shared by both setups." } else { "Everything on this page is your dark look. Fonts and sizes are shared by both setups." }).to_string()
         } else {
-            format!(
-                "Ghostex uses {}, so everything on this page is your {} look. Fonts and sizes are shared by both setups.",
-                if light { "Light" } else { "Dark" },
-                if light { "light" } else { "dark" },
-            )
+            ghostex_i18n::tr(if light { "Ghostex uses Light, so everything on this page is your light look. Fonts and sizes are shared by both setups." } else { "Ghostex uses Dark, so everything on this page is your dark look. Fonts and sizes are shared by both setups." }).to_string()
         };
         let editor = self.pop_up.is_none().then(|| {
             super::super::fields::settings_sized_button(

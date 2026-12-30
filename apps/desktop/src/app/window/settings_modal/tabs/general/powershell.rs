@@ -198,7 +198,10 @@ impl GeneralTab {
             (
                 ListItemStatus::Neutral,
                 match progress {
-                    Some(progress) => format!("Installing PowerShell 7… {progress}"),
+                    Some(progress) => ghostex_i18n::tr_args(
+                        "Installing PowerShell 7… {progress}",
+                        &[("progress", &progress)],
+                    ),
                     None => "Installing PowerShell 7…".to_string(),
                 },
             )
@@ -206,9 +209,7 @@ impl GeneralTab {
             (
                 ListItemStatus::Success,
                 match text(&tool, "version") {
-                    Some(version) => format!(
-                        "PowerShell {version} is installed. New terminals use it; terminals that are already open keep their shell."
-                    ),
+                    Some(version) => ghostex_i18n::tr_args("PowerShell {version} is installed. New terminals use it; terminals that are already open keep their shell.", &[("version", &version)]),
                     None => "PowerShell 7 is installed. New terminals use it; terminals that are already open keep their shell.".to_string(),
                 },
             )
@@ -217,15 +218,26 @@ impl GeneralTab {
                 .as_str()
                 .filter(|status| *status == "failed")
                 .and_then(|_| text(&tool["job"], "error"))
-                .map(|error| format!(" The last install failed: {error}"))
+                .map(|error| {
+                    format!(
+                        " {}",
+                        ghostex_i18n::tr_args(
+                            "The last install failed: {error}",
+                            &[("error", &error)]
+                        )
+                    )
+                })
                 .unwrap_or_default();
             let blocker = text(&tool, "unavailableReason")
-                .map(|reason| format!(" {reason}"))
+                .map(|reason| format!(" {}", ghostex_i18n::tr(reason)))
                 .unwrap_or_default();
             (
                 ListItemStatus::Warning,
                 format!(
-                    "Recommended. Your terminals use Windows PowerShell 5.1 until PowerShell 7 is installed; nothing breaks in the meantime. New terminals switch to it right after the install, and terminals that are already open keep their shell.{blocker}{failure}"
+                    "{}{blocker}{failure}",
+                    ghostex_i18n::tr(
+                        "Recommended. Your terminals use Windows PowerShell 5.1 until PowerShell 7 is installed; nothing breaks in the meantime. New terminals switch to it right after the install, and terminals that are already open keep their shell."
+                    )
                 ),
             )
         };

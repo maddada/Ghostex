@@ -189,7 +189,11 @@ impl BrowserProfiles {
         self.editing = Some(profile.id);
         let (name, placeholder) = (profile.name.clone(), profile.default_label.clone());
         self.name.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx);
+            input.set_placeholder(
+                crate::app::window::native_modal_kit::tr_text(placeholder),
+                window,
+                cx,
+            );
             input.set_value(name, window, cx);
             input.focus(window, cx);
         });
@@ -260,12 +264,12 @@ impl BrowserProfiles {
 
     fn used_by_line(profile: &ProfileRow) -> String {
         let used = if profile.used_by.is_empty() {
-            "No open pages use it".to_string()
+            ghostex_i18n::tr("No open pages use it").to_string()
         } else {
-            format!("Used by {}", profile.used_by.join(", "))
+            ghostex_i18n::tr_args("Used by {pages}", &[("pages", &profile.used_by.join(", "))])
         };
         if profile.is_default {
-            format!("Default profile · {used}")
+            ghostex_i18n::tr_args("Default profile · {used}", &[("used", &used)])
         } else {
             used
         }
@@ -442,9 +446,9 @@ impl BrowserProfiles {
         let description = if profile.used_by.is_empty() {
             "Its cookies, sign-ins and history are removed. This can't be undone.".to_string()
         } else {
-            format!(
-                "Still used by {}. Those pages move to the Default profile, and this profile's cookies, sign-ins and history are removed.",
-                profile.used_by.join(", ")
+            ghostex_i18n::tr_args(
+                "Still used by {pages}. Those pages move to the Default profile, and this profile's cookies, sign-ins and history are removed.",
+                &[("pages", &profile.used_by.join(", "))],
             )
         };
         let focus = self.confirm_focus.clone();
@@ -452,7 +456,7 @@ impl BrowserProfiles {
             p,
             SettingsDialogSpec::new(
                 "browser-profile-delete-dialog",
-                format!("Delete {}?", profile.label),
+                ghostex_i18n::tr_args("Delete {label}?", &[("label", &profile.label)]),
             )
             .width(400.0)
             .spacing(20.0, 16.0)

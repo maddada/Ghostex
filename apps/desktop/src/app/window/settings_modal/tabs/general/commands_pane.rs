@@ -39,10 +39,11 @@ pub(super) fn commands_pane_rows(
             options.insert(
                 1,
                 SettingOption {
-                    label: format!(
-                        "After {delay} {}",
-                        if delay == "1" { "second" } else { "seconds" }
-                    ),
+                    label: if delay == "1" {
+                        ghostex_i18n::tr("After 1 second").to_string()
+                    } else {
+                        ghostex_i18n::tr_args("After {count} seconds", &[("count", &delay)])
+                    },
                     value: delay.clone(),
                 },
             );

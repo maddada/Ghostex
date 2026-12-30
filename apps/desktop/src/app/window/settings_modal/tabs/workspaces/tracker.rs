@@ -145,19 +145,23 @@ impl WorkspacesTab {
         let team = answer["team"].as_bool() == Some(true);
         let can_edit = answer["canEdit"].as_bool() != Some(false);
         let source = answer["source"].as_str().unwrap_or_default();
-        let mut description = String::from(
+        let mut description = String::from(ghostex_i18n::tr(
             "Pick one. Create ticket, the Issues view, Link to and the cards use it, and so does the Slack flow for a team.",
-        );
-        if team && !can_edit {
-            description.push_str(" Only the team's owners can change it.");
+        ));
+        let who_picked = if team && !can_edit {
+            "Only the team's owners can change it."
         } else if team {
-            description.push_str(" It is set for the whole team.");
+            "It is set for the whole team."
+        } else if source == "default" && tracker == "linear" {
+            "Not picked yet, so Linear (a Linear key is set)."
         } else if source == "default" {
-            description.push_str(if tracker == "linear" {
-                " Not picked yet, so Linear (a Linear key is set)."
-            } else {
-                " Not picked yet, so GitHub (no Linear key is set)."
-            });
+            "Not picked yet, so GitHub (no Linear key is set)."
+        } else {
+            ""
+        };
+        if !who_picked.is_empty() {
+            description.push(' ');
+            description.push_str(ghostex_i18n::tr(who_picked));
         }
         // An older gxserver sends no `trackers`: Linear and GitHub.
         let offered: Vec<String> = answer["trackers"]
@@ -233,8 +237,9 @@ impl WorkspacesTab {
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
                 .map(str::to_string);
-            let description = format!(
-                "To show GitHub Projects, run `{command}` in a terminal, then reopen this page."
+            let description = ghostex_i18n::tr_args(
+                "To show GitHub Projects, run `{command}` in a terminal, then reopen this page.",
+                &[("command", &command)],
             );
             rows.push(setting_row(
                 p,
@@ -247,11 +252,11 @@ impl WorkspacesTab {
                     .gap(px(12.0))
                     .items_center()
                     .justify_end()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(static_note(p, format!("Run {command}"), false)),
-                    )
+                    .child(div().min_w_0().child(static_note(
+                        p,
+                        ghostex_i18n::tr_args("Run {command}", &[("command", &command)]),
+                        false,
+                    )))
                     .child(settings_button(
                         p,
                         SharedString::from(format!(

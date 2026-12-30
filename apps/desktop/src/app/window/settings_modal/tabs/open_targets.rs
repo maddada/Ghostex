@@ -337,18 +337,20 @@ impl OpenTargetsTab {
     ) {
         let label = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Name")
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Name"))
                 .default_value(label)
         });
         let command = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Command")
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Command"))
                 .default_value(command)
         });
         let args = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 12)
-                .placeholder("Optional arguments, one per line")
+                .placeholder(crate::app::window::native_modal_kit::tr_text(
+                    "Optional arguments, one per line",
+                ))
                 .default_value(args)
         });
         fn notify<E>(
@@ -599,7 +601,13 @@ impl Render for OpenTargetsTab {
                         target.label.clone(),
                         is_available && !hidden.contains(&target.id),
                         !is_available,
-                        Some(format!("Install {} to enable this option.", target.label).into()),
+                        Some(
+                            ghostex_i18n::tr_args(
+                                "Install {name} to enable this option.",
+                                &[("name", &target.label)],
+                            )
+                            .into(),
+                        ),
                         move |page: &mut Self, checked, _window, cx| {
                             page.set_target_visible(&target_id, checked, cx);
                         },
@@ -611,7 +619,11 @@ impl Render for OpenTargetsTab {
                         None,
                         Some(open_target_icon(&p, &target.id)),
                         target.label.clone(),
-                        Some(div().child(detail).into_any_element()),
+                        Some(
+                            div()
+                                .child(crate::app::window::native_modal_kit::tr_text(detail))
+                                .into_any_element(),
+                        ),
                         Some(switch.into_any_element()),
                     );
                     toggle_from_row(

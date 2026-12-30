@@ -202,7 +202,10 @@ impl AboutTab {
             ),
             TelemetryPreviewState::Failed(error) => (
                 None,
-                format!("Could not load live preview from gxserver: {error}"),
+                ghostex_i18n::tr_args(
+                    "Could not load live preview from gxserver: {error}",
+                    &[("error", &error)],
+                ),
                 None,
             ),
             TelemetryPreviewState::Loaded(value) => {
@@ -717,7 +720,10 @@ impl Render for AboutTab {
                                         .text_size(px(13.0))
                                         .line_height(px(20.0))
                                         .text_color(hsla(p.muted))
-                                        .child(format!("Version {APP_VERSION}")),
+                                        .child(ghostex_i18n::tr_args(
+                                            "Version {version}",
+                                            &[("version", &APP_VERSION)],
+                                        )),
                                 ),
                         ),
                 )

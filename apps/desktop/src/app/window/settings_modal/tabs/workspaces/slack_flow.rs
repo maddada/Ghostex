@@ -276,7 +276,7 @@ impl WorkspacesTab {
             if workspace_name.is_empty() || crate::app::screenshot_mode::screenshot_mode_on() {
                 "Team flow".to_string()
             } else {
-                format!("{workspace_name} · Team flow")
+                ghostex_i18n::tr_args("{name} · Team flow", &[("name", &workspace_name)])
             };
         settings_section(
             p,
@@ -412,13 +412,23 @@ impl WorkspacesTab {
                     RowSpec::new(format!("#{channel}"))
                         .dependent()
                         .readout(format!(
-                            "{} · Linear team {}",
+                            "{} · {}",
                             if repo.is_empty() {
-                                "ask each time"
+                                ghostex_i18n::tr("ask each time")
                             } else {
                                 &repo
                             },
-                            if team.is_empty() { "default" } else { &team },
+                            ghostex_i18n::tr_args(
+                                "Linear team {team}",
+                                &[(
+                                    "team",
+                                    if team.is_empty() {
+                                        ghostex_i18n::tr("default")
+                                    } else {
+                                        &team
+                                    }
+                                )]
+                            )
                         ))
                 },
                 None,
@@ -657,8 +667,9 @@ impl WorkspacesTab {
                         ButtonVariant::Outline,
                         locked || !changed || too_long,
                         too_long.then(|| {
-                            SharedString::from(format!(
-                                "At most {MAX_INSTRUCTIONS_CHARS} characters."
+                            SharedString::from(ghostex_i18n::tr_args(
+                                "At most {count} characters.",
+                                &[("count", &MAX_INSTRUCTIONS_CHARS.to_string())],
                             ))
                         }),
                         move |page: &mut Self, _window, cx| {

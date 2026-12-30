@@ -158,7 +158,7 @@ impl GeneralTab {
             status.is_some_and(|status| !matches!(status, "installed" | "notInstalled" | "failed"));
         let available = runtime["canReinstall"].as_bool() == Some(true);
         let unavailable: SharedString = if busy {
-            format!("{TITLE} is being installed.").into()
+            ghostex_i18n::tr_args("{name} is being installed.", &[("name", &TITLE)]).into()
         } else {
             "This build does not provide a reinstallable remote component.".into()
         };
@@ -215,7 +215,7 @@ impl GeneralTab {
                 None,
                 SizedButtonVariant::Ghost,
                 32.0,
-                Some(format!("Reinstall {TITLE}").into()),
+                Some(ghostex_i18n::tr_args("Reinstall {name}", &[("name", &TITLE)]).into()),
                 busy || !available,
                 Some(unavailable),
                 |page: &mut Self, _window, cx| {
@@ -234,9 +234,12 @@ impl GeneralTab {
                     None,
                     SizedButtonVariant::Ghost,
                     32.0,
-                    Some(format!("Uninstall {TITLE}").into()),
+                    Some(ghostex_i18n::tr_args("Uninstall {name}", &[("name", &TITLE)]).into()),
                     busy,
-                    Some(format!("{TITLE} is being installed.").into()),
+                    Some(
+                        ghostex_i18n::tr_args("{name} is being installed.", &[("name", &TITLE)])
+                            .into(),
+                    ),
                     |page: &mut Self, window, cx| {
                         let focus = cx.focus_handle();
                         focus.focus(window, cx);
@@ -264,7 +267,7 @@ impl GeneralTab {
                 {
                     Some(version) => full_value_tooltip(
                         div().id("cef-runtime-detail").child(detail(runtime)),
-                        format!("Version {version}"),
+                        ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
                     )
                     .into_any_element(),
                     None => div().child(detail(runtime)).into_any_element(),

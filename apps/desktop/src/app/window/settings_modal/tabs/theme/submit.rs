@@ -98,7 +98,7 @@ impl ThemeTab {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(value)
-                    .placeholder(placeholder)
+                    .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
             })
         };
         self.submit = SubmitForm {
@@ -320,7 +320,9 @@ impl ThemeTab {
                 muted("Taking a picture of your window\u{2026}".to_string()).into_any_element()
             }
             (Picture::Unavailable(reason), _) => muted(format!(
-                "{reason} You can add a screenshot to the issue yourself."
+                "{} {}",
+                ghostex_i18n::tr(reason),
+                ghostex_i18n::tr("You can add a screenshot to the issue yourself.")
             ))
             .into_any_element(),
             (Picture::None, false) => {
@@ -328,9 +330,9 @@ impl ThemeTab {
                 h_flex()
                     .gap(px(10.0))
                     .items_center()
-                    .child(div().flex_1().min_w_0().child(muted(format!(
-                        "Switch to {} first so the picture shows it.",
-                        theme.name
+                    .child(div().flex_1().min_w_0().child(muted(ghostex_i18n::tr_args(
+                        "Switch to {name} first so the picture shows it.",
+                        &[("name", &theme.name)],
                     ))))
                     .child(settings_sized_button(
                         p,

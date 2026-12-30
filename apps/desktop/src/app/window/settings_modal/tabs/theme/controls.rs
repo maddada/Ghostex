@@ -138,7 +138,7 @@ pub(super) fn subhead(
                 .text_color(hsla(p.foreground))
                 .child(step.to_string())
         }))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 

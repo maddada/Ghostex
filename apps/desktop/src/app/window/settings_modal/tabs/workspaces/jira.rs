@@ -131,7 +131,7 @@ impl WorkspacesTab {
                     .w(px(92.0))
                     .text_size(px(12.0))
                     .text_color(p.muted)
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(if known {
                 input
@@ -188,10 +188,19 @@ impl WorkspacesTab {
                 account
             };
             crate::app::screenshot_mode::masked_string(format!(
-                "Saved · {who} @ {saved_site}. Paste a new token to change it."
+                "{} {}",
+                ghostex_i18n::tr_args(
+                    "Saved · {who} @ {site}.",
+                    &[("who", &who), ("site", &saved_site)]
+                ),
+                ghostex_i18n::tr("Paste a new token to change it.")
             ))
         } else {
-            format!("Not set. Jira Cloud only. {TOKEN_HELP}")
+            format!(
+                "{} {}",
+                ghostex_i18n::tr("Not set. Jira Cloud only."),
+                ghostex_i18n::tr(TOKEN_HELP)
+            )
         };
         // Fields of their own until then: what is saved comes into the real ones as they are made.
         let stand_in = stand_in(at);

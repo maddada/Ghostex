@@ -262,7 +262,7 @@ impl ThemeTab {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value(initial)
-                .placeholder("Theme name")
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Theme name"))
         });
         let subscription = cx.subscribe_in(
             &input,
@@ -504,7 +504,7 @@ impl ThemeTab {
                 12.0,
                 22.0,
                 ButtonVariant::Outline,
-                Some(format!("{} options", theme.name).into()),
+                Some(ghostex_i18n::tr_args("{name} options", &[("name", &theme.name)]).into()),
                 false,
                 move |page: &mut Self, _window, cx| {
                     page.user_themes.menu = if page.saved_menu_open(&toggle_id)
@@ -683,7 +683,12 @@ impl ThemeTab {
                     .find(|theme| theme.id == id)
                     .map(|theme| theme.name.clone())
                     .unwrap_or_default();
-                return Some(self.name_row(p, format!("Rename {name}"), window, cx));
+                return Some(self.name_row(
+                    p,
+                    ghostex_i18n::tr_args("Rename {name}", &[("name", &name)]),
+                    window,
+                    cx,
+                ));
             }
             None => {}
         }
@@ -722,7 +727,7 @@ impl ThemeTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(settings_text_input(
                 p,

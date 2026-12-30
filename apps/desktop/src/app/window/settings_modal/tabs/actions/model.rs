@@ -183,7 +183,7 @@ impl CommandButton {
         };
         match self.target() {
             Some(target) => format!("{label} - {target}"),
-            None => format!("{label} - Not configured"),
+            None => ghostex_i18n::tr_args("{label} - Not configured", &[("label", &label)]),
         }
     }
 

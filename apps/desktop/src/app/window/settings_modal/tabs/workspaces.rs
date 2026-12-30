@@ -977,7 +977,7 @@ impl WorkspacesTab {
                                     .text_color(super::super::super::native_modal_kit::hsla(
                                         p.foreground,
                                     ))
-                                    .child(format!("Lives on {machine_label}")),
+                                    .child(ghostex_i18n::tr_args("Lives on {computer}", &[("computer", &machine_label)])),
                             ),
                     )
                     .child(
@@ -985,9 +985,7 @@ impl WorkspacesTab {
                             .text_size(px(11.5))
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
-                            .child(format!(
-                                "This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
-                            )),
+                            .child(ghostex_i18n::tr_args("This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {computer}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {computer} to edit them.", &[("computer", &machine_label)])),
                     ),
             )
             .child(settings_button(
@@ -1014,7 +1012,10 @@ impl WorkspacesTab {
             p,
             format!("workspace-remote-note-{workspace_id}"),
             RowSpec::new("Instructions & Claude connectors")
-                .readout(format!("On {machine_label}"))
+                .readout(ghostex_i18n::tr_args(
+                    "On {computer}",
+                    &[("computer", &machine_label)],
+                ))
                 .wide(),
             None,
             card.into_any_element(),
@@ -1054,7 +1055,7 @@ impl WorkspacesTab {
                 name => name,
             };
             let on = shown.contains(&other_id);
-            let title = format!("Show {other_name}'s Spaces");
+            let title = ghostex_i18n::tr_args("Show {name}'s Spaces", &[("name", &other_name)]);
             let target = workspace_id.clone();
             let current = shown.clone();
             let toggled = other_id.clone();
@@ -1082,8 +1083,9 @@ impl WorkspacesTab {
             let spec = if rows_are_coming() {
                 RowSpec::coming_row(rows.len())
             } else {
-                RowSpec::new(title).description(format!(
-                    "Mixes {other_name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {other_name}'s accounts and sign-ins."
+                RowSpec::new(title).description(ghostex_i18n::tr_args(
+                    "Mixes {name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {name}'s accounts and sign-ins.",
+                    &[("name", &other_name)],
                 ))
             };
             rows.push(setting_row(
@@ -1150,7 +1152,9 @@ impl WorkspacesTab {
             "Checking the key with Linear…".to_string()
         } else if configured {
             match self.key_accounts.get(workspace_id) {
-                Some(account) => format!("Saved · {account}"),
+                Some(account) => {
+                    ghostex_i18n::tr_args("Saved · {account}", &[("account", &account)])
+                }
                 None => "Saved. Paste a new key to replace it.".to_string(),
             }
         } else if is_default {

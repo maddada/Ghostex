@@ -154,7 +154,7 @@ fn terminal_config_actions(p: &SettingsPalette, cx: &mut Context<GeneralTab>) ->
                     .on_click(cx.listener(|page, _: &ClickEvent, _window, cx| {
                         post(page, json!({ "type": "openGhosttySettingsDocs" }), cx)
                     }))
-                    .child("Ghostty docs \u{2197}"),
+                    .child(ghostex_i18n::tr("Ghostty docs \u{2197}")),
             )
             .into_any_element(),
     );
@@ -613,8 +613,8 @@ fn behavior_section(
             g,
             s,
             "promptEditorBackend",
-            &format!("Editor for {ctrl_g} and $EDITOR prompts"),
-            &format!("Choose which editor new terminals use when {ctrl_g} asks the shell to edit prompt text."),
+            &ghostex_i18n::tr_args("Editor for {key} and $EDITOR prompts", &[("key", &ctrl_g)]),
+            &ghostex_i18n::tr_args("Choose which editor new terminals use when {key} asks the shell to edit prompt text.", &[("key", &ctrl_g)]),
             g.options("PROMPT_EDITOR_BACKEND_OPTIONS"),
             None,
             false,

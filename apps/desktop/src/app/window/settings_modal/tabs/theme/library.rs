@@ -150,8 +150,19 @@ impl Card {
 /// "Saved 3 Dec" from a saved theme's RFC 3339 time.
 fn saved_on(saved_at: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(saved_at)
-        .map(|at| format!("Saved {}", at.format("%-d %b")))
-        .unwrap_or_else(|_| "Saved".to_string())
+        .map(|at| {
+            ghostex_i18n::tr_args(
+                "Saved {day}",
+                &[(
+                    "day",
+                    &crate::app::window::settings_modal::fields::dates::date(
+                        at.with_timezone(&chrono::Local),
+                        "%-d %b",
+                    ),
+                )],
+            )
+        })
+        .unwrap_or_else(|_| ghostex_i18n::tr("Saved").to_string())
 }
 
 impl ThemeTab {
@@ -233,7 +244,7 @@ impl ThemeTab {
                 applied: applied.as_deref() == Some(theme.id.as_str()),
                 busy: busy.as_deref() == Some(theme.id.as_str()),
                 author: AUTHOR_BUILT_IN.to_string(),
-                byline: format!("by {AUTHOR_BUILT_IN}"),
+                byline: ghostex_i18n::tr_args("by {author}", &[("author", &AUTHOR_BUILT_IN)]),
                 description: theme.prompt.clone(),
                 credits: None,
                 dark: theme.dark,
@@ -256,7 +267,7 @@ impl ThemeTab {
                 key: format!("community-{}", theme.id),
                 name: theme.name.clone(),
                 author: theme.author.clone(),
-                byline: format!("by {}", theme.author),
+                byline: ghostex_i18n::tr_args("by {author}", &[("author", &theme.author)]),
                 description: theme.description.clone(),
                 credits: theme.credits.clone(),
                 dark: theme.dark,
@@ -573,7 +584,10 @@ impl ThemeTab {
                     );
                     library_note(
                         p,
-                        &format!("Community themes didn\u{2019}t load. {reason}"),
+                        &format!(
+                            "{} {reason}",
+                            ghostex_i18n::tr("Community themes didn’t load.")
+                        ),
                         Some(retry),
                     )
                 }
@@ -852,9 +866,16 @@ impl ThemeTab {
         let action = card.action.clone();
         let label = match &card.action {
             CardAction::SaveLook => "Save this look under Your themes".to_string(),
-            CardAction::Saved(_) => format!("Switch to {}", card.name),
-            _ if card.author.is_empty() => format!("Apply {}", card.name),
-            _ => format!("Apply {} by {}", card.name, card.author),
+            CardAction::Saved(_) => {
+                ghostex_i18n::tr_args("Switch to {name}", &[("name", &card.name)])
+            }
+            _ if card.author.is_empty() => {
+                ghostex_i18n::tr_args("Apply {name}", &[("name", &card.name)])
+            }
+            _ => ghostex_i18n::tr_args(
+                "Apply {name} by {author}",
+                &[("name", &card.name), ("author", &card.author)],
+            ),
         };
         v_flex()
             .id(SharedString::from(format!("theme-card-{}", card.key)))
@@ -913,11 +934,14 @@ impl ThemeTab {
                 .map(|theme| theme.name.clone())
         };
         let title = match &trying {
-            Some(name) => format!("Trying {name}"),
+            Some(name) => ghostex_i18n::tr_args("Trying {name}", &[("name", &name)]),
             None => "Trying a new look".to_string(),
         };
         let detail = match &kept_name {
-            Some(name) => format!("Your look, {name}, is kept until you choose."),
+            Some(name) => ghostex_i18n::tr_args(
+                "Your look, {name}, is kept until you choose.",
+                &[("name", &name)],
+            ),
             None => "Your look is kept until you choose.".to_string(),
         };
         let go_back = settings_sized_button(
@@ -934,7 +958,7 @@ impl ThemeTab {
             cx,
         );
         let keep_label = match &trying {
-            Some(name) => format!("Keep {name}"),
+            Some(name) => ghostex_i18n::tr_args("Keep {name}", &[("name", &name)]),
             None => "Keep this look".to_string(),
         };
         let keep = settings_sized_button(
@@ -973,14 +997,14 @@ impl ThemeTab {
                                 .text_size(px(13.0))
                                 .line_height(px(19.0))
                                 .text_color(hsla(p.foreground))
-                                .child(title),
+                                .child(crate::app::window::native_modal_kit::tr_text(title)),
                         )
                         .child(
                             div()
                                 .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
-                                .child(detail),
+                                .child(crate::app::window::native_modal_kit::tr_text(detail)),
                         ),
                 )
                 .child(go_back)
@@ -1191,7 +1215,9 @@ fn library_note(p: &SettingsPalette, text: &str, action: Option<AnyElement>) -> 
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(text.to_string()),
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                )),
         )
         .children(action)
         .into_any_element()

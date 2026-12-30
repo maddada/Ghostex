@@ -143,18 +143,18 @@ fn status_note(blocked: bool) -> &'static str {
     match (blocked, windows) {
         (false, _) => "",
         (true, true) => {
-            " Transparency effects is off in Windows Settings > Personalization > Colors, so the window stays opaque until you turn it on there."
+            "Transparency effects is off in Windows Settings > Personalization > Colors, so the window stays opaque until you turn it on there."
         }
         // CDXC:Theming 2026-11-14 SEE-ALSO: `desktop_withholds_blur` in app/helpers/window_glass.rs.
         (true, false) if cfg!(target_os = "linux") => LINUX_NO_BLUR_NOTE,
         (true, false) => {
-            " Reduce transparency is on in System Settings > Accessibility > Display, so the window stays opaque until you turn it off."
+            "Reduce transparency is on in System Settings > Accessibility > Display, so the window stays opaque until you turn it off."
         }
     }
 }
 
 /// Why the window is solid on a Linux desktop that does not blur, and how to get glass.
-pub(in super::super) const LINUX_NO_BLUR_NOTE: &str = " Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.";
+pub(in super::super) const LINUX_NO_BLUR_NOTE: &str = "Your desktop is not blurring windows, so Ghostex keeps this window solid. On Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity), or pick a picture or video to show behind the glass.";
 
 /// What Blur says on Windows while Desktop and windows shows behind the glass.
 pub(in super::super) const WINDOWS_BLUR_DESCRIPTION: &str = "Windows draws this blur itself and has no amount to set. Acrylic is Windows' own frosted blur. Plain blur is the same blur without Windows' grey frost, so the tints can go fully clear; it takes more work to draw. Off shows what is behind sharp and is the fastest.";
@@ -305,10 +305,16 @@ impl ThemeTab {
                 t.spec_plain(
                     "windowGlass",
                     "Transparency",
-                    &format!(
-                        "Let your desktop show softly through the window in the {} setup.{note}",
-                        if dark { "Dark" } else { "Light" }
-                    ),
+                    format!(
+                        "{} {}",
+                        ghostex_i18n::tr(if dark {
+                            "Let your desktop show softly through the window in the Dark setup."
+                        } else {
+                            "Let your desktop show softly through the window in the Light setup."
+                        }),
+                        ghostex_i18n::tr(note)
+                    )
+                    .trim_end(),
                 )
                 .icon(ICON_TRANSPARENCY),
                 Some(reset_key::<Self>("windowGlass")),
@@ -474,10 +480,7 @@ impl ThemeTab {
                     .text_size(px(13.0))
                     .line_height(px(18.57))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "{name} is behind the window in {} mode, so the window is solid and transparency is paused.",
-                        if dark { "dark" } else { "light" }
-                    )),
+                    .child(if dark { ghostex_i18n::tr_args("{name} is behind the window in dark mode, so the window is solid and transparency is paused.", &[("name", &name)]) } else { ghostex_i18n::tr_args("{name} is behind the window in light mode, so the window is solid and transparency is paused.", &[("name", &name)]) }),
             )
             .child(settings_sized_button(
                 p,
@@ -823,9 +826,9 @@ impl ThemeTab {
                     .line_height(px(18.57))
                     .text_color(hsla(p.foreground))
                     .child(format!(
-                        "{} setup: {}",
-                        if light { "Light" } else { "Dark" },
-                        style_label(&selected)
+                        "{}: {}",
+                        ghostex_i18n::tr(if light { "Light setup" } else { "Dark setup" }),
+                        ghostex_i18n::tr(style_label(&selected))
                     )),
             )
             .child(
@@ -1074,7 +1077,7 @@ fn live_card(
                 .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.foreground))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         );
     // `box-shadow: 0 0 0 2px <ring 35%>` outside the card, drawn as a ring so it does not also
     // fill under the card's transparent name strip.

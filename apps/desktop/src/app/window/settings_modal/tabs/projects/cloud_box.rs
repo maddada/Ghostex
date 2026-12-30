@@ -243,7 +243,7 @@ fn rpc_error(error: String) -> String {
 
 fn parse<T: serde::de::DeserializeOwned>(result: Result<Value, String>) -> Result<T, String> {
     serde_json::from_value(result.map_err(rpc_error)?)
-        .map_err(|error| format!("Unexpected answer: {error}"))
+        .map_err(|error| ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)]))
 }
 
 impl ProjectsTab {

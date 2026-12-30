@@ -285,7 +285,7 @@ impl WorkspacesTab {
             } else {
                 p.muted
             }))
-            .child(status_label);
+            .child(crate::app::window::native_modal_kit::tr_text(status_label));
         let display_path = if unread {
             // Only for the size.
             "~/.config/ghostex/workspace-instructions/personal.md".to_string()

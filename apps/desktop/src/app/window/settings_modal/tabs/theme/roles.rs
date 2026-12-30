@@ -596,7 +596,10 @@ impl ThemeTab {
             } else if set_under_more == 1 {
                 SharedString::from("1 of these is set")
             } else {
-                SharedString::from(format!("{set_under_more} of these are set"))
+                SharedString::from(ghostex_i18n::tr_args(
+                    "{count} of these are set",
+                    &[("count", &set_under_more.to_string())],
+                ))
             };
             rows.push(more_options_button(
                 &p,
