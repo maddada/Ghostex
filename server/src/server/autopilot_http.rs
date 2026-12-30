@@ -30,7 +30,7 @@
 //!   `projectId`, `sessionId`, and `answers` (one pick per open question, in order), `message`
 //!   (sent to it as the user's), `reload: true` (reload it on its own conversation), `ask` (a
 //!   question only the user can decide, with its `choices` and the `recommended` one: it goes to the
-//!   chat it is about, autopilot_ask.rs), `leave` (a note: left as it is), or for a removal Claude flagged as dangerous that Autopilot handed
+//!   chat it is about, autopilot_ask.rs), `leave` (a note: its own card waits for the user), `fine` (a note: it needs nothing), or for a removal Claude flagged as dangerous that Autopilot handed
 //!   it, `approve: true` or `decline` (a note telling the agent what to do instead). Ghostex
 //!   applies it and logs it; the supervisor never answers a prompt or types into a session itself.
 //!
@@ -655,6 +655,7 @@ async fn decide(
         .unwrap_or_default();
     let message = text(params, "message");
     let leave = text(params, "leave");
+    let fine = text(params, "fine");
     let ask = super::autopilot_ask::Question::of(params)?;
     let reload = params.get("reload").and_then(Value::as_bool) == Some(true);
     let approve = params.get("approve").and_then(Value::as_bool) == Some(true);
@@ -670,7 +671,8 @@ async fn decide(
             || reload
             || !answers.is_empty()
             || message.is_some()
-            || leave.is_some())
+            || leave.is_some()
+            || fine.is_some())
     {
         return Err(DomainStateError::bad_request("Give --ask on its own."));
     }
@@ -738,9 +740,11 @@ async fn decide(
     let did = if let Some(question) = &ask {
         let handed =
             super::autopilot_ask::hand_over(state, caller, &key, session, question).await?;
-        if handed == super::autopilot_ask::Handed::Card {
-            outcome = autopilot::Outcome::Parked;
-        }
+        // Either way it isn't looked at again until something about it changes.
+        outcome = match handed {
+            super::autopilot_ask::Handed::Card => autopilot::Outcome::Parked,
+            super::autopilot_ask::Handed::Coordinator => autopilot::Outcome::Fine,
+        };
         handed.did(question)
     } else if !answers.is_empty() {
         super::autopilot_runtime::answer_with_picks(state, &key, &answers)
@@ -764,12 +768,15 @@ async fn decide(
             outcome = autopilot::Outcome::Parked;
             format!("Left it for you: {note}")
         } else {
-            outcome = autopilot::Outcome::LeftAlone;
+            outcome = autopilot::Outcome::Fine;
             format!("Left it alone: {note}")
         }
+    } else if let Some(note) = &fine {
+        outcome = autopilot::Outcome::Fine;
+        format!("Nothing needed: {note}")
     } else {
         return Err(DomainStateError::bad_request(
-            "Give --answer (once per question), --message, --reload, --ask, --leave, or for a card handed to you to check --approve or --decline.",
+            "Give --answer (once per question), --message, --reload, --ask, --leave, --fine, or for a card handed to you to check --approve or --decline.",
         ));
     };
     autopilot::append_log(
@@ -787,7 +794,10 @@ async fn decide(
             outcome,
         },
     );
-    if let Some(note) = leave.as_deref().filter(|_| answers.is_empty()) {
+    if let Some(note) = leave
+        .as_deref()
+        .filter(|_| outcome == autopilot::Outcome::Parked)
+    {
         autopilot::card::supervisor_left(&key.0, &key.1, &autopilot::card::wont_run_reason(note));
     }
     crate::server::republish_session_chat(state, &key.0, &key.1);

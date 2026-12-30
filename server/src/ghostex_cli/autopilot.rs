@@ -63,17 +63,19 @@ allowed folders and read-only threads are in Settings > Agent Permissions.
                                            protected inside them. Only you add one: an
                                            agent's call is refused. Removing is open
   ghostex autopilot decide <project-id> <session-id> --answer <pick> [--answer ...]
-                         | --message <text> | --reload | --leave <note>
+                         | --message <text> | --reload | --leave <note> | --fine <note>
                          | --ask <question> --choice <answer> --choice <answer>
                            [--choice ...] --recommended <answer>
                          | --check <id> (--approve | --decline <what to do instead>)
                                            The supervisor's decision for one session: answer
                                            its open questions (one --answer per question, in
                                            order), tell it how to carry on, reload it on its own
-                                           conversation, or leave it as it is. --ask hands over
-                                           what only you can decide: to the thread's coordinator,
-                                           else as one card in your Inbox under that chat's name.
-                                           Only the supervisor and you can use it. --approve and
+                                           conversation, leave a card that waits for you to
+                                           you, or say it needs nothing (it isn't looked at
+                                           again until it changes). --ask hands over what only
+                                           you can decide: to the thread's coordinator, else as
+                                           one card in your Inbox under that chat's name. Only
+                                           the supervisor and you can use it. --approve and
                                            --decline answer a card Autopilot handed the
                                            supervisor to check (a removal Claude flagged as
                                            dangerous, a GitHub command);
@@ -415,12 +417,13 @@ fn checkup_words(config: &Value) -> String {
 }
 
 /// `ghostex autopilot decide <project-id> <session-id> --answer … | --message … | --reload |
-/// --leave …`.
+/// --leave … | --fine …`.
 fn decide(args: &[String], json_out: bool) -> CliResult<()> {
     let mut positional = Vec::new();
     let mut answers = Vec::new();
     let mut message = None;
     let mut leave = None;
+    let mut fine = None;
     let mut ask = None;
     let mut choices = Vec::new();
     let mut recommended = None;
@@ -439,6 +442,7 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
             "--answer" => answers.push(value(&mut rest)?),
             "--message" => message = Some(value(&mut rest)?),
             "--leave" => leave = Some(value(&mut rest)?),
+            "--fine" => fine = Some(value(&mut rest)?),
             "--ask" => ask = Some(value(&mut rest)?),
             "--choice" => choices.push(value(&mut rest)?),
             "--recommended" => recommended = Some(value(&mut rest)?),
@@ -462,6 +466,7 @@ fn decide(args: &[String], json_out: bool) -> CliResult<()> {
         "answers": answers,
         "message": message,
         "leave": leave,
+        "fine": fine,
         "ask": ask,
         "choices": choices,
         "recommended": recommended,

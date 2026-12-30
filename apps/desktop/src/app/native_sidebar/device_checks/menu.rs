@@ -32,8 +32,9 @@ pub(super) fn item(
     label: impl Into<String>,
     run: impl Fn(&mut GhostexGpuiApp, &mut Window, &mut Context<GhostexGpuiApp>) + 'static,
 ) -> MenuRow {
+    let label: String = label.into();
     MenuRow::Item(Item {
-        label: label.into(),
+        label: ghostex_i18n::tr(&label).to_owned(),
         checked: false,
         danger: false,
         run: Rc::new(run),
@@ -148,7 +149,7 @@ impl GhostexGpuiApp {
         let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
         self.popover(
             key.into(),
-            label.into(),
+            ghostex_i18n::tr(label).into(),
             "titlebar/info-circle.svg",
             |_| {
                 v_flex()
@@ -162,7 +163,7 @@ impl GhostexGpuiApp {
                                 div()
                                     .text_size(px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(*title),
+                                    .child(ghostex_i18n::tr(title)),
                             )
                             .child(muted(*line))
                     }))
@@ -267,15 +268,10 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// What can be done with a computer wherever it shows: its screen, or a phone for this one.
+    /// What can be done with a computer wherever it shows: its screen.
     pub(super) fn computer_menu(&self, id: &str) -> Vec<MenuRow> {
         if self.is_this_computer(id) {
-            return vec![item("Connect a phone…", |app, _, cx| {
-                app.open_app_modal_from_bridge(
-                    json!({"type":"open","modal":"remoteSetup","device":"phone"}),
-                    cx,
-                )
-            })];
+            return vec![];
         }
         let screen = id.to_owned();
         #[cfg(not(ghostex_web))]
@@ -310,7 +306,7 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Shows the Overview for a row of the page menu whose result is there, and answers whether it
+    /// Shows Your devices for a row of the page menu whose result is there, and answers whether it
     /// was already open, so the row can turn what it shows off again.
     fn bring_overview(&mut self, cx: &mut Context<Self>) -> bool {
         let there = self.on_devices_overview();
@@ -320,13 +316,9 @@ impl GhostexGpuiApp {
         there
     }
 
-    /// The menu beside Add computer, on every Devices page.
-    pub(super) fn page_menu(
-        &self,
-        c: &Checks,
-        trouble: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// The menu beside Connect a computer.
+    pub(super) fn page_menu(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+        let trouble = !failures(c).is_empty();
         let several = computers(c).len() >= 2;
         let there = self.on_devices_overview();
         let mut rows = vec![];
@@ -337,10 +329,9 @@ impl GhostexGpuiApp {
                 }
             }));
         }
-        // While something fails the button beside this menu does it.
-        if !trouble && !c.busy && c.running.is_none() {
+        if !c.busy && c.running.is_none() {
             rows.push(item("Check now", |app, _, cx| {
-                // First: opening the Overview reads the computers quietly, and a check asked for
+                // First: opening the page reads the computers quietly, and a check asked for
                 // while that read runs is dropped.
                 app.request_device_checks(true, cx);
                 app.bring_overview(cx);
@@ -370,6 +361,12 @@ impl GhostexGpuiApp {
                 })
                 .checked(there && c.details),
             );
+        }
+        #[cfg(not(ghostex_web))]
+        if let Some(hub) = c.mesh.shown.as_ref().and_then(Self::main_to_change) {
+            rows.push(item("Change main computer…", move |app, window, cx| {
+                app.ask_about_mesh(super::mesh::Ask::Main(hub.clone()), window, cx)
+            }));
         }
         #[cfg(not(ghostex_web))]
         if c.pairs.any() || c.pairs.open {

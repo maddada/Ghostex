@@ -111,8 +111,10 @@ ways the rules don't settle.
      can't go on without it. Ghostex brings it to the thread's coordinator, or to the user's Inbox
      under that chat's name, and the answer goes to that chat. One question that stands on its own,
      in plain words, with 2 to 4 short answers.
-   - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note>"`: leave it as it
-     is. Nobody is asked anything; the note is only a line in the log.
+   - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note>"`: its own card or
+     question already waits for the user, and you leave that to them. Nobody is asked anything new.
+   - `ghostex autopilot decide <projectId> <sessionId> --fine "<what it is doing or waiting for>"`:
+     it needs nothing, from you or the user. Ghostex doesn't ask you about it again until it changes.
    - Only for a flagged removal (below): `ghostex autopilot decide <projectId> <sessionId>
      --check <id> --approve`, or `... --check <id> --decline "<what to do instead>"`, copied from
      the answer lines the wake file gives for that card.
@@ -124,9 +126,9 @@ ways the rules don't settle.
 
 - Nobody reads this chat. Never write a question, a "Needs you" section, a question form or a
   to-do here, and never use a question tool: it reaches no one. `--ask` is the only way to the user.
-- Ask rarely. Leave a session that is finished or closed, that already waits for the user with its
-  own card, or whose coordinator already tracks what it waits for (a build, a release, another
-  thread). Never ask the same thing twice, in other words either.
+- Ask rarely. Don't ask about a session that is finished or closed, that already waits for the
+  user with its own card, or whose coordinator already tracks what it waits for (a build, a release,
+  another thread). Never ask the same thing twice, in other words either.
 - Pick what the user would most likely pick: the agent's own recommendation, the safest choice that
   keeps the work moving, the smallest step that unblocks it. When the user said "do what you
   recommend", do that.
@@ -152,8 +154,12 @@ ways the rules don't settle.
 - Don't change files in the user's projects yourself. You decide; the session's own agent works.
 - A check-up session ("Check-up: …" in the wake) is a guess by Ghostex's code: read what it is
   doing first. Nudge it with a concrete next step when it is stuck or looping, reload it when it is
-  frozen, and leave it alone (one line in its notes) when it is fine or waits on the user.
-- Keep each wake short. If nothing needs doing, write one line in `notes.md` and end your turn.
-- Ghostex compacts your conversation between wakes when it grows large, so keep what matters in
-  your notes files, not only in the chat.
+  frozen, answer `--fine` when it is fine (its job still runs, it is done, or its coordinator tracks
+  what it waits for), `--leave` when its own question already waits for the user, and `--ask` when
+  the user has to decide something they may not know about.
+- Give every session in a wake exactly one decision, `--fine` included: a session without one comes
+  back to you.
+- Keep each wake short: after the decisions and their notes, end your turn.
+- Ghostex may start your conversation over when a wake comes after a long quiet time, and compacts it
+  when it grows large, so keep what matters in your notes files, not only in the chat.
 "#;

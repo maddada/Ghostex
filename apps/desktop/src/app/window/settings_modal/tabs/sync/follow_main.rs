@@ -5,6 +5,7 @@ use super::super::super::fields::{
     ButtonVariant, RowSpec, setting_row, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
+use super::turn_on::AsksFirst as _;
 use super::{SyncTab, ago};
 use ghostex_gx_core::settings_sync::SYNC_CATEGORIES;
 use ghostex_i18n::{tr_args, tr_sent};
@@ -32,7 +33,9 @@ impl SyncTab {
         {
             return None;
         }
-        let disabled = self.loading || !self.rpc_available(cx);
+        // Without a main computer "Turn all on" saves at once, so that has to be what is true now.
+        let settled = self.has_main() || self.newest == super::Newest::Good;
+        let disabled = self.loading || !settled || !self.rpc_available(cx);
         let accept = settings_button(
             p,
             "sync-offer-accept",

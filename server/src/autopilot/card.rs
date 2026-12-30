@@ -237,7 +237,7 @@ fn counts(entry: &LogEntry) -> bool {
     !entry.session_id.is_empty()
         && !matches!(
             entry.outcome,
-            Outcome::Waited | Outcome::Stale | Outcome::LeftAlone
+            Outcome::Waited | Outcome::Stale | Outcome::Fine
         )
 }
 

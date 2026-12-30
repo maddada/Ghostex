@@ -220,7 +220,7 @@ impl WorkerCompaction {
 }
 
 /// The session's prompt cache life, when Ghostex knows it for its agent.
-fn cache_life_ms(repository: &DomainRepository<'_>, session: &Value) -> Option<i64> {
+pub(crate) fn cache_life_ms(repository: &DomainRepository<'_>, session: &Value) -> Option<i64> {
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
         .or_else(|| crate::session_chat_follower::session_chat_display_agent_for_session(session));
     match crate::session_chat_options::session_chat_option_agent(agent.as_deref())? {
@@ -305,7 +305,7 @@ fn claude_last_cache_life_ms(path: &std::path::Path) -> Option<i64> {
 }
 
 /// When the session's agent last stopped working, while it is idle now.
-fn idle_since_ms(session: &Value) -> Option<i64> {
+pub(crate) fn idle_since_ms(session: &Value) -> Option<i64> {
     let activity = session.pointer("/runtimeSettings/agentActivity")?;
     if activity["activity"] == "working" {
         return None;

@@ -1069,6 +1069,7 @@ pub(crate) fn create_agent_session_params_for_project(
                                     fam,
                                     session_is_coordinator(&runtime_settings),
                                     thread_marked_handovers,
+                                    approval_level,
                                     workspace_note.as_ref(),
                                 )
                             };

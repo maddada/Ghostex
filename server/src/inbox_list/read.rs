@@ -254,6 +254,7 @@ pub(crate) async fn chat_of(
         // answering is checked when the answer comes (`answerSecretRequest`).
         true,
         false,
+        false,
     ))
     .await;
     if !routed.response.status().is_success() {
