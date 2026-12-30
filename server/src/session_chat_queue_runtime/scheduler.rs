@@ -1587,6 +1587,14 @@ fn sign_in_wait(
 
 /// An account switch or recovery is under way, which owns the session's next input.
 fn account_recovery_waiting(session: &Value) -> bool {
+    if matches!(
+        session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str),
+        Some("switching" | "resuming")
+    ) {
+        return true;
+    }
     matches!(
         session
             .pointer("/runtimeSettings/accountRecovery/status")

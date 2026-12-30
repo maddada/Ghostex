@@ -337,6 +337,37 @@ fn typed_resume_command(
     ))
 }
 
+/// Marks `runtime` as restarting in place before `endpoint::select` commits it to SQLite, so
+/// there is no gap between clearing a previous `needsAttention` hold and setting `retrying`
+/// during which the queue scheduler could fire a held message into the outgoing agent process.
+pub(crate) fn prepare_runtime(
+    runtime: &mut Map<String, Value>,
+    plan: &RestartPlan,
+    source: SwitchSource,
+) {
+    let attempt = runtime
+        .get("accountSwitch")
+        .and_then(|value| value.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    runtime.insert("accountSwitchAttempt".into(), json!(attempt));
+    runtime.insert("accountRecoverySuppressed".into(), json!(false));
+    super::api_errors::switch_recovery(
+        runtime,
+        Some(json!({
+            "status": "retrying", "trigger": "accountSwitch", "attempt": 0,
+            "reason": "Restarting the agent on the selected account.",
+            "updatedAt": chrono::Utc::now().to_rfc3339()
+        })),
+        source == SwitchSource::Automatic,
+    );
+    if let Some((family, approval_level)) = plan.launched_acp.as_ref() {
+        crate::acp::apply_acp_runtime_settings(runtime, family, *approval_level);
+        crate::acp::approval::follow_settings_level(runtime, *approval_level);
+    }
+}
+
 /// Exits the CLI and resumes it on the saved account. Automatic switches continue only after the new login and its ready composer have been verified.
 pub(crate) fn start(
     state: &AppState,
@@ -353,31 +384,27 @@ pub(crate) fn start(
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let mut runtime = session["runtimeSettings"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
     let attempt = session
         .pointer("/runtimeSettings/accountSwitch/id")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    runtime.insert("accountSwitchAttempt".into(), json!(attempt));
-    runtime.insert("accountRecoverySuppressed".into(), json!(false));
-    super::api_errors::switch_recovery(
-        &mut runtime,
-        Some(json!({
-            "status": "retrying", "trigger": "accountSwitch", "attempt": 0,
-            "reason": "Restarting the agent on the selected account.",
-            "updatedAt": chrono::Utc::now().to_rfc3339()
-        })),
-        source == SwitchSource::Automatic,
-    );
-    if let Some((family, approval_level)) = plan.launched_acp.as_ref() {
-        crate::acp::apply_acp_runtime_settings(&mut runtime, family, *approval_level);
-        crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
+    let already_prepared = session
+        .pointer("/runtimeSettings/accountSwitchAttempt")
+        .and_then(Value::as_str)
+        == Some(attempt.as_str())
+        && session
+            .pointer("/runtimeSettings/accountRecovery/status")
+            .and_then(Value::as_str)
+            == Some("retrying");
+    if !already_prepared {
+        let mut runtime = session["runtimeSettings"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        prepare_runtime(&mut runtime, &plan, source);
+        endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
     }
-    endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
     let cwd = session["cwd"].as_str().map(str::to_string).or_else(|| {
         repository
             .get_project(&project_id)

@@ -1760,6 +1760,9 @@ pub(crate) fn select(
     if provider == Provider::Grok {
         super::quota_wait::end_for_switch(session, &mut runtime);
     }
+    if let Some(plan) = restart.as_ref() {
+        super::restart::prepare_runtime(&mut runtime, plan, source);
+    }
     let updated = update_session_changes(
         repository,
         session,

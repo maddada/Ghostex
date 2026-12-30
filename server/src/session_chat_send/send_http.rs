@@ -830,12 +830,17 @@ async fn send_message_attempt(
             .session
             .pointer("/runtimeSettings/accountRecovery/trigger")
             .and_then(Value::as_str);
+        let switch_phase = target
+            .session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str);
         let sign_in_blocked = crate::session_chat_options::cached_session_chat_terminal_notice(
             state,
             &target.project_id,
             &target.session_id,
         )
         .is_some_and(|notice| notice.sign_in_error() || notice.account_removed_blocking())
+            || matches!(switch_phase, Some("switching" | "resuming"))
             || recovery_status == Some("retrying")
             || (recovery_trigger == Some("loginExpired")
                 && matches!(

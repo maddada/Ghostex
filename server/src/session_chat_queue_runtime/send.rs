@@ -1527,6 +1527,20 @@ async fn send_session_chat_message_to_agent(
                 message: "This chat is going back to an earlier message; this message is queued until it has.".to_string(),
             });
         }
+        if matches!(
+            target
+                .session
+                .pointer("/runtimeSettings/accountSwitch/phase")
+                .and_then(Value::as_str),
+            Some("switching" | "resuming")
+        ) {
+            return Err(DomainStateError {
+                code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+                message:
+                    "This chat is switching accounts; this message is queued until it finishes."
+                        .to_string(),
+            });
+        }
         let acp_now_iso = chrono::Utc::now().to_rfc3339();
         // Keep strict FIFO order: if an earlier send is already queued for this Native session,
         // queue this normal send behind it rather than jumping ahead.

@@ -212,3 +212,25 @@ fn a_question_card_holds_the_queue_until_the_screen_shows_the_input_box() {
     assert!(!question_card_left_standing(&bare, &input_box));
     assert!(!crate::session_approval::session_awaits_answer(&bare));
 }
+
+#[test]
+fn account_recovery_waiting_holds_while_account_switch_is_switching_or_resuming() {
+    for phase in ["switching", "resuming"] {
+        let session = serde_json::json!({
+            "runtimeSettings": { "accountSwitch": { "phase": phase } }
+        });
+        assert!(
+            account_recovery_waiting(&session),
+            "phase {phase} must hold queued rows until the new agent starts"
+        );
+    }
+    for phase in ["continuing", "success", "failed", "cancelled"] {
+        let session = serde_json::json!({
+            "runtimeSettings": { "accountSwitch": { "phase": phase } }
+        });
+        assert!(
+            !account_recovery_waiting(&session),
+            "phase {phase} without accountRecovery should not hold queued rows"
+        );
+    }
+}

@@ -960,3 +960,40 @@ async fn a_removed_account_that_kept_its_chats_apart_keeps_this_one() {
     let runtime = read_runtime(&state, &project_id, &session_id);
     assert_eq!(runtime["accountId"], "claude:removed-work");
 }
+
+#[test]
+fn switch_progress_fail_clears_attempt_and_moves_retrying_recovery_to_needs_attention() {
+    let (_dir, state) = temp_state("Srem-swfail");
+    write_registry(&state, Vec::new());
+    let (project_id, session_id, _) = seed_removed_session(
+        &state,
+        "rem-swfail",
+        Provider::Codex,
+        "running",
+        Some("codex-thread-swfail"),
+        json!({
+            "accountSwitch": { "id": "attempt-1", "phase": "switching" },
+            "accountSwitchAttempt": "attempt-1",
+            "accountRecovery": {
+                "status": "retrying",
+                "trigger": "accountSwitch",
+                "attempt": 0,
+                "reason": "Restarting the agent on the selected account."
+            }
+        }),
+    );
+    let db = open_gxserver_database(&state.paths).unwrap();
+    let repo = DomainRepository::new(&db, &state.metadata.server_id);
+    let row = repo
+        .get_session(&project_id, &session_id)
+        .unwrap()
+        .expect("session row");
+
+    crate::accounts::switch_progress::fail(&state, &repo, &row, "Start failed");
+
+    let runtime = read_runtime(&state, &project_id, &session_id);
+    assert!(runtime.get("accountSwitchAttempt").is_none());
+    assert_eq!(runtime["accountSwitch"]["phase"], "failed");
+    assert_eq!(runtime["accountRecovery"]["status"], "needsAttention");
+    assert_eq!(runtime["accountRecovery"]["reason"], "Start failed");
+}
