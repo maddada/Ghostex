@@ -1,6 +1,6 @@
 /* Whenever you change this file, bump `KIT_REV` in `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up the change. */
 function setup(root){
-  /* A page that asks nothing and waits to be seen (SEEN_FOOTER in kit.rs): the same bar (kit/send_bar.js), whose main button says Seen where a question page's says Submit, and a reply box. `bare`: the Catch up around it has Seen and Reply in its own bar, so the page leaves those two out. */
+  /* A page that asks nothing and waits to be seen (SEEN_FOOTER in kit.rs): the same bar (kit/send_bar.js), whose main button says Seen where a question page's says Send, and a reply box. `bare`: the Catch up around it has Seen and Reply in its own bar, so the page leaves those two out. */
   var seen=root.hasAttribute("data-gx-seen"),bare=seen&&/[?&]gx-bar=1(&|$)/.test(location.search);
   /* Cards sent on their own (kit/send_one.js); null on a page without them. */
   var one=null;
@@ -18,18 +18,19 @@ function setup(root){
   function syncOptions(){options.forEach(function(o){o.sync();});emitPicks();}
   /* Before the reader touches anything: the picks the agent marked `picked`, else each question's recommended choices (one for pick one; none with `preselect="false"`), and each menu's `selected` option, so a page can be sent as it opens. */
   function prefill(){questions.forEach(function(q){q.prefill();});}
-  /* CDXC:LivePages 2026-12-17 DECISION: User, on a Live page whose agent labelled the button "Send": "button should say something else if i don't write something in the text boxes there. also after clicking that button it shouldn't say sent. We already show the correct text for other live pages just use that text so it's consistent". A question page's button is the kit's own, whatever `submit` the page sets: Submit (Seen on a page that asks nothing) while every text box is empty, Send to agent once the reader typed something, Answered after the click (the answered banner's word). */
+  /* CDXC:LivePages 2026-12-30 DECISION: User, on the phone, where "Send to agent" was cut off: "Let's just make it always say "Send". I think you don't need to say "Send to Agent". Just say "Send", okay? Always, everywhere." So the button that sends says Send at every width, whatever `submit` the page sets and whatever is typed, left or tried again; what goes is in its tooltip and the count. A page that asks nothing says Seen until something is typed, since that press sends nothing, and the button says Answered after the click (the answered banner's word). Supersedes the words of the 2026-12-17 DECISION (Submit, Send to agent) and "Submit the last one", "Submit the other N". */
   /* CDXC:LivePages 2026-12-28 DECISION: User, of the (i) at the left end of a Live page's bar, whose tooltip said "Marks the page seen when blank, or sends your reply to the agent and marks it seen.": "why we show this i icon here can we remove it? i feel not useful". So no Live page's bar has one, and what it said is in the main button's own tooltip, only where the button's words don't say it already. Supersedes, for Live pages, the (i) of the SessionChat 2026-10-24 DECISION in apps/desktop/src/app/native_chat/ask_card.rs. */
-  function sendTip(words){
+  function sendTip(words,left){
     if(seen)return exported?"Exports that you saw the page, with your reply if you write one":words==="Seen"?"Mark as seen":"Sends your reply and marks the page seen";
-    return questions.some(function(q){return !q.el.classList.contains("gx-has-answer");})?"Questions you leave blank are "+(exported?"exported":"sent")+" as skipped":words;
+    var rest=left?left===1?"Sends the last one":"Sends the other "+left:"",blank=questions.some(function(q){return !q.el.classList.contains("gx-has-answer");})?"Questions you leave blank are "+(exported?"exported":"sent")+" as skipped":"";
+    return rest&&blank?rest+". "+blank:rest||blank||words;
   }
   function syncAnswerButton(){
     if(exported){button.setAttribute("data-gx-tip",sendTip("Export answers"));return;}
     if(button.disabled)return;
-    var typed=boxes().some(function(b){return !b.readOnly&&!!b.value.trim();}),left=one&&one.left(),text=left?(left===1?"Submit the last one":"Submit the other "+left):typed?"Send to agent":seen?"Seen":"Submit";
-    var says=sendTip(text);if(label.__gxLong===text&&button.getAttribute("data-gx-tip")===says)return;
-    barText(label,text,left?"Submit "+left:typed?"Send":text);button.setAttribute("data-gx-tip",says);
+    var typed=boxes().some(function(b){return !b.readOnly&&!!b.value.trim();}),text=seen&&!typed?"Seen":"Send";
+    var says=sendTip(text,one&&one.left());if(label.__gxLong===text&&button.getAttribute("data-gx-tip")===says)return;
+    barText(label,text);button.setAttribute("data-gx-tip",says);
     if(tipFor===button)showTip(button);
   }
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
@@ -94,7 +95,7 @@ function setup(root){
   var panels=el("div");
   var mac=/Mac|iPhone|iPad/.test(navigator.platform||"");
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
-  button.setAttribute("data-gx-tip",seen?"Mark as seen":"Submit");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
+  button.setAttribute("data-gx-tip",seen?"Mark as seen":"Send");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";askChanges.setAttribute("data-gx-item","ask");
   /* CDXC:LivePages 2026-12-26 DECISION: User, on the page "Ask for changes: 8 ways it could look" (Q3014), picked "B. The chat box, floating" and wrote: "i want the button for ask for changes to be left of the submit button and i want when i click it then i get option B but with nice animatino please! for fade in and out. And hovering on "ask for cahnges" should show explanation about that we'll ask agent to modify this live page and send it again". So it stands beside Submit (`seat`, kit/send_bar.js), both step aside while the box is open (`data-gx-asking`), and the box has no title, line or Cancel: its x, or Escape, closes it and keeps the words. */
   askChanges.setAttribute("data-gx-tip","We'll ask the agent to change this page and send it to you again.");
@@ -102,7 +103,7 @@ function setup(root){
   changeDrawer.id="gx-change-drawer";changeDrawer.hidden=true;changeDrawer.setAttribute("role","dialog");changeDrawer.setAttribute("aria-label","Ask for changes");changeInput.setAttribute("aria-label","What should change?");changeHint.setAttribute("role","alert");
   function changeIcon(button,words,path){button.type="button";button.setAttribute("aria-label",words);button.setAttribute("data-gx-tip",words);button.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';}
   changeIcon(changeCancel,"Close",'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');changeCancel.setAttribute("data-gx-tip-keys","Esc");
-  changeIcon(changeSend,"Send to agent",'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>');changeSend.setAttribute("data-gx-tip-keys",mac?"\u2318 Enter":"Ctrl Enter");
+  changeIcon(changeSend,"Send",'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>');changeSend.setAttribute("data-gx-tip-keys",mac?"\u2318 Enter":"Ctrl Enter");
   changeFoot.append(changeCancel,changeHint,changeSend);changeDrawer.append(changeInput,changeFoot);
   function syncChangeDrawer(){
     var t=window.ghostex&&ghostex.target;
@@ -218,7 +219,7 @@ function setup(root){
   function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}
   var canShowAskChanges=!(window.ghostex&&(ghostex.exported||ghostex.shared))&&!window.__gxReadOnly;
   button.type="button";button.append(label);button.hidden=bare;bar.append(sendCount,status);if(canShowAskChanges)bar.append(askChanges);bar.append(button);if(notesCard)root.append(notesCard);
-  document.body.append(changeDrawer);barText(label,seen?"Seen":"Submit");
+  document.body.append(changeDrawer);barText(label,seen?"Seen":"Send");
   var row=root.__gxRow=sendBar(root,bar,button,label,sendCount,status,panels);
   /* `long` is what the bar says instead of the count, `short` its few words for a tight row, `full` the whole sentence, shown under the row. */
   function say(long,short,full,error){row.say(long,short,full,error);}
@@ -243,7 +244,7 @@ function setup(root){
     var failure=ghostex.deliveryFailure&&ghostex.deliveryFailure("owner");
     if(!failure){if(ghostex.deliveryPending)onTheirWay();return;}
     say("Not sent yet",null,failure+" Your answers are saved.",true);
-    barText(label,"Send again");button.disabled=false;
+    barText(label,"Send");button.setAttribute("data-gx-tip","Sends your answers again");button.disabled=false;
     button.onclick=function(){
       button.disabled=true;
       ghostex.retryDelivery("owner").then(function(){

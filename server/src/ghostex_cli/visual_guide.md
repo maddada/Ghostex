@@ -860,12 +860,12 @@ works.
    A page with no questions (a report, a mockup to look at, a comparison)
    waits for the reader until they mark it seen: Ghostex ends it with a
    "Reply about this page" box and gives it the bar a page with questions has,
-   with Seen in place of Submit (it says Send to agent as soon as they type a
+   with Seen in place of Send (it says Send as soon as they type a
    reply), and its
    block carries `"awaitsSeen": true`, which keeps it in the reader's list of
    things that need them. Pressing Seen with no reply marks it seen and
    clears it from their list without sending a message to your chat; if they
-   write a reply and press Send to agent, you receive the page's answers
+   write a reply and press Send, you receive the page's answers
    message with `{"seen": true}` and `"reply"`:
 
    ```
@@ -1152,7 +1152,7 @@ The user sent only this card. The other 21 questions on the page are still open:
 - What they send at the end holds only the cards not sent before
   (`already-sent="…"` names the others). A page whose every card was sent on
   its own is finished without another message, unless they wrote in "Anything
-  else?": that comes when they press Submit.
+  else?": that comes when they press Send.
 
 ### Lists you ask about: picks on rows
 

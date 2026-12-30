@@ -436,7 +436,7 @@ fn live_page_submit_survives_stale_snapshots_queue_drain_and_reconnect() {
         .contains(&"work-ask:W1:Q10".to_string()));
     assert_eq!(host.ping_count(), 2);
 
-    // Click "Send to agent" on the Live page -> optimistic hide in the exact same frame.
+    // Click "Send" on the Live page -> optimistic hide in the exact same frame.
     host.action(json!({
         "type": "pageSubmitPending",
         "pageId": "page-alpha",
