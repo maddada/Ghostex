@@ -449,7 +449,8 @@ impl IslandsStage {
                         let cut = under > 0.0;
                         let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
                         let bar = bar.left(px(x)).top(px(y)).w(px(room));
-                        let touches_top = self.touches_top(tile.id);
+                        let touches_top =
+                            island.whole && !island.closing && self.touches_top(tile.id);
                         let bar = self.bar(bar, room, touches_top, tile, window, cx);
                         let place = Rect::new(slid + past, -1.0, room, bar_height);
                         body.child(match cut {

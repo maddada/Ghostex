@@ -252,7 +252,9 @@ impl IslandsStage {
         })))
     }
 
-    /// Whether `id` sits at the top of the window (full height, maximized, or top of a stack).
+    /// Whether `id` is the topmost pane in its column (so its bar touches the top of the window).
+    /// `Width::Fill` widens the column horizontally while keeping stacked tiles vertical, so
+    /// `at.tile == 0` is exact for full-height, filled, and top-of-stack panes alike.
     pub(super) fn touches_top(&self, id: TileId) -> bool {
         self.scene
             .lanes
@@ -427,11 +429,17 @@ impl IslandsStage {
                         .children(add_tab_btn)
                 }
             });
-        let pill = (width >= 36.0).then(|| {
-            let pill_hit_w = (width - 16.0).clamp(24.0, PILL_HIT_W);
+        let pill_min_left = if back_forward.is_some() {
+            start + before
+        } else {
+            0.0
+        };
+        let pill_span = (width - END - buttons - pill_min_left).max(0.0);
+        let pill = (pill_span >= 24.0).then(|| {
+            let pill_hit_w = pill_span.min(PILL_HIT_W);
             let pill_w = (pill_hit_w - 8.0).clamp(16.0, PILL_W);
-            let pill_max_left = (width - END - buttons - pill_hit_w).max(0.0);
-            let pill_left = ((width - pill_hit_w) * 0.5).min(pill_max_left).max(0.0);
+            let pill_max_left = width - END - buttons - pill_hit_w;
+            let pill_left = ((width - pill_hit_w) * 0.5).clamp(pill_min_left, pill_max_left);
             div()
                 .id("pane-drag-handle")
                 .group(PILL_GROUP)
