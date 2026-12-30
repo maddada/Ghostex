@@ -171,6 +171,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt as _;
             fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
 
+            crate::storage::initialize_gxserver_storage(&computer.paths).unwrap();
             let db = computer.db();
             let mut registry = store::read(&db).unwrap();
             registry.accounts = ["Home", "Work", "Lab"]
