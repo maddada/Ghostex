@@ -2,20 +2,34 @@
 
 use super::*;
 
+enum DeliveryReplyRead {
+    Ready(
+        crate::notification_feed::body::FinishedTurnReply,
+        Vec<String>,
+    ),
+    /// A terminal OpenCode mirror is still catching up or temporarily unavailable; defer this
+    /// report without clearing `observed_working_since_report` or sending a false unreadable note.
+    DeferOpenCodeMirror,
+}
+
 /// Reads a finished thread's reply from disk first so delivery never blocks a coordinator's
-/// `in_flight` slot on a slow OpenCode history; only if a terminal OpenCode mirror looks stale or
-/// unreadable does it attempt a short bounded refresh before re-reading locally.
+/// `in_flight` slot on a slow OpenCode history. If a terminal OpenCode mirror looks stale or
+/// unreadable, attempts a short non-blocking, no-backoff refresh:
+/// - On `Updated` or `Unchanged`, always re-reads locally (the background refresher may have just
+///   written the new file right before our call saw it fresh).
+/// - On `InProgress`, `BackedOff`, or transient error, never treats a stale `AlreadyReported` as
+///   settled and defers cleanly so the next pass retries once the mirror finishes.
 fn read_finished_turn_reply_for_delivery(
     session: &Value,
     reported_ms: Option<i64>,
     since_ms: Option<i64>,
-) -> (
-    crate::notification_feed::body::FinishedTurnReply,
-    Vec<String>,
-) {
+    cut_off: bool,
+) -> DeliveryReplyRead {
     use crate::notification_feed::body::{
         finished_turn_reply_local, unreported_earlier_turns_local, FinishedTurnReply,
     };
+    use crate::session_chat_opencode::MirrorRefresh;
+
     let mut reply = finished_turn_reply_local(session, reported_ms);
     if !matches!(reply, FinishedTurnReply::New(_))
         && crate::server::read_session_text(session, "agentId")
@@ -24,21 +38,52 @@ fn read_finished_turn_reply_for_delivery(
     {
         wake_opencode_mirror_refresh();
         if let Ok(conversation) = crate::session_chat_opencode::session_id(session) {
-            if matches!(
-                crate::session_chat_opencode::refresh_mirror_with_budget(
-                    &conversation,
-                    Duration::from_secs(3),
-                ),
-                Ok(crate::session_chat_opencode::MirrorRefresh::Updated)
+            match crate::session_chat_opencode::refresh_mirror_for_delivery(
+                &conversation,
+                Duration::from_secs(3),
             ) {
-                reply = finished_turn_reply_local(session, reported_ms);
+                Ok(MirrorRefresh::Updated | MirrorRefresh::Unchanged) => {
+                    reply = finished_turn_reply_local(session, reported_ms);
+                }
+                Ok(MirrorRefresh::InProgress) => {
+                    return DeliveryReplyRead::DeferOpenCodeMirror;
+                }
+                Ok(MirrorRefresh::BackedOff) => {
+                    if !cut_off {
+                        return DeliveryReplyRead::DeferOpenCodeMirror;
+                    }
+                    if matches!(reply, FinishedTurnReply::AlreadyReported) {
+                        reply = FinishedTurnReply::Unreadable;
+                    }
+                }
+                Err(err) => {
+                    if !cut_off && !err.message.contains("(HTTP 404)") {
+                        return DeliveryReplyRead::DeferOpenCodeMirror;
+                    }
+                    if matches!(reply, FinishedTurnReply::AlreadyReported) {
+                        reply = FinishedTurnReply::Unreadable;
+                    }
+                }
             }
         }
     }
     let earlier = since_ms
         .map(|since| unreported_earlier_turns_local(session, since))
         .unwrap_or_default();
-    (reply, earlier)
+    DeliveryReplyRead::Ready(reply, earlier)
+}
+
+#[cfg(test)]
+pub(in crate::server) fn delivery_reply_status_for_test(
+    session: &Value,
+    reported_ms: Option<i64>,
+    since_ms: Option<i64>,
+    cut_off: bool,
+) -> Option<crate::notification_feed::body::FinishedTurnReply> {
+    match read_finished_turn_reply_for_delivery(session, reported_ms, since_ms, cut_off) {
+        DeliveryReplyRead::Ready(reply, _) => Some(reply),
+        DeliveryReplyRead::DeferOpenCodeMirror => None,
+    }
 }
 
 #[crate::one_copy]
@@ -482,16 +527,28 @@ pub(super) async fn deliver(
                 // never reported.
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let (mut reply, mut unreported_earlier) = tokio::task::spawn_blocking(move || {
+                let is_cut_off = *cut_off;
+                let initial_read = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
-                        return (None, Vec::new());
+                        return Some(DeliveryReplyRead::Ready(
+                            FinishedTurnReply::Unreadable,
+                            Vec::new(),
+                        ));
                     };
-                    let (reply, earlier) =
-                        read_finished_turn_reply_for_delivery(session, reported_ms, since_ms);
-                    (Some(reply), earlier)
+                    Some(read_finished_turn_reply_for_delivery(
+                        session,
+                        reported_ms,
+                        since_ms,
+                        is_cut_off,
+                    ))
                 })
                 .await
-                .unwrap_or((None, Vec::new()));
+                .unwrap_or(None);
+                let (mut reply, mut unreported_earlier) = match initial_read {
+                    Some(DeliveryReplyRead::DeferOpenCodeMirror) => continue,
+                    Some(DeliveryReplyRead::Ready(r, earlier)) => (Some(r), earlier),
+                    None => (None, Vec::new()),
+                };
                 // CDXC:Coordinators 2026-12-18 DECISION (Q1125 `quieter-worker-wakes`):
                 // 5 of 46 wakes on Ghostex PM v2 were "final message could not be read" because
                 // `deliver()` read a stale session snapshot once right after `FINISH_STABILITY_MS`
@@ -500,16 +557,17 @@ pub(super) async fn deliver(
                 // aborting cleanly if the thread went back to Working.
                 if !*cut_off && matches!(reply, None | Some(FinishedTurnReply::Unreadable)) {
                     let mut restarted_working = false;
+                    let mut deferred_mirror = false;
                     for delay_ms in [1_000_i64, 2_000_i64] {
                         tokio::time::sleep(Duration::from_millis(
                             coordinators::test_scaled(delay_ms).max(0) as u64,
                         ))
                         .await;
                         let (retry_state, retry_thread) = (state.clone(), report.thread.clone());
-                        let (still_working, retried, retried_earlier) =
+                        let (still_working, retried_read) =
                             tokio::task::spawn_blocking(move || {
                                 let Some(fresh) = fresh_session(&retry_state, &retry_thread) else {
-                                    return (false, None, Vec::new());
+                                    return (false, None);
                                 };
                                 let now = coordinators::now_iso();
                                 let working = coordinators::classify_thread_live(
@@ -518,37 +576,47 @@ pub(super) async fn deliver(
                                     &now,
                                 ) == ThreadState::Working;
                                 if working {
-                                    return (true, None, Vec::new());
+                                    return (true, None);
                                 }
                                 // Turns whose text was not flushed at the first read ride along
                                 // too, or settling this report would skip them for good.
-                                let (retried, earlier) = read_finished_turn_reply_for_delivery(
+                                let read = read_finished_turn_reply_for_delivery(
                                     &fresh,
                                     reported_ms,
                                     since_ms,
+                                    false,
                                 );
-                                (false, Some(retried), earlier)
+                                (false, Some(read))
                             })
                             .await
-                            .unwrap_or((false, None, Vec::new()));
+                            .unwrap_or((false, None));
                         if still_working {
                             restarted_working = true;
                             break;
                         }
-                        if matches!(
-                            retried,
-                            Some(FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported)
-                        ) {
-                            reply = retried;
-                            for text in retried_earlier {
-                                if !unreported_earlier.contains(&text) {
-                                    unreported_earlier.push(text);
-                                }
+                        match retried_read {
+                            Some(DeliveryReplyRead::DeferOpenCodeMirror) => {
+                                deferred_mirror = true;
+                                break;
                             }
-                            break;
+                            Some(DeliveryReplyRead::Ready(retried, retried_earlier))
+                                if matches!(
+                                    retried,
+                                    FinishedTurnReply::New(_) | FinishedTurnReply::AlreadyReported
+                                ) =>
+                            {
+                                reply = Some(retried);
+                                for text in retried_earlier {
+                                    if !unreported_earlier.contains(&text) {
+                                        unreported_earlier.push(text);
+                                    }
+                                }
+                                break;
+                            }
+                            _ => {}
                         }
                     }
-                    if restarted_working {
+                    if restarted_working || deferred_mirror {
                         continue;
                     }
                 }

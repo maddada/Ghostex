@@ -17,14 +17,21 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::sync::Semaphore;
 
 use super::*;
 use crate::server::read_session_text;
 use crate::session_chat_opencode::MirrorRefresh;
+
+/// Concurrent OpenCode background mirror refreshes (across distinct conversations).
+const MAX_CONCURRENT_OPENCODE_REFRESHES: usize = 4;
+/// Sub-limit for slow/resumable/retrying conversations so at least two slots always stay open for
+/// healthy or urgent (turn-end / prompt) conversations.
+const MAX_CONCURRENT_SLOW_OPENCODE_REFRESHES: usize = 2;
 
 /// Wakes this refresher when a caller wants an immediate off-tick OpenCode mirror check.
 static OPENCODE_MIRROR_REFRESH_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -39,10 +46,26 @@ pub(super) async fn opencode_mirror_changed() {
     SUPERVISOR_OPENCODE_WAKE.notified().await;
 }
 
+struct InFlightGuard {
+    in_flight: Arc<Mutex<HashSet<String>>>,
+    conversation_id: String,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.conversation_id);
+    }
+}
+
 pub(super) fn start_opencode_mirror_refresh(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_flag = stop.clone();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let in_flight: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let all_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_OPENCODE_REFRESHES));
+    let slow_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_SLOW_OPENCODE_REFRESHES));
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
         loop {
@@ -53,7 +76,7 @@ pub(super) fn start_opencode_mirror_refresh(state: Arc<AppState>) {
                 }
                 _ = clock.tick() => {}
                 _ = crate::session_chat_opencode::events::wait_change() => {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 _ = OPENCODE_MIRROR_REFRESH_WAKE.notified() => {
                     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -62,19 +85,93 @@ pub(super) fn start_opencode_mirror_refresh(state: Arc<AppState>) {
             if stop_flag.load(Ordering::Acquire) {
                 break;
             }
-            let pass_state = state.clone();
-            let pass_stop = stop_flag.clone();
-            let _ = crate::server::blocking_background(move || {
-                refresh_followed_opencode_mirrors(&pass_state, &pass_stop);
+            let collect_state = state.clone();
+            let targets = crate::server::blocking_background(move || {
+                let _off = crate::server::mark_off_worker();
+                collect_followed_opencode_targets(&collect_state)
             })
-            .await;
+            .await
+            .unwrap_or_default();
+            if targets.is_empty() {
+                continue;
+            }
+            let mut ready: Vec<(u8, u32, FollowedOpenCodeTarget)> =
+                Vec::with_capacity(targets.len());
+            {
+                let active = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                for target in targets {
+                    if active.contains(&target.conversation_id) {
+                        continue;
+                    }
+                    let (skip_now, tier, failures) =
+                        crate::session_chat_opencode::background_retry_priority(
+                            &target.conversation_id,
+                        );
+                    if !skip_now {
+                        ready.push((tier, failures, target));
+                    }
+                }
+            }
+            // Refresh urgent and healthy conversations before resumable slow or retrying ones.
+            ready.sort_by(|(lt, lf, left), (rt, rf, right)| {
+                lt.cmp(rt)
+                    .then_with(|| lf.cmp(rf))
+                    .then_with(|| left.conversation_id.cmp(&right.conversation_id))
+            });
+            for (tier, _, target) in ready {
+                if stop_flag.load(Ordering::Acquire) {
+                    break;
+                }
+                let slow_permit = if tier >= 2 {
+                    match slow_permits.clone().try_acquire_owned() {
+                        Ok(permit) => Some(permit),
+                        Err(_) => continue,
+                    }
+                } else {
+                    None
+                };
+                let Ok(main_permit) = all_permits.clone().try_acquire_owned() else {
+                    break;
+                };
+                {
+                    let mut active = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                    if !active.insert(target.conversation_id.clone()) {
+                        continue;
+                    }
+                }
+                let task_state = state.clone();
+                let task_stop = stop_flag.clone();
+                let bg_stop = stop_flag.clone();
+                let guard = InFlightGuard {
+                    in_flight: in_flight.clone(),
+                    conversation_id: target.conversation_id.clone(),
+                };
+                tokio::spawn(async move {
+                    let _main = main_permit;
+                    let _slow = slow_permit;
+                    let _guard = guard;
+                    let outcome = crate::server::blocking_background(move || {
+                        let _off = crate::server::mark_off_worker();
+                        refresh_single_target(&task_state, &target, &bg_stop)
+                    })
+                    .await
+                    .ok();
+                    if matches!(outcome, Some(MirrorRefresh::InProgress))
+                        && !task_stop.load(Ordering::Acquire)
+                    {
+                        // Yielded mid-history after making page progress: wake the next pass so
+                        // remaining pages resume cleanly once any urgent/healthy chats run.
+                        OPENCODE_MIRROR_REFRESH_WAKE.notify_one();
+                    }
+                });
+            }
         }
     });
 }
 
 #[derive(Debug)]
-pub(super) struct FollowedOpenCodeTarget {
-    pub(super) conversation_id: String,
+pub(in crate::server) struct FollowedOpenCodeTarget {
+    pub(in crate::server) conversation_id: String,
     pub(super) sessions: Vec<FollowedOpenCodeSession>,
 }
 
@@ -85,9 +182,9 @@ pub(super) struct FollowedOpenCodeSession {
     pub(super) watched_peer_running: bool,
 }
 
-fn is_terminal_opencode_session(session: &Value) -> bool {
+fn is_terminal_opencode_session(session: &Value, allow_closed: bool) -> bool {
     let lifecycle = effective_lifecycle_state(session);
-    if !matches!(lifecycle.as_str(), "running" | "sleeping") {
+    if !allow_closed && !matches!(lifecycle.as_str(), "running" | "sleeping") {
         return false;
     }
     read_session_text(session, "agentId")
@@ -96,19 +193,48 @@ fn is_terminal_opencode_session(session: &Value) -> bool {
 }
 
 /// Collects every terminal OpenCode conversation followed by coordinators, leads, or open local
-/// subworkers, including sleeping threads whose OpenCode turn may continue without a terminal.
-/// Drops the SQLite connection before any OpenCode HTTP call runs.
-pub(super) fn collect_followed_opencode_targets(state: &AppState) -> Vec<FollowedOpenCodeTarget> {
+/// subworkers, including sleeping threads whose OpenCode turn may continue without a terminal and
+/// recently closed coordinator threads still awaiting their final report. Exits immediately via
+/// cached `session_marks` on computers without OpenCode, and drops SQLite before any HTTP runs.
+pub(in crate::server) fn collect_followed_opencode_targets(
+    state: &AppState,
+) -> Vec<FollowedOpenCodeTarget> {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let Ok((live_opencode_keys, all_opencode_keys)) = repository.opencode_session_keys() else {
+        return Vec::new();
+    };
+    if all_opencode_keys.is_empty() {
+        return Vec::new();
+    }
+    let open_threads = coordinators::list_open_threads(&db).unwrap_or_default();
+    let pending_closed_opencode: HashSet<SessionKey> = open_threads
+        .iter()
+        .filter(|thread| {
+            !thread.is_resolved()
+                && thread.closed_with_coordinator_at.is_none()
+                && thread.observed_working_since_report
+        })
+        .map(ThreadRecord::key)
+        .filter(|key| all_opencode_keys.contains(key) && !live_opencode_keys.contains(key))
+        .collect();
+    if live_opencode_keys.is_empty() && pending_closed_opencode.is_empty() {
+        return Vec::new();
+    }
+
     let mut sessions = coordinators::TickSessionCache::new(&db, &repository);
-    let mut watched_keys: Vec<SessionKey> = Vec::new();
+    let mut watched_keys: Vec<(SessionKey, bool)> = Vec::new();
     let mut seen_keys: HashSet<SessionKey> = HashSet::new();
-    let mut push_key = |key: SessionKey| {
+    let mut push_key = |key: SessionKey, allow_closed: bool| {
+        if !live_opencode_keys.contains(&key)
+            && !(allow_closed && pending_closed_opencode.contains(&key))
+        {
+            return;
+        }
         if seen_keys.insert(key.clone()) {
-            watched_keys.push(key);
+            watched_keys.push((key, allow_closed));
         }
     };
 
@@ -126,47 +252,46 @@ pub(super) fn collect_followed_opencode_targets(state: &AppState) -> Vec<Followe
                 Some("running" | "sleeping")
             ) {
                 alive_coordinators.insert(coordinator.key.clone());
-                push_key(coordinator.key);
+                push_key(coordinator.key, false);
             }
         }
     }
 
-    if let Ok(threads) = coordinators::list_open_threads(&db) {
-        for thread in threads {
-            if thread.is_resolved() || thread.closed_with_coordinator_at.is_some() {
-                continue;
-            }
-            if !alive_coordinators.contains(&thread.coordinator_key()) {
-                continue;
-            }
-            push_key(thread.key());
+    for thread in open_threads {
+        if thread.is_resolved() || thread.closed_with_coordinator_at.is_some() {
+            continue;
         }
+        if !alive_coordinators.contains(&thread.coordinator_key()) {
+            continue;
+        }
+        let allow_closed = thread.observed_working_since_report;
+        push_key(thread.key(), allow_closed);
     }
 
     let watched_peers: HashSet<SessionKey> =
         coordinators::watched_peer_threads().into_iter().collect();
     for key in &watched_peers {
-        push_key(key.clone());
+        push_key(key.clone(), false);
     }
 
     if let Ok(lead_links) = crate::agents::lead_links::list_lead_links(&db) {
         for link in lead_links {
-            push_key(link.key());
+            push_key(link.key(), false);
         }
     }
 
     for link in crate::agents::subworker_links::list_subworker_links(&db) {
         if !link.is_remote() && link.closed_at.is_none() {
-            push_key(link.key());
+            push_key(link.key(), false);
         }
     }
 
     let mut by_conversation: HashMap<String, FollowedOpenCodeTarget> = HashMap::new();
-    for key in watched_keys {
+    for (key, allow_closed) in watched_keys {
         let Some(session) = sessions.get(&key) else {
             continue;
         };
-        if !is_terminal_opencode_session(&session) {
+        if !is_terminal_opencode_session(&session, allow_closed) {
             continue;
         }
         let Ok(conversation_id) = crate::session_chat_opencode::session_id(&session) else {
@@ -192,45 +317,61 @@ pub(super) fn collect_followed_opencode_targets(state: &AppState) -> Vec<Followe
     by_conversation.into_values().collect()
 }
 
-pub(super) fn refresh_followed_opencode_mirrors(state: &AppState, stop: &AtomicBool) -> usize {
+fn refresh_single_target(
+    state: &AppState,
+    target: &FollowedOpenCodeTarget,
+    stop: &AtomicBool,
+) -> MirrorRefresh {
+    match crate::session_chat_opencode::refresh_mirror_background(&target.conversation_id) {
+        Ok(MirrorRefresh::Updated) => {
+            for session in &target.sessions {
+                coordinators::invalidate_thread_row(&session.key);
+            }
+            SUPERVISOR_OPENCODE_WAKE.notify_one();
+            refresh_watched_peer_screens(state, &target.sessions, stop);
+            MirrorRefresh::Updated
+        }
+        Ok(MirrorRefresh::Unchanged) => {
+            refresh_watched_peer_screens(state, &target.sessions, stop);
+            MirrorRefresh::Unchanged
+        }
+        Ok(MirrorRefresh::InProgress) => MirrorRefresh::InProgress,
+        Ok(MirrorRefresh::BackedOff) | Err(_) => MirrorRefresh::BackedOff,
+    }
+}
+
+pub(in crate::server) fn refresh_followed_opencode_mirrors(
+    state: &AppState,
+    stop: &AtomicBool,
+) -> usize {
     let _off = crate::server::mark_off_worker();
     let targets = collect_followed_opencode_targets(state);
     if targets.is_empty() {
         return 0;
     }
-    let mut ready: Vec<(u32, FollowedOpenCodeTarget)> = Vec::with_capacity(targets.len());
+    let mut ready: Vec<(u8, u32, FollowedOpenCodeTarget)> = Vec::with_capacity(targets.len());
     for target in targets {
-        let (backed_off, failures) =
+        let (skip_now, tier, failures) =
             crate::session_chat_opencode::background_retry_priority(&target.conversation_id);
-        if !backed_off {
-            ready.push((failures, target));
+        if !skip_now {
+            ready.push((tier, failures, target));
         }
     }
-    // Refresh healthy conversations before previously failing/slow ones so a single stuck
-    // OpenCode history never delays updates for healthy threads.
-    ready.sort_by(|(left_failures, left), (right_failures, right)| {
-        left_failures
-            .cmp(right_failures)
+    ready.sort_by(|(lt, lf, left), (rt, rf, right)| {
+        lt.cmp(rt)
+            .then_with(|| lf.cmp(rf))
             .then_with(|| left.conversation_id.cmp(&right.conversation_id))
     });
     let mut updated = 0usize;
-    for (_, target) in ready {
+    for (_, _, target) in ready {
         if stop.load(Ordering::Acquire) {
             break;
         }
-        match crate::session_chat_opencode::refresh_mirror_background(&target.conversation_id) {
-            Ok(MirrorRefresh::Updated) => {
-                updated += 1;
-                for session in &target.sessions {
-                    coordinators::invalidate_thread_row(&session.key);
-                }
-                SUPERVISOR_OPENCODE_WAKE.notify_one();
-                refresh_watched_peer_screens(state, &target.sessions, stop);
-            }
-            Ok(MirrorRefresh::Unchanged) => {
-                refresh_watched_peer_screens(state, &target.sessions, stop);
-            }
-            Ok(MirrorRefresh::BackedOff) | Err(_) => {}
+        if matches!(
+            refresh_single_target(state, &target, stop),
+            MirrorRefresh::Updated
+        ) {
+            updated += 1;
         }
     }
     updated

@@ -66,7 +66,10 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     });
 }
 
-pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
+pub(in crate::server) fn tick(
+    state: &Arc<AppState>,
+    memory: &Mutex<SupervisorMemory>,
+) -> TickOutput {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return TickOutput::default();
     };

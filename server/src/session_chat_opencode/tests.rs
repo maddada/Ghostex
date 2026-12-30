@@ -953,16 +953,6 @@ fn idle_unchanged_conversation_skips_message_pagination_while_stream_connected()
 #[test]
 fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
     let sid = format!("ses_budget_{}", uuid::Uuid::new_v4().simple());
-    let pages: Vec<Vec<Value>> = (0..6)
-        .map(|i| {
-            vec![json!({
-                "id": format!("msg_u_{i}"),
-                "type": "user",
-                "text": format!("turn {i}"),
-                "time": {"created": 1000 + i as i64 * 10}
-            })]
-        })
-        .collect();
     let server = MockOpenCodeServer::start(MockOpenCodeState {
         session_id: sid.clone(),
         pages: vec![vec![
@@ -989,17 +979,27 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
     let before_text = std::fs::read_to_string(&mirror_file).expect("mirror text");
     assert!(before_text.contains("KEEP_PREVIOUS_MIRROR"));
 
-    // Switch to a slow 6-page history (6 * 120ms = 720ms) and enforce a 200ms total background
-    // fetch budget: must time out quickly, keep the previous mirror intact, and enter backoff.
+    // Zero-progress timeout (page 0 takes 350ms > 180ms budget): must error, keep the previous
+    // mirror intact, and enter exponential backoff.
     {
         let mut st = server.state.lock().unwrap();
-        st.pages = pages;
+        st.pages = (0..6)
+            .map(|i| {
+                vec![json!({
+                    "id": format!("msg_u_{i}"),
+                    "type": "user",
+                    "text": format!("turn {i}"),
+                    "time": {"created": 1000 + i as i64 * 10}
+                })]
+            })
+            .collect();
         st.pages.push(vec![
             json!({"id": "msg_new_a", "type": "assistant", "time": {"created": 2000, "completed": 2100}, "content": [{"type": "text", "text": "NEW_AFTER_RECOVERY"}]}),
+            json!({"id": "msg_new_i", "type": "idle", "outcome": "completed", "time": {"created": 2100}}),
         ]);
         st.updated_at = 2100;
         st.idle_at = 2100;
-        st.page_delay = std::time::Duration::from_millis(120);
+        st.page_delay = std::time::Duration::from_millis(350);
         st.message_requests = 0;
     }
     let started = std::time::Instant::now();
@@ -1007,7 +1007,7 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
         &client,
         &sid,
         &mirror_file,
-        Some(std::time::Duration::from_millis(200)),
+        Some(std::time::Duration::from_millis(180)),
         Some((
             std::time::Duration::from_secs(30),
             std::time::Duration::from_secs(120),
@@ -1016,10 +1016,13 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
         1,
         true,
     );
-    assert!(timed_out.is_err(), "slow multi-page history must time out");
+    assert!(
+        timed_out.is_err(),
+        "zero-progress timeout must fail and trigger backoff"
+    );
     assert!(
         started.elapsed() < std::time::Duration::from_millis(600),
-        "total fetch budget must stop before all 720ms of pages finish (took {:?})",
+        "total fetch budget must stop quickly (took {:?})",
         started.elapsed()
     );
     assert_eq!(
@@ -1034,7 +1037,7 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
         &client,
         &sid,
         &mirror_file,
-        Some(std::time::Duration::from_millis(200)),
+        Some(std::time::Duration::from_millis(180)),
         Some((
             std::time::Duration::from_secs(30),
             std::time::Duration::from_secs(120),
@@ -1052,10 +1055,11 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
     );
 
     // Unbounded `messages_until(..., None)` (the send path) still reads all slow pages cleanly.
+    server.state.lock().unwrap().page_delay = std::time::Duration::from_millis(30);
     let all_rows = client
         .messages_until(&sid, None)
         .expect("unbounded read succeeds even past background budget");
-    assert_eq!(all_rows.len(), 7);
+    assert_eq!(all_rows.len(), 8);
 
     // Once OpenCode recovers and SSE reconnects (connect_gen advances), backoff clears and the
     // mirror updates.
@@ -1078,4 +1082,229 @@ fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
     assert!(std::fs::read_to_string(&mirror_file)
         .expect("updated mirror")
         .contains("NEW_AFTER_RECOVERY"));
+}
+
+#[test]
+fn slow_history_past_chunk_budget_resumes_from_last_cursor_and_arrives() {
+    let sid = format!("ses_resume_{}", uuid::Uuid::new_v4().simple());
+    let mut pages: Vec<Vec<Value>> = (0..6)
+        .map(|i| {
+            vec![json!({
+                "id": format!("msg_r_{i}"),
+                "type": "user",
+                "text": format!("page {i}"),
+                "time": {"created": 1000 + i as i64 * 10}
+            })]
+        })
+        .collect();
+    pages.push(vec![
+        json!({"id": "msg_r_final", "type": "assistant", "time": {"created": 2000, "completed": 2100}, "content": [{"type": "text", "text": "RESUMED_SLOW_HISTORY_OK"}]}),
+        json!({"id": "msg_r_idle", "type": "idle", "outcome": "completed", "time": {"created": 2100}}),
+    ]);
+    let server = MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.clone(),
+        pages,
+        updated_at: 2100,
+        idle_at: 2100,
+        working: false,
+        // 7 pages * 120ms = 840ms, exceeds one 750ms chunk budget (with 500ms stop margin, ~2-3
+        // pages complete per chunk).
+        page_delay: std::time::Duration::from_millis(120),
+        message_requests: 0,
+        session_requests: 0,
+    });
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+
+    let mut chunks = 0usize;
+    let mut final_outcome = None;
+    for _ in 0..10 {
+        chunks += 1;
+        let outcome = mirror::refresh_mirror_for_test(
+            &client,
+            &sid,
+            &mirror_file,
+            Some(std::time::Duration::from_millis(750)),
+            Some((
+                std::time::Duration::from_secs(30),
+                std::time::Duration::from_secs(120),
+            )),
+            true,
+            1,
+            false,
+        )
+        .expect("resumable chunk must not error or back off");
+        if outcome == MirrorRefresh::Updated {
+            final_outcome = Some(outcome);
+            break;
+        }
+        assert_eq!(
+            outcome,
+            MirrorRefresh::InProgress,
+            "partial chunk must report InProgress (not BackedOff)"
+        );
+    }
+    assert_eq!(final_outcome, Some(MirrorRefresh::Updated));
+    assert!(
+        chunks >= 2,
+        "test must span multiple chunks to verify cursor resumption (took {chunks})"
+    );
+    let total_msg_reqs = server.state.lock().unwrap().message_requests;
+    assert_eq!(
+        total_msg_reqs, 7,
+        "resumed pagination must fetch each of the 7 pages once without restarting from page 0"
+    );
+    let text = std::fs::read_to_string(&mirror_file).expect("mirror written");
+    assert!(text.contains("RESUMED_SLOW_HISTORY_OK"));
+    assert!(text.contains("page 0"));
+}
+
+#[test]
+fn background_pacing_skips_deltas_and_mid_turn_churn_but_runs_on_turn_end_and_no_delivery_backoff()
+{
+    let sid = format!("ses_pace_{}", uuid::Uuid::new_v4().simple());
+    let server = MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.clone(),
+        pages: vec![vec![
+            json!({"id": "msg_p_u", "type": "user", "text": "work", "time": {"created": 1000}}),
+            json!({"id": "msg_p_a", "type": "assistant", "time": {"created": 1100}, "content": [{"type": "text", "text": ""}]}),
+        ]],
+        updated_at: 1100,
+        idle_at: 0,
+        working: true,
+        page_delay: std::time::Duration::ZERO,
+        message_requests: 0,
+        session_requests: 0,
+    });
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+
+    assert_eq!(
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, true, 1, false)
+            .expect("initial"),
+        MirrorRefresh::Updated
+    );
+    assert_eq!(server.state.lock().unwrap().message_requests, 1);
+    let initial_mirror = std::fs::read_to_string(&mirror_file).expect("initial mirror");
+
+    // Simulate a slow conversation whose previous full read took 30s.
+    mirror::set_last_fetch_duration_for_test(&sid, std::time::Duration::from_secs(30));
+
+    // Streaming text deltas must NOT cause background mirror rewrites or /message reads.
+    events::handle_event_for_test(&json!({
+        "type": "session.text.delta",
+        "data": {"sessionID": sid, "assistantMessageID": "msg_p_a", "ordinal": 0, "delta": "token "}
+    }));
+    assert_eq!(
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, true, 1, false)
+            .expect("delta skip"),
+        MirrorRefresh::Unchanged
+    );
+    assert_eq!(server.state.lock().unwrap().message_requests, 1);
+    assert_eq!(
+        std::fs::read_to_string(&mirror_file).expect("mirror unchanged on delta"),
+        initial_mirror
+    );
+
+    // Routine non-delta mid-turn event (tool step) within the 30s cooldown must NOT re-fetch all
+    // message pages yet.
+    events::handle_event_for_test(&json!({
+        "type": "message.updated",
+        "data": {"sessionID": sid}
+    }));
+    assert_eq!(
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, true, 1, false)
+            .expect("cooldown skip"),
+        MirrorRefresh::Unchanged
+    );
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        1,
+        "mid-turn event within per-chat cooldown must skip full pagination"
+    );
+
+    // Turn-end event (`session.execution.succeeded`) bypasses cooldown immediately.
+    {
+        let mut st = server.state.lock().unwrap();
+        st.working = false;
+        st.updated_at = 2500;
+        st.idle_at = 2500;
+        st.pages = vec![vec![
+            json!({"id": "msg_p_u", "type": "user", "text": "work", "time": {"created": 1000}}),
+            json!({"id": "msg_p_a", "type": "assistant", "time": {"created": 1100, "completed": 2500}, "content": [{"type": "text", "text": "TURN_END_IMMEDIATE_OK"}]}),
+            json!({"id": "msg_p_i", "type": "idle", "outcome": "completed", "time": {"created": 2500}}),
+        ]];
+    }
+    events::handle_event_for_test(&json!({
+        "type": "session.execution.succeeded",
+        "data": {"sessionID": sid}
+    }));
+    assert_eq!(
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, true, 1, false)
+            .expect("turn end runs immediately"),
+        MirrorRefresh::Updated
+    );
+    assert_eq!(server.state.lock().unwrap().message_requests, 2);
+    assert!(std::fs::read_to_string(&mirror_file)
+        .expect("mirror updated")
+        .contains("TURN_END_IMMEDIATE_OK"));
+
+    // Delivery-style no-backoff timeout (`record_backoff: None`) must NOT put off background reads.
+    server.state.lock().unwrap().page_delay = std::time::Duration::from_millis(300);
+    let delivery_err = mirror::refresh_mirror_for_test_with_opts(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_millis(120)),
+        true,
+        None,
+        false,
+        1,
+        true,
+        false,
+    );
+    assert!(delivery_err.is_err());
+    server.state.lock().unwrap().page_delay = std::time::Duration::ZERO;
+    let bg_after = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        Some((
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(120),
+        )),
+        false,
+        1,
+        true,
+    )
+    .expect("background read not backed off by delivery failure");
+    assert_ne!(bg_after, MirrorRefresh::BackedOff);
+}
+
+#[test]
+fn lead_summary_reads_only_small_endpoints_without_message_pagination() {
+    let sid = format!("ses_summary_{}", uuid::Uuid::new_v4().simple());
+    let server = MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.clone(),
+        pages: vec![vec![
+            json!({"id": "msg_s_1", "type": "user", "text": "hi", "time": {"created": 1000}}),
+        ]],
+        updated_at: 1200,
+        idle_at: 1200,
+        working: true,
+        page_delay: std::time::Duration::ZERO,
+        message_requests: 0,
+        session_requests: 0,
+    });
+    let client = server.client();
+    let summary = mirror::lead_summary_for_test(&client, &sid, true, true).expect("lead summary");
+    assert!(summary.working);
+    assert_eq!(summary.info["time"]["idle"].as_i64(), Some(1200));
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        0,
+        "lead_summary must never paginate /message"
+    );
+    assert_eq!(server.state.lock().unwrap().session_requests, 1);
 }

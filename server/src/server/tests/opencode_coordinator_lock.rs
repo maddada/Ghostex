@@ -558,5 +558,82 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 }
                 _ => panic!("expected New finished turn reply from local mirror"),
             }
+
+            // 6. Delivery safety (MUST #2 & SHOULD #4): if the mirror on disk is still at the
+            //    already-reported turn (`reported_ms >= finished_at`) and OpenCode times out on
+            //    the short delivery refresh, delivery MUST defer (`None`) instead of settling
+            //    `AlreadyReported`, and MUST NOT record background backoff. Once the background
+            //    refresher updates the mirror, a subsequent delivery check that sees it fresh
+            //    (`Unchanged`) must still re-read locally and return the new reply.
+            let reported_ms = finished_at + 100;
+            {
+                let mut map = standin.conversations.lock().unwrap();
+                let sleeping = map.get_mut(oc_sleep).unwrap();
+                sleeping.page_delay = Duration::from_secs(5);
+            }
+            crate::session_chat_opencode::invalidate(oc_sleep);
+            let deferred = crate::server::coordinator_runtime::delivery_reply_status_for_test(
+                &sleeping_session,
+                Some(reported_ms),
+                Some(reported_ms),
+                false,
+            );
+            assert!(
+                deferred.is_none(),
+                "timed-out delivery refresh must defer rather than settling stale AlreadyReported"
+            );
+            assert!(
+                !crate::session_chat_opencode::background_retry_priority(oc_sleep).0,
+                "delivery refresh timeout must not set background backoff"
+            );
+
+            // Now turn 2 completes in OpenCode and the background refresher writes the new mirror.
+            let turn2_at = reported_ms + 2_000;
+            {
+                let mut map = standin.conversations.lock().unwrap();
+                let sleeping = map.get_mut(oc_sleep).unwrap();
+                sleeping.page_delay = Duration::ZERO;
+                sleeping.updated_at = turn2_at;
+                sleeping.idle_at = Some(turn2_at);
+                sleeping.pages[0].push(json!({
+                    "id": "msg_sleep_u2",
+                    "type": "user",
+                    "text": "Second turn",
+                    "time": {"created": turn2_at - 500}
+                }));
+                sleeping.pages[0].push(json!({
+                    "id": "msg_sleep_a2",
+                    "type": "assistant",
+                    "time": {"created": turn2_at - 100, "completed": turn2_at},
+                    "content": [{"type": "text", "text": "SLEEPING_OPENCODE_TURN_2_REPORT"}]
+                }));
+                sleeping.pages[0].push(json!({
+                    "id": "msg_sleep_idle2",
+                    "type": "idle",
+                    "outcome": "completed",
+                    "time": {"created": turn2_at}
+                }));
+            }
+            crate::session_chat_opencode::invalidate(oc_sleep);
+            assert!(
+                crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
+                    &state,
+                    &AtomicBool::new(false),
+                ) >= 1
+            );
+            match crate::server::coordinator_runtime::delivery_reply_status_for_test(
+                &sleeping_session,
+                Some(reported_ms),
+                Some(reported_ms),
+                false,
+            ) {
+                Some(crate::notification_feed::body::FinishedTurnReply::New(text)) => {
+                    assert!(
+                        text.contains("SLEEPING_OPENCODE_TURN_2_REPORT"),
+                        "unexpected turn 2 text: {text}"
+                    );
+                }
+                other => panic!("expected New turn 2 reply after background refresh, got {other:?}"),
+            }
         });
 }

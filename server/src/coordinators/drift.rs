@@ -227,14 +227,18 @@ pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
+    let path = crate::session_chat::resolve_session_chat_transcript_path_local(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let page =
-        crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
-            .ok()?;
+    let page = crate::session_chat::read_session_chat_tail_page_local(
+        agent,
+        &path,
+        DRIFT_SCAN_LIMIT,
+        None,
+    )
+    .ok()?;
     match &*page {
         crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         crate::session_chat::SessionChatTailPage::NotFound => None,

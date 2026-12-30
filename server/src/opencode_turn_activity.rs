@@ -111,11 +111,11 @@ pub(crate) fn spawn_opencode_turn_activity_task(
     })
 }
 
-fn lead_state(snapshot: &crate::session_chat_opencode::Snapshot) -> LeadState {
+fn lead_state(summary: &crate::session_chat_opencode::LeadSummary) -> LeadState {
     LeadState {
-        active: snapshot.working,
-        waiting_on_user: !snapshot.permissions.is_empty() || !snapshot.forms.is_empty(),
-        idle_at: snapshot.info["time"]["idle"].as_i64(),
+        active: summary.working,
+        waiting_on_user: !summary.permissions.is_empty() || !summary.forms.is_empty(),
+        idle_at: summary.info["time"]["idle"].as_i64(),
     }
 }
 
@@ -166,12 +166,13 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
         };
         let key = session_observer_key(&project_id, &session_id);
         watched.insert(key.clone());
-        // The conversation read is cached, skips full history pagination when idle and unchanged,
-        // and bounds slow background fetches so one long conversation cannot stall other sessions.
-        let Ok(snapshot) = crate::session_chat_opencode::snapshot_background(&conversation) else {
+        // Read only the four small O(1) endpoints (`info`, `/permission`, `/form`, `/active`) for
+        // `lead_state` so long message histories never stall or miss `SessionBusy`/`Stop` (#403,
+        // #529); messages are only fetched below if idle children need checking.
+        let Ok(summary) = crate::session_chat_opencode::lead_summary(&conversation, false) else {
             continue;
         };
-        let lead = lead_state(&snapshot);
+        let lead = lead_state(&summary);
         let Some(working_since) = crate::zcode_turn_activity::working_since_ms(session) else {
             let (send, next) = busy_step(seen.get(&key).copied(), &lead);
             match next {
@@ -180,18 +181,13 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             };
             // CDXC:SessionStatus 2026-11-10 WHY:
             // The read above can be up to 15 seconds old (mirror.rs `freshness`). A `SessionBusy` sent from a read that predates the turn's end would start a working stint after OpenCode's idle time, which the `Stop` above never ends (it only ends a stint the idle time is not older than), and hold a finished thread as working. So the service is asked again, uncached, right before it is sent.
-            let still_running = send && {
-                crate::session_chat_opencode::invalidate(&conversation);
-                crate::session_chat_opencode::snapshot_with_budget(
-                    &conversation,
-                    crate::session_chat_opencode::BACKGROUND_FETCH_BUDGET,
-                    None,
-                )
-                .is_ok_and(|fresh| {
-                    let fresh = lead_state(&fresh);
-                    fresh.active && !fresh.waiting_on_user
-                })
-            };
+            let still_running = send
+                && crate::session_chat_opencode::lead_summary(&conversation, true).is_ok_and(
+                    |fresh| {
+                        let fresh = lead_state(&fresh);
+                        fresh.active && !fresh.waiting_on_user
+                    },
+                );
             if still_running
                 && !report(
                     state,
@@ -210,14 +206,8 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
         // Children are asked only once the lead itself is done; an unreadable roster proves nothing.
         let now = chrono::Utc::now().timestamp_millis();
         let ended = match ended_turn(working_since, now, &lead, false) {
-            Some(_) => match crate::session_chat_opencode::fleet(&conversation, &snapshot.messages)
-            {
-                Ok(fleet) => ended_turn(
-                    working_since,
-                    now,
-                    &lead,
-                    fleet.is_some_and(|fleet| fleet.is_working()),
-                ),
+            Some(_) => match crate::session_chat_opencode::children_working(&conversation) {
+                Ok(children_working) => ended_turn(working_since, now, &lead, children_working),
                 Err(_) => continue,
             },
             None => None,
@@ -228,18 +218,11 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             None => seen.remove(&key),
         };
         // The read may be cached (mirror.rs `freshness`); a turn that began since must not be ended.
-        let still_done = send && {
-            crate::session_chat_opencode::invalidate(&conversation);
-            crate::session_chat_opencode::snapshot_with_budget(
-                &conversation,
-                crate::session_chat_opencode::BACKGROUND_FETCH_BUDGET,
-                None,
-            )
-            .is_ok_and(|fresh| {
+        let still_done = send
+            && crate::session_chat_opencode::lead_summary(&conversation, true).is_ok_and(|fresh| {
                 let fresh = lead_state(&fresh);
                 !fresh.active && !fresh.waiting_on_user
-            })
-        };
+            });
         if send && !still_done {
             // Not sent, so the next passes count again.
             seen.remove(&key);

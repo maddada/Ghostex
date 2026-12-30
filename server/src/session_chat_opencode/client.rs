@@ -14,6 +14,26 @@ use std::{
 };
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Minimum remaining budget before starting another `/message` page in a bounded resumable fetch,
+/// avoiding doomed requests right as the chunk deadline expires.
+const MIN_PAGE_START_REMAINING: Duration = Duration::from_millis(500);
+/// Hard ceiling on pages per conversation fetch (200,000 messages) so a buggy cursor cannot OOM.
+const MAX_MESSAGE_PAGES: usize = 1_000;
+
+pub(crate) struct MessagePageProgress {
+    pub(crate) messages: Vec<Value>,
+    pub(crate) next_cursor: String,
+    pub(crate) cursors: std::collections::HashSet<String>,
+}
+
+pub(crate) enum MessagesFetch {
+    Complete(Vec<Value>),
+    Partial {
+        progress: MessagePageProgress,
+        pages_added: usize,
+        error: DomainStateError,
+    },
+}
 
 fn request_timeout_for(deadline: Option<Instant>) -> Result<Option<Duration>, RequestFailure> {
     let Some(deadline) = deadline else {
@@ -306,15 +326,23 @@ impl Client {
         body: Option<Value>,
         deadline: Option<Instant>,
     ) -> Result<Value, DomainStateError> {
+        self.try_session_until(id, suffix, method, body, deadline)
+            .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn try_session_until(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, RequestFailure> {
         if !safe_id(id) {
-            return Err(error("Invalid OpenCode session ID."));
+            return Err(error("Invalid OpenCode session ID.").into());
         }
-        self.request_until(
-            method,
-            &format!("/api/session/{id}{suffix}"),
-            body,
-            deadline,
-        )
+        let timeout = request_timeout_for(deadline)?;
+        self.try_request_with_timeout(method, &format!("/api/session/{id}{suffix}"), body, timeout)
     }
 
     pub(crate) fn try_session(
@@ -362,24 +390,106 @@ impl Client {
     ///
     /// CDXC:SessionChat 2026-12-30 WHY:
     /// Each page has a 5-second timeout, so a slow 44-page history ran up to 220 seconds with no
-    /// overall bound. Background refreshes pass a total `deadline` across all pages so one slow
-    /// conversation cannot stall them indefinitely; interactive sends (`Client::send`) keep
-    /// `deadline = None` so long conversations can still send.
+    /// overall bound. Background refreshes pass a total `deadline` across pages and keep the
+    /// pages read so far (`messages_until_resumable`) so long histories yield to other chats
+    /// without discarding progress and still finish in full; interactive sends (`Client::send`)
+    /// keep `deadline = None` so long conversations can still send.
     pub(crate) fn messages_until(
         &self,
         id: &str,
         deadline: Option<Instant>,
     ) -> Result<Vec<Value>, DomainStateError> {
-        let mut messages = Vec::new();
-        let mut query = "?limit=200&order=asc".to_string();
-        let mut cursors = std::collections::HashSet::new();
+        match self.messages_until_resumable(id, deadline, None)? {
+            MessagesFetch::Complete(messages) => Ok(messages),
+            MessagesFetch::Partial { error, .. } => Err(error),
+        }
+    }
+
+    /// Reads pages of conversation `id` up to `deadline`, optionally resuming from a prior
+    /// [`MessagePageProgress`]. When `deadline` expires after at least one new page succeeded,
+    /// returns [`MessagesFetch::Partial`] so callers can yield to other conversations and finish
+    /// the remaining pages on the next pass without discarding work.
+    pub(crate) fn messages_until_resumable(
+        &self,
+        id: &str,
+        deadline: Option<Instant>,
+        resume: Option<MessagePageProgress>,
+    ) -> Result<MessagesFetch, DomainStateError> {
+        let (mut messages, mut cursors, mut next_cursor, mut query) = match resume {
+            Some(progress) => {
+                let encoded: String =
+                    url::form_urlencoded::byte_serialize(progress.next_cursor.as_bytes()).collect();
+                let query = format!("?limit=200&cursor={encoded}");
+                (
+                    progress.messages,
+                    progress.cursors,
+                    Some(progress.next_cursor),
+                    query,
+                )
+            }
+            None => (
+                Vec::new(),
+                std::collections::HashSet::new(),
+                None,
+                "?limit=200&order=asc".to_string(),
+            ),
+        };
+        let mut pages_added = 0usize;
         loop {
-            let page =
-                self.session_until(id, &format!("/message{query}"), "GET", None, deadline)?;
+            if cursors.len() >= MAX_MESSAGE_PAGES {
+                return Err(error(
+                    "OpenCode conversation exceeded the maximum page limit.",
+                ));
+            }
+            if let Some(deadline) = deadline {
+                let remaining = deadline
+                    .checked_duration_since(Instant::now())
+                    .unwrap_or_default();
+                if pages_added > 0 && remaining < MIN_PAGE_START_REMAINING {
+                    if let Some(next) = next_cursor {
+                        return Ok(MessagesFetch::Partial {
+                            progress: MessagePageProgress {
+                                messages,
+                                next_cursor: next,
+                                cursors,
+                            },
+                            pages_added,
+                            error: error("Timed out reading the OpenCode conversation."),
+                        });
+                    }
+                }
+            }
+            let page = match self.try_session_until(
+                id,
+                &format!("/message{query}"),
+                "GET",
+                None,
+                deadline,
+            ) {
+                Ok(page) => page,
+                Err(failure) => {
+                    let deadline_reached = deadline.is_some_and(|d| Instant::now() >= d);
+                    if failure.status.is_none() && deadline_reached && pages_added > 0 {
+                        if let Some(next) = next_cursor {
+                            return Ok(MessagesFetch::Partial {
+                                progress: MessagePageProgress {
+                                    messages,
+                                    next_cursor: next,
+                                    cursors,
+                                },
+                                pages_added,
+                                error: failure.error,
+                            });
+                        }
+                    }
+                    return Err(failure.error);
+                }
+            };
             let rows = page["data"]
                 .as_array()
                 .ok_or_else(|| error("OpenCode returned an invalid message page."))?;
             messages.extend(rows.iter().cloned());
+            pages_added += 1;
             let Some(next) = page["cursor"]["next"].as_str() else {
                 break;
             };
@@ -387,9 +497,10 @@ impl Client {
                 return Err(error("OpenCode repeated a message pagination cursor."));
             }
             let encoded: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+            next_cursor = Some(next.to_string());
             query = format!("?limit=200&cursor={encoded}");
         }
-        Ok(messages)
+        Ok(MessagesFetch::Complete(messages))
     }
 
     pub(crate) fn send(

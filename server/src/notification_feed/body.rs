@@ -47,10 +47,28 @@ pub(crate) fn recent_assistant_messages_text(
     session: &Value,
     max_messages: usize,
 ) -> Option<String> {
+    recent_assistant_messages_text_with(session, max_messages, true)
+}
+
+/// [`recent_assistant_messages_text`] reading only mirror files already on disk (never asks
+/// OpenCode over HTTP under coordinator locks).
+pub(crate) fn recent_assistant_messages_text_local(
+    session: &Value,
+    max_messages: usize,
+) -> Option<String> {
+    recent_assistant_messages_text_with(session, max_messages, false)
+}
+
+fn recent_assistant_messages_text_with(
+    session: &Value,
+    max_messages: usize,
+    refresh_opencode: bool,
+) -> Option<String> {
     if max_messages == 0 {
         return None;
     }
-    let messages = tail_messages(session)?;
+    let messages =
+        tail_messages_within_with(session, NOTIFICATION_BODY_SCAN_LIMIT, refresh_opencode)?;
     let texts: Vec<String> = messages
         .iter()
         .rev()
@@ -127,6 +145,7 @@ pub(crate) fn last_report_markdown(session: &Value) -> Option<String> {
 
 /// What a coordinator thread's "finished its turn" report can say, from one read of its
 /// transcript tail.
+#[derive(Debug)]
 pub(crate) enum FinishedTurnReply {
     /// The newest reply, written after the thread's last report (or with no time to compare).
     New(String),
@@ -266,6 +285,15 @@ pub(crate) fn tail_messages_within(
     limit: usize,
 ) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
     tail_messages_within_with(session, limit, true)
+}
+
+/// [`tail_messages_within`] reading only mirror files already on disk (never asks OpenCode over
+/// HTTP under coordinator locks or hook ingest).
+pub(crate) fn tail_messages_within_local(
+    session: &Value,
+    limit: usize,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_within_with(session, limit, false)
 }
 
 fn tail_messages_within_with(

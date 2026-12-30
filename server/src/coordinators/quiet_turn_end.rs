@@ -209,7 +209,8 @@ fn is_quiet_internal_ack_turn(session: &Value) -> bool {
 /// quiet acknowledgement.
 fn turn_ended_with_an_ack_to(session: &Value, prompt_is: impl Fn(&str) -> bool) -> bool {
     use crate::session_chat::{SessionChatBlock, SessionChatRole};
-    let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 24) else {
+    let Some(messages) = crate::notification_feed::body::tail_messages_within_local(session, 24)
+    else {
         return false;
     };
     let join_text = |msg: &crate::session_chat::SessionChatMessage| {

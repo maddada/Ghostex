@@ -30,6 +30,11 @@ static FOLLOWED: LazyLock<Mutex<HashMap<String, Followed>>> = LazyLock::new(Defa
 #[derive(Default)]
 struct Followed {
     changes: u64,
+    /// Incremented on turn-end and prompt/approval events so background mirror refreshes bypass
+    /// per-chat pacing immediately when a turn finishes or asks the user.
+    urgent: u64,
+    /// Incremented on history-rewriting events (revert/compaction) so partial page cursors reset.
+    rewrites: u64,
     live: LiveText,
     live_changed: bool,
 }
@@ -43,6 +48,20 @@ fn followed() -> std::sync::MutexGuard<'static, HashMap<String, Followed>> {
 pub(crate) fn follow(id: &str) -> u64 {
     let changes = followed().entry(id.to_string()).or_default().changes;
     GENERATION.load(Ordering::Relaxed).wrapping_add(changes)
+}
+
+/// Counter that changes whenever `id` receives a turn-end or user-prompt event (or the event
+/// stream reconnects).
+pub(crate) fn urgent_seq(id: &str) -> u64 {
+    let urgent = followed().entry(id.to_string()).or_default().urgent;
+    GENERATION.load(Ordering::Relaxed).wrapping_add(urgent)
+}
+
+/// Counter that changes whenever `id` receives a history-rewriting event (revert/compaction) or
+/// the event stream reconnects.
+pub(crate) fn rewrite_seq(id: &str) -> u64 {
+    let rewrites = followed().entry(id.to_string()).or_default().rewrites;
+    GENERATION.load(Ordering::Relaxed).wrapping_add(rewrites)
 }
 
 pub(crate) fn forget(id: &str) {
@@ -203,6 +222,15 @@ fn handle(event: &Value) {
         "session.reasoning.delta" => Some(true),
         _ => None,
     };
+    let urgent = matches!(
+        kind,
+        "session.execution.succeeded"
+            | "session.execution.failed"
+            | "session.execution.interrupted"
+            | "permission.asked"
+            | "form.created"
+    );
+    let history_rewrite = kind.contains("revert") || kind.contains("compact");
     let mut notify = false;
     {
         let mut map = followed();
@@ -218,12 +246,17 @@ fn handle(event: &Value) {
                 ) {
                     entry.live.append(message, reasoning, ordinal, text);
                     entry.live_changed = true;
-                    notify = true;
                 }
             }
             None => {
                 entry.changes = entry.changes.wrapping_add(1);
-                notify = true;
+                if history_rewrite {
+                    entry.rewrites = entry.rewrites.wrapping_add(1);
+                }
+                if urgent {
+                    entry.urgent = entry.urgent.wrapping_add(1);
+                    notify = true;
+                }
             }
         }
     }

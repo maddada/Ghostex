@@ -76,6 +76,8 @@ pub(crate) use tick::*;
 use turn_reading::*;
 
 #[cfg(test)]
+pub(in crate::server) use deliver::delivery_reply_status_for_test;
+#[cfg(test)]
 pub(in crate::server) use memory::{DeliveryItem, ReportKind, SupervisorMemory};
 #[cfg(test)]
 pub(in crate::server) use opencode_mirrors::{

@@ -13,17 +13,27 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Total time limit for one background refresh of an OpenCode conversation (all pages together).
-/// Interactive callers (`snapshot`, `Client::send`) do not pass this limit so long chats can still
-/// send.
+/// Total time limit for one background chunk of an OpenCode conversation refresh. Long histories
+/// keep the pages already read and resume from the last cursor on the next pass so they still
+/// arrive without stalling other chats. Interactive callers (`snapshot`, `Client::send`) do not
+/// pass this limit so long chats can still send.
 pub(crate) const BACKGROUND_FETCH_BUDGET: Duration = Duration::from_secs(15);
 const BACKGROUND_BACKOFF_BASE: Duration = Duration::from_secs(15);
 const BACKGROUND_BACKOFF_MAX: Duration = Duration::from_secs(120);
+/// Shortest distance between two routine background reads of one conversation while it works;
+/// slow histories wait at least as long as their last full read took (capped below), while turn
+/// ends and prompt events bypass this cooldown immediately.
+const BACKGROUND_MIN_INTERVAL: Duration = Duration::from_secs(2);
+const BACKGROUND_MAX_INTERVAL: Duration = Duration::from_secs(120);
+/// Maximum lifetime of saved partial pagination progress before starting over from page 1.
+const MAX_PARTIAL_AGE: Duration = Duration::from_secs(600);
 /// Conversations tracked for lightweight change checks and backoff before LRU eviction forgets them.
 const MAX_TRACKED_SLOTS: usize = 256;
 /// Full message snapshots kept in memory at once; older idle slots keep only their lightweight
 /// summary and the mirror file on disk.
 const MAX_FULL_SNAPSHOTS: usize = 32;
+/// Maximum in-flight resumable partial histories kept in memory at once.
+const MAX_PARTIAL_FETCHES: usize = 16;
 
 #[derive(Clone)]
 pub(crate) struct Snapshot {
@@ -32,42 +42,66 @@ pub(crate) struct Snapshot {
     pub(crate) permissions: Vec<Value>,
     pub(crate) forms: Vec<Value>,
     /// Whether the lead conversation itself runs: it is in `/api/session/active`. A shell still
-    /// running in it is not counted (CDXC:SessionStatus 2026-11-26 at `snapshot`).
+    /// running in it is not counted (CDXC:SessionStatus 2026-11-26 at `fetch_lead_summary`).
     pub(crate) working: bool,
 }
 
 #[derive(Clone, PartialEq)]
-struct SnapshotSummary {
-    info: Value,
-    permissions: Vec<Value>,
-    forms: Vec<Value>,
-    working: bool,
+pub(crate) struct LeadSummary {
+    pub(crate) info: Value,
+    pub(crate) permissions: Vec<Value>,
+    pub(crate) forms: Vec<Value>,
+    pub(crate) working: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MirrorRefresh {
-    /// Already fresh or confirmed unchanged without rewriting the mirror file.
+    /// Already fresh, pacing-cooled, or confirmed unchanged without rewriting the mirror file.
     Unchanged,
-    /// Skipped because an earlier background read failed or timed out and backoff has not elapsed.
+    /// Skipped because an earlier background read failed without progress and backoff has not
+    /// elapsed.
     BackedOff,
+    /// Made page progress within the chunk budget (or another refresher is currently fetching this
+    /// conversation); saved cursor progress will resume on the next pass without failure backoff.
+    InProgress,
     /// Fetched from OpenCode and wrote a changed mirror file to disk.
     Updated,
+}
+
+struct PartialFetch {
+    progress: super::client::MessagePageProgress,
+    started_at: Instant,
+    elapsed: Duration,
+    started_changes: u64,
+    started_invalidation: u64,
+    started_connect_gen: u64,
+    started_rewrites: u64,
 }
 
 #[derive(Default)]
 struct Cached {
     snapshot: Option<Arc<Snapshot>>,
-    summary: Option<SnapshotSummary>,
+    summary: Option<LeadSummary>,
+    summary_fetched: Option<Instant>,
+    summary_changes: u64,
     fetched: Option<Instant>,
     /// `events::follow` when this snapshot or summary was last read/revalidated.
     changes: u64,
     /// `Slot::invalidation` observed at the start of the last fetch.
     invalidation: u64,
-    /// Failure backoff for bounded background refreshes.
+    /// Combined urgent counter (`Slot::urgent + events::urgent_seq`) last satisfied.
+    urgent_seen: u64,
+    /// When the last full message fetch finished, and how long all its chunks took.
+    last_background_read: Option<Instant>,
+    last_fetch_duration: Duration,
+    /// Saved page progress from a slow conversation whose chunk budget expired mid-pagination.
+    partial: Option<PartialFetch>,
+    /// Failure backoff for bounded background refreshes that made zero progress.
     consecutive_failures: u32,
     retry_after: Option<Instant>,
     failed_invalidation: u64,
     failed_connect_generation: u64,
+    failed_events_urgent: u64,
     /// Last access time for LRU eviction of full snapshots and slots.
     last_used: Option<Instant>,
 }
@@ -77,6 +111,9 @@ struct Slot {
     /// Incremented lock-free by `invalidate(id)` so invalidation never blocks behind a slow fetch
     /// and an invalidation arriving mid-fetch is never overwritten when that fetch finishes.
     invalidation: AtomicU64,
+    /// Incremented lock-free by `mark_urgent(id)` so delivery retries bypass per-chat pacing
+    /// cooldown immediately without resetting real failure backoff.
+    urgent: AtomicU64,
     state: Mutex<Cached>,
 }
 
@@ -115,30 +152,49 @@ fn trim_full_snapshots(keep_id: &str) {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let mut held: Vec<(Option<Instant>, Arc<Slot>)> = Vec::new();
+    let mut partials: Vec<(Instant, Arc<Slot>)> = Vec::new();
     let mut kept_has_snapshot = false;
+    let mut kept_has_partial = false;
     for (key, entry) in cache.iter() {
         let Ok(state) = entry.state.try_lock() else {
             continue;
         };
-        if state.snapshot.is_none() {
-            continue;
+        if state.snapshot.is_some() {
+            if key == keep_id {
+                kept_has_snapshot = true;
+            } else {
+                held.push((state.last_used.or(state.fetched), Arc::clone(entry)));
+            }
         }
-        if key == keep_id {
-            kept_has_snapshot = true;
-        } else {
-            held.push((state.last_used.or(state.fetched), Arc::clone(entry)));
+        if let Some(partial) = state.partial.as_ref() {
+            if key == keep_id {
+                kept_has_partial = true;
+            } else {
+                partials.push((partial.started_at, Arc::clone(entry)));
+            }
         }
     }
-    let total = held.len() + usize::from(kept_has_snapshot);
-    if total <= MAX_FULL_SNAPSHOTS {
-        return;
-    }
-    let drop_count = total - MAX_FULL_SNAPSHOTS;
-    held.sort_by_key(|(at, _)| *at);
     drop(cache);
-    for (_, entry) in held.into_iter().take(drop_count) {
-        if let Ok(mut state) = entry.state.try_lock() {
-            state.snapshot = None;
+    let total = held.len() + usize::from(kept_has_snapshot);
+    if total > MAX_FULL_SNAPSHOTS {
+        let drop_count = total - MAX_FULL_SNAPSHOTS;
+        held.sort_by_key(|(at, _)| *at);
+        for (_, entry) in held.into_iter().take(drop_count) {
+            let guard = entry.state.try_lock();
+            if let Ok(mut state) = guard {
+                state.snapshot = None;
+            }
+        }
+    }
+    let total_partials = partials.len() + usize::from(kept_has_partial);
+    if total_partials > MAX_PARTIAL_FETCHES {
+        let drop_count = total_partials - MAX_PARTIAL_FETCHES;
+        partials.sort_by_key(|(at, _)| *at);
+        for (_, entry) in partials.into_iter().take(drop_count) {
+            let guard = entry.state.try_lock();
+            if let Ok(mut state) = guard {
+                state.partial = None;
+            }
         }
     }
 }
@@ -146,38 +202,101 @@ fn trim_full_snapshots(keep_id: &str) {
 pub(crate) fn invalidate(id: &str) {
     let entry = slot(id);
     entry.invalidation.fetch_add(1, Ordering::AcqRel);
-    if let Ok(mut state) = entry.state.try_lock() {
+    entry.urgent.fetch_add(1, Ordering::AcqRel);
+    let guard = entry.state.try_lock();
+    if let Ok(mut state) = guard {
         state.fetched = None;
+        state.summary_fetched = None;
+        state.partial = None;
+        state.last_background_read = None;
         state.retry_after = None;
         state.consecutive_failures = 0;
     }
 }
 
-/// Non-blocking snapshot of background backoff state for scheduling: `(backed_off, failures)`.
-pub(crate) fn background_retry_priority(id: &str) -> (bool, u32) {
+/// Marks `id` as needing an immediate mirror check (bypassing per-chat background cooldown without
+/// clearing real failure backoff).
+pub(crate) fn mark_urgent(id: &str) {
+    let entry = slot(id);
+    entry.urgent.fetch_add(1, Ordering::AcqRel);
+}
+
+fn background_cooldown(cached: &Cached) -> Duration {
+    cached
+        .last_fetch_duration
+        .clamp(BACKGROUND_MIN_INTERVAL, BACKGROUND_MAX_INTERVAL)
+}
+
+fn backoff_reset(
+    cached: &Cached,
+    inv: u64,
+    stream_connected: bool,
+    connect_gen: u64,
+    events_urgent: u64,
+) -> bool {
+    inv != cached.failed_invalidation
+        || events_urgent != cached.failed_events_urgent
+        || (stream_connected && connect_gen != cached.failed_connect_generation)
+}
+
+/// Non-blocking scheduling hint for the background mirror refresher:
+/// `(skip_now, priority_tier, consecutive_failures)`.
+/// Priority tiers: `0` = urgent & healthy, `1` = healthy, `2` = resumable partial, `3` = retrying.
+pub(crate) fn background_retry_priority(id: &str) -> (bool, u8, u32) {
     let cache = CACHE
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let Some(entry) = cache.get(id).cloned() else {
-        return (false, 0);
+        return (false, 1, 0);
     };
     drop(cache);
     let inv = entry.invalidation.load(Ordering::Acquire);
+    let slot_urgent = entry.urgent.load(Ordering::Acquire);
     let connected = super::events::connected();
     let connect_gen = super::events::connect_generation();
-    let Ok(state) = entry.state.try_lock() else {
-        return (true, 0);
+    let changes = super::events::follow(id);
+    let events_urgent = super::events::urgent_seq(id);
+    let urgent = slot_urgent.wrapping_add(events_urgent);
+    let guard = entry.state.try_lock();
+    let Ok(state) = guard else {
+        return (true, 3, 0);
     };
-    let reset = inv != state.failed_invalidation
-        || (connected && connect_gen != state.failed_connect_generation);
-    if reset {
-        return (false, 0);
+    let reset = backoff_reset(&state, inv, connected, connect_gen, events_urgent);
+    if !reset
+        && state
+            .retry_after
+            .is_some_and(|until| Instant::now() < until)
+    {
+        return (true, 3, state.consecutive_failures);
     }
-    let backed_off = state
-        .retry_after
-        .is_some_and(|until| Instant::now() < until);
-    (backed_off, state.consecutive_failures)
+    let failures = if reset { 0 } else { state.consecutive_failures };
+    if state.partial.is_some() {
+        return (false, 2, failures);
+    }
+    let invalidated = state.fetched.is_none() || state.invalidation != inv;
+    let urgent_changed = state.urgent_seen != urgent;
+    let freshness = freshness_for(connected);
+    if !invalidated && !urgent_changed {
+        if state.changes == changes && state.fetched.is_some_and(|at| at.elapsed() < freshness) {
+            return (true, 1, failures);
+        }
+        if state.changes != changes
+            && state
+                .last_background_read
+                .is_some_and(|at| at.elapsed() < background_cooldown(&state))
+        {
+            return (true, 1, failures);
+        }
+    }
+    let tier = if failures > 0 {
+        3
+    } else if urgent_changed {
+        0
+    } else {
+        1
+    };
+    (false, tier, failures)
 }
 
 fn backoff_delay(consecutive_failures: u32, base: Duration, max: Duration) -> Duration {
@@ -196,20 +315,108 @@ fn freshness_for(stream_connected: bool) -> Duration {
     }
 }
 
+fn fetch_lead_summary(
+    client: &Client,
+    id: &str,
+    deadline: Option<Instant>,
+) -> Result<LeadSummary, DomainStateError> {
+    let info = client.session_until(id, "", "GET", None, deadline)?["data"].clone();
+    if info["id"].as_str() != Some(id) {
+        return Err(error("OpenCode returned a different session."));
+    }
+    let permissions = client.session_until(id, "/permission", "GET", None, deadline)?["data"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| error("Invalid OpenCode permissions response."))?;
+    let forms = client.session_until(id, "/form", "GET", None, deadline)?["data"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| error("Invalid OpenCode forms response."))?;
+    // CDXC:SessionStatus 2026-11-26 WHY:
+    // GitHub #721: finished OpenCode sessions read as working everywhere (the sidebar, `ghostex sessions`, the close prompt's "in the middle of a turn"), and sessions two weeks old kept getting a fresh `workingStartedAt`. A shell left running after the turn (a `shell` message with status `running`, which OpenCode 2.3.2 marks `metadata.background` and leaves out of `/api/session/active`) counted as working here. So the turn observer (opencode_turn_activity.rs) sent `SessionBusy` a few seconds after anything set the session idle, and never sent the `Stop` that ends it. A background shell after the turn is not working (CDXC:SessionStatus 2026-09-22 in presentation/session_attributes.rs), so only the conversation's own run counts. Interrupt and resolve still stop those shells (prompts.rs `stop_session_shells`).
+    let active = client.request_until("GET", "/api/session/active", None, deadline)?;
+    let working = active["data"].get(id).is_some();
+    Ok(LeadSummary {
+        info,
+        permissions,
+        forms,
+        working,
+    })
+}
+
+/// Reads only the four small O(1) endpoints (`info`, `/permission`, `/form`, `/api/session/active`)
+/// without fetching message pages and without blocking behind an active background message fetch.
+/// Used by `opencode_turn_activity.rs` so long histories never stall `SessionBusy` / `Stop`.
+pub(crate) fn lead_summary(id: &str, force_fresh: bool) -> Result<LeadSummary, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    super::events::ensure_started();
+    lead_summary_with(
+        id,
+        force_fresh,
+        super::events::connected(),
+        Client::discover,
+    )
+}
+
+fn lead_summary_with(
+    id: &str,
+    force_fresh: bool,
+    stream_connected: bool,
+    discover: impl FnOnce() -> Result<Client, DomainStateError>,
+) -> Result<LeadSummary, DomainStateError> {
+    let changes = super::events::follow(id);
+    let entry = slot(id);
+    let inv = entry.invalidation.load(Ordering::Acquire);
+    if !force_fresh {
+        let freshness = freshness_for(stream_connected);
+        let guard = entry.state.try_lock();
+        if let Ok(state) = guard {
+            let valid = state.invalidation == inv
+                && state.summary_changes == changes
+                && state
+                    .summary_fetched
+                    .is_some_and(|at| at.elapsed() < freshness);
+            if valid {
+                if let Some(summary) = state.summary.clone() {
+                    return Ok(summary);
+                }
+            }
+        }
+    }
+    let client = discover()?;
+    let summary = fetch_lead_summary(&client, id, Some(Instant::now() + BACKGROUND_FETCH_BUDGET))?;
+    let guard = entry.state.try_lock();
+    if let Ok(mut state) = guard {
+        state.summary = Some(summary.clone());
+        state.summary_fetched = Some(Instant::now());
+        state.summary_changes = changes;
+        state.last_used = Some(Instant::now());
+    }
+    Ok(summary)
+}
+
 struct FetchResult {
     snapshot: Option<Arc<Snapshot>>,
     mirror_updated: bool,
     backed_off: bool,
+    in_progress: bool,
 }
 
 #[derive(Clone, Copy)]
 struct FetchOptions {
     need_snapshot: bool,
+    is_background: bool,
+    try_lock_only: bool,
     budget: Option<Duration>,
-    backoff: Option<(Duration, Duration)>,
+    respect_backoff: bool,
+    record_backoff: Option<(Duration, Duration)>,
     stream_connected: bool,
     changes: u64,
     connect_gen: u64,
+    events_urgent: u64,
+    rewrites: u64,
 }
 
 fn record_backoff_failure(
@@ -217,14 +424,13 @@ fn record_backoff_failure(
     inv: u64,
     stream_connected: bool,
     connect_gen: u64,
+    events_urgent: u64,
     backoff: Option<(Duration, Duration)>,
 ) {
     let Some((base, max)) = backoff else {
         return;
     };
-    let reset = inv != cached.failed_invalidation
-        || (stream_connected && connect_gen != cached.failed_connect_generation);
-    if reset {
+    if backoff_reset(cached, inv, stream_connected, connect_gen, events_urgent) {
         cached.consecutive_failures = 0;
     }
     cached.consecutive_failures = cached.consecutive_failures.saturating_add(1);
@@ -232,15 +438,19 @@ fn record_backoff_failure(
         Some(Instant::now() + backoff_delay(cached.consecutive_failures, base, max));
     cached.failed_invalidation = inv;
     cached.failed_connect_generation = connect_gen;
+    cached.failed_events_urgent = events_urgent;
 }
 
 /// CDXC:SessionChat 2026-12-30 WHY:
 /// Reading a long OpenCode conversation fetches 200 records per page from the first message on.
-/// Keeping full snapshots in `Arc<Snapshot>` avoids copying the whole history on cache hits, and
-/// keeping lightweight `SnapshotSummary` metadata lets an idle conversation whose SSE event stream
+/// Keeping full snapshots in `Arc<Snapshot>` avoids copying the whole history on cache hits,
+/// keeping lightweight `LeadSummary` metadata lets an idle conversation whose SSE event stream
 /// stayed connected with no reported change confirm nothing moved with O(1) session/active/prompt
-/// checks instead of re-reading every message page every 15 seconds. Explicit `invalidate(id)`
-/// still forces a full fresh read (`opencode_turn_activity.rs`, `prompts.rs`, `controls.rs`).
+/// checks instead of re-reading every message page every 15 seconds, and saving partial cursor
+/// progress lets long histories (>15s) finish across chunks without discarding work or stalling
+/// other chats. Background refreshes skip delta-only mirror rewrites and respect per-chat pacing
+/// (`max(2s, last_fetch_duration)`), while turn-end / prompt events and explicit `invalidate(id)`
+/// run immediately (`opencode_turn_activity.rs`, `prompts.rs`, `controls.rs`).
 fn fetch_or_revalidate(
     id: &str,
     path: &Path,
@@ -252,14 +462,56 @@ fn fetch_or_revalidate(
     }
     let entry = slot(id);
     let inv = entry.invalidation.load(Ordering::Acquire);
-    let mut cached = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+    let urgent = entry
+        .urgent
+        .load(Ordering::Acquire)
+        .wrapping_add(options.events_urgent);
+    let mut cached = if options.try_lock_only {
+        match entry.state.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Ok(FetchResult {
+                    snapshot: None,
+                    mirror_updated: false,
+                    backed_off: false,
+                    in_progress: true,
+                });
+            }
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        }
+    } else {
+        entry.state.lock().unwrap_or_else(|e| e.into_inner())
+    };
     cached.last_used = Some(Instant::now());
+
+    // Drop any partial progress that was invalidated, reconnected, rewritten, or too old.
+    if let Some(partial) = cached.partial.as_ref() {
+        let valid = partial.started_invalidation == inv
+            && partial.started_connect_gen == options.connect_gen
+            && partial.started_rewrites == options.rewrites
+            && partial.started_at.elapsed() <= MAX_PARTIAL_AGE;
+        if !valid {
+            cached.partial = None;
+        }
+    }
+
+    let has_partial = cached.partial.is_some();
     let invalidated = cached.fetched.is_none() || cached.invalidation != inv;
+    let urgent_changed = cached.urgent_seen != urgent;
     let freshness = freshness_for(options.stream_connected);
-    if !invalidated
+    if !has_partial
+        && !invalidated
         && cached.changes == options.changes
         && cached.fetched.is_some_and(|at| at.elapsed() < freshness)
     {
+        if options.is_background && !options.need_snapshot && path.is_file() {
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated: false,
+                backed_off: false,
+                in_progress: false,
+            });
+        }
         let (live, live_changed) = super::events::live(id, None);
         if options.need_snapshot {
             if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
@@ -274,6 +526,7 @@ fn fetch_or_revalidate(
                     snapshot: Some(snapshot),
                     mirror_updated,
                     backed_off: false,
+                    in_progress: false,
                 });
             }
         } else if !live_changed && path.is_file() {
@@ -281,6 +534,7 @@ fn fetch_or_revalidate(
                 snapshot: None,
                 mirror_updated: false,
                 backed_off: false,
+                in_progress: false,
             });
         } else if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
             let mirror_updated = write_mirror_to(path, &snapshot, &live)
@@ -289,13 +543,41 @@ fn fetch_or_revalidate(
                 snapshot: None,
                 mirror_updated,
                 backed_off: false,
+                in_progress: false,
             });
         }
     }
-    if options.backoff.is_some() {
-        let reset = inv != cached.failed_invalidation
-            || (options.stream_connected
-                && options.connect_gen != cached.failed_connect_generation);
+
+    // Per-chat pacing for routine background updates while a chat works: wait at least
+    // `max(2s, last_fetch_duration)` between full reads, while turn ends, prompts, and explicit
+    // delivery checks bypass the cooldown immediately.
+    if options.is_background
+        && !options.need_snapshot
+        && !has_partial
+        && !invalidated
+        && !urgent_changed
+        && cached.changes != options.changes
+        && path.is_file()
+        && cached
+            .last_background_read
+            .is_some_and(|at| at.elapsed() < background_cooldown(&cached))
+    {
+        return Ok(FetchResult {
+            snapshot: None,
+            mirror_updated: false,
+            backed_off: false,
+            in_progress: false,
+        });
+    }
+
+    if options.respect_backoff {
+        let reset = backoff_reset(
+            &cached,
+            inv,
+            options.stream_connected,
+            options.connect_gen,
+            options.events_urgent,
+        );
         if !reset
             && cached
                 .retry_after
@@ -306,6 +588,7 @@ fn fetch_or_revalidate(
                     snapshot: None,
                     mirror_updated: false,
                     backed_off: true,
+                    in_progress: false,
                 });
             }
             if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
@@ -313,6 +596,7 @@ fn fetch_or_revalidate(
                     snapshot: Some(snapshot),
                     mirror_updated: false,
                     backed_off: true,
+                    in_progress: false,
                 });
             }
             return Err(error(
@@ -320,7 +604,9 @@ fn fetch_or_revalidate(
             ));
         }
     }
-    let deadline = options.budget.map(|budget| Instant::now() + budget);
+
+    let attempt_started = Instant::now();
+    let deadline = options.budget.map(|budget| attempt_started + budget);
     let client = match discover() {
         Ok(client) => client,
         Err(err) => {
@@ -329,36 +615,13 @@ fn fetch_or_revalidate(
                 inv,
                 options.stream_connected,
                 options.connect_gen,
-                options.backoff,
+                options.events_urgent,
+                options.record_backoff,
             );
             return Err(err);
         }
     };
-    let summary_result = (|| -> Result<SnapshotSummary, DomainStateError> {
-        let info = client.session_until(id, "", "GET", None, deadline)?["data"].clone();
-        if info["id"].as_str() != Some(id) {
-            return Err(error("OpenCode returned a different session."));
-        }
-        let permissions = client.session_until(id, "/permission", "GET", None, deadline)?["data"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| error("Invalid OpenCode permissions response."))?;
-        let forms = client.session_until(id, "/form", "GET", None, deadline)?["data"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| error("Invalid OpenCode forms response."))?;
-        // CDXC:SessionStatus 2026-11-26 WHY:
-        // GitHub #721: finished OpenCode sessions read as working everywhere (the sidebar, `ghostex sessions`, the close prompt's "in the middle of a turn"), and sessions two weeks old kept getting a fresh `workingStartedAt`. A shell left running after the turn (a `shell` message with status `running`, which OpenCode 2.3.2 marks `metadata.background` and leaves out of `/api/session/active`) counted as working here. So the turn observer (opencode_turn_activity.rs) sent `SessionBusy` a few seconds after anything set the session idle, and never sent the `Stop` that ends it. A background shell after the turn is not working (CDXC:SessionStatus 2026-09-22 in presentation/session_attributes.rs), so only the conversation's own run counts. Interrupt and resolve still stop those shells (prompts.rs `stop_session_shells`).
-        let active = client.request_until("GET", "/api/session/active", None, deadline)?;
-        let working = active["data"].get(id).is_some();
-        Ok(SnapshotSummary {
-            info,
-            permissions,
-            forms,
-            working,
-        })
-    })();
-    let summary = match summary_result {
+    let summary = match fetch_lead_summary(&client, id, deadline) {
         Ok(summary) => summary,
         Err(err) => {
             record_backoff_failure(
@@ -366,12 +629,14 @@ fn fetch_or_revalidate(
                 inv,
                 options.stream_connected,
                 options.connect_gen,
-                options.backoff,
+                options.events_urgent,
+                options.record_backoff,
             );
             return Err(err);
         }
     };
-    let idle_unchanged = !invalidated
+    let idle_unchanged = !has_partial
+        && !invalidated
         && options.stream_connected
         && cached.changes == options.changes
         && cached.summary.as_ref() == Some(&summary)
@@ -380,6 +645,22 @@ fn fetch_or_revalidate(
         && summary.forms.is_empty()
         && path.is_file();
     if idle_unchanged {
+        let now = Instant::now();
+        cached.summary_fetched = Some(now);
+        cached.summary_changes = options.changes;
+        cached.fetched = Some(now);
+        cached.invalidation = inv;
+        cached.urgent_seen = urgent;
+        cached.consecutive_failures = 0;
+        cached.retry_after = None;
+        if options.is_background && !options.need_snapshot {
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated: false,
+                backed_off: false,
+                in_progress: false,
+            });
+        }
         let (live, live_changed) = super::events::live(id, None);
         if options.need_snapshot {
             if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
@@ -390,41 +671,82 @@ fn fetch_or_revalidate(
                 } else {
                     false
                 };
-                cached.fetched = Some(Instant::now());
-                cached.invalidation = inv;
-                cached.consecutive_failures = 0;
-                cached.retry_after = None;
                 return Ok(FetchResult {
                     snapshot: Some(snapshot),
                     mirror_updated,
                     backed_off: false,
+                    in_progress: false,
                 });
             }
         } else if !live_changed {
-            cached.fetched = Some(Instant::now());
-            cached.invalidation = inv;
-            cached.consecutive_failures = 0;
-            cached.retry_after = None;
             return Ok(FetchResult {
                 snapshot: None,
                 mirror_updated: false,
                 backed_off: false,
+                in_progress: false,
             });
         }
     }
-    let messages = match client.messages_until(id, deadline) {
-        Ok(messages) => messages,
+
+    let existing_partial = cached.partial.take();
+    let (resume, partial_started_at, prev_elapsed, started_changes) = match existing_partial {
+        Some(partial) => (
+            Some(partial.progress),
+            partial.started_at,
+            partial.elapsed,
+            partial.started_changes,
+        ),
+        None => (None, attempt_started, Duration::ZERO, options.changes),
+    };
+    let messages = match client.messages_until_resumable(id, deadline, resume) {
+        Ok(super::client::MessagesFetch::Complete(messages)) => messages,
+        Ok(super::client::MessagesFetch::Partial {
+            progress,
+            pages_added: _,
+            error: err,
+        }) => {
+            let now = Instant::now();
+            cached.partial = Some(PartialFetch {
+                progress,
+                started_at: partial_started_at,
+                elapsed: prev_elapsed.saturating_add(attempt_started.elapsed()),
+                started_changes,
+                started_invalidation: inv,
+                started_connect_gen: options.connect_gen,
+                started_rewrites: options.rewrites,
+            });
+            cached.summary = Some(summary);
+            cached.summary_fetched = Some(now);
+            cached.summary_changes = options.changes;
+            cached.consecutive_failures = 0;
+            cached.retry_after = None;
+            drop(cached);
+            trim_full_snapshots(id);
+            if options.need_snapshot {
+                return Err(err);
+            }
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated: false,
+                backed_off: false,
+                in_progress: true,
+            });
+        }
         Err(err) => {
+            cached.partial = None;
             record_backoff_failure(
                 &mut cached,
                 inv,
                 options.stream_connected,
                 options.connect_gen,
-                options.backoff,
+                options.events_urgent,
+                options.record_backoff,
             );
             return Err(err);
         }
     };
+
+    let total_elapsed = prev_elapsed.saturating_add(attempt_started.elapsed());
     let snapshot = Arc::new(Snapshot {
         info: summary.info.clone(),
         messages,
@@ -435,12 +757,20 @@ fn fetch_or_revalidate(
     let (live, _) = super::events::live(id, Some(&snapshot.messages));
     let mirror_updated = write_mirror_to(path, &snapshot, &live)
         .map_err(|e| error(format!("Could not update the OpenCode transcript: {e}")))?;
+    let now = Instant::now();
     cached.snapshot = Some(Arc::clone(&snapshot));
     cached.summary = Some(summary);
-    cached.fetched = Some(Instant::now());
-    // Read before the requests, so a change reported while they ran makes the next read refetch.
-    cached.changes = options.changes;
+    cached.summary_fetched = Some(now);
+    cached.summary_changes = options.changes;
+    cached.fetched = Some(now);
+    // Read before the first chunk's requests, so a change reported while they ran makes the next
+    // read refetch.
+    cached.changes = started_changes;
     cached.invalidation = inv;
+    cached.urgent_seen = urgent;
+    cached.last_background_read = Some(now);
+    cached.last_fetch_duration = total_elapsed;
+    cached.partial = None;
     cached.consecutive_failures = 0;
     cached.retry_after = None;
     drop(cached);
@@ -449,6 +779,7 @@ fn fetch_or_revalidate(
         snapshot: options.need_snapshot.then_some(snapshot),
         mirror_updated,
         backed_off: false,
+        in_progress: false,
     })
 }
 
@@ -463,11 +794,16 @@ pub(crate) fn snapshot(id: &str) -> Result<Arc<Snapshot>, DomainStateError> {
         &mirror_path(id),
         FetchOptions {
             need_snapshot: true,
+            is_background: false,
+            try_lock_only: false,
             budget: None,
-            backoff: None,
+            respect_backoff: false,
+            record_backoff: None,
             stream_connected: super::events::connected(),
             changes,
             connect_gen: super::events::connect_generation(),
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         Client::discover,
     )?;
@@ -476,7 +812,7 @@ pub(crate) fn snapshot(id: &str) -> Result<Arc<Snapshot>, DomainStateError> {
         .ok_or_else(|| error("Could not read the OpenCode conversation."))
 }
 
-/// Bounded background snapshot read for periodic observers (`opencode_turn_activity.rs`).
+/// Bounded background snapshot read for periodic observers (`opencode_turn_activity.rs` child check).
 pub(crate) fn snapshot_background(id: &str) -> Result<Arc<Snapshot>, DomainStateError> {
     snapshot_with_budget(
         id,
@@ -485,7 +821,7 @@ pub(crate) fn snapshot_background(id: &str) -> Result<Arc<Snapshot>, DomainState
     )
 }
 
-/// Bounded snapshot read without failure backoff (used after an explicit `invalidate`).
+/// Bounded snapshot read with optional failure backoff.
 pub(crate) fn snapshot_with_budget(
     id: &str,
     budget: Duration,
@@ -501,11 +837,16 @@ pub(crate) fn snapshot_with_budget(
         &mirror_path(id),
         FetchOptions {
             need_snapshot: true,
+            is_background: true,
+            try_lock_only: false,
             budget: Some(budget),
-            backoff,
+            respect_backoff: backoff.is_some(),
+            record_backoff: backoff,
             stream_connected: super::events::connected(),
             changes,
             connect_gen: super::events::connect_generation(),
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         Client::discover,
     )?;
@@ -514,18 +855,21 @@ pub(crate) fn snapshot_with_budget(
         .ok_or_else(|| error("Could not read the OpenCode conversation."))
 }
 
-/// Updates the mirror file on disk for `id` in the background with a total fetch time limit and
-/// exponential failure backoff, without cloning the full message history.
-pub(crate) fn refresh_mirror_background(id: &str) -> Result<MirrorRefresh, DomainStateError> {
-    refresh_mirror_with_budget(id, BACKGROUND_FETCH_BUDGET)
+fn mirror_refresh_of(result: FetchResult) -> MirrorRefresh {
+    if result.backed_off {
+        MirrorRefresh::BackedOff
+    } else if result.in_progress {
+        MirrorRefresh::InProgress
+    } else if result.mirror_updated {
+        MirrorRefresh::Updated
+    } else {
+        MirrorRefresh::Unchanged
+    }
 }
 
-/// Like [`refresh_mirror_background`] with a caller-chosen time limit (e.g. a short retry before
-/// declaring a finished turn's final message unreadable).
-pub(crate) fn refresh_mirror_with_budget(
-    id: &str,
-    budget: Duration,
-) -> Result<MirrorRefresh, DomainStateError> {
+/// Updates the mirror file on disk for `id` in the background with a chunked fetch budget,
+/// resumable pagination, per-chat pacing, and exponential failure backoff on zero-progress errors.
+pub(crate) fn refresh_mirror_background(id: &str) -> Result<MirrorRefresh, DomainStateError> {
     if !safe_id(id) {
         return Err(error("Invalid OpenCode session ID."));
     }
@@ -536,21 +880,55 @@ pub(crate) fn refresh_mirror_with_budget(
         &mirror_path(id),
         FetchOptions {
             need_snapshot: false,
-            budget: Some(budget),
-            backoff: Some((BACKGROUND_BACKOFF_BASE, BACKGROUND_BACKOFF_MAX)),
+            is_background: true,
+            try_lock_only: false,
+            budget: Some(BACKGROUND_FETCH_BUDGET),
+            respect_backoff: true,
+            record_backoff: Some((BACKGROUND_BACKOFF_BASE, BACKGROUND_BACKOFF_MAX)),
             stream_connected: super::events::connected(),
             changes,
             connect_gen: super::events::connect_generation(),
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         Client::discover,
     )?;
-    Ok(if result.backed_off {
-        MirrorRefresh::BackedOff
-    } else if result.mirror_updated {
-        MirrorRefresh::Updated
-    } else {
-        MirrorRefresh::Unchanged
-    })
+    Ok(mirror_refresh_of(result))
+}
+
+/// Short non-blocking delivery check for a finished OpenCode thread: marks the conversation urgent
+/// so background pacing is bypassed, returns [`MirrorRefresh::InProgress`] immediately if the
+/// background refresher already holds the slot, saves any partial page progress made within
+/// `budget`, and never records failure backoff against the background refresher.
+pub(crate) fn refresh_mirror_for_delivery(
+    id: &str,
+    budget: Duration,
+) -> Result<MirrorRefresh, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    super::events::ensure_started();
+    mark_urgent(id);
+    let changes = super::events::follow(id);
+    let result = fetch_or_revalidate(
+        id,
+        &mirror_path(id),
+        FetchOptions {
+            need_snapshot: false,
+            is_background: true,
+            try_lock_only: true,
+            budget: Some(budget),
+            respect_backoff: true,
+            record_backoff: None,
+            stream_connected: super::events::connected(),
+            changes,
+            connect_gen: super::events::connect_generation(),
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
+        },
+        Client::discover,
+    )?;
+    Ok(mirror_refresh_of(result))
 }
 
 fn refresh_mirror_unbounded(id: &str) -> Result<MirrorRefresh, DomainStateError> {
@@ -564,19 +942,20 @@ fn refresh_mirror_unbounded(id: &str) -> Result<MirrorRefresh, DomainStateError>
         &mirror_path(id),
         FetchOptions {
             need_snapshot: false,
+            is_background: false,
+            try_lock_only: false,
             budget: None,
-            backoff: None,
+            respect_backoff: false,
+            record_backoff: None,
             stream_connected: super::events::connected(),
             changes,
             connect_gen: super::events::connect_generation(),
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         Client::discover,
     )?;
-    Ok(if result.mirror_updated {
-        MirrorRefresh::Updated
-    } else {
-        MirrorRefresh::Unchanged
-    })
+    Ok(mirror_refresh_of(result))
 }
 
 #[cfg(test)]
@@ -591,6 +970,34 @@ pub(crate) fn refresh_mirror_for_test(
     connect_gen: u64,
     expire_freshness: bool,
 ) -> Result<MirrorRefresh, DomainStateError> {
+    refresh_mirror_for_test_with_opts(
+        client,
+        id,
+        path,
+        budget,
+        backoff.is_some(),
+        backoff,
+        stream_connected,
+        connect_gen,
+        expire_freshness,
+        false,
+    )
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refresh_mirror_for_test_with_opts(
+    client: &Client,
+    id: &str,
+    path: &Path,
+    budget: Option<Duration>,
+    respect_backoff: bool,
+    record_backoff: Option<(Duration, Duration)>,
+    stream_connected: bool,
+    connect_gen: u64,
+    expire_freshness: bool,
+    try_lock_only: bool,
+) -> Result<MirrorRefresh, DomainStateError> {
     let changes = super::events::follow(id);
     if expire_freshness {
         let entry = slot(id);
@@ -604,21 +1011,38 @@ pub(crate) fn refresh_mirror_for_test(
         path,
         FetchOptions {
             need_snapshot: false,
+            is_background: true,
+            try_lock_only,
             budget,
-            backoff,
+            respect_backoff,
+            record_backoff,
             stream_connected,
             changes,
             connect_gen,
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         || Ok(client.clone()),
     )?;
-    Ok(if result.backed_off {
-        MirrorRefresh::BackedOff
-    } else if result.mirror_updated {
-        MirrorRefresh::Updated
-    } else {
-        MirrorRefresh::Unchanged
-    })
+    Ok(mirror_refresh_of(result))
+}
+
+#[cfg(test)]
+pub(crate) fn set_last_fetch_duration_for_test(id: &str, duration: Duration) {
+    let entry = slot(id);
+    let mut state = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+    state.last_fetch_duration = duration;
+    state.last_background_read = Some(Instant::now());
+}
+
+#[cfg(test)]
+pub(crate) fn lead_summary_for_test(
+    client: &Client,
+    id: &str,
+    force_fresh: bool,
+    stream_connected: bool,
+) -> Result<LeadSummary, DomainStateError> {
+    lead_summary_with(id, force_fresh, stream_connected, || Ok(client.clone()))
 }
 
 #[cfg(test)]
@@ -644,11 +1068,16 @@ pub(crate) fn snapshot_for_test(
         path,
         FetchOptions {
             need_snapshot: true,
+            is_background: false,
+            try_lock_only: false,
             budget,
-            backoff: None,
+            respect_backoff: false,
+            record_backoff: None,
             stream_connected,
             changes,
             connect_gen,
+            events_urgent: super::events::urgent_seq(id),
+            rewrites: super::events::rewrite_seq(id),
         },
         || Ok(client.clone()),
     )?;

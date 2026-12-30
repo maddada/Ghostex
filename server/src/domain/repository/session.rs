@@ -1108,6 +1108,34 @@ impl<'a> DomainRepository<'a> {
         }))
     }
 
+    /// Cached in-memory keys of OpenCode / Neon Hub sessions from `session_marks`:
+    /// `(running_or_sleeping, all_opencode)`. Lets the OpenCode mirror refresher exit early on
+    /// computers without OpenCode and avoid hydrating non-OpenCode sessions.
+    pub fn opencode_session_keys(
+        &self,
+    ) -> DomainResult<(
+        std::collections::HashSet<(String, String)>,
+        std::collections::HashSet<(String, String)>,
+    )> {
+        let chats = super::session_marks::session_marks(self.db).map_err(sql_error)?;
+        let mut live = std::collections::HashSet::new();
+        let mut all = std::collections::HashSet::new();
+        for chat in chats.iter() {
+            let Some(agent_id) = chat.agent_id.as_deref().map(str::trim) else {
+                continue;
+            };
+            if !crate::opencode_turn_activity::runs_opencode(agent_id) {
+                continue;
+            }
+            let key = (chat.project_id.clone(), chat.session_id.clone());
+            if matches!(chat.lifecycle.as_str(), "running" | "sleeping") {
+                live.insert(key.clone());
+            }
+            all.insert(key);
+        }
+        Ok((live, all))
+    }
+
     /// Full session rows whose recorded agent conversation is `agent_session_id`, in `list_sessions` order.
     ///
     /// CDXC:PromptSearch 2026-09-21 WHY:
