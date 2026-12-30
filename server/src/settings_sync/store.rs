@@ -78,10 +78,10 @@ pub(crate) struct SyncStore {
     /// said yet.
     #[serde(skip)]
     pub(crate) untold: usize,
-    /// A switch turned on in the settings file went back off, and the app hasn't said so yet
-    /// (not_seen.rs).
+    /// A switch turned on in the settings file went back off, and no app has shown that yet: the
+    /// open apps that were told (not_seen.rs).
     #[serde(skip)]
-    pub(crate) not_seen: bool,
+    pub(crate) not_seen: Option<BTreeSet<String>>,
     /// This computer's own settings-file values from before it followed the main computer.
     pub(crate) follow_backup: Option<FollowBackup>,
     /// The Windows app the settings file last came from, on a WSL gxserver
@@ -132,7 +132,8 @@ struct FollowExtra {
     everything_else_by_default: bool,
     going_back: BTreeMap<String, GoingBack>,
     untold: usize,
-    not_seen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_seen: Option<BTreeSet<String>>,
     items: BTreeMap<String, Value>,
     applied: BTreeMap<String, Vec<String>>,
     starting: BTreeSet<String>,
@@ -239,7 +240,7 @@ impl SyncStore {
             everything_else_by_default: self.everything_else_by_default,
             going_back: self.going_back.clone(),
             untold: self.untold,
-            not_seen: self.not_seen,
+            not_seen: self.not_seen.clone(),
             items: copy.items,
             applied: copy.applied,
             starting: copy.starting,

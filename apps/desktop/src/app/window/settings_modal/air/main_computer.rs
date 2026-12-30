@@ -98,6 +98,10 @@ impl MainComputerView {
             let _ = view.update(cx, |view, cx| {
                 view.saving = false;
                 match result {
+                    // Something changed since the list was shown: the yes is asked again.
+                    Ok(status) if status.get("lookAgain").is_some() => {
+                        view.changes = Some(WhatChanges::of(&status["lookAgain"], |_| true));
+                    }
                     Ok(status) => {
                         remember_followed_settings(&status, cx);
                         view.read(&status);
@@ -171,6 +175,18 @@ impl MainComputerView {
             reply,
             cx,
         );
+    }
+
+    /// The second yes: `id` becomes the main computer.
+    fn say_yes(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        let to = json!({ "serverId": id, "seen": changes.marks });
+        self.saving = true;
+        self.error = None;
+        self.ask("/api/setSettingsSyncPrimary", to, cx);
+        cx.notify();
     }
 
     fn pill(
@@ -305,13 +321,7 @@ impl MainComputerView {
                 } else {
                     PillKind::Off
                 },
-                move |view, cx| {
-                    view.saving = true;
-                    view.error = None;
-                    let to = json!({ "serverId": id, "seen": true });
-                    view.ask("/api/setSettingsSyncPrimary", to, cx);
-                    cx.notify();
-                },
+                move |view, cx| view.say_yes(&id, cx),
                 cx,
             ));
         v_flex()
@@ -432,6 +442,17 @@ mod tests {
         assert_eq!(answer(Ok(changes.clone()), cx), "/api/previewSettingsSync");
         view.read_with(cx, |view, _| {
             assert_eq!(view.changes.as_ref().map(|changes| changes.count), Some(1));
+        });
+
+        // Something changed before the yes arrived: it is asked again, about what changes now.
+        view.update(cx, |view, cx| view.say_yes("b", cx));
+        let mut now = changes.clone();
+        now["categories"][0]["computers"][0]["changes"] = json!([change, change]);
+        let again = json!({ "lookAgain": now });
+        assert_eq!(answer(Ok(again), cx), "/api/setSettingsSyncPrimary");
+        view.read_with(cx, |view, _| {
+            assert!(view.step == Step::Sure("b".to_string()) && !view.saving);
+            assert_eq!(view.changes.as_ref().map(|changes| changes.count), Some(2));
         });
 
         // An answer about a pick that was taken back shows nothing on the next one.

@@ -4663,6 +4663,7 @@
  "It takes a few minutes and needs git, and Python 3.11 or uv.",
  "It takes over when the normal sign-in here ends.",
  "It takes over when the sign-in ends.",
+ "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.",
  "It took too long. Try again.",
  "It uses everything you have",
  "It was connected again meanwhile, so it is still one of your computers. Read this again, then go on.",

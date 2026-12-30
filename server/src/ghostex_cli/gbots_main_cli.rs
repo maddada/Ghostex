@@ -3,6 +3,7 @@
 
 use std::io::IsTerminal;
 
+use ghostex_gx_core::settings_sync::preview_marks;
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{
@@ -120,13 +121,15 @@ pub(crate) fn run_main(rest: &[String], flags: &Flags) -> CliResult<()> {
             let wanted = flags.string_value("use").unwrap_or_default();
             let server_id = computer_id(&status, wanted)?;
             let mut pick = json!({ "op": "mainPick", "serverId": server_id });
-            let answer = call_gxserver_rpc(
+            let mut answer = call_gxserver_rpc(
                 "/api/previewSettingsSync",
                 &json!({ "mainServerId": server_id }),
                 flags,
             )?;
-            if text(&status["main"], "serverId") != server_id {
-                if let Some(changes) = what_changes(&answer) {
+            let is_main = text(&status["main"], "serverId") == server_id;
+            let mut asked = 0;
+            loop {
+                if let Some(changes) = what_changes(&answer).filter(|_| !is_main) {
                     if !flags.contains("yes") {
                         // With --json only the answer goes to stdout.
                         eprintln!("{changes}");
@@ -143,10 +146,23 @@ pub(crate) fn run_main(rest: &[String], flags: &Flags) -> CliResult<()> {
                             return Ok(());
                         }
                     }
-                    pick["seen"] = json!(true);
                 }
+                // The yes counts for the list that was shown.
+                pick["seen"] = json!(preview_marks(&answer, |_| true));
+                let mut picked = call_gxserver_rpc("/api/gbots", &pick, flags)?;
+                if !picked["lookAgain"].is_object() {
+                    break picked;
+                }
+                asked += 1;
+                if asked == 3 {
+                    return Err(CliError::Other(
+                        "What changes is different each time, so nothing was changed. Try again in a moment."
+                            .to_string(),
+                    ));
+                }
+                eprintln!("Something changed meanwhile. This is what changes now:");
+                answer = picked["lookAgain"].take();
             }
-            call_gxserver_rpc("/api/gbots", &pick, flags)?
         }
         None => status,
         Some("move") => {

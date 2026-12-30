@@ -4,6 +4,7 @@
 
 use super::settings_sync_follow_main::{existing, follow, meet, Computer};
 use super::*;
+use ghostex_gx_core::settings_sync::preview_marks;
 
 const SWITCH: &str = "syncEverythingElse";
 const COPY: &str = "chatCopyOnSelect";
@@ -18,6 +19,13 @@ fn everything_else() -> Value {
     json!({ "switches": [SWITCH] })
 }
 
+/// How often the app was told that a switch went back off.
+fn told(events: &mut tokio::sync::broadcast::Receiver<Value>) -> usize {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| event["note"]["kind"] == json!("syncNotSeen"))
+        .count()
+}
+
 /// A main computer and a laptop with their own `COPY`.
 async fn main_and_laptop(main: bool, laptop: bool) -> (Computer, Computer) {
     let mut main = Computer::new("S1a", existing(json!({ COPY: main }))).await;
@@ -30,6 +38,9 @@ async fn main_and_laptop(main: bool, laptop: bool) -> (Computer, Computer) {
 async fn a_switch_is_turned_on_only_once_its_changes_were_seen() {
     let (mut main, mut laptop) = main_and_laptop(true, false).await;
     assert!(main.refuses(TURN_ON, everything_else()).await);
+    // A yes that doesn't say to what.
+    let vague = json!({ "switches": [SWITCH], "seen": true });
+    assert!(main.refuses(TURN_ON, vague).await);
     let offer = json!({ "accept": true });
     assert!(main.refuses("/api/answerSettingsSyncOffer", offer).await);
     meet(&mut main, &mut laptop).await;
@@ -39,6 +50,38 @@ async fn a_switch_is_turned_on_only_once_its_changes_were_seen() {
     main.call(TURN_ON, everything_else()).await;
     meet(&mut main, &mut laptop).await;
     assert_eq!(laptop.settings()[COPY], json!(true));
+}
+
+#[tokio::test]
+async fn a_yes_counts_for_the_list_it_was_given_to() {
+    let sounds = |sound: &str| existing(json!({ "completionSound": sound }));
+    let mut main = Computer::new("S1a", sounds("glass")).await;
+    let mut laptop = Computer::new("S2b", sounds("ping")).await;
+    follow(&mut main, &mut laptop).await;
+    let turn_on = json!({ "switches": [SOUNDS] });
+    let marks = |list: &Value| json!(preview_marks(list, |_| true));
+    let list = json!({ "params": turn_on });
+    let shown = main.send("/api/previewSettingsSync", list.clone()).await;
+    // The same list, whichever computer is asked.
+    let elsewhere = laptop.send("/api/previewSettingsSync", list).await;
+    assert_eq!(marks(&shown), marks(&elsewhere));
+
+    // The laptop's user picks another sound before the yes.
+    let mut own = laptop.settings();
+    own["completionSound"] = json!("arcade");
+    laptop.write(own);
+    meet(&mut main, &mut laptop).await;
+    let yes = |list: &Value| json!({ "params": { "switches": [SOUNDS], "seen": marks(list) } });
+    let answer = main.send(TURN_ON, yes(&shown)).await;
+    let now = &answer["lookAgain"];
+    assert!(now.to_string().contains("Arcade"), "{answer}");
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()["completionSound"], json!("arcade"));
+
+    let answer = main.send(TURN_ON, yes(now)).await;
+    assert_eq!(answer["lookAgain"], Value::Null);
+    meet(&mut main, &mut laptop).await;
+    assert_eq!(laptop.settings()["completionSound"], json!("glass"));
 }
 
 #[tokio::test]
@@ -100,11 +143,21 @@ async fn a_switch_turned_on_in_the_settings_file_goes_back_off_and_the_app_says_
         computer.call("/api/readSettingsSync", json!({})).await;
         computer.app_saves().await;
         assert_eq!(computer.settings()[SWITCH], json!(false));
-        let mut told = 0;
-        while let Ok(event) = events.try_recv() {
-            told += usize::from(event["note"]["kind"] == json!("syncNotSeen"));
-        }
-        assert_eq!(told, 1);
+        assert_eq!(told(&mut events), 1);
+        // Once for each app that opens, until one of them has shown it: an older one can't.
+        computer.call("/api/readSettingsSync", json!({})).await;
+        assert_eq!(told(&mut events), 0);
+        let hub = &computer.state.event_hub;
+        let (send, _newer_app) = hub.client_channel();
+        hub.register_renderer_client("renderer-newer", send).await;
+        computer.call("/api/readSettingsSync", json!({})).await;
+        assert_eq!(told(&mut events), 1);
+        let shown = json!({ "shown": "syncNotSeen" });
+        computer.call("/api/readSettingsSync", shown).await;
+        let (send, _another_app) = hub.client_channel();
+        hub.register_renderer_client("renderer-another", send).await;
+        computer.call("/api/readSettingsSync", json!({})).await;
+        assert_eq!(told(&mut events), 0);
 
         meet(&mut main, &mut laptop).await;
         assert_eq!(laptop.settings()[COPY], json!(false));
@@ -128,4 +181,38 @@ async fn a_switch_turned_on_in_the_settings_file_stays_when_nothing_changes() {
     meet(&mut main, &mut laptop).await;
     assert_eq!(main.settings()[SOUNDS], json!(true));
     assert_eq!(laptop.settings()[SOUNDS], json!(true));
+}
+
+/// Without a main computer every switch is this computer's own, as before (decision 2026-12-05 in
+/// gx-core settings_sync/mod.rs).
+#[tokio::test]
+async fn without_a_main_computer_a_switch_in_the_settings_file_stays_on() {
+    let sounds = |sound: &str| existing(json!({ "completionSound": sound }));
+    let mut one = Computer::new("S1a", sounds("glass")).await;
+    let mut other = Computer::new("S2b", sounds("ping")).await;
+    meet(&mut one, &mut other).await;
+    let mut on = one.settings();
+    on[SOUNDS] = json!(true);
+    one.write(on);
+    let mut events = one.state.event_hub.subscribe();
+    meet(&mut one, &mut other).await;
+    assert_eq!(one.settings()[SOUNDS], json!(true));
+    assert_eq!(told(&mut events), 0);
+}
+
+/// A move to the main computer that a restart cut short goes on while the pick stands, and asks
+/// that again on every pass (gbots/main_computer/job.rs).
+#[tokio::test]
+async fn a_pick_stands_after_a_restart_without_another_question() {
+    let (mut main, mut laptop) = main_and_laptop(true, false).await;
+    main.restart().await;
+    laptop.restart().await;
+    for computer in [&mut main, &mut laptop] {
+        let mut events = computer.state.event_hub.subscribe();
+        computer.send("/api/readSettingsSync", json!({})).await;
+        let group = crate::settings_sync::group_view(&computer.state).expect("the group");
+        let pick = group.primary.map(|primary| primary.server_id);
+        assert_eq!(pick.as_deref(), Some("S1a"));
+        assert_eq!(told(&mut events), 0);
+    }
 }

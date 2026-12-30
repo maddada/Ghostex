@@ -50,6 +50,8 @@ pub(crate) struct TurnOnState {
     pending: Option<Pending>,
     /// The newest question: an answer to an older or ended one doesn't open anything.
     asked: u64,
+    /// What was said yes to, until gxserver has answered.
+    sent: Option<Ask>,
     focus: FocusHandle,
 }
 
@@ -58,6 +60,7 @@ impl TurnOnState {
         Self {
             pending: None,
             asked: 0,
+            sent: None,
             focus,
         }
     }
@@ -66,6 +69,7 @@ impl TurnOnState {
     pub(super) fn end(&mut self) {
         self.asked += 1;
         self.pending = None;
+        self.sent = None;
     }
 }
 
@@ -131,6 +135,9 @@ pub(crate) struct WhatChanges {
     pub(crate) keeps_copy: bool,
     /// Nothing would change on any computer, and every one of them is known.
     pub(crate) nothing: bool,
+    /// What a yes sends back, so gxserver knows which list it was given to
+    /// (server/src/settings_sync/not_seen.rs).
+    pub(crate) marks: Vec<String>,
 }
 
 impl WhatChanges {
@@ -139,6 +146,7 @@ impl WhatChanges {
         let main = super::short_id(&text(&answer["main"], "name"));
         let main_known = flag(&answer["main"], "known");
         let categories = list(answer, "categories");
+        let marks = ghostex_gx_core::settings_sync::preview_marks(answer, &counted);
         let computers = ComputerChanges::of(&categories, counted);
         let changing: Vec<String> = computers
             .iter()
@@ -220,6 +228,7 @@ impl WhatChanges {
             says: says.join(" "),
             unknown,
             computers,
+            marks,
         }
     }
 
@@ -313,6 +322,20 @@ impl ComputerChanges {
 }
 
 impl Pending {
+    fn new(ask: Ask, answer: Value) -> Self {
+        let chosen = match &ask {
+            Ask::Switches(keys) => keys.iter().map(|key| key.to_string()).collect(),
+            Ask::Main(_) | Ask::MainBack(_) => BTreeSet::new(),
+        };
+        Self {
+            ask,
+            answer,
+            chosen,
+            show_list: false,
+            opening: true,
+        }
+    }
+
     fn picks_main(&self) -> bool {
         matches!(self.ask, Ask::Main(_) | Ask::MainBack(_))
     }
@@ -372,19 +395,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
                     }
                     match result {
                         Ok(answer) => {
-                            let chosen = match &ask {
-                                Ask::Switches(keys) => {
-                                    keys.iter().map(|key| key.to_string()).collect()
-                                }
-                                Ask::Main(_) | Ask::MainBack(_) => BTreeSet::new(),
-                            };
-                            page.question().pending = Some(Pending {
-                                ask,
-                                answer,
-                                chosen,
-                                show_list: false,
-                                opening: true,
-                            });
+                            page.question().pending = Some(Pending::new(ask, answer));
                             if page
                                 .question()
                                 .pending
@@ -407,26 +418,43 @@ pub(crate) trait AsksFirst: Sized + 'static {
         let Some(pending) = self.question().pending.take() else {
             return;
         };
-        // gxserver starts nothing that changes a setting the user hasn't seen here
-        // (server/src/settings_sync/not_seen.rs).
-        let seen = !pending.changes_nothing();
-        match pending.ask {
-            Ask::Switches(_) => self.save(
+        let seen = pending.what_changes().marks;
+        let (path, params) = match &pending.ask {
+            Ask::Switches(_) => (
                 "/api/turnOnSettingsSync",
                 json!({ "switches": pending.chosen, "seen": seen }),
-                cx,
             ),
-            Ask::Main(server_id) => self.save(
+            Ask::Main(server_id) => (
                 "/api/setSettingsSyncPrimary",
                 json!({ "serverId": server_id, "seen": seen }),
-                cx,
             ),
-            Ask::MainBack(server_id) => self.save(
+            Ask::MainBack(server_id) => (
                 "/api/restoreSettingsSyncComputer",
                 json!({ "serverId": server_id, "seen": seen }),
-                cx,
             ),
-        }
+        };
+        self.question().sent = Some(match pending.ask {
+            Ask::Switches(mut keys) => {
+                keys.retain(|key| pending.chosen.contains(*key));
+                Ask::Switches(keys)
+            }
+            ask => ask,
+        });
+        self.save(path, params, cx);
+    }
+
+    /// Whether gxserver's answer to a yes is another list: something changed since the question was
+    /// shown, so nothing was saved, and the question is there again with what changes now.
+    fn look_again(&mut self, answer: &Value, cx: &mut Context<Self>) -> bool {
+        let Some(list) = answer.get("lookAgain") else {
+            return false;
+        };
+        let Some(ask) = self.question().sent.take() else {
+            return false;
+        };
+        self.question().pending = Some(Pending::new(ask, list.clone()));
+        cx.notify();
+        true
     }
 
     fn close_turn_on(&mut self, cx: &mut Context<Self>) {

@@ -51,20 +51,25 @@ impl Computer {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
-    /// The user has seen what the call changes (settings_sync/not_seen.rs).
+    /// The user has seen what the call changes, and says yes (settings_sync/not_seen.rs).
     pub(super) async fn call(&self, path: &str, mut params: Value) -> Value {
-        params["seen"] = json!(true);
+        params["seen"] = seen(&self.state, path, &params).await;
         self.send(path, json!({ "params": params })).await
     }
 
     pub(super) async fn refuses(&self, path: &str, params: Value) -> bool {
+        self.answer(path, params).await.0 != StatusCode::OK
+    }
+
+    async fn answer(&self, path: &str, params: Value) -> (StatusCode, Value) {
         let routed = route_http(
             self.state.clone(),
             rpc_request(path, &self.state.auth_token, json!({ "params": params })),
             "follow-main".to_string(),
         )
         .await;
-        routed.response.status() != StatusCode::OK
+        let status = routed.response.status();
+        (status, response_json(routed.response).await)
     }
 
     fn skill(&self) -> std::path::PathBuf {
@@ -80,7 +85,7 @@ impl Computer {
         fs::write(self.skill(), text).expect("skill");
     }
 
-    async fn send(&self, path: &str, body: Value) -> Value {
+    pub(super) async fn send(&self, path: &str, body: Value) -> Value {
         ask(self.state.clone(), path, body).await
     }
 
@@ -163,7 +168,7 @@ impl Computer {
     }
 
     /// gxserver starts again on the same files.
-    async fn restart(&mut self) {
+    pub(super) async fn restart(&mut self) {
         self.state = test_app_state_for(self.state.paths.clone(), self.id);
         let (send, app) = self.state.event_hub.client_channel();
         self.state
@@ -172,6 +177,27 @@ impl Computer {
             .await;
         self.app = app;
     }
+}
+
+/// What a yes to call `path` brings with it: the marks of the list of what the call changes.
+pub(super) async fn seen(state: &Arc<AppState>, path: &str, params: &Value) -> Value {
+    let about = match path {
+        "/api/turnOnSettingsSync" => json!({ "switches": params["switches"] }),
+        "/api/setSettingsSyncPrimary" | "/api/restoreSettingsSyncComputer" => {
+            json!({ "mainServerId": params["serverId"] })
+        }
+        "/api/answerSettingsSyncOffer" => {
+            let switches = ghostex_gx_core::settings_sync::SYNC_CATEGORIES.iter();
+            let switches: Vec<&str> = switches.map(|category| category.setting_key).collect();
+            json!({ "switches": switches })
+        }
+        _ => return Value::Null,
+    };
+    let list = json!({ "params": about });
+    let list = ask(state.clone(), "/api/previewSettingsSync", list).await;
+    json!(ghostex_gx_core::settings_sync::preview_marks(&list, |_| {
+        true
+    }))
 }
 
 async fn ask(state: Arc<AppState>, path: &str, body: Value) -> Value {
@@ -876,6 +902,24 @@ async fn a_reset_of_the_main_computer_leaves_the_others_their_settings_also_afte
     assert_reset(&main, "the main one");
     assert_eq!(main.not_off(), Vec::<&str>::new());
     assert_eq!(laptop.not_off(), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn a_reset_that_gives_up_says_that_sync_is_off() {
+    let mut main = main_with_settings().await;
+    let mut laptop = Computer::new("S2b", existing(json!({}))).await;
+    follow(&mut main, &mut laptop).await;
+    turn_on_everything_else(&main).await;
+    meet(&mut main, &mut laptop).await;
+
+    // The app is open and doesn't say that it saved the switches.
+    let (status, body) = main.answer("/api/stopSettingsSync", json!({})).await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Sync is off now"), "{message}");
+    assert_kept(&main, "nothing was reset");
+    main.app_saves().await;
+    assert_eq!(main.not_off(), Vec::<&str>::new());
 }
 
 #[tokio::test]

@@ -36,11 +36,12 @@ pub(crate) use group_view::{
     group_view, main_computer_pick, take_main_computer_pick, GroupComputer, GroupView,
 };
 pub(crate) use http::{
-    handle_settings_sync_http, once_the_app_has_it, set_main_computer, SETTINGS_SYNC_ENDPOINTS,
-    STOP_ENDPOINT,
+    handle_settings_sync_http, look_again, once_the_app_has_it, set_main_computer,
+    SETTINGS_SYNC_ENDPOINTS, STOP_ENDPOINT,
 };
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
 pub(crate) use main_computer::insert_main_computer;
+pub(crate) use not_seen::Seen;
 #[cfg(test)]
 pub(crate) use runner::prepare_round;
 pub(crate) use runner::{nudge_presence_sync, nudge_settings_sync, start_settings_sync};

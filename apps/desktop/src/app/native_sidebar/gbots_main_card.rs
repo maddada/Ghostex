@@ -150,7 +150,12 @@ impl GhostexGpuiApp {
             "GBots not moved"
         };
         cx.spawn(async move |this, cx| {
+            let picked = text(&params, "serverId").to_string();
             let result = crate::app::gx_store::gx_rpc(None, "/api/gbots", params).await;
+            // Something would change by now after all: nothing was picked.
+            let asks = result
+                .as_ref()
+                .is_ok_and(|answer| answer.get("lookAgain").is_some());
             let failure = result
                 .as_ref()
                 .err()
@@ -159,11 +164,16 @@ impl GhostexGpuiApp {
             with_state(|state| {
                 state.asking = false;
                 state.at = Some(Instant::now());
-                if let Ok(status) = result {
+                if let Ok(status) = result
+                    && !asks
+                {
                     state.status = Some(status);
                 }
             });
             let _ = this.update(cx, |app, cx| {
+                if asks {
+                    app.ask_about_main_computer(&picked, cx);
+                }
                 if let Some(message) = failure {
                     app.dispatch_gpui_app_modal_toast("warning", title, &message, cx);
                 }
@@ -192,6 +202,18 @@ impl GhostexGpuiApp {
         self.ask_native_gbots_main(params, cx);
     }
 
+    /// Opens Settings > Sync with the question whether `server_id` becomes the main computer.
+    fn ask_about_main_computer(&mut self, server_id: &str, cx: &mut gpui::Context<Self>) {
+        self.open_gpui_settings_modal(
+            crate::app::model::GpuiAppModalKind::Settings,
+            &json!({
+                "type": "open", "modal": "settings", "initialTab": "sync",
+                "initialMainComputer": server_id,
+            }),
+            cx,
+        );
+    }
+
     /// Reads what a pick changes on the other computers: it is made at once when nothing does,
     /// else Settings > Sync asks about it.
     fn pick_native_gbots_main(&self, params: Value, cx: &mut gpui::Context<Self>) {
@@ -204,18 +226,17 @@ impl GhostexGpuiApp {
             )
             .await;
             let _ = this.update(cx, |app, cx| match answer {
-                Ok(answer) if WhatChanges::of(&answer, |_| true).nothing => {
-                    with_state(|state| state.asking = true);
-                    app.ask_native_gbots_main(params, cx);
+                Ok(answer) => {
+                    let changes = WhatChanges::of(&answer, |_| true);
+                    if changes.nothing {
+                        with_state(|state| state.asking = true);
+                        let mut params = params;
+                        params["seen"] = json!(changes.marks);
+                        app.ask_native_gbots_main(params, cx);
+                    } else {
+                        app.ask_about_main_computer(&server_id, cx);
+                    }
                 }
-                Ok(_) => app.open_gpui_settings_modal(
-                    crate::app::model::GpuiAppModalKind::Settings,
-                    &json!({
-                        "type": "open", "modal": "settings", "initialTab": "sync",
-                        "initialMainComputer": server_id,
-                    }),
-                    cx,
-                ),
                 Err(error) => app.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Main computer not changed",

@@ -96,6 +96,12 @@ impl GhostexGpuiApp {
             )),
             _ => None,
         };
+        // gxserver tells every app that opens until one says it showed this.
+        if note["kind"] == "syncNotSeen" {
+            let shown = json!({ "shown": "syncNotSeen" });
+            cx.spawn(async move |_, _| gx_rpc(None, "/api/readSettingsSync", shown).await)
+                .detach();
+        }
         if let Some((title, description, button)) = shown {
             self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
             self.upsert_gpui_app_toast(

@@ -20,6 +20,5 @@ mod state;
 mod status;
 
 pub(crate) use job::resume as resume_move;
-pub(crate) use ops::{create_on_main, handles, main_elsewhere, run};
+pub(crate) use ops::{create_on_main, handles, main_elsewhere, picked, run};
 pub(crate) use peer::run as run_peer;
-pub(crate) use status::forget_group;

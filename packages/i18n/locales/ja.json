@@ -1766,6 +1766,7 @@
  "It reaches your other computers, and they reach it. Agent access starts on for a new computer.": "ほかのコンピューターと互いに接続できます。新しいコンピューターでは、エージェントアクセスは最初からオンです。",
  "It reads the screen, often with a screenshot, to check each step, so it uses many more tokens than usual. For a website, Browser use or Embedded Browser use reads the page as text and usually costs less.": "各ステップを確認するために画面を、多くの場合スクリーンショットで読み取るため、普段よりずっと多くのトークンを使います。Web サイトには、ページをテキストとして読む Browser use や Embedded Browser use のほうが、通常は安く済みます。",
  "It still reads as off. Try again, or turn it on in Settings > Accounts.": "まだオフと表示されています。もう一度試すか、「設定 > アカウント」でオンにしてください。",
+ "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.": "時間がかかりすぎたため何もリセットされていませんが、同期は現在オフです。もう一度お試しになるか、設定 > 同期でオンに戻してください。",
  "It was saved somewhere else after you opened it. Keep yours, or use the one on disk.": "開いたあとに、別の場所で保存されました。自分の版を残すか、ディスク上の版を使ってください。",
  "It works without internet once it's set up.": "セットアップが済めば、インターネットなしで動作します。",
  "It's a free helper that keeps several {agent} logins apart, and installing takes about a minute.": "複数の {agent} ログインを分けて管理する無料のヘルパーで、インストールは 1 分ほどです。",
