@@ -26,6 +26,7 @@
 
 ### 🩹 Fixes
 
+- **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
 - **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
