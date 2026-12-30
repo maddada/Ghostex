@@ -56,6 +56,17 @@ impl Chat {
         });
     }
 
+    fn fail(&mut self, request_id: u64) {
+        self.read(Event::RpcSettled {
+            request_id,
+            outcome: Box::new(RpcOutcome::Err {
+                code: None,
+                message: "gxserver did not answer.".into(),
+                endpoint: None,
+            }),
+        });
+    }
+
     fn tick_after(&mut self, ms: f64) -> Option<(u64, bool)> {
         self.now += ms;
         self.read(Event::Tick)
@@ -134,6 +145,44 @@ fn a_look_that_got_the_old_lines_asks_again_until_they_are_new() {
     assert_eq!(chat.tick_after(4_000.0), None);
     let (_, counts) = chat.tick_after(30_000.0).unwrap();
     assert!(!counts, "the timer brings no counts");
+}
+
+#[test]
+fn a_look_whose_lines_stay_old_is_given_up() {
+    let mut chat = Chat::new(true);
+    let (id, _) = chat.read(Event::Tick).unwrap();
+    chat.answer(id, light());
+    // The second look starts at zero again.
+    for _ in 0..2 {
+        let (id, _) = chat.look().unwrap();
+        chat.answer(id, old(3));
+        let mut repeats = 0;
+        while let Some((id, counts)) = chat.tick_after(4_000.0) {
+            assert!(counts);
+            repeats += 1;
+            assert!(repeats <= 3, "it never ends");
+            chat.answer(id, old(3));
+        }
+        assert_eq!(repeats, 3);
+        let (id, counts) = chat.tick_after(30_000.0).unwrap();
+        assert!(!counts);
+        chat.answer(id, light());
+    }
+}
+
+#[test]
+fn a_look_that_failed_is_asked_again_with_its_counts() {
+    let mut chat = Chat::new(true);
+    let (id, _) = chat.read(Event::Tick).unwrap();
+    chat.answer(id, light());
+    let (mut id, _) = chat.look().unwrap();
+    for with_counts in [true, true, true, false] {
+        chat.fail(id);
+        assert_eq!(chat.tick_after(30_000.0), None);
+        let (next, counts) = chat.tick_after(30_000.0).unwrap();
+        assert_eq!(counts, with_counts);
+        id = next;
+    }
 }
 
 #[test]

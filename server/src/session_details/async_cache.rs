@@ -203,7 +203,7 @@ where
     where
         F: FnOnce() -> V + Send + 'static,
     {
-        let (immediate, should_spawn, waiters, start_gen) = {
+        let (immediate, read_before, should_spawn, waiters, start_gen) = {
             let mut entries = self
                 .entries
                 .lock()
@@ -236,7 +236,13 @@ where
                 .0
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            (immediate, should_spawn, entry.waiters.clone(), start_gen)
+            (
+                immediate,
+                entry.fetched_at,
+                should_spawn,
+                entry.waiters.clone(),
+                start_gen,
+            )
         };
 
         if should_spawn {
@@ -269,8 +275,10 @@ where
         drop(generation);
 
         let entries = self.entries.lock().ok()?;
-        let value = entries.get(&key)?.value.clone()?;
-        Some((value, landed))
+        let entry = entries.get(&key)?;
+        // A read that crashed landed too, and left the old value.
+        let fresh = landed && entry.fetched_at != read_before;
+        Some((entry.value.clone()?, fresh))
     }
 
     /// Seeds a cold entry without overwriting an already-cached value.
@@ -356,6 +364,10 @@ mod tests {
             Some((3, true)),
             "joins the read under way"
         );
+        let crashed = cache.wait_for_new(key(), fresh_for, true, fresh_for, || {
+            panic!("a read that crashes")
+        });
+        assert_eq!(crashed, Some((3, false)));
     }
 
     #[test]
