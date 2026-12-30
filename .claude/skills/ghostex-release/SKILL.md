@@ -300,6 +300,13 @@ House style, from 10.7.0 through 10.9.1:
   an item for it ("Linux gets everything from 10.7.0 in this release").
 - Don't show the section to the user first: write it, commit it, and release.
 
+A release with something new to show also gets `whats-new/X.Y.Z/` (pictures, one
+sentence for each, up to five lines of summary), which the What's New window shows
+after the update. `whats-new/README.md` has the format and the picture rules. It
+has to be in before the tag: each build carries the words, and the app fetches the
+pictures from the tag. A release with only fixes needs none; the window then shows
+its changelog.
+
 Before the prepare commit, make sure generated files are current and the
 typecheck passes. Run it after the section is in `CHANGELOG.md`, never
 before: its format check (oxfmt) wants a blank line after each `###` heading,
@@ -322,10 +329,10 @@ is line endings, it is a Windows artifact: restore that file and say so in the
 report (unverified whether Windows output is byte-identical to macOS output).
 
 Then set `"version": "X.Y.Z"` in `package.json`, and commit and push only
-these two files. This commit is the release point:
+these two files (and `whats-new/X.Y.Z/`, when there is one). This commit is the release point:
 
 ```bash
-git add package.json CHANGELOG.md
+git add package.json CHANGELOG.md whats-new
 git commit -m "chore: prepare X.Y.Z" -m "Co-Authored-By: <the attribution line from your instructions>"
 git pull --rebase && git push origin main
 git rev-parse HEAD        # record: the release point

@@ -303,20 +303,21 @@ fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool 
 fn icon_entries(query: &str) -> Vec<IconEntry> {
     let query = query.trim().to_lowercase();
     let keeps = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let named = |label: &str| keeps(label) || keeps(ghostex_i18n::tr(label));
     let mut entries: Vec<IconEntry> = Vec::new();
-    if keeps("Use the system logo default") {
+    if keeps("Use the system logo default") || named("Use the system logo") {
         entries.push(None);
     }
     let icons = ghostex_gx_core::computer_icons::COMPUTER_ICONS.iter();
     entries.extend(
         icons
             .clone()
-            .filter(|icon| is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries.extend(
         icons
-            .filter(|icon| !is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| !is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries
@@ -417,8 +418,9 @@ pub(super) fn computer_icon_picker(
         .iter()
         .find(|icon| icon.asset == default_asset)
         .map_or("System logo", |icon| icon.label);
+    let default_label = ghostex_i18n::tr(default_label);
     let (asset, label, is_default) = match picked_icon {
-        Some(icon) => (icon.asset, icon.label, false),
+        Some(icon) => (icon.asset, ghostex_i18n::tr(icon.label), false),
         None => (default_asset, default_label, true),
     };
     let p = t.p.nested_dialog();
@@ -472,7 +474,11 @@ pub(super) fn computer_icon_picker(
                 .text_color(hsla(t.foreground))
                 .child(label)
                 .when(is_default, |line| {
-                    line.child(div().text_color(hsla(t.muted)).child("(default)"))
+                    line.child(
+                        div()
+                            .text_color(hsla(t.muted))
+                            .child(ghostex_i18n::tr("(default)")),
+                    )
                 }),
         )
         .child(
@@ -597,7 +603,7 @@ fn icon_menu(
             .line_height(px(16.0))
             .font_weight(gpui::FontWeight::MEDIUM)
             .text_color(hsla(muted))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
             .into_any_element()
     };
     let mut children: Vec<AnyElement> = Vec::new();
@@ -630,7 +636,7 @@ fn icon_menu(
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(hsla(ink))
-                                .child("Use the system logo"),
+                                .child(ghostex_i18n::tr("Use the system logo")),
                         )
                         .child(
                             div()

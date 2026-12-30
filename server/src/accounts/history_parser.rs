@@ -220,6 +220,7 @@ impl From<Provider> for Source {
         match provider {
             Provider::Claude => Self::Claude,
             Provider::Codex => Self::Codex,
+            Provider::Grok => Self::Grok,
         }
     }
 }

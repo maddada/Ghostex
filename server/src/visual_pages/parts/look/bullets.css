@@ -1,0 +1,1 @@
+.gx-p-marked{list-style:none!important;padding-left:0!important}.gx-p-marked>li{position:relative;padding-left:26px}.gx-p-marked>li::before{content:"\2022";position:absolute;left:4px;color:var(--gx-muted);font-weight:700}.gx-p-marked>li[data-is=good]::before{content:"\2713";color:var(--gx-good)}.gx-p-marked>li[data-is=bad]::before{content:"\2715";color:var(--gx-bad)}

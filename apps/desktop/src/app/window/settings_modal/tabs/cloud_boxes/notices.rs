@@ -20,7 +20,9 @@ pub(super) const DAY_REACHED: &str = "cloud-boxes-day-reached";
 fn next_month(month: &str) -> Option<String> {
     let first = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()?;
     let next = first.checked_add_months(chrono::Months::new(1))?;
-    Some(next.format("%-d %B").to_string())
+    Some(crate::app::window::settings_modal::fields::dates::day(
+        next, "%-d %B",
+    ))
 }
 
 impl CloudBoxesTab {

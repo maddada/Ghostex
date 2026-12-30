@@ -344,6 +344,9 @@ pub(super) fn age_text(seconds: f64) -> String {
 /// CDXC:AgentProviders 2026-09-05 DECISION:
 /// cswap owns Claude credentials and selected-account launches; gxserver schedules usage reads and decides when sessions switch. xswap supplies Codex account homes and launches.
 pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<DiscoveredAccount>, String> {
+    if provider == Provider::Grok {
+        return Ok(super::grok_homes::discover());
+    }
     let mut data = json_command(home, provider.helper(), &["list", "--json"])?;
     if provider == Provider::Claude {
         reread_signed_out_default_account(home, &mut data);
@@ -494,6 +497,8 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         plan: match provider {
             Provider::Claude => crate::telemetry::settings_snapshot::claude_plan(&row["plan"]),
             Provider::Codex => crate::telemetry::settings_snapshot::codex_plan(&row["plan"]),
+            // Read in grok_homes.rs, never here.
+            Provider::Grok => None,
         },
         login_ends_at: None,
         long_token: false,

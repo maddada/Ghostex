@@ -85,8 +85,21 @@ pub(super) fn ordinary_send_queues(state: &ChatState, text: &str, has_images: bo
         && !crate::questions::page_import::is_exported_answers(text)
         // Line-leading commands (including /side and /btw) keep their agent-specific handling.
         && matches!(classify_send(text, &[], None), SendClassification::Chat)
+        // Answers collected in the chat box go as a tapped one does (`questions/box_answers.rs`).
+        && !(state.core.answer_tap_in_chat && crate::questions::box_answers::is_answers(text))
         && (has_images || state.composer.attachment_slots.iter().any(|slot| slot.hold.is_none())
             || crate::questions::inline_answers::typed_answers(state, text).is_none())
+}
+
+/// Whether answers collected in the chat box wait for the agent to finish its turn, when the
+/// Advanced setting says so, as a click's do (`forms::dispatch_answers`).
+pub(super) fn answers_queue(state: &ChatState, text: &str) -> bool {
+    use crate::questions::{answer_pills::expand_cards, box_answers::is_answers};
+    state.core.answers_wait_for_idle
+        && crate::composer::document::queue(state)
+            .capabilities
+            .can_queue
+        && (state.core.answer_tap_in_chat && is_answers(text) || expand_cards(text).is_some())
 }
 
 /// `send`, `queue` and `compact`, which are one arm in the TypeScript.
@@ -170,6 +183,20 @@ pub fn begin_named(
         }),
         version => version,
     };
+    // A question card's pill in the chat box goes as the answers message it holds, as the card's
+    // own Send answers sends it (`questions/box_answers.rs`): the draft's next revision, for the
+    // reason given at the envelope below.
+    let written = text;
+    let collected = mode != SubmissionMode::Compact && answers_queue(state, written);
+    let cards = crate::questions::answer_pills::expand_cards(written);
+    let text = cards.as_deref().unwrap_or(text);
+    let version = match (&cards, version) {
+        (Some(_), Some(version)) => Some(crate::composer::queue::DraftVersion {
+            revision: version.revision + 1,
+            ..version
+        }),
+        (_, version) => version,
+    };
     // A message that only answers one-click questions goes as the answers their pills send (the
     // SessionChat 2026-11-06 DECISION on `typed_answers`): this send carries the first, and each
     // other goes as its own answers message, as a click on its pill would send it.
@@ -186,7 +213,7 @@ pub fn begin_named(
         _ => crate::questions::inline_answers::typed_answers(state, text),
     }
     .unwrap_or_default();
-    let typed = (!answers.is_empty()).then(|| text.to_string());
+    let typed = (!answers.is_empty() || cards.is_some()).then(|| written.to_string());
     let envelope = (!answers.is_empty()).then(|| {
         let (form, first) = answers.remove(0);
         crate::transcript::question_forms::answers_message(&form, &first)
@@ -224,14 +251,14 @@ pub fn begin_named(
     let side_chat = crate::composer::side_chat::starts_side_chat(state, text);
     let mode = if side_chat && mode == SubmissionMode::Queue {
         SubmissionMode::Send
-    } else if typed.is_some()
-        && state.core.answers_wait_for_idle
-        && crate::composer::document::queue(state)
-            .capabilities
-            .can_queue
+    } else if collected
+        || (envelope.is_some()
+            && state.core.answers_wait_for_idle
+            && crate::composer::document::queue(state)
+                .capabilities
+                .can_queue)
     {
-        // Answers wait for the agent to finish its turn when the Advanced setting says so, as a
-        // click's do (`forms::dispatch_answers`).
+        // Answers typed as "Q12: words" wait for the agent as well (`answers_queue`).
         SubmissionMode::Queue
     } else {
         mode
@@ -549,7 +576,21 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         return Vec::new();
     };
     let Some(phase) = submission.phases.first().copied() else {
+        let sent = (!submission.handoff).then(|| {
+            (
+                submission.typed_text().to_string(),
+                submission.version.clone(),
+            )
+        });
         let mut effects = finish(state);
+        if let Some((text, version)) = sent {
+            effects.extend(crate::questions::box_answers::sent(
+                state,
+                context,
+                &text,
+                version.as_ref(),
+            ));
+        }
         effects.extend(start_next(state, context));
         return effects;
     };

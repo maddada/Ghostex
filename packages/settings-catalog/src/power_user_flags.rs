@@ -89,6 +89,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatAnswersWaitForIdle",
             "chatQueueWhileWorking",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "markedHandoversStyle",
             "markedHandoversEmoji",
             "markedHandoversHeadingStrength",

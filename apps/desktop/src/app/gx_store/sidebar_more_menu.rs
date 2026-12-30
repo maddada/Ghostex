@@ -60,6 +60,10 @@ impl GhostexGpuiApp {
                 });
                 true
             }
+            Some(ghostex_gx_core::GX_AIR_FOLD_MESSAGE_TYPE) => {
+                self.gx_air_fold_all_groups(cx);
+                true
+            }
             // Hide account usage, from a right-click on the pinned meters (native_sidebar/usage.rs).
             Some(crate::app::native_sidebar::usage::HIDE_SIDEBAR_USAGE_MESSAGE_TYPE) => {
                 if self.sidebar_usage_visible {

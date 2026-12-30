@@ -16,7 +16,7 @@ mod computer_startup;
 mod first_page;
 mod marked_sections_preview;
 mod memory_guard;
-mod muted;
+pub(crate) mod muted;
 mod powershell;
 mod sidebar;
 mod sidebar_look;
@@ -511,9 +511,7 @@ impl Render for GeneralTab {
                         .any(|block| block.anchor.as_deref() == Some(anchor))
             })
         };
-        // On Notifications the fold stands below the Muted list and comes with it.
-        let list_to_come = tab == SettingsTabId::Notifications && self.muted.unread();
-        if !flag_blocks.is_empty() && !list_to_come {
+        if !flag_blocks.is_empty() {
             // A deep link to a section that only has Power User Flags opens the fold.
             if opens(&flag_blocks, &blocks) {
                 self.store

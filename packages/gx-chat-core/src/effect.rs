@@ -134,6 +134,10 @@ pub enum Effect {
     },
     /// Clear the composer only if it still holds exactly this text.
     ClearComposerIfUnchanged { text: String },
+    /// Replace the composer's text with `content`, only if it still holds exactly `expected`. The
+    /// host answers with the action `boxAnswersPlaced {placed, text}`: whether it did, and the text
+    /// the composer holds now (`crate::questions::box_answers`).
+    SwapComposerText { expected: String, content: String },
     /// Ask the host to open a path, a URL, or a file at a position.
     Open(OpenTarget),
     /// Put text on the clipboard.
@@ -263,6 +267,8 @@ request_kinds! {
     ComposerInit => "composerInit",
     /// Clear the composer only if it still holds this text.
     ComposerClearExpected => "composerClearExpected",
+    /// Replace the composer text only if it still holds the expected text, and say what it holds.
+    ComposerSwapExpected => "composerSwapExpected",
     /// Insert reference pills for the paths the host just attached.
     AttachmentReferences => "attachmentReferences",
     /// An image read finished or failed.

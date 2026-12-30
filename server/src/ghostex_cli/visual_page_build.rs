@@ -20,10 +20,15 @@ use serde_json::Value;
 use crate::ghostex_cli::rpc::{CliError, CliResult};
 use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 
+/// What every page written here has in its head.
+const GENERATOR: &str = "content=\"ghostex visual build\"";
+
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
        ghostex visual build --example [status]
 
-Writes a Live page from a short JSON spec: a working example the reader tries
+Writes a Live page from a short JSON spec. `ghostex visual parts` lists the
+ready-made parts a page can be made of (`parts`), and `ghostex show spec.json`
+builds and publishes such a page in one step. The older spec has `sections`: a working example the reader tries
 (`example`: its html, named screens and script), option cards with Pick buttons,
 a Recommended ribbon, each question right under its cards, report text and cards.
 Then publish it (`ghostex show` checks it first and says what to fix):
@@ -35,7 +40,7 @@ Then publish it (`ghostex show` checks it first and says what to fix):
            page: title, summary, chips, bullets and left, no sections).
 
 Pictures are paths to image files (relative to the spec's folder, or absolute),
-or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
+or `html` with a small mockup of your own. Run `ghostex visual guide pages html` for
 the spec's fields.";
 
 const EXAMPLE_SPEC: &str = r#"{
@@ -133,7 +138,7 @@ const STATUS_EXAMPLE_SPEC: &str = r#"{
 }
 "#;
 
-pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
+pub fn build_command(args: &[String]) -> CliResult<()> {
     let mut spec_path: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut index = 0;
@@ -180,26 +185,10 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     let text = fs::read_to_string(&spec_path).map_err(|error| {
         CliError::Other(format!("Could not read {}: {error}", spec_path.display()))
     })?;
-    let spec: Value = serde_json::from_str(&text).map_err(|error| {
-        CliError::Other(format!(
-            "{} is not valid JSON: {error}. Run `ghostex visual build --example` for the shape.",
-            spec_path.display()
-        ))
-    })?;
-    let folder = spec_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let folder = fs::canonicalize(if folder.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        &folder
-    })
-    .unwrap_or(folder);
-    let html = build_page(&spec, &folder).map_err(CliError::Other)?;
+    let spec = read_spec(&text, &spec_path)?;
+    let html = build_page(&spec, &spec_folder(&spec_path)).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
-    fs::write(&out, html)
-        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
+    write_page(&out, &html)?;
     println!("Wrote {}", out.display());
     if let Some(note) = context_picture_note(&spec) {
         println!("{note}");
@@ -209,6 +198,76 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
         shell_word(&out.display().to_string())
     );
     Ok(())
+}
+
+/// Writes a page beside its spec, over the one written there before, never over a file of the agent's
+/// own: a drawing called like the spec (`plan.json` and `plan.html`) would be lost, and go into the
+/// next page as a page inside itself.
+fn write_page(out: &Path, html: &str) -> CliResult<()> {
+    let own = out.is_file()
+        && fs::read(out).is_ok_and(|bytes| {
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+            !bytes.is_empty() && !head.contains(GENERATOR)
+        });
+    if own {
+        return Err(CliError::Other(format!(
+            "{} is a file of your own, and the page would be written over it. Give the spec another name than your drawing, such as page.json.",
+            out.display()
+        )));
+    }
+    fs::write(out, html)
+        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))
+}
+
+fn read_spec(text: &str, path: &Path) -> CliResult<Value> {
+    serde_json::from_str(text).map_err(|error| {
+        CliError::Other(format!(
+            "{} is not valid JSON: {error}. Run `ghostex visual parts` or `ghostex visual build --example` for the shape.",
+            path.display()
+        ))
+    })
+}
+
+/// Where a spec's files are looked for: beside it.
+fn spec_folder(path: &Path) -> PathBuf {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// `ghostex show page.json`: the page of a spec made of parts, written beside it. `None` for any
+/// other file.
+pub(crate) fn page_of_spec(file: &str) -> CliResult<Option<PathBuf>> {
+    let path = crate::ghostex_cli::show::absolute_path(file);
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    let spec = read_spec(&text, &path)?;
+    let html = build_page(&spec, &spec_folder(&path)).map_err(CliError::Other)?;
+    let out = path.with_extension("html");
+    write_page(&out, &html)?;
+    Ok(Some(out))
+}
+
+/// [`page_of_spec`] for a list of parts only: any other JSON is a ```visual block or a form.
+pub fn page_of_parts(file: &str) -> CliResult<Option<PathBuf>> {
+    let is_list = file.to_ascii_lowercase().ends_with(".json")
+        && fs::read_to_string(crate::ghostex_cli::show::absolute_path(file))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .is_some_and(|spec: Value| crate::visual_pages::parts::page::is_spec(&spec));
+    if is_list {
+        page_of_spec(file)
+    } else {
+        Ok(None)
+    }
 }
 
 fn shell_word(text: &str) -> String {
@@ -227,6 +286,15 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let title = text(spec, "title").ok_or_else(|| {
         "The spec needs a \"title\": what the page asks or shows, such as \"Sidebar: where the pin button goes\".".to_string()
     })?;
+    if crate::visual_pages::parts::page::is_spec(spec) {
+        if spec.get("sections").is_some() {
+            return Err(
+                "The spec has \"parts\" and \"sections\": put everything into \"parts\"."
+                    .to_string(),
+            );
+        }
+        return crate::visual_pages::parts::page::build(spec, folder);
+    }
     let sections = spec
         .get("sections")
         .and_then(Value::as_array)
@@ -1172,6 +1240,32 @@ fn attr(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_page_is_never_written_over_a_drawing_with_the_same_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        fs::write(at("plan.html"), "<p>my drawing</p>").unwrap();
+        let list = json!({ "title": "A plan to look at", "parts": [{ "canvas": { "html": "plan.html" } }] });
+        fs::write(at("plan.json"), list.to_string()).unwrap();
+        let refused = page_of_spec(at("plan.json").to_str().unwrap()).unwrap_err();
+        assert!(
+            refused.to_string().contains("a file of your own"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read_to_string(at("plan.html")).unwrap(),
+            "<p>my drawing</p>"
+        );
+        // Under another name it is written, and written again after a change.
+        fs::write(at("page.json"), list.to_string()).unwrap();
+        for _ in 0..2 {
+            let page = page_of_spec(at("page.json").to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(fs::read_to_string(page).unwrap().contains("my drawing"));
+        }
+    }
 
     fn spec(pick_a: Value, pick_b: Option<Value>) -> Value {
         let mut second = json!({ "heading": "One long page", "text": "All in one list." });

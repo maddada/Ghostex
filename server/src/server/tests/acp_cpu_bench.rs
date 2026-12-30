@@ -142,12 +142,9 @@ async fn setup_64_stand_in_chats(
             &session_id,
             SessionRole::Agent,
         );
-        let channel_secret = crate::acp::channel::channel_secret_for_session(
-            &state.auth_token,
-            &project_id,
-            &session_id,
-        )
-        .unwrap();
+        let channel_secret =
+            crate::acp::channel::channel_secret_for_token(&state.auth_token, &session_token)
+                .unwrap();
         sessions.push(BenchSession {
             project_id: project_id.clone(),
             session_id,
