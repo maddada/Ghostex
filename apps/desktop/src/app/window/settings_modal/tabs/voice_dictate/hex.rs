@@ -50,9 +50,15 @@ struct HexStatus {
 /// A size as Remove Hex names it: "1.2 GB", "480 MB".
 fn freed(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
-        format!("{:.1} GB", bytes as f64 / 1e9)
+        ghostex_i18n::tr_args(
+            "{size} GB",
+            &[("size", &format!("{:.1}", bytes as f64 / 1e9))],
+        )
     } else {
-        format!("{} MB", (bytes / 1_000_000).max(1))
+        ghostex_i18n::tr_args(
+            "{size} MB",
+            &[("size", &(bytes / 1_000_000).max(1).to_string())],
+        )
     }
 }
 
@@ -110,8 +116,9 @@ impl VoiceAgentTab {
         if let Some(percent) = setup {
             return says(
                 "Setting up Hex",
-                Some(format!(
-                    "{percent}% done. It carries on if you close Settings."
+                Some(ghostex_i18n::tr_args(
+                    "{percent}% done. It carries on if you close Settings.",
+                    &[("percent", &percent.to_string())],
                 )),
             );
         }
@@ -123,10 +130,7 @@ impl VoiceAgentTab {
             "notInstalled" => match hex["olderVersion"].as_str() {
                 Some(version) => says(
                     "Hex 3 isn't installed",
-                    Some(format!(
-                        "{} has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.",
-                        if self.dictate.machine.is_none() { crate::host_name::local_computer_name() } else { "That computer".to_string() }
-                    )),
+                    Some(if self.dictate.machine.is_none() { ghostex_i18n::tr_args("{computer} has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.", &[("computer", &crate::host_name::local_computer_name()), ("version", version)]) } else { ghostex_i18n::tr_args("That computer has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.", &[("version", version)]) }),
                 ),
                 None => says(
                     "Hex isn't installed",
@@ -334,9 +338,12 @@ impl VoiceAgentTab {
             let place = if local {
                 crate::host_name::local_computer_name()
             } else {
-                "that computer".to_string()
+                ghostex_i18n::tr("that computer").to_string()
             };
-            format!("Hex {version}. Recordings stay on {place}.")
+            ghostex_i18n::tr_args(
+                "Hex {version}. Recordings stay on {place}.",
+                &[("version", version), ("place", &place)],
+            )
         });
         let body = hex_body(p, &status, controls, compact);
         let mut spec = RowSpec::new(status.title.clone());
@@ -422,9 +429,9 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             "dictateHexRemove",
-            RowSpec::new("Remove Hex").description(format!(
-                "Deletes the Hex that Ghostex installed and its speech models. Frees {}.",
-                freed(bytes)
+            RowSpec::new("Remove Hex").description(ghostex_i18n::tr_args(
+                "Deletes the Hex that Ghostex installed and its speech models. Frees {size}.",
+                &[("size", &freed(bytes))],
             )),
             None,
             button,
@@ -549,10 +556,7 @@ impl VoiceAgentTab {
             )
                 .width(440.0)
                 .spacing(20.0, 14.0)
-                .description(format!(
-                    "This frees {}. Dictating with Hex stops working until you install it again; Past recordings stay.",
-                    freed(bytes)
-                )),
+                .description(ghostex_i18n::tr_args("This frees {size}. Dictating with Hex stops working until you install it again; Past recordings stay.", &[("size", &freed(bytes))])),
             Vec::new(),
             Some(dialog_footer(vec![cancel, confirm])),
             Some(&focus),

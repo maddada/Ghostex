@@ -260,7 +260,7 @@ impl VoiceAgentTab {
                 input: cx.new(|cx| {
                     InputState::new(window, cx)
                         .masked(true)
-                        .placeholder(placeholder)
+                        .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
                 }),
                 configured: None,
                 unreadable: false,
@@ -302,8 +302,9 @@ impl VoiceAgentTab {
             language: None,
             languages: Vec::new(),
             turn_words: serde_json::Value::Null,
-            turn_words_input: cx
-                .new(|cx| InputState::new(window, cx).placeholder("reply, over, go ahead")),
+            turn_words_input: cx.new(|cx| {
+                InputState::new(window, cx).placeholder(ghostex_i18n::tr("reply, over, go ahead"))
+            }),
             turn_words_shown: None,
             turn_words_filled: String::new(),
             turn_words_sent: None,
@@ -547,7 +548,7 @@ impl VoiceAgentTab {
         let machine = self.keys_machine.clone();
         let target = machine.clone();
         let removed = match self.keys_machine_name(cx) {
-            Some(name) => format!("Removed from {name}."),
+            Some(name) => ghostex_i18n::tr_args("Removed from {name}.", &[("name", &name)]),
             None => "Removed from this computer.".to_string(),
         };
         let page = cx.entity().downgrade();
@@ -575,12 +576,9 @@ impl VoiceAgentTab {
                             field.note = Some((
                                 true,
                                 if from_reference {
-                                    format!(
-                                        "Saved. {} accepted the key 1Password gave; it is read from 1Password each time.",
-                                        provider.label()
-                                    )
+                                    ghostex_i18n::tr_args("Saved. {label} accepted the key 1Password gave; it is read from 1Password each time.", &[("label", &provider.label())])
                                 } else if configured {
-                                    format!("Saved. {} accepted the key.", provider.label())
+                                    ghostex_i18n::tr_args("Saved. {label} accepted the key.", &[("label", &provider.label())])
                                 } else {
                                     removed.clone()
                                 },
@@ -683,9 +681,10 @@ impl VoiceAgentTab {
                     .as_str()
                     .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                     .map(|at| {
-                        at.with_timezone(&chrono::Local)
-                            .format("%-d %b, %H:%M")
-                            .to_string()
+                        crate::app::window::settings_modal::fields::dates::date(
+                            at.with_timezone(&chrono::Local),
+                            "%-d %b, %H:%M",
+                        )
                     })
                     .unwrap_or_default();
                 format!("{when}: {}", memory["gist"].as_str().unwrap_or_default())
@@ -713,9 +712,12 @@ impl VoiceAgentTab {
                     .text_size(px(12.5))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
                     .child(if coming {
-                        h_flex().child(skeleton(p, div().child(status)))
+                        h_flex().child(skeleton(
+                            p,
+                            div().child(crate::app::window::native_modal_kit::tr_text(status)),
+                        ))
                     } else {
-                        div().child(status)
+                        div().child(crate::app::window::native_modal_kit::tr_text(status))
                     }),
             )
             .when(can_forget, |this| {
@@ -822,7 +824,7 @@ impl VoiceAgentTab {
         let busy = field.busy;
         let note = field.note.clone();
         let saved_on = match self.keys_machine_name(cx) {
-            Some(name) => format!("A key is saved on {name}."),
+            Some(name) => ghostex_i18n::tr_args("A key is saved on {name}.", &[("name", &name)]),
             None => "A key is saved on this computer.".to_string(),
         };
         // CDXC:VoiceMode 2026-11-16 DECISION: GitHub #629, picked by the user: OpenAI voice can use
@@ -842,7 +844,11 @@ impl VoiceAgentTab {
         let status: SharedString = match (busy, configured) {
             // Only its room: what is saved is still to come.
             _ if coming => saved_on.into(),
-            (true, _) => format!("Checking the key with {}…", provider.label()).into(),
+            (true, _) => ghostex_i18n::tr_args(
+                "Checking the key with {label}…",
+                &[("label", &provider.label())],
+            )
+            .into(),
             (false, _) if unreadable => {
                 "This saved key can't be read anymore. Paste it again.".into()
             }
@@ -850,7 +856,11 @@ impl VoiceAgentTab {
                 "Using your ChatGPT sign-in from Codex.".into()
             }
             (false, Some(true)) => match &reference {
-                Some(reference) => format!("Read from 1Password: {reference}").into(),
+                Some(reference) => ghostex_i18n::tr_args(
+                    "Read from 1Password: {reference}",
+                    &[("reference", &reference)],
+                )
+                .into(),
                 None => saved_on.into(),
             },
             (false, Some(false)) => "No key yet.".into(),
@@ -1005,7 +1015,7 @@ impl VoiceAgentTab {
         Some(
             super::machine_picker::machine_status(self.store.read(cx), machine)
                 .map(|(name, _)| name)
-                .unwrap_or_else(|| "the remote machine".to_string()),
+                .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string()),
         )
     }
 
@@ -1416,11 +1426,12 @@ impl VoiceAgentTab {
         }
         let label = self.language_label(&code);
         let which = if self.language.as_deref() == Some(DEVICE_LANGUAGE) {
-            format!(
-                "Words for {label}, this computer's language; a phone in another language uses that language's words."
+            ghostex_i18n::tr_args(
+                "Words for {label}, this computer's language; a phone in another language uses that language's words.",
+                &[("label", &label)],
             )
         } else {
-            format!("Words for {label}.")
+            ghostex_i18n::tr_args("Words for {label}.", &[("label", &label)])
         };
         let failed = self.read_error.is_some();
         let unread = self.wait.off(self.own_status, failed, cx);

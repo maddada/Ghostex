@@ -255,7 +255,7 @@ impl VoiceAgentTab {
         let computer = match machine.as_deref() {
             Some(id) => super::machine_picker::machine_status(store.read(cx), id)
                 .map(|(name, _)| name)
-                .unwrap_or_else(|| "the remote machine".to_string()),
+                .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string()),
             None => ghostex_i18n::tr("This computer").to_string(),
         };
         store_machine_gxserver_rpc(
@@ -526,7 +526,7 @@ impl VoiceAgentTab {
                 "Transcribes with Superwhisper, in the language, tone and vocabulary set in Superwhisper.".to_string()
             }
             None => match answer["engine"]["label"].as_str() {
-                Some(label) => format!("Transcribes with {label}."),
+                Some(label) => ghostex_i18n::tr_args("Transcribes with {label}.", &[("label", &label)]),
                 None => String::new(),
             },
         };
@@ -638,7 +638,7 @@ impl VoiceAgentTab {
                     })
                     .text_size(px(13.0))
                     .text_color(hsla(p.foreground))
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(settings_button(
                 p,
@@ -660,9 +660,15 @@ impl VoiceAgentTab {
             && chord.trim().eq_ignore_ascii_case(DEFAULT_CHORD);
         let description = if conflict {
             format!(
-                "{subtitle}\nmacOS uses {} to switch input sources, so it never reaches Ghostex. Pick {} in Hotkeys, or turn the input source shortcut off in System Settings > Keyboard > Keyboard Shortcuts.",
-                format_hotkey_label(DEFAULT_CHORD),
-                format_hotkey_label(MAC_FALLBACK_CHORD)
+                "{}\n{}",
+                ghostex_i18n::tr(&subtitle),
+                ghostex_i18n::tr_args(
+                    "macOS uses {hotkey} to switch input sources, so it never reaches Ghostex. Pick {other} in Hotkeys, or turn the input source shortcut off in System Settings > Keyboard > Keyboard Shortcuts.",
+                    &[
+                        ("hotkey", &format_hotkey_label(DEFAULT_CHORD)),
+                        ("other", &format_hotkey_label(MAC_FALLBACK_CHORD))
+                    ]
+                )
             )
         } else {
             subtitle
@@ -719,7 +725,7 @@ impl VoiceAgentTab {
             .map(str::to_string);
         let mut options = vec![SettingOption {
             label: match &default_name {
-                Some(name) => format!("System default ({name})"),
+                Some(name) => ghostex_i18n::tr_args("System default ({name})", &[("name", &name)]),
                 None => "System default".to_string(),
             },
             value: String::new(),
@@ -740,7 +746,10 @@ impl VoiceAgentTab {
         }
         if !saved.is_empty() && devices.is_some() && !names.contains(&saved) {
             options.push(SettingOption {
-                label: format!("{saved} (not connected: the default is used)"),
+                label: ghostex_i18n::tr_args(
+                    "{name} (not connected: the default is used)",
+                    &[("name", &saved)],
+                ),
                 value: saved.clone(),
             });
         }
@@ -762,7 +771,13 @@ impl VoiceAgentTab {
             cx,
         );
         let description = if self.dictate.machine.is_some() {
-            format!("{subtitle} It is this computer's microphone, whichever computer transcribes.")
+            format!(
+                "{} {}",
+                ghostex_i18n::tr(&subtitle),
+                ghostex_i18n::tr(
+                    "It is this computer's microphone, whichever computer transcribes."
+                )
+            )
         } else {
             subtitle
         };

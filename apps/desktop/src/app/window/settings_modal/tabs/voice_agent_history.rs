@@ -68,7 +68,11 @@ impl DictationHistory {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search dictations"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Search dictations",
+            ))
+        });
         let subscription = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 // Typing settles before gxserver is asked.
@@ -315,8 +319,20 @@ impl DictationHistory {
                 this.notes.insert(
                     id,
                     match copied {
-                        Ok(_) => (true, format!("Saved to {}", target.display())),
-                        Err(error) => (false, format!("Couldn't save it: {error}")),
+                        Ok(_) => (
+                            true,
+                            ghostex_i18n::tr_args(
+                                "Saved to {path}",
+                                &[("path", &target.display().to_string())],
+                            ),
+                        ),
+                        Err(error) => (
+                            false,
+                            ghostex_i18n::tr_args(
+                                "Couldn't save it: {error}",
+                                &[("error", &error)],
+                            ),
+                        ),
                     },
                 );
                 cx.notify();
@@ -400,9 +416,12 @@ impl DictationHistory {
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.destructive))
-                    .child(crate::app::screenshot_mode::masked_string(format!(
-                        "Transcription failed: {reason}"
-                    )))
+                    .child(crate::app::screenshot_mode::masked_string(
+                        ghostex_i18n::tr_args(
+                            "Transcription failed: {reason}",
+                            &[("reason", &reason)],
+                        ),
+                    ))
                     .into_any_element(),
                 Some(("Try again", true)),
             )
@@ -606,21 +625,24 @@ fn sent_pictures(p: &SettingsPalette, request: &Value) -> Option<AnyElement> {
         }))
         .children(sent_to.map(|title| {
             div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
-                crate::app::screenshot_mode::masked_string(format!("Went to {title}")),
+                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args(
+                    "Went to {title}",
+                    &[("title", &title)],
+                )),
             )
         }));
     Some(row.into_any_element())
 }
 
 fn cant_play(error: &str) -> String {
-    format!("Couldn't play the recording: {error}")
+    ghostex_i18n::tr_args("Couldn't play the recording: {error}", &[("error", &error)])
 }
 
 fn muted(p: &SettingsPalette, text: &'static str) -> AnyElement {
     div()
         .text_size(px(13.0))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -644,11 +666,11 @@ fn day_label(created_at: i64) -> String {
     let day = at.with_timezone(&chrono::Local).date_naive();
     let today = chrono::Local::now().date_naive();
     if day == today {
-        "TODAY".to_string()
+        ghostex_i18n::tr("Today").to_uppercase()
     } else if Some(day) == today.pred_opt() {
-        "YESTERDAY".to_string()
+        ghostex_i18n::tr("Yesterday").to_uppercase()
     } else {
-        day.format("%B %-d, %Y").to_string().to_uppercase()
+        crate::app::window::settings_modal::fields::dates::day(day, "%B %-d, %Y").to_uppercase()
     }
 }
 
@@ -659,11 +681,20 @@ impl Render for DictationHistory {
         let summary = if self.count == 0 {
             "Every dictation is kept here, on this computer, for 60 days.".to_string()
         } else {
-            format!(
-                "{} recording{} · {megabytes:.1} MB on this computer, kept for 60 days.",
-                self.count,
-                if self.count == 1 { "" } else { "s" }
-            )
+            if self.count == 1 {
+                ghostex_i18n::tr_args(
+                    "1 recording · {size} MB on this computer, kept for 60 days.",
+                    &[("size", &format!("{megabytes:.1}"))],
+                )
+            } else {
+                ghostex_i18n::tr_args(
+                    "{count} recordings · {size} MB on this computer, kept for 60 days.",
+                    &[
+                        ("count", &self.count.to_string()),
+                        ("size", &format!("{megabytes:.1}")),
+                    ],
+                )
+            }
         };
         let mut list = v_flex().w_full();
         let mut last_day = String::new();
