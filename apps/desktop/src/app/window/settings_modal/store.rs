@@ -18,7 +18,7 @@ use gpui::{
 };
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -42,6 +42,9 @@ thread_local! {
     static REMEMBERED_TAB: Cell<Option<SettingsTabId>> = const { Cell::new(None) };
     /// `rememberedSettingsModalScrollTopByTab`.
     static REMEMBERED_SCROLL_TOPS: RefCell<HashMap<SettingsTabId, f32>> = RefCell::new(HashMap::new());
+    /// `remember_rows` of this app run. One for all stores: the Devices pages have one of their own,
+    /// which saves no memory, so the Settings window saves theirs with its own when it closes.
+    static REMEMBERED_ROWS: RefCell<BTreeMap<String, usize>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 fn remembered_scroll_top(tab: SettingsTabId) -> Option<f32> {
@@ -399,9 +402,6 @@ pub(crate) struct SettingsStore {
     /// one (not saved, tabs/cloud_boxes/service_groups.rs).
     cloud_services_on: Option<Vec<String>>,
     cloud_services_open: Option<bool>,
-    /// How many rows each list had when it was drawn last (`listRows` in `settingsModalNavigation`),
-    /// so its skeleton is as long on the first visit after a start (fields/steady.rs).
-    list_rows: std::collections::BTreeMap<String, usize>,
     /// Bumped whenever page content may have changed (never on scroll-only updates), so
     /// `settings_page` knows when cached offscreen section heights must be remeasured.
     content_epoch: u64,
@@ -477,7 +477,6 @@ impl SettingsStore {
             extensions_tab: String::new(),
             cloud_services_on: None,
             cloud_services_open: None,
-            list_rows: Default::default(),
             content_epoch: 0,
             hotkey_category: super::rail::MOST_USED_HOTKEYS.to_string(),
             quiet_switch: false,
@@ -510,14 +509,6 @@ impl SettingsStore {
                 .map(str::to_string)
                 .collect()
         });
-        store.list_rows = store
-            .value("settingsModalNavigation")
-            .get("listRows")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .filter_map(|(list, rows)| Some((list.clone(), rows.as_u64()? as usize)))
-            .collect();
         store.extensions_tab = store
             .value("settingsModalNavigation")
             .get("extensionsTab")
@@ -1956,16 +1947,30 @@ impl SettingsStore {
                 "on": self.cloud_services_on,
             });
         }
-        if !self.list_rows.is_empty() {
-            state["listRows"] = json!(self.list_rows);
+        let mut rows = stored["listRows"].as_object().cloned().unwrap_or_default();
+        REMEMBERED_ROWS.with_borrow(|new| {
+            rows.extend(new.iter().map(|(list, rows)| (list.clone(), json!(rows))));
+        });
+        if !rows.is_empty() {
+            state["listRows"] = Value::Object(rows);
         }
         state
+    }
+
+    /// How many rows `list` had when it was drawn last (`listRows` in `settingsModalNavigation`), so
+    /// its skeleton is as long on the first visit after a start (fields/steady.rs).
+    fn known_rows(&self, list: &str) -> Option<usize> {
+        let new = REMEMBERED_ROWS.with_borrow(|new| new.get(list).copied());
+        new.or_else(|| {
+            let rows = self.value("settingsModalNavigation")["listRows"][list].as_u64()?;
+            usize::try_from(rows).ok()
+        })
     }
 
     /// How many rows the skeleton of `list` gets: as many as the list had the last time, else
     /// `guess`. At most [`MAX_SKELETON_ROWS`]: more than fits is never seen.
     pub(crate) fn skeleton_rows(&self, list: &str, guess: usize) -> usize {
-        let rows = self.list_rows.get(list).copied().unwrap_or(guess);
+        let rows = self.known_rows(list).unwrap_or(guess);
         rows.min(MAX_SKELETON_ROWS)
     }
 
@@ -1973,10 +1978,10 @@ impl SettingsStore {
     /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
     pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {
         let rows = rows.min(MAX_SKELETON_ROWS);
-        if self.list_rows.get(list) == Some(&rows) {
+        if self.known_rows(list) == Some(rows) {
             return;
         }
-        self.list_rows.insert(list.to_string(), rows);
+        REMEMBERED_ROWS.with_borrow_mut(|new| new.insert(list.to_string(), rows));
         self.schedule_navigation_persist(cx);
     }
 
