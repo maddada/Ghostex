@@ -46,15 +46,11 @@ fn own_file(paths: &GxserverPaths, index: &Index, projects: &[PathBuf], id: i64)
     Ok(item)
 }
 
-/// Whether the Library lists the very file at `path`, a full path. A link that took its place
-/// leads somewhere else and is not listed. BLOCKING.
-pub(crate) fn is_listed(paths: &GxserverPaths, path: &Path) -> bool {
-    let Some(item) = Index::open(paths, false).and_then(|index| index.item_at(path)) else {
-        return false;
-    };
-    let Ok(real) = std::fs::canonicalize(path) else {
-        return false;
-    };
+/// The real place of the very file the Library lists at `path`, a full path. A link that took its
+/// place leads somewhere else and is not listed. BLOCKING.
+pub(crate) fn listed_file(paths: &GxserverPaths, path: &Path) -> Option<PathBuf> {
+    let item = Index::open(paths, false).and_then(|index| index.item_at(path))?;
+    let real = std::fs::canonicalize(path).ok()?;
     let real = place::real_place(&real);
     let root = place::root(paths);
     let in_folder = real
@@ -62,7 +58,7 @@ pub(crate) fn is_listed(paths: &GxserverPaths, path: &Path) -> bool {
         .ok()
         .zip(path.strip_prefix(&root).ok())
         .is_some_and(|(real, listed)| real == listed);
-    real.is_file() && (real == item.path || in_folder)
+    (real.is_file() && (real == item.path || in_folder)).then_some(real)
 }
 
 /// Gives file `id` the name `wanted`, with the ending it has. Never replaces another file.

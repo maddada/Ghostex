@@ -27,7 +27,7 @@ mod small_pictures;
 mod tests;
 mod worker;
 
-pub(crate) use actions::is_listed;
+pub(crate) use actions::listed_file;
 pub(crate) use chats::{note_new_rows, NewRows};
 pub(crate) use copying::copy_as;
 pub(crate) use http::{handle_library_http, is_library_endpoint, LIBRARY_ENDPOINTS};

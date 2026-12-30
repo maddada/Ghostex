@@ -425,10 +425,10 @@ fn a_listed_file_is_only_the_file_itself() {
     };
     let id = keeper.keep(&rig.chat(), &found).unwrap();
     let path = index.item(id).unwrap().path;
-    assert!(super::is_listed(&rig.paths, &path));
+    assert!(super::listed_file(&rig.paths, &path).is_some());
     let secret = rig.made("secret.pdf", "s");
-    assert!(!super::is_listed(&rig.paths, &secret));
+    assert!(super::listed_file(&rig.paths, &secret).is_none());
     fs::remove_file(&path).unwrap();
     std::os::unix::fs::symlink(&secret, &path).unwrap();
-    assert!(!super::is_listed(&rig.paths, &path));
+    assert!(super::listed_file(&rig.paths, &path).is_none());
 }

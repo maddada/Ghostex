@@ -156,8 +156,8 @@ pub(super) async fn handle(
 /// database, and a file outside it is asked of the session's chat the way Files asks (a file that
 /// is itself a link counts only when the chat names its target too), unless `any_file`: the
 /// user's apps on this computer's token, which open any file they are asked to. With `library`, the
-/// user's own app or phone, a file the Library lists gets a link to that one file, whether or not
-/// the chat still names it: the list is where they pressed it.
+/// user's own app or phone, a file the Library lists gets a link to that one file, whatever its
+/// kind and whether or not the chat still names it: the list is where they pressed it.
 async fn browser_link(
     state: &Arc<AppState>,
     request: &project_docs::BrowserLinkRequest,
@@ -244,14 +244,14 @@ async fn browser_link(
         }
         _ => false,
     };
-    if let (true, false, Ok(project_docs::BrowserLinkTarget::Outside { asked, .. })) =
-        (library, named, &target)
-    {
+    let in_project = matches!(&target, Ok(project_docs::BrowserLinkTarget::Inside { .. }));
+    let pressed = std::path::PathBuf::from(&request.path);
+    // Of any kind: an archive or a table, which no browser shows, is downloaded.
+    if library && !named && !in_project && pressed.is_absolute() {
         let paths = state.paths.clone();
-        let asked = std::path::PathBuf::from(asked);
         let link = tokio::task::spawn_blocking(move || {
-            crate::library::is_listed(&paths, &asked)
-                .then(|| crate::file_links::browser_file_link_path(&asked))
+            crate::library::listed_file(&paths, &pressed)
+                .map(|file| crate::file_links::browser_file_link_path(&file))
         })
         .await;
         if let Ok(Some(link)) = link {
