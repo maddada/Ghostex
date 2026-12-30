@@ -87,6 +87,9 @@ pub struct SidebarView {
     /// Every group of the one list in its order, drawn or not (`merged_order.rs`); empty unless
     /// the list merges every computer's projects. A project drag there is computed against it.
     pub merged_project_rows: Vec<super::merged_order::MergedProjectRow>,
+    /// What Active projects reads of every computer's store, for the Unified sidebar, which has only
+    /// the views (`active_projects.rs`). Empty while Active projects is off.
+    pub active_facts: Arc<super::active_projects::ActiveFacts>,
 }
 
 /// One copy of a merged project: another computer's, or a second clone here
