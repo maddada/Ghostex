@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use ghostex_gx_core::git_menu::{GitPollTarget, plan_git_poll_cycle};
+use ghostex_gx_core::git_menu::{GitDiffStatsRead, GitPollTarget, plan_git_poll_cycle};
 use ghostex_gx_core::{MachineId, ProjectDiffStats, ProjectKey};
 
 use super::calls::{self, Remote};
@@ -168,12 +168,21 @@ impl GhostexGpuiApp {
     /// One project's probe (`refreshProjectDiffStatsTarget`): its numbers, and for the active local
     /// project its titlebar state too, with the GitHub probe deferred so this loop never puts a
     /// `gh pr view` into a switch-time burst (`CDXC:Git 2026-07-29`).
+    ///
+    /// CDXC:Git 2026-12-30 WHY:
+    /// GitHub #3524 (a repository with about 180,000 files, where one `git diff` costs a second of
+    /// processor time): the active project was asked for its numbers and for its full state in the
+    /// same moment, and gxserver ran the same `git diff --numstat HEAD` for each. The full read's
+    /// answer carries the numbers, so they are asked for alone only when it has none.
     fn git_poll_probe(&mut self, probe: PollProbe, cx: &mut gpui::Context<Self>) {
         let scope = match self.git_scope_for_key(probe.key.clone()) {
             Ok(scope) if !scope.projectless => scope,
             _ => return,
         };
-        self.git_refresh_diff_stats(scope.remote.clone(), &probe.key, cx);
+        let is_active_local = !scope.is_remote() && self.git_scope_is_active(&scope);
+        if !is_active_local {
+            self.git_refresh_diff_stats(scope.remote.clone(), &probe.key, cx);
+        }
         // A remote project whose automatic Git read could not run or failed (its computer was
         // still connecting or asleep) is read again, silently, now that its stream is live
         // (`CDXC:Git 2026-11-09`).
@@ -188,7 +197,7 @@ impl GhostexGpuiApp {
         // processes) was started every cycle whether or not the previous one had finished, so once
         // a read took longer than a cycle they stacked up. The poll skips the project while its
         // last poll-driven read is still running; a read the user asks for is never skipped.
-        if !scope.is_remote() && self.git_scope_is_active(&scope) {
+        if is_active_local {
             let pending_key = scope.scoped_id();
             if !self
                 .gx_store
@@ -203,6 +212,7 @@ impl GhostexGpuiApp {
                 GitReadOptions {
                     defer_git_hub: true,
                     force: true,
+                    header_too: true,
                     ..GitReadOptions::default()
                 },
                 cx,
@@ -217,6 +227,25 @@ impl GhostexGpuiApp {
                 });
             })
             .detach();
+        }
+    }
+
+    /// The header numbers out of the active project's full read, or a read of their own when it
+    /// brought none: a clean checkout, one with no commit yet, a project of several repositories, a
+    /// failed read, or lines of new files to count (`showUntrackedProjectDiffWhenNoTrackedChanges`).
+    pub(super) fn git_header_from_full_read(
+        &mut self,
+        scope: &GitScope,
+        stats: Option<GitDiffStatsRead>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let project_id = scope.project_id();
+        let usable = stats.filter(|stats| {
+            stats.additions != 0 || stats.deletions != 0 || !counts_untracked_when_clean()
+        });
+        match usable {
+            Some(stats) => self.git_set_diff_stats(project_id, stats.into_stats(), cx),
+            None => self.git_refresh_diff_stats(None, &ProjectKey::local(project_id), cx),
         }
     }
 
@@ -239,11 +268,7 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.git.counters.poll_probes += 1;
-        let count_untracked = crate::shared_settings::shared_sidebar_settings_snapshot()
-            .object()
-            .get("showUntrackedProjectDiffWhenNoTrackedChanges")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true);
+        let count_untracked = counts_untracked_when_clean();
         let project_id = key.project_id.clone();
         cx.spawn(async move |this, cx| {
             let result = calls::read_diff_stats(remote, project_id.clone(), count_untracked).await;
@@ -279,4 +304,13 @@ impl GhostexGpuiApp {
         facts.rows_generation += 1;
         self.gx_store_sidebar_state_changed(cx);
     }
+}
+
+/// Settings: a project with no tracked changes shows the lines of its new files.
+fn counts_untracked_when_clean() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("showUntrackedProjectDiffWhenNoTrackedChanges")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
 }

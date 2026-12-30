@@ -40,6 +40,9 @@ pub(crate) struct GitReadOptions {
     /// shows a notice, the Git state just stays in its quiet "not connected" look and the read is
     /// tried again when the computer connects (`CDXC:Git 2026-11-09`).
     pub(crate) background: bool,
+    /// The poll's read of the active project: it brings the project header's numbers too, and asks
+    /// for them alone only when the answer has none (`git_header_from_full_read`).
+    pub(crate) header_too: bool,
 }
 
 impl GhostexGpuiApp {
@@ -326,6 +329,13 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> GitState {
         let project_id = scope.project_id();
+        if options.header_too {
+            let stats = result
+                .as_ref()
+                .ok()
+                .and_then(|read| read.diff_stats.clone());
+            self.git_header_from_full_read(scope, stats, cx);
+        }
         let read = match result {
             Ok(read) => read,
             Err(error) if scope.is_remote() => {

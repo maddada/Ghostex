@@ -11,7 +11,8 @@
 //! client lays the project's `gitConfig` over the answer.
 //!
 //! Three shapes. A full read (`gitHub` asks for the GitHub CLI probe as well) answers what the
-//! titlebar Git menu and the Git actions need. A diff-stats read (`diffStatsOnly`) answers only the
+//! titlebar Git menu and the Git actions need, and the header's numbers (`diffStats`) when its own
+//! diff has them. A diff-stats read (`diffStatsOnly`) answers only the
 //! project header's numbers, cheaply: `diffNumstat` first, and a repository check only when that
 //! fails, so a poll of a healthy repository spawns one process. A GitHub read (`gitHubOnly`) runs
 //! only the two `gh` probes, for a client that published local facts first.
@@ -887,6 +888,12 @@ pub(crate) async fn read_git_state(
     let files = merge_changed_files(files);
     let additions: i64 = files.iter().map(|file| file.additions).sum();
     let deletions: i64 = files.iter().map(|file| file.deletions).sum();
+    // The project header's numbers out of the diff this read ran, so a client that asked for the
+    // full state needs no `diffStatsOnly` read beside it. `null` (no commit yet, a clean checkout,
+    // whose `status` does not prove the header's diff empty) sends it there.
+    let diff_stats = head_diff_numstat.map(|(additions, deletions, files)| {
+        json!({ "additions": additions, "deletions": deletions, "files": files, "isRepo": true })
+    });
     let (has_origin_remote, origin_url) = remotes;
     let resolved_provider = crate::source_control::pull_request::resolve_repo_provider_from_origin(
         origin_url.as_deref(),
@@ -897,6 +904,7 @@ pub(crate) async fn read_git_state(
         "behindCount": status.behind,
         "branch": status.branch,
         "deletions": deletions,
+        "diffStats": diff_stats,
         "files": files
             .iter()
             .map(|file| json!({ "additions": file.additions, "deletions": file.deletions, "path": file.path }))

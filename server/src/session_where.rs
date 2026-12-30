@@ -236,7 +236,8 @@ fn counts_cache() -> &'static Mutex<HashMap<String, Counts>> {
 
 /// `{upstream, ahead, behind, changedFiles}` for the checkout at `cwd`: commits ahead of and behind
 /// its upstream (`null` without one), and the files `git status` lists. Blocking; reused for
-/// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against.
+/// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against,
+/// and past that for as long as nothing changed where a folder watch can tell ([`kept_counts`]).
 fn read_counts(cwd: &str, branch: &str) -> Value {
     let now = Instant::now();
     let key = format!("{cwd}\u{1f}{branch}");
@@ -248,6 +249,58 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
     {
         return cached.value;
     }
+    kept_counts(cwd, &key, || {
+        let value = probe_counts(cwd);
+        if let Ok(mut cache) = counts_cache().lock() {
+            if cache.len() > 64 {
+                cache.clear();
+            }
+            cache.insert(
+                key.clone(),
+                Counts {
+                    at: now,
+                    value: value.clone(),
+                },
+            );
+        }
+        value
+    })
+}
+
+/// The counts of `key`'s last `probe`, or a new one once something in the folder or its Git folders
+/// changed (`platform::folder_watch`).
+///
+/// CDXC:Git 2026-12-30 WHY:
+/// GitHub #3524 (macOS, a repository with about 180,000 files): the where pill asks every 30
+/// seconds, later than [`COUNTS_FRESH_FOR`], so its `git status` ran again on every ask whether or
+/// not anything had changed, seconds of processor time each. The lines changed beside it were kept
+/// by a watch already (`session_details/changes.rs`).
+#[cfg(any(windows, target_os = "macos"))]
+fn kept_counts(cwd: &str, key: &str, probe: impl FnOnce() -> Value) -> Value {
+    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
+    static KEPT: OnceLock<ChangeGatedCache<Value>> = OnceLock::new();
+    let kept = KEPT.get_or_init(|| ChangeGatedCache::named("sessionWhere"));
+    match kept.lookup(key, Path::new(cwd), GitFolders::WithSharedRefs) {
+        Lookup::Kept(value) => value,
+        Lookup::Read(ticket) => {
+            let value = probe();
+            // A `git status` that failed or ran out of time is asked again.
+            if let Some(ticket) = ticket.filter(|_| !value["changedFiles"].is_null()) {
+                kept.remember(key, ticket, value.clone());
+            }
+            value
+        }
+    }
+}
+
+/// Linux has no folder watch: every ask past [`COUNTS_FRESH_FOR`] reads.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn kept_counts(_cwd: &str, _key: &str, probe: impl FnOnce() -> Value) -> Value {
+    probe()
+}
+
+/// The three git reads behind [`read_counts`].
+fn probe_counts(cwd: &str) -> Value {
     let git = |args: &[&str]| crate::session_git_status::run_git_probe_command(cwd, args);
     let upstream = git(&[
         "rev-parse",
@@ -279,23 +332,10 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
             .filter(|line| !line.trim().is_empty())
             .count())
     });
-    let value = json!({
+    json!({
         "upstream": upstream,
         "ahead": ahead,
         "behind": behind,
         "changedFiles": changed_files,
-    });
-    if let Ok(mut cache) = counts_cache().lock() {
-        if cache.len() > 64 {
-            cache.clear();
-        }
-        cache.insert(
-            key,
-            Counts {
-                at: now,
-                value: value.clone(),
-            },
-        );
-    }
-    value
+    })
 }

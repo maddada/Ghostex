@@ -140,6 +140,10 @@ pub struct CoreState {
     /// redraw and the accounts poll wait until it is shown
     /// ([`crate::session::timers::held_while_hidden`]). False until a host says otherwise.
     pub hidden: bool,
+    /// The chat is shown, but its window is minimized or fully covered
+    /// ([`crate::Event::WindowCovered`]), so the reads that start git wait
+    /// ([`crate::session::timers::held_while_covered`]). False until a host says otherwise.
+    pub window_covered: bool,
     /// Whether this chat is the focused chat pane ([`crate::Event::Focus`]). `None` until a host
     /// reports focus explicitly, in which case visibility (`!hidden`) decides focus.
     pub focused: Option<bool>,
@@ -397,25 +401,19 @@ impl CoreState {
         }
     }
 
-    /// Milliseconds until the earliest deadline the host must wake for. A hidden chat's held
-    /// timers do not count ([`crate::session::timers::held_while_hidden`]).
+    /// Milliseconds until the earliest deadline the host must wake for. The timers held for a
+    /// hidden chat or a covered window do not count ([`held_timer`]).
     pub fn next_wake_ms(&self, now_ms: f64) -> Option<u64> {
-        if self.hidden {
-            self.timers
-                .next_wake_ms_except(now_ms, crate::session::timers::held_while_hidden)
-        } else {
-            self.timers.next_wake_ms(now_ms)
-        }
+        let (hidden, covered) = (self.hidden, self.window_covered);
+        self.timers
+            .next_wake_ms_except(now_ms, |key| held_timer(key, hidden, covered))
     }
 
-    /// Takes the timers due at `now_ms` off the table, leaving a hidden chat's held ones armed.
+    /// Takes the timers due at `now_ms` off the table, leaving the held ones armed.
     pub fn take_due_timers(&mut self, now_ms: f64) -> Vec<String> {
-        if self.hidden {
-            self.timers
-                .due_except(now_ms, crate::session::timers::held_while_hidden)
-        } else {
-            self.timers.due(now_ms)
-        }
+        let (hidden, covered) = (self.hidden, self.window_covered);
+        self.timers
+            .due_except(now_ms, |key| held_timer(key, hidden, covered))
     }
 
     /// Whether one of this dispatch's due timers is `key`.
@@ -487,4 +485,11 @@ impl CoreState {
         self.operation_error = None;
         self.operation_error_code = None;
     }
+}
+
+/// Whether the timer `key` waits while the chat is `hidden` or its window is `covered`
+/// ([`crate::session::timers::held_while_hidden`], [`crate::session::timers::held_while_covered`]).
+fn held_timer(key: &str, hidden: bool, covered: bool) -> bool {
+    use crate::session::timers::{held_while_covered, held_while_hidden};
+    (hidden && held_while_hidden(key)) || (covered && held_while_covered(key))
 }

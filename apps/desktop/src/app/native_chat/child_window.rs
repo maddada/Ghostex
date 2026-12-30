@@ -134,6 +134,10 @@ impl NativeChatView {
             self.drawn_page_parent = crate::app::helpers::cef_parent_native_view(window).ok();
         }
         self.drawn_window_size = window.viewport_size();
+        #[cfg(not(ghostex_web))]
+        if self.main_window != Some(window.window_handle()) {
+            self.watch_window_cover(window, cx);
+        }
         let window = window.window_handle();
         if self.main_window.replace(window) == Some(window) || self.pane_hidden {
             return;
@@ -147,6 +151,31 @@ impl NativeChatView {
                 cx.notify();
             });
         });
+    }
+
+    /// Follows whether the window the chat is drawn in is minimized or fully covered, so its core
+    /// holds the reads that start git while nobody can see their answers (gx-chat-core
+    /// `session::timers::held_while_covered`).
+    #[cfg(not(ghostex_web))]
+    fn watch_window_cover(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        let chat = cx.weak_entity();
+        self.window_visibility =
+            Some(window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = chat.update(cx, |chat, _| {
+                    chat.set_window_covered(!visibility.is_visible());
+                });
+            }));
+        self.set_window_covered(!window.is_visible());
+    }
+
+    #[cfg(not(ghostex_web))]
+    fn set_window_covered(&mut self, covered: bool) {
+        if std::mem::replace(&mut self.window_covered, covered) == covered {
+            return;
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_window_covered(covered);
+        }
     }
 
     /// CDXC:SessionChat 2026-09-26 WHY:
