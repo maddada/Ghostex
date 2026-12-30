@@ -247,8 +247,9 @@ fn changed(folder: &Path) -> std::result::Result<Vec<(String, bool)>, String> {
             _ => return None,
         };
         let name = entry.splitn(fields, ' ').nth(fields - 1)?;
-        // `1 A.`: new, and only told to git.
-        let known = fields != 2 && !entry.starts_with("1 A");
+        // `1 A.` and `1 .A` (`git add -N`): new, and only told to git.
+        let is_new = entry.get(2..4).is_some_and(|how| how.contains('A'));
+        let known = fields != 2 && !is_new;
         Some((name.to_string(), known))
     };
     Ok(parts(&status).filter_map(entry).collect())

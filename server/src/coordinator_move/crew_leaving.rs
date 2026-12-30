@@ -134,6 +134,10 @@ fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -
         Ok(Some(thread)) => coordinators::ThreadProgress::of(&thread),
         _ => return Some("it isn't a worker any more".to_string()),
     };
+    // It counts as waiting too, and waits for nothing.
+    if crate::session_self_heal::attention_detail(&key.0, &key.1).is_some() {
+        return Some("it stopped unexpectedly and couldn't be restarted".to_string());
+    }
     if coordinators::waits_for_users_approval(session, progress) {
         return Some("it waits for your approval".to_string());
     }

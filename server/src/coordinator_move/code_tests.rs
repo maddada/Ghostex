@@ -496,18 +496,27 @@ fn a_private_file_that_was_added_stays_too() {
     let folder = two.work();
     write(&folder, ".env.local", "KEY=mine\n");
     run_git(&folder, &["add", "-f", ".env", ".env.local"]);
+    write(&folder, "shop.pem", "a key\n");
+    run_git(&folder, &["add", "-N", "shop.pem"]);
     write(&folder, "door.txt", "staged and nothing else\n");
     run_git(&folder, &["add", "door.txt"]);
     let names = changed(&folder).expect("listed");
     let is = |name: &str, known: bool| names.contains(&(name.to_string(), known));
     assert!(is(".env", false) && is("staged.txt", false), "{names:?}");
     assert!(is("door.txt", true) && is("old.txt", true), "{names:?}");
-    assert!(is("new file.txt", false), "{names:?}");
+    assert!(
+        is("new file.txt", false) && is("shop.pem", false),
+        "{names:?}"
+    );
     let (place, here) = two.moved(&folder);
     assert_eq!(read(&here.path, ".env"), None);
     assert_eq!(read(&here.path, ".env.local"), None);
+    assert_eq!(read(&here.path, "shop.pem"), None);
     let kept = run_git(&two.new, &["ls-tree", "-r", "--name-only", &place.kept]);
-    assert!(!kept.contains(".env"), "{kept}");
+    assert!(
+        !kept.contains(".env") && !kept.contains("shop.pem"),
+        "{kept}"
+    );
     assert_eq!(
         read(&here.path, "door.txt").as_deref(),
         Some("staged and nothing else\n")
