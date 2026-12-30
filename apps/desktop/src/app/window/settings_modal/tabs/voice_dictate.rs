@@ -221,6 +221,13 @@ impl VoiceAgentTab {
         let machine = self.picked_machine(cx);
         let page = cx.entity().downgrade();
         let asked = machine.clone();
+        let store = self.store.clone();
+        let computer = match machine.as_deref() {
+            Some(id) => super::machine_picker::machine_status(store.read(cx), id)
+                .map(|(name, _)| name)
+                .unwrap_or_else(|| "the remote machine".to_string()),
+            None => ghostex_i18n::tr("This computer").to_string(),
+        };
         store_machine_gxserver_rpc(
             &self.store,
             machine.as_deref(),
@@ -228,18 +235,35 @@ impl VoiceAgentTab {
             json!({ "patch": patch }),
             READ_TIMEOUT,
             move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    match result {
-                        Ok(answer) => page.take_dictate_answer(asked, answer, cx),
-                        // Another computer is shown: its own rows have nothing to do with it.
-                        Err(_) if page.dictate.machine != asked => {}
-                        Err(error) => {
-                            page.dictate.action_error = Some(error);
-                            page.read_dictate(cx);
-                        }
+                let error = match result {
+                    Ok(answer) => {
+                        let _ = page.update(cx, |page, cx| {
+                            page.take_dictate_answer(asked, answer, cx);
+                            cx.notify();
+                        });
+                        return;
                     }
-                    cx.notify();
+                    Err(error) => error,
+                };
+                let shown = page.update(cx, |page, cx| {
+                    let shown = page.dictate.machine == asked;
+                    if shown {
+                        page.dictate.action_error = Some(error.clone());
+                        page.read_dictate(cx);
+                        cx.notify();
+                    }
+                    shown
                 });
+                // The page shows another computer by now, or Settings closed: a notice says it.
+                if !shown.unwrap_or(false) {
+                    let title = ghostex_i18n::tr_args(
+                        "Couldn't save {setting}",
+                        &[("setting", ghostex_i18n::tr("Dictation"))],
+                    );
+                    store.update(cx, |store, cx| {
+                        store.toast("error", &title, &format!("{computer}: {error}"), cx)
+                    });
+                }
             },
             cx,
         );
@@ -736,5 +760,33 @@ mod tests {
             page.take_dictate_answer(Some("B".to_string()), answer("xai"), cx);
             assert_eq!(page.dictate.answer, Some(answer("xai")));
         });
+    }
+
+    #[gpui::test]
+    fn a_failed_save_the_page_cannot_show_is_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        for closed in [false, true] {
+            let (store, host) = settings(cx);
+            let cx = cx.add_empty_window();
+            let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+            let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+                panic!("the Dictation page");
+            };
+            page.update(cx, |page, cx| {
+                page.set_dictate(json!({ "engine": "openai" }), cx);
+                page.dictate.machine = Some("B".to_string());
+            });
+            let asked = host.borrow_mut().asked.pop();
+            let Some((path, reply)) = asked else {
+                panic!("nothing was saved");
+            };
+            assert_eq!(path, "/api/setDictateSettings");
+            if closed {
+                drop(page);
+                cx.run_until_parked();
+            }
+            cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
+            assert_eq!(host.borrow().told, ["This computer: no answer"]);
+        }
     }
 }
