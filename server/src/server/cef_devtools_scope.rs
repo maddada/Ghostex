@@ -871,7 +871,7 @@ mod tests {
 
     #[test]
     fn every_browser_mcp_cdp_command_is_in_session_methods() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ghostex_cli/browser_mcp");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/ghostex_cli/browser_mcp");
         let mut used = HashSet::new();
         for entry in fs::read_dir(&dir).expect("browser_mcp dir") {
             let path = entry.expect("entry").path();
