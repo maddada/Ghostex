@@ -140,6 +140,16 @@ impl GhostexGpuiApp {
                     )
                 },
             )
+            .when(crate::whats_new::seen::button_due(), |this| {
+                this.child(
+                    div()
+                        .h(px(TITLEBAR_CONTROL_HEIGHT))
+                        .ml(px(4.0))
+                        .flex()
+                        .items_center()
+                        .child(self.render_whats_new_button(true, 1.0, cx)),
+                )
+            })
             .into_any_element()
     }
 

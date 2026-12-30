@@ -2,7 +2,7 @@
 //!
 //! CDXC:Updates 2026-12-30 DECISION:
 //! User, instead of a yellow Downgrade button: "we can just make it a "What's New" button. This "What's New" button, if you click on it, it always stays there until you click on it. When you click on it, I want to show something like a panel that is a bit tall and has images at the top ... They can click on those images to expand them. They can go left and right ... they can actually read a summary of the changes, and then they can read the full changelog by clicking a button. It will give them the full changelog on that same page ... "Facing issues? Downgrade." That's basically the thing at the bottom."
-//! From pictures they picked: directly right of the Update button, in blue with its word, and only as an icon in a narrow chat. After the click it is gone until the next update; Settings > Updates always has What's New.
+//! From pictures they picked: directly right of the Update button, in blue with its word, and only as an icon in a narrow chat. Classic, Air and Web have it beside their own Update button. After the click it is gone until the next update; Settings > Updates always has What's New.
 //! SEE-ALSO: islands/bar_signs.rs (where it is in the bar), whats_new/seen.rs (whether it is due), window/whats_new_modal.rs.
 
 use crate::app::consts::*;

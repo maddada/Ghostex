@@ -198,6 +198,14 @@ impl GhostexGpuiApp {
             .when(self.titlebar_update_button_shown(), |this| {
                 this.child(self.render_titlebar_update_button(cx))
             })
+            // Right of it, as in Flow's bar (whats_new_lifecycle.rs).
+            .when(crate::whats_new::seen::button_due(), |this| {
+                this.child(
+                    div()
+                        .ml(px(4.0))
+                        .child(self.render_whats_new_button(!compact, 1.0, cx)),
+                )
+            })
             .child(
                 h_flex()
                     .h(px(TITLEBAR_CONTROL_HEIGHT))
