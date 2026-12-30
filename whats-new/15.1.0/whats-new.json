@@ -1,0 +1,25 @@
+{
+  "pictures": [
+    {
+      "file": "1-media-gen.webp",
+      "title": "Media Gen shows your pictures first",
+      "text": "Newest on top. The box where you say what to make stays at the bottom."
+    },
+    {
+      "file": "2-download.webp",
+      "title": "Download any file from a chat",
+      "text": "Films, documents and archives have a card now: click it to open the file, or download it."
+    },
+    {
+      "file": "3-suggestions.webp",
+      "title": "P0 to P3 have their own colors",
+      "text": "How high a suggestion is stands in the same place in every row."
+    }
+  ],
+  "summary": [
+    "**Every chat of a project can start leads.** Turn it on for a project in Settings > Projects.",
+    "**Active projects lists only the projects you work on,** on the computer and on the phone.",
+    "**Orchid Dusk shows more of its artwork.** Press Reset to Orchid Dusk in the Themes pop-up to get the new one.",
+    "**Dropping files into Ghostex works on KDE Plasma.**"
+  ]
+}
