@@ -260,7 +260,7 @@ jobs:
         include:
           - name: Desktop app
             crate: apps/desktop
-            tests: -p ghostex-gpui -p ghostex-gx-client -p ghostex-gx-chat-client
+            tests: -p ghostex-gpui -p ghostex-gx-air-core -p ghostex-gx-client -p ghostex-gx-chat-client
           - name: Web app
             crate: apps/gpui-web
             tests: --lib

@@ -552,3 +552,7 @@ pub fn build(
         .sort_by_key(|project| Reverse(project.last_at_ms));
     list
 }
+
+#[cfg(test)]
+#[path = "list_tests.rs"]
+mod tests;
