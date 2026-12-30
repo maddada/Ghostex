@@ -47,27 +47,22 @@ fn megabytes(bytes: u64) -> String {
     format!("{} MB", bytes.div_ceil(1_000_000))
 }
 
-/// The three lines of a downgrade under way at `stage`.
+/// The three lines of a downgrade under way at `stage`: the older version comes first and the data
+/// is copied right before the switch, so the copy is fresh and a broken download copies nothing.
 pub(super) fn going(to: &str, stage: &DowngradeStage, kept_here: bool) -> DowngradeStep {
     use StepState::{Done, Later, Now};
     let version = [("version", to)];
-    let (copy, fetch, restart) = match stage {
-        DowngradeStage::CheckingSpace | DowngradeStage::BackingUpData => (Now, Later, Later),
+    let (fetch, copy, restart) = match stage {
         DowngradeStage::ReadyToQuit => (Done, Done, Now),
-        _ if kept_here => (Done, Done, Later),
-        _ => (Done, Now, Later),
-    };
-    let copy_text = match copy {
-        Done => tr("Your data is copied"),
-        _ => tr("Copying your data…"),
+        DowngradeStage::BackingUpData | DowngradeStage::PreparingInstall => (Done, Now, Later),
+        _ if kept_here => (Done, Now, Later),
+        _ => (Now, Later, Later),
     };
     let mut part = None;
     let fetch_text = match stage {
         _ if kept_here => tr_args("{version} is still on this computer", &version),
-        DowngradeStage::ReadyToQuit => tr_args("{version} downloaded and checked", &version),
-        DowngradeStage::Verifying | DowngradeStage::PreparingInstall => {
-            tr_args("Checking {version}…", &version)
-        }
+        _ if fetch == Done => tr_args("{version} downloaded and checked", &version),
+        DowngradeStage::Verifying => tr_args("Checking {version}…", &version),
         DowngradeStage::Downloading {
             received_bytes,
             total_bytes: Some(total),
@@ -85,12 +80,16 @@ pub(super) fn going(to: &str, stage: &DowngradeStage, kept_here: bool) -> Downgr
         }
         _ => tr_args("Downloading {version}…", &version),
     };
+    let copy_text = match copy {
+        Done => tr("Your data is copied"),
+        _ => tr("Copying your data…"),
+    };
     let line = |state, text: String, part| ProgressLine { state, text, part };
     DowngradeStep::Going {
         to: to.to_string(),
         lines: vec![
-            line(copy, copy_text.to_string(), None),
             line(fetch, fetch_text, part),
+            line(copy, copy_text.to_string(), None),
             line(restart, tr("Restarting…").to_string(), None),
         ],
         can_cancel: !matches!(
@@ -212,6 +211,34 @@ mod tests {
         };
         assert!(!version_row(&full).usable);
         assert_eq!(version_row(&full).usable, full.is_usable());
+    }
+
+    #[test]
+    fn the_lines_follow_the_engine_step_by_step() {
+        let states = |stage, kept_here| match going("15.1.0", &stage, kept_here) {
+            DowngradeStep::Going { lines, .. } => {
+                lines.into_iter().map(|line| line.state).collect::<Vec<_>>()
+            }
+            _ => unreachable!(),
+        };
+        use StepState::{Done, Later, Now};
+        assert_eq!(
+            states(DowngradeStage::CheckingSpace, false),
+            [Now, Later, Later]
+        );
+        assert_eq!(
+            states(DowngradeStage::Verifying, false),
+            [Now, Later, Later]
+        );
+        assert_eq!(
+            states(DowngradeStage::BackingUpData, false),
+            [Done, Now, Later]
+        );
+        assert_eq!(
+            states(DowngradeStage::CheckingSpace, true),
+            [Done, Now, Later]
+        );
+        assert_eq!(states(DowngradeStage::ReadyToQuit, true), [Done, Done, Now]);
     }
 
     #[test]

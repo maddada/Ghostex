@@ -41,11 +41,11 @@ fn versions(offline: bool) -> Vec<VersionRow> {
 
 fn going(at: usize, part: Option<f32>) -> DowngradeStep {
     let texts = [
-        ["Copying your data…", "Your data is copied"],
         [
             "Downloading 15.1.0 · 134 of 318 MB",
             "15.1.0 downloaded and checked",
         ],
+        ["Copying your data…", "Your data is copied"],
         ["Restarting…", "Restarting…"],
     ];
     let line = |(index, [now, done]): (usize, &[&str; 2])| ProgressLine {
@@ -54,10 +54,9 @@ fn going(at: usize, part: Option<f32>) -> DowngradeStep {
             std::cmp::Ordering::Equal => StepState::Now,
             std::cmp::Ordering::Greater => StepState::Later,
         },
-        text: match (index < at, index > at && index == 1) {
-            (true, _) => done.to_string(),
-            (_, true) => "Downloading 15.1.0…".to_string(),
-            _ => now.to_string(),
+        text: match index < at {
+            true => done.to_string(),
+            false => now.to_string(),
         },
         part: part.filter(|_| index == at),
     };
@@ -82,8 +81,8 @@ fn first_step(state: &str) -> DowngradeStep {
         "version" => DowngradeStep::Version(Some(ReportNote::Sent)),
         "agent" | "loading" => DowngradeStep::Version(Some(ReportNote::AgentAdds)),
         "kept" | "offline" => DowngradeStep::Version(Some(ReportNote::Kept)),
-        "copying" => going(0, None),
-        "downloading" => going(1, Some(0.42)),
+        "copying" => going(1, None),
+        "downloading" => going(0, Some(0.42)),
         "restarting" => going(2, None),
         "command" => DowngradeStep::Command {
             to: "15.1.0".to_string(),
@@ -173,7 +172,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         );
                     }
                     DowngradeCommand::Start(_) => {
-                        update(cx, Box::new(|view, cx| view.show(going(1, Some(0.42)), cx)));
+                        update(cx, Box::new(|view, cx| view.show(going(0, Some(0.42)), cx)));
                     }
                     DowngradeCommand::Cancel => {
                         update(
