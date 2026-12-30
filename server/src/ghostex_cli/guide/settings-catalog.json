@@ -1102,20 +1102,8 @@
       "agentWritable": true
     },
     {
-      "key": "chatQuietViewChats",
-      "title": "Other chats open in Quiet View",
-      "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
       "key": "chatQuietViewExpandLast",
-      "title": "Expand the last turn in Quiet View",
+      "title": "Expand the last turn",
       "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
@@ -1123,19 +1111,6 @@
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
       "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCalm",
-      "title": "Calm Quiet View",
-      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -12163,18 +12138,6 @@
           "value": "columns"
         }
       ],
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": true,
       "agentWritable": true
     },
     {

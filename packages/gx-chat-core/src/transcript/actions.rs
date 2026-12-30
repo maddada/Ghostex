@@ -181,10 +181,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     // the same view (`view_sync.rs`).
     if matches!(
         action.kind,
-        ActionKind::ToggleSummary
-            | ActionKind::SetVerbose
-            | ActionKind::SetDetailLevel
-            | ActionKind::SetQuietView
+        ActionKind::ToggleSummary | ActionKind::SetVerbose | ActionKind::SetDetailLevel
     ) {
         let sync = crate::transcript::view_sync::picked(state, context, &effects);
         effects.extend(sync);
@@ -226,10 +223,6 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
         ActionKind::SetDetailLevel => {
             let level = view_level::parse(&text(action, "level"));
             set_view_level(state, level)
-        }
-        ActionKind::SetQuietView => {
-            let on = param(action, "on").and_then(Value::as_bool);
-            crate::transcript::quiet_view::set(state, on)
         }
         ActionKind::LoadWork => load_work(state, action),
         ActionKind::RewindOpen => {

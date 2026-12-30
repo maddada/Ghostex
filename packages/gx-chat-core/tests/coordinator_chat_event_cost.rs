@@ -132,12 +132,7 @@ fn coordinator_chat(turns: usize, items: usize) -> ChatState {
     // Quiet View, as a coordinator's chat has it by default.
     ghostex_gx_chat_core::transcript::quiet_view::apply_settings(
         &mut state,
-        ghostex_gx_chat_core::transcript::quiet_view::QuietViewSettings {
-            coordinators: true,
-            chats: false,
-            expand_last: false,
-            calm: false,
-        },
+        ghostex_gx_chat_core::transcript::quiet_view::QuietViewSettings::default(),
     );
     state
 }

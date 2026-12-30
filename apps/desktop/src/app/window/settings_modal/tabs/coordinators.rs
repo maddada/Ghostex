@@ -767,19 +767,6 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        // CDXC:SessionChat 2026-11-11 SEE-ALSO: Quiet View's user decision is in packages/gx-chat-core/src/transcript/quiet_view.rs.
-        if visible("chatQuietViewCoordinators") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "chatQuietViewCoordinators",
-                RowSpec::new("Coordinators open in Quiet View")
-                    .description("A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.")
-                    .keyed(&values, "chatQuietViewCoordinators"),
-                values.bool("chatQuietViewCoordinators"),
-                cx,
-            ));
-        }
         settings_section(p, "Playbook", None, None, rows)
             .map(|section| PageBlock::section("playbook", section))
     }

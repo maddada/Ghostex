@@ -59,12 +59,12 @@ impl BootReads {
 
 /// Reads everything the chat needs at boot for one session.
 ///
-/// All 16 point reads and 2 prefix scans execute inside one batched storage pass (with global
-/// singletons served from memory after the first boot), instead of 18 sequential SQLite queries.
+/// All 15 point reads and 2 prefix scans execute inside one batched storage pass (with global
+/// singletons served from memory after the first boot), instead of 17 sequential SQLite queries.
 /// Every read that fails is treated as "nothing stored", which is what the TypeScript's `catch`
 /// around each accessor did; the caller counts the refusals and tests [`BootReads::all_refused`].
 pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> ComposerBootRead {
-    let keys: [(&str, &str); 16] = [
+    let keys: [(&str, &str); 15] = [
         ("statusLineDefault", ""),
         ("chatClient", ""),
         ("drafts", session_key),
@@ -79,7 +79,6 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
         ("summary", session_key),
         ("verbose", session_key),
         ("simple", session_key),
-        ("quietView", session_key),
         ("viewSync", session_key),
     ];
     let scans: [(&str, &str); 2] = [
@@ -136,8 +135,7 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
     let (_, summary_raw) = take_slot(&mut values[11]);
     let (_, verbose_raw) = take_slot(&mut values[12]);
     let (_, simple_raw) = take_slot(&mut values[13]);
-    let (_, quiet_view_raw) = take_slot(&mut values[14]);
-    let (_, view_sync_raw) = take_slot(&mut values[15]);
+    let (_, view_sync_raw) = take_slot(&mut values[14]);
 
     if status_line_ok && client_id_ok && status_line_default.is_none() {
         let existing = stored_client_id.is_some();
@@ -183,7 +181,6 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
     let summary_mode = decode_summary(summary_raw.as_deref());
     let verbose_override = decode_verbose(verbose_raw.as_deref());
     let simple_override = decode_verbose(simple_raw.as_deref());
-    let quiet_view = decode_verbose(quiet_view_raw.as_deref());
     let view_sync = parse(view_sync_raw);
 
     let model_outbox_rows = scan_rows.pop().and_then(Result::ok).unwrap_or_default();
@@ -214,10 +211,6 @@ pub(super) fn read(session_key: &str, now_ms: i64, errors: &mut BootReads) -> Co
         },
         simple_override: match simple_override {
             Some(simple) => Value::Bool(simple),
-            None => Value::Null,
-        },
-        quiet_view: match quiet_view {
-            Some(on) => Value::Bool(on),
             None => Value::Null,
         },
         view_sync,
@@ -325,17 +318,14 @@ pub(super) fn chat_settings() -> ChatSettings {
                 ),
             }
         }),
-        // Quiet View (gx-chat-core `transcript/quiet_view.rs`), the same way: a web page whose
-        // settings have not arrived says nothing, and its chats stay in the full view until then.
+        // The quiet lines (gx-chat-core `transcript/quiet_view.rs`), the same way: a web page whose
+        // settings have not arrived says nothing, and its chats show no lines until then.
         quiet_view: (!object.is_empty()).then(|| {
-            let switch = |key: &str, default: bool| {
-                object.get(key).and_then(Value::as_bool).unwrap_or(default)
-            };
             ghostex_gx_chat_core::transcript::quiet_view::QuietViewSettings {
-                coordinators: switch("chatQuietViewCoordinators", true),
-                chats: switch("chatQuietViewChats", true),
-                expand_last: switch("chatQuietViewExpandLast", false),
-                calm: switch("chatQuietViewCalm", false),
+                expand_last: object
+                    .get("chatQuietViewExpandLast")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
             }
         }),
         // The desktop draws its own status line, which is what its gxserver sends the phone

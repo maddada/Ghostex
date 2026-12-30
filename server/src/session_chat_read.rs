@@ -884,25 +884,20 @@ pub(crate) async fn handle_read_session_chat_http(
             ),
         }),
     );
-    // The three Quiet View settings ride every read too, so the phone opens a coordinator's chat in
-    // Quiet View as the desktop does (CDXC:SessionChat 2026-11-11 in
-    // packages/gx-chat-core/src/transcript/quiet_view.rs `apply_from_read`).
-    let quiet_switch = |key: &str, default: bool| {
-        Some(
-            settings
-                .get(key)
-                .and_then(Value::as_bool)
-                .unwrap_or(default),
-        )
-    };
+    // The quiet lines' setting rides every read too (CDXC:SessionChat 2026-11-11 in
+    // packages/gx-chat-core/src/transcript/quiet_view.rs `apply_from_read`). A phone from before
+    // 2026-12-30 folds the work between replies only where `coordinators` and `chats` say so.
     result.insert(
         "quietView".to_string(),
         json!(ghostex_gx_protocol::ChatQuietViewSettings {
-            coordinators: quiet_switch("chatQuietViewCoordinators", true),
-            chats: quiet_switch("chatQuietViewChats", true),
-            expand_last: quiet_switch("chatQuietViewExpandLast", false),
-            // Calm Quiet View (`chatQuietViewCalm`); an older phone's core ignores it.
-            calm: quiet_switch("chatQuietViewCalm", false),
+            coordinators: Some(true),
+            chats: Some(true),
+            expand_last: Some(
+                settings
+                    .get("chatQuietViewExpandLast")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
         }),
     );
     // The desktop's status line pins ride every read too, so the phone draws the line this

@@ -296,6 +296,8 @@ const STORES: &[ChatStore] = &[
         collection: true,
         backend: disk("simple", None),
     },
+    // Nothing here reads it since 2026-12-30 (gx-chat-core `quiet_view.rs`); a person who goes back
+    // to an older version finds their choices.
     ChatStore {
         id: "quietView",
         prefix: "ghostex.sessionChat.quietView.",
