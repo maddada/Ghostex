@@ -316,7 +316,7 @@ async fn open_view(
     };
     // Naming another extension is refused by open_view.rs (`extension_open_refusal`).
     let id = text("extension").unwrap_or_else(|| own.clone());
-    let project_id = match (text("session"), text("project")) {
+    let (project_id, session_id) = match (text("session"), text("project")) {
         (Some(session), _) => {
             let (project_id, session_id) = session.split_once(':').ok_or_else(|| {
                 ExtensionError::bad_request("session must be <projectId>:<sessionId>.")
@@ -324,13 +324,13 @@ async fn open_view(
             if crate::switch_requests::lookup_session(state, project_id, session_id).is_none() {
                 return Err(ExtensionError::not_found(format!("No session {session}.")));
             }
-            project_id.to_string()
+            (project_id.to_string(), Some(session_id.to_string()))
         }
         (None, Some(project)) => {
             if crate::switch_requests::lookup_project_name(state, &project).is_none() {
                 return Err(ExtensionError::not_found(format!("No project {project}.")));
             }
-            project
+            (project, None)
         }
         (None, None) => {
             return Err(ExtensionError::bad_request(
@@ -344,6 +344,7 @@ async fn open_view(
         super::open_view::OpenViewRequester::Extension { id: own.clone() },
         &id,
         &project_id,
+        session_id.as_deref(),
         background,
     )
     .await
@@ -1033,16 +1034,30 @@ fn sessions(
 /// Tells every client the whole `extensionPanels` map after a panel or a sidebar extension
 /// changed. Inside the presentation sequencer, so it is ordered with the snapshots clients get.
 pub(crate) fn publish_extension_panels(state: &AppState) {
+    publish_extensions(state, false);
+}
+
+/// The same after an extension was installed, updated, removed or switched on or off, which
+/// clients that show one of its pages have to know of.
+pub(super) fn publish_extensions_changed(state: &AppState) {
+    publish_extensions(state, true);
+}
+
+fn publish_extensions(state: &AppState, extensions_changed: bool) {
     let Ok(_sequence) = crate::server::presentation_delta::lock_presentation_event_sequence(state)
     else {
         return;
     };
-    state.event_hub.broadcast(json!({
+    let mut event = json!({
         "protocolVersion": crate::constants::GXSERVER_PROTOCOL_VERSION,
         "serverId": state.metadata.server_id.clone(),
         "type": ghostex_gx_protocol::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE,
         "extensionPanels": state.extension_registry.extension_panels(),
-    }));
+    });
+    if extensions_changed {
+        event["extensionsChanged"] = Value::Bool(true);
+    }
+    state.event_hub.broadcast(event);
 }
 
 /// Tells clients again when an extension's server stops or crashes on its own, so its badge goes.

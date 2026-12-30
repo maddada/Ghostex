@@ -15,6 +15,7 @@
 
 use std::io::Write as _;
 
+use ghostex_gx_protocol::remote_screen::MacosVersion;
 use ghostex_gx_protocol::remote_screen_words as words;
 use serde_json::{json, Value};
 
@@ -94,14 +95,14 @@ pub(crate) enum ClosedLidMode {
 /// and Keep Awake's closed-lid mode decides what a sleeping display needs.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MacContext {
-    pub(crate) macos_major: Option<u32>,
+    pub(crate) macos: Option<MacosVersion>,
     pub(crate) closed_lid: ClosedLidMode,
 }
 
 impl MacContext {
     pub(crate) fn of_this_computer(paths: &GxserverPaths) -> Self {
         Self {
-            macos_major: super::gate::macos_major(),
+            macos: super::gate::macos_version(),
             closed_lid: super::gate::closed_lid_mode(paths),
         }
     }
@@ -130,7 +131,7 @@ fn sleeping_display_steps(name: &str, closed_lid: ClosedLidMode) -> String {
 /// The problems the helper's own log lines (written since this start) show.
 pub(crate) fn from_helper_log(log: &str, mac: MacContext) -> Vec<Problem> {
     let name = crate::connected_computers::this_computer_name();
-    let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(mac.macos_major);
+    let names = ghostex_gx_protocol::remote_screen::macos_privacy_names(mac.macos);
     let (screen_row, input_row) = (names.screen_recording, names.accessibility);
     let details = redacted_tail(log);
     let has = |needle: &str| log.contains(needle);
@@ -463,9 +464,9 @@ mod tests {
     const INPUT_OFF: &str = "[t WARN  voxl::mac] Accessibility permission is missing";
     const ASLEEP: &str = "[t ERROR voxl] capture display 1 is asleep";
 
-    fn on(macos_major: u32, closed_lid: ClosedLidMode) -> MacContext {
+    fn on(macos: &str, closed_lid: ClosedLidMode) -> MacContext {
         MacContext {
-            macos_major: Some(macos_major),
+            macos: MacosVersion::parse(macos),
             closed_lid,
         }
     }
@@ -474,29 +475,31 @@ mod tests {
     fn permission_steps_name_the_rows_of_that_macos() {
         let both = from_helper_log(
             &format!("{RECORDING_OFF}\n{INPUT_OFF}"),
-            on(27, ClosedLidMode::Off),
+            on("27.0", ClosedLidMode::Off),
         );
         assert!(both[0].steps.contains("Device Control and Data Access"));
         assert!(!both[0].steps.contains("under Accessibility"));
-        let input = from_helper_log(INPUT_OFF, on(27, ClosedLidMode::Off));
+        let input = from_helper_log(INPUT_OFF, on("27.0", ClosedLidMode::Off));
         assert!(input[0].steps.contains("Device Control and Data Access"));
-        let input_26 = from_helper_log(INPUT_OFF, on(26, ClosedLidMode::Off));
+        let input = from_helper_log(INPUT_OFF, on("27.3", ClosedLidMode::Off));
+        assert!(input[0].steps.contains("System & App Protection Override"));
+        let input_26 = from_helper_log(INPUT_OFF, on("26.0", ClosedLidMode::Off));
         assert!(input_26[0].steps.contains("into Accessibility"));
     }
 
     #[test]
     fn a_sleeping_display_names_ghostex_closed_lid_mode() {
-        let off = &from_helper_log(ASLEEP, on(27, ClosedLidMode::Off))[0];
+        let off = &from_helper_log(ASLEEP, on("27.0", ClosedLidMode::Off))[0];
         assert_eq!(off.code, "remoteScreenDisplayUnavailable");
         assert!(off
             .steps
             .contains("for Prevent lid-close sleep, turn it on"));
         assert!(!off.steps.contains("keyboard and mouse"));
-        let no_display = &from_helper_log(ASLEEP, on(27, ClosedLidMode::NoDisplayHold))[0];
+        let no_display = &from_helper_log(ASLEEP, on("27.0", ClosedLidMode::NoDisplayHold))[0];
         assert!(no_display
             .steps
             .contains("Keep Remote screen available with the lid closed"));
-        let held = &from_helper_log(ASLEEP, on(27, ClosedLidMode::On))[0];
+        let held = &from_helper_log(ASLEEP, on("27.0", ClosedLidMode::On))[0];
         assert!(held.steps.contains("start Keep Awake"));
         assert!(!held.steps.contains("Prevent lid-close sleep, turn it on"));
     }

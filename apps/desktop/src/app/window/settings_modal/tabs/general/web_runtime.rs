@@ -67,13 +67,26 @@ pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS
 
 /// The row's detail line: the status label, the version, a change waiting for the next launch, and
 /// the last error.
+/// How it stands with a part Ghostex downloads (plugins_modal.rs), in the app's language.
+pub(crate) fn component_status(label: &str) -> &str {
+    match label {
+        "Install failed" => ghostex_i18n::tr("Install failed"),
+        "Restart required" => ghostex_i18n::tr("Restart required"),
+        "Uninstalled" => ghostex_i18n::tr("Uninstalled"),
+        "Verifying…" => ghostex_i18n::tr("Verifying…"),
+        "Finishing…" => ghostex_i18n::tr("Finishing…"),
+        // Installed, Not installed, Checking…, Downloading…, Installing…: other pages say them too.
+        other => ghostex_i18n::tr(other),
+    }
+}
+
 fn detail(runtime: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(label) = runtime["statusLabel"]
         .as_str()
         .filter(|label| !label.is_empty())
     {
-        parts.push(label.to_string());
+        parts.push(component_status(label).to_string());
     }
     // A build string shows as its version number; the whole one is on hover (long_value.rs).
     if let Some(version) = runtime["version"].as_str().and_then(short_version) {
@@ -81,12 +94,16 @@ fn detail(runtime: &Value) -> String {
     }
     match runtime["pendingChange"].as_str() {
         Some("uninstall") => parts.push(
-            "Removed when Ghostex next starts; links already open in your default browser"
-                .to_string(),
+            ghostex_i18n::tr(
+                "Removed when Ghostex next starts; links already open in your default browser",
+            )
+            .to_string(),
         ),
-        Some("reinstall") => parts.push("Reinstalled when Ghostex next starts".to_string()),
+        Some("reinstall") => {
+            parts.push(ghostex_i18n::tr("Reinstalled when Ghostex next starts").to_string())
+        }
         _ if runtime["removed"].as_bool() == Some(true) => {
-            parts.push("Links open in your default browser".to_string())
+            parts.push(ghostex_i18n::tr("Links open in your default browser").to_string())
         }
         _ => {}
     }
@@ -158,7 +175,7 @@ impl GeneralTab {
             status.is_some_and(|status| !matches!(status, "installed" | "notInstalled" | "failed"));
         let available = runtime["canReinstall"].as_bool() == Some(true);
         let unavailable: SharedString = if busy {
-            format!("{TITLE} is being installed.").into()
+            ghostex_i18n::tr_args("{name} is being installed.", &[("name", &TITLE)]).into()
         } else {
             "This build does not provide a reinstallable remote component.".into()
         };
@@ -215,7 +232,7 @@ impl GeneralTab {
                 None,
                 SizedButtonVariant::Ghost,
                 32.0,
-                Some(format!("Reinstall {TITLE}").into()),
+                Some(ghostex_i18n::tr_args("Reinstall {name}", &[("name", &TITLE)]).into()),
                 busy || !available,
                 Some(unavailable),
                 |page: &mut Self, _window, cx| {
@@ -234,9 +251,12 @@ impl GeneralTab {
                     None,
                     SizedButtonVariant::Ghost,
                     32.0,
-                    Some(format!("Uninstall {TITLE}").into()),
+                    Some(ghostex_i18n::tr_args("Uninstall {name}", &[("name", &TITLE)]).into()),
                     busy,
-                    Some(format!("{TITLE} is being installed.").into()),
+                    Some(
+                        ghostex_i18n::tr_args("{name} is being installed.", &[("name", &TITLE)])
+                            .into(),
+                    ),
                     |page: &mut Self, window, cx| {
                         let focus = cx.focus_handle();
                         focus.focus(window, cx);
@@ -264,7 +284,7 @@ impl GeneralTab {
                 {
                     Some(version) => full_value_tooltip(
                         div().id("cef-runtime-detail").child(detail(runtime)),
-                        format!("Version {version}"),
+                        ghostex_i18n::tr_args("Version {version}", &[("version", &version)]),
                     )
                     .into_any_element(),
                     None => div().child(detail(runtime)).into_any_element(),

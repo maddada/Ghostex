@@ -299,6 +299,7 @@ impl Render for NativeChatView {
         let s = p.scale;
         // Docked, floating or none: decided before anything measures the transcript's width, and
         // before the hold below reads whether the docked column is sliding.
+        self.sync_board_width(&p);
         self.sync_session_details(&p, window, cx);
         self.sync_coordinator_board(&p, window, cx);
         self.sync_window_width(&p, window);
@@ -399,8 +400,9 @@ impl Render for NativeChatView {
             // (helpers/floating_glass.rs, `frosted_hosting_active`).
             let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
             let jump_down_in_pane = !hosted && rows > 0 && self.scroll_bottom_drawn.get();
-            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
-            let lift_rows = lifted && !jump_down_in_pane;
+            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it, nor
+            // above the saved copy's pill (saved_copy_line.rs).
+            let lift_rows = lifted && !jump_down_in_pane && !self.snapshot["savedCopy"].is_object();
             // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
             let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
                 let layer = layer.filter(|_| !rows_in_place);

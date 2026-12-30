@@ -220,6 +220,8 @@ fn page_body(
     note: Option<&str>,
     asked: PageAsked,
 ) -> Vec<u8> {
+    // Before anything is changed in it: a page made of parts is drawn anew from its own list.
+    let page = with_todays_parts(page);
     let page = if asked.assets {
         assets::split_page_at(page, id, prefix)
     } else {
@@ -322,17 +324,13 @@ pub(super) fn served_policy(id: &str, host: Option<&str>, assets: bool) -> Strin
                 "media-src data: blob: https:",
                 &format!("media-src data: blob: https: http://{host}/visual/video/"),
             );
+            // Pictures kept beside the page come from where its recordings do (videos/files.rs).
+            let mut pictures = format!("img-src data: blob: https: http://{host}/visual/video/");
             if assets {
-                policy.replace(
-                    "img-src data: blob: https:",
-                    &format!(
-                        "img-src data: blob: https: {}",
-                        assets::image_source(host, id)
-                    ),
-                )
-            } else {
-                policy
+                pictures.push(' ');
+                pictures.push_str(&assets::image_source(host, id));
             }
+            policy.replace("img-src data: blob: https:", &pictures)
         }
         None => {
             PAGE_CONTENT_SECURITY_POLICY.replace("connect-src https: 'self'", "connect-src https:")
@@ -411,6 +409,17 @@ fn upgrade_relayed_html(html: &str, policy: &str, page_script: bool) -> Option<S
     Some(out)
 }
 
+/// `page` drawn with today's parts when it is made of them (parts/page.rs `today`).
+pub(super) fn with_todays_parts(page: Vec<u8>) -> Vec<u8> {
+    match std::str::from_utf8(&page)
+        .ok()
+        .and_then(super::parts::page::today)
+    {
+        Some(html) => html.into_bytes(),
+        None => page,
+    }
+}
+
 /// The page as it is served: [`with_page_state`], then [`with_read_only`] when `note` is given,
 /// built in one pass over the stored page where its built-in block is found.
 ///
@@ -429,7 +438,7 @@ pub(super) fn render(
     policy: &str,
     note: Option<&str>,
 ) -> Vec<u8> {
-    let html = match String::from_utf8(page) {
+    let html = match String::from_utf8(with_todays_parts(page)) {
         Ok(html) => html,
         // The passes below send such a page as stored, and nothing when it is read-only.
         Err(_) if note.is_some() => return Vec::new(),
@@ -601,7 +610,9 @@ fn push_state_script(
                 // A card sent on its own shows its own state (`sentCards`).
                 // A change request that failed is back in the page's change box (`changeUnsent`).
                 .filter(|(key, _)| {
-                    !super::cards::is_card_job(key) && !super::change_send::is_change_job(key)
+                    !super::cards::is_card_job(key)
+                        && !super::card_pages::is_job(key)
+                        && !super::change_send::is_change_job(key)
                 })
                 .filter_map(|(key, job)| {
                     job["failure"]
@@ -619,6 +630,10 @@ fn push_state_script(
                 state["deliveryPending"] = serde_json::Value::Bool(true);
             }
         }
+        // A page of any length takes single cards here (kit/send_one.js `anyCard`).
+        state["anyCard"] = serde_json::Value::Bool(true);
+        // The Live pages asked for from its cards (kit/card_page.js); there even when empty.
+        state[super::card_pages::RECORD_KEY] = super::card_pages::served(record);
         if let Some(cards) = super::cards::served_cards(record) {
             state["sentCards"] = cards;
         }

@@ -84,10 +84,10 @@ pub(super) fn before_opening(
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) use os::stand_where_left;
+#[cfg(target_os = "linux")]
 pub(super) use os::{ask_again, shown_on_screen};
 pub(super) use os::{look, place};
-#[cfg(target_os = "linux")]
-pub(crate) use os::{stand_on_its_screen, stand_where_left};
 
 #[cfg(target_os = "macos")]
 mod os {
@@ -318,8 +318,6 @@ mod os {
     /// How long a window may take to show on a busy computer.
     const SHOWS_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
     const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_millis(60);
-    /// How many looks a window that shows may take to become the active one.
-    const ACTIVE_WITHIN: usize = 15;
 
     pub(in super::super) fn frame(window: &Window, _: bool) -> Bounds<Pixels> {
         let scale = window.scale_factor();
@@ -397,19 +395,14 @@ mod os {
         let Ok(Some(native)) = cx.update(|window, _| native(window)) else {
             return;
         };
-        cx.background_spawn(async move {
-            if crate::linux_hyprland::running_on_hyprland() {
-                usable_areas::take_active_window_to(native as u32, frame);
-            }
-            platform::set_window_frame(native, frame, 1.0);
-        })
-        .await;
+        cx.background_spawn(async move { platform::set_window_frame(native, frame, 1.0) })
+            .await;
     }
 
     /// Puts a window that opens or comes back where the reader left it on the screens there are now:
     /// GPUI knows them only as they were when the app started, and Hyprland may show the window
     /// somewhere else than it was asked to (CDXC:PlatformSupport 2026-12-29 on
-    /// `usable_areas::take_active_window_to`). Other desktops place it as asked.
+    /// `usable_areas::show_window_at`). Other desktops place it as asked.
     pub(crate) fn stand_where_left(window: &mut Window, cx: &mut App) {
         if !crate::linux_hyprland::running_on_hyprland() {
             return;
@@ -431,19 +424,13 @@ mod os {
                     // Without an answer from the X server, or a main window to go over, it stays.
                     let main = points(main.filter(|_| !screens.is_empty())?);
                     let screens = kept::Screens::of(main, screens);
-                    let pixels = |frame: Bounds<Pixels>| frame.map(|side| side * unit);
-                    let left = points(left);
-                    Some((
-                        kept::settle(main, left, &screens).map(pixels),
-                        pixels(screens.over_main(main, left.size)),
-                    ))
+                    let settled = kept::settle(main, points(left), &screens)?;
+                    Some(settled.map(|side| side * unit))
                 });
-                let (settled, over_main) = settled.await.unzip();
-                let settled = settled.flatten();
-                if let Some(settled) = settled {
-                    platform::set_window_frame(native, settled, 1.0);
+                match settled.await {
+                    Some(settled) => platform::set_window_frame(native, settled, 1.0),
+                    None => usable_areas::see_window_at(native as u32, left),
                 }
-                stand_on_its_screen(native, settled.unwrap_or(left), over_main, cx).await;
             })
             .detach();
     }
@@ -460,29 +447,6 @@ mod os {
                 )
             })
             .collect()
-    }
-
-    /// Has Hyprland show the window at `frame`, or else at `over_main`, as soon as it is the active
-    /// one (`usable_areas::keep_active_window_at`).
-    pub(crate) async fn stand_on_its_screen(
-        native: usize,
-        frame: Bounds<Pixels>,
-        over_main: Option<Bounds<Pixels>>,
-        cx: &mut AsyncWindowContext,
-    ) {
-        if !crate::linux_hyprland::running_on_hyprland() {
-            return;
-        }
-        for _ in 0..ACTIVE_WITHIN {
-            let done = cx.background_spawn(async move {
-                usable_areas::keep_active_window_at(native as u32, frame, over_main)
-            });
-            // Closed meanwhile, its view is gone.
-            if done.await || cx.update(|_, _| ()).is_err() {
-                return;
-            }
-            cx.background_executor().timer(LOOKS_EVERY).await;
-        }
     }
 
     /// Waits until the window is on screen, or can't be expected to be any more.
@@ -522,7 +486,7 @@ mod os {
             cx.background_spawn(async move {
                 usable_areas::fill_while_growing(native as u32, Some(page_top));
                 if crate::linux_hyprland::running_on_hyprland() {
-                    usable_areas::take_active_window_to(native as u32, frame);
+                    usable_areas::show_window_at(native as u32, frame, false);
                 }
             })
             .await;

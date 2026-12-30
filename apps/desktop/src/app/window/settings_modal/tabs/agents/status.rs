@@ -419,7 +419,13 @@ impl AgentsTab {
             .collect();
         let mut details = names.join(", ");
         if missing.len() > 3 {
-            details.push_str(&format!(" and {} more", missing.len() - 3));
+            details = ghostex_i18n::tr_args(
+                "{names} and {count} more",
+                &[
+                    ("names", &details),
+                    ("count", &(missing.len() - 3).to_string()),
+                ],
+            );
         }
         let install = settings_button_sized(
             p,
@@ -450,11 +456,14 @@ impl AgentsTab {
                         .child(div().text_color(hsla(text)).child(if done {
                             ghostex_i18n::tr("Installed").to_string()
                         } else if missing.len() == 1 {
-                            format!("1 agent from {from} isn't installed here")
+                            ghostex_i18n::tr_args(
+                                "1 agent from {from} isn't installed here",
+                                &[("from", &from)],
+                            )
                         } else {
-                            format!(
-                                "{} agents from your other computers aren't installed here",
-                                missing.len()
+                            ghostex_i18n::tr_args(
+                                "{count} agents from your other computers aren't installed here",
+                                &[("count", &missing.len().to_string())],
                             )
                         }))
                         .child(details),
@@ -484,10 +493,8 @@ impl AgentsTab {
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
         // The rows' lines count from this first drawing on.
-        if !self.roster_pending(cx) {
-            let listed = self.listed_agents(cx);
-            self.held_button_room(&listed, status.as_ref(), loading, window, cx);
-        }
+        let listed = self.listed_agents(cx);
+        self.held_button_room(&listed, status.as_ref(), loading, window, cx);
         let agents = self.ordered_agents(cx);
         let mut broken = 0;
         let mut rows: Vec<AnyElement> = Vec::new();

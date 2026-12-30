@@ -10,8 +10,9 @@
 //! `canEdit`); members see the rows read-only with one line saying only owners can change them.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, settings_icon_button, settings_segmented,
-    settings_text_input_with_disabled, settings_textarea, switch_control,
+    ButtonVariant, Options, RowSpec, row_part, rows_are_coming, setting_row, settings_button,
+    settings_icon_button, settings_segmented, settings_text_input_with_disabled, settings_textarea,
+    skeleton, switch_control,
 };
 use super::super::super::store::store_gxserver_rpc;
 use super::team::TEAM_TIMEOUT;
@@ -20,18 +21,45 @@ use gpui_component::v_flex;
 
 /// The team instructions limit in `teamFlow:set`.
 const MAX_INSTRUCTIONS_CHARS: usize = 50_000;
+/// The least and the most lines the box of the team's instructions shows.
+pub(super) const TEAM_INSTRUCTIONS_LINES: (usize, usize) = (6, 24);
 
 /// The Slack flow settings of one workspace's team.
 #[derive(Clone, Default)]
 pub(crate) struct SlackFlowState {
-    loading: bool,
+    pub(super) loading: bool,
     /// `teamFlow:get` as last read or saved.
     settings: Option<Value>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     saving: bool,
 }
 
 impl SlackFlowState {
+    /// Its rows stand in for the ones still to come, with so many mapped `channels`.
+    pub(super) fn likely(can_edit: bool, channels: usize) -> Self {
+        let channels: Vec<Value> = (0..channels)
+            .map(|at| json!({ "channelId": format!("coming-{at}") }))
+            .collect();
+        Self {
+            settings: Some(json!({
+                "canEdit": can_edit,
+                "channelRepos": channels,
+            })),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn answered(&self) -> bool {
+        self.settings.is_some()
+    }
+
+    pub(super) fn channels(&self) -> usize {
+        self.settings
+            .as_ref()
+            .and_then(|settings| settings["channelRepos"].as_array())
+            .map_or(0, Vec::len)
+    }
+
     pub(super) fn to_keep(&self) -> Self {
         Self {
             settings: self.settings.clone(),
@@ -138,10 +166,11 @@ impl WorkspacesTab {
         );
     }
 
-    /// The Team flow section of a connected Work workspace, or a note while it loads.
+    /// The Team flow section of a connected Work workspace.
     pub(super) fn slack_flow_section(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace_id: &str,
         workspace_name: &str,
         window: &mut Window,
@@ -154,14 +183,13 @@ impl WorkspacesTab {
         {
             return None;
         }
-        let (loaded, error, saving, can_edit) = {
+        let (answered, saving, can_edit) = {
             let state = self
                 .slack_flows
                 .entry(workspace_id.to_string())
                 .or_default();
             (
-                state.settings.is_some(),
-                state.error.clone(),
+                state.answered(),
                 state.saving,
                 state
                     .settings
@@ -173,25 +201,8 @@ impl WorkspacesTab {
             )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        if !loaded {
-            rows.push(setting_row(
-                p,
-                format!("team-flow-loading-{workspace_id}"),
-                RowSpec::new("Team flow")
-                    .readout(if error.is_some() {
-                        "Couldn't read it"
-                    } else {
-                        "Reading…"
-                    })
-                    .description(match error {
-                        Some(error) => format!("Couldn't read the team flow: {error}"),
-                        None => "Reading your team's flow…".to_string(),
-                    }),
-                None,
-                div().into_any_element(),
-                cx,
-            ));
-        } else {
+        // Until then its skeletons stand here (coming.rs).
+        if answered {
             let locked = saving || !can_edit;
             let reason = (!can_edit)
                 .then(|| SharedString::from("Only the team's owners can change the team flow."));
@@ -227,9 +238,11 @@ impl WorkspacesTab {
             rows.push(setting_row(
                 p,
                 format!("team-flow-ticket-{workspace_id}"),
-                RowSpec::new("Never work without a ticket").description(
-                    "Ghostex finds the ticket in the thread or creates one in Linear before any session starts. Always on.",
-                ),
+                RowSpec::new("Never work without a ticket")
+                    .description(
+                        "Ghostex finds the ticket in the thread or creates one in Linear before any session starts. Always on.",
+                    )
+                    .in_parts(),
                 None,
                 switch_control(
                     p,
@@ -253,7 +266,7 @@ impl WorkspacesTab {
                 window,
                 cx,
             ));
-            rows.push(self.instructions_row(p, workspace_id, locked, window, cx));
+            rows.push(self.instructions_row(p, at, workspace_id, locked, window, cx));
         }
         // Broadcast mode leaves the Slack workspace's name out (CDXC:ScreenshotMode 2026-12-16 in
         // app/screenshot_mode.rs).
@@ -261,7 +274,7 @@ impl WorkspacesTab {
             if workspace_name.is_empty() || crate::app::screenshot_mode::screenshot_mode_on() {
                 "Team flow".to_string()
             } else {
-                format!("{workspace_name} · Team flow")
+                ghostex_i18n::tr_args("{name} · Team flow", &[("name", &workspace_name)])
             };
         settings_section(
             p,
@@ -317,17 +330,11 @@ impl WorkspacesTab {
         let changed = self.draft_changed(&input_id, &saved);
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
+        let input =
+            settings_text_input_with_disabled(p, &input, Some(220.0), true, locked, window, cx);
         let control = h_flex()
             .gap(px(8.0))
-            .child(settings_text_input_with_disabled(
-                p,
-                &input,
-                Some(220.0),
-                true,
-                locked,
-                window,
-                cx,
-            ))
+            .child(row_part(p, input))
             .child(settings_button(
                 p,
                 SharedString::from(format!("team-flow-{key}-save-{workspace_id}")),
@@ -363,7 +370,7 @@ impl WorkspacesTab {
         setting_row(
             p,
             input_id,
-            RowSpec::new(label).description(description),
+            RowSpec::new(label).description(description).in_parts(),
             None,
             control.into_any_element(),
             cx,
@@ -388,7 +395,7 @@ impl WorkspacesTab {
             .cloned()
             .unwrap_or_default();
         let mut rows = Vec::new();
-        for mapping in &mappings {
+        for (index, mapping) in mappings.iter().enumerate() {
             let channel = text(mapping, "channelId");
             let repo = text(mapping, "repo");
             let team = text(mapping, "linearTeamKey");
@@ -397,17 +404,31 @@ impl WorkspacesTab {
             rows.push(setting_row(
                 p,
                 format!("team-flow-repo-{workspace_id}-{channel}"),
-                RowSpec::new(format!("#{channel}"))
-                    .dependent()
-                    .readout(format!(
-                        "{} · Linear team {}",
-                        if repo.is_empty() {
-                            "ask each time"
-                        } else {
-                            &repo
-                        },
-                        if team.is_empty() { "default" } else { &team },
-                    )),
+                if rows_are_coming() {
+                    RowSpec::coming_row(index)
+                } else {
+                    RowSpec::new(format!("#{channel}"))
+                        .dependent()
+                        .readout(format!(
+                            "{} · {}",
+                            if repo.is_empty() {
+                                ghostex_i18n::tr("ask each time")
+                            } else {
+                                &repo
+                            },
+                            ghostex_i18n::tr_args(
+                                "Linear team {team}",
+                                &[(
+                                    "team",
+                                    if team.is_empty() {
+                                        ghostex_i18n::tr("default")
+                                    } else {
+                                        &team
+                                    }
+                                )]
+                            )
+                        ))
+                },
                 None,
                 settings_icon_button(
                     p,
@@ -541,16 +562,16 @@ impl WorkspacesTab {
         let control = settings_segmented(
             p,
             &format!("team-flow-run-place-{workspace_id}"),
-            &[
+            Options::said(&[
                 SettingOption {
-                    label: "Cloud".into(),
+                    label: ghostex_i18n::tr("Cloud").into(),
                     value: "cloud".into(),
                 },
                 SettingOption {
                     label: crate::host_name::local_computer_name().into(),
                     value: "local".into(),
                 },
-            ],
+            ]),
             Some(place.as_str()),
             move |page: &mut Self, value, _window, cx| {
                 if locked {
@@ -585,6 +606,7 @@ impl WorkspacesTab {
     fn instructions_row(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace_id: &str,
         locked: bool,
         window: &mut Window,
@@ -607,7 +629,7 @@ impl WorkspacesTab {
             &input_id,
             &shown,
             Some("## Communication\n- Post a short update as each milestone lands…"),
-            (6, 24),
+            TEAM_INSTRUCTIONS_LINES,
             move |page: &mut Self, text, _window, cx| {
                 page.drafts.insert(draft_id.clone(), text);
                 cx.notify();
@@ -616,6 +638,10 @@ impl WorkspacesTab {
             cx,
         );
         let changed = self.draft_changed(&input_id, &saved);
+        if !changed && !rows_are_coming() {
+            self.remember_lines(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
+        }
+        let height = self.box_height(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
         let too_long = shown.chars().count() > MAX_INSTRUCTIONS_CHARS;
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
@@ -623,9 +649,21 @@ impl WorkspacesTab {
         let control = v_flex()
             .w_full()
             .gap(px(8.0))
-            .child(settings_textarea(
-                p, &input, 140.0, true, locked, window, cx,
-            ))
+            .child(
+                match settings_textarea(
+                    p,
+                    &input,
+                    height,
+                    TEAM_INSTRUCTIONS_LINES.1,
+                    true,
+                    locked,
+                    window,
+                    cx,
+                ) {
+                    input if rows_are_coming() => skeleton(p, input).w_full().into_any_element(),
+                    input => input,
+                },
+            )
             .child(
                 h_flex()
                     .gap(px(8.0))
@@ -637,8 +675,9 @@ impl WorkspacesTab {
                         ButtonVariant::Outline,
                         locked || !changed || too_long,
                         too_long.then(|| {
-                            SharedString::from(format!(
-                                "At most {MAX_INSTRUCTIONS_CHARS} characters."
+                            SharedString::from(ghostex_i18n::tr_args(
+                                "At most {count} characters.",
+                                &[("count", &MAX_INSTRUCTIONS_CHARS.to_string())],
                             ))
                         }),
                         move |page: &mut Self, _window, cx| {
@@ -684,7 +723,8 @@ impl WorkspacesTab {
                 .description(
                     "Added to every session Ghostex starts from Slack in this workspace: how to report, ask questions, record demo videos, package for QC. Stored in your team's Convex project, so everyone's sessions follow the same rules.",
                 )
-                .wide(),
+                .wide()
+                .in_parts(),
             None,
             control.into_any_element(),
             cx,
@@ -701,8 +741,12 @@ pub(super) fn owners_only_row(
     setting_row(
         p,
         id,
-        RowSpec::new("Only the team's owners can change the team flow")
-            .description("You see your team's flow as its owners set it."),
+        if rows_are_coming() {
+            RowSpec::coming_row(0)
+        } else {
+            RowSpec::new("Only the team's owners can change the team flow")
+                .description("You see your team's flow as its owners set it.")
+        },
         None,
         div().into_any_element(),
         cx,

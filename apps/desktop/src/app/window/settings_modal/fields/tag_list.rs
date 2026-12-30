@@ -8,7 +8,7 @@
 //! written straight through (`updateCustomSessionTags`), never through the settings draft
 //! (CDXC:Sessions 2026-09-11 WHY in packages/core-ui/settings-modal.tsx (deleted 2026-10-01)).
 use super::super::super::native_modal_kit::*;
-use super::super::super::space_editor_modal::{SPACE_EDITOR_ICONS, command_score};
+use super::super::super::space_editor_modal::SPACE_EDITOR_ICONS;
 use super::super::catalog::{module, settings_catalog};
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::controls::{ButtonVariant, settings_button, settings_icon_button, switch_control};
@@ -439,8 +439,15 @@ impl FieldStates {
         if page.field_states().tag_list.is_some() {
             return;
         }
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tag name"));
-        let picker_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search icons"));
+        let name_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(crate::app::window::native_modal_kit::tr_text("Tag name"))
+        });
+        let picker_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Search icons",
+            ))
+        });
         let name_subscription = cx.subscribe_in(
             &name_input,
             window,
@@ -632,7 +639,7 @@ fn icon_results(query: &str) -> Vec<usize> {
     let mut scored: Vec<(usize, f64)> = SPACE_EDITOR_ICONS
         .iter()
         .enumerate()
-        .map(|(index, icon)| (index, command_score(icon.label, query)))
+        .map(|(index, icon)| (index, icon.score(query)))
         .filter(|(_, score)| *score > 0.0)
         .collect();
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -889,7 +896,7 @@ fn icon_picker_popover<V: SettingsPage>(
                     .size(px(16.0))
                     .text_color(hsla(p.foreground)),
             )
-            .child(icon.label)
+            .child(icon.shown())
     });
     let search_results = results.clone();
     let list: AnyElement = if results.is_empty() {
@@ -1179,10 +1186,13 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
             let grip = div()
                 .id(("tag-list-grip", index))
                 .role(gpui::Role::Button)
-                .aria_label(format!(
-                    "Move {label}, position {} of {}",
-                    place + 1,
-                    listed.len()
+                .aria_label(ghostex_i18n::tr_args(
+                    "Move {label}, position {place} of {count}",
+                    &[
+                        ("label", &label),
+                        ("place", &(place + 1).to_string()),
+                        ("count", &listed.len().to_string()),
+                    ],
                 ))
                 .flex_shrink_0()
                 .size(px(32.0))
@@ -1390,7 +1400,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                 let menu = v_flex()
                     .id(("tag-list-move-options", index))
                     .role(gpui::Role::Group)
-                    .aria_label(format!("Move {label}"))
+                    .aria_label(ghostex_i18n::tr_args("Move {label}", &[("label", &label)]))
                     .mt(px(4.0))
                     .ml(px(40.0))
                     .p(px(8.0))
@@ -1407,7 +1417,10 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                             .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(hsla(p.foreground))
-                            .child(format!("{label} · position {}", place + 1)),
+                            .child(ghostex_i18n::tr_args(
+                                "{label} · position {place}",
+                                &[("label", &label), ("place", &(place + 1).to_string())],
+                            )),
                     )
                     .child(action("tag-list-move-up", "Move Up", HandleMove::Up, cx))
                     .child(action(

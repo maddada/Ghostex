@@ -476,6 +476,34 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            // "Always use this view" in the chat's View menu (native_chat/actions.rs).
+            Some(crate::app::native_chat::actions::ALWAYS_USE_VIEW) => {
+                use ghostex_settings_catalog::new_chats_open_in::{SETTING_KEY, saved};
+                if let Some(view) = message["opensIn"].as_str() {
+                    let value = saved(view);
+                    let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
+                        .object()
+                        .clone();
+                    settings.insert(SETTING_KEY.into(), value.clone());
+                    crate::shared_settings::install(settings);
+                    cx.refresh_windows();
+                    cx.spawn(async move |_, _| {
+                        let _ = crate::app::gx_store::gx_rpc(
+                            None,
+                            "/api/dispatchRendererCommand",
+                            json!({
+                                "action": "updateSettingsPatch",
+                                "payload": {
+                                    "patch": { SETTING_KEY: value },
+                                    "source": "chat:view",
+                                },
+                            }),
+                        )
+                        .await;
+                    })
+                    .detach();
+                }
+            }
             Some("disableOfferCompactBeforeSending") => {
                 let mut settings = crate::shared_settings::shared_sidebar_settings_snapshot()
                     .object()

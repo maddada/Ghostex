@@ -2,11 +2,12 @@
 //! out, and a menu of every computer with Sign in and a way to its page in Settings > Accounts.
 
 use super::super::resources_style::{RESOURCE_CONTROL_RADIUS, RESOURCE_PANEL_RADIUS};
-use super::panel::{AccountUsagePanel, SECTION_GAP};
+use super::panel::{AccountUsagePanel, BODY_PADDING, BODY_PADDING_TOP, SECTION_GAP};
 use super::{data::*, style::*};
 use crate::app::window::native_modal_kit::ComputerGlyph;
 use crate::*;
 use gpui::SharedString;
+use gpui_component::ElementExt as _;
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -201,6 +202,7 @@ impl AccountUsagePanel {
             .child(after);
         let bar = h_flex()
             .id("account-usage-computers")
+            .relative()
             .w_full()
             .h(px(BAR_HEIGHT))
             .px(px(10.0))
@@ -218,6 +220,10 @@ impl AccountUsagePanel {
             .hover(|this| this.bg(chrome_ink().opacity(0.06)))
             .tab_index(0)
             .focus_visible(|this| this.shadow(focus_ring()))
+            .on_prepaint({
+                let bounds = self.computers_bar_bounds.clone();
+                move |rect, _, _| bounds.set(rect)
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.toggle_computers(cx);
@@ -244,30 +250,50 @@ impl AccountUsagePanel {
                 .rows
                 .into_iter()
                 .map(|row| self.render_computer_row(row));
+            let max_menu_height =
+                (self.viewport - BODY_PADDING_TOP - BAR_HEIGHT - 4.0 - BODY_PADDING)
+                    .max(ROW_HEIGHT + MENU_PADDING * 2.0);
+            // Must sit above `in_window_popup::IN_WINDOW_POPUP_PRIORITY` (25): GPUI paints all
+            // deferred draws in global ascending priority order, so priority 1 painted this menu
+            // underneath the in-window usage popover (always used in Flow and windowless Classic).
             gpui::deferred(
-                v_flex()
+                div()
                     .id("account-usage-computers-menu")
                     .absolute()
                     .top(px(BAR_HEIGHT + 4.0))
                     .left_0()
                     .right_0()
-                    .p(px(MENU_PADDING))
-                    .gap(px(1.0))
                     .rounded(px(RESOURCE_PANEL_RADIUS))
                     .border_1()
                     .border_color(titlebar_popup_menu_border_color())
                     .bg(popup_window_panel_surface(titlebar_background()))
                     .shadow(vec![shadow(0.0, 8.0, 24.0, gpui::black().opacity(0.45))])
                     .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        // Leave a press on the bar to the bar's own click handler so a second
+                        // click closes the menu cleanly even in a standalone popup window without
+                        // `watch_presses`.
+                        if this.computers_bar_bounds.get().contains(&event.position) {
+                            return;
+                        }
                         crate::app::window::menu_press::note_menu_closed(
                             super::panel::COMPUTERS_BUTTON,
                         );
                         this.set_computers_open(false, cx);
                     }))
-                    .children(rows),
+                    .child(
+                        v_flex()
+                            .id("account-usage-computers-menu-list")
+                            .w_full()
+                            .p(px(MENU_PADDING))
+                            .gap(px(1.0))
+                            .when(self.viewport > 0.0, |this| {
+                                this.max_h(px(max_menu_height)).overflow_y_scroll()
+                            })
+                            .children(rows),
+                    ),
             )
-            .with_priority(1)
+            .with_priority(crate::app::titlebar::in_window_popup::IN_WINDOW_POPUP_MENU_PRIORITY)
         });
         div()
             .relative()

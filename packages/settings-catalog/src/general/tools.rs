@@ -28,14 +28,13 @@ pub(crate) fn file_opening() -> Section {
 /// Extensions while it is on (its `settingsPages`).
 ///
 /// CDXC:Settings 2026-12-10 DECISION:
-/// User (on the Power User Flags picker): "move grok bot stuff to be under a settings page for that extension instead of here in files and links / do this for all other very similar cases in settings". Keys and defaults are unchanged. On their own page the two rows are everyday rows, not Power User Flags: the page only shows while the extension is on, and a page whose rows are all flags would leave the rail at Regular. Supersedes their place on Files & Links (CDXC:Settings 2026-11-26 in general/browser.rs).
+/// User (on the Power User Flags picker): "move grok bot stuff to be under a settings page for that extension instead of here in files and links / do this for all other very similar cases in settings". Keys and defaults are unchanged. Since 2026-12-30 the logins are on Settings > Accounts (Q3687). On their own page the rows are everyday rows, not Power User Flags: the page only shows while the extension is on, and a page whose rows are all flags would leave the rail at Regular. Supersedes their place on Files & Links (CDXC:Settings 2026-11-26 in general/browser.rs).
 pub(crate) fn grok_web() -> Section {
     section(
         "grokWeb",
         "Grok Bot",
         vec![
             row("grokWebStartPage", "Grok Bot start page", "The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com. Shown while the Grok Bot extension is on."),
-            row("grokWebLogins", "Grok Bot logins", "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on."),
         ],
     )
 }

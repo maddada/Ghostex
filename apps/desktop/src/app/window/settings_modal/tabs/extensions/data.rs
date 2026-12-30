@@ -216,6 +216,9 @@ pub(crate) fn official_icon(id: &str) -> &'static str {
         "islands" => "titlebar/layout-columns.svg",
         "gxAir" => "gbots/ghost.svg",
         "toolCallLines" => "titlebar/list-details.svg",
+        "coordinatorControlPanel" => {
+            ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH
+        }
         _ => "modals/settings/world.svg",
     }
 }
@@ -351,6 +354,9 @@ impl ExtensionFilter {
         let mut haystack = vec![subject.title.clone()];
         haystack.extend(subject.search_text.iter().cloned());
         haystack.extend(subject.categories.iter().cloned());
+        // A card shows our own description in the app's language: those words find it too.
+        let shown = subject.search_text.iter();
+        haystack.extend(shown.map(|text| ghostex_i18n::tr(text).to_string()));
         haystack.join(" ").to_lowercase().contains(&query)
     }
 }

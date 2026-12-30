@@ -18,6 +18,7 @@ use crate::app::helpers::sidebar::sidebar_defaults_types::*;
 use crate::app::model::json_helpers::*;
 use crate::app::model::runtime_state::*;
 use crate::prelude::*;
+use ghostex_gx_protocol::cloud_box::CLOUD_BOX_RUNTIME_SETTINGS_KEY;
 
 #[derive(Clone, Debug)]
 pub(crate) enum GpuiProjectSettingsMetadataUpdate {
@@ -426,6 +427,14 @@ pub(crate) fn gpui_project_settings_project_from_domain_project(
         launch_settings
             .and_then(|settings| gpui_trimmed_json_string_field(settings, "workspaceId")),
     );
+    // The list of Settings → Projects says which projects have a cloud box of their own
+    // (settings_modal/tabs/projects/cloud_box.rs).
+    if let Some(cloud_box) = project
+        .get("runtimeSettings")
+        .and_then(|settings| settings.get(CLOUD_BOX_RUNTIME_SETTINGS_KEY))
+    {
+        item.insert("cloudBox".to_string(), cloud_box.clone());
+    }
     Some(serde_json::Value::Object(item))
 }
 

@@ -197,7 +197,7 @@ fn session_pool_exhausted_inner(
         .iter()
         .filter(|account| {
             account.provider == provider
-                && account.auto_switchable()
+                && account.takes_chats()
                 && super::workspace_pool::in_pool(&account.id, workspace_pool.as_deref())
         })
         .any(|saved| {

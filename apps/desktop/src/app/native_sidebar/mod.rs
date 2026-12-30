@@ -20,7 +20,7 @@ pub(crate) mod commit_lines;
 pub(crate) mod computer_mark;
 mod decorations;
 pub(crate) mod device_checks;
-mod disclosure;
+pub(crate) mod disclosure;
 pub(crate) mod drag;
 mod drag_source;
 mod drop_lines;
@@ -29,6 +29,7 @@ pub(crate) mod extension_panel;
 #[cfg(not(ghostex_web))]
 pub(crate) mod flow;
 pub(crate) mod focus_order;
+mod fold_all;
 pub(crate) mod folder_mark;
 mod gbots_departments;
 mod gbots_main_card;
@@ -109,6 +110,7 @@ pub(crate) use threads::OlderThreadsRow;
 #[cfg(not(ghostex_web))]
 pub(crate) mod file_drop;
 mod screenshot_chip;
+mod toasts;
 pub(crate) mod tooltips;
 mod top_rows;
 #[cfg(not(ghostex_web))]
