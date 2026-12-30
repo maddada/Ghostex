@@ -91,6 +91,17 @@ pub(super) fn ordinary_send_queues(state: &ChatState, text: &str, has_images: bo
             || crate::questions::inline_answers::typed_answers(state, text).is_none())
 }
 
+/// Whether answers collected in the chat box wait for the agent to finish its turn, when the
+/// Advanced setting says so, as a click's do (`forms::dispatch_answers`).
+pub(super) fn answers_queue(state: &ChatState, text: &str) -> bool {
+    use crate::questions::{answer_pills::expand_cards, box_answers::is_answers};
+    state.core.answers_wait_for_idle
+        && crate::composer::document::queue(state)
+            .capabilities
+            .can_queue
+        && (state.core.answer_tap_in_chat && is_answers(text) || expand_cards(text).is_some())
+}
+
 /// `send`, `queue` and `compact`, which are one arm in the TypeScript.
 ///
 /// `interrupt` is interrupt and send (Ctrl+Enter, the Send menu, the phone's More actions); see
@@ -176,8 +187,7 @@ pub fn begin_named(
     // own Send answers sends it (`questions/box_answers.rs`): the draft's next revision, for the
     // reason given at the envelope below.
     let written = text;
-    let collected =
-        state.core.answer_tap_in_chat && crate::questions::box_answers::is_answers(written);
+    let collected = mode != SubmissionMode::Compact && answers_queue(state, written);
     let cards = crate::questions::answer_pills::expand_cards(written);
     let text = cards.as_deref().unwrap_or(text);
     let version = match (&cards, version) {
@@ -241,14 +251,14 @@ pub fn begin_named(
     let side_chat = crate::composer::side_chat::starts_side_chat(state, text);
     let mode = if side_chat && mode == SubmissionMode::Queue {
         SubmissionMode::Send
-    } else if (typed.is_some() || collected)
-        && state.core.answers_wait_for_idle
-        && crate::composer::document::queue(state)
-            .capabilities
-            .can_queue
+    } else if collected
+        || (envelope.is_some()
+            && state.core.answers_wait_for_idle
+            && crate::composer::document::queue(state)
+                .capabilities
+                .can_queue)
     {
-        // Answers wait for the agent to finish its turn when the Advanced setting says so, as a
-        // click's do (`forms::dispatch_answers`).
+        // Answers typed as "Q12: words" wait for the agent as well (`answers_queue`).
         SubmissionMode::Queue
     } else {
         mode
@@ -281,9 +291,7 @@ pub fn begin_named(
     let unsend = crate::composer::unsend::take_ticket(state);
     let mut phases = vec![SendPhase::WriteDraft, SendPhase::FlushDraft];
     // Already saved while it waited: pushing it again would put it over what was typed since.
-    let pushed = unsend.as_ref().is_some_and(|ticket| ticket.pushed)
-        && envelope.is_none()
-        && cards.is_none();
+    let pushed = unsend.as_ref().is_some_and(|ticket| ticket.pushed) && envelope.is_none();
     for step in &steps {
         if pushed && matches!(step, SubmissionStep::PushDraft { .. }) {
             continue;

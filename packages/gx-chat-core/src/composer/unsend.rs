@@ -275,8 +275,9 @@ fn wait_ms(action: &UserAction) -> Option<i64> {
 
 /// What the echo shows: the text the transcript will record (`send::draw_at_enter`).
 fn drawn_text(text: &str) -> String {
+    let cards = crate::questions::answer_pills::expand_cards(text);
     crate::composer::quote_pills::expand_quote_pills(
-        &crate::composer::review_comments::expand_held_pills(text),
+        &crate::composer::review_comments::expand_held_pills(cards.as_deref().unwrap_or(text)),
     )
 }
 
@@ -289,7 +290,6 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
         return false;
     }
     if crate::questions::page_import::is_exported_answers(text)
-        || (state.core.answer_tap_in_chat && crate::questions::box_answers::is_answers(text))
         || crate::composer::side_chat::starts_side_chat(state, text)
         || crate::composer::document::send_refused(state).is_some()
     {
@@ -360,6 +360,8 @@ pub fn intercept(
     let wait_ms = wait.unwrap_or(0);
     let mut action = action.clone();
     let queues = action.kind == ActionKind::Queue
+        || (action.kind == ActionKind::Send
+            && crate::composer::send::answers_queue(state, text_of(&action)))
         || (action.kind == ActionKind::Send
             && !flag(&action, "interrupt")
             && !flag(&action, "sendNow")
@@ -493,15 +495,19 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let queues = waiting.pending_id.is_none();
     let (id, due_ms) = (waiting.id.clone(), waiting.due_ms);
-    // The skill pills `send::begin_named` writes, as the draft's next revision there too.
+    // A question card's pill and the skill pills as `send::begin_named` writes them, each as the
+    // draft's next revision there too.
+    let cards = crate::questions::answer_pills::expand_cards(&typed);
+    let opened = cards.is_some();
+    let typed = cards.unwrap_or(typed);
     let pilled = crate::composer::skill_invocation::pill_typed_skills(
         &typed,
         state.composer.sources.skills.as_deref().unwrap_or_default(),
         state.session.agent.as_deref(),
     );
     let mut version = version_of(&action);
-    if let (Some(_), Some(version)) = (&pilled, version.as_mut()) {
-        version.revision += 1;
+    if let Some(version) = version.as_mut() {
+        version.revision += i64::from(opened) + i64::from(pilled.is_some());
     }
     let text = pilled.unwrap_or(typed);
     let can_push = crate::composer::document::queue(state)
@@ -1130,6 +1136,12 @@ fn settle_rpc(
                 sends::drop_send(state, echo);
             }
             return give_back(state, "", left.text);
+        }
+        // Answers from the chat box went after the app closed: what the reader was writing before
+        // them still waits to come back.
+        if crate::questions::box_answers::is_answers(&left.text) {
+            let version = left.version.as_ref();
+            return crate::questions::box_answers::sent(state, context, &left.text, version);
         }
     }
     Vec::new()

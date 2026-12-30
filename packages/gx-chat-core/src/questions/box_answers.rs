@@ -10,7 +10,11 @@
 //! itself" once the answers are sent. An exception to the 2026-11-05 decision in
 //! transcript/inline_answers.rs (a click sends), which stays the normal way. Never for approvals and
 //! questions an agent stops for (it can't read the chat box), Live pages, or Catch up ("it goes
-//! against the intention there fully. since the chat isn't opened basically").
+//! against the intention there fully. since the chat isn't opened basically"). On 2026-12-30, of the
+//! setting and the card's button: "this should be just "Put in chat"", and "if we have unsend enabled
+//! we show the unsend ui next to the message and that all works as usual please": collected answers
+//! wait out their Unsend like any message (`composer/unsend.rs`), and what was in the box comes back
+//! once they have gone.
 //!
 //! CDXC:SessionChat 2026-12-29 WHY:
 //! What the reader was writing must never exist only in this process. So it is queued (already

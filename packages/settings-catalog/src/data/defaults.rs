@@ -869,7 +869,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatPageZoomLevel", J::Num(0.0)),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Inbox reply arrow opens the reply form unless set to Reply in the chat; the user decision is on `open_row_reply` in apps/desktop/src/app/native_chat/row_reply.rs.
     ("chatInboxReplyArrow", J::Str("form")),
-    // CDXC:SessionChat 2026-12-29 SEE-ALSO: a tapped answer is sent unless set to Put it in the chat box; the user decision is in packages/gx-chat-core/src/questions/box_answers.rs.
+    // CDXC:SessionChat 2026-12-29 SEE-ALSO: a tapped answer is sent unless set to Put in chat; the user decision is in packages/gx-chat-core/src/questions/box_answers.rs.
     ("chatAnswerTap", J::Str("send")),
     // CDXC:SessionChat 2026-12-12 SEE-ALSO: a plain model pick saves the agent's default unless set to This chat only; the user decision is on `model_pick_scope` in packages/gx-chat-core/src/menus/picker/model_picker.rs.
     ("chatModelPickScope", J::Str("default")),

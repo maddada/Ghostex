@@ -652,7 +652,7 @@
           "value": "send"
         },
         {
-          "label": "Put it in the chat box",
+          "label": "Put in chat",
           "value": "chat"
         }
       ],

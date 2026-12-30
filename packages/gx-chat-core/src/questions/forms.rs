@@ -1377,7 +1377,7 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                 }
                 if to_chat_box && !form.inline {
                     object.insert("toChatBox".to_string(), json!(true));
-                    object.insert("submit".to_string(), json!("Put in chat box"));
+                    object.insert("submit".to_string(), json!("Put in chat"));
                 }
                 object.insert("takesNotes".to_string(), json!(takes_notes));
                 object.insert("notes".to_string(), json!(notes));
