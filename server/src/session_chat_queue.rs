@@ -766,12 +766,7 @@ pub fn handle_session_chat_queue_endpoint(
                 set_prompt_paused(&transaction, &project_id, &session_id, &prompt.id, true)?;
             }
             if kept_for_later {
-                transaction
-                    .execute(
-                        "UPDATE session_chat_queued_prompts SET comesBack = 1 WHERE promptId = ?1",
-                        params![prompt.id],
-                    )
-                    .map_err(sql_error)?;
+                set_prompt_comes_back(&transaction, &prompt.id)?;
             }
             let edited_suggestion = suggestions.is_some()
                 && !startup_send
@@ -2531,6 +2526,20 @@ pub(crate) fn set_prompt_paused(
         }
         Ok(())
     })
+}
+
+/// Marks a paused row as words kept aside while tapping answers, so it returns to the chat box
+/// once the answers are sent. Call after `set_prompt_paused(..., true)` in the same transaction.
+pub(crate) fn set_prompt_comes_back(
+    db: &Connection,
+    prompt_id: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_queued_prompts SET comesBack = 1 WHERE promptId = ?1",
+        params![prompt_id],
+    )
+    .map(|_| ())
+    .map_err(sql_error)
 }
 
 /// Pauses every unpaused `queued` prompt for `(project_id, session_id)` (used when a detached
