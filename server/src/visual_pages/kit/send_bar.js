@@ -1,9 +1,10 @@
-/* CDXC:LivePages 2026-12-30 DECISION: User, on the page "Live pages: where Ask for changes and Submit go" (Q3852, Q3853), picked "One button in the top bar" for the computer ("ask for changes + write notes go in the menu from the split button dropdown / 2nd one shows like the reply box but whatever i write there goes into 'anything else' that must appear end of every page basically / i dont like the look of this split button though please make the split more subtle line not like u have now") and "Change it" for the phone ("put 3 dots instead of ask for changes and add there ask for changes and 'write notes' <- whatever i do in 'write notes' goes into the anything else at the bottom / write notes has to be a 3 line floating text box above the 'send' button bar please"). Supersedes the floating pair over the page of 2026-12-24..2026-12-27 (only Catch up's Full page and older desktop apps without `sends` still use `.gx-float`), and supersedes the inline Ask for changes pill in the phone's bottom bar.
-   CDXC:LivePages 2026-12-28 DECISION: User, of the Inbox's Catch up: "maximise the height of the embedded live pages ... they're squished now from top/bottom", then on the page "Catch up: more height for the page" picked "One row for everything" and "Submit joins the row" (Q3482, Q3483). There Ask for changes and Send stand in Catch up's own row of buttons under the page (`sends` on `__ghostexHostBar`, `barSends`), so nothing floats over the page and it keeps no empty strip at its end.
+/* CDXC:LivePages 2026-12-30 DECISION: User, with a picture of Catch up where the two pills stood in the middle over the page: "please in here in catch up and in normal live pages put the single submit button with split on the very bottom right of the page". So on a computer one split button, Send, stands in the page's bottom right corner everywhere: a page's own window, beside the chat, a pane, a browser, Catch up (right above its row) and Full page. It is never in the middle, in line with the cards or in the top bar. Supersedes "One button in the top bar" (Q3852, the same day) and "Submit joins the row" of Catch up (Q3483), both only for where the button stands: its dropdown with Ask for changes and Write notes and the subtle line before the chevron stay ("ask for changes + write notes go in the menu from the split button dropdown", "please make the split more subtle line not like u have now").
+   CDXC:LivePages 2026-12-30 DECISION: User, of the phone (Q3853): "put 3 dots instead of ask for changes and add there ask for changes and 'write notes' <- whatever i do in 'write notes' goes into the anything else at the bottom / write notes has to be a 3 line floating text box above the 'send' button bar please". The phone keeps its bottom bar.
    CDXC:LivePages 2026-12-27 DECISION (phone orientation): "on the phone make it right aligned expctpt with landscape or iphone duo landscape for example but when portarit just do right clign": in a phone's bar the pair (⋯ and Send) stands at the right end while the phone is held upright, and in the middle on its side (`sideways`), the count at the left edge in both.
    A page that asks nothing has this same bar with Seen in Send's place and no count (the LivePages 2026-12-27 DECISION on SEEN_FOOTER in kit.rs).
-   Where it is drawn (`data-gx-bar` on <html>): `window`, the page's window draws it in its own top row (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js) or Catch up draws it in its bottom row; `top`, a 42px top row the page draws itself with the unified subtle split button (a browser, the Files view); `bottom`, flat on the bottom edge of a phone with the ⋯ button left of Send.
-   The buttons in the page stay the real ones wherever they are drawn: the window shows a copy of the bar's children (`items`) and presses them through `barPress`. Give an item `data-gx-item="<id>"`, and its words through `barText(el, long, short)`.
+   WHY the page draws the button for every host: it is a native view nothing of the app's own can lie over, so a button in the app would need a strip of its own under or over the page.
+   What says how much is answered stays at the top (`data-gx-bar` on <html>): `window`, the page's window or Catch up draws it in its own top row (`__ghostexHostBar`, apps/desktop/src/app/window/visual_page_modal/send_bar.js); `top`, a 42px row the page draws itself (a browser, the Files view, a chat's Catch up); `bottom`, flat on the bottom edge of a phone together with ⋯ and Send.
+   The window shows a copy of the bar's children (`items`) and presses them through `barPress`. Give an item `data-gx-item="<id>"`, and its words through `barText(el, long, short)`. Catch up of the 15.0 apps still draws Send and Ask for changes in its own row and says so with `sends`.
    SEE-ALSO: apps/desktop/src/app/window/visual_page_modal/send_bar.rs (the window's drawing), apps/desktop/src/app/native_inbox/run/page_bar.rs (Catch up's), apps/mobile/app/src/chat/native/cards/PageSheet.tsx (the phone's sheet). */
 function barText(e,long,short){
   if(short==null)short=long;
@@ -14,12 +15,12 @@ function barText(e,long,short){
 function viewTop(){var view=window.visualViewport;return view?view.pageTop-scrollY:0;}
 function sendBar(root,bar,send,label,count,status,panels){
   var html=document.documentElement,host=typeof window.__ghostexHostBar==="function"?window.__ghostexHostBar:null;
-  /* The host has a place for Send, Ask for changes and Write notes as well (Live page window and Catch up). */
+  /* The host draws Send and Ask for changes as well (Catch up of the 15.0 apps). */
   var sends=!!(host&&host.sends);
   var phoneApp=!!window.ReactNativeWebView;
   /* A phone app whose own ⋯ menu has Ask for changes says so on <html>, and the page leaves it there; phones that never say keep it in the page. One that says `data-gx-ask-bar` as well wants it in the page's bottom bar (now inside its ⋯ menu left of Send), and asks `askInBar` whether the page has it. */
   function askInMenu(){return html.hasAttribute("data-gx-ask-menu")&&!html.hasAttribute("data-gx-ask-bar");}
-  var fold=0,place="",closed=false,inside=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false,most=0,was=0,wide=0,menuOwner=null;
+  var fold=0,place="",closed=false,inside=false,stood=false,told="",LAST=5,view=window.visualViewport,lift=0,zoomKept=false,most=0,was=0,wide=0,menuOwner=null;
   var SPLIT_CHEVRON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   var EDIT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h-1a2 2 0 0 0 -2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2 -2v-1"/><path d="M20.385 6.585a2.1 2.1 0 0 0 -2.97 -2.97l-8.415 8.385v3h3l8.385 -8.415z"/><path d="M16 5l3 3"/></svg>';
   var NOTE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 20l7 -7"/><path d="M13 20v-6a1 1 0 0 1 1 -1h6v-7a2 2 0 0 0 -2 -2h-12a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h7"/></svg>';
@@ -29,12 +30,14 @@ function sendBar(root,bar,send,label,count,status,panels){
   splitLine.setAttribute("aria-hidden","true");
   splitToggle.type="button";splitToggle.setAttribute("aria-label","More send options");splitToggle.setAttribute("aria-haspopup","menu");splitToggle.setAttribute("aria-expanded","false");splitToggle.innerHTML=SPLIT_CHEVRON;
   split.append(splitLine,splitToggle);
-  var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),float=el("div","gx-float");
+  var menu=el("div","gx-bar-menu"),noteCard=el("div","gx-bar-note"),line=el("div","gx-bar-line"),float=el("div","gx-float"),above=el("div","gx-bar-panels gx-corner-panels");
   menu.hidden=noteCard.hidden=float.hidden=true;menu.setAttribute("role","menu");noteCard.setAttribute("role","status");
   bar.insertBefore(more,send);panels.classList.add("gx-bar-panels");panels.append(menu,noteCard);
-  document.body.append(float,bar,panels,line);
+  float.append(split);document.body.append(float,above,bar,panels,line);
   function askButton(){return bar.querySelector(".gx-ask-changes")||float.querySelector(".gx-ask-changes");}
-  function notesButton(){return bar.querySelector(".gx-write-notes");}
+  function notesButton(){return bar.querySelector(".gx-write-notes")||float.querySelector(".gx-write-notes");}
+  /* On a computer the button is in the page's corner, and what opens from it right above it. */
+  function inCorner(){return place!=="bottom"&&!sends;}
   function menuActions(){
     var ask=askButton(),notesBtn=notesButton(),out=[];
     if(ask&&!ask.hidden&&!ask.disabled&&!(place==="bottom"&&askInMenu()))out.push({id:"ask",el:ask,icon:EDIT_ICON,label:ask.textContent.trim()||"Ask for changes",sub:"The agent changes this page and sends it to you again."});
@@ -132,7 +135,7 @@ function sendBar(root,bar,send,label,count,status,panels){
     Array.prototype.forEach.call(document.querySelectorAll("[data-gx-edge]"),function(e){var o=e.__gxEdge;if(o){if(o[1])e.style.setProperty(o[0],o[1],o[2]);else e.style.removeProperty(o[0]);}e.removeAttribute("data-gx-edge");});
     if(!side)return;
     Array.prototype.forEach.call(document.body.querySelectorAll("*"),function(e){
-      if(e===bar||e===float||e===panels||e===line||bar.contains(e)||panels.contains(e)||/^gx-/.test(e.id)||/(^| )gx-(outside-bar|review-info|notes-drawer|change-drawer)/.test(e.className&&e.className.baseVal==null?e.className:""))return;
+      if(e===bar||e===float||e===panels||e===above||above.contains(e)||e===line||bar.contains(e)||panels.contains(e)||/^gx-/.test(e.id)||/(^| )gx-(outside-bar|review-info|notes-drawer|change-drawer)/.test(e.className&&e.className.baseVal==null?e.className:""))return;
       var cs=getComputedStyle(e);if(cs.position!=="sticky"&&cs.position!=="fixed")return;
       var at=parseFloat(cs[side]);if(!(at>=0&&at<60))return;
       if(cs.position==="fixed"){if(side==="top"?e.getBoundingClientRect().top>60:e.getBoundingClientRect().bottom<innerHeight-60)return;}
@@ -161,61 +164,47 @@ function sendBar(root,bar,send,label,count,status,panels){
     [["more","More"],["pin","Keep open"],["hide","Hide"],["fit","Maximize or center"],["close","Close"]].forEach(function(k){if(k[0]==="fit"&&!window.__ghostexHostButton.fit)return;var b=el("button",null,k[1]);b.type="button";b.setAttribute("data-gx-window",k[0]);b.addEventListener("click",function(){window.__ghostexHostButton(k[0]);});windowKeys.append(b);});
     windowKeys.addEventListener("focusin",function(){tell();});windowKeys.addEventListener("focusout",function(){setTimeout(tell,0);});
   }
-  function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),asking:html.hasAttribute("data-gx-asking"),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}
-  /* The middle of the page's column (used only for the fallback `.gx-float` in Catch up Full page or older apps without `sends`). */
-  function column(){
+  function tell(){if(!host)return;var f=document.activeElement,s=JSON.stringify({items:items(),button:windowKeys&&windowKeys.contains(f)?f.getAttribute("data-gx-window"):""});if(s!==told){told=s;host(s);}}
+  function ownBox(){for(var e=root;e&&e!==document.body&&e!==html;e=e.parentElement)if(/^(auto|scroll)$/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight+1)return e;return null;}
+  /* The empty room the page keeps at its end for the button (`--gx-float-room`). `inside`: the questions are in a box that scrolls on its own, which keeps the room itself. */
+  function keepRoom(){
     if(float.hidden)return;
-    var cards=Array.prototype.filter.call(root.querySelectorAll("gx-question,.gx-notes"),function(c){return c.getClientRects().length;}),last=cards[cards.length-1];
-    var spots=(last?cards.filter(function(c){return c.parentNode===last.parentNode;}):[root]).map(function(c){return c.getBoundingClientRect();});
-    var from=Math.min.apply(null,spots.map(function(r){return r.left;})),to=Math.max.apply(null,spots.map(function(r){return r.right;})),half=float.offsetWidth/2+16;
-    var middle=to>from?Math.round(Math.max(half,Math.min(html.clientWidth-half,(from+to)/2+scrollX))*100)/100+"px":"";
-    if(html.style.getPropertyValue("--gx-float-middle")!==middle)html.style.setProperty("--gx-float-middle",middle);
-    if(html.getAttribute("data-gx-float")===""&&root.getBoundingClientRect().bottom>document.body.getBoundingClientRect().bottom+1)inside=true,set("data-gx-float","inside");
+    if(html.getAttribute("data-gx-float")===""&&(ownBox()||root.getBoundingClientRect().bottom>document.body.getBoundingClientRect().bottom+1))inside=true,set("data-gx-float","inside");
+    /* A box as tall as the window, under the top row, ends below the window's edge. */
+    var box=inside&&ownBox(),under=box?Math.max(0,Math.round(box.getBoundingClientRect().bottom+scrollY-innerHeight))+"px":"0px";if((html.style.getPropertyValue("--gx-float-under")||"0px")!==under)html.style.setProperty("--gx-float-under",under);
     var tall=float.offsetHeight+"px";if(html.style.getPropertyValue("--gx-float-tall")!==tall)html.style.setProperty("--gx-float-tall",tall);
   }
-  if(window.ResizeObserver){var sized=new ResizeObserver(column);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
-  /* Places controls for each surface:
-     - `top` (browser / Files view): count on the left, unified subtle split button (`send` + `⌄` menu with Ask for changes & Write notes) on the right of the top bar; nothing floats.
-     - `bottom` (phone): count on the left, ⋯ button (Ask for changes & Write notes) and Send on the right (centered in landscape); nothing floats.
-     - `window` with `sends` (Live page window / Catch up): everything stays in `bar` so the host draws it; nothing floats.
-     - `window` without `sends` (Catch up Full page / older desktop apps): fallback `.gx-float` pair. */
+  if(window.ResizeObserver){var sized=new ResizeObserver(keepRoom);[html,document.body,root,float].forEach(function(e){sized.observe(e);});}
+  /* Places the controls: in the corner (`inCorner`) the split button alone, with Ask for changes and Write notes unseen beside it for its menu to press; on a phone the count, ⋯ and Send in the bar; with `sends` everything in the bar, for the host to draw. */
   function seat(){
     var ask=askButton(),notesBtn=notesButton(),held=document.activeElement,over=closed&&send.disabled,previewHidden=bar.hasAttribute("data-gx-preview-hidden");
-    var actions=menuActions(),hasMenu=!over&&!previewHidden&&actions.length>0;
-    if(place==="top"){
+    var hasMenu=!over&&!previewHidden&&menuActions().length>0,corner=inCorner(),order=[count,status,more];
+    var home=corner?above:panels;if(menu.parentNode!==home)home.append(menu,noteCard);
+    if(corner){
       if(split.firstChild!==send)split.insertBefore(send,splitLine);
-      splitLine.hidden=splitToggle.hidden=!hasMenu;
-      split.classList.toggle("gx-split-has-menu",hasMenu);
-      split.hidden=over||send.hidden||previewHidden||html.hasAttribute("data-gx-asking");
-      var topOrder=[count,status,ask,notesBtn,split].filter(Boolean);
-      if(topOrder.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,topOrder);
+      [ask,notesBtn,split].filter(Boolean).forEach(function(b,i){if(float.children[i]!==b)float.insertBefore(b,float.children[i]||null);});
+      /* While an answer is on its way the menu has nothing to press, but the button keeps its width. */
+      var both=!!(ask||notesBtn);
+      splitLine.hidden=splitToggle.hidden=!both;splitToggle.disabled=!hasMenu;
+      split.classList.toggle("gx-split-has-menu",both);
+      /* A Catch up that has Seen in its own row leaves only Ask for changes here. */
+      split.hidden=send.hidden;float.classList.toggle("gx-float-ask",send.hidden);
+      if(place==="window"&&html.getAttribute("data-gx-controls")==="right")order.reverse();
       bar.classList.remove("gx-has-more");
-      float.hidden=true;
-      if(!menu.hidden&&(split.hidden||!hasMenu))closeMenu();
-    }else if(place==="bottom"){
-      var phoneOrder=[count,status,ask,notesBtn,more,send].filter(Boolean);
-      if(phoneOrder.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,phoneOrder);
-      var showMore=hasMenu&&!send.hidden;
+      float.hidden=over||(!ask&&send.hidden)||previewHidden;
+      if(!menu.hidden&&(float.hidden||split.hidden||!hasMenu||html.hasAttribute("data-gx-asking")))closeMenu();
+    }else{
+      order=[count,status,ask,notesBtn].concat(place==="bottom"?[more,send]:[send]).filter(Boolean);
+      var showMore=place==="bottom"&&hasMenu&&!send.hidden;
       bar.classList.toggle("gx-has-more",showMore);
       float.hidden=true;
       if(!menu.hidden&&!showMore)closeMenu();
-    }else if(sends){
-      var hostOrder=[count,status,ask,notesBtn,send].filter(Boolean);
-      if(hostOrder.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,hostOrder);
-      bar.classList.remove("gx-has-more");
-      float.hidden=true;
-      if(!menu.hidden)closeMenu();
-    }else{
-      var order=[count,status,notesBtn,more].filter(Boolean);
-      if(html.getAttribute("data-gx-controls")==="right")order.reverse();
-      [ask,send].filter(Boolean).forEach(function(b,i){if(float.children[i]!==b)float.insertBefore(b,float.children[i]||null);});
-      if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
-      bar.classList.remove("gx-has-more");
-      float.hidden=over||(!ask&&send.hidden)||previewHidden;
-      if(!menu.hidden)closeMenu();
     }
+    if(order.some(function(c,i){return bar.children[i]!==c;}))bar.append.apply(bar,order);
     if(held&&held!==document.activeElement&&(bar.contains(held)||float.contains(held)))held.focus({preventScroll:true});
-    set("data-gx-float",float.hidden?null:inside?"inside":"");column();
+    /* The room stays when the button goes, or the page would move under the reader as it is sent. */
+    stood=corner&&(stood||!float.hidden);
+    set("data-gx-float",stood?inside?"inside":"":null);keepRoom();
   }
   var WATCH={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["class","hidden","disabled","data-gx-tip","data-gx-tip-keys","data-gx-preview-hidden"]};
   var watch=new MutationObserver(render);
@@ -227,7 +216,7 @@ function sendBar(root,bar,send,label,count,status,panels){
       var from=p==="bottom"?1:0;for(var n=from;n<=LAST;n++){setFold(n);if(fits())break;}
     }else shorten();
     /* A top row with nothing to show covers nothing of the page. */
-    set("data-gx-bar-empty",p==="top"&&!bar.classList.contains("gx-said")&&!count.__gxLong&&split.hidden?"":null);
+    set("data-gx-bar-empty",p==="top"&&!bar.classList.contains("gx-said")&&!count.__gxLong?"":null);
     if(p==="bottom")html.style.setProperty("--gx-bar-bottom",bar.offsetHeight+"px");else html.style.removeProperty("--gx-bar-bottom");
     if(moved){paint();clearEdge();}
     tell();
@@ -297,7 +286,7 @@ function sendBar(root,bar,send,label,count,status,panels){
     return null;
   }
   window.__ghostexKit.barPress=function(id){var b=findItem(id)||(id==="ask"?askButton():id==="notes"?notesButton():null);if(!b||b.disabled)return false;if(window.ghostex&&ghostex.__press)ghostex.__press();b.click();return true;};
-  /* The host has room for the buttons, or no longer: then they float over the page again. */
+  /* A 15.0 app's Catch up has room for the buttons in its row, or no longer: then they stand in the corner. */
   window.__ghostexKit.barSends=function(on){on=!!(host&&on);if(on===sends)return;sends=on;render();};
   window.__ghostexKit.askInBar=function(){return !!askButton()&&!askInMenu();};
   /* The window says how much it folded, so Tab skips what it does not show. */

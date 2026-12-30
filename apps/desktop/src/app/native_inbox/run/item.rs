@@ -56,7 +56,7 @@ impl InboxPage {
         let (body, answers) = match entry.row["page"].is_object() {
             true => {
                 let body = self.run_page(run, &step, note, p, window, cx);
-                // A page has its own Submit; one for review has its button in the row, or here.
+                // A page has its own Send; one for review has its button in the row, or here.
                 let approves = !gone
                     && review_press(&entry.row).is_some()
                     && !self.approves_in_row(&entry.row, gone, p);
