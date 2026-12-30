@@ -1002,7 +1002,10 @@ fn build_row(
         .and_then(|live| live.waits_for.as_deref())
         .filter(|_| state == ThreadState::Finished || state == ThreadState::Sleeping)
     {
-        row["detail"] = json!(report_headline(&format!("Waiting for {wait}"), 140));
+        let detail = report_headline(&format!("Waiting for {wait}"), 140);
+        // It is still on its task, so its item stays under In progress (work.rs `derive`).
+        row["taskWait"] = json!(detail);
+        row["detail"] = json!(detail);
     } else if state == ThreadState::Working {
         if let Some(quiet) = super::stall::session_quiet(&thread.project_id, &thread.session_id)
             .filter(|quiet| quiet.stalled)
@@ -2669,5 +2672,53 @@ mod tests {
         });
         leave_cloud_question_to_worker(&mut sign_in);
         assert!(super::super::work::thread_wait_needs_user(&sign_in));
+    }
+
+    /// A worker that told it waits is still on its task: its item stays under In progress
+    /// (`work::derive` reads `taskWait`) until the wait is over.
+    #[test]
+    fn a_worker_that_told_it_waits_is_still_on_its_task() {
+        let now = chrono::Utc::now();
+        let at = now.to_rfc3339();
+        let thread = ThreadRecord {
+            project_id: "P1".into(),
+            session_id: "G1".into(),
+            coordinator_project_id: "P1".into(),
+            coordinator_session_id: "G0".into(),
+            task: "Make the path page".into(),
+            resolved_at: None,
+            last_resolved_at: None,
+            observed_working: false,
+            reported_at: Some(at.clone()),
+            reported_prompt_key: None,
+            last_report: None,
+            last_note: None,
+            last_note_at: None,
+            pending_message: None,
+            pending_message_at: None,
+            pending_message_send_id: None,
+            closed_with_coordinator_at: None,
+            created_at: at.clone(),
+            updated_at: at.clone(),
+        };
+        let row = |activity: &str, waits_for: Option<&str>| {
+            let session = json!({
+                "projectId": "P1", "sessionId": "G1", "agentId": "claude",
+                "lifecycleState": "running",
+                "runtimeSettings": { "agentActivity": {
+                    "activity": activity, "hasSeenWorking": true, "lastChangedAt": at,
+                } },
+            });
+            let live = ThreadLive {
+                waits_for: waits_for.map(str::to_string),
+                ..Default::default()
+            };
+            build_row("S1", &thread, Some(&session), Some(&live), &at, now)
+        };
+        let waits = row("idle", Some("the stones"));
+        assert_eq!(waits["taskWait"], "Waiting for the stones");
+        assert_eq!(waits["detail"], waits["taskWait"]);
+        assert!(row("idle", None)["taskWait"].is_null(), "its wait is over");
+        assert!(row("working", Some("the stones"))["taskWait"].is_null());
     }
 }
