@@ -357,6 +357,9 @@ pub(crate) fn retired_question_ids(session: &Value) -> Vec<String> {
 }
 
 pub(crate) fn pending_question_count(session: &Value) -> usize {
+    if crate::autopilot::never_asks(session) {
+        return 0;
+    }
     let dismissed = session
         .pointer("/runtimeSettings/sessionChatAsyncQuestionsDismissed")
         .and_then(Value::as_array);
