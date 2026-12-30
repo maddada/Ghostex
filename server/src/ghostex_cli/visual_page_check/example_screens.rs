@@ -42,6 +42,15 @@ pub(crate) fn example_screens(source: &str) -> Vec<String> {
     names
 }
 
+/// Said about a page whose `<gx-example>` has a script that answers neither Restart nor a screen,
+/// or no script at all: often a drawing that only shows something.
+pub(super) fn still_example(source: &str) -> Option<&'static str> {
+    let example = source.to_ascii_lowercase().contains("<gx-example");
+    (example && !source.contains("onRestart") && !source.contains("onScreen")).then_some(
+        "A still drawing needs no <gx-example>. Restart shows under a working one once its script has `ghostex.example.onRestart(() => …)`, which puts it back to its start.",
+    )
+}
+
 /// `page-1280.png` for the screen "Waiting to switch" becomes `page-1280-waiting-to-switch.png`.
 pub(super) fn with_screen(shot: &Path, screen: &str) -> PathBuf {
     let slug: String = screen
