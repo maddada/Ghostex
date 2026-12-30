@@ -505,7 +505,13 @@ const STORES: &[ChatStore] = &[
             version: 1,
             max_entry_bytes: 2 * MIB,
             max_bytes: 32 * MIB,
-            max_entries: 24,
+            // CDXC:SessionChat 2026-12-29 WHY:
+            // 24 chats was reached in one working day at a fifth of the bytes below, and a chat
+            // without a copy opens on an empty pane while its computer is slow. The bytes are the
+            // limit now: about 70 chats of ordinary size.
+            // SEE-ALSO: packages/client-storage/catalog.ts, `SNAPSHOT_MAX_ENTRIES` in
+            // apps/mobile/app/src/chat/rust/storage.ts.
+            max_entries: 200,
             max_age_ms: Some(7 * DAY_MS),
         }),
     },

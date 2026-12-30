@@ -646,7 +646,7 @@ pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static 
 /// by background readers (coordinator sweeps, inbox scans, search indexing, CLI reads, or peer
 /// relays). Existing files in `<data>/i/` are never deleted and remain readable on every computer
 /// and phone version.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum DecodePictures {
     /// Default for all internal/background readers: never write `<data>/i/` files and skip disk
     /// probes for inline transcript pictures.
@@ -1588,6 +1588,7 @@ pub fn read_incremental_transcript_messages(
     let mut absolute_offset = state.offset;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
     while absolute_offset < end {
+        crate::session_chat_one_read::keep_reading()?;
         let take = ((end - absolute_offset).min(TAIL_CHUNK_BYTES as u64)) as usize;
         read_exact_at(&file, &mut buffer[..take], absolute_offset)?;
         let mut segment_start = 0usize;

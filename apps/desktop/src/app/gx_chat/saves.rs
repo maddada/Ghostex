@@ -100,6 +100,37 @@ pub(super) fn record_deliveries(world: &mut World, key: &str) {
     world.counters.storage_refused += refusals;
 }
 
+/// The mark on the draft save a message goes out behind (the core's `SendPhase::PushDraft`). It never
+/// reaches gxserver: the view takes it off before the call leaves (`NativeChatView::rpc`).
+///
+/// CDXC:SessionChat 2026-12-30 WHY: a message leaves only once its draft is saved, so a save that
+/// waited for a background thread held the message back however fast the message's own call was. The
+/// saves made while typing are not marked: one leaves at every pause and waits up to 60 s for a
+/// silent computer, so they keep sharing the general threads.
+pub(crate) const SAVE_BEFORE_MESSAGE: &str = "saveBeforeMessage";
+
+pub(super) fn mark_save_before_message(world: &World, key: &str, request: &mut HostRequest) {
+    let submitting = world
+        .store
+        .get(key)
+        .and_then(|chat| chat.core.state().composer.submitting.as_ref())
+        .and_then(|submission| submission.request);
+    if is_save_before_message(request, submitting) {
+        request
+            .params
+            .insert(SAVE_BEFORE_MESSAGE.to_string(), Value::Bool(true));
+    }
+}
+
+/// Whether `request` is the draft save that the message on its way waits for, `submitting` being the
+/// call that message has out.
+fn is_save_before_message(request: &HostRequest, submitting: Option<u64>) -> bool {
+    request.kind == ghostex_gx_chat_core::RequestKind::Rpc
+        && request.method == ghostex_gx_chat_core::ChatRpcMethod::SetSessionChatDraft.as_str()
+        && request.id.is_some()
+        && request.id == submitting
+}
+
 /// Writes the durable save outbox row and the recovery checkpoint a draft save owes.
 pub(super) fn note_draft_save(world: &mut World, session_key: &str, request: &HostRequest) {
     if request.kind != ghostex_gx_chat_core::RequestKind::Rpc
@@ -296,4 +327,29 @@ pub(super) fn arm_retry(world: &mut World, key: &str, count: bool) {
         key.to_string(),
         Instant::now() + Duration::from_millis(delay),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghostex_gx_chat_core::{ChatRpcMethod, RequestKind};
+
+    #[test]
+    fn only_the_save_a_message_waits_for_is_marked() {
+        let request = |id, method: ChatRpcMethod| HostRequest {
+            id,
+            kind: RequestKind::Rpc,
+            method: method.as_str().to_string(),
+            params: Default::default(),
+        };
+        let save = request(Some(7), ChatRpcMethod::SetSessionChatDraft);
+        assert!(is_save_before_message(&save, Some(7)));
+        // Saved while typing: no message is on its way, or it waits for another call.
+        assert!(!is_save_before_message(&save, None));
+        assert!(!is_save_before_message(&save, Some(8)));
+        let unnumbered = request(None, ChatRpcMethod::SetSessionChatDraft);
+        assert!(!is_save_before_message(&unnumbered, None));
+        let message = request(Some(7), ChatRpcMethod::SendSessionChatMessage);
+        assert!(!is_save_before_message(&message, Some(7)));
+    }
 }
