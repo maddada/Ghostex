@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for the feedback service, only on 127.0.0.1. Keeps every report as a file.
 receiver.py <port> <folder>; <folder>/mode: ok | refuse | busy | hang | page"""
-import http.server, json, os, sys, time, threading
+import http.server, json, os, socketserver, sys, time, threading
 port, folder = int(sys.argv[1]), sys.argv[2]
 os.makedirs(folder, exist_ok=True)
 lock, count = threading.Lock(), [0]
@@ -28,4 +28,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if mode == "page": return self.answer(200, "<html>Sign in to this network</html>", "text/html")
         if mode == "hang": time.sleep(600)
         self.answer(201, json.dumps({"issueNumber": 90000 + n, "issueUrl": f"https://github.com/maddada/Ghostex/issues/{90000 + n}", "followUpToken": f"stand-in-{n}"}))
-http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+class Server(http.server.ThreadingHTTPServer):
+    # HTTPServer looks up its own name before it listens, which can take long right after the Mac's name service restarted
+    def server_bind(self): socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = self.server_address[:2]
+Server(("127.0.0.1", port), H).serve_forever()

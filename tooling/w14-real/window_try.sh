@@ -4,13 +4,13 @@
 # No report can go out: the relay address is a receiver on this Mac, and the real one is blocked in /etc/hosts and checked before the first click.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "only on GitHub's Mac"; exit 2; }
-echo "127.0.0.1 feedback.ghostex.dev" | sudo tee -a /etc/hosts >/dev/null; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+printf '127.0.0.1 feedback.ghostex.dev\n::1 feedback.ghostex.dev\n' | sudo tee -a /etc/hosts >/dev/null; sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
 FROM=14.3.0; TO=${NEW:?}
 . "$HERE/chat-rig.sh"
 . "$HERE/rig.sh"
-RELAY="$W/relay"; mkdir -p "$RELAY"; nohup /usr/bin/python3 -I "$HERE/receiver.py" 58991 "$RELAY" >/dev/null 2>&1 </dev/null &
+RELAY="$W/relay"; mkdir -p "$RELAY"; nohup /usr/bin/python3 -I "$HERE/receiver.py" 58991 "$RELAY" >"$OUT/receiver.txt" 2>&1 </dev/null &
 export GHOSTEX_FEEDBACK_RELAY_URL=http://127.0.0.1:58991; launchctl setenv GHOSTEX_FEEDBACK_RELAY_URL "$GHOSTEX_FEEDBACK_RELAY_URL"
-sleep 1; curl -fsS "$GHOSTEX_FEEDBACK_RELAY_URL/" >/dev/null && ! curl -fsS -m 5 https://feedback.ghostex.dev/ >/dev/null 2>&1; r=$?
+curl -fsS --retry 30 --retry-delay 1 --retry-connrefused "$GHOSTEX_FEEDBACK_RELAY_URL/" >/dev/null 2>>"$OUT/receiver.txt" && ! curl -fsS -m 5 https://feedback.ghostex.dev/ >/dev/null 2>&1; r=$?
 ok $r "reports go to the stand-in on this Mac, the real address is blocked"; [ $r = 0 ] || finish
 mkdir -p "$S/State" "$S/Config"; cp "$HERE/seed.json" "$S/Config/native-sidebar-settings.json"; echo seen >"$S/State/flow-hello-v1"; cp "$HERE/onb.json" "$S/State/gpui-first-run-onboarding-state.json"
 REQ='=identifier "com.madda.ghostex.host" and anchor apple generic and certificate leaf[subject.OU] = "KTKP595G3B"'
