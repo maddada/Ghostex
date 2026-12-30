@@ -247,7 +247,10 @@ impl GhostexGpuiApp {
     ) {
         let project_id = scope.project_id();
         let usable = stats.filter(|stats| {
-            stats.additions != 0 || stats.deletions != 0 || !counts_untracked_when_clean()
+            !stats.is_repo
+                || stats.additions != 0
+                || stats.deletions != 0
+                || !counts_untracked_when_clean()
         });
         match usable {
             Some(stats) => self.git_set_diff_stats(project_id, stats.into_stats(), cx),
