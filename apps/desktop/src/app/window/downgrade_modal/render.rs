@@ -240,7 +240,6 @@ impl DowngradeModalWindow {
     }
 
     fn note(&self, note: ReportNote) -> AnyElement {
-        let p = self.config.palette;
         let (icon, color, text) = match note {
             ReportNote::Sent => (
                 "modals/settings/check.svg",
@@ -258,6 +257,31 @@ impl DowngradeModalWindow {
                 "Your report is kept, and goes out later by itself.",
             ),
         };
+        self.line(icon, color, tr_text(text))
+    }
+
+    /// Going to sleep stops an answer that is being written, so the number is there before the click.
+    fn working_chats(&self) -> Option<AnyElement> {
+        (self.working > 0).then(|| {
+            let count = self.working.to_string();
+            self.line(
+                "modals/settings/alert-triangle.svg",
+                gpui::rgb(WARNING),
+                ghostex_i18n::tr_args(
+                    "Native chats working now: {count}. They stop, and go on when you write in them.",
+                    &[("count", &count)],
+                ),
+            )
+        })
+    }
+
+    fn line(
+        &self,
+        icon: &'static str,
+        color: gpui::Rgba,
+        text: impl Into<SharedString>,
+    ) -> AnyElement {
+        let p = self.config.palette;
         h_flex()
             .w_full()
             .items_start()
@@ -270,7 +294,7 @@ impl DowngradeModalWindow {
                     .flex_1()
                     .min_w_0()
                     .text_color(hsla(p.foreground))
-                    .child(tr_text(text)),
+                    .child(text.into()),
             )
             .into_any_element()
     }
@@ -289,6 +313,9 @@ impl DowngradeModalWindow {
         let mut content = vec![modal_header(&p, "Downgrade Ghostex", Some(stays))];
         content.extend(note.map(|note| self.note(note)));
         content.push(self.versions(cx));
+        if picked.is_some_and(|row| row.native_chats_sleep) {
+            content.extend(self.working_chats());
+        }
         content.push(
             v_flex()
                 .w_full()
@@ -373,9 +400,10 @@ impl DowngradeModalWindow {
         ]
     }
 
-    fn command(&self, to: &str, command: &str) -> Vec<AnyElement> {
+    fn command(&self, to: &str, command: &str, copied: bool) -> Vec<AnyElement> {
         let p = self.config.palette;
-        vec![
+        let sleeps = self.row(to).is_some_and(|row| row.native_chats_sleep);
+        let mut content = vec![
             modal_header(
                 &p,
                 self.tr("Going back to {version}", to),
@@ -392,7 +420,16 @@ impl DowngradeModalWindow {
                 .line_height(px(18.0))
                 .child(command.to_string())
                 .into_any_element(),
-        ]
+        ];
+        // Run in terminal puts them to sleep; a copied command can't.
+        if copied && sleeps {
+            content.push(self.line(
+                "modals/settings/alert-triangle.svg",
+                gpui::rgb(WARNING),
+                tr_text("Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once."),
+            ));
+        }
+        content
     }
 
     fn content(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -407,7 +444,12 @@ impl DowngradeModalWindow {
             )],
             DowngradeStep::Version(note) => self.version(*note, cx),
             DowngradeStep::Going { to, lines, .. } => self.going(to, lines),
-            DowngradeStep::Command { to, command, .. } => self.command(to, command),
+            DowngradeStep::Command {
+                to,
+                command,
+                copied,
+                ..
+            } => self.command(to, command, *copied),
             DowngradeStep::Failed { to, why, .. } => vec![modal_header(
                 &p,
                 self.tr("Couldn't go back to {version}", to),
@@ -571,6 +613,7 @@ impl DowngradeModalWindow {
                 command,
                 run_in_terminal,
                 copied,
+                starting,
             } => {
                 let command = command.clone();
                 let copy = self.button(
@@ -587,6 +630,7 @@ impl DowngradeModalWindow {
                         if let DowngradeStep::Command { copied, .. } = &mut this.step {
                             *copied = true;
                         }
+                        this.fit.refit();
                         cx.notify();
                     },
                     cx,
@@ -595,11 +639,18 @@ impl DowngradeModalWindow {
                 let run = run_in_terminal.clone().map(|id| {
                     self.button(
                         "downgrade-run-in-terminal",
-                        "Run in terminal",
+                        if *starting {
+                            "Opening…"
+                        } else {
+                            "Run in terminal"
+                        },
                         Primary,
-                        false,
-                        move |this, window, cx| {
-                            window.remove_window();
+                        *starting,
+                        move |this, _, cx| {
+                            if let DowngradeStep::Command { starting, .. } = &mut this.step {
+                                *starting = true;
+                            }
+                            cx.notify();
                             let (id, version) = (id.clone(), version.clone());
                             this.ask(DowngradeCommand::RunInTerminal { id, version }, cx);
                         },

@@ -9594,6 +9594,8 @@
  "Your chats and projects stay.": "チャットとプロジェクトは残ります。",
  "Your chats and projects stay. What runs in your chats goes on.": "チャットとプロジェクトは残ります。チャットで実行中のものも続きます。",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "チャットとプロジェクトは残ります。ターミナルは動き続けます。ネイティブチャットは、次に書き込むまでスリープします。",
+ "Native chats working now: {count}. They stop, and go on when you write in them.": "作業中のネイティブチャット: {count}。いったん止まり、書き込むと続きから再開します。",
+ "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "実行する前に、動作中のネイティブチャットをスリープしてください。そうしないと、古いバージョンでは一度スリープするまでメッセージを受け取りません。",
  "Your data couldn't be copied first.": "先にデータをコピーできませんでした。",
  "Your data is copied": "データをコピーしました",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "データをコピーしました。ターミナルでこのコマンドを実行してください。そのあと Ghostex が自動で開き直します。",

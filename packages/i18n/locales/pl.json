@@ -9590,6 +9590,8 @@
  "Your chats and projects stay.": "Twoje czaty i projekty zostają.",
  "Your chats and projects stay. What runs in your chats goes on.": "Twoje czaty i projekty zostają. To, co działa w czatach, działa dalej.",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Twoje czaty i projekty zostają. Terminale działają dalej. Czaty natywne zasypiają, dopóki w nich nie napiszesz.",
+ "Native chats working now: {count}. They stop, and go on when you write in them.": "Czaty natywne, które teraz pracują: {count}. Zatrzymają się i ruszą dalej, gdy w nich napiszesz.",
+ "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "Przed uruchomieniem uśpij działające czaty natywne. Inaczej w starszej wersji nie przyjmą wiadomości, dopóki raz ich nie uśpisz.",
  "Your data couldn't be copied first.": "Nie udało się najpierw skopiować Twoich danych.",
  "Your data is copied": "Twoje dane są skopiowane",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Twoje dane są skopiowane. Uruchom to polecenie w terminalu. Potem Ghostex sam otworzy się ponownie.",

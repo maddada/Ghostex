@@ -34,6 +34,8 @@ const AGENT_START_TIMEOUT: Duration = Duration::from_secs(60);
 const STORY_AFTER: Duration = Duration::from_millis(1500);
 /// Another window (first-run setup, a crash report) goes first.
 const STORY_LOOKS_AGAIN: Duration = Duration::from_secs(3);
+/// How old the number of working Native chats may be.
+const WORKING_CHATS_EVERY: Duration = Duration::from_secs(3);
 /// The report that waits gets a moment for the network to come up.
 const KEPT_REPORTS_AFTER: Duration = Duration::from_secs(20);
 
@@ -45,6 +47,8 @@ pub(crate) struct DowngradeUnderWay {
     note: Option<ReportNote>,
     versions: Vec<DowngradeVersion>,
     cancel: Option<Arc<AtomicBool>>,
+    /// Counts the working Native chats while the versions are shown.
+    counting: Option<gpui::Task<()>>,
 }
 
 impl GhostexGpuiApp {
@@ -105,9 +109,7 @@ impl GhostexGpuiApp {
                         }
                     }
                     DowngradeCommand::RunInTerminal { id, version } => {
-                        app.leave_downgrade(cx);
-                        let args = Some(json!({ "version": version }));
-                        app.gx_store_open_shown_command_terminal(None, id, args, cx);
+                        app.run_downgrade_in_terminal(id, version, cx)
                     }
                 });
                 app.open_native_app_modal(
@@ -258,6 +260,7 @@ impl GhostexGpuiApp {
                         let first = catalog.default_selection().map(str::to_string);
                         let rows = catalog.versions.iter().map(version_row).collect();
                         app.downgrade.versions = catalog.versions;
+                        app.count_working_chats(cx);
                         (Versions::Here(rows), first)
                     }
                     Err(error) => (Versions::Failed(in_words(&error)), None),
@@ -267,6 +270,57 @@ impl GhostexGpuiApp {
                     cx,
                     |view: &mut DowngradeModalWindow, _, cx| view.set_versions(versions, first, cx),
                 );
+            });
+        })
+        .detach();
+    }
+
+    /// Tells the window how many Native chats work, until it is gone.
+    fn count_working_chats(&mut self, cx: &mut Context<Self>) {
+        let counting = cx.spawn(async move |this, cx| {
+            loop {
+                let shown = this.update(cx, |app, cx| {
+                    app.update_native_app_modal(
+                        GpuiAppModalKind::Downgrade,
+                        cx,
+                        |view: &mut DowngradeModalWindow, _, _| view.shows_versions(),
+                    )
+                });
+                let Ok(Some(shown)) = shown else {
+                    return;
+                };
+                if shown {
+                    let working = cx
+                        .background_executor()
+                        .spawn(async move { working_native_chats() })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.update_native_app_modal(
+                            GpuiAppModalKind::Downgrade,
+                            cx,
+                            |view: &mut DowngradeModalWindow, _, cx| view.set_working(working, cx),
+                        )
+                    });
+                }
+                cx.background_executor().timer(WORKING_CHATS_EVERY).await;
+            }
+        });
+        self.downgrade.counting = Some(counting);
+    }
+
+    /// A package install: the Native chats sleep first, up to ten seconds, then the command opens
+    /// in a terminal of its own.
+    fn run_downgrade_in_terminal(&mut self, id: String, version: String, cx: &mut Context<Self>) {
+        let asleep = cx.background_executor().spawn({
+            let version = version.clone();
+            async move { sleep_running_native_chats_best_effort(&version) }
+        });
+        cx.spawn(async move |this, cx| {
+            asleep.await;
+            let _ = this.update(cx, |app, cx| {
+                app.leave_downgrade(cx);
+                let args = Some(json!({ "version": version }));
+                app.gx_store_open_shown_command_terminal(None, id, args, cx);
             });
         })
         .detach();
@@ -362,6 +416,7 @@ impl GhostexGpuiApp {
                 command,
                 run_in_terminal: run_in_terminal_id,
                 copied: false,
+                starting: false,
             },
             DowngradeEvent::Failed(error) => {
                 note("failed", json!({ "to": to, "why": format!("{error:?}") }));

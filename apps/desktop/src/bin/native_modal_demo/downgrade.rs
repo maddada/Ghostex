@@ -90,6 +90,7 @@ fn first_step(state: &str) -> DowngradeStep {
             command: "sudo dnf downgrade -y https://github.com/maddada/Ghostex/releases/download/v15.1.0/ghostex-15.1.0.x86_64.rpm".to_string(),
             run_in_terminal: Some("linuxGoBack".to_string()),
             copied: false,
+            starting: false,
         },
         "failed" => DowngradeStep::Failed {
             to: "15.1.0".to_string(),

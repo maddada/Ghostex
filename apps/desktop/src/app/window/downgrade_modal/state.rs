@@ -23,7 +23,7 @@ pub(crate) enum DowngradeCommand {
     Start(String),
     /// Stop a downgrade that is still copying or downloading.
     Cancel,
-    /// Close, and open a terminal with that shown command for `version`.
+    /// Open a terminal with that shown command for `version`, and close.
     RunInTerminal {
         id: String,
         version: String,
@@ -110,6 +110,8 @@ pub(crate) enum DowngradeStep {
         command: String,
         run_in_terminal: Option<String>,
         copied: bool,
+        /// Run in terminal was pressed; the terminal opens once the Native chats sleep.
+        starting: bool,
     },
     Failed {
         to: String,
@@ -153,6 +155,8 @@ pub(crate) struct DowngradeModalWindow {
     pub(super) shows_sent: bool,
     pub(super) versions: Versions,
     pub(super) picked: Option<String>,
+    /// Native chats in the middle of an answer right now.
+    pub(super) working: usize,
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -235,6 +239,7 @@ impl DowngradeModalWindow {
             shows_sent: false,
             versions: Versions::Loading,
             picked: None,
+            working: 0,
             fit: ModalFit::any_blocks(),
             focus_handle,
             _subscriptions: subscriptions,
@@ -291,6 +296,19 @@ impl DowngradeModalWindow {
         self.picked = still_there.or(first.filter(|first| self.usable(first)));
         self.fit.refit();
         cx.notify();
+    }
+
+    /// Whether the number of working Native chats is on screen or could be.
+    pub(crate) fn shows_versions(&self) -> bool {
+        matches!(self.step, DowngradeStep::Version(_))
+    }
+
+    pub(crate) fn set_working(&mut self, working: usize, cx: &mut Context<Self>) {
+        if self.working != working {
+            self.working = working;
+            self.fit.refit();
+            cx.notify();
+        }
     }
 
     fn usable(&self, version: &str) -> bool {
