@@ -122,7 +122,16 @@ impl GhostexGpuiApp {
             self.refresh_gpui_app_modal_gxserver_hydrate(cx);
             return;
         }
-        self.app_modal_gxserver_hydrate = Some(hydrate.clone());
+        // One gxserver didn't answer isn't kept: what was read before stays, and with nothing read
+        // before, the next that needs it reads again.
+        let hydrate = if hydrate.answered {
+            self.app_modal_gxserver_hydrate = Some(hydrate.clone());
+            hydrate
+        } else if let Some(held) = &self.app_modal_gxserver_hydrate {
+            held.for_project(hydrate.active_project_id)
+        } else {
+            hydrate
+        };
         match std::mem::take(&mut self.app_modal_gxserver_hydrate_resend) {
             GpuiAppModalHydrateResend::Idle => {}
             GpuiAppModalHydrateResend::Waiting { sent, stale: true } => {

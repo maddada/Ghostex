@@ -288,11 +288,30 @@ pub(super) fn server_links_section(
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
-    let mut rows: Vec<AnyElement> = link_rows(tab, t, None, cx)?
-        .into_iter()
-        // The row's own 4px and these make the rows' side space.
-        .map(|row| div().px(px(16.0)).py(px(6.0)).child(row).into_any_element())
-        .collect();
+    // The row's own 4px and these make the rows' side space.
+    let spaced = |row: AnyElement| div().px(px(16.0)).py(px(6.0)).child(row).into_any_element();
+    let view = tab.server_links.get("");
+    let known =
+        view.is_some_and(|view| !view.rows.is_empty() || (view.loaded && view.unread.is_none()));
+    let mut rows: Vec<AnyElement> = if known || !tab.rpc_available(cx) {
+        link_rows(tab, t, None, cx)?
+            .into_iter()
+            .map(spaced)
+            .collect()
+    } else {
+        // Nothing where there was none the last time.
+        let count = tab.store.read(cx).skeleton_rows(LINKED, 0);
+        let likely = read_rows(&json!({ "links": [{ "state": "linked" }] }));
+        likely
+            .iter()
+            .cycle()
+            .take(count)
+            .map(|row| {
+                let row = link_row(t, &LinksView::default(), Off::No, row, None, None, cx);
+                two_lines_coming(t, spaced(row))
+            })
+            .collect()
+    };
     let error = tab
         .server_links
         .get(&key(None))

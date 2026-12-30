@@ -84,6 +84,8 @@ pub(crate) struct YourDevices {
     pub(crate) below: Vec<AnyElement>,
     /// Windows over the page.
     pub(crate) dialogs: Vec<AnyElement>,
+    /// Why these parts couldn't be read, for the room of the grey line under the page's title.
+    pub(crate) unread: Option<AnyElement>,
 }
 
 /// A computer that can open this one: its pairing here.
@@ -237,7 +239,10 @@ impl RemoteTab {
             ..windows
         };
         let rpc = self.rpc_available(cx);
-        let mut parts = YourDevices::default();
+        let mut parts = YourDevices {
+            unread: self.unread_line_of(SettingsTabId::Remote, &t, cx),
+            ..YourDevices::default()
+        };
         let (above, rest) = self.what_needs_you(&t, rpc, cx);
         parts.above = above;
         // The browser has no list of its own, and changes no saved computer.
@@ -295,28 +300,27 @@ impl RemoteTab {
             .into_any_element()
     }
 
-    /// What needs the user: what stands on top of the page, and the rest with its names. Only what
-    /// was known at the first drawing is on top, because later it would push the page down.
+    /// What needs the user: what stands on top of the page, and the rest. Only what was known at the
+    /// first drawing is on top, because later it would push the page down.
     fn what_needs_you(
         &mut self,
         t: &RemoteTokens,
         rpc: bool,
         cx: &mut Context<Self>,
-    ) -> (Vec<AnyElement>, Vec<(&'static str, AnyElement)>) {
+    ) -> (Vec<AnyElement>, Vec<AnyElement>) {
         let needed = self.waiting_parts(t, rpc, cx);
         let knows = self.knows_its_devices(cx);
-        let names = || needed.iter().map(|(what, _)| *what).collect::<Vec<_>>();
-        if self.on_top.is_none() {
-            self.on_top = Some(if knows { names() } else { Vec::new() });
-        }
-        if self.under_the_phones.is_none() && (knows || self.access_error.is_some()) {
-            self.under_the_phones = Some(names());
-        }
-        let on_top = self.on_top.clone().unwrap_or_default();
+        let on_top = self.on_top.get_or_insert_with(|| {
+            let known = needed.iter().filter(|_| knows);
+            known.map(|(what, _)| *what).collect()
+        });
         let (above, rest): (Vec<_>, Vec<_>) = needed
             .into_iter()
             .partition(|(what, _)| on_top.contains(what));
-        (above.into_iter().map(|(_, part)| part).collect(), rest)
+        let parts = |list: Vec<(&'static str, AnyElement)>| -> Vec<AnyElement> {
+            list.into_iter().map(|(_, part)| part).collect()
+        };
+        (parts(above), parts(rest))
     }
 
     /// The phones and what follows them. `rest` is what needs the user and isn't on top;
@@ -325,26 +329,20 @@ impl RemoteTab {
         &mut self,
         t: &RemoteTokens,
         rpc: bool,
-        rest: Vec<(&'static str, AnyElement)>,
+        rest: Vec<AnyElement>,
         computers: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut parts = Vec::new();
+        paired_devices::remember_how_many(self, cx);
         parts.extend(self.phones_section(t, rpc, cx));
-        // How long the lists are is known only then, and what stands under one would move.
-        let Some(known) = self.under_the_phones.clone() else {
-            return parts;
-        };
-        let (known, late): (Vec<_>, Vec<_>) =
-            rest.into_iter().partition(|(what, _)| known.contains(what));
-        parts.extend(known.into_iter().map(|(_, part)| part));
         if computers {
             parts.extend(self.computers_let_in_section(t, rpc, cx));
         }
         parts.extend(super::server_links::server_links_section(self, t, cx));
         parts.extend(self.screen_section(t, cx));
         // What comes while the page is open stands at its end.
-        parts.extend(late.into_iter().map(|(_, part)| part));
+        parts.extend(rest);
         parts
     }
 

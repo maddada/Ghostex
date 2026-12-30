@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 #[cfg(not(ghostex_web))]
 use crate::app::owner_security::re_added::{first_server_id, note_key};
 use crate::app::window::settings_modal::{
+    fields::steady::unread_line,
     model::SettingsTabId,
     page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH},
+    palette::SettingsPalette,
     shell::BODY_PADDING,
 };
 use crate::{GhostexGpuiApp, app::helpers::*};
@@ -120,6 +122,20 @@ pub(crate) struct Checks {
     warned: std::cell::Cell<Option<bool>>,
     /// Devices opened then and knew nothing yet; none once the page is drawn.
     waits_since: Option<web_time::Instant>,
+    /// The list was drawn from an answer since the page opened. Until then it is a skeleton.
+    list_stands: std::cell::Cell<bool>,
+}
+
+/// What of the page is still to come.
+#[derive(Clone, Copy)]
+#[cfg_attr(ghostex_web, allow(dead_code))]
+struct Waits {
+    /// The map and the list.
+    page: bool,
+    /// The list's last rows.
+    rows: bool,
+    /// Everything answered, so the list has all its rows.
+    whole: bool,
 }
 
 /// The place of `key` in `order`, a new one at its end.
@@ -134,16 +150,29 @@ fn place_in(order: &std::cell::RefCell<Vec<String>>, key: &str) -> usize {
 /// How long the page waits for what this computer knows before it draws what is there.
 const WAITS_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// How long what stands under the list of computers waits for the list's last rows: a removed
-/// computer and one that is let in come with later answers, and would push it down.
+/// How long the list of computers keeps the room of its last rows: a removed computer and one that is
+/// let in come with later answers, and would push what stands under the list down.
 const LIST_GROWS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// What still waits, `waited` after the page opened: the whole page, and what stands under its list.
+/// What still waits, `waited` after the page opened: the map and the list, and the list's last rows.
 /// `any`: something is known of the computers; `all`: everything is; `failed`: a read did.
 fn still_waits(any: bool, all: bool, failed: bool, waited: std::time::Duration) -> (bool, bool) {
     let page = !any || (!all && waited < WAITS_FOR);
     (page, page || (!all && !failed && waited < LIST_GROWS_FOR))
 }
+
+/// Why this computer's own report can't be drawn; none while it can, or is still to come.
+fn no_own_report(c: &Checks) -> Option<&str> {
+    match &c.reports.first()?.1 {
+        Err(reason) => Some(reason),
+        Ok(data) => {
+            let own = rows(data).first().filter(|own| own["kind"] == "local");
+            (data["schemaVersion"] != 1 || own.is_none()).then_some(NO_REPORT)
+        }
+    }
+}
+
+const NO_REPORT: &str = "No report. Check the connection and Ghostex version on this computer.";
 
 /// The message a computer sends while another check is still running there: not a failure.
 const BUSY_ELSEWHERE: &str = "Checks already running. Try again shortly.";
@@ -301,13 +330,10 @@ impl GhostexGpuiApp {
         }
     }
     /// Whether the page still waits for what this computer knows by itself: its saved computers,
-    /// the group and its phones. So all of it is drawn in one go, and in its place. Then the same
-    /// for what stands under the list ([`still_waits`]).
-    fn waits_for_this_computer(&mut self, cx: &mut Context<Self>) -> (bool, bool) {
+    /// the group and its phones. So all of it is drawn in one go, and in its place ([`still_waits`]).
+    /// A first read that failed leaves the skeletons.
+    fn waits_for_this_computer(&mut self, cx: &mut Context<Self>) -> Waits {
         let checks = &mut self.native_sidebar.checks;
-        let Some(since) = checks.waits_since else {
-            return (false, false);
-        };
         #[cfg(not(ghostex_web))]
         let group = checks.mesh.shown.is_some();
         #[cfg(ghostex_web)]
@@ -315,11 +341,64 @@ impl GhostexGpuiApp {
         let view = checks.controls.view.as_ref();
         let all = group && view.is_none_or(|view| view.read(cx).knows_its_devices(cx));
         let failed = view.is_some_and(|view| view.read(cx).could_not_ask());
-        let waits = still_waits(!checks.reports.is_empty(), all, failed, since.elapsed());
-        if !waits.1 {
+        let unread = no_own_report(checks).is_some();
+        let any = !checks.reports.is_empty();
+        let (page, rows) = checks.waits_since.map_or((false, false), |since| {
+            still_waits(any, all, failed, since.elapsed())
+        });
+        if !rows {
             checks.waits_since = None;
         }
-        waits
+        Waits {
+            page: page || !any || (unread && !checks.list_stands.get()),
+            rows,
+            whole: any && all && !failed && !unread,
+        }
+    }
+
+    /// The computers the app knows by itself, before anything answers: this one, then the saved ones.
+    fn known_computers(&self) -> Vec<Computer> {
+        let mut known = vec![Computer {
+            id: ghostex_gx_core::LOCAL_MACHINE_ID.to_owned(),
+            name: crate::host_name::local_computer_name(),
+        }];
+        for one in removal::saved() {
+            let id = one["id"].as_str().filter(|id| !id.is_empty());
+            if let Some(id) = id.filter(|id| !self.is_this_computer(id)) {
+                known.push(Computer {
+                    id: id.to_owned(),
+                    name: device_name(&one).to_owned(),
+                });
+            }
+        }
+        known
+    }
+
+    /// Why the page couldn't be read, with Try again, for the room of the grey line under its title.
+    /// What it would have brought stays a skeleton.
+    fn page_unread(
+        &self,
+        of_the_phones: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let checks = &self.native_sidebar.checks;
+        // A page that is there already says nothing of a check that only came too early.
+        let too_early = |why: &str| why == BUSY_ELSEWHERE && checks.list_stands.get();
+        let Some(why) = no_own_report(checks).filter(|why| !too_early(why)) else {
+            return of_the_phones;
+        };
+        let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        Some(unread_line(
+            &p,
+            "devices-page-unread",
+            why,
+            checks.busy,
+            |app: &mut Self, _, cx| {
+                app.native_sidebar.checks.quiet_followup = true;
+                app.request_device_checks(false, cx);
+            },
+            cx,
+        ))
     }
 
     /// Says what came of a click over the window, where it moves nothing on the page.
@@ -428,8 +507,7 @@ impl GhostexGpuiApp {
                         } else if e.code.as_deref() == Some("requestTimeout") {
                             "The check timed out. Try again.".to_string()
                         } else {
-                            "No report. Check the connection and Ghostex version on this computer."
-                                .to_string()
+                            NO_REPORT.to_string()
                         }
                     });
                     (name, result)
@@ -582,7 +660,7 @@ impl GhostexGpuiApp {
             .unwrap_or_default();
         parts.dialogs.extend(self.removal_dialog(window, cx));
         self.say_what_came_of_it(cx);
-        let (waits, under_the_list_waits) = self.waits_for_this_computer(cx);
+        let waits = self.waits_for_this_computer(cx);
         #[cfg(not(ghostex_web))]
         if self.native_sidebar.checks.air {
             return self.air_computers(waits, parts.dialogs, window, cx);
@@ -626,10 +704,15 @@ impl GhostexGpuiApp {
             }
         }
         let trouble = !failures(checks).is_empty();
+        let unread = self.page_unread(parts.unread, cx);
         // What needs the user, then the map with the computers under it.
         let mut top = vec![
-            controls::page_head(SettingsTabId::Remote, Some(self.devices_actions(cx)))
-                .into_any_element(),
+            controls::page_head(
+                SettingsTabId::Remote,
+                Some(self.devices_actions(cx)),
+                unread,
+            )
+            .into_any_element(),
         ];
         top.extend(parts.above);
         if checks.legend {
@@ -641,28 +724,23 @@ impl GhostexGpuiApp {
                     .into_any_element(),
             );
         }
-        if waits {
-            top.push(network::waiting_map(checks, removal::saved().len() + 1));
-        } else if !locals.is_empty() {
-            top.push(network(&edges, checks, self, cx).into_any_element());
-        }
+        top.push(if waits.page || locals.is_empty() {
+            network::waiting_map(checks, self)
+        } else {
+            network(&edges, checks, self, cx).into_any_element()
+        });
         if show_card {
             checks.scroll.scroll_to_top_of_item(top.len());
         }
         let mut body = v_flex().w_full().gap(px(24.));
         #[cfg(not(ghostex_web))]
         {
-            body = body.child(if waits {
-                self.waiting_list(removal::saved().len() + 1, cx)
-            } else {
-                self.computer_list(checks, cx)
-            });
+            body = body.child(self.computer_list(checks, waits, cx));
             parts.dialogs.extend(self.mesh_dialog(window, cx));
         }
         // What a click on the map or in ⋯ adds comes last: the page scrolls to its end for it.
         body = body
-            // Under a list that is still to come nothing is drawn: it would be pushed down.
-            .children(parts.below.into_iter().filter(|_| !under_the_list_waits))
+            .children(parts.below)
             .children(self.connections_card(checks, cx));
         #[cfg(not(ghostex_web))]
         {
@@ -1541,12 +1619,12 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn what_stands_under_the_list_waits_for_its_last_rows_but_not_for_ever() {
+    fn the_list_keeps_room_for_its_last_rows_but_not_for_ever() {
         let after = Duration::from_secs;
         // Nothing is known yet, then all of it at once.
         assert_eq!(still_waits(false, false, false, after(60)), (true, true));
         assert_eq!(still_waits(true, true, false, after(0)), (false, false));
-        // The group takes longer than the page waits: the list is there, the phones come after it.
+        // The group takes longer than the page waits: the list is there, with room at its end.
         assert_eq!(still_waits(true, false, false, after(1)), (true, true));
         assert_eq!(still_waits(true, false, false, after(4)), (false, true));
         assert_eq!(still_waits(true, false, false, after(10)), (false, false));

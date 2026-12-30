@@ -164,7 +164,8 @@ fn the_first_visit_begins_with_the_sidebars_accounts(cx: &mut TestAppContext) {
         assert!(page.never_read(cx));
         let known = page.sidebar_accounts(cx);
         assert_eq!(known.accounts()[0].id(), "a");
-        page.rows_to_come(&known, cx).of("claude")
+        // In Needs you or in its own list, by what another test on this thread remembered.
+        page.rows_to_come(&known, cx).all()
     };
     assert_eq!(page.read_with(cx, to_come), 1);
     // A failed read leaves it as it is.

@@ -4,6 +4,7 @@
 use super::super::super::fields::{keep_answer, last_answer, move_index};
 use super::super::super::store::store_gxserver_rpc;
 use super::AgentsTab;
+use super::kept_list::forget_saved_texts;
 use super::model::{
     AgentButton, agents_from_hud, agents_known_first, merge_ids, reconcile_draft_ids,
 };
@@ -117,6 +118,7 @@ impl AgentsTab {
                                 .find(|agent| &agent.agent_id == agent_id)
                                 .is_some_and(|agent| agent.enabled != *enabled)
                         });
+                        forget_saved_texts(&mut page.inline_committed, roster);
                         page.roster = Some(known.agents.clone());
                         page.agent_model_pins = known.pins.clone();
                         page.roster_fresh = true;
