@@ -838,7 +838,10 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
 
     // It is still marked there, and what waits behind it goes on.
     let parcel = old.pack(&here, &new);
-    let there = key(&place(&new.receive(&parcel).expect("received")));
+    let on = place(&new.receive(&parcel).expect("received"));
+    let secret = old.let_go(&parcel, &on).expect("the key");
+    new.open(&parcel, &secret).expect("open");
+    let there = key(&on);
     assert_eq!(marked(&new, &there), ["Order the glass"]);
     let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
     let next = queue.expect("queue").deliverable_head().cloned();
