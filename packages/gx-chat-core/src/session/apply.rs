@@ -119,6 +119,9 @@ pub fn apply_state_frame(
     if let Some(pills) = frame.state.quote_pills {
         state.session.quote_pills = pills;
     }
+    if let Some(paused) = frame.state.queue_paused {
+        state.session.queue_paused = paused;
+    }
     if let Some(queued) = frame.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;
         state.session.switch_to_native_wait = frame.state.switch_to_native_wait.clone();
@@ -303,6 +306,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
             // until the next frame. Another agent leaves it unknown until gxserver says.
             session.non_cli_mode = None;
             session.quote_pills = false;
+            session.queue_paused = false;
             session.switch_to_native_queued = false;
             session.switch_to_native_wait = None;
             *session.later_question_ids = Vec::new();
@@ -923,6 +927,9 @@ pub fn apply_authoritative(
     }
     if let Some(pills) = result.state.quote_pills {
         state.session.quote_pills = pills;
+    }
+    if let Some(paused) = result.state.queue_paused {
+        state.session.queue_paused = paused;
     }
     if let Some(queued) = result.state.switch_to_native_queued {
         state.session.switch_to_native_queued = queued;

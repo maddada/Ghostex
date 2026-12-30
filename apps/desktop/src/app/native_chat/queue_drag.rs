@@ -114,6 +114,11 @@ impl QueueDrag {
         !self.places.is_empty()
     }
 
+    /// Whether a row is pressed, dragged or still gliding: its list must stay on screen.
+    pub(super) fn in_hand(&self) -> bool {
+        self.hold.is_some() || self.running()
+    }
+
     /// Whether the rows need the next frame without the pointer moving.
     pub(super) fn needs_frame(&self) -> bool {
         self.landing.is_some()

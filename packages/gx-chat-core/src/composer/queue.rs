@@ -331,6 +331,8 @@ pub fn queue_capabilities(
         // Editing a row is a remove plus a re-queue, so it needs both endpoints.
         can_edit: gate(transport.remove_queued_prompt) && gate(transport.queue_prompt),
         can_queue: gate(transport.queue_prompt),
+        // Filled by `composer::document::queue` from `SessionState::queue_paused`.
+        can_stash: false,
         can_remove: gate(transport.remove_queued_prompt),
         can_reorder: gate(transport.reorder_queue),
         can_retry: gate(transport.update_queued_prompt),

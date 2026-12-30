@@ -66,10 +66,12 @@ impl NativeChatView {
             return;
         }
         let requested = mode;
+        let stash = mode == "stash";
         let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
             "sendNow" => ("send", false),
             "interrupt" => ("send", true),
+            "stash" => ("queue", false),
             mode => (mode, false),
         };
         // One line per send, always kept (send_watch.rs).
@@ -119,6 +121,9 @@ impl NativeChatView {
         if self.draft.trim().is_empty() && !pictures && !starting_coordinator {
             return;
         }
+        if stash && self.snapshot["queue"]["capabilities"]["canStash"] != true {
+            return;
+        }
         if mode != "send" && self.snapshot["queue"]["capabilities"]["canQueue"] != true {
             return;
         }
@@ -135,12 +140,13 @@ impl NativeChatView {
             self.ensure_input(window, cx);
             return;
         }
-        // Text that looks like a key waits for a second Send (secret_send_warning.rs).
-        if self.hold_secret_like_send(cx) {
+        // Text that looks like a key waits for a second Send (secret_send_warning.rs); Stash only
+        // saves the message paused locally and never sends it to the agent yet.
+        if !stash && self.hold_secret_like_send(cx) {
             return;
         }
         // Long chats whose prompt cache expired offer to compact first (compact_prompt.rs, Q4396).
-        if requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
+        if !stash && requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
             return;
         }
         let next_id = match crate::app::helpers::gpui_random_uuid_string() {
@@ -193,7 +199,10 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
-        let unsend_ms = super::unsend::wait_ms();
+        if stash {
+            submission["paused"] = json!(true);
+        }
+        let unsend_ms = if stash { 0 } else { super::unsend::wait_ms() };
         submission["unsendMs"] = json!(unsend_ms);
         // Whoever has Unsend on is asked about it once, after a few of these (native_sidebar/unsend_card.rs).
         if unsend_ms > 0
@@ -216,7 +225,7 @@ impl NativeChatView {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.emit(super::state::NativeChatEvent::DraftState(true));
-        if send_now || interrupt || self.snapshot["sendWillQueue"] != true {
+        if !stash && (send_now || interrupt || self.snapshot["sendWillQueue"] != true) {
             self.follow_tail_for_send(mode);
         }
         if let Some(target) = pending_target
@@ -315,7 +324,9 @@ impl NativeChatView {
         // A message left the chat box: an open secret card takes the keyboard back (secret_request.rs).
         self.return_keyboard_to_card(window, cx);
         // The sidebar's star request counts sent prompts (native_sidebar/github_star.rs).
-        crate::app::native_sidebar::github_star::note_prompt_sent();
+        if !stash {
+            crate::app::native_sidebar::github_star::note_prompt_sent();
+        }
         // The box is empty now: the view watches the message until the core has it.
         self.watch_send(send_request_id, submission, cx);
     }

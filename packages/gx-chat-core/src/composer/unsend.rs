@@ -313,6 +313,11 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
     {
         return false;
     }
+    // Stash puts the message straight into the queue paused; it never sends to the agent, so it
+    // does not wait out Unsend.
+    if action.kind == ActionKind::Queue && flag(action, "paused") {
+        return false;
+    }
     !images.is_empty()
         || attaching
         || action.kind == ActionKind::Compact
@@ -734,10 +739,27 @@ pub fn send_now(
     context: &ChatContext,
     message: Option<&str>,
 ) -> Vec<Effect> {
-    // Paused while its picture was on its way, it is not paused any more. The ones before it stay so.
-    if let Some(at) = message.and_then(|message| position(state, message)) {
-        let id = state.composer.unsend.waiting[at].id.clone();
-        crate::composer::queue_early::resume_waiting(state, &id);
+    // Paused while its picture was on its way, it is not paused any more. A single row's press
+    // leaves earlier rows paused; SendWaitingNow (no name) sends everything that waits.
+    match message {
+        Some(message) => {
+            if let Some(at) = position(state, message) {
+                let id = state.composer.unsend.waiting[at].id.clone();
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
+        None => {
+            let ids: Vec<String> = state
+                .composer
+                .unsend
+                .waiting
+                .iter()
+                .map(|waiting| waiting.id.clone())
+                .collect();
+            for id in ids {
+                crate::composer::queue_early::resume_waiting(state, &id);
+            }
+        }
     }
     end_wait(state, context, message)
 }

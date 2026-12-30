@@ -55,6 +55,10 @@ pub struct SessionState {
     /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
     /// a frame says so, which an older gxserver never does.
     pub quote_pills: bool,
+    /// True when this computer's gxserver honours `paused: true` on `queueSessionChatPrompt`
+    /// (Stash, Q3826) and keeps a queued row's pictures on `removeSessionChatQueuedPrompt` with
+    /// `edit: true`. False until a frame says so, which an older gxserver never does.
+    pub queue_paused: bool,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     pub switch_to_native_queued: bool,
     /// What that queued switch waits on, as gxserver words it (`"reply"`, `"background"`,
@@ -290,6 +294,7 @@ impl Default for SessionState {
             connectors_reload: Default::default(),
             non_cli_mode: None,
             quote_pills: false,
+            queue_paused: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,
