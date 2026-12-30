@@ -530,7 +530,9 @@ impl NativeChatView {
             "work-dock-head-more",
             "More Inbox actions",
             rows,
-            200.0,
+            // The most it may take: the menu is as narrow as its words (`fit_width`), which are
+            // longer in other languages.
+            320.0,
             p,
             cx,
         ))

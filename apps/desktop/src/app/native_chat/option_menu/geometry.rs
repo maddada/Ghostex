@@ -97,8 +97,7 @@ fn snooze_picker_width(rows: &[Value]) -> Option<f32> {
 
 /// The width a panel needs for its rows' hotkeys (`detail`): a fixed panel width was sized for the
 /// macOS glyphs, and Windows spells a chord out (`Ctrl+Alt+Shift+F`), which ran into the labels.
-/// A row with an (i) beside its name gets its whole name too (Mark everything as read was cut in the
-/// Inbox's ⋯). Never narrower than `width`.
+/// Never narrower than `width`.
 pub(super) fn width_for_details(
     rows: &[Value],
     width: f32,
@@ -110,7 +109,7 @@ pub(super) fn width_for_details(
     }
     let detailed: Vec<Value> = rows
         .iter()
-        .filter(|row| row["detail"].is_string() || row["infoCard"] == "beside")
+        .filter(|row| row["detail"].is_string())
         .cloned()
         .collect();
     if detailed.is_empty() {
