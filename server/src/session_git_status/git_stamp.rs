@@ -1163,12 +1163,16 @@ pub(crate) fn set_working_worktrees(roots: HashSet<PathBuf>) {
     }
 }
 
-/// Whether `worktree_root` currently has an actively working agent or just finished a turn.
-pub(crate) fn repo_has_working_session(worktree_root: &Path) -> bool {
-    if working_worktrees()
+/// Whether an agent works in `worktree_root` right now.
+pub(crate) fn repo_has_working_agent(worktree_root: &Path) -> bool {
+    working_worktrees()
         .read()
         .is_ok_and(|set| set.contains(worktree_root))
-    {
+}
+
+/// Whether `worktree_root` currently has an actively working agent or just finished a turn.
+pub(crate) fn repo_has_working_session(worktree_root: &Path) -> bool {
+    if repo_has_working_agent(worktree_root) {
         return true;
     }
     invalidation_state().lock().is_ok_and(|state| {

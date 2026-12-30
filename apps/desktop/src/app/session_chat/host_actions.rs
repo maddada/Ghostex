@@ -458,51 +458,12 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        // The coordinator board's view switch (native_chat/coordinator_board/): the Board pill
-        // opens that view until it is switched again, on every chat and every computer.
-        if action == "setCoordinatorBoardView" {
-            if let Some(view) = message
-                .get("view")
-                .and_then(serde_json::Value::as_str)
-                .filter(|view| matches!(*view, "list" | "columns"))
-            {
-                self.handle_gpui_app_modal_update_settings_patch_message(
-                    &serde_json::json!({
-                        "patch": { "coordinatorBoardView": view },
-                        "source": "chat:coordinatorBoard",
-                        "type": "updateSettingsPatch",
-                    }),
-                    cx,
-                );
-            }
-            return;
-        }
-        // The columns the coordinator board's columns view keeps collapsed to their strip
-        // (native_chat/coordinator_board/columns.rs `toggle_board_column`), on every chat and computer.
-        if action == "setCoordinatorBoardCollapsed" {
-            if let Some(columns) = message.get("columns").and_then(serde_json::Value::as_str) {
-                let columns: Vec<&str> = columns
-                    .split(',')
-                    .filter(|id| {
-                        matches!(
-                            *id,
-                            "needs" | "blocked" | "moving" | "hold" | "later" | "done"
-                        )
-                    })
-                    .collect();
-                self.handle_gpui_app_modal_update_settings_patch_message(
-                    &serde_json::json!({
-                        "patch": { "coordinatorBoardCollapsedColumns": columns.join(",") },
-                        "source": "chat:coordinatorBoard",
-                        "type": "updateSettingsPatch",
-                    }),
-                    cx,
-                );
-            }
-            return;
-        }
         if action == "answerOwnerAsk" {
             self.answer_owner_ask_of_chat(session_id, &message, cx);
+            return;
+        }
+        if action == "skipPermissionsOnThisComputer" {
+            self.skip_permissions_on_this_computer(session_id, &message, cx);
             return;
         }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's

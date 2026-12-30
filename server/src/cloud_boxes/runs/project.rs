@@ -38,14 +38,18 @@ pub(super) fn git(folder: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-pub(super) fn of_folder(cwd: &str) -> Answer<Project> {
+fn real_folder(cwd: &str) -> Answer<PathBuf> {
     let cwd = Path::new(cwd);
-    let real = cwd
+    Ok(cwd
         .is_absolute()
         .then(|| std::fs::canonicalize(cwd).ok())
         .flatten()
-        .ok_or("Run this from a project's folder.")?;
-    let mut top = real.clone();
+        .ok_or("Run this from a project's folder.")?)
+}
+
+/// The main folder of the worktree that `real` is in.
+fn top_of(real: &Path) -> Answer<PathBuf> {
+    let mut top = real.to_path_buf();
     // A folder inside a submodule belongs to the project around it.
     loop {
         top = git(&top, &["rev-parse", "--show-toplevel"])
@@ -53,9 +57,19 @@ pub(super) fn of_folder(cwd: &str) -> Answer<Project> {
             .ok_or("This folder isn't a git project. A box gets a project's files through git, so run `git init` here first.")?;
         match git(&top, &["rev-parse", "--show-superproject-working-tree"]) {
             Some(around) if !around.is_empty() => top = PathBuf::from(around),
-            _ => break,
+            _ => return Ok(top),
         }
     }
+}
+
+/// [`Project::worktree`] alone, for half the git calls of [`of_folder`].
+pub(super) fn worktree_of_folder(cwd: &str) -> Answer<PathBuf> {
+    top_of(&real_folder(cwd)?)
+}
+
+pub(super) fn of_folder(cwd: &str) -> Answer<Project> {
+    let real = real_folder(cwd)?;
+    let top = top_of(&real)?;
     let common = git(
         &top,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],

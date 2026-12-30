@@ -16,13 +16,32 @@ use crate::cef::{OffscreenBrowser, OffscreenEvent};
 use futures::StreamExt as _;
 use gpui::{
     App, Bounds, Context, ElementId, Entity, FocusHandle, HitboxBehavior, InteractiveElement as _,
-    IntoElement, KeyUpEvent, ParentElement as _, Pixels, RenderOnce, Styled as _, Subscription,
-    Task, WeakEntity, Window, div, px,
+    IntoElement, KeyUpEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 use serde_json::Value;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
+
+thread_local! {
+    static LIVE_OFFSCREEN_PAGES: RefCell<Vec<WeakEntity<OffscreenPageState>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Closes every live chat extension slot browser after repeated GPU helper crashes so Chromium
+/// stops respawning the crashing helper while keeping the surrounding chat untouched.
+pub(crate) fn pause_all_offscreen_pages(cx: &mut App) {
+    let pages: Vec<WeakEntity<OffscreenPageState>> = LIVE_OFFSCREEN_PAGES.with(|list| {
+        let mut list = list.borrow_mut();
+        list.retain(|page| page.upgrade().is_some());
+        list.clone()
+    });
+    for page in pages {
+        let _ = page.update(cx, |state, cx| state.pause_windowless(cx));
+    }
+}
 
 /// What the page sent (its JSON message), with a handle to answer it.
 pub(crate) type OffscreenMessageHandler =
@@ -116,6 +135,22 @@ impl OffscreenPage {
 
 impl RenderOnce for OffscreenPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if cef::gpu_pages_paused() {
+            let button_id = SharedString::from(format!("{:?}-paused-restart", self.id));
+            return div()
+                .id(self.id)
+                .w_full()
+                .h(self.height)
+                .flex_none()
+                .flex()
+                .rounded(self.corner_radius)
+                .overflow_hidden()
+                .child(crate::app::windowless_switch_back::render_paused_web_page(
+                    SharedString::from(format!("{button_id}-row")),
+                    button_id,
+                ))
+                .into_any_element();
+        }
         let state = window.use_keyed_state(self.id.clone(), cx, OffscreenPageState::new);
         let (focus, frame) = state.update(cx, |state, cx| {
             state.configure(self.url, self.revision, self.theme, self.background, cx);
@@ -132,7 +167,9 @@ impl RenderOnce for OffscreenPage {
             .flex_none()
             .track_focus(&focus)
             .on_key_up(move |event: &KeyUpEvent, _, _| page_key_up(&up, event));
-        page_file_drops(element, &frame).child(page_canvas(state, frame, focus, self.corner_radius))
+        page_file_drops(element, &frame)
+            .child(page_canvas(state, frame, focus, self.corner_radius))
+            .into_any_element()
     }
 }
 
@@ -191,6 +228,20 @@ pub(crate) struct OffscreenPageState {
 
 impl OffscreenPageState {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let entity_id = cx.entity_id();
+        let weak = cx.weak_entity();
+        LIVE_OFFSCREEN_PAGES.with(|list| {
+            let mut list = list.borrow_mut();
+            list.retain(|entry| entry.upgrade().is_some());
+            list.push(weak);
+        });
+        cx.on_release(move |_, _| {
+            LIVE_OFFSCREEN_PAGES.with(|list| {
+                list.borrow_mut()
+                    .retain(|entry| entry.entity_id() != entity_id);
+            });
+        })
+        .detach();
         let (sender, mut receiver) = futures::channel::mpsc::unbounded::<OffscreenEvent>();
         let sink: cef::OffscreenEventSink = Arc::new(move |event| {
             let _ = sender.unbounded_send(event);
@@ -301,6 +352,14 @@ impl OffscreenPageState {
         }
     }
 
+    fn pause_windowless(&mut self, cx: &mut Context<Self>) {
+        self.frame.borrow_mut().set_target(None);
+        self.browser = None;
+        self.size = None;
+        self.waiting = None;
+        cx.notify();
+    }
+
     /// Layout placed the element: make the page, or give it its new size.
     fn place(
         &mut self,
@@ -309,6 +368,9 @@ impl OffscreenPageState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if cef::gpu_pages_paused() {
+            return;
+        }
         let width = bounds.size.width.as_f32().round() as i32;
         let height = bounds.size.height.as_f32().round() as i32;
         if width <= 0 || height <= 0 || self.url.is_empty() {

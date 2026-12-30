@@ -14,6 +14,7 @@ use crate::sidebar_actions::{
     SESSION_ORDER_ALPHABETICAL_ACTION, SESSION_ORDER_CREATED_ACTION, SESSION_ORDER_RECENT_ACTION,
     SWITCH_SIDEBAR_VIEW_ACTION, UNIFIED_GROUP_BY_PROJECT_ACTION, UNIFIED_WORKING_SECTION_ACTION,
 };
+use crate::sidebar_rail::GBOTS_PLACE_LABEL;
 use crate::sidebar_view::tags::{
     normalize_tag_list_items, tag_list_item_filter, tag_list_item_label, tag_presentation,
     TagCatalog, TagListItemKind,
@@ -41,6 +42,9 @@ pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
+/// New Space, while there is none: the desktop makes it in the sidebar's own place
+/// (apps/desktop/src/app/native_sidebar/space_start/).
+pub const NEW_SPACE_ACTION: &str = "newSpace";
 /// Opens the Import Chats window (CDXC:ChatImport).
 pub const IMPORT_CHATS_ACTION: &str = "importChats";
 
@@ -400,6 +404,9 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         let (label, icon) = crate::fold_all::fold_all_look(any_expanded);
         more.push(intent(label, icon, TOGGLE_PROJECTS_ACTION));
     }
+    if input.host.new_space_offered && is_local {
+        more.push(intent("New Space", "stack", NEW_SPACE_ACTION));
+    }
     if !is_local && !lanes {
         more.push(intent("Edit Machine", "pencil", "editMachine"));
     }
@@ -442,6 +449,9 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
             "clock",
             MenuCommand::command(message::open_automations_page()),
         ));
+    }
+    if input.settings.gbots_enabled {
+        more.push(gbots_row(GBOTS_PLACE_LABEL, "ghost", "all"));
     }
     // CDXC:RemotePairing 2026-11-14 DECISION: User, on the Easy Connect page (Q4 "Two items"):
     // separate Connect a Phone and Connect a Computer, here and on Settings > Devices. Connect a
@@ -570,6 +580,9 @@ pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
         .with_hotkey("createSession"),
         intent("Coordinator", COORDINATOR_ICON, NEW_COORDINATOR_ACTION),
     ];
+    if settings.gbots_enabled {
+        rows.push(gbots_row("New GBot…", "ghost", "newGbot"));
+    }
     if !settings.browser_view_tab_hidden {
         rows.push(
             MenuItem::row(
@@ -587,6 +600,12 @@ pub fn new_session_menu(settings: &SidebarSettings) -> Vec<MenuItem> {
         ASK_FOR_PROJECT_ACTION,
     ));
     rows
+}
+
+/// A row for one of the desktop's GBots commands (native_sidebar/gbots_rows.rs).
+fn gbots_row(label: &str, icon: &str, op: &str) -> MenuItem {
+    let command = MenuCommand::host(serde_json::json!({ "type": "gbots", "op": op }));
+    MenuItem::row(label, icon, command)
 }
 
 /// The rail item (`sidebar_rail::RAIL_ITEMS` key) that opens what this More menu row opens, as the row's JSON (`menu_to_json`) has it; `None` for a row the rail can't reach.
@@ -674,6 +693,19 @@ mod tests {
         // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
         assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
         assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");
+    }
+
+    #[test]
+    fn the_menu_offers_a_space_only_while_there_is_none() {
+        let settings = SidebarSettings::default();
+        let (without, _) = page(&settings, &MenuHost::default());
+        assert!(!without.iter().any(|label| label == "New Space"));
+        let host = MenuHost {
+            new_space_offered: true,
+            ..MenuHost::default()
+        };
+        let (with, _) = page(&settings, &host);
+        assert!(with.iter().any(|label| label == "New Space"));
     }
 
     #[test]

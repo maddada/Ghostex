@@ -547,6 +547,17 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        if cef::windowless_pages() && cef::gpu_pages_paused() {
+            if let Some(state) = self
+                .titlebar_extension_popup
+                .as_mut()
+                .filter(|state| state.generation == generation && state.id == id)
+            {
+                state.panel = Some(GpuiTitlebarExtensionPanel::paused(id, cx));
+                cx.notify();
+            }
+            return;
+        }
         let parent_ns_view = self.parent_ns_view;
         let event_handler = self.titlebar_extension_bridge_event_handler(generation, id, cx);
         let app = cx.entity().downgrade();
@@ -618,6 +629,9 @@ impl GhostexGpuiApp {
                 let panel = GpuiTitlebarExtensionPanel::from_browser(id, browser, cx);
                 panel.update(cx, |panel, cx| panel.set_visible(true, cx));
                 state.panel = Some(panel);
+            }
+            Err(_) if cef::windowless_pages() && cef::gpu_pages_paused() => {
+                state.panel = Some(GpuiTitlebarExtensionPanel::paused(id, cx));
             }
             Err(error) => {
                 state.error = Some(format!("The extension panel could not be created: {error}"));

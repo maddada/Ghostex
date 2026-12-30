@@ -13,6 +13,7 @@ use crate::app::window::native_modal_kit::{
     ButtonFills, MODAL_RADIUS_CONTROL, ModalPalette, hsla, neutral_button_fills,
     primary_button_fills_for, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
+use crate::app::window::toast::UndoClock;
 
 /// The key Settings > Hotkeys gives an action, as its button shows it.
 pub(super) fn key_of(hotkey: &str) -> String {
@@ -62,6 +63,8 @@ pub(super) struct RunButton {
     pub(super) menu: bool,
     pub(super) look: Look,
     pub(super) tip: SharedString,
+    /// The countdown along its bottom edge, on an Undo that runs out.
+    clock: Option<UndoClock>,
     off: bool,
 }
 
@@ -74,12 +77,18 @@ impl RunButton {
             menu: false,
             look: Look::Plain,
             tip: SharedString::default(),
+            clock: None,
             off: false,
         }
     }
 
     pub(super) fn icon(mut self, icon: &'static str) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub(super) fn clock(mut self, clock: Option<UndoClock>) -> Self {
+        self.clock = clock;
         self
     }
 
@@ -137,6 +146,7 @@ impl RunButton {
             .h(at(30.0))
             .px(at(11.0))
             .gap(at(7.0))
+            .relative()
             .rounded(at(MODAL_RADIUS_CONTROL))
             .bg(hsla(fills.rest))
             .when(!self.off, |button| {
@@ -161,6 +171,7 @@ impl RunButton {
             .when(self.menu, |button| {
                 button.child(icon_at("titlebar/chevron-down.svg", 13.0, p.muted))
             })
+            .children((self.clock).map(|clock| clock.bar(at(MODAL_RADIUS_CONTROL), hsla(ink))))
             .when(!tip.is_empty(), |button| {
                 button.managed_tooltip_at(gpui_component::Placement::Bottom, move |window, cx| {
                     crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)

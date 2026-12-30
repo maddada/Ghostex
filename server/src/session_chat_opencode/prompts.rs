@@ -39,6 +39,7 @@ pub(crate) fn approval_prompt(permission: &Value) -> SessionChatInteractivePromp
         reason: None,
         summary_cut_at: cut.map(|cut| cut.at),
         summary_omitted_chars: cut.map(|cut| cut.omitted),
+        why: None,
     }
 }
 

@@ -129,7 +129,7 @@ impl IslandsStage {
         let content = self.scene.lanes.tile(tile)?.content().id;
         let body = self.face(content)?.body.as_ref()?;
         let surface = body.page(cx)?.read(cx);
-        let page = surface.browser();
+        let page = surface.browser()?;
         Some(Asked {
             question: page.ask_about_swipe()?,
             page: Rc::downgrade(page),

@@ -110,6 +110,8 @@ impl HeadlessChat {
             items::with_note(command)
         };
         match serde_json::from_value::<UserAction>(command) {
+            // Only a press in the user's own app may loosen a chat, never a call gxserver makes.
+            Ok(action) if action.kind == crate::action::ActionKind::StopAsking => Vec::new(),
             Ok(action) => {
                 self.refusal = crate::extras::relayed_approvals::only_in_the_chat(
                     self.chat.state(),
@@ -192,7 +194,7 @@ fn without(command: &Value, fields: &[&str]) -> Value {
 }
 
 /// Whether `command` is one `item` offers: an answer (with a note where it takes one), its Seen, its
-/// Approve, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, words or ticks
+/// Merge or Seen under Review, its Dismiss, its Mark answered, its Unsnooze, a Snooze of any length, words or ticks
 /// sent through its Reply, or the words of its Comment + queue.
 pub fn offers(item: &Value, command: &Value) -> bool {
     const LENGTH: [&str; 3] = ["hours", "snoozeIndefinite", "snoozeUntil"];

@@ -330,7 +330,8 @@ fn tick_local(state: &AppState, memory: &mut Memory) -> Vec<Question> {
             opener_session_id: to.1,
             ..link
         };
-        if seen == ThreadState::Waiting {
+        // A cloud session's question reaches its worker with its words (claude_cloud/subworker.rs).
+        if seen == ThreadState::Waiting && session["runtimeSettings"]["claudeCloud"].is_null() {
             // A card only the user can answer is on the coordinator's row and in its chat.
             if let Some(prompt) = waiting_prompt(&session)
                 .filter(|_| !crate::coordinators::thread_needs_user_approval(&session))

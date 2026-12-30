@@ -369,7 +369,9 @@ impl GhostexGpuiApp {
         // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => crate::app::screenshot_mode::masked_string(session.title()),
+            None => crate::app::screenshot_mode::masked_string(
+                super::gbots_rows::bot_line(session).unwrap_or(session.title()),
+            ),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),
@@ -631,7 +633,6 @@ impl GhostexGpuiApp {
                 .when(!buttons_shown && !clock_fold, |row| row.children(super::threads::coordinator_badge(session, appearance, (self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag()).then_some(tooltip_span))))
                 // A Unified coordinator whose hat a clock owns folds from its count, idle or hovered too.
                 .when(clock_fold, |row| row.children(self.render_unified_crew_count(session, appearance, cx)))
-                .when(!buttons_shown, |row| row.children(super::gbots_rows::opened_by_chief_tag(session, appearance)))
                 .when(!buttons_shown, |row| row.children(self.render_voice_call_badge(&session.session_id, appearance)))
                 .when(!buttons_shown, |row| row.children(super::agentbox::agentbox_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))
                 .when(!buttons_shown, |row| row.children(super::cloud_box::cloud_box_badge(session, appearance, tooltip_span, self.native_sidebar.pointer_inside && self.native_sidebar.menu.is_none() && !cx.has_active_drag())))

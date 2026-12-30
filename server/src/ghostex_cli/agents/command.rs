@@ -50,6 +50,7 @@ const SHORT_HELP: &str = "ghostex agents: create, message and manage agent sessi
 
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if args.first().map(String::as_str) == Some("guide") {
+        crate::ghostex_cli::computers::refuse_other_computer(&args[1..], "ghostex agents guide")?;
         match args.get(1).map(String::as_str) {
             Some("leads") => print!("{AGENTS_GUIDE_LEADS_MD}"),
             _ => print!("{AGENTS_GUIDE_MD}"),
@@ -61,6 +62,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             focused_help(verb);
             return Ok(());
         }
+        crate::ghostex_cli::computers::refuse_other_computer(
+            &args[1..],
+            &format!("ghostex agents {verb}"),
+        )?;
         return crate::ghostex_cli::agent_controls::agents(verb, &args[1..]);
     }
     let args = arguments::parse(args)?;

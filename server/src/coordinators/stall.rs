@@ -510,21 +510,25 @@ fn transcript_activity_at(
     transcript_activity(session, path).0
 }
 
-/// BLOCKING. `transcript_activity_at`, and the newest row the agent wrote itself (not Ghostex's
-/// nudge).
+/// BLOCKING (disk-only). `transcript_activity_at`, and the newest row the agent wrote itself (not
+/// Ghostex's nudge).
 fn transcript_activity(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> (Option<i64>, Option<i64>) {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return (None, None);
     };
     let Some(path) = path.file() else {
         return (None, None);
     };
-    let page =
-        crate::session_chat_tail::read_session_chat_tail_page(agent, path, QUIET_TAIL_ROWS, None)
-            .ok();
+    let page = crate::session_chat_tail::read_session_chat_tail_page_local(
+        agent,
+        path,
+        QUIET_TAIL_ROWS,
+        None,
+    )
+    .ok();
     let messages: &[SessionChatMessage] = match page.as_deref() {
         Some(SessionChatTailPage::Page { messages, .. }) => messages.as_slice(),
         _ => &[],
@@ -706,16 +710,16 @@ fn moved_after(messages: &[SessionChatMessage], since: i64) -> bool {
         .any(|at| at > since)
 }
 
-/// BLOCKING. The newest rows of the thread's transcript, empty when it cannot be read.
+/// BLOCKING (disk-only). The newest rows of the thread's transcript, empty when it cannot be read.
 fn transcript_tail(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> Vec<SessionChatMessage> {
-    let agent = super::delivery::resolve_thread_transcript(session, path);
+    let agent = super::delivery::resolve_thread_transcript_local(session, path);
     agent
         .zip(path.file())
         .and_then(|(agent, path)| {
-            crate::session_chat_tail::read_session_chat_tail_page(
+            crate::session_chat_tail::read_session_chat_tail_page_local(
                 agent,
                 path,
                 LAST_ROW_TAIL_ROWS,

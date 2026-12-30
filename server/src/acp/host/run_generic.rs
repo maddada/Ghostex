@@ -1,5 +1,7 @@
 //! The main loop for every agent that speaks plain ACP.
 
+use std::time::Instant;
+
 use super::*;
 
 /// One start of the generic Native host (every family without a driver of its own), and its run
@@ -188,7 +190,7 @@ pub(super) fn run_generic(
 
     // Drain stderr into spool so pipe never blocks.
     let stderr_head: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    if let Some(stderr) = stderr {
+    let stderr_reader = stderr.map(|stderr| {
         let t_err = transport.clone();
         let head = stderr_head.clone();
         thread::spawn(move || {
@@ -200,8 +202,27 @@ pub(super) fn run_generic(
                     super::startup_error::record_stderr_head_line(&head, trimmed);
                 }
             }
-        });
-    }
+        })
+    });
+    // Why the agent of a failed start is not there, in its own words where it said any.
+    let start_failure = |child: &mut std::process::Child, err: &str| {
+        let exited = super::startup_error::exit_of_failed_start(child, err);
+        if exited.is_some() {
+            // Its last words may still be on their way. Bounded: a process it left behind can hold
+            // its error output open.
+            let until = Instant::now() + Duration::from_millis(500);
+            while stderr_reader.as_ref().is_some_and(|r| !r.is_finished()) && Instant::now() < until
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        super::startup_error::startup_failure_message(
+            super::startup_error::agent_label(spec.family),
+            err,
+            exited,
+            &stderr_head,
+        )
+    };
 
     let turn_quiet = super::turn_quiet::TurnQuietLog::new(
         endpoint
@@ -693,6 +714,7 @@ pub(super) fn run_generic(
                     );
                 }
             }
+            t_out.note_ended();
         });
     }
 
@@ -712,14 +734,7 @@ pub(super) fn run_generic(
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
-            let exited = super::startup_error::exit_of_failed_start(&mut child, &err);
-            let agent_name = super::startup_error::agent_label(spec.family);
-            let message = super::startup_error::startup_failure_message(
-                agent_name,
-                &err,
-                exited,
-                &stderr_head,
-            );
+            let message = start_failure(&mut child, &err);
             // An agy from before `--gemini-dir` stops on the flag: say what to do first.
             let message = match private_profile
                 .then(|| super::antigravity_profile::unknown_flag_message(&message))
@@ -840,6 +855,12 @@ pub(super) fn run_generic(
     let session_result = match session_result {
         Ok(res) => res,
         Err(err) => {
+            // A refusal is the agent's answer; one that closed or never answered said nothing here.
+            let err = if transport.ended() || super::transport::is_timed_out(&err) {
+                start_failure(&mut child, &err)
+            } else {
+                err
+            };
             eprintln!("Native session open failed: {err}");
             let err =
                 match super::agent_updating::on_start_failure(spec.family, &err, waited_for_update)
@@ -1181,7 +1202,10 @@ pub(super) fn run_generic(
             "pid": std::process::id(),
             "instance": ep.instance,
             "version": 1,
-            "capabilities": capabilities,
+            "capabilities": crate::acp::capabilities_now(
+                &capabilities,
+                state.lock().unwrap_or_else(|p| p.into_inner()).current_mode.as_deref(),
+            ),
         });
         if let Some(secret) = ep.channel_secret.as_deref() {
             poll_params["channelSecret"] = json!(secret);

@@ -25,7 +25,7 @@
 
 use serde_json::{json, Value};
 
-use crate::extras::{inbox_menu, row_snooze, work_cards, work_source};
+use crate::extras::{inbox_dismiss_all, inbox_menu, row_snooze, work_cards, work_source};
 use crate::questions::approval_text::plain_visible;
 use crate::questions::model::{InteractivePrompt, TerminalNotice};
 use crate::questions::model_switch::is_model_switch;
@@ -294,6 +294,19 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     if let (Some(held), true) = (held, allows.is_object()) {
         allows["why"] = json!(held);
     }
+    // Which level asked. The window-wide Inbox has no "Stop asking" of its own: gxserver runs its
+    // rows, and only the user's own press may loosen a chat (questions/approval_why.rs).
+    let level = [&approval["approvalWhy"], &row["approvalWhy"]]
+        .into_iter()
+        .find_map(|why| why["text"].as_str().map(|line| (line, why)));
+    if let (Some((line, why)), true) =
+        (level, allows.is_object() && text(&allows, "why").is_empty())
+    {
+        allows["why"] = json!(match why["stopLabel"].is_string() {
+            true => format!("{line} Open the chat to stop the asking."),
+            false => line.to_string(),
+        });
+    }
     let urgent = is_approval || is_urgent(state, row);
     let (asked, rest) = title_and_rest(text(row, "title"));
     // One ticked in a menu: its choices, sent together through its Reply.
@@ -313,7 +326,7 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
     } else {
         Vec::new()
     };
-    let item = json!({
+    let mut item = json!({
         "id": text(row, "key"),
         "kind": kind,
         "finished": false,
@@ -380,6 +393,10 @@ fn ping(state: &ChatState, context: &ChatContext, row: &Value) -> Value {
         "pageRows": if secret.is_object() { Value::Null } else { page_rows(row) },
         "secret": secret,
     });
+    // What the phone's Merge everything presses, which reads no labels itself.
+    if let Some(merge) = inbox_dismiss_all::merge_of(&item).cloned() {
+        item["merge"] = merge;
+    }
     with_sender(item, row)
 }
 

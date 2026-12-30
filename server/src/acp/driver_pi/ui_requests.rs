@@ -202,7 +202,7 @@ pub(super) fn handle_pi_extension_ui_request(
                 tool_name: title,
                 summary,
                 tool_use_id: Some(request_id),
-                reason: None,
+                reason: Some(super::super::PI_EXTENSION_ASK_REASON.to_string()),
             };
             let was_empty = {
                 let mut s = state.lock().unwrap_or_else(|p| p.into_inner());

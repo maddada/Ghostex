@@ -817,7 +817,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     }
     let done_rows: Vec<Value> = done_entries.into_iter().map(|(_, row)| row).collect();
     // The last Clear Inbox or Withdraw page action while it can be undone: each renderer shows
-    // one small toast per `id` at the bottom of the window, for the time left, with Undo.
+    // one small toast per `id` at the bottom of the window, for the time left, with Undo. With
+    // `endsOnTime` it is too late after that, so the toast never waits for the pointer.
     let mark_all_toast = state
         .extras
         .panels
@@ -830,6 +831,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "label": "Page withdrawn",
             "undoLabel": "Undo",
             "remainingMs": until_ms - now_ms,
+            "endsOnTime": true,
             "command": { "type": "undoWithdrawPage", "id": page_id },
         })
     });
@@ -844,6 +846,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "detail": detail.unwrap_or_default(),
             "undoLabel": "Undo",
             "remainingMs": undo.expires_at_ms - now_ms,
+            // An approval goes out then; what was only marked can still be marked back.
+            "endsOnTime": !undo.approval.is_empty(),
             "command": { "type": "undoMarkAllInboxRead", "id": undo.id },
         })
     });

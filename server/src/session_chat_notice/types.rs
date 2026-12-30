@@ -249,6 +249,17 @@ impl SessionChatTerminalNoticeAction {
         }
     }
 
+    /// Compact a full chat and go on (server/src/accounts/refused_request.rs `compact_now`). Rides
+    /// the `restartAgent` answer lane every installed client already sends.
+    pub fn compact_full_chat(label: &str) -> Self {
+        Self {
+            id: super::SESSION_CHAT_NOTICE_ACTION_COMPACT_FULL_CHAT.to_string(),
+            label: label.to_string(),
+            kind: SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        }
+    }
+
     /// A button that opens `url` in the browser.
     pub fn open_link(id: &str, label: &str, url: &str) -> Self {
         Self {
@@ -390,6 +401,9 @@ pub struct SessionChatTerminalNotice {
     /// from session_chat_agent_sign_in.rs. The chat core words and draws it for the device; older
     /// clients ignore it and show `title`, `detail` and `actions`, which name the computer.
     pub sign_in: Option<Value>,
+    /// The service refused the request itself (refused_request.rs), so sending it again can't work.
+    /// Never sent to a client.
+    pub(crate) refused: Option<super::RefusedRequest>,
     /// Server-side delivery policy for this particular detected state.
     blocks_input: bool,
     /// The identity of the exact request an OMP approval's rows answer (`omp_request_identity` in
@@ -438,6 +452,7 @@ impl SessionChatTerminalNotice {
             offers_other_agent: false,
             send_failure_prompt_id: None,
             sign_in: None,
+            refused: None,
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
             recorded: false,
@@ -454,6 +469,16 @@ impl SessionChatTerminalNotice {
     /// Whether `detected_at` is the agent's own record of when it happened.
     pub fn is_recorded(&self) -> bool {
         self.recorded
+    }
+
+    pub(crate) fn with_refused(mut self, refused: Option<super::RefusedRequest>) -> Self {
+        self.refused = refused;
+        self
+    }
+
+    /// Whether the agent refuses to go on because its conversation is full.
+    pub(crate) fn chat_full(&self) -> bool {
+        self.refused.is_some_and(super::RefusedRequest::chat_full)
     }
 
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {

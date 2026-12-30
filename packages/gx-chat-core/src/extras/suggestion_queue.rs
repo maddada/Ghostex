@@ -34,7 +34,7 @@ pub(super) fn queues(state: &ChatState) -> bool {
 /// The word on the button that has a suggestion done.
 pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     if queues(state) {
-        suggestion_types::QUEUE_IT
+        suggestion_types::HANDLE_IT
     } else {
         suggestion_types::DO_IT
     }
@@ -63,10 +63,10 @@ pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -
     }
     json!({
         "key": comment_key(key),
-        "label": suggestion_types::COMMENT_AND_QUEUE,
+        "label": suggestion_types::REPLY,
         // It waits in the queue, where Edit puts it in the chat box.
         "sendOnly": true,
-        "sendLabel": suggestion_types::COMMENT_AND_QUEUE,
+        "sendLabel": suggestion_types::REPLY,
         "hint": suggestion_types::COMMENT_HINT,
         "tag": "",
         "name": super::work_cards::reply_name(title),
@@ -75,6 +75,19 @@ pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -
         "words": text(note, "comment"),
         "send": { "type": "inboxStatuses", "op": "answer", "id": text(note, "id"), "answer": "do" },
     })
+}
+
+/// A suggestion's `answers` with its Comment + queue among them (`comment`, where it takes one), from
+/// left to right as every card and both Catch ups have them. Number keys follow the places.
+///
+/// CDXC:Inbox 2026-12-30 DECISION:
+/// User, of Catch up's two icon buttons with Queue it at the left: "let's have the words what they do", and "i want these 2 buttons to be swapped cuz usually the right one is main one in the card ... match the order in the actual card in the inbox". So Queue it, the main one, is at the right everywhere, and in Catch up both say their words beside the icon. Supersedes the 2026-12-26 "always icon" for both Catch ups.
+pub fn in_card_order(mut answers: Vec<Value>, comment: Option<Value>) -> Vec<Value> {
+    if let Some(comment) = comment {
+        let main = (answers.iter()).position(|answer| answer["queues"] == true);
+        answers.insert(main.unwrap_or(answers.len()), comment);
+    }
+    answers
 }
 
 /// What was done with one, once its button was pressed.

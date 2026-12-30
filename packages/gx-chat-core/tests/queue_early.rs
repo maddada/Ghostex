@@ -3,6 +3,8 @@
 //! agent (`composer/queue_early.rs`). gxserver is a stand-in whose answers the test hands out.
 
 use ghostex_gx_chat_core::composer::document::queue;
+use ghostex_gx_chat_core::composer::side_chat::starts_side_chat;
+use ghostex_gx_chat_core::composer::upload_tokens::{strip_upload_tokens, upload_path};
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatRpcMethod, Effect, Event, QueuedPrompt, RpcOutcome, StorageKey,
     UserAction,
@@ -398,4 +400,145 @@ fn a_message_dropped_on_one_that_is_on_its_way_stays() {
     assert_eq!(host.out.len(), calls);
     let presses = &host.core.state_mut().extras.panels.queueing_presses;
     assert!(presses.is_empty());
+}
+
+/// Stash (Q3826): queues directly as paused on the first frame, skips Unsend, and sends
+/// `paused: true` on `QueueSessionChatPrompt`.
+#[test]
+fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
+    let mut host = Host::new(Vec::new());
+    host.core.state_mut().session.queue_paused = true;
+    assert!(queue(host.core.state()).capabilities.can_stash);
+    host.act(json!({
+        "type": "queue",
+        "paused": true,
+        "text": "check later",
+        "sendRequestId": "m1",
+        "unsendMs": 5000,
+        "draftVersion": { "draftId": "d1", "revision": 1 }
+    }));
+    let shown = host.new_row();
+    assert!(
+        shown.id.starts_with("queueing:"),
+        "skips Unsend even when unsendMs > 0"
+    );
+    assert_eq!(shown.paused.value(), Some(&true));
+    assert_eq!(shown.wait_label.value().map(String::as_str), Some("Paused"));
+    let call = host.call(QUEUE).expect("queues right away");
+    assert_eq!(call["paused"], true);
+    assert_eq!(call["text"], "check later");
+}
+
+/// Side chat messages never reach the main agent, which Resume or Send now on a stashed one would
+/// do: Stash says no, and the words stay in the chat box.
+#[test]
+fn stashing_a_side_chat_message_is_refused_and_leaves_it_in_the_box() {
+    let uploading = format!("[Image #1]({}) /btw check later", upload_path(1));
+    for text in ["/btw check later", "/side check later", uploading.as_str()] {
+        let mut host = Host::new(Vec::new());
+        host.core.state_mut().session.queue_paused = true;
+        let (words, _) = strip_upload_tokens(text);
+        assert!(starts_side_chat(host.core.state(), &words), "{text}");
+        host.act(json!({
+            "type": "queue",
+            "paused": true,
+            "text": text,
+            "sendRequestId": "m1",
+            "unsendMs": 0,
+            "draftVersion": { "draftId": "d1", "revision": 1 }
+        }));
+        assert!(host.out.is_empty(), "nothing leaves: {:?}", host.out);
+        assert!(host.rows().is_empty());
+        assert_eq!(
+            host.toasts,
+            ["Side chats can't be stashed. Send the message instead."]
+        );
+        assert!(host
+            .host_actions
+            .iter()
+            .any(|(action, params)| action == "submissionFailed" && params["text"] == text));
+    }
+}
+
+/// Against an older gxserver (`queue_paused == false`), Stash refuses instead of risking delivery
+/// to an idle agent.
+#[test]
+fn stashing_against_older_server_refuses_and_restores_draft() {
+    let mut host = Host::new(Vec::new());
+    assert!(!queue(host.core.state()).capabilities.can_stash);
+    host.act(json!({
+        "type": "queue",
+        "paused": true,
+        "text": "keep aside",
+        "sendRequestId": "s1",
+        "draftVersion": { "draftId": "d1", "revision": 1 }
+    }));
+    assert!(host.call(QUEUE).is_none());
+    assert!(host
+        .host_actions
+        .iter()
+        .any(|(action, params)| action == "submissionFailed" && params["text"] == "keep aside"));
+}
+
+/// On a server with `queue_paused`, Edit on a row carrying `imagePaths` restores both text and
+/// `[Image #N](path)` pills into the chat box; on an older server it still refuses cleanly.
+#[test]
+fn editing_a_row_with_pictures_restores_them_into_the_chat_box() {
+    let mut row_with_pic = row("q1", "look at this", true);
+    row_with_pic["imagePaths"] = json!(["/tmp/i/queued/q1/1-shot.png"]);
+
+    // Older server refuses without deleting the row.
+    let mut old = Host::new(vec![row_with_pic.clone()]);
+    old.act(json!({ "type": "removeQueue", "promptId": "q1", "edit": true }));
+    assert!(old.call(REMOVE).is_none());
+
+    // Newer server removes with `edit: true` and returns the kept image path; core appends it.
+    let mut host = Host::new(vec![row_with_pic]);
+    host.core.state_mut().session.queue_paused = true;
+    host.act(json!({ "type": "removeQueue", "promptId": "q1", "edit": true }));
+    let remove = host.call(REMOVE).expect("remove called").clone();
+    assert_eq!(remove["edit"], true);
+    let mut restored_text = None;
+    let index = host.out.iter().position(|(_, m, _)| *m == REMOVE).unwrap();
+    let (request_id, _, _) = host.out.remove(index);
+    let result = json!({
+        "queue": [],
+        "queueVersion": 2,
+        "prompt": {
+            "id": "q1",
+            "text": "look at this",
+            "imagePaths": ["/tmp/i/returned/q1/1-shot.png"]
+        }
+    });
+    let mut events = vec![Event::RpcSettled {
+        request_id,
+        outcome: Box::new(RpcOutcome::Ok { result }),
+    }];
+    while let Some(event) = events.pop() {
+        let context = host.context();
+        for effect in host.core.handle(event, context) {
+            match effect {
+                Effect::SendRpc {
+                    request_id,
+                    method: ChatRpcMethod::ReadNativeComposer,
+                    ..
+                } => {
+                    events.push(Event::RpcSettled {
+                        request_id,
+                        outcome: Box::new(RpcOutcome::Ok { result: json!("") }),
+                    });
+                }
+                Effect::SetComposerText { content, .. } => {
+                    restored_text = Some(content);
+                }
+                _ => {}
+            }
+        }
+    }
+    let content = restored_text.expect("restored into composer");
+    assert!(content.contains("look at this"), "{content}");
+    assert!(
+        content.contains("[Image #1](/tmp/i/returned/q1/1-shot.png)"),
+        "{content}"
+    );
 }

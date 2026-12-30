@@ -58,6 +58,10 @@ pub(crate) const SIDEBAR_SPACES_ROW_GAP: f32 = 14.0;
 pub(crate) const SIDEBAR_TOP_LIST_GAP: f32 = 14.0;
 /// How narrow a computer tile or a Space tile may get while the two share the row, before the zoom.
 pub(crate) const SHARED_ROW_TILE_MIN: f32 = 24.0;
+/// A Space's name beside its icon, before the zoom, and how strong it is where the user is not in
+/// it: text needs more than the icon's `QUIET_TAB` to stay readable.
+const SPACE_NAME_SIZE: f32 = 12.5;
+const QUIET_NAME: f32 = 0.75;
 
 impl GhostexGpuiApp {
     pub(crate) fn render_native_sidebar_selectors(
@@ -95,6 +99,7 @@ impl GhostexGpuiApp {
                     .flat_map(|row| [gap(SIDEBAR_SPACES_ROW_GAP).into_any_element(), row]),
             )
             .children(self.render_space_panel_here(appearance, window, cx))
+            .children(self.render_space_suggestion_here(appearance, cx))
             .child(gap(SIDEBAR_TOP_LIST_GAP))
             .children(self.render_native_sidebar_chief(snapshot, appearance, false, cx))
             .into_any_element()
@@ -112,6 +117,59 @@ impl GhostexGpuiApp {
             return Some(div().relative().child(panel));
         }
         None
+    }
+
+    /// The card that suggests Spaces to someone who has none (space_start/card.rs).
+    pub(super) fn render_space_suggestion_here(
+        &self,
+        _appearance: &SidebarAppearance,
+        _cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        #[cfg(not(ghostex_web))]
+        if let Some(card) = self.render_space_suggestion(_appearance, _cx) {
+            return Some(card);
+        }
+        None
+    }
+
+    /// What stands under the selectors: the list, or the Space someone who starts with them is
+    /// making (space_start/maker.rs).
+    pub(super) fn space_maker_or_list(
+        &self,
+        list: AnyElement,
+        _appearance: &SidebarAppearance,
+        _cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        #[cfg(not(ghostex_web))]
+        if let Some(maker) = self.render_open_space_maker(_appearance, _cx) {
+            return maker;
+        }
+        list
+    }
+
+    /// New Space: in the list's place for someone who starts with Spaces (space_start/maker.rs),
+    /// else its dialog.
+    pub(crate) fn open_new_space(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        #[cfg(not(ghostex_web))]
+        if self.makes_spaces_in_place() {
+            self.open_space_maker(_window, cx);
+            return;
+        }
+        self.dispatch_native_sidebar_ui(json!({"type": "editSpace"}), cx);
+    }
+
+    /// Whether this person started with Spaces in the sidebar: names beside the icons, and New
+    /// Space as a plus at the row's end.
+    fn spaces_started_here(&self) -> bool {
+        #[cfg(not(ghostex_web))]
+        if super::space_start::answers::started_here() {
+            return true;
+        }
+        false
     }
 
     /// The row of the computers (with more than this one, `with_machines`) and the selected
@@ -231,7 +289,14 @@ impl GhostexGpuiApp {
             && user_spaces
                 .iter()
                 .all(|space| space.joined_workspace.is_some());
-        let plus_room = if create_plus { 28.0 + 4.0 } else { 0.0 };
+        let started_here = self.spaces_started_here();
+        // Someone who started with Spaces finds the next one at the row's end, not in a menu.
+        let end_plus = started_here && !create_plus && !user_spaces.is_empty();
+        let plus_room = if create_plus || end_plus {
+            28.0 + 4.0
+        } else {
+            0.0
+        };
         let spaces_need = if user_spaces.is_empty() {
             110.0 + 4.0 + tile_min
         } else {
@@ -277,7 +342,7 @@ impl GhostexGpuiApp {
                 .any(|space| space.id == ghostex_gx_core::ACTIVE_SPACE_ID),
             spaces: visible.len(),
             create: user_spaces.is_empty(),
-            plus: create_plus,
+            plus: create_plus || end_plus,
             other: other.is_some(),
             more: overflow,
         }
@@ -323,10 +388,42 @@ impl GhostexGpuiApp {
         };
         let leading = computers_full.min(row_room - tabs_min).max(leading);
         let (tab, pitch) = tab_places(tabs, row_room - leading);
+        let end_plus = end_plus && tiles.plus;
+        let front_plus = tiles.plus && !end_plus;
+        // Names beside the icons, in the room Home, the star, Other and the plus leave.
+        let names = if started_here && machines == 0 && !tiles.more {
+            let icons = first.len() + usize::from(tiles.other) + usize::from(tiles.plus);
+            let widths: Vec<f32> = visible
+                .iter()
+                .map(|space| {
+                    let name = crate::app::screenshot_mode::masked_string(space.name.clone());
+                    crate::app::helpers::title_width(&name, px(SPACE_NAME_SIZE), cx).into()
+                })
+                .collect();
+            super::space_row_fit::TabNames::fit(
+                &widths,
+                visible.iter().position(|space| space.selected),
+                row_room - leading - icons as f32 * (TAB_WIDTH + TAB_GAP),
+            )
+        } else {
+            Default::default()
+        };
+        // With a name in the row the tabs stand together, and Other and the plus at its end.
+        let named = names != super::space_row_fit::TabNames::None;
+        let (tab, pitch) = match names
+            .width(0)
+            .filter(|_| matches!(names, super::space_row_fit::TabNames::All { .. }))
+        {
+            Some(width) => (width, width + TAB_GAP),
+            None if named => (TAB_WIDTH, TAB_WIDTH + TAB_GAP),
+            None => (tab, pitch),
+        };
+        let front = (first.len() + usize::from(front_plus)) as f32;
         let places = SpaceTabPlaces {
             pitch,
             tab,
-            leading: TABS_START + leading + (first.len() + usize::from(tiles.plus)) as f32 * pitch,
+            leading: TABS_START + leading + front * if named { TAB_WIDTH + TAB_GAP } else { pitch },
+            names,
         };
         let computers = if machines > 0 {
             self.render_native_machine_icons(snapshot, appearance, folded, cx)
@@ -372,7 +469,7 @@ impl GhostexGpuiApp {
                         .flex_1()
                         .min_w(px(tabs_min * scale))
                         .gap(px(TAB_GAP * scale))
-                        .justify_between()
+                        .when(!named, |row| row.justify_between())
                         .children(first.into_iter().map(|space| {
                             self.render_native_sidebar_space(
                                 space,
@@ -414,12 +511,9 @@ impl GhostexGpuiApp {
                                             .overflow_hidden()
                                             .child(ghostex_i18n::tr("Create space")),
                                     )
-                                    .on_click(cx.listener(|app, _, _, cx| {
+                                    .on_click(cx.listener(|app, _, window, cx| {
                                         cx.stop_propagation();
-                                        app.dispatch_native_sidebar_ui(
-                                            json!({"type": "editSpace"}),
-                                            cx,
-                                        );
+                                        app.open_new_space(window, cx);
                                     }))
                                     .map(|button| {
                                         self.sidebar_focus_stop(
@@ -433,63 +527,36 @@ impl GhostexGpuiApp {
                             )
                         })
                         // Create space as its plus alone, while every Space in the row is another workspace's.
-                        .when(tiles.plus, |row| {
-                            row.child(
-                                div()
-                                    .id("native-sidebar-create-space")
-                                    .role(gpui::Role::Button)
-                                    .aria_label("Create space")
-                                    .flex_shrink_0()
-                                    .w(px(28.0 * scale))
-                                    .h(px(28.0 * scale))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(radius * scale))
-                                    .border_1()
-                                    .border_color(appearance.muted.opacity(0.25))
-                                    .cursor_pointer()
-                                    .hover(|row| row.bg(appearance.hover))
-                                    .child(titlebar_svg_icon(
-                                        "titlebar/plus.svg",
-                                        14.0 * scale,
-                                        appearance.chrome_icon,
-                                    ))
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.dispatch_native_sidebar_ui(
-                                            json!({"type": "editSpace"}),
-                                            cx,
-                                        );
-                                    }))
-                                    .map(|button| {
-                                        self.sidebar_focus_stop(
-                                            button,
-                                            "space:create",
-                                            super::focus_order::SidebarStopPlace::Fixed,
-                                            appearance,
-                                            cx,
-                                        )
-                                    }),
-                            )
+                        .when(front_plus, |row| {
+                            row.child(self.render_new_space_plus(true, appearance, cx))
                         })
                         // A dragged Space finds its place after the first tiles too.
-                        .children(
-                            visible
-                                .into_iter()
-                                .chain(other.filter(|_| tiles.other))
-                                .map(|space| {
-                                    self.render_native_sidebar_space(
-                                        space,
-                                        &visible_ids,
-                                        &order,
-                                        places,
-                                        tile_min,
-                                        appearance,
-                                        cx,
-                                    )
-                                }),
-                        )
+                        .children(visible.into_iter().map(|space| {
+                            self.render_native_sidebar_space(
+                                space,
+                                &visible_ids,
+                                &order,
+                                places,
+                                tile_min,
+                                appearance,
+                                cx,
+                            )
+                        }))
+                        .when(named, |row| row.child(div().flex_1()))
+                        .children(other.filter(|_| tiles.other).map(|space| {
+                            self.render_native_sidebar_space(
+                                space,
+                                &visible_ids,
+                                &order,
+                                places,
+                                tile_min,
+                                appearance,
+                                cx,
+                            )
+                        }))
+                        .when(end_plus, |row| {
+                            row.child(self.render_new_space_plus(false, appearance, cx))
+                        })
                         .when(tiles.more, |row| {
                             row.child(
                                 div()
@@ -541,6 +608,56 @@ impl GhostexGpuiApp {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// Create space as its plus alone: in front of the Spaces while every one in the row is another
+    /// workspace's (`framed`), at the row's end for someone who started with Spaces in the sidebar.
+    fn render_new_space_plus(
+        &self,
+        framed: bool,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let scale = appearance.scale;
+        div()
+            .id("native-sidebar-create-space")
+            .role(gpui::Role::Button)
+            .aria_label("Create space")
+            .flex_shrink_0()
+            .w(px(28.0 * scale))
+            .h(px(28.0 * scale))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
+            .when(framed, |plus| {
+                plus.border_1().border_color(appearance.muted.opacity(0.25))
+            })
+            .cursor_pointer()
+            .hover(|row| row.bg(appearance.hover))
+            .child(
+                div()
+                    .when(!framed, |icon| icon.opacity(QUIET_TAB))
+                    .child(titlebar_svg_icon(
+                        "titlebar/plus.svg",
+                        14.0 * scale,
+                        appearance.chrome_icon,
+                    )),
+            )
+            .on_click(cx.listener(|app, _, window, cx| {
+                cx.stop_propagation();
+                app.open_new_space(window, cx);
+            }))
+            .map(|button| {
+                self.sidebar_focus_stop(
+                    button,
+                    "space:create",
+                    super::focus_order::SidebarStopPlace::Fixed,
+                    appearance,
+                    cx,
+                )
+            })
+            .into_any_element()
     }
 
     /// What a tile's dot counts, and whether the open session is in it.
@@ -679,6 +796,42 @@ impl GhostexGpuiApp {
             color
         };
         let quiet_fill = super::usage::usage_card_fills(appearance.light).rest;
+        let named_width = visible_ids
+            .iter()
+            .position(|visible| *visible == id)
+            .and_then(|index| places.names.width(index));
+        // A tab that shows its whole name has no use for a hint that says it again.
+        let names_itself = named_width.is_some_and(|width| {
+            let shown = crate::app::screenshot_mode::masked_string(space.name.clone());
+            let needs = crate::app::helpers::title_width(&shown, px(SPACE_NAME_SIZE), cx);
+            f32::from(needs) + super::space_row_fit::NAME_ROOM <= width + 0.5
+        });
+        let hint = if names_itself {
+            name.lines()
+                .skip(1)
+                .map(str::to_string)
+                .chain(tile_counts.tooltip_lines())
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            tile_counts.tooltip(&name)
+        };
+        let face = tab_face(icon, scale)
+            .children(super::status::tile_status_dot(
+                tile_counts,
+                scale,
+                dot_backdrop,
+            ))
+            // Where the dot stands, which a muted Space has none of.
+            .when(space.muted, |face| {
+                face.child(
+                    div()
+                        .absolute()
+                        .top(px(2.0 * scale))
+                        .right(px(2.0 * scale))
+                        .child(super::muted::crossed_bell(9.0 * scale, appearance.muted)),
+                )
+            });
         let owner = super::menus::MenuOwner::default();
         let space_owner = owner.clone();
         v_flex()
@@ -694,9 +847,9 @@ impl GhostexGpuiApp {
             )
             .aria_selected(space.selected)
             .relative()
-            .w(px(TAB_WIDTH * scale))
+            .w(px(named_width.unwrap_or(TAB_WIDTH) * scale))
             .h(px(TAB_HEIGHT * scale))
-            .min_w(px(tile_min * scale))
+            .min_w(px(named_width.unwrap_or(tile_min) * scale))
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
@@ -716,24 +869,31 @@ impl GhostexGpuiApp {
             .when(self.native_sidebar_space_drop_target(&id), |row| {
                 super::sections::section_drop_highlight(row, scale)
             })
-            .child(
-                tab_face(icon, scale)
-                    .children(super::status::tile_status_dot(
-                        tile_counts,
-                        scale,
-                        dot_backdrop,
-                    ))
-                    // Where the dot stands, which a muted Space has none of.
-                    .when(space.muted, |face| {
-                        face.child(
+            .map(|row| {
+                if named_width.is_none() {
+                    return row.child(face);
+                }
+                let name = crate::app::screenshot_mode::masked_string(space.name.clone());
+                row.child(
+                    h_flex()
+                        .w_full()
+                        .child(
                             div()
-                                .absolute()
-                                .top(px(2.0 * scale))
-                                .right(px(2.0 * scale))
-                                .child(super::muted::crossed_bell(9.0 * scale, appearance.muted)),
+                                .flex_shrink_0()
+                                .w(px(super::space_row_fit::NAME_START * scale))
+                                .child(face),
                         )
-                    }),
-            )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(SPACE_NAME_SIZE * scale))
+                                .when(!space.selected, |name| name.opacity(QUIET_NAME))
+                                .child(name),
+                        ),
+                )
+            })
             .children(
                 drop_position.map(|position| super::space_drag::insertion_line(position, scale)),
             )
@@ -741,14 +901,15 @@ impl GhostexGpuiApp {
             .when(
                 self.native_sidebar.pointer_inside
                     && self.native_sidebar.menu.is_none()
-                    && !cx.has_active_drag(),
+                    && !cx.has_active_drag()
+                    && !hint.is_empty(),
                 |row| {
                     row.managed_discrete_tooltip_with_placement(
                         tooltip_span.placement(),
                         appearance.tooltip_delay,
                         move |window, cx| {
                             super::tooltips::sidebar_free_width_tooltip(
-                                tile_counts.tooltip(&name),
+                                hint.clone(),
                                 tooltip_span,
                                 scale,
                                 window,

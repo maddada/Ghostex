@@ -67,8 +67,11 @@ pub(crate) struct ProjectMeta {
     pub(crate) project_order: Vec<String>,
     /// Visible bot projects in sidebar order, which Bots mode lists instead of `project_order`.
     pub(crate) bot_order: Vec<String>,
-    /// GBots' projects (`gbotsBot`), which only Main Hub's GBots section draws (gbots.rs).
+    /// GBots' projects (`gbotsBot`), as All GBots draws them (gbots.rs).
     pub(crate) gbot_order: Vec<String>,
+    /// `project_order` with the GBots among it, each where the user dropped it (gbots.rs
+    /// `among_projects`).
+    pub(crate) order_with_gbots: Vec<String>,
     /// Precomputed count of visible worktrees in `project_order` per raw `parent_project_id`,
     /// avoiding an O(N^2) scan in `project_context` across hundreds of projects.
     pub(crate) worktree_counts: HashMap<String, usize>,
@@ -94,14 +97,11 @@ impl ProjectMeta {
         }
     }
 
-    /// Every project that gets a project group, projects first, then bots, then GBots. Every kind
-    /// is built in either mode; `assemble` draws the kind the mode lists, the way it applies a
-    /// Space, and draws GBots under Main Hub.
+    /// Every project that gets a project group: projects with the GBots among them, then Hermes'
+    /// bots. Every kind is built in either mode; `assemble` draws the kind the mode lists, the way
+    /// it applies a Space.
     pub(crate) fn grouped_project_ids(&self) -> impl Iterator<Item = &String> {
-        self.project_order
-            .iter()
-            .chain(&self.bot_order)
-            .chain(&self.gbot_order)
+        self.order_with_gbots.iter().chain(&self.bot_order)
     }
 
     pub(crate) fn is_gbot(&self, project_id: &str) -> bool {
@@ -424,7 +424,12 @@ pub(crate) fn build_project_meta(
     let order_index: HashMap<&str, usize> = project_order
         .iter()
         .enumerate()
-        .map(|(index, project_id)| (project_id.as_str(), index))
+        .filter_map(|(index, name)| {
+            let project_id = super::gbots::project_of_place(name);
+            let project = loaded.project(project_id);
+            let is_gbot = project.is_some_and(|project| project.gbots_bot.is_some());
+            (super::gbots::place_name(is_gbot, project_id) == *name).then_some((project_id, index))
+        })
         .collect();
     let has_any_worktree = loaded.projects().iter().any(|p| p.worktree.is_some())
         || machine
@@ -538,8 +543,17 @@ pub(crate) fn build_project_meta(
         .iter()
         .copied()
         .partition(|project| meta.bot_profile(&project.project_id).is_some());
-    meta.gbot_order = super::gbots::order_gbot_projects(gbots);
+    meta.gbot_order = super::gbots::order_gbot_projects(gbots.clone());
     let project_order = order_sidebar_projects(projects.into_iter(), &meta);
+    meta.order_with_gbots = super::gbots::among_projects(
+        &project_order,
+        gbots,
+        |project_id| meta.overlay(project_id)?.order_index,
+        |project_id| {
+            meta.overlay(project_id)
+                .is_some_and(|overlay| overlay.worktree.is_some())
+        },
+    );
     let bot_order = order_sidebar_projects(bots.into_iter(), &meta);
     let mut worktree_counts: HashMap<String, usize> = HashMap::new();
     for project_id in &project_order {

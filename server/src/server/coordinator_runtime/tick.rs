@@ -14,6 +14,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
         &mut initial_memory.retry,
     );
     let memory = Arc::new(Mutex::new(initial_memory));
+    start_opencode_mirror_refresh(state.clone());
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
@@ -23,6 +24,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                 _ = clock.tick() => {}
                 // Several cards of one moment take one pass.
                 () = coordinators::thread_card_change() => tokio::time::sleep(CARD_WAKE_GATHER).await,
+                () = opencode_mirror_changed() => tokio::time::sleep(CARD_WAKE_GATHER).await,
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();
@@ -54,6 +56,9 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                     deliver_active_send(&send_state, active).await;
                 });
             }
+            for look in output.looks {
+                tokio::spawn(scout::run_look(state.clone(), look));
+            }
             for answer in output.question_answers {
                 tokio::spawn(coordinators::deliver_worker_question_answer(
                     (*state).clone(),
@@ -64,7 +69,10 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
     });
 }
 
-pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> TickOutput {
+pub(in crate::server) fn tick(
+    state: &Arc<AppState>,
+    memory: &Mutex<SupervisorMemory>,
+) -> TickOutput {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return TickOutput::default();
     };
@@ -176,6 +184,9 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
             enqueue_active_send(&db, wake);
         }
     }
+    if coordinator_keys_valid {
+        output.looks = scout::due_looks(state, &db, &coordinator_keys, &mut sessions, sweep_now);
+    }
     output.active_sends = take_due_active_sends(&db);
     if coordinator_hygiene_sweep_due(sweep_now) {
         for (project_id, session_id) in run_coordinator_hygiene_sweep(&db, &repository) {
@@ -199,6 +210,8 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
     {
         sessions.invalidate_all();
     }
+    // The one-line updates that are due go into the coordinators' chats with the panels below.
+    coordinators::write_due_lines(&db);
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.

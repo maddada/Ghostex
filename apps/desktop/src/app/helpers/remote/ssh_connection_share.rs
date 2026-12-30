@@ -362,8 +362,9 @@ pub(crate) fn gpui_remote_ssh_reuse_control_socket(
         .then(|| gpui_remote_ssh_config_control_path(result.stdout.as_str()))
         .flatten()
     else {
-        return Err(format!(
-            "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect."
+        return Err(ghostex_i18n::tr_args(
+            "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).",
+            &[("target", target.as_str())],
         ));
     };
     match gpui_remote_ssh_control_socket_problem(socket.as_path(), unsafe { libc::geteuid() }) {
