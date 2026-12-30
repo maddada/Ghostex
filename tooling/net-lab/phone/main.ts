@@ -118,6 +118,35 @@ const commands: Record<string, (args: any) => unknown> = {
     await app.route.saveEasyConnectRoute(id, pairing, () => app.saveEasyConnectAddresses(id, addresses, null));
     app.route.setFallbackChoice(id, 'yes');
   },
+  /** The keys a phone shows when it is paired through Easy Connect alone (src/machines/pairing.ts). */
+  async pairingKeys() {
+    while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);
+    app.setUnsendOn(false);
+    const own = await GhostexNative.generateSshKey('ed25519', 'Lab phone');
+    const tailcatClientKey: string = await GhostexNative.tailcatClientPublicKey();
+    pairing = { ...own, tailcatClientKey };
+    say('keys', { sshPublicKey: own.publicKey, tailcatClientKey, deviceKey: await app.deviceKeyPublic() });
+  },
+  /** What the phone keeps of that pairing; the app then registers a key of its own for this computer by itself. */
+  async pairedOnly({ deviceId, token, expiresAtMs, addresses }: any) {
+    const saved = await app.useMachinesStore.getState().addMachine({
+      name: 'Bakery', computerName: 'Bakery', host: '', username: 'lab', port: 22, savePassword: false, transport: 'tailcat',
+      tailcatToken: addresses[0].address, deviceId, pairedAt: new Date().toISOString(), gxserverPort: 58744, syncsSettings: false,
+    });
+    if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
+    const { id } = saved.machine;
+    await app.credentials.setSshKey(id, pairing!.privateKey);
+    await app.credentials.setPublicKey(id, pairing!.publicKey);
+    await app.credentials.setPassphrase(id, '');
+    await app.credentials.setDeviceApiToken(id, token);
+    await app.credentials.setDeviceTokenExpiresAt(id, String(expiresAtMs));
+    await app.saveEasyConnectAddresses(id, addresses, addresses[0].address);
+  },
+  /** Until the computer took the phone's own key for it, which ends the tunnel once. */
+  async ownKey() {
+    while ((await app.loadRegistered())[machineId()] === undefined) await Bun.sleep(50);
+    say('ownKey');
+  },
   open({ chat, marker }: { chat: Chat; marker?: string }) {
     say('chat.open');
     // What the chat before this one showed does not count for it.

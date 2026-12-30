@@ -146,6 +146,7 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
 const cases: Record<string, Case> = {
   '1': { title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart },
   '2': { title: 'Cold start over Easy Connect', route: 'easyConnect', run: coldStart },
+  '2o': { title: 'Cold start, a computer paired through Easy Connect only', route: 'easyConnectOnly', run: coldStart },
   '3': startWith('Cold start, Tailscale on but the computer silent there, Easy Connect works', 'tailscale', (lab) => lab.tailscaleSilent()),
   '4a': away(10_000, true, 'tailscale'),
   '4b': away(10_000, false, 'tailscale'),
@@ -178,6 +179,7 @@ const cases: Record<string, Case> = {
   },
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect', route: 'easyConnect', run: moveToCellular },
   '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
+  '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only', route: 'easyConnectOnly', run: moveToCellular },
   '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
     await Bun.sleep(5000);
@@ -187,6 +189,7 @@ const cases: Record<string, Case> = {
   }),
   '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
   '7e': startWith('Cold start, 300 ms round trip, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
+  '7o': startWith('Cold start, 300 ms round trip, paired through Easy Connect only', 'easyConnectOnly', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
   '8a': startWith('Cold start, 3% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 3 })),
   '8b': startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
   '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),

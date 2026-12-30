@@ -17,7 +17,7 @@ const HANDLES: Record<string, string> = {
   '* as credentials': 'src/machines/credentials',
   '* as route': 'src/machines/easyConnectRoute',
   saveEasyConnectAddresses: 'src/machines/easyConnectDial',
-  saveRegistered: 'src/machines/easyConnectLinkKeyState',
+  'saveRegistered, loadRegistered': 'src/machines/easyConnectLinkKeyState',
   deviceKeyPublic: 'src/machines/deviceKey',
   useConnectionHealth: 'src/machines/connectionHealth',
   setUnsendOn: 'src/settingsSync/unsend',

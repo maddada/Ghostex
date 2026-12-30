@@ -10,7 +10,7 @@ import { Phone, type AppBuild } from './phone';
 
 export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; keep: boolean };
 /** Which way the phone reached the computer last, so what its next start tries first. */
-export type Route = 'tailscale' | 'easyConnect' | 'fourComputers';
+export type Route = 'tailscale' | 'easyConnect' | 'easyConnectOnly' | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
@@ -60,7 +60,18 @@ export class Lab {
     first.tell('network', { ...WIFI, up: true });
     first.tell('start');
     first.tell('addComputer', { machine: { name: 'Bakery', host: '100.64.0.1', username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
-    const { sshPublicKey, tailcatClientKey, deviceKey } = await first.event('keys', 30);
+    const paired = await this.pair(first);
+    const told = Date.now();
+    first.tell('paired', paired);
+    await first.event('done', 30, told);
+    first.tell('background');
+    await Bun.sleep(1000);
+    await first.stop();
+  }
+
+  /** The computer accepts the keys this phone shows: its id, its token and the computer's Easy Connect addresses. */
+  private async pair(phone: Phone): Promise<object> {
+    const { sshPublicKey, tailcatClientKey, deviceKey } = await phone.event('keys', 30);
     await this.computer.stopServer();
     const paired = JSON.parse(this.computer.do(['python3', '-c', readFileSync(join(import.meta.dir, '../computer/pair.py'), 'utf8')], JSON.stringify({ sshPublicKey, tailcatClientKey, deviceKey })));
     await this.computer.startServer();
@@ -69,12 +80,27 @@ export class Lab {
       addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
       return addresses.length >= 2;
     }, 'Easy Connect', 60);
-    const told = Date.now();
-    first.tell('paired', { ...paired, addresses });
-    await first.event('done', 30, told);
-    first.tell('background');
-    await Bun.sleep(1000);
-    await first.stop();
+    return { ...paired, addresses };
+  }
+
+  /** A phone that knows the computer through Easy Connect alone, paired and used once. */
+  private async pairedOnly(): Promise<Phone> {
+    this.restore();
+    const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
+    this.tailscale(true);
+    await phone.prepare(this.warmUp());
+    this.tailscale(false);
+    phone.tell('network', { ...WIFI, up: true });
+    phone.tell('start');
+    await phone.event('app.loaded', 30);
+    phone.tell('pairingKeys');
+    phone.tell('pairedOnly', await this.pair(phone));
+    await phone.event('list.fresh', 60);
+    phone.tell('ownKey');
+    await phone.event('ownKey', 60);
+    // The new key ended the tunnel; the next one is up when the list was read again.
+    await Bun.sleep(5000);
+    return phone;
   }
 
   /** What the phone kept after it last used this route with everything well; made the first time a case asks. */
@@ -87,7 +113,9 @@ export class Lab {
       this.second.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
       this.second.startChats(['Van'], 5);
     }
-    const phone = await this.phone(route, join(this.setup.folder, 'first-use/data'));
+    const only = route === 'easyConnectOnly';
+    const phone = only ? await this.pairedOnly() : await this.phone(route, join(this.setup.folder, 'first-use/data'));
+    if (!only) phone.tell('start');
     await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : []);
     const kept = join(this.setup.folder, `kept-${route}`);
     await phone.stop();
@@ -98,7 +126,6 @@ export class Lab {
 
   /** Until the list and the chat are fresh and saved on the phone. */
   private async useOnce(phone: Phone, more: string[]): Promise<void> {
-    phone.tell('start');
     await phone.event('list.fresh', 60);
     for (const [index, name] of more.entries()) {
       phone.tell('addComputer', { machine: { name, host: `100.64.0.${3 + index}`, username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
@@ -142,7 +169,7 @@ export class Lab {
     this.tailscale(true);
     await this.tailscaleOnWifi();
     await phone.prepare(this.warmUp(), data);
-    this.tailscale(route !== 'easyConnect');
+    this.tailscale(!route.startsWith('easyConnect'));
     phone.tell('network', { ...WIFI, up: true });
     return phone;
   }

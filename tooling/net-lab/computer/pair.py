@@ -18,10 +18,13 @@ row = {
     "deviceKeyId": hashlib.sha256(base64.b64decode(phone["deviceKey"])).hexdigest()[:32], "apiTokenExpiresAt": iso(expires), "legacyKeyLineRemoved": 0,
 }
 db.execute(f"INSERT INTO remote_paired_devices ({','.join(row)}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+# A second phone: the first one's key stays.
+known = db.execute("SELECT allowedClientKeysCsv FROM tailcat_state").fetchone()
+keys = [key for key in (known[0].split(",") if known else []) if key] + [phone["tailcatClientKey"]]
 db.execute("DELETE FROM tailcat_state")
 db.execute(
     "INSERT INTO tailcat_state (stateId, enabled, portsCsv, allowedClientKeysCsv, createdAt, updatedAt, relayMode, relayCustomHost) VALUES ('global', 1, '22,58744', ?, ?, ?, 'ghostex', '')",
-    (phone["tailcatClientKey"], iso(now), iso(now)),
+    (",".join(dict.fromkeys(keys)), iso(now), iso(now)),
 )
 db.commit()
 with open(os.path.expanduser("~/.ssh/authorized_keys"), "a") as file:
