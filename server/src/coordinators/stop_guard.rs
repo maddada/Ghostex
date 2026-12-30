@@ -43,9 +43,9 @@ const BLOCKING_STOP_HOOK_AGENTS: &[&str] = &["claude", "openclaude", "codex"];
 /// Non-empty prose line threshold (outside fenced code blocks) that counts as "over a few lines".
 const LONG_REPLY_LINES: usize = 8;
 
-/// Tighter prose line ceiling for Coordinator v2 chat replies (CDXC:Coordinators 2026-12-18,
-/// Q1123/Q1125 `inbox-plus-instant-qa` + `acp-reply-guard`): v2 coordinators keep chat to 1-line
-/// start confirmations and 1-2 line instant Q&A, putting longer answers and status updates in Inbox.
+/// Tighter prose line ceiling for Coordinator v2 chat replies: a short answer is the answer and its
+/// reason in up to four lines, with a Live page for the rest (Q4006, the 2026-12-30 decision on
+/// role.rs `COORDINATOR_V2_REPLY_FORMAT`).
 const LONG_REPLY_LINES_V2_COORDINATOR: usize = 4;
 
 /// Tighter visible prose character ceiling for Coordinator v2 chat replies.
@@ -103,6 +103,8 @@ pub(crate) struct StopCheckContext<'a> {
     pub(crate) reply: &'a str,
     #[allow(dead_code)]
     pub(crate) reply_identity: &'a str,
+    /// The words of the user's message this turn leaves without an answer.
+    unanswered: Option<&'a str>,
 }
 
 /// One pre-finish Stop check. Returning `Some(reason)` blocks the Stop (at most once per turn)
@@ -111,7 +113,10 @@ type StopCheckFn = fn(&StopCheckContext<'_>) -> Option<String>;
 
 /// Ordered Stop checks for coordinators and their threads. Extend this list to add new Stop-time
 /// checks (for example, pages published with `ghostex show` that were not pasted into the reply).
-const STOP_CHECKS: &[StopCheckFn] = &[check_long_reply_without_page];
+const STOP_CHECKS: &[StopCheckFn] = &[
+    check_users_message_without_answer,
+    check_long_reply_without_page,
+];
 
 #[derive(Clone, Debug)]
 struct BlockedTurn {
@@ -241,7 +246,21 @@ pub(crate) fn hook_stop_block(
         .filter(|value| !value.is_empty())
         .map(str::to_string);
 
-    let (reply_identity, reply) = reply_for_stop_hook(params, &session)?;
+    // A coordinator that ends without a word has no reply to read, and may still owe one. (Claude
+    // and Codex say the last words with the event, so none means there were none.)
+    let (reply_identity, reply) = match reply_for_stop_hook(params, &session) {
+        Some(reply) => reply,
+        None if role == StopRole::Coordinator && agent != "openclaude" => Default::default(),
+        None => return None,
+    };
+    let unanswered = (role == StopRole::Coordinator
+        && (reply.is_empty() || super::is_quiet_ack_text(&reply)))
+    .then(|| message_without_answer(&session))
+    .flatten();
+    // Every "ok" reads the same, so the message it left open tells one from the next.
+    let reply_identity = unanswered
+        .as_ref()
+        .map_or(reply_identity, |(id, _)| unanswered_identity(id));
     if already_blocked(
         project_id,
         session_id,
@@ -260,6 +279,7 @@ pub(crate) fn hook_stop_block(
         session: &session,
         reply: &reply,
         reply_identity: &reply_identity,
+        unanswered: unanswered.as_ref().map(|(_, words)| words.as_str()),
     };
     for check in STOP_CHECKS {
         if let Some(reason) = check(&ctx) {
@@ -361,6 +381,122 @@ fn is_long_reply_for(reply: &str, role: StopRole, v2: bool, checks: &super::Proj
     }
 }
 
+/// The user's newest message to a coordinator whose turn ended without an answer to it: its id and
+/// the words the user typed. `None` when the turn held no message of the user, when it says more
+/// than "ok" anywhere, or when what the user sent asks for no words (a tapped answer).
+fn message_without_answer(session: &Value) -> Option<(String, String)> {
+    let since = crate::session_status::working_started_ms(
+        session.pointer("/runtimeSettings/agentActivity"),
+    );
+    unanswered(&super::drift::transcript_tail(session)?, since)
+}
+
+fn unanswered(messages: &[SessionChatMessage], since: Option<i64>) -> Option<(String, String)> {
+    let newest = messages.iter().rposition(|message| {
+        !message.queued && message.role != SessionChatRole::System && !text_of(message).is_empty()
+    })?;
+    // The closing "ok", where it is written already.
+    let end = if messages[newest].role == SessionChatRole::Assistant
+        && super::is_quiet_ack_text(&text_of(&messages[newest]))
+    {
+        newest
+    } else {
+        messages.len()
+    };
+    let turn = crate::session_chat_joined_report::turn_before_ack(
+        messages,
+        end,
+        since,
+        true,
+        super::is_internal_coordinator_wake_text,
+    );
+    if turn.answer.is_some() {
+        return None;
+    }
+    let asked = &messages[turn.asked?];
+    let words = super::extract_recordable_request_text(&text_of(asked))?;
+    Some((asked.id.clone(), words))
+}
+
+/// Whether the newest message to a coordinator is [`still_waits_note`]: what it says next is its
+/// answer to the user.
+pub(super) fn asked_for_answer(messages: &[SessionChatMessage]) -> bool {
+    use ghostex_gx_chat_core::transcript::internal_wake::STILL_WAITS_OPEN;
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.role == SessionChatRole::User && !message.queued)
+        .is_some_and(|message| text_of(message).contains(STILL_WAITS_OPEN))
+}
+
+/// What a coordinator is told when it left the user's message without an answer.
+fn still_waits_note(words: &str) -> String {
+    use ghostex_gx_chat_core::transcript::internal_wake::{STILL_WAITS_END, STILL_WAITS_OPEN};
+    // On one line: the chat knows this note by having no blank line in it.
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut excerpt: String = words.chars().take(160).collect();
+    if excerpt.len() < words.len() {
+        excerpt.push('\u{2026}');
+    }
+    format!("{STILL_WAITS_OPEN}{excerpt}\". Your turn ended without one. Answer them in this chat now: one line naming what you started, or the answer and its reason in at most four short lines. {STILL_WAITS_END}")
+}
+
+/// Checks that a coordinator's turn with a message of the user in it does not end with only "ok".
+///
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// User, of a coordinator that ignored one message and left the next with no answer: "I like A and B", A being "Always a line back": every message they type gets a reply under it, one line is enough, and if the coordinator stops without one, Ghostex sends it back to answer. In a week of real chats 5 of 521 typed messages ended with only "ok", as the coordinator is told to end a report's turn, and one of those the user had asked for: so it is sent back once per turn, and may then say "ok" again.
+fn check_users_message_without_answer(ctx: &StopCheckContext<'_>) -> Option<String> {
+    let words = ctx.unanswered?;
+    reply_checks_for(ctx.state, ctx.db, ctx.project_id, ctx.session_id, ctx.role)
+        .reminders
+        .then(|| still_waits_note(words))
+}
+
+/// What [`already_blocked`] knows a turn by that left the user's message `id` open.
+fn unanswered_identity(id: &str) -> String {
+    format!("unanswered:{id}")
+}
+
+/// [`check_users_message_without_answer`] for a chat whose Stop hook did not send its agent back
+/// (one without such a hook, or in Native Chat): it gets the same words as a message, once for each
+/// message of the user.
+fn ask_for_the_missing_answer(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    reply: &str,
+) {
+    if !super::is_quiet_ack_text(reply)
+        || !reply_checks_for(state, db, project_id, session_id, StopRole::Coordinator).reminders
+    {
+        return;
+    }
+    if let Some((id, words)) = message_without_answer(session) {
+        let identity = unanswered_identity(&id);
+        let sent_back = blocked_turns()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&(project_id.to_string(), session_id.to_string()))
+            .is_some_and(|turn| turn.reply_identity == identity);
+        if sent_back {
+            return;
+        }
+        remember_blocked(project_id, session_id, None, identity);
+        crate::server::enqueue_active_send(
+            db,
+            crate::server::PendingActiveSend {
+                target: (project_id.to_string(), session_id.to_string()),
+                remote_server_id: None,
+                message: still_waits_note(&words),
+                request_id: format!("unanswered:{session_id}:{id}"),
+                scope_sync: None,
+            },
+        );
+    }
+}
+
 /// Checks whether a coordinator or thread reply is long with no Live page attached.
 fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     let checks = reply_checks_for(ctx.state, ctx.db, ctx.project_id, ctx.session_id, ctx.role);
@@ -451,7 +587,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
         StopRole::Coordinator => {
             if v2_coord.is_some() {
                 format!(
-                    "Your reply is long ({lines} lines). Put each answer in one place only (never repeat the same text in both chat and an Inbox card): keep quick direct Q&A in chat, or put opinions (\"what do you think?\") and longer answers or steps in Inbox (`ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` or `ghostex show`, naming the subject in the title and covering one topic) with only a 1-line pointer in chat. Put catches or approvals in Inbox > Pings (`item ask` / `needs-you add`), never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
+                    "Your reply is long ({lines} lines). Answer the user in at most four short lines: the answer and its reason. Put the rest, and any pictures, on a Live page (`ghostex coordinator start-thread --page \"<title>\"`, or `ghostex show` for one that is ready) and say in the answer that it is coming. Put catches or approvals in Inbox > Pings (`item ask` / `needs-you add`), never repeat the same text in chat and an Inbox card, never write `Needs you:` / `Done:` / `Since last time:` sections in chat, and reply only `ok` on internal wakes."
                 )
             } else {
                 format!(
@@ -487,6 +623,9 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     };
     if read_converted_identity(&db, project_id, session_id).as_deref() == Some(identity.as_str()) {
         return;
+    }
+    if role == StopRole::Coordinator {
+        ask_for_the_missing_answer(state, &db, project_id, session_id, &session, &reply);
     }
     // Coordinators: each `💡` section of a coordinator's reply becomes one silent `Suggestion:` card
     // under Statuses (`suggestion_cards`).
@@ -1185,5 +1324,52 @@ fn extract_and_post_suggestions(
                 ..Default::default()
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPORT: &str = "Ghostex thread report: finished its turn.";
+
+    fn owed(entries: &[(&str, &str)]) -> Option<String> {
+        let rows: Vec<SessionChatMessage> = entries
+            .iter()
+            .enumerate()
+            .map(|(at, (role, text))| {
+                serde_json::from_value(serde_json::json!({
+                    "id": format!("row{at}"), "role": role, "source": "transcript",
+                    "timestamp": at as i64 * 1_000, "byteOffset": at * 100,
+                    "blocks": [{"type": "text", "text": text}],
+                }))
+                .expect("row")
+            })
+            .collect();
+        unanswered(&rows, None).map(|(_, words)| words)
+    }
+
+    #[test]
+    fn only_a_users_message_that_got_no_words_is_owed_an_answer() {
+        let asked = ("user", "How far is the lake page?");
+        let ok = ("assistant", "ok");
+        let answer = ("assistant", "The lake page is half done.");
+        let report = ("user", REPORT);
+        let words = Some(asked.1.to_string());
+        assert_eq!(owed(&[asked, ok]), words);
+        assert_eq!(owed(&[asked, report, ok]), words);
+        assert_eq!(owed(&[asked]), words, "it stopped without a word");
+        assert_eq!(owed(&[asked, answer]), None);
+        assert_eq!(owed(&[asked, answer, report, ok]), None);
+        assert_eq!(owed(&[report, ok]), None);
+
+        let note = still_waits_note(asked.1);
+        assert!(super::super::is_internal_coordinator_wake_text(&note));
+        assert!(super::super::is_internal_coordinator_wake_text(
+            &still_waits_note(&"two\n\nparts ".repeat(40))
+        ));
+        // Asked for it, "ok" is the coordinator's word that no answer was wanted.
+        assert_eq!(owed(&[asked, ok, ("user", &note), ok]), None);
+        assert_eq!(owed(&[asked, ok, ("user", &note), answer]), None);
     }
 }

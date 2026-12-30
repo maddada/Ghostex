@@ -197,6 +197,7 @@ pub struct ComposeKey {
     pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
+    pub step_lines: crate::transcript::step_lines::StepLinesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
@@ -292,6 +293,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
+        step_lines: crate::transcript::step_lines::StepLinesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
@@ -355,6 +357,7 @@ pub struct TranscriptPartKey {
     pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
+    pub step_lines: crate::transcript::step_lines::StepLinesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
@@ -476,6 +479,7 @@ fn compose_after(
         ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
+        step_lines: crate::transcript::step_lines::StepLinesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
@@ -507,6 +511,7 @@ fn compose_after(
             && !crate::transcript::model_change::any_change(&boundaried[*from..])
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
+            && part.key.step_lines == key.step_lines
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
             // The ready line waits for the user's first message.
@@ -547,6 +552,13 @@ fn compose_after(
             // So do synthetic direct worker-published Live page cards (and a new row might paste
             // a card that replaces the synthetic one, so rebuild when any card is active).
             && key.published_pages.marks.is_empty()
+            // So do Ghostex's one-line updates.
+            && key.step_lines.newest_at.is_none_or(|last| {
+                part.len > 0
+                    && boundaried[*from..]
+                        .iter()
+                        .all(|message| message.timestamp.is_none_or(|at| at > last))
+            })
             && !boundaried[*from..]
                 .iter()
                 .any(|message| message.id.starts_with("local-command:"));
@@ -591,7 +603,7 @@ fn compose_after(
         (None, None) => {
             let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
                 crate::transcript::forked_from::with_forked_from_row(
-                    crate::transcript::published_pages::with_published_page_rows(
+                    crate::transcript::step_lines::with_step_line_rows(crate::transcript::published_pages::with_published_page_rows(
                         crate::transcript::autopilot_runs::with_autopilot_rows(
                             crate::transcript::secret_lines::with_secret_line_rows(
                                 crate::transcript::agent_restarts::with_agent_restart_rows(
@@ -610,7 +622,7 @@ fn compose_after(
                             key.autopilot.switch,
                         ),
                         &key.published_pages,
-                    ),
+                    ), state),
                     key.forked_from.as_ref(),
                 ),
                 key.worktree_ready.as_ref(),

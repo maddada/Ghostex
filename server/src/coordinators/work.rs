@@ -1249,6 +1249,7 @@ pub(crate) fn write_work_item(
     item: &WorkItem,
 ) -> Result<(), DomainStateError> {
     write_work_item_row(db, key, item)?;
+    super::step_lines::note_item(db, key, item);
     if db.is_autocommit() {
         after_work_item_written(db, key, item);
     }

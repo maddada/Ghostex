@@ -736,6 +736,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            crate::coordinators::note_answer_line(db, &owner, &note.id, &note.title);
             if !note.review_why.is_empty() {
                 crate::achievements::note(state, "for-your-eyes");
             }

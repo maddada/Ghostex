@@ -1001,6 +1001,13 @@ fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: b
     if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
         return false;
     }
+    // Ghostex's own update for the user, not the agent's words about the report above it.
+    if row["id"]
+        .as_str()
+        .is_some_and(super::step_lines::is_step_line_id)
+    {
+        return false;
+    }
     let waits = waits_on_approval(row)
         || row["id"]
             .as_str()

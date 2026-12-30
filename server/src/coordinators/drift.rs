@@ -368,7 +368,7 @@ pub(super) fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> b
 ///
 /// CDXC:Coordinators 2026-12-30 WHY: the newest prompt alone decided this, so a thread's report that landed while the coordinator worked on the user's message took the turn over, and the coordinator was told off for answering the user: 172 of 301 "reply only `ok`" reminders in a week of real chats. That taught it to leave the next question unanswered. A turn that began before `messages` counts as the user's, since a false reminder is worse than a missed one.
 fn turn_was_an_internal_wake(messages: &[SessionChatMessage], session: &Value) -> bool {
-    if !turn_prompt_is_internal_wake(messages) {
+    if !turn_prompt_is_internal_wake(messages) || super::stop_guard::asked_for_answer(messages) {
         return false;
     }
     let reply = messages.iter().rposition(|message| {
@@ -1421,8 +1421,8 @@ pub fn coordinator_drift_delivery(
             // (1) internal wakes (thread reports/notes/pipeline/peer messages) must reply only `ok`
             //     in chat (routing any user-facing result to Inbox);
             // (2) start-thread turns keep chat to 1 short line (putting catches in Inbox > Pings);
-            // (3) direct answers longer than a quick 1-2 line lookup belong in Inbox via
-            //     `ghostex coordinator answer` or a Live page.
+            // (3) an answer is up to four short lines, with a Live page for the rest (Q4006,
+            //     2026-12-30).
             if is_v2 {
                 let server_id = session
                     .get("serverId")
@@ -1451,7 +1451,7 @@ pub fn coordinator_drift_delivery(
                             );
                         } else {
                             notes.push(
-                                "Reminder: put each answer in one place only (never repeat the same text in chat and an Inbox card). Keep quick direct Q&A in chat, or put opinions (\"what do you think?\") and longer answers or steps in Inbox with `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` (one topic per card, naming the subject in the title) and only a 1-line pointer in chat.".to_string(),
+                                "Reminder: answer the user in at most four short lines, the answer and its reason. Put the rest, and any pictures, on a Live page and say in the answer that it is coming. Never repeat the same text in chat and an Inbox card.".to_string(),
                             );
                         }
                     }

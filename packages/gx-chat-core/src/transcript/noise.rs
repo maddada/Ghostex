@@ -1026,7 +1026,7 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
         || crate::transcript::secret_lines::is_secret_line(message)
-        || crate::transcript::published_pages::is_published_page_row(message)
+        || crate::transcript::step_lines::is_placed_row(message)
         || is_part_divider_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }

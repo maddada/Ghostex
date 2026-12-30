@@ -94,7 +94,7 @@ fn has_text_content(message: &ChatMessage) -> bool {
 pub(crate) fn has_agent_response_content(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
         && message.id != STREAMING_ID
-        && !crate::transcript::published_pages::is_published_page_row(message)
+        && !crate::transcript::step_lines::is_placed_row(message)
         && message.blocks.iter().any(|block| match block {
             ChatBlock::ImageRef { .. } => true,
             ChatBlock::Text { text } => !js_trim(text).is_empty(),
@@ -178,6 +178,7 @@ pub fn partition_completed_work(
             || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
             || crate::transcript::secret_lines::is_secret_line(message)
             || crate::transcript::open_questions::asks_questions(message)
+            || crate::transcript::step_lines::is_step_line(message)
         {
             visible_artifacts.push(message.clone());
         } else {
@@ -287,7 +288,7 @@ pub fn wakes_settled_agent(messages: &[ChatRow], index: usize) -> bool {
 pub fn passed_over_before_wake(row: &ChatMessage) -> bool {
     is_hidden_message(row)
         || suppressed_turn_label(row).is_some()
-        || crate::transcript::published_pages::is_published_page_row(row)
+        || crate::transcript::step_lines::is_placed_row(row)
         || (row.role == ChatRole::System && row.custom_message.is_some() && !is_omp_wake_kind(row))
 }
 
@@ -411,7 +412,7 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
         let Some(previous) = raw[..at]
             .iter()
             .rev()
-            .find(|row| !crate::transcript::published_pages::is_published_page_row(row))
+            .find(|row| !crate::transcript::step_lines::is_placed_row(row))
         else {
             continue;
         };
@@ -547,7 +548,7 @@ pub fn final_assistant_message_ids(
         }
         if message.role == ChatRole::Assistant
             && has_text_content(message)
-            && !crate::transcript::published_pages::is_published_page_row(message)
+            && !crate::transcript::step_lines::is_placed_row(message)
         {
             final_assistant_id = Some(message.id.clone());
         }

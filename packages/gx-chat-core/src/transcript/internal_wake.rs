@@ -9,6 +9,11 @@ use ghostex_gx_protocol::{ChatBlock, ChatMessage, ChatRole};
 use crate::session::appended_notes::{mark_of, without_added_notes};
 use crate::transcript::ghostex_words::{words, Words};
 
+/// The first and last words of what Ghostex writes to a coordinator that left the user's message
+/// without an answer. What the agent says next is that answer.
+pub const STILL_WAITS_OPEN: &str = "Ghostex: the user still waits for your answer to \"";
+pub const STILL_WAITS_END: &str = "If they asked for no answer, reply only `ok`.";
+
 /// Starts of prompts that Quiet View folds and a turn's end reads as Ghostex's, but that keep
 /// their row in the full view: a report and a note are their own cards, a `<ghostex-system>` block
 /// is dropped before it gets here (`session/appended_notes.rs`), and a version update from before
@@ -17,6 +22,7 @@ use crate::transcript::ghostex_words::{words, Words};
 const FOLDED_PREFIXES: &[&str] = &[
     "Ghostex thread report:",
     "Ghostex thread note:",
+    "Ghostex batched ",
     "<ghostex-system>",
     "Ghostex: your instructions were updated from Coordinator ",
 ];
@@ -79,6 +85,8 @@ const NOTICES: &[&[&str]] = &[
         "any held reports follow.",
     ],
     &["Ghostex: no new output from you for ", "or carry on."],
+    // A turn that left the user's message with only "ok" (server/src/coordinators/stop_guard.rs).
+    &[STILL_WAITS_OPEN, STILL_WAITS_END],
     // What the user answered to an agent's own ask (server/src/cloud_boxes/runs/owner_answer.rs).
     &["Ghostex: the user said yes to \"", ""],
     &["Ghostex: the user said no to \"", ""],

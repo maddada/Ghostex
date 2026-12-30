@@ -134,6 +134,9 @@ pub(super) fn supervise(
         now,
         &now_iso,
     );
+    memory
+        .compactions
+        .hold_for_the_user(coordinator_keys, sessions, now);
     let mut live: HashMap<SessionKey, coordinators::ThreadLive> = HashMap::new();
     let mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>> =
         std::collections::BTreeMap::new();

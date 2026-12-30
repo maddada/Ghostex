@@ -1020,6 +1020,18 @@ fn record_coordinator_user_request(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        // The coordinator's threads wait with their reports until it has answered this.
+        if crate::coordinators::extract_recordable_request_text(read_as).is_some()
+            && matches!(
+                crate::coordinators::read_coordinator(&db, project_id, session_id),
+                Ok(Some(_))
+            )
+        {
+            crate::coordinators::user_first::note_sent(
+                &(project_id.to_string(), session_id.to_string()),
+                chrono::Utc::now().timestamp_millis(),
+            );
+        }
         // With the project's Coordinator reminders off, the user's messages are not logged as R#
         // requests the coordinator is reminded to add, link or skip (coordinators/project_checks.rs).
         let repository =

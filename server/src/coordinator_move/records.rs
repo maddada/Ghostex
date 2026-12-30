@@ -105,7 +105,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 11] = [
+const OWN: [Own; 12] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -116,6 +116,7 @@ const OWN: [Own; 11] = [
     own("coordinatorItemOutcome/v1/", '/'),
     own("coordinatorMemoryNextId/v1/", '/'),
     own("coordinatorStandingRules/v1/", '/'),
+    own("coordinatorStepLines/shown/v1/", '/'),
     own("coordinatorWorkNumberFloor:", ':'),
     own("heldDoneCards:", ':'),
     own("coordinatorDigest:", ':'),

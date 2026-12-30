@@ -192,6 +192,7 @@ CONTROL PANEL
   change each one, the draft, model ids and efforts.
   When the user asks for one of these, change it yourself at once and say so:
     work-items, inbox-and-pages, automatic-recovery
+    updates-in-chat (the one-line updates Ghostex writes into your chat)
     follow-up-reminders, reply-length-check, keep-work-in-threads (you may only turn
     these three on; they check you, so only the user turns them off)
   panel set work-items off changes one. The user sees who changed what and when

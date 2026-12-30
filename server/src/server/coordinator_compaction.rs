@@ -359,8 +359,12 @@ struct CoordinatorCompactEntry {
     released_thread_seqs: HashMap<SessionKey, u64>,
     /// Queued notes waiting to be delivered in arrival order after compaction ends.
     released_notes: Vec<QueuedCoordinatorNote>,
-    /// True only while compaction is actually running (`Starting` or `Compacting`).
+    /// True while compaction is actually running (`Starting` or `Compacting`), or while
+    /// `user_first`.
     holding: bool,
+    /// The coordinator works on a message the user typed, so reports wait for it
+    /// (coordinators/user_first.rs).
+    user_first: bool,
 }
 
 /// Per-coordinator compaction state owned by `SupervisorMemory`.
@@ -505,8 +509,11 @@ impl CoordinatorCompactionTracker {
                 compacting_before_refresh
             };
 
-            // Never hold while Idle (only Starting and Compacting hold reports).
-            if entry.holding && matches!(entry.phase, CompactPhase::Idle { .. }) {
+            // Idle holds nothing for a compaction, only for the user's own message.
+            if entry.holding
+                && !entry.user_first
+                && matches!(entry.phase, CompactPhase::Idle { .. })
+            {
                 finish_release(key, entry);
             }
 
@@ -767,6 +774,41 @@ impl CoordinatorCompactionTracker {
         }
 
         starts
+    }
+
+    /// Holds the reports of each coordinator that works on a message the user typed, and lets them
+    /// go once that turn is over. Runs after `tick`, whose compactions hold them on their own.
+    pub(super) fn hold_for_the_user(
+        &mut self,
+        coordinators: &[coordinators::CoordinatorKeyLifecycle],
+        sessions: &mut coordinators::TickSessionCache<'_>,
+        now: i64,
+    ) {
+        for record in coordinators {
+            let key = &record.key;
+            let waits = coordinators::user_first::holds(
+                key,
+                || {
+                    sessions.get(key).is_some_and(|session| {
+                        crate::session_chat_follower::session_chat_hook_working(&session)
+                    })
+                },
+                now,
+            );
+            if waits {
+                let entry = self.entries.entry(key.clone()).or_default();
+                entry.user_first = true;
+                entry.holding = true;
+                set_gate_holding(key, true);
+            } else if let Some(entry) = self.entries.get_mut(key) {
+                if std::mem::take(&mut entry.user_first)
+                    && entry.holding
+                    && matches!(entry.phase, CompactPhase::Idle { .. })
+                {
+                    finish_release(key, entry);
+                }
+            }
+        }
     }
 
     fn release_without_compact(&mut self, key: &SessionKey) {

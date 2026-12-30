@@ -343,6 +343,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c28fe6143886679f",
         changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
     },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "96133510daaaa660",
+        changes: "- **Every message the user types gets a reply in chat, never only `ok`**, also when reports came in during the same turn. One line for work you started; otherwise the answer and its reason in at most four short lines, opinions included. When there is more to explain, or pictures, have a Live page made (`--page`) and say in the answer that it is coming. Ghostex holds reports while you answer, and sends you back once if a turn leaves the user's message with only `ok`.\n- **Ghostex writes one-line updates into your chat itself**, from `item now`, `item done` and `ghostex coordinator answer`. Write those in plain words (lines with commits, paths or session names are left out) and keep replying only `ok` to reports. When the user wants fewer, run `ghostex coordinator panel set updates-in-chat off`.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

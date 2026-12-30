@@ -564,6 +564,8 @@ struct PanelInputs {
     custom_tags: Value,
     /// The coordinator's Topic (session_work.rs), shown at the top of its Work panel.
     topic: Value,
+    /// When Ghostex last wrote a line into its chat (step_lines.rs).
+    step_lines_at: Option<String>,
     /// The coordinator's idle floor (turns.rs): a new turn moves items in or out of In progress.
     idle_floor: chrono::DateTime<chrono::Utc>,
     /// Earliest future `snoozed_until` among open asks in `items`, so snooze expiry invalidates
@@ -1897,6 +1899,7 @@ fn rebuild_coordinator_panels(
     for (key, coord_session, row_ids, remote_rows, idle_floor) in built {
         let items = board_items.remove(&key).unwrap_or_default();
         let topic = super::session_work::topic_in(&topics, &key);
+        let step_lines_at = super::step_lines::written_at(db, &key);
         let open_coming = super::coming_pages::prune_finished_coming_pages(
             db,
             &key,
@@ -1922,6 +1925,7 @@ fn rebuild_coordinator_panels(
             panels.contains_key(&key)
                 && !last.cards_moved
                 && last.topic == topic
+                && last.step_lines_at == step_lines_at
                 && last.coming == coming
                 && last.v2_upgrade == v2_upgrade
                 && last.built_at.elapsed() < PANEL_REBUILD_EVERY
@@ -1977,6 +1981,9 @@ fn rebuild_coordinator_panels(
         super::work::add_work_tag_looks(&mut work, &custom_tags);
         // The line at the top of its Work panel (session_work.rs).
         work["topic"] = topic.clone();
+        if step_lines_at.is_some() {
+            work["stepLines"] = super::step_lines::lines_value(db, &key);
+        }
         // Coordinators v2: Being built holds pending Live pages PLUS every active in-progress
         // work item (and any running unattached thread) so the user sees all live work in one
         // Inbox drawer without opening the chat. Additive keys keep 11.2.1+ clients working.
@@ -2129,6 +2136,7 @@ fn rebuild_coordinator_panels(
                 items,
                 custom_tags: custom_tags.clone(),
                 topic,
+                step_lines_at,
                 idle_floor,
                 next_snooze_expiry,
                 built_at: std::time::Instant::now(),
