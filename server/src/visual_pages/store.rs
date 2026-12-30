@@ -222,6 +222,15 @@ pub(super) fn delete_pages(
     (gone, tally)
 }
 
+/// Deletes a page nobody was shown: what it was written for did not happen.
+pub(crate) fn discard_page(gxserver_state_dir: &Path, id: &str) {
+    let dir = visual_pages_dir(gxserver_state_dir);
+    let record = dir.join(format!("{id}.json"));
+    let _ = fs::remove_file(dir.join(format!("{id}.html")));
+    let _ = fs::remove_file(&record);
+    invalidate_record_cache(&record);
+}
+
 /// 128 random bits from the operating system's generator, as 32 lowercase hex characters.
 pub(super) fn new_page_id() -> String {
     let mut bytes = [0u8; 16];
@@ -293,10 +302,15 @@ pub(super) fn write_page_marked(
         record[*key] = value.clone();
     }
     let record_file = dir.join(format!("{id}.json"));
-    fs::write(
+    let written = fs::write(
         &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
-    )?;
+    );
+    if let Err(error) = written {
+        let _ = fs::remove_file(&record_file);
+        let _ = fs::remove_file(&html_path);
+        return Err(error);
+    }
     store_record_cache(&record_file, Arc::new(record));
     Ok(id)
 }
@@ -693,9 +707,10 @@ pub(super) fn read_record_shared_checked(gxserver_state_dir: &Path, id: &str) ->
 /// CDXC:LivePages 2026-12-25 WHY:
 /// A page's file names its chat by its ref, which a move to another project changes. Read as stored, the moved chat no longer owned its own page: an open question turned "Withdrawn" and left the Inbox, and answers sent from it never reached the agent. The record is followed here, where every reader gets it, so pages of chats that moved before this fix count too, and the next write stores the new ref.
 pub(super) fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json::Value> {
-    const OWNERS: [&str; 3] = [
+    const OWNERS: [&str; 4] = [
         "/sessionRef",
         "/replyToSessionRef",
+        "/fromThread/globalRef",
         "/changeRequest/targetRef",
     ];
     let moved: Vec<(&str, String)> = OWNERS
@@ -712,6 +727,19 @@ pub(super) fn with_moved_owner(record: Arc<serde_json::Value>) -> Arc<serde_json
     for (at, owner) in moved {
         if let Some(value) = followed.pointer_mut(at) {
             *value = json!(owner);
+        }
+        if at == "/fromThread/globalRef" {
+            if let (Some(project), Some(session)) =
+                crate::agent_hooks::probing::parse_global_session_ref(&owner)
+            {
+                if let Some(from) = followed
+                    .get_mut("fromThread")
+                    .and_then(serde_json::Value::as_object_mut)
+                {
+                    from.insert("projectId".to_string(), json!(project));
+                    from.insert("sessionId".to_string(), json!(session));
+                }
+            }
         }
     }
     Arc::new(followed)
@@ -794,20 +822,21 @@ pub(crate) fn read_import_page_record(
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     };
+    let awaits_seen = record
+        .get("awaitsSeen")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     Some(ImportPageRecord {
         id: id.to_string(),
         title: str_field("title").unwrap_or_else(|| "Untitled page".to_string()),
         created_at: str_field("createdAt").unwrap_or_default(),
         session_ref: str_field("sessionRef").unwrap_or_default(),
         source_path: str_field("sourcePath"),
-        awaits_seen: record
-            .get("awaitsSeen")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
+        awaits_seen,
         answered: str_field("answeredAt").is_some(),
         retired: str_field("retiredAt").is_some(),
         linked_from: str_field("linkedFrom"),
-        reply_to_session_ref: str_field("replyToSessionRef"),
+        reply_to_session_ref: reply_session_ref(&record).map(str::to_string),
     })
 }
 
@@ -1172,6 +1201,28 @@ pub(crate) fn page_answered_at_ms(gxserver_state_dir: &Path, id: &str) -> Option
     chrono::DateTime::parse_from_rfc3339(raw)
         .ok()
         .map(|at| at.timestamp_millis())
+}
+
+/// The worker or thread session ref a page record answers to: `replyToSessionRef` when present,
+/// falling back to `fromThread.globalRef` on non-status pages (`awaitsSeen != true`) so already-open
+/// word-tagged or script-only worker pages still route back to the session that made them while
+/// status pages keep their existing owner routing.
+pub(super) fn reply_session_ref(record: &serde_json::Value) -> Option<&str> {
+    record
+        .get("replyToSessionRef")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|reference| !reference.is_empty())
+        .or_else(|| {
+            if record.get("awaitsSeen") == Some(&serde_json::Value::Bool(true)) {
+                return None;
+            }
+            record
+                .pointer("/fromThread/globalRef")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|reference| !reference.is_empty())
+        })
 }
 
 /// Records additive worker-thread origin metadata on a page published directly into its parent

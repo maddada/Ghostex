@@ -401,8 +401,12 @@ pub struct ChatSettings {
     /// The Tool call cards setting (`chatToolCallCards`), the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_cards: Option<bool>,
-    /// The Default to Detailed view setting (`sessionChatDetailedView`): the level a chat with no
-    /// level of its own opens in (`transcript::view_level`).
+    /// The New chats open in setting (`sessionChatDetailedView`), `summary`, `normal` or `detailed`:
+    /// the level a chat with no level of its own opens in (`transcript::view_level`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_view: Option<String>,
+    /// The same setting from a host whose choice is only Normal or Detailed (the phone). Read where
+    /// `default_view` is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detailed_default: Option<bool>,
     /// The five chat look settings (`transcript/chat_look.rs`), the same way; a field left out

@@ -297,7 +297,10 @@ impl MediaGenTab {
                 NoticeCard::new(
                     format!("media-gen-unreadable-{}", known.id),
                     ICON_KEY,
-                    format!("{} needs its key again", known.name),
+                    ghostex_i18n::tr_args(
+                        "{service} needs its key again",
+                        &[("service", known.name)],
+                    ),
                 )
                 .body("Ghostex can't read the saved one anymore. Paste it again to go on.")
                 .action(NoticeAction::primary("Paste Key…", paste))
@@ -323,7 +326,7 @@ impl MediaGenTab {
         let notice = NoticeCard::new(
             "media-gen-away",
             ICON_COMPUTER,
-            format!("Can't reach {name}"),
+            ghostex_i18n::tr_args("Can't reach {computer}", &[("computer", &name)]),
         )
         .body("Your keys, models and pictures are on it. Turn it on, or keep them on another computer.")
         .render(&settings_notice_colors(p));
@@ -360,7 +363,7 @@ impl MediaGenTab {
         let (message, place) = extension_place(self, "mediaGen", cx)?;
         let made = match media.made() {
             0 => ghostex_i18n::tr("None yet.").to_string(),
-            made => format!("{made} so far."),
+            made => ghostex_i18n::tr_args("{count} so far.", &[("count", &made.to_string())]),
         };
         let open = settings_button(
             p,

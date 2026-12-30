@@ -805,6 +805,7 @@ fn resume_input_for(
                 fam,
                 session_is_coordinator(&runtime_settings),
                 thread_marked_handovers,
+                acp_approval_level,
                 workspace_note.as_ref(),
             );
             let session_pin = read_text_value(session, "projectId")

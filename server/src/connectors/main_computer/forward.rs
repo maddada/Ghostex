@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -17,6 +18,8 @@ use crate::server::AppState;
 
 use super::super::composio;
 use super::super::executor::agent as executor;
+use super::super::gate::connectors_enabled;
+use super::super::list_retry::RETRIES;
 use super::super::workspace::connector_workspaces;
 use super::link::{self, Failed};
 use super::peer::SETTINGS_PATHS;
@@ -26,21 +29,77 @@ use super::pick::{self, Route};
 const QUICK: Duration = Duration::from_secs(60);
 /// An agent's tool list: the helper gives up on its own after a little longer.
 const LIST: Duration = Duration::from_secs(20);
+/// This computer's services for a tool list, within `LIST`. A first start of Executor takes about 12.
+const SERVICES_WITHIN: Duration = Duration::from_secs(15);
+/// Executor in [`RETRIES`].
+const EXECUTOR_SOURCE: &str = "executor";
 /// Settings' read: the page waits 15 seconds for its whole answer.
 const READ: Duration = Duration::from_secs(8);
 /// A tool call: Executor ends a program after 5 minutes, and Composio's slowest tools take a few.
 const LONG: Duration = Duration::from_secs(7 * 60);
 
 /// The tools a workspace's agents get from this computer's own connectors. Blocking.
+///
+/// CDXC:Connectors 2026-12-30 WHY:
+/// One answer carries every connector's tools, so a silent service must not hold back the others'. Codex gives a server 30 seconds to start and list its tools and by default takes no later ones (codex-cli 0.180.0), and another computer waits [`LIST`]: both services are asked at once and share one limit. The retries announce what comes later.
 pub(crate) fn local_workspace_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    let mut tools = composio::mcp_tools(paths, workspace);
-    if executor::enabled() {
-        // A workspace whose Executor can't answer still gets its Composio tools.
-        if let Ok(executor_tools) = executor::agent_tools() {
-            tools.extend(executor_tools);
+    let asked = Instant::now();
+    let composio_source = format!("composio {workspace}");
+    let composio_within = RETRIES.patience(&composio_source, SERVICES_WITHIN);
+    let executor_within = RETRIES.patience(EXECUTOR_SOURCE, SERVICES_WITHIN);
+    let from_composio = {
+        let (paths, workspace) = (paths.clone(), workspace.to_string());
+        // A late list announces itself.
+        in_background(move || composio::mcp_tools(&paths, &workspace), |_| ())
+    };
+    let from_executor = in_background(
+        || match executor::enabled() {
+            true => executor::agent_tools(),
+            false => Ok(Vec::new()),
+        },
+        |late| {
+            if late.is_ok() {
+                RETRIES.answered_late(EXECUTOR_SOURCE);
+            }
+        },
+    );
+    let left = |within: Duration| within.saturating_sub(asked.elapsed());
+    let mut tools = from_composio
+        .recv_timeout(left(composio_within))
+        .unwrap_or_default();
+    if composio::list_missing(paths, workspace) {
+        let (paths, workspace) = (paths.clone(), workspace.to_string());
+        RETRIES.ask_again(&composio_source, move || {
+            !connectors_enabled(&paths) || composio::retry_list(&paths, &workspace)
+        });
+    }
+    match from_executor.recv_timeout(left(executor_within)) {
+        Ok(Ok(executor_tools)) => tools.extend(executor_tools),
+        _ => {
+            let paths = paths.clone();
+            RETRIES.ask_again(EXECUTOR_SOURCE, move || {
+                !connectors_enabled(&paths) || executor::retry_list()
+            });
         }
     }
     tools
+}
+
+/// Runs `read` on a thread of its own, and `late` when nobody waited for its answer any more.
+/// Without a thread the receiver ends at once.
+fn in_background<T: Send + 'static>(
+    read: impl FnOnce() -> T + Send + 'static,
+    late: impl FnOnce(T) + Send + 'static,
+) -> Receiver<T> {
+    let (done, finished) = mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("connector-tools".into())
+        .spawn(move || {
+            if let Err(mpsc::SendError(answer)) = done.send(read()) {
+                late(answer);
+            }
+        });
+    finished
 }
 
 /// `{id, name}`: how the main computer finds the workspace (peer.rs).
@@ -171,18 +230,20 @@ pub(crate) mod source {
         // Everything else is Composio's own; `call_tool` below shadows its namesake.
         pub(crate) use crate::connectors::composio::*;
 
-        /// Runs one Composio tool here or on the main computer. Blocking.
+        /// Runs one Composio tool here or on the main computer, returning the answer text and
+        /// `Some(main_computer_name)` when a remote main computer answered. Blocking.
         pub(crate) fn call_tool(
             paths: &GxserverPaths,
             workspace: &str,
             tool: &str,
             arguments: &Value,
-        ) -> Result<String, String> {
+        ) -> Result<(String, Option<String>), String> {
             if let Some((computer, name)) = super::super::remote()? {
                 let params = json!({
                     "workspace": super::super::workspace_ref(paths, workspace),
                     "tool": tool,
                     "arguments": arguments,
+                    "wholeAnswer": true,
                 });
                 if let Some(answer) = super::super::ask_main(
                     &computer,
@@ -191,10 +252,14 @@ pub(crate) mod source {
                     params,
                     super::super::LONG,
                 )? {
-                    return Ok(answer["text"].as_str().unwrap_or_default().to_string());
+                    return Ok((
+                        answer["text"].as_str().unwrap_or_default().to_string(),
+                        Some(name),
+                    ));
                 }
             }
             crate::connectors::composio::call_tool(paths, workspace, tool, arguments)
+                .map(|text| (text, None))
         }
     }
 

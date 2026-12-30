@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use ghostex_gx_protocol::media_sound::SoundFacts;
+use ghostex_i18n::{tr, tr_args};
 use gpui::{AppContext as _, Context, Entity, FocusHandle, Image, ImageFormat, WeakEntity, Window};
 use gpui_component::input::InputState;
 use serde_json::{Value, json};
@@ -15,6 +16,7 @@ use crate::GhostexGpuiApp;
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout};
 
 pub(super) const GENERATE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const THUMBS_AT_ONCE: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum GenKind {
@@ -36,10 +38,19 @@ impl GenKind {
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Image => "Image",
-            Self::Edit => "Edit",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
+            Self::Image => tr("Image"),
+            Self::Edit => tr("Edit"),
+            Self::Video => tr("Video"),
+            Self::Audio => tr("Audio"),
+        }
+    }
+
+    pub(super) fn filter(self) -> GalleryFilter {
+        match self {
+            Self::Image => GalleryFilter::Image,
+            Self::Edit => GalleryFilter::Edit,
+            Self::Video => GalleryFilter::Video,
+            Self::Audio => GalleryFilter::Audio,
         }
     }
 }
@@ -74,6 +85,8 @@ pub(super) struct ModelOption {
     pub(super) quality_tier: String,
     pub(super) included_in_plan: bool,
     pub(super) est_cost_usd: Option<f64>,
+    /// The computer doesn't know the price, and the ones here are only a guess.
+    pub(super) price_is_a_guess: bool,
     pub(super) est_cost_per_sec_usd: Option<f64>,
     pub(super) kinds: Vec<String>,
     pub(super) sound: Option<SoundFacts>,
@@ -152,9 +165,13 @@ impl GalleryItem {
         })
     }
 
+    pub(super) fn is_picture(&self) -> bool {
+        self.status == "completed" && !matches!(self.kind.as_str(), "video" | "audio")
+    }
+
     pub(super) fn cost_text(&self) -> String {
         if self.included_in_plan {
-            "Included".to_string()
+            tr("Included").to_string()
         } else {
             let c = self.actual_cost_usd.unwrap_or(self.est_cost_usd);
             format!("${c:.3}")
@@ -186,11 +203,11 @@ pub(crate) struct MediaGenPage {
     pub(super) models: Vec<ModelOption>,
     pub(super) ready_provider_count: usize,
 
-    // Quick-generate bar state
+    // What is asked for
     pub(super) kind: GenKind,
-    pub(super) prompt_input: Entity<InputState>,
     pub(super) ref_image_input: Entity<InputState>,
-    pub(super) custom_model_input: Entity<InputState>,
+    /// A model typed as provider:model that Ghostex has no line for.
+    pub(super) typed_model: Option<String>,
     pub(super) selected_model: Option<String>,
     pub(super) video_duration: u32,
     pub(super) video_resolution: &'static str,
@@ -201,14 +218,17 @@ pub(crate) struct MediaGenPage {
     // Gallery state
     pub(super) filter: GalleryFilter,
     pub(super) search_input: Entity<InputState>,
-    pub(super) loading: bool,
+    /// Counts the reloads, so that a slow answer never replaces a newer one.
+    reloads: u64,
     pub(super) items: Vec<GalleryItem>,
     pub(super) selected_id: Option<String>,
     pub(super) thumbs: HashMap<String, Arc<Image>>,
     pub(super) thumbs_loading: HashSet<String>,
+    thumbs_failed: HashSet<String>,
     /// Whether it went well, and the words.
     pub(super) copied_note: Option<(bool, String)>,
     pub(super) downloading: bool,
+    pub(super) bar: super::bar::BarState,
 }
 
 impl MediaGenPage {
@@ -217,23 +237,12 @@ impl MediaGenPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prompt_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Describe the image, edit, or video you want to generate...")
-        });
-        let ref_image_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Reference image path (required for Edit, optional for Video)")
-        });
-        let custom_model_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(
-                "Or type any provider:model (e.g. openrouter:black-forest-labs/flux.2-pro)",
-            )
-        });
-        let search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Filter gallery by prompt, model, or computer...")
-        });
+        let ref_image_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Or paste where it is")));
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search your gallery")));
+
+        super::bar::search_as_typed(&search_input, cx);
 
         Self {
             app,
@@ -256,9 +265,8 @@ impl MediaGenPage {
             models: Vec::new(),
             ready_provider_count: 0,
             kind: GenKind::Image,
-            prompt_input,
             ref_image_input,
-            custom_model_input,
+            typed_model: None,
             selected_model: None,
             video_duration: 5,
             video_resolution: "720p",
@@ -267,19 +275,22 @@ impl MediaGenPage {
             banner: None,
             filter: GalleryFilter::All,
             search_input,
-            loading: false,
+            reloads: 0,
             items: Vec::new(),
             selected_id: None,
             thumbs: HashMap::new(),
             thumbs_loading: HashSet::new(),
+            thumbs_failed: HashSet::new(),
             copied_note: None,
             downloading: false,
+            bar: super::bar::BarState::new(window, cx),
         }
     }
 
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        self.loading = true;
-        cx.notify();
+        self.reloads += 1;
+        let turn = self.reloads;
+        self.thumbs_failed.clear();
 
         let search = self.search_input.read(cx).value().trim().to_string();
         let kind_param = self.filter.kind_param();
@@ -296,7 +307,9 @@ impl MediaGenPage {
             let hist_res = gx_rpc(None, "/api/listMediaHistory", hist_params).await;
 
             let _ = this.update(cx, |page, cx| {
-                page.loading = false;
+                if page.reloads != turn {
+                    return;
+                }
                 if let Ok(state) = state_res {
                     page.apply_state(&state);
                 }
@@ -395,6 +408,7 @@ impl MediaGenPage {
                     quality_tier: m["qualityTier"].as_str().unwrap_or("").to_string(),
                     included_in_plan: m["includedInPlan"].as_bool().unwrap_or(false),
                     est_cost_usd: m["estCostUsd"].as_f64(),
+                    price_is_a_guess: m["priceIsAGuess"].as_bool().unwrap_or(false),
                     est_cost_per_sec_usd: m["estCostPerSecUsd"].as_f64(),
                     kinds: m["kinds"]
                         .as_array()
@@ -409,55 +423,6 @@ impl MediaGenPage {
             .collect();
     }
 
-    pub(super) fn models_for_active_kind(&self) -> Vec<&ModelOption> {
-        let k = self.kind.id();
-        let fits = |m: &&ModelOption| {
-            m.kinds.iter().any(|mk| mk == k)
-                && (self.kind != GenKind::Audio
-                    || m.sound
-                        .as_ref()
-                        .is_some_and(|facts| facts.can_make(self.sound.sound)))
-        };
-        let ready: Vec<&ModelOption> = self.models.iter().filter(|m| m.ready && fits(m)).collect();
-        let pool: Vec<&ModelOption> = if ready.is_empty() {
-            self.models.iter().filter(fits).collect()
-        } else {
-            ready
-        };
-        // Round-robin across providers so OpenRouter, fal.ai, Google AI Studio, and subscription
-        // workers are all represented in the quick-pick chips (especially important for Video!).
-        let mut by_provider: Vec<(&str, Vec<&ModelOption>)> = Vec::new();
-        for m in pool {
-            if let Some((_, list)) = by_provider
-                .iter_mut()
-                .find(|(p, _)| *p == m.provider.as_str())
-            {
-                list.push(m);
-            } else {
-                by_provider.push((m.provider.as_str(), vec![m]));
-            }
-        }
-        let mut out = Vec::new();
-        let mut round = 0usize;
-        while out.len() < 9 {
-            let mut added = false;
-            for (_, list) in &by_provider {
-                if let Some(m) = list.get(round) {
-                    out.push(*m);
-                    added = true;
-                    if out.len() >= 9 {
-                        break;
-                    }
-                }
-            }
-            if !added {
-                break;
-            }
-            round += 1;
-        }
-        out
-    }
-
     pub(super) fn active_default_spec(&self) -> Option<&str> {
         match self.kind {
             GenKind::Image => self.default_image_primary.as_deref(),
@@ -470,6 +435,7 @@ impl MediaGenPage {
     pub(super) fn set_kind(&mut self, kind: GenKind, cx: &mut Context<Self>) {
         self.kind = kind;
         self.selected_model = None;
+        self.typed_model = None;
         self.banner = None;
         cx.notify();
     }
@@ -479,99 +445,107 @@ impl MediaGenPage {
         self.reload(cx);
     }
 
-    pub(super) fn generate_now(&mut self, save_as_default: bool, cx: &mut Context<Self>) {
+    pub(super) fn generate_now(&mut self, cx: &mut Context<Self>) {
         if self.kind == GenKind::Audio {
-            return self.generate_sound(save_as_default, false, cx);
+            return self.generate_sound(false, cx);
         }
         if self.generating {
             return;
         }
-        let prompt = self.prompt_input.read(cx).value().trim().to_string();
-        if prompt.is_empty() {
-            self.banner = Some((false, "Type a prompt first.".to_string()));
-            cx.notify();
-            return;
-        }
-        let custom_model = self.custom_model_input.read(cx).value().trim().to_string();
-        let chosen_model = if !custom_model.is_empty() {
-            Some(custom_model)
+        let prompt = self.prompt_text(cx);
+        let source = self.ref_image_input.read(cx).value().trim().to_string();
+        let model = self.first_spec();
+        let missing = if prompt.is_empty() {
+            Some(tr("Write what you want first."))
+        } else if self.kind == GenKind::Edit && source.is_empty() {
+            Some(tr("Choose the picture to change first."))
+        } else if model.is_none() {
+            Some(tr("Choose a model first."))
         } else {
-            self.selected_model
-                .clone()
-                .or_else(|| self.active_default_spec().map(str::to_string))
+            None
         };
-
-        if chosen_model.is_none() {
-            self.banner = Some((
-                false,
-                if self.kind == GenKind::Video {
-                    "Pick a video model option below (prices & quality vary across OpenRouter, fal.ai, and Google AI Studio) or type one."
-                        .to_string()
-                } else {
-                    "Pick a model below (or type provider:model) — you can also click Save & Generate to remember it as your default."
-                        .to_string()
-                },
-            ));
-            cx.notify();
-            return;
-        }
-
-        let ref_img = self.ref_image_input.read(cx).value().trim().to_string();
-        if self.kind == GenKind::Edit && ref_img.is_empty() {
-            self.banner = Some((
-                false,
-                "Image editing needs a reference image path.".to_string(),
-            ));
+        if let Some(words) = missing {
+            self.banner = Some((false, words.to_string()));
             cx.notify();
             return;
         }
 
         let kind = self.kind;
-        let model_spec = chosen_model.clone().unwrap_or_default();
-        let duration = self.video_duration;
-        let resolution = self.video_resolution;
+        let count = self.count_now();
+        let mut params = json!({
+            "kind": kind.id(),
+            "prompt": prompt,
+            "model": model,
+            // The price was on the button.
+            "spendApproved": true,
+        });
+        if kind == GenKind::Video {
+            params["durationSecs"] = json!(self.video_duration);
+            params["resolution"] = json!(self.video_resolution);
+        } else if let Some(shape) = self.bar.shape {
+            params["size"] = json!(shape);
+        }
+        // An image is made from words alone, whatever Edit had chosen.
+        if kind != GenKind::Image && !source.is_empty() {
+            params["inputImages"] = json!([source]);
+        }
 
         self.generating = true;
-        self.banner = Some((
-            true,
-            format!(
-                "Generating {} with {model_spec}...",
-                kind.label().to_lowercase()
-            ),
-        ));
+        self.banner = None;
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            if save_as_default && !model_spec.is_empty() {
-                let _ = gx_rpc(
+            for made in 0..count {
+                if count > 1 {
+                    let words = tr_args(
+                        "Making {now} of {count}...",
+                        &[
+                            ("now", &(made + 1).to_string()),
+                            ("count", &count.to_string()),
+                        ],
+                    );
+                    let _ = this.update(cx, |page, cx| {
+                        page.banner = Some((true, words));
+                        cx.notify();
+                    });
+                }
+                let answer = gx_rpc_with_timeout(
                     None,
-                    "/api/setMediaGenConfig",
-                    json!({
-                        "kind": kind.id(),
-                        "primary": model_spec,
-                    }),
+                    "/api/generateMedia",
+                    params.clone(),
+                    GENERATE_TIMEOUT,
                 )
                 .await;
+                let failed = answer.is_err();
+                let last = failed || made + 1 == count;
+                let gone = this
+                    .update(cx, |page, cx| {
+                        if last {
+                            page.generation_finished(answer, cx);
+                        }
+                        if failed && made > 0 {
+                            let so_far = tr_args(
+                                "{made} of {count} were made.",
+                                &[("made", &made.to_string()), ("count", &count.to_string())],
+                            );
+                            if let Some((_, why)) = &mut page.banner {
+                                *why = format!("{so_far} {why}");
+                            }
+                            // The next press makes only what is left.
+                            if page.bar.count == count {
+                                page.bar.count = count - made;
+                            }
+                        }
+                        // The ones already made stay, also when a later one fails.
+                        if !last || (failed && made > 0) {
+                            page.reload(cx);
+                        }
+                    })
+                    .is_err();
+                if last || gone {
+                    break;
+                }
             }
-
-            let mut params = json!({
-                "kind": kind.id(),
-                "prompt": prompt,
-                "model": model_spec,
-                "spendApproved": true,
-            });
-            if kind == GenKind::Video {
-                params["durationSecs"] = json!(duration);
-                params["resolution"] = json!(resolution);
-            }
-            if !ref_img.is_empty() {
-                params["inputImages"] = json!([ref_img]);
-            }
-
-            let res =
-                gx_rpc_with_timeout(None, "/api/generateMedia", params, GENERATE_TIMEOUT).await;
-
-            let _ = this.update(cx, |page, cx| page.generation_finished(res, cx));
         })
         .detach();
     }
@@ -595,14 +569,16 @@ impl MediaGenPage {
                     match fb {
                         Some(why) => match val.get("costNote").and_then(Value::as_str) {
                             Some(note) => note.to_string(),
-                            None => format!(
-                                "The first model couldn't make it, so the second one did: {why}"
+                            None => tr_args(
+                                "The first model couldn't make it, so the second one did: {why}",
+                                &[("why", why)],
                             ),
                         },
-                        None => "Saved in your pictures, videos and sounds.".to_string(),
+                        None => tr("Saved in your pictures, videos and sounds.").to_string(),
                     },
                 ));
-                if let Some(id) = new_id {
+                // In a narrow pane the details would cover the gallery.
+                if let Some(id) = new_id.filter(|_| !page.narrow()) {
                     page.selected_id = Some(id);
                 }
                 page.reload(cx);
@@ -612,6 +588,30 @@ impl MediaGenPage {
                 cx.notify();
             }
         }
+    }
+
+    /// The pictures an edit or a video can start from, whatever the gallery shows now.
+    pub(super) fn load_sources(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = gx_rpc(None, "/api/listMediaHistory", json!({ "limit": 80 })).await
+            else {
+                return;
+            };
+            let sources = answer["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(GalleryItem::from_value)
+                .filter(|item| item.is_picture() && item.file_path.is_some())
+                .take(24)
+                .collect();
+            let _ = this.update(cx, |page, cx| {
+                page.bar.sources = sources;
+                page.fetch_missing_thumbs(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn delete_item(&mut self, id: String, cx: &mut Context<Self>) {
@@ -652,18 +652,21 @@ impl MediaGenPage {
     }
 
     fn fetch_missing_thumbs(&mut self, cx: &mut Context<Self>) {
-        let to_fetch: Vec<String> = self
-            .items
-            .iter()
-            .filter(|it| {
-                it.status == "completed"
-                    && !matches!(it.kind.as_str(), "video" | "audio")
-                    && !self.thumbs.contains_key(&it.id)
-                    && !self.thumbs_loading.contains(&it.id)
-            })
-            .take(24)
-            .map(|it| it.id.clone())
-            .collect();
+        let room = THUMBS_AT_ONCE.saturating_sub(self.thumbs_loading.len());
+        let mut to_fetch: Vec<String> = Vec::new();
+        for item in self.items.iter().chain(&self.bar.sources) {
+            if to_fetch.len() == room {
+                break;
+            }
+            if item.is_picture()
+                && !self.thumbs.contains_key(&item.id)
+                && !self.thumbs_loading.contains(&item.id)
+                && !self.thumbs_failed.contains(&item.id)
+                && !to_fetch.contains(&item.id)
+            {
+                to_fetch.push(item.id.clone());
+            }
+        }
 
         for id in to_fetch {
             self.thumbs_loading.insert(id.clone());
@@ -691,10 +694,16 @@ impl MediaGenPage {
                 });
                 let _ = this.update(cx, |page, cx| {
                     page.thumbs_loading.remove(&id);
-                    if let Some(img) = decoded {
-                        page.thumbs.insert(id, img);
-                        cx.notify();
+                    match decoded {
+                        Some(img) => {
+                            page.thumbs.insert(id, img);
+                        }
+                        None => {
+                            page.thumbs_failed.insert(id);
+                        }
                     }
+                    page.fetch_missing_thumbs(cx);
+                    cx.notify();
                 });
             })
             .detach();

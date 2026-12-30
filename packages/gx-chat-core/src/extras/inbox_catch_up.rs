@@ -73,6 +73,7 @@ use crate::state::{ChatContext, ChatState};
 mod answers;
 pub(crate) mod arrivals;
 mod cards;
+pub(crate) mod elsewhere;
 pub(crate) mod held;
 pub mod items;
 mod looking;
@@ -164,6 +165,8 @@ pub struct CatchUpState {
     /// The answers waiting out their Undo, oldest first. Kept when the run closes, like the rest
     /// down to `cancels` ([`CatchUpState::closed`]).
     pub held: Vec<held::Held>,
+    /// The answers given in the Inbox of every project, while they are on their way. Kept as well.
+    pub elsewhere: Vec<elsewhere::Elsewhere>,
     /// What Undo gave back with a row, until it is answered again.
     pub given_back: Vec<held::GivenBack>,
     /// The Live pages sent from their cards that can still be taken back.
@@ -440,6 +443,7 @@ impl CatchUpState {
         let before = std::mem::take(self);
         Self {
             held: before.held,
+            elsewhere: before.elsewhere,
             given_back: before.given_back,
             pages: before.pages,
             sent: before.sent,

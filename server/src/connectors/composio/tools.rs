@@ -24,7 +24,6 @@ const HIDDEN_TOOLS: &[&str] = &[
 ];
 const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-const OUTPUT_LIMIT: usize = 30_000;
 /// How long a failed `tools/list` waits before a read tries again on its own.
 const LIST_RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -145,11 +144,11 @@ fn list_due(paths: &GxserverPaths, workspace: &str) -> bool {
 /// The workspace's Composio tools while signed in: `{ name, description, inputSchema }`. Lists
 /// them first when this process hasn't yet.
 pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    if !account::signed_in(paths, workspace) {
-        return Vec::new();
-    }
     if list_due(paths, workspace) {
         let _ = refresh(paths, workspace);
+    }
+    if !account::signed_in(paths, workspace) {
+        return Vec::new();
     }
     with_live(paths, workspace, |live| {
         live.tools
@@ -172,6 +171,20 @@ pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
             })
             .collect()
     })
+}
+
+/// One more try at a list that failed; `true` once there is nothing left to try. [`refresh`]
+/// announces the tools itself.
+pub(crate) fn retry_list(paths: &GxserverPaths, workspace: &str) -> bool {
+    if !list_missing(paths, workspace) {
+        return true;
+    }
+    list_due(paths, workspace) && refresh(paths, workspace).is_ok()
+}
+
+/// Signed in, and Composio hasn't given its tools since gxserver started.
+pub(crate) fn list_missing(paths: &GxserverPaths, workspace: &str) -> bool {
+    account::signed_in(paths, workspace) && !with_live(paths, workspace, |live| live.listed)
 }
 
 /// The workspace's app list for Settings: connected apps first, then the suggestions.
@@ -215,7 +228,7 @@ pub(crate) fn apps(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `text` parts as text, anything else as `[type]`; "(no output)" when empty; clipped; "Error: "
+/// `text` parts as text, anything else as `[type]`; "(no output)" when empty; "Error: "
 /// first when the tool failed.
 fn tool_result_text(result: &Value) -> String {
     let text = result
@@ -245,11 +258,17 @@ fn tool_result_text(result: &Value) -> String {
         text
     };
     let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
-    format!(
-        "{}{}",
-        if is_error { "Error: " } else { "" },
-        clip(&text, OUTPUT_LIMIT)
-    )
+    format!("{}{}", if is_error { "Error: " } else { "" }, text)
+}
+
+/// Clips a Composio tool answer at the legacy 30,000-character limit (preserving any `"Error: "`
+/// prefix), for connected computers running an older Ghostex that expects the main computer to
+/// bound `composioCall` answers.
+pub(crate) fn clip_legacy_output(text: &str) -> String {
+    match text.strip_prefix("Error: ") {
+        Some(body) => format!("Error: {}", clip(body, 30_000)),
+        None => clip(text, 30_000),
+    }
 }
 
 /// Calls one of Composio's tools (5 minute limit).

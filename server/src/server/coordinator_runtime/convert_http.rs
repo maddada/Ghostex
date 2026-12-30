@@ -40,7 +40,14 @@ pub(crate) async fn handle_import_coordinator_work_http(
             "Coordinator import needs source fromProjectId and fromSessionId.",
         ));
     };
-    let options = coordinators::ImportOptions {
+    let is_relayed_owner = matches!(caller, crate::security::Principal::Peer { .. })
+        && params
+            .get(coordinators::main_import_confirm::RELAYED_IMPORT_OWNER_PARAM)
+            .and_then(Value::as_bool)
+            == Some(true);
+    let is_owner = caller.is_users_own_caller() || is_relayed_owner;
+    let is_peer = matches!(caller, crate::security::Principal::Peer { .. });
+    let mut options = coordinators::ImportOptions {
         dry_run: params.get("dryRun").and_then(Value::as_bool) == Some(true),
         include_sleeping: params.get("includeSleeping").and_then(Value::as_bool) == Some(true),
         skip_sleeping: params.get("skipSleeping").and_then(Value::as_bool) == Some(true),
@@ -62,24 +69,23 @@ pub(crate) async fn handle_import_coordinator_work_http(
         // Only the phase handler may bind an import to a durable receipt.
         handoff_id: None,
         transfer_pending: caller.is_users_own_caller()
-            || matches!(caller, crate::security::Principal::Peer { .. })
+            || is_relayed_owner
                 && (params.contains_key("carryNotes")
                     || params.get("carryNotesRef") == Some(&Value::Bool(true))),
+        ..coordinators::ImportOptions::default()
     };
-    if (options.carry_notes_ref || !options.carry_notes.is_empty())
-        && !caller.is_users_own_caller()
-        && !matches!(caller, crate::security::Principal::Peer { .. })
-    {
-        return fail(DomainStateError {
-            code: "forbidden",
-            message: "Select handoff notes on the owner's device.".into(),
-        });
-    }
     if options.include_sleeping && options.skip_sleeping {
         return fail(DomainStateError::bad_request(
             "Pass either includeSleeping or skipSleeping, not both.",
         ));
     }
+    let is_head = matches!(
+        caller,
+        crate::security::Principal::Session {
+            role: crate::security::SessionRole::Head,
+            ..
+        }
+    );
     let caller_session: Option<(String, String)> = match caller {
         crate::security::Principal::Session {
             project_id,
@@ -88,25 +94,91 @@ pub(crate) async fn handle_import_coordinator_work_http(
         } => Some((project_id.clone(), session_id.clone())),
         _ => None,
     };
+    if !is_owner && !is_peer && !is_head && caller_session.is_none() {
+        return fail(DomainStateError {
+            code: "forbidden",
+            message: "Only you, Ghostex AI (Chief), or the receiving coordinator can run coordinator import."
+                .to_string(),
+        });
+    }
     let run_state = state.clone();
     let run_result = tokio::task::spawn_blocking(move || {
         let db = open_gxserver_database(&run_state.paths)
             .map_err(|err| DomainStateError::corrupt_state(err.to_string()))?;
-        if let Some((ref cpid, ref csid)) = caller_session {
-            if coordinators::read_thread(&db, cpid, csid)?.is_some() {
-                return Err(DomainStateError {
-                    code: "forbidden",
-                    message: "Worker threads cannot run coordinator import.".to_string(),
-                });
+        if !is_owner && !is_peer && !is_head {
+            if let Some((ref cpid, ref csid)) = caller_session {
+                if coordinators::read_thread(&db, cpid, csid)?.is_some() {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: "Worker threads cannot run coordinator import.".to_string(),
+                    });
+                }
+                if coordinators::read_coordinator(&db, cpid, csid)?.is_none() {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: "Only a coordinator can run coordinator import.".to_string(),
+                    });
+                }
+                if cpid != &project_id || csid != &session_id {
+                    return Err(DomainStateError {
+                        code: "forbidden",
+                        message: "A coordinator can only import work into itself.".to_string(),
+                    });
+                }
             }
         }
         let repository = DomainRepository::new(&db, run_state.metadata.server_id.as_str());
+        let source_key = (from_project_id, from_session_id);
+        let dest_key = (project_id, session_id);
+        // CDXC:Coordinators 2026-12-29 DECISION (GitHub #1604, row 19):
+        // The project's MAIN v2 coordinator may take over another v2 coordinator of the same
+        // project with its workers, open items, goal, instructions, memory notes, and standing
+        // rules (each attributed with where it came from, unconfirmed rules staying unconfirmed),
+        // keeping its own goal and Control panel settings. Main status decides only which
+        // coordinator receives those records, never permission: an owner device (or verified
+        // owner-relayed peer with RELAYED_MANAGEMENT_HEADER=1) runs immediately; any agent caller
+        // or non-owner peer posts a 1-click user confirmation card and moves nothing beforehand.
+        let same_project = source_key.0 == dest_key.0;
+        let source_is_v2 = coordinators::is_coordinator_v2(&db, &source_key);
+        let dest_is_main = coordinators::main_coordinator_of(&db, &repository, &dest_key.0)
+            .as_ref()
+            == Some(&dest_key);
+        let main_v2_merge = same_project && source_is_v2 && dest_is_main;
+        if (options.carry_notes_ref || !options.carry_notes.is_empty()) && !is_owner {
+            return Err(DomainStateError {
+                code: "forbidden",
+                message: "Select handoff notes on the owner's device.".into(),
+            });
+        }
+        options.merge_into_main = main_v2_merge;
+        if main_v2_merge && !is_owner && !options.dry_run {
+            let mut preview_opts = options.clone();
+            preview_opts.dry_run = true;
+            let (preview, _, _) = coordinators::run_coordinator_import(
+                &run_state,
+                &db,
+                &repository,
+                &source_key,
+                &dest_key,
+                &preview_opts,
+            )?;
+            let pending = coordinators::main_import_confirm::request_confirmation(
+                &run_state,
+                &db,
+                &repository,
+                &source_key,
+                &dest_key,
+                &options,
+                preview,
+            )?;
+            return Ok((pending, None, Vec::new()));
+        }
         coordinators::run_coordinator_import(
             &run_state,
             &db,
             &repository,
-            &(from_project_id, from_session_id),
-            &(project_id, session_id),
+            &source_key,
+            &dest_key,
             &options,
         )
     })

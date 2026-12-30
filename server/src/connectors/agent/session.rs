@@ -24,6 +24,9 @@ pub(crate) struct AgentSession {
     pub(crate) workspace: String,
     /// A GBot's chat that may only read the user's apps (gbots/apps_access.rs).
     pub(crate) reads_only: bool,
+    /// A GBot chat opened through the Bot API (`openedBy: api:<keyId>`), which is denied
+    /// `gxserver_private_paths()` (including `connector-answers`) by its sandbox.
+    pub(crate) api_chat: bool,
 }
 
 fn param<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, DomainStateError> {
@@ -122,16 +125,19 @@ pub(crate) fn resolve(
         DomainStateError::corrupt_state(format!("SQLite gxserver state error: {error}"))
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository
+    let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::not_found("This session no longer exists."))?;
     let project = repository
         .get_project(project_id)?
         .ok_or_else(|| DomainStateError::not_found("This session's project no longer exists."))?;
+    let api_chat =
+        crate::agents::is_gbot_api_chat(session.get("runtimeSettings").and_then(Value::as_object));
     Ok(AgentSession {
         project_id: project_id.to_string(),
         session_id: session_id.to_string(),
         workspace: project_workspace(&db, &repository, &project)?,
         reads_only: crate::gbots::project_reads_apps_only(&db, &project),
+        api_chat,
     })
 }

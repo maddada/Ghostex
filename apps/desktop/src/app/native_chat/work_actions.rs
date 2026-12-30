@@ -546,7 +546,7 @@ impl NativeChatView {
 
     /// The answers ticked in a pick-several ask's Choices menu, in the order it shows them: those
     /// sent from here once it is answered (each reads `picked`), else the ones ticked so far.
-    fn ask_ticks(&self, answers: &[Value]) -> Vec<String> {
+    pub(super) fn ask_ticks(&self, answers: &[Value]) -> Vec<String> {
         let sent: Vec<String> = answers
             .iter()
             .filter(|answer| answer["multiple"] == true && answer["picked"] == true)

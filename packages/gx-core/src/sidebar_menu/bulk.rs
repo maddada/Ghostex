@@ -71,6 +71,7 @@ pub fn bulk_menu(input: &BulkMenuInput<'_>) -> Option<Vec<MenuItem>> {
                 && !row.is_draft
                 && row.activity != "working"
                 && row.activity != "attention"
+                && !row.finished_turn_held
         }),
         message::mark_session_unread,
     ));

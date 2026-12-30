@@ -42,7 +42,7 @@ pub(crate) fn pick_findings(report: &Value) -> Vec<String> {
                         );
                     }
                     format!(
-                        "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label."
+                        "{name} sits under mockups but none of them got a Pick button, so the reader has to scroll down to the question to choose. Put data-question=\"{asked}\" and data-choice=\"<the choice's letter or label>\" on each variant's section (the element holding its heading and mockup), or start each variant's heading with its choice's letter (\"A. Tabs\") or exactly its label. If those pictures only show context (such as finished work or a before-and-after pair) and are not designs to choose between, put data-gx-no-pick on each figure or on the element around them — never tie one picture to a single choice, and never use data-gx-no-pick on options the reader chooses between."
                     )
                 })
                 .collect()
@@ -202,6 +202,23 @@ pub(crate) fn card_findings(report: &Value) -> Vec<String> {
         } else {
             findings.push(format!(
                 "The card \"{label}\" has data-question=\"{asked}\", but no <gx-question> has that tag, name or title, so the card got no Pick button. Set data-question to the tag of the question it answers (for example data-question=\"Q1\" for <gx-question tag=\"Q1\">), or write that question under the cards."
+            ));
+        }
+    }
+    for item in list("badTies") {
+        let verdict = item
+            .get("verdict")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if verdict {
+            findings.push(format!(
+                "{} is a yes/change question, not designs to choose between, so its pictures must not carry data-question / data-choice (or \"pick\" in a spec). Leave them as plain sections or figures.",
+                name(&item)
+            ));
+        } else {
+            findings.push(format!(
+                "{} has pictures tied to only one choice, which shows a stray Pick button on older Ghostex versions. Tie every competing option to its choice, or remove data-question / data-choice (and \"pick\") if the pictures are only context.",
+                name(&item)
             ));
         }
     }

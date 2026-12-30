@@ -18,6 +18,7 @@ use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, provider_label};
 use super::widgets::{account_logo, account_text};
 use super::{AccountsTab, Pane};
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -763,11 +764,13 @@ impl AccountsTab {
 }
 
 fn updated_words(at: chrono::DateTime<chrono::FixedOffset>) -> String {
-    match (chrono::Utc::now() - at.to_utc()).num_minutes() {
-        n if n <= 0 => "Updated just now".to_string(),
-        n if n < 60 => format!("Updated {n} min ago"),
-        n if n < 1440 => format!("Updated {}h ago", n / 60),
-        n => format!("Updated {}d ago", n / 1440),
+    let minutes = (chrono::Utc::now() - at.to_utc()).num_minutes();
+    let count = |per: i64| (minutes / per).to_string();
+    match minutes {
+        ..=0 => tr("Updated just now").to_string(),
+        1..60 => tr_args("Updated {count} min ago", &[("count", &count(1))]),
+        60..1440 => tr_args("Updated {count}h ago", &[("count", &count(60))]),
+        _ => tr_args("Updated {count}d ago", &[("count", &count(1440))]),
     }
 }
 

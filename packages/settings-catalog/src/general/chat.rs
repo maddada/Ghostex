@@ -84,7 +84,7 @@ pub(crate) fn chat_transcript() -> Section {
             row("chatShowMessageSender", "Show who sent each message", "Put the agent's name and model above each final reply, and \"You\" above your own messages."),
             row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
             row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
-            row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
+            row("sessionChatDetailedView", "New chats open in", "Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat.").options(crate::new_chats_open_in::OPTIONS),
             row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),
             row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops."),
             row("chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it."),
@@ -97,7 +97,7 @@ pub(crate) fn chat_transcript() -> Section {
     )
 }
 
-/// CDXC:Settings 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". The chat's More actions > View menu picks Summary, Normal or Detailed per chat, and the one Advanced row Default to Detailed view (`sessionChatDetailedView`) decides how new chats open; the retired Simple and Verbose default keys migrate into it (`migrate_chat_view_default`). Supersedes 2026-10-29's cleanup Q11 that left no row.
+/// CDXC:Settings 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". The chat's More actions > View menu picks Summary, Normal or Detailed per chat, and the one Advanced row Default to Detailed view (`sessionChatDetailedView`) decides how new chats open; the retired Simple and Verbose default keys migrate into it (`migrate_chat_view_default`). Since 2026-12-29 that row is a choice of the three (new_chats_open_in.rs has the user's words). Supersedes 2026-10-29's cleanup Q11 that left no row.
 /// Q18: Show notification on terminal bell moved here from the Terminal section.
 /// CDXC:Settings 2026-10-29 DECISION (wording Q25): the five marked-handover rows are their own
 /// section of the Chat page instead of sitting loose in the Chat list.

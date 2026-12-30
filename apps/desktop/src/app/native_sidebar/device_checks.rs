@@ -1,8 +1,17 @@
 //! The checks view is shared by the native and browser shells.
 use std::collections::BTreeMap;
 
+#[cfg(not(ghostex_web))]
+use crate::app::owner_security::re_added::{first_server_id, note_key};
+use crate::app::window::settings_modal::{
+    model::SettingsTabId,
+    page::{CONTENT_GUTTER, CONTENT_MAX_WIDTH},
+    shell::BODY_PADDING,
+};
 use crate::{GhostexGpuiApp, app::helpers::*};
 use futures::StreamExt;
+#[cfg(not(ghostex_web))]
+use ghostex_pair_route::computer_key::ComputerKey;
 use gpui::{AnyElement, Context, FontWeight, Window, div, prelude::*, px, rgb};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -55,6 +64,8 @@ pub(crate) struct Checks {
     mesh: mesh::Panel,
     #[cfg(not(ghostex_web))]
     uses: computer_use::Panel,
+    /// How often Your devices was drawn.
+    drawn: u64,
     popover: menu::Popover,
     controls: controls::Controls,
     /// The tab a search last flashed, and how many flashes so far (each flash a new animation).
@@ -118,6 +129,25 @@ fn failures(c: &Checks) -> Vec<String> {
     names
 }
 
+/// Notes the keys the connected computers proved in `reports`. A computer speaks for itself alone:
+/// for the server its connection first registered with.
+#[cfg(not(ghostex_web))]
+fn note_proven_keys(asked: &[Option<String>], reports: &[(String, Result<Value, String>)]) {
+    for (machine, (_, report)) in asked.iter().zip(reports) {
+        let proved = || {
+            let machine = machine.as_deref()?;
+            let server = first_server_id(machine)?;
+            let report = report.as_ref().ok()?;
+            let key: ComputerKey = serde_json::from_value(report["computerKey"].clone()).ok()?;
+            let own = report["origin"] == server.as_str();
+            Some((machine, key.id_for(&server).filter(|_| own)?, server))
+        };
+        if let Some((machine, key, server)) = proved() {
+            note_key(machine, &server, &key);
+        }
+    }
+}
+
 impl Checks {
     /// After a check: the evidence folds away once nothing fails (W593, Q1833).
     fn note_failures(&mut self) {
@@ -169,10 +199,13 @@ fn stamp(v: &Value) -> String {
 /// and check details, removal notices) next to computer names; masking the one builder covers them
 /// all. A computer's name only changes if it contains a private value itself.
 fn muted(s: impl Into<gpui::SharedString>) -> gpui::Div {
+    let s: gpui::SharedString = s.into();
+    // A line that is translated already stays as it is.
+    let s = ghostex_i18n::tr(&s).to_owned();
     div()
         .text_size(px(13.))
         .text_color(titlebar_active_text_color().opacity(0.72))
-        .child(crate::app::screenshot_mode::masked_string(s.into()))
+        .child(crate::app::screenshot_mode::masked_string(s))
 }
 impl GhostexGpuiApp {
     /// The rail's Devices button (and older saved pins named Remote) opens Settings > Devices.
@@ -186,8 +219,11 @@ impl GhostexGpuiApp {
         }
         self.flush_remote_controls(cx);
         let generation = self.native_sidebar.checks.generation + 1;
+        // A removal that runs goes on to its end, and one that stopped is still there to go on with.
+        let removal = self.native_sidebar.checks.removal.take();
         self.native_sidebar.checks = Checks {
             generation,
+            removal: removal.filter(|remove| remove.unfinished()),
             ..Default::default()
         };
         self.notify_native_sidebar(cx);
@@ -239,6 +275,8 @@ impl GhostexGpuiApp {
         if checks.busy || checks.running.is_some() {
             return;
         }
+        #[cfg(not(ghostex_web))]
+        let mut asked = ids.clone();
         if let Some(i) = only {
             let Some(id) = checks.sources.get(i) else {
                 return;
@@ -251,6 +289,10 @@ impl GhostexGpuiApp {
                 return;
             };
             sources = vec![sources.swap_remove(j)];
+            #[cfg(not(ghostex_web))]
+            {
+                asked = vec![asked.swap_remove(j)];
+            }
             checks.outcomes.remove(&i);
         } else {
             checks.outcomes.clear();
@@ -286,6 +328,14 @@ impl GhostexGpuiApp {
                 .buffered(5)
                 .collect::<Vec<_>>()
                 .await;
+            #[cfg(not(ghostex_web))]
+            let reports = {
+                let noted = async move {
+                    note_proven_keys(&asked, &reports);
+                    reports
+                };
+                cx.background_executor().spawn(noted).await
+            };
             let _ = this.update(cx, |app, cx| {
                 let checks = &mut app.native_sidebar.checks;
                 if checks.generation != generation {
@@ -359,46 +409,38 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// What stands beside the title of every Devices page: Add computer and ⋯, and Check now while a
-    /// check has failed.
+    /// What stands beside the title of Your devices: the two ways to add one, and ⋯.
     fn devices_actions(&self, cx: &mut Context<Self>) -> AnyElement {
-        let checks = &self.native_sidebar.checks;
-        let trouble = !failures(checks).is_empty();
-        // CDXC:RemoteMachines 2026-12-22 DECISION: User, on this page's text: "this is not good writing here, it's long and not needed. Simplify please". The title stands alone: a computer's row says when it can't be reached, Check now shows only while a check has failed (Q1625, 2026-12-15), and everything rare is in ⋯.
-        let busy = checks.busy || checks.running.is_some();
-        h_flex()
-            .flex_none()
-            .gap(px(8.))
-            .items_center()
-            .when(trouble, |actions| {
-                actions.child(
-                    button(
-                        if checks.busy {
-                            "Checking…"
-                        } else {
-                            "Check now"
-                        },
-                        0,
-                        Look::Secondary,
-                        Some("titlebar/refresh.svg"),
-                    )
-                    .when(!busy, |v| {
-                        v.on_click(cx.listener(|app, _, _, cx| app.request_device_checks(true, cx)))
-                    })
-                    .when(busy, |v| v.opacity(0.6).cursor_default()),
+        let connect = |device: &'static str| {
+            cx.listener(move |app, _: &gpui::ClickEvent, _, cx| {
+                app.open_app_modal_from_bridge(
+                    json!({"type":"open","modal":"remoteSetup","device":device}),
+                    cx,
                 )
             })
-            .child(
-                button("Add computer", 0, Look::Primary, Some("titlebar/plus.svg")).on_click(
-                    cx.listener(|app, _, _, cx| {
-                        app.open_app_modal_from_bridge(
-                            json!({"type":"open","modal":"remoteSetup","device":"computer"}),
-                            cx,
-                        )
-                    }),
-                ),
-            )
-            .child(self.page_menu(checks, trouble, cx))
+        };
+        let phone = button(
+            "Connect a phone",
+            0,
+            Look::Primary,
+            Some("modals/settings/qrcode.svg"),
+        )
+        .on_click(connect("phone"));
+        let computer = button(
+            "Connect a computer",
+            0,
+            Look::Secondary,
+            Some("modals/settings/device-desktop.svg"),
+        )
+        .on_click(connect("computer"));
+        h_flex()
+            .flex_none()
+            .flex_wrap()
+            .gap(px(8.))
+            .items_center()
+            .child(phone)
+            .child(computer)
+            .child(self.page_menu(&self.native_sidebar.checks, cx))
             .into_any_element()
     }
 
@@ -407,21 +449,23 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(panel) = self.removal_panel(cx) {
-            return panel;
-        }
         if let Some(panel) = self.remote_panel(window, cx) {
             return panel;
         }
+        self.native_sidebar.checks.drawn += 1;
+        let view = self.native_sidebar.checks.controls.view.clone();
+        let mut parts = view
+            .map(|view| view.update(cx, |view, cx| view.your_devices(window, cx)))
+            .unwrap_or_default();
+        parts.dialogs.extend(self.removal_dialog(window, cx));
         #[cfg(not(ghostex_web))]
         if self.native_sidebar.checks.air {
-            return self.air_computers(window, cx);
+            return self.air_computers(parts.dialogs, window, cx);
         }
         let checks = &mut self.native_sidebar.checks;
         let show_card = !checks.reports.is_empty() && std::mem::take(&mut checks.show_card);
         let checks = &self.native_sidebar.checks;
         let ink = titlebar_active_text_color();
-        let compact = window.viewport_size().width < px(1150.);
         let mut edges = Vec::new();
         let mut messages = Vec::new();
         let mut locals = Vec::new();
@@ -457,47 +501,43 @@ impl GhostexGpuiApp {
             }
         }
         let trouble = !failures(checks).is_empty();
-        let header = controls::top_bar(None, self.devices_actions(cx));
-        let mut body = v_flex()
-            .id("checks-report")
-            .overflow_y_scroll()
-            .track_scroll(&checks.scroll)
-            .w_full()
-            .min_h_0()
-            .flex_1()
-            .gap(px(14.))
-            .pb(px(24.));
-        if let Some(notice) = &checks.notice {
-            body = body.child(note(notice.clone()))
-        }
+        // What needs the user, then the map with the computers under it.
+        let mut top = vec![
+            controls::page_head(SettingsTabId::Remote, Some(self.devices_actions(cx)))
+                .into_any_element(),
+        ];
+        top.extend(
+            checks
+                .notice
+                .clone()
+                .map(|line| note(line).into_any_element()),
+        );
+        top.extend(parts.above);
         if checks.legend {
-            body = body.child(note(MESH_KEY))
+            top.push(note(MESH_KEY).into_any_element())
         }
         if checks.picker_open && computers(checks).len() >= 2 {
-            body = body.child(self.connect_picker_bar(checks, window, cx));
+            top.push(
+                self.connect_picker_bar(checks, window, cx)
+                    .into_any_element(),
+            );
         }
         if !locals.is_empty() {
-            body = body.child(network(&edges, checks, self, cx));
+            top.push(network(&edges, checks, self, cx).into_any_element());
         }
         if show_card {
-            // The card comes right after the graph and whatever stands above it.
-            let above = [
-                checks.notice.is_some(),
-                checks.legend,
-                checks.picker_open && computers(checks).len() >= 2,
-                !locals.is_empty(),
-            ];
-            checks
-                .scroll
-                .scroll_to_top_of_item(above.into_iter().filter(|shown| *shown).count());
+            checks.scroll.scroll_to_top_of_item(top.len());
         }
+        let mut body = v_flex().w_full().gap(px(24.));
         #[cfg(not(ghostex_web))]
         {
-            body = body
-                .child(self.computer_list(checks, cx))
-                .children(self.mesh_dialog(window, cx));
+            body = body.child(self.computer_list(checks, cx));
+            parts.dialogs.extend(self.mesh_dialog(window, cx));
         }
-        body = body.children(self.connections_card(checks, cx));
+        // What a click on the map or in ⋯ adds comes last: the page scrolls to its end for it.
+        body = body
+            .children(parts.below)
+            .children(self.connections_card(checks, cx));
         #[cfg(not(ghostex_web))]
         {
             body = body.children(self.approved_pair_panel(checks, cx));
@@ -696,16 +736,33 @@ impl GhostexGpuiApp {
                 body = body.child(card.when(has_tools, |card| card.child(tools)));
             }
         }
-        v_flex()
-            .id("device-checks-page")
+        // As wide as every other Settings page (settings_modal/page.rs).
+        let column = |part: AnyElement| {
+            div()
+                .w_full()
+                .max_w(px(CONTENT_MAX_WIDTH))
+                .flex_none()
+                .child(part)
+        };
+        let report = v_flex()
+            .id("checks-report")
+            .overflow_y_scroll()
+            .track_scroll(&checks.scroll)
             .size_full()
-            .min_h_0()
-            .gap(px(16.))
-            .p(px(if compact { 16. } else { 28. }))
-            .text_size(px(14.))
+            .items_center()
+            .pt(px(16.))
+            .pl(px(CONTENT_GUTTER))
+            .pr(px(CONTENT_GUTTER + BODY_PADDING))
+            .pb(px(80.))
+            .gap(px(24.))
+            .children(top.into_iter().map(column))
+            .child(column(body.into_any_element()));
+        div()
+            .size_full()
             .text_color(ink)
-            .child(header)
-            .child(body)
+            .text_size(px(14.))
+            .child(report)
+            .children(parts.dialogs)
             .into_any_element()
     }
 }
@@ -818,6 +875,22 @@ fn computers(c: &Checks) -> Vec<Computer> {
         }
     }
     result
+}
+/// Takes a saved entry that is forgotten now off the page, so nothing still lists it while the page
+/// asks the others again.
+#[cfg(not(ghostex_web))]
+fn drop_saved(c: &mut Checks, id: &str) {
+    if let Some(i) = c.sources.iter().position(|v| v.as_deref() == Some(id)) {
+        c.sources.remove(i);
+        if i < c.reports.len() {
+            drop(c.reports.remove(i));
+        }
+    }
+    if let Some((_, Ok(data))) = c.reports.first_mut()
+        && let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut)
+    {
+        devices.retain(|row| row["kind"] != "computer" || row["machineId"] != id);
+    }
 }
 fn local_id(id: &str) -> bool {
     id == ghostex_gx_core::LOCAL_MACHINE_ID
@@ -1185,11 +1258,15 @@ impl GhostexGpuiApp {
             let _ = paused;
         }
     }
+    /// Opens the window of a computer on the list, the one you're on included.
     fn edit_remote_computer(&mut self, id: &str, cx: &mut Context<Self>) {
-        if local_id(id)
-            || !computers(&self.native_sidebar.checks)
-                .iter()
-                .any(|m| m.id == id)
+        if self.is_this_computer(id) {
+            self.show_controls("currentMachine", cx);
+            return;
+        }
+        if !computers(&self.native_sidebar.checks)
+            .iter()
+            .any(|m| m.id == id)
         {
             return;
         }

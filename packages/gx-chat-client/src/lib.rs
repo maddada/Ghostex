@@ -28,6 +28,9 @@ mod wire;
 
 #[cfg(not(target_family = "wasm"))]
 mod backlog;
+
+#[cfg(all(test, not(target_family = "wasm")))]
+ghostex_paths::isolate_test_process!("ghostex-gx-chat-client");
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]

@@ -53,6 +53,28 @@ pub fn prepare_page(source: &str, base_dir: &Path) -> Result<PreparedPage, Strin
     prepare_document(source, base_dir, true)
 }
 
+/// Readies a page gxserver wrote itself. Unlike [`prepare_page`] it looks for no files in it: the
+/// words are somebody's, and a path among them, even a picture's, is only a path.
+pub(crate) fn prepare_written_page(source: &str) -> Result<String, String> {
+    let numbered = super::section_numbers::number_sections(source, None);
+    let html = inject_head(&numbered, &scan_document(source));
+    if html.len() > VISUAL_PAGE_MAX_BYTES {
+        return Err(page_too_large(html.len()));
+    }
+    Ok(html)
+}
+
+/// The picture at `path`, which may be relative to `base_dir`, as the `src` of an `<img>` on such
+/// a page, `None` when it is none.
+pub(crate) fn picture_source(path: &str, base_dir: &Path) -> Option<String> {
+    let path = base_dir.join(path);
+    let (mime, bytes) = load_image(path.to_str()?, &KeptOut::for_page_in(base_dir)).ok()?;
+    Some(format!(
+        "data:{mime};base64,{}",
+        BASE64_STANDARD.encode(bytes)
+    ))
+}
+
 pub fn prepare_app(source: &str, base_dir: &Path) -> Result<PreparedPage, String> {
     prepare_document(source, base_dir, false)
 }

@@ -202,6 +202,9 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     fs::write(&out, html)
         .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
     println!("Wrote {}", out.display());
+    if let Some(note) = context_picture_note(&spec) {
+        println!("{note}");
+    }
     println!(
         "Next: ghostex visual check {0}, then ghostex show {0}",
         shell_word(&out.display().to_string())
@@ -341,8 +344,15 @@ fn build_section(
     for paragraph in paragraphs(section, "text") {
         html.push_str(&format!("  <p>{}</p>\n", esc(&paragraph)));
     }
+    let is_report_section = text(section, "question").is_none() && section_pick(section).is_none();
     if let Some(picture) = picture(section, folder) {
-        html.push_str("  <figure class=\"gx-figure\">");
+        // CDXC:LivePages 2026-12-29 DECISION:
+        // User ("Repair both cases", Q3565, #3208): a report section's own pictures (such as before-and-after pairs above a question) carry `data-gx-no-pick` so `autoTie` does not treat them as designs to pick from; question sections and `pick` sections stay unmarked.
+        html.push_str(if is_report_section {
+            "  <figure class=\"gx-figure\" data-gx-no-pick>"
+        } else {
+            "  <figure class=\"gx-figure\">"
+        });
         html.push_str(&picture);
         if let Some(caption) = text(section, "caption") {
             html.push_str(&format!("<figcaption>{}</figcaption>", esc(caption)));
@@ -441,14 +451,23 @@ fn build_section(
             "Section {number} needs at least two options or choices to pick from."
         ));
     }
+    if cards && section_is_verdict(section) {
+        return Err(format!(
+            "Section {number} asks a yes/change question (\"{question}\"): use \"choices\", not \"options\", and put any pictures in plain sections above it."
+        ));
+    }
     let mut values: Vec<String> = Vec::new();
     let mut choices = String::new();
     let mut row = String::new();
+    // CDXC:LivePages 2026-12-29 DECISION:
+    // User ("Repair both cases", Q3565, #3208): plain `choices` lettered only by the builder get `data-plain` on `<gx-question>` so `autoTie`'s one-picture `combined` rule leaves them alone; any title that already carries its own letter ("A. Tabs", "Option A: …") keeps the check on.
+    let mut all_auto_lettered = !cards;
     for (at, item) in items.iter().enumerate() {
         let letter = (b'A' + (at as u8).min(25)) as char;
         let title = text(item, "title")
             .ok_or_else(|| format!("Option {} of section {number} needs a \"title\".", at + 1))?;
-        let shown = lettered(letter, title);
+        let (shown, added_letter) = lettered(letter, title);
+        all_auto_lettered &= added_letter;
         let value = text(item, "value")
             .map(str::to_string)
             .unwrap_or_else(|| slug(title));
@@ -520,22 +539,29 @@ fn build_section(
         html.push_str(&row);
         html.push_str("  </div></gx-wide>\n");
     }
+    if all_auto_lettered {
+        question_tag.push_str(" data-plain");
+    }
     html.push_str(&format!(
         "{question_tag}>{note}{choices}\n  </gx-question>\n"
     ));
     Ok((html, true))
 }
 
-/// The question and choice a report section stands for: `"pick": {"question": "merge", "choice":
-/// "merge"}` puts that choice's Pick button on the section, for a question asked further down.
+/// The question and choice a section stands for when two or more sections each show a competing
+/// choice of a question asked further down: `"pick": {"question": "layout", "choice": "tabs"}`
+/// puts that choice's Pick button on the section. Never use `"pick"` on just one section for a
+/// single Merge / Yes-No question.
 fn section_pick(section: &Value) -> Option<(&str, &str)> {
     let pick = section.get("pick")?;
     Some((text(pick, "question")?, text(pick, "choice")?))
 }
 
-/// Every section `pick` names a question of the page and one of its choices, so no section is left
-/// with a Pick button that does nothing.
+/// Every section `pick` names a question of the page and one of its choices, and at least two
+/// distinct choices of that question have a `pick` section: tying only one picture to a single
+/// choice (such as "Merge it") is refused, because Pick buttons are only for competing choices.
 fn check_picks(sections: &[Value]) -> Result<(), String> {
+    let mut picks_per_question: Vec<(&str, Vec<&str>)> = Vec::new();
     for (at, section) in sections.iter().enumerate() {
         if section.get("pick").is_none() {
             continue;
@@ -574,8 +600,341 @@ fn check_picks(sections: &[Value]) -> Result<(), String> {
                 "The \"pick\" of section {number} names the choice \"{choice}\", which the question \"{question}\" does not list: use that choice's \"value\"."
             ));
         }
+        if section_is_verdict(asked) {
+            return Err(format!(
+                "The \"pick\" of section {number} targets \"{question}\", which is a yes/change question rather than designs to choose between: remove \"pick\" and leave it as a plain section."
+            ));
+        }
+        if let Some((_, choices)) = picks_per_question
+            .iter_mut()
+            .find(|(asked_name, _)| *asked_name == question)
+        {
+            if !choices.contains(&choice) {
+                choices.push(choice);
+            }
+        } else {
+            picks_per_question.push((question, vec![choice]));
+        }
+    }
+    for (question, choices) in picks_per_question {
+        if choices.len() < 2 {
+            return Err(format!(
+                "Only one choice of \"{question}\" has a \"pick\" section: Pick buttons are for comparing two or more choices. A page of pictures above one question (such as \"Merge it?\" or \"Repair it?\") needs no \"pick\"."
+            ));
+        }
     }
     Ok(())
+}
+
+/// Whether `section`'s question is a yes/change verdict or single-choice acknowledgement
+/// (mirroring `isVerdictLabels` in `server/src/visual_pages/kit.rs`).
+fn section_is_verdict(section: &Value) -> bool {
+    if section.get("multiple").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let labels: Vec<String> = ["options", "choices"]
+        .iter()
+        .filter_map(|key| section.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|item| text(item, "title").or_else(|| text(item, "value")))
+        .map(str::to_string)
+        .collect();
+    if labels.is_empty() || labels.len() > 4 {
+        return false;
+    }
+    if labels.len() == 1 {
+        return true;
+    }
+    let mut yes = 0usize;
+    let mut no = 0usize;
+    for label in &labels {
+        let plain = strip_choice_letter(label);
+        if plain.is_empty() {
+            return false;
+        }
+        let is_no = is_verdict_no(&plain);
+        let is_yes = is_verdict_yes(&plain);
+        if !is_no && !is_yes {
+            return false;
+        }
+        if is_no {
+            no += 1;
+        } else {
+            yes += 1;
+        }
+    }
+    yes == 1 && no >= 1
+}
+
+fn strip_choice_letter(label: &str) -> String {
+    let trimmed = label.trim();
+    let rest = match trimmed.split_once(char::is_whitespace) {
+        Some((word, tail))
+            if matches!(
+                word.to_ascii_lowercase().as_str(),
+                "option" | "variant" | "choice" | "design" | "idea" | "proposal"
+            ) =>
+        {
+            tail.trim_start()
+        }
+        _ => trimmed,
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if first.is_ascii_alphabetic() {
+        let after = chars.as_str();
+        if let Some(tail) = after
+            .strip_prefix('.')
+            .or_else(|| after.strip_prefix(')'))
+            .or_else(|| after.strip_prefix(':'))
+        {
+            let tail = tail.trim();
+            if !tail.is_empty() {
+                return tail.to_string();
+            }
+        } else if after.starts_with(char::is_whitespace) {
+            let after_ws = after.trim_start();
+            if let Some(tail) = after_ws
+                .strip_prefix('-')
+                .or_else(|| after_ws.strip_prefix('\u{2013}'))
+                .or_else(|| after_ws.strip_prefix('\u{2014}'))
+            {
+                if tail.is_empty() || tail.starts_with(char::is_whitespace) {
+                    let tail = tail.trim();
+                    if !tail.is_empty() {
+                        return tail.to_string();
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn starts_with_word(lower: &str, prefix: &str) -> bool {
+    lower.strip_prefix(prefix).is_some_and(|rest| {
+        rest.is_empty() || !rest.chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
+fn is_verdict_yes(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        "yes",
+        "yep",
+        "yeah",
+        "sure",
+        "ok",
+        "okay",
+        "lgtm",
+        "ready",
+        "seen",
+        "got it",
+        "understood",
+        "noted",
+        "done",
+        "looks good",
+        "look good",
+        "looks right",
+        "look right",
+        "good to go",
+        "approve",
+        "accept",
+        "merge",
+        "ship",
+        "land",
+        "build",
+        "repair",
+        "fix",
+        "apply",
+        "go ahead",
+        "proceed",
+        "continue",
+        "do it",
+        "start it",
+        "make it",
+        "add it",
+        "create it",
+        "push it",
+        "commit it",
+        "open it",
+        "send",
+        "publish",
+        "post",
+        "deploy",
+        "release",
+        "enable",
+        "turn on",
+        "install",
+        "update",
+        "upgrade",
+        "run it",
+        "delete it",
+        "remove it",
+        "close it",
+        "reopen",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    if lower.starts_with("approve") || lower.starts_with("accept") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "keep"
+            | "keep it"
+            | "keep this"
+            | "keep them"
+            | "keep the fix"
+            | "keep the change"
+            | "keep the changes"
+    ) || starts_with_word(&lower, "keep the new")
+}
+
+fn is_verdict_no(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+        .replace('\u{2019}', "'");
+    const WORDS: &[&str] = &[
+        "no",
+        "nope",
+        "not yet",
+        "not now",
+        "not quite",
+        "not ready",
+        "not right",
+        "not good",
+        "wait",
+        "hold",
+        "pause",
+        "defer",
+        "later",
+        "skip",
+        "leave",
+        "keep as is",
+        "keep it as is",
+        "keep this as is",
+        "keep current",
+        "keep the current",
+        "keep existing",
+        "keep the existing",
+        "keep today",
+        "keep the today",
+        "keep old",
+        "keep the old",
+        "keep previous",
+        "keep the previous",
+        "keep original",
+        "keep the original",
+        "do nothing",
+        "do not",
+        "don't",
+        "dont",
+        "cancel",
+        "stop",
+        "abort",
+        "decline",
+        "reject",
+        "revert",
+        "undo",
+        "roll back",
+        "rollback",
+        "back out",
+        "back it out",
+        "changes",
+        "need change",
+        "need changes",
+        "needs change",
+        "needs changes",
+        "need work",
+        "needs work",
+        "need fix",
+        "need fixes",
+        "needs fix",
+        "needs fixes",
+        "ask for change",
+        "ask for changes",
+        "request change",
+        "request changes",
+        "something's off",
+        "somethings off",
+        "discuss",
+        "check first",
+        "test first",
+        "try first",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    const CHANGE_VERBS: &[&str] = &["change", "edit", "revise", "tweak", "adjust", "redo"];
+    for verb in CHANGE_VERBS {
+        if let Some(rest) = lower.strip_prefix(verb) {
+            let rest = rest.trim();
+            if matches!(
+                rest,
+                "" | "it"
+                    | "this"
+                    | "something"
+                    | "anything"
+                    | "a bit"
+                    | "a few things"
+                    | "first"
+                    | "it first"
+                    | "this first"
+                    | "something first"
+                    | "anything first"
+                    | "a bit first"
+                    | "a few things first"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// One-line CLI note when `visual build` marked report-section pictures with `data-gx-no-pick`
+/// on a page that also asks a non-verdict question, reminding the author to add `"pick"` if the
+/// reader is choosing between those sections.
+fn context_picture_note(spec: &Value) -> Option<String> {
+    let sections = spec.get("sections").and_then(Value::as_array)?;
+    let has_non_verdict_question = sections
+        .iter()
+        .any(|section| text(section, "question").is_some() && !section_is_verdict(section));
+    if !has_non_verdict_question {
+        return None;
+    }
+    let marked: Vec<String> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| {
+            text(section, "question").is_none()
+                && section_pick(section).is_none()
+                && (text(section, "picture").is_some() || text(section, "html").is_some())
+        })
+        .map(|(at, _)| (at + 1).to_string())
+        .collect();
+    if marked.is_empty() {
+        return None;
+    }
+    let which = if marked.len() == 1 {
+        format!("Section {} counts", marked[0])
+    } else {
+        format!("Sections {} count", marked.join(", "))
+    };
+    Some(format!(
+        "Note: {which} as context pictures; if the reader chooses between them, give each a \"pick\" or use \"options\"."
+    ))
 }
 
 /// A section's working example: `html` (the example's markup) in a `<gx-example>` with its named
@@ -630,17 +989,50 @@ fn build_example(
     ))
 }
 
+/// Whether `title` already starts with its choice letter (`"A. Tabs"`, `"Option A: Tabs"`,
+/// `"A - Tabs"`), matching `LETTERED` in `server/src/visual_pages/kit.rs`.
+fn has_own_letter(letter: char, title: &str) -> bool {
+    let trimmed = title.trim_start();
+    let rest = match trimmed.split_once(char::is_whitespace) {
+        Some((word, tail))
+            if matches!(
+                word.to_ascii_lowercase().as_str(),
+                "option" | "variant" | "choice" | "design" | "idea" | "proposal"
+            ) =>
+        {
+            tail.trim_start()
+        }
+        _ => trimmed,
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.eq_ignore_ascii_case(&letter) {
+        return false;
+    }
+    let after = chars.as_str();
+    let Some(next) = after.chars().next() else {
+        return false;
+    };
+    if matches!(next, '.' | ')' | ':') {
+        return true;
+    }
+    if next.is_whitespace() {
+        let mut after_ws = after.trim_start().chars();
+        return matches!(after_ws.next(), Some('-' | '\u{2013}' | '\u{2014}'))
+            && after_ws.next().is_none_or(char::is_whitespace);
+    }
+    false
+}
+
 /// `title` with its choice letter in front, unless it already starts with one ("A. Tabs").
-fn lettered(letter: char, title: &str) -> String {
-    let mut chars = title.chars();
-    let starts = chars
-        .next()
-        .is_some_and(|first| first.eq_ignore_ascii_case(&letter))
-        && matches!(chars.next(), Some('.' | ')' | ':'));
-    if starts {
-        title.to_string()
+/// Also reports whether the builder added the letter itself.
+fn lettered(letter: char, title: &str) -> (String, bool) {
+    if has_own_letter(letter, title) {
+        (title.to_string(), false)
     } else {
-        format!("{letter}. {title}")
+        (format!("{letter}. {title}"), true)
     }
 }
 
@@ -782,37 +1174,194 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn spec(pick: Value) -> Value {
+    fn spec(pick_a: Value, pick_b: Option<Value>) -> Value {
+        let mut second = json!({ "heading": "One long page", "text": "All in one list." });
+        if let Some(pick) = pick_b {
+            second["pick"] = pick;
+        }
         json!({
-            "title": "Flow: one background",
+            "title": "Settings layout",
             "sections": [
-                { "heading": "Before", "text": "Two shades." },
-                { "heading": "After", "text": "One shade.", "pick": pick },
-                { "question": "Merge this fix?", "name": "merge",
-                  "choices": [{ "title": "Merge it" }, { "title": "Wait", "value": "wait" }] }
+                { "heading": "Tabs", "text": "One page per area.", "pick": pick_a },
+                second,
+                { "question": "Which layout?", "name": "layout",
+                  "choices": [{ "title": "Tabs" }, { "title": "One long page", "value": "long" }] }
             ]
         })
     }
 
     #[test]
     fn a_section_carries_the_pick_of_a_question_asked_below() {
-        let build = |pick| build_page(&spec(pick), Path::new("/"));
-        let page = build(json!({ "question": "merge", "choice": "merge-it" })).unwrap();
-        assert!(page.contains("<section data-question=\"merge\" data-choice=\"merge-it\">\n  <h2>After</h2>\n  <p>One shade.</p>\n  </section>"), "{page}");
-        assert_eq!(page.matches("data-question").count(), 1);
+        let page = build_page(
+            &spec(
+                json!({ "question": "layout", "choice": "tabs" }),
+                Some(json!({ "question": "layout", "choice": "long" })),
+            ),
+            Path::new("/"),
+        )
+        .unwrap();
+        assert!(page.contains("<section data-question=\"layout\" data-choice=\"tabs\">\n  <h2>Tabs</h2>\n  <p>One page per area.</p>\n  </section>"), "{page}");
+        assert!(page.contains("<section data-question=\"layout\" data-choice=\"long\">\n  <h2>One long page</h2>\n  <p>All in one list.</p>\n  </section>"), "{page}");
+        assert_eq!(page.matches("data-question").count(), 2);
+        // Tying only one choice of a question (such as one screenshot to "Merge it") is refused.
+        let single_error = build_page(
+            &spec(json!({ "question": "layout", "choice": "tabs" }), None),
+            Path::new("/"),
+        )
+        .unwrap_err();
+        assert!(single_error.contains("Only one choice"), "{single_error}");
         for (pick, says) in [
-            (json!("merge"), "needs a \"question\""),
+            (json!("layout"), "needs a \"question\""),
             (
-                json!({ "question": "ship", "choice": "wait" }),
+                json!({ "question": "ship", "choice": "long" }),
                 "no section asks",
             ),
             (
-                json!({ "question": "merge", "choice": "never" }),
+                json!({ "question": "layout", "choice": "never" }),
                 "does not list",
             ),
         ] {
-            let error = build(pick).unwrap_err();
+            let error = build_page(&spec(pick, None), Path::new("/")).unwrap_err();
             assert!(error.contains(says), "{error}");
         }
+    }
+
+    #[test]
+    fn plain_choices_mark_data_plain_only_when_the_builder_added_every_letter() {
+        let timer = json!({
+            "title": "Timer",
+            "sections": [{
+                "picture": "dot.png",
+                "question": "How long?",
+                "choices": [{ "title": "5 min" }, { "title": "10 min" }, { "title": "15 min" }]
+            }]
+        });
+        let page = build_page(&timer, Path::new("/tmp")).unwrap();
+        assert!(
+            page.contains("<gx-question name=\"How long?\" title=\"How long?\" data-plain>"),
+            "{page}"
+        );
+        assert!(page.contains(">A. 5 min</gx-choice>"), "{page}");
+        // Question sections keep their picture unmarked so author-lettered options under one
+        // picture still fail the check.
+        assert!(page.contains("<figure class=\"gx-figure\"><img "), "{page}");
+        assert!(!page.contains("data-gx-no-pick"), "{page}");
+
+        // Plain prose starting with the word "A " is not a lettered option.
+        let prose = json!({
+            "title": "Delay",
+            "sections": [{
+                "picture": "dot.png",
+                "question": "When?",
+                "choices": [{ "title": "A few minutes" }, { "title": "Later today" }]
+            }]
+        });
+        let prose_page = build_page(&prose, Path::new("/tmp")).unwrap();
+        assert!(prose_page.contains(" data-plain>"), "{prose_page}");
+        assert!(
+            prose_page.contains(">A. A few minutes</gx-choice>"),
+            "{prose_page}"
+        );
+
+        // Author-lettered titles get no `data-plain`.
+        for titles in [
+            ["A. Tabs", "B. One long page"],
+            ["Option A: Tabs", "Option B: One long page"],
+            ["A - Tabs", "B - One long page"],
+        ] {
+            let lettered_spec = json!({
+                "title": "Settings layout",
+                "sections": [{
+                    "picture": "combined.png",
+                    "question": "Which layout?",
+                    "choices": [{ "title": titles[0] }, { "title": titles[1] }]
+                }]
+            });
+            let html = build_page(&lettered_spec, Path::new("/tmp")).unwrap();
+            assert!(!html.contains("data-plain"), "{titles:?}: {html}");
+        }
+    }
+
+    #[test]
+    fn report_section_pictures_carry_no_pick_while_pick_sections_do_not() {
+        let report_spec = json!({
+            "title": "Icon margin",
+            "sections": [
+                { "heading": "Before", "picture": "before.png" },
+                { "heading": "After", "picture": "after.png" },
+                {
+                    "heading": "Compact",
+                    "picture": "compact.png",
+                    "pick": { "question": "style", "choice": "compact" }
+                },
+                {
+                    "heading": "Roomy",
+                    "picture": "roomy.png",
+                    "pick": { "question": "style", "choice": "roomy" }
+                },
+                {
+                    "question": "Which style?",
+                    "name": "style",
+                    "choices": [{ "title": "Compact" }, { "title": "Roomy" }]
+                }
+            ]
+        });
+        let html = build_page(&report_spec, Path::new("/tmp")).unwrap();
+        assert_eq!(
+            html.matches("<figure class=\"gx-figure\" data-gx-no-pick>")
+                .count(),
+            2,
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("<figure class=\"gx-figure\"><img ").count(),
+            2,
+            "{html}"
+        );
+        let note = context_picture_note(&report_spec).expect("context picture note");
+        assert!(note.contains("Sections 1, 2"), "{note}");
+
+        // Refuses `"pick"` even on both choices of a yes/change verdict question.
+        let verdict_pick_spec = json!({
+            "title": "Background notice",
+            "sections": [
+                {
+                    "heading": "Before",
+                    "picture": "before.png",
+                    "pick": { "question": "merge", "choice": "merge" }
+                },
+                {
+                    "heading": "After",
+                    "picture": "after.png",
+                    "pick": { "question": "merge", "choice": "change" }
+                },
+                {
+                    "question": "Merge it?",
+                    "name": "merge",
+                    "choices": [
+                        { "title": "Merge it", "value": "merge" },
+                        { "title": "Change something", "value": "change" }
+                    ]
+                }
+            ]
+        });
+        let err = build_page(&verdict_pick_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("yes/change question"), "{err}");
+
+        // Refuses `"options"` on a yes/change verdict question so the builder never writes
+        // option cards that `visual check` would then refuse.
+        let verdict_options_spec = json!({
+            "title": "Merge approval",
+            "sections": [{
+                "question": "Merge it?",
+                "name": "merge",
+                "options": [
+                    { "title": "Merge it", "value": "merge", "picture": "after.png", "recommended": true },
+                    { "title": "Change something", "value": "change", "picture": "before.png" }
+                ]
+            }]
+        });
+        let err = build_page(&verdict_options_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("use \"choices\", not \"options\""), "{err}");
     }
 }
