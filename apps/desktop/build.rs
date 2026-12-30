@@ -1058,7 +1058,7 @@ fn marketing_version() -> (String, bool) {
 /// How many versions' changelogs a build carries, for whoever skipped some.
 const WHATS_NEW_CHANGELOGS: usize = 12;
 /// How many releases with pictures of their own it knows.
-const WHATS_NEW_RELEASES: usize = 4;
+const WHATS_NEW_RELEASES: usize = 12;
 
 /// Writes `whats_new_changelog.md` and `whats_new_releases.json` for src/whats_new/: the newest
 /// versions' parts of CHANGELOG.md, and the newest `whats-new/<version>/whats-new.json` files with

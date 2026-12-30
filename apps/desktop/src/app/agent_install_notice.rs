@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
                 format!("Installing {name} on {computer}")
             }
         };
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: toast_id.clone(),
                 level: GpuiAppToastLevel::Info,
@@ -144,7 +144,7 @@ impl GhostexGpuiApp {
         reason: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: format!("gpui-app-toast-agent-install-failed-{agent_id}"),
                 level: GpuiAppToastLevel::Error,

@@ -7,8 +7,8 @@
 use ghostex_gx_core::{InboxRun, InboxRunStep};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Pixels, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::{ElementExt as _, Placement, h_flex};
 
@@ -167,12 +167,16 @@ impl InboxPage {
         };
         Some(
             h_flex()
+                .id("inbox-run-top-bar")
                 .flex_shrink_0()
                 .w_full()
                 .h(self.top_height())
                 .pr(at(EDGE) + px(caption))
                 .border_b_1()
                 .border_color(hsla(p.hairline))
+                .when(self.in_flow.is_some(), |bar| {
+                    crate::app::render::window_drag_region::window_drag_region(bar)
+                })
                 .child(left)
                 .child(
                     div()

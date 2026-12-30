@@ -317,7 +317,6 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::ghostex_ai_status;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -358,12 +357,13 @@ pub use crate::sidebar_view::{
     collection_groups, column_entries, column_last_chat_at_home, column_space_at_home,
     column_status_of_home, inputs_in_space, machine_switch_memory, owner_project_group_id,
     plan_machine_switch_restore, plan_workspace_switch_restore, project_list_merges_machines,
-    project_workspace_id, toggle_all_project_ids, window_machine_tabs, window_spaces,
-    window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
+    project_workspace_id, remote_window_workspace, toggle_all_project_ids, window_machine_tabs,
+    window_spaces, window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
+pub use crate::sidebar_view::{ghostex_ai_activity, ghostex_ai_status};
 pub use crate::sidebar_view::{
     is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
 };

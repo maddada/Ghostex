@@ -416,10 +416,12 @@ pub(super) fn call(computer: &ConnectedComputer, params: Value) -> Result<Value,
     }
     let code = envelope["error"].as_str().unwrap_or_default();
     let message = envelope["message"].as_str().unwrap_or_default();
-    // An older gxserver doesn't know the endpoint, or its peer gate doesn't list it.
+    // An older gxserver doesn't know the endpoint, its peer gate doesn't list it,
+    // or it rejects a newer `op` with "This Ghostex doesn't know that request.".
     if status.as_u16() == 404
         || code == "notFound"
         || (code == "forbidden" && message.contains(ENDPOINT))
+        || (code == "badRequest" && message.contains("doesn't know that request"))
     {
         return Err(Failed::Older);
     }

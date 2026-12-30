@@ -1,9 +1,13 @@
-//! The What's New button and what opens its window.
+//! What opens the What's New window: Flow by itself, once after an update, and the button of the
+//! other layouts.
 //!
 //! CDXC:Updates 2026-12-30 DECISION:
 //! User, instead of a yellow Downgrade button: "we can just make it a "What's New" button. This "What's New" button, if you click on it, it always stays there until you click on it. When you click on it, I want to show something like a panel that is a bit tall and has images at the top ... They can click on those images to expand them. They can go left and right ... they can actually read a summary of the changes, and then they can read the full changelog by clicking a button. It will give them the full changelog on that same page ... "Facing issues? Downgrade." That's basically the thing at the bottom."
-//! From pictures they picked: directly right of the Update button, in blue with its word, and only as an icon in a narrow chat. Classic, Air and Web have it beside their own Update button. After the click it is gone until the next update; Settings > Updates always has What's New.
-//! SEE-ALSO: islands/bar_signs.rs (where it is in the bar), whats_new/seen.rs (whether it is due), window/whats_new_modal.rs.
+//! From pictures they picked: in blue with its word, and only as an icon in a narrow chat.
+//!
+//! CDXC:Updates 2026-12-30 DECISION:
+//! User, of six places (Q3899), picked "It opens by itself, once". So Flow has no button for it any more: after an update the window is there by itself, and closing it is all there is to do. Classic, Air and Web keep the button beside their own Update button, with a × that puts it away unread. What's New is always in the sidebar's menu > Ghostex, first there (the user's words: "top one there"), and in Settings > Updates.
+//! SEE-ALSO: whats_new/seen.rs (whether it is due), window/whats_new_modal.rs, packages/gx-core/src/app_lifecycle.rs (the menu's row).
 
 use crate::app::consts::*;
 use crate::app::core::*;
@@ -11,41 +15,37 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 use crate::app::helpers::titlebar::tooltips_and_popup_geometry::*;
 use crate::app::model::app_modal_kind::*;
 use crate::app::window::whats_new_modal::*;
+use crate::app::workspace_windows::any_workspace_window_has_modal;
 use crate::prelude::*;
 use crate::whats_new;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, InteractiveElement as _, IntoElement as _, MouseButton,
     MouseDownEvent, ParentElement as _, SharedString, Styled as _, div, px, svg,
 };
 use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// The button's icon at 100% zoom, and the space between it and the word.
 const ICON: (f32, f32) = (14.0, 5.0);
-/// The word's size.
-pub(crate) const WHATS_NEW_WORD_SIZE: f32 = 12.0;
-const WORD_PADDING: (f32, f32) = (8.0, 10.0);
-
-/// "What's New" in the user's language.
-pub(crate) fn whats_new_word() -> SharedString {
-    ghostex_i18n::tr("What's New").to_string().into()
-}
-
-/// How wide the button is at 100% zoom: with its word, which is `word` wide, or as an icon.
-pub(crate) fn whats_new_button_width(word: Option<f32>) -> f32 {
-    match word {
-        Some(word) => WORD_PADDING.0 + ICON.0 + ICON.1 + word + WORD_PADDING.1,
-        None => TITLEBAR_CONTROL_HEIGHT,
-    }
-}
+const WORD_SIZE: f32 = 12.0;
+/// Left of the button's icon and right of its ×.
+const PADDING: (f32, f32) = (8.0, 4.0);
+/// The × that puts the button away: its own box, and the cross in it.
+const DISMISS: (f32, f32) = (18.0, 10.0);
+/// Lets the main window draw first.
+const OPENS_AFTER: Duration = Duration::from_millis(1500);
+/// Another window (first-run setup, a crash report) goes first.
+const LOOKS_AGAIN: Duration = Duration::from_secs(3);
+/// It already waits for its moment; every switch into Flow asks again.
+static OPENS_SOON: AtomicBool = AtomicBool::new(false);
 
 impl GhostexGpuiApp {
-    /// The button at `scale` times its size, with its word or as an icon.
+    /// The button, with its word or as an icon, and the × that puts it away.
     pub(crate) fn render_whats_new_button(
         &self,
         with_word: bool,
-        scale: f32,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let accent = titlebar_ghostex_update_accent();
@@ -54,27 +54,54 @@ impl GhostexGpuiApp {
             &[("version", crate::go_back::THIS_VERSION)],
         )
         .into();
-        let word = with_word.then(whats_new_word);
-        let width = (!with_word).then_some(TITLEBAR_CONTROL_HEIGHT * scale);
+        let word: Option<SharedString> =
+            with_word.then(|| ghostex_i18n::tr("What's New").to_string().into());
+        let dismiss: SharedString = ghostex_i18n::tr("Dismiss").to_string().into();
+        let dismiss = div()
+            .id("ghostex-gpui-whats-new-dismiss")
+            .role(gpui::Role::Button)
+            .aria_label(dismiss.clone())
+            .size(px(DISMISS.0))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(px(TITLEBAR_BUTTON_RADIUS))
+            .hover(move |this| this.bg(accent.opacity(0.26)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    whats_new::seen::note_clicked();
+                    cx.notify();
+                }),
+            )
+            .managed_tooltip_with_placement(ManagedTooltipPlacement::Below, move |window, cx| {
+                titlebar_tooltip(dismiss.clone(), window, cx)
+            })
+            .child(
+                svg()
+                    .path("titlebar/x.svg")
+                    .size(px(DISMISS.1))
+                    .text_color(accent),
+            );
         div()
             .id("ghostex-gpui-whats-new-button")
             .role(gpui::Role::Button)
             .aria_label(tooltip.clone())
             .flex()
             .flex_shrink_0()
-            .h(px(TITLEBAR_CONTROL_HEIGHT * scale))
-            .when_some(width, |this, width| this.w(px(width)).justify_center())
-            .when(with_word, |this| {
-                this.pl(px(WORD_PADDING.0 * scale))
-                    .pr(px(WORD_PADDING.1 * scale))
-            })
+            .h(px(TITLEBAR_CONTROL_HEIGHT))
+            .pl(px(PADDING.0))
+            .pr(px(PADDING.1))
             .items_center()
-            .gap(px(ICON.1 * scale))
-            .rounded(px(TITLEBAR_BUTTON_RADIUS * scale))
+            .gap(px(ICON.1))
+            .rounded(px(TITLEBAR_BUTTON_RADIUS))
             .bg(accent.opacity(0.16))
             .hover(move |this| this.bg(accent.opacity(0.26)))
             .text_color(accent)
-            .text_size(px(WHATS_NEW_WORD_SIZE * scale))
+            .text_size(px(WORD_SIZE))
             .font_weight(gpui::FontWeight::MEDIUM)
             .whitespace_nowrap()
             .cursor_default()
@@ -92,18 +119,57 @@ impl GhostexGpuiApp {
             .child(
                 svg()
                     .path("titlebar/sparkles.svg")
-                    .size(px(ICON.0 * scale))
+                    .size(px(ICON.0))
                     .flex_shrink_0()
                     .text_color(accent),
             )
             .children(word)
+            .child(dismiss)
             .into_any_element()
     }
 
-    /// Opens What's New; the button in the bar has done its job then.
+    /// In Flow after an update: What's New opens by itself, once.
+    pub(crate) fn show_whats_new_once(&mut self, cx: &mut gpui::Context<Self>) {
+        let due = |app: &Self| {
+            whats_new::seen::button_due()
+                && app.islands_on()
+                && !app.gx_air_on()
+                && !app.claude_on()
+        };
+        if !due(self) || OPENS_SOON.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let mut wait = OPENS_AFTER;
+            loop {
+                cx.background_executor().timer(wait).await;
+                wait = LOOKS_AGAIN;
+                let elsewhere = cx.update(|cx| any_workspace_window_has_modal(cx));
+                let done = this.update(cx, |app, cx| {
+                    // Another layout has its button.
+                    if !due(app) {
+                        return true;
+                    }
+                    // Not over another app, nor over a window that is already up.
+                    let free = crate::app::window_activation::may_take_keyboard(cx) && !elsewhere;
+                    if free {
+                        app.open_whats_new(cx);
+                    }
+                    free
+                });
+                if !matches!(done, Ok(false)) {
+                    OPENS_SOON.store(false, Ordering::Relaxed);
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Opens What's New, which counts as seen then.
     pub(crate) fn open_whats_new(&mut self, cx: &mut gpui::Context<Self>) {
         whats_new::seen::note_clicked();
-        let news = whats_new::news();
+        let pages = whats_new::pages();
         let downgrades = crate::go_back::downgrade::downgrade_support().can_downgrade;
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| match command {
@@ -129,10 +195,10 @@ impl GhostexGpuiApp {
             width,
             height,
             move |window, cx| {
-                let version = crate::go_back::THIS_VERSION.to_string();
                 let load = Arc::new(whats_new::pictures::load);
+                let all = Arc::new(whats_new::all_pages);
                 cx.new(|cx| {
-                    WhatsNewModalWindow::new(version, news, palette, load, host, window, cx)
+                    WhatsNewModalWindow::new(pages, palette, load, all, host, window, cx)
                         .with_downgrade(downgrades)
                 })
             },

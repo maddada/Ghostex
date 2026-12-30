@@ -198,6 +198,7 @@ impl GpuiVisualPageModalWindow {
         let Some(button) = self.more_button.get() else {
             return;
         };
+        self.close_split_menu(cx);
         // The page may hold the keyboard (a text box in it), and the menu's letters are read here.
         let page_had_keys = self
             .surface

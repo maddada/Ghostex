@@ -80,7 +80,6 @@ impl NativeChatView {
             .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -336,7 +335,6 @@ impl NativeChatView {
             .gap(px(2.0 * s))
             .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .child(top)
             .when(open.is_object() || thread.is_object(), |row| {
                 row.role(gpui::Role::Button)

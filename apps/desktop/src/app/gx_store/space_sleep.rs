@@ -71,8 +71,14 @@ impl GhostexGpuiApp {
     /// views through the tab strip's own Sleep, a parked project's browser pages the way its
     /// per-tab sleep drops them and its parked view pages (Code, Files, website views, the ones
     /// Keep views loaded holds included). A workspace switch sleeps the projects outside the new
-    /// workspace with it too (workspace_windows/window_workspace.rs).
-    pub(crate) fn sleep_project_views(&mut self, project_id: &str, cx: &mut gpui::Context<Self>) {
+    /// workspace with it too (workspace_windows/window_workspace.rs), and then the views that
+    /// Ghostex Flow has in a pane stay (`flow_stays`).
+    pub(crate) fn sleep_project_views(
+        &mut self,
+        project_id: &str,
+        flow_stays: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // A page opened for it in the background waits for a click like the rest instead of
         // loading on the way back in: the later sleep wins.
         self.pending_parked_browser_opens.remove(project_id);
@@ -81,7 +87,8 @@ impl GhostexGpuiApp {
         self.sleep_parked_browser_project(project_id, cx);
         if self.agents_workspace_project_id.as_deref() == Some(project_id) {
             for mode in self.project_editor_shell.lifecycle_modes() {
-                if self.project_editor_shell.is_mode_awake(mode) {
+                let stays = flow_stays && self.flow_keeps_view_awake(mode);
+                if self.project_editor_shell.is_mode_awake(mode) && !stays {
                     self.sleep_titlebar_view(mode, cx);
                 }
             }
@@ -117,7 +124,7 @@ impl GhostexGpuiApp {
         };
         let plan: SpaceSleepPlan = plans.plan(scope).clone();
         for project_id in &plan.project_ids {
-            self.sleep_project_views(project_id, cx);
+            self.sleep_project_views(project_id, false, cx);
         }
         if !plan.session_ids.is_empty() {
             self.dispatch_native_sidebar_ui(

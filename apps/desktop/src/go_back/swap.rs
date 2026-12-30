@@ -26,7 +26,17 @@ pub(crate) fn start(offer: &GoBackOffer) -> Result<(), String> {
         return Err("This computer can't go back by itself.".to_string());
     }
     let kept = kept_app_path().ok_or("The previous version is no longer on this computer.")?;
-    start_staged(&offer.previous, &kept, true, None)
+    // CDXC:Release 2026-12-30 WHY:
+    // Sparkle installs an update that is ready, held for later or left in its window, as soon as
+    // Ghostex quits: the newer version would land on the one gone back to while the script swaps.
+    #[cfg(target_os = "macos")]
+    super::downgrade_macos::prepare_kept_swap();
+    let started = start_staged(&offer.previous, &kept, true, None);
+    #[cfg(target_os = "macos")]
+    if started.is_err() {
+        super::downgrade_macos::restore_after_swap_launch_failure();
+    }
+    started
 }
 
 /// Starts swapping a verified older app at `staged_app` into the running install's location once
