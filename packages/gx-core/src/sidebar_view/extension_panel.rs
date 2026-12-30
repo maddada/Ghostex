@@ -56,8 +56,69 @@ pub struct ExtensionModeButton {
     pub icon: Option<String>,
     pub selected: bool,
     /// What the panel asks the button to show; `None` while its mode is on screen, where the
-    /// button is the way back.
+    /// button is the way back to Ghostex's own list.
     pub badge: Option<ExtensionModeBadge>,
+}
+
+/// How many extensions' sidebars keep a button of their own in the top row; the others are behind
+/// its three dots.
+pub const EXTENSION_MODES_IN_ROW: usize = 2;
+
+/// The most buttons the extensions' sidebars take in the top row: their own, and the three dots.
+pub fn extension_mode_buttons_at_most(modes: usize) -> usize {
+    modes.min(EXTENSION_MODES_IN_ROW + 1)
+}
+
+/// How the top row shares its place out between the extensions' sidebars.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtensionModeRow {
+    /// One button each.
+    pub own: Vec<ExtensionModeButton>,
+    /// The ones behind the three dots, empty while each has its own button.
+    pub behind_dots: Vec<ExtensionModeButton>,
+}
+
+impl ExtensionModeRow {
+    /// `room` is how many buttons the row can hold for them. Which sidebar is on plays no part, so
+    /// a press never moves a button.
+    ///
+    /// CDXC:Extensions 2026-12-30 DECISION:
+    /// User (Q3759, picked an icon each): every custom sidebar has its icon in the top row, and from the third one on they go behind three dots. "let him pick the icon for his custom sidebar but basically the icon is a toggle it should change to show ghostex icon there to indicate click that to go to default sidebar". So the button of the sidebar that is on, the three dots included, shows the Ghostex icon in place of the back arrow it had, and a press on it brings Ghostex's own list back. In a row too narrow for them, more go behind the dots.
+    pub fn new(mut modes: Vec<ExtensionModeButton>, room: usize) -> Self {
+        let own = if modes.len() <= room.clamp(1, EXTENSION_MODES_IN_ROW) {
+            modes.len()
+        } else {
+            room.saturating_sub(1).min(EXTENSION_MODES_IN_ROW)
+        };
+        let behind_dots = modes.split_off(own);
+        Self {
+            own: modes,
+            behind_dots,
+        }
+    }
+
+    /// How many buttons this draws.
+    pub fn buttons(&self) -> usize {
+        self.own.len() + usize::from(!self.behind_dots.is_empty())
+    }
+
+    /// The sidebar behind the dots that is on.
+    pub fn on_behind_dots(&self) -> Option<&ExtensionModeButton> {
+        self.behind_dots.iter().find(|mode| mode.selected)
+    }
+
+    /// What the dots say for the sidebars behind them: something there needs attention.
+    pub fn dots_badge(&self) -> Option<ExtensionModeBadge> {
+        let mut badges = self
+            .behind_dots
+            .iter()
+            .filter_map(|mode| mode.badge.as_ref());
+        let first = badges.next()?;
+        Some(ExtensionModeBadge {
+            mark: PanelBadgeMark::Dot,
+            urgent: first.urgent || badges.any(|badge| badge.urgent),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -687,4 +748,60 @@ fn parse_link(rest: &str) -> Option<(String, String, usize)> {
     let url = rest[close + 2..end].trim().to_string();
     let safe = url.starts_with("https://") || url.starts_with("http://");
     (!label.is_empty() && safe).then(|| (label, url, rest[..=end].chars().count()))
+}
+
+#[cfg(test)]
+mod mode_row_tests {
+    use super::*;
+
+    fn modes(count: usize, on: Option<usize>) -> Vec<ExtensionModeButton> {
+        (0..count)
+            .map(|index| ExtensionModeButton {
+                extension_id: format!("sidebar-{index}"),
+                title: format!("Sidebar {index}"),
+                icon: None,
+                selected: on == Some(index),
+                badge: None,
+            })
+            .collect()
+    }
+
+    fn shape(count: usize, room: usize) -> (usize, usize) {
+        let row = ExtensionModeRow::new(modes(count, None), room);
+        (row.own.len(), row.behind_dots.len())
+    }
+
+    #[test]
+    fn the_third_sidebar_goes_behind_the_dots() {
+        assert_eq!(shape(0, 9), (0, 0));
+        assert_eq!(shape(1, 9), (1, 0));
+        assert_eq!(shape(2, 9), (2, 0));
+        assert_eq!(shape(3, 9), (2, 1));
+        assert_eq!(shape(6, 9), (2, 4));
+    }
+
+    #[test]
+    fn a_narrow_row_keeps_every_sidebar_within_reach() {
+        for count in 1..6 {
+            for room in 0..6 {
+                let row = ExtensionModeRow::new(modes(count, None), room);
+                assert_eq!(row.own.len() + row.behind_dots.len(), count);
+                assert!(row.buttons() <= room.max(1), "{count} in {room}");
+                assert!(row.buttons() <= extension_mode_buttons_at_most(count));
+            }
+        }
+    }
+
+    #[test]
+    fn switching_a_sidebar_on_moves_no_button() {
+        let ids = |row: &ExtensionModeRow| -> Vec<String> {
+            (row.own.iter().map(|mode| mode.extension_id.clone())).collect()
+        };
+        let off = ExtensionModeRow::new(modes(4, None), 3);
+        for on in 0..4 {
+            let row = ExtensionModeRow::new(modes(4, Some(on)), 3);
+            assert_eq!(ids(&row), ids(&off));
+            assert_eq!(row.on_behind_dots().is_some(), on >= 2);
+        }
+    }
 }
