@@ -499,7 +499,7 @@ fn build_acp_host_launch_command_for_platform(
         parts.push("--full-gbot-connectors".to_string());
     }
     if profile.gbot_api_chat {
-        parts.push("--gbot-api-chat".to_string());
+        parts.push(super::GBOT_API_CHAT_FLAG.to_string());
     }
     if profile.gbot_computer_use_off {
         parts.push("--gbot-computer-use-off".to_string());

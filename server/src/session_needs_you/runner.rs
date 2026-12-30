@@ -418,6 +418,7 @@ fn build_ghostex_command(args: &[String]) -> Result<tokio::process::Command, Str
         "GHOSTEX_SESSION_ID",
         "GHOSTEX_PROJECT_ID",
         "GHOSTEX_SESSION_TOKEN",
+        "GHOSTEX_SESSION_TOKEN_FILE",
         "GHOSTEX_ACTOR_TOKEN",
         "GHOSTEX_AGENT_ID",
         "CLAUDECODE",

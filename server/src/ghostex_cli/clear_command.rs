@@ -7,6 +7,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use ghostex_agent_tools::session_token;
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::{parse_args, Flags};
@@ -65,17 +66,12 @@ pub fn clear_command(args: &[String]) -> CliResult<()> {
     // CDXC:Security 2026-11-20 WHY: without its session's `gxs_` token the CLI uses the token
     // file, which gxserver takes as you. Under a Ghostex session pane that is an agent that dropped
     // its token (Fable review finding 1: keeping the session variables and unsetting only
-    // `GHOSTEX_SESSION_TOKEN` skipped the 11.11.1 variable check), so it is refused whatever the
+    // its token's variable skipped the 11.11.1 variable check), so it is refused whatever the
     // variables say. Codex and Empryo panes get their token back from the process tree before this
     // runs (agent_hooks/ancestor_session.rs).
-    let holds_session_token =
-        std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-            token
-                .trim()
-                .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-        });
+    let holds_session_token = session_token::held().is_token();
     if !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
-        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so the clear would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
+        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so the clear would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
     }
     let session = selector::resolve_cli_session_selector(&selector_text, flags)?;
     let params = json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] });

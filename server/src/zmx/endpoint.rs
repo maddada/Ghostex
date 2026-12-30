@@ -186,23 +186,32 @@ pub(crate) fn create_started_workspace_terminal(
         zmx_name: zmx_name.clone(),
     };
     let global_session_ref = string_field(&session, "globalRef");
-    let start_command = |nothing_runs| {
-        build_zmx_shell_provider_command(ZmxShellProviderCommandInput {
-            cwd: cwd.clone(),
-            global_session_ref: global_session_ref.clone(),
-            gxserver_auth_token_file: Some(context.auth_token_file.clone()),
-            gxserver_base_url: Some(context.base_url.clone()),
-            gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
-            prompt_editor: prompt_editor.clone(),
-            session_name: zmx_name.clone(),
-            zmx_executable_path: zmx.executable_path.clone(),
-            session_token: crate::security::session_token_for_launch(
-                &project_id,
-                &session_id,
-                &[],
-                nothing_runs,
-            ),
-        })
+    let start_command = |nothing_runs| -> ZmxEndpointResult<String> {
+        let session_token_file = crate::security::session_token_file_for_launch(
+            &project_id,
+            &session_id,
+            &[],
+            nothing_runs,
+            false,
+        )
+        .map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!(
+                "Could not write the session's key file: {error}"
+            ))
+        })?;
+        Ok(build_zmx_shell_provider_command(
+            ZmxShellProviderCommandInput {
+                cwd: cwd.clone(),
+                global_session_ref: global_session_ref.clone(),
+                gxserver_auth_token_file: Some(context.auth_token_file.clone()),
+                gxserver_base_url: Some(context.base_url.clone()),
+                gxserver_protocol_version: Some(GXSERVER_PROTOCOL_VERSION),
+                prompt_editor: prompt_editor.clone(),
+                session_name: zmx_name.clone(),
+                zmx_executable_path: zmx.executable_path.clone(),
+                session_token_file,
+            },
+        ))
     };
     let new_terminal = || Ok(());
     if let Err(error) =
@@ -908,26 +917,25 @@ pub(crate) fn sleeping_row_still_runs(session: &Value) -> bool {
     {
         return true;
     }
-    crate::acp::session_is_acp(session) && native_host_process_found(&zmx_name)
+    crate::acp::session_is_acp(session) && matches!(native_host_process(&zmx_name), Ok(Some(_)))
 }
 
-/// A live `ghostex acp-host` for `zmx_name` found in its lock or the process table (an unreadable
-/// table finds nothing).
-pub(super) fn native_host_process_found(zmx_name: &str) -> bool {
-    native_host_runs(zmx_name) == Some(true)
-}
-
-/// The same question where "can't tell" matters: `None` for an unreadable table.
-pub(super) fn native_host_runs(zmx_name: &str) -> Option<bool> {
+/// The live `ghostex acp-host` for `zmx_name`, from its lock or the process table; `Err` when that
+/// can't be read, so that nobody takes "can't tell" for "gone".
+pub(super) fn native_host_process(zmx_name: &str) -> Result<Option<u32>, ()> {
     let mut parts = zmx_name.split('-');
     let (Some(server_id), Some(project_id), Some(session_id), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        // No session's terminal has such a name.
-        return Some(false);
+        return Ok(None);
     };
     let paths = get_gxserver_paths(None);
     crate::acp::find_running_host_pid(&paths, server_id, project_id, session_id, zmx_name)
+}
+
+/// The same question where "can't tell" matters: `None` for an unreadable table.
+pub(super) fn native_host_runs(zmx_name: &str) -> Option<bool> {
+    native_host_process(zmx_name)
         .ok()
         .map(|found| found.is_some())
 }
