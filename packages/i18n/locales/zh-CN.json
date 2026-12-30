@@ -1,4 +1,5 @@
 {
+  "Update Settings": "更新设置",
   " Skipped: {names}.": " 已跳过：{names}。",
   " · {newer} available": " · {newer} 可用",
   " · {newer} held back by mise": " · {newer} 被 mise 暂缓",
