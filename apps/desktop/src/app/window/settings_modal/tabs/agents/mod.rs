@@ -403,6 +403,7 @@ impl AgentsTab {
             self.request_hook_status(cx);
         } else {
             self.roster_refresh(cx);
+            self.watch_kept_list(cx);
         }
     }
 

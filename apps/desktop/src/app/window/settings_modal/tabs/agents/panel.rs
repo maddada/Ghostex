@@ -159,7 +159,8 @@ impl AgentsTab {
         cx.notify();
     }
 
-    /// Saves a changed name, command or "Works like" type, keeping the permission mode.
+    /// Saves a changed name, command or "Works like" type, keeping the permission mode. False when
+    /// the list of this visit isn't there yet, so nothing was sent.
     fn save_agent_fields(
         &mut self,
         agent_id: &str,
@@ -167,10 +168,10 @@ impl AgentsTab {
         command: Option<String>,
         icon: Option<String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         // A text box still holds the row it was made with, so the others are read here.
         let Some(agent) = self.row_to_save(agent_id, cx) else {
-            return;
+            return false;
         };
         let mut message = json!({
             "agentId": agent.agent_id,
@@ -183,6 +184,7 @@ impl AgentsTab {
         }
         self.post(message, cx);
         cx.notify();
+        true
     }
 
     /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again, its

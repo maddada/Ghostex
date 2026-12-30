@@ -10,6 +10,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 impl AgentsTab {
     /// The input `id` showing `value`, calling `on_commit` with the trimmed text when it changed.
+    /// It says whether the text was sent: one that wasn't doesn't stay on screen as if it were.
     /// The buffer follows `value` whenever the input is not focused.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_input(
@@ -20,7 +21,7 @@ impl AgentsTab {
         placeholder: &str,
         width: f32,
         monospace: bool,
-        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) -> bool + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -50,7 +51,7 @@ impl AgentsTab {
         placeholder: &str,
         width: f32,
         monospace: bool,
-        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) -> bool + 'static,
         trailing: Option<impl FnOnce(&str) -> Option<AnyElement>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -91,9 +92,11 @@ impl AgentsTab {
                         }
                         let text = input.read(cx).value().trim().to_string();
                         if !text.is_empty() && text != shown {
-                            // Keep the typed text on screen until the saved value comes back.
-                            page.inline_committed.insert(input_id.clone(), text.clone());
-                            on_commit(page, text, cx);
+                            if on_commit(page, text.clone(), cx) {
+                                // Keep the typed text on screen until the saved value comes back.
+                                page.inline_committed.insert(input_id.clone(), text);
+                            }
+                            cx.notify();
                         }
                     },
                 );
