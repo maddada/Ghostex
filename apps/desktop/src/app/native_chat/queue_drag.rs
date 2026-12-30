@@ -217,9 +217,12 @@ impl QueueDrag {
         let top = hold.pointer - hold.grab;
         let over = f32::from(bounds.top()) + edge - top;
         let under = top + pitch - gap - (f32::from(bounds.bottom()) - edge);
-        let speed = if over > 0.0 {
+        // Only towards the end it is pulled to: a row taken at the lower end and pulled up must not
+        // scroll the list down first.
+        let pulled = hold.pointer - f32::from(hold.from.y);
+        let speed = if over > 0.0 && pulled < 0.0 {
             (over / edge).min(1.5)
-        } else if under > 0.0 {
+        } else if under > 0.0 && pulled > 0.0 {
             -(under / edge).min(1.5)
         } else {
             return false;
