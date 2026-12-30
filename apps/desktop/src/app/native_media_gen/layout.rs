@@ -7,10 +7,7 @@
 use ghostex_gx_protocol::media_sound::SoundType;
 use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::{h_flex, v_flex};
 
 use super::bar::{BarMenu, SHAPES, act, kind_icon};

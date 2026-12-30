@@ -12,8 +12,8 @@ use gpui::{
     IntoElement as _, ObjectFit, ParentElement as _, Pixels, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
 };
-use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
+use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::{h_flex, v_flex};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};

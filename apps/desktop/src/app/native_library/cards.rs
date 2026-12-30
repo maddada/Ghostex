@@ -275,7 +275,7 @@ impl LibraryPage {
     /// The picture, a sound's player, or the sign of its kind with the file's ending.
     fn render_picture(
         &mut self,
-        item: &Item,
+        item: &Rc<Item>,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {

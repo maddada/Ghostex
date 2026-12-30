@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::groups::Item;
 use super::model::{LibraryPage, REMOVED, say};
 use crate::GhostexGpuiApp;
+use crate::app::gx_store::gx_rpc_with_timeout;
 use crate::app::native_sidebar::menus::SidebarMenuOpener;
 use crate::app::sound_player::{SoundLoad, SoundSource};
 use crate::app::window::native_modal_kit::{
@@ -342,13 +343,16 @@ impl LibraryPage {
     }
 
     fn offer_undo(&self, item: Rc<Item>, cx: &mut Context<Self>) {
-        let page = cx.weak_entity();
+        let (page, machine) = (cx.weak_entity(), self.machine_of(&item));
         let _ = self.app.update(cx, |app, cx| {
             app.show_undo_notice(
                 tr("Removed from list").to_string(),
                 Some(tr("The file stays where it is.").to_string()),
-                move |_, cx| {
-                    let _ = page.update(cx, |page, cx| page.set_listed(&item, true, cx));
+                move |app, cx| {
+                    let shown = page.update(cx, |page, cx| page.set_listed(&item, true, cx));
+                    if shown.is_err() {
+                        put_back(app, &machine, item.id, cx);
+                    }
                 },
                 cx,
             );
@@ -548,6 +552,27 @@ fn what_a_rename_does(item: &Item) -> Vec<String> {
         .then(|| tr("Its chat knows it by the old name and won't show it any more.").to_string())
         .into_iter()
         .collect()
+}
+
+/// Undo, pressed after the page was closed.
+fn put_back(app: &GhostexGpuiApp, machine: &str, id: i64, cx: &mut Context<GhostexGpuiApp>) {
+    let remote = app.gpui_remote_gxserver_request_target(machine);
+    if remote.is_none() && !machine.is_empty() {
+        return;
+    }
+    let params = json!({ "ids": [id] });
+    cx.spawn(async move |app, cx| {
+        let endpoint = "/api/putBackLibraryItems";
+        let answer = gx_rpc_with_timeout(remote, endpoint, params, TIMEOUT).await;
+        let Some(error) = refusal(answer.map_err(Some)) else {
+            return;
+        };
+        let _ = app.update(cx, |app, cx| {
+            let title = tr("Couldn't change the Library");
+            app.dispatch_gpui_workspace_action_toast("error", title, &error, cx);
+        });
+    })
+    .detach();
 }
 
 /// Why a rename or a delete did not work, in words for the user.

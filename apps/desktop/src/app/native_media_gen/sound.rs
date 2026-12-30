@@ -13,11 +13,11 @@ use base64::Engine as _;
 use ghostex_gx_protocol::media_sound::{SoundFacts, SoundType, usd_words};
 use ghostex_i18n::{tr, tr_args};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Task, Window, div, px,
 };
+use gpui_component::h_flex;
 use gpui_component::input::TextareaState;
-use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::model::{GalleryItem, GenKind, MediaGenPage, ModelOption};
