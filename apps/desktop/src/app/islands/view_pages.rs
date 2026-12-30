@@ -45,6 +45,14 @@ impl Default for ViewScope {
 }
 
 impl ViewScope {
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn of(mode: TitlebarMode) -> Self {
+        Self {
+            project: None,
+            mode,
+        }
+    }
+
     pub(crate) fn mode(&self) -> TitlebarMode {
         self.mode
     }

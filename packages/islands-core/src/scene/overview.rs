@@ -50,6 +50,11 @@ impl Scene {
         self.overview.value.clamp(0.0, 1.0)
     }
 
+    /// How big the islands are in the overview once it stands, also while it is closed.
+    pub fn overview_scale(&self) -> f32 {
+        self.far_scale.target
+    }
+
     pub(crate) fn lane_map(&self, lane: LaneId) -> LaneMap {
         let view = self.view;
         let Some(strip) = self.strips.get(&lane) else {
