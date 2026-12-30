@@ -10,8 +10,8 @@ use ghostex_gx_core::unified_sidebar::{
     UnifiedSpaceScope,
 };
 use ghostex_gx_core::{
-    Core, Event, Intent, MachineId, MachineTabInput, SideStateUpdate, SidebarInputs,
-    SidebarViewModel, ACTIVE_SPACE_ID, MACHINE_STATE_CONNECTED,
+    Core, Event, Intent, MachineId, MachineTabInput, OpenedLast, ProjectKey, SessionKey,
+    SideStateUpdate, SidebarInputs, SidebarViewModel, ACTIVE_SPACE_ID, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -483,6 +483,45 @@ fn a_folder_only_a_worker_made_a_project_is_not_in_the_full_list() {
     assert_eq!(all_projects(&alone, all), [shop(&["lead"])]);
     let hidden = |inputs: &mut SidebarInputs| inputs.ui.show_hidden = true;
     assert_eq!(all_projects(&alone, hidden), [shop(&["lead"]), clock("")]);
+}
+
+/// In Flow an open chat keeps its project in the list, but a worker is drawn under its coordinator.
+#[test]
+fn opening_a_worker_in_flow_does_not_bring_its_folder_back() {
+    let projects = [
+        ("shop", "/home/me/shop"),
+        ("worker-clock", "/home/me/clock"),
+    ];
+    let core = core(
+        (
+            &projects,
+            &[
+                lead(json!({})),
+                thread("worker-clock", "build", json!({ "activity": "working" })),
+            ],
+        ),
+        (&[], &[]),
+    );
+    let opened = |inputs: &mut SidebarInputs| {
+        let worker = SessionKey {
+            machine: MachineId::Local,
+            project_id: "worker-clock".to_string(),
+            session_id: "build".to_string(),
+        };
+        let shop = ProjectKey {
+            machine: MachineId::Local,
+            project_id: "shop".to_string(),
+        };
+        inputs.ui.opened_last = OpenedLast::Flow {
+            session: Some(worker),
+            group: Some(shop.to_sidebar_group_id()),
+        };
+    };
+    let names: Vec<String> = all_projects(&core, opened)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["shop"]);
 }
 
 #[test]

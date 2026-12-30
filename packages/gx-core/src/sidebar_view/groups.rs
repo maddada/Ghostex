@@ -136,6 +136,19 @@ pub(crate) struct GroupPlan {
     pub(crate) lane: Option<(LanePlan, bool)>,
 }
 
+impl GroupPlan {
+    /// Whether only agents' workers made this entry's folders projects, a folded worktree's included.
+    pub(crate) fn is_worker_folder(&self) -> bool {
+        self.project
+            .as_ref()
+            .is_some_and(|project| project.added_by_agent)
+            && self
+                .folded_worktrees
+                .iter()
+                .all(|worktree| worktree.project.added_by_agent)
+    }
+}
+
 /// A worktree project whose rows a parent project's plan took (`worktree_fold.rs`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FoldedWorktreePlan {

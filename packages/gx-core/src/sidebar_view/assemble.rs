@@ -558,24 +558,26 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         if is_empty_no_project(plan, &input) {
             continue;
         }
-        // Neither the Show all projects row nor its count knows a worker's folder.
-        let worker_folder = !input.ui.show_hidden && is_empty_worker_folder(plan, &input);
+        // Not `Stay`'s business, nor the Show all projects row's: in Flow an open worker is in its
+        // folder's project, but the list draws it under the chat that started it.
+        if !input.ui.show_hidden && is_empty_worker_folder(plan, &input) {
+            left_out.push(view());
+            continue;
+        }
         // The home group is Main Hub's row: it stays with no loose sessions.
-        let without_sessions = hiding_on
+        if hiding_on
             && plan.project.is_some()
             && !home_groups.contains(plan.group_id.as_str())
-            && !projects_with_sessions.contains(&plan.group_id);
-        if worker_folder || without_sessions {
+            && !projects_with_sessions.contains(&plan.group_id)
+        {
             let here = build.core.is_active;
             let opened = &input.ui.opened_last;
             match opened.stay(&plan.group_id, &build.store_rows, here) {
                 Stay::Yes => {}
-                _ if input.ui.show_all_projects && !worker_folder => {
-                    empty_projects += usize::from(!here);
-                }
+                _ if input.ui.show_all_projects => empty_projects += usize::from(!here),
                 Stay::Passing => _ = folded.insert(plan.group_id.clone()),
                 Stay::No => {
-                    empty_projects += usize::from(!worker_folder);
+                    empty_projects += 1;
                     left_out.push(view());
                     continue;
                 }
@@ -946,16 +948,7 @@ fn is_empty_no_project(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
 /// User, asked whether a chat an agent starts in another folder should be listed under the chat that started it: "Yes, under the chat that started it" (Q3762: "No more projects you never added. Such a chat keeps its own folder for Files and Changes."). The worker already moves under the chat that started it (thread_fold.rs), so its folder's project, which gxserver marks when it makes it (server/src/agents/worker_folders.rs), is left out of every list while no chat is listed in it, and the Show all projects row doesn't count it. A project the user added, pinned or started a chat in is theirs and stays; so does what Ghostex AI starts and a `--standalone` chat's. A folded worktree or another copy of the repository that is the user's keeps the entry. Show hidden draws it.
 /// SEE-ALSO: apps/mobile/app/src/contract/grouping.ts `leaveOutWorkerFolders` (the phone's twin).
 fn is_empty_worker_folder(plan: &GroupPlan, input: &AssembleInput<'_>) -> bool {
-    plan.kind == GroupKind::Project
-        && plan
-            .project
-            .as_ref()
-            .is_some_and(|project| project.added_by_agent)
-        && plan
-            .folded_worktrees
-            .iter()
-            .all(|worktree| worktree.project.added_by_agent)
-        && !holds_sessions(plan, input)
+    plan.kind == GroupKind::Project && plan.is_worker_folder() && !holds_sessions(plan, input)
 }
 
 /// Whether a project's group or one of its session groups lists a session.
