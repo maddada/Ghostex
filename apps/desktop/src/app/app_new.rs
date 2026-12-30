@@ -263,6 +263,8 @@ impl GhostexGpuiApp {
                 titlebar_accounts_revision: 0,
                 updater_started: false,
                 update_checking: false,
+                downgrade: Default::default(),
+                whats_new_picture: None,
                 update_available: false,
                 update_downloading: false,
                 update_download_progress: None,
