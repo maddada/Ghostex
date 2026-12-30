@@ -194,8 +194,6 @@ pub struct CatchUpState {
     /// The list in original Inbox order, independent of jumps (a status's row by page id, an ask's dock row by
     /// key), so the card it is on can still be drawn after its agent retires or replaces it.
     pub rows: Vec<(String, Value)>,
-    /// Started beside the docked Work panel: only the asks that panel does not list.
-    pub beside_panel: bool,
     /// What came in while it was open and was not on screen yet.
     pub fresh: Vec<String>,
     /// The end of the list went back up for those: only they come from here on, so what was passed
@@ -302,36 +300,24 @@ pub fn suggestion_asks(statuses: &[Value]) -> Vec<Value> {
 }
 
 /// The two Catch ups of a client that splits them: `main` and `finished`, each `{label, count,
-/// hint, command}` or `null` with nothing to go through. The main one's `besidePanel` is as
-/// `button`'s.
+/// hint, command}` or `null` with nothing to go through.
 pub fn parts(rows: &[Value], statuses: &[Value], suggestions: usize) -> Value {
     let review = review_count(statuses.iter());
     let finished = statuses.len() - review;
     let start = |part: &str| json!({ "type": "inboxCatchUp", "op": "start", "part": part });
-    let main_of = |pings: usize, beside_panel: bool| {
-        let count = pings + review + suggestions;
-        if count == 0 {
-            return Value::Null;
-        }
-        let mut command = start("main");
-        if beside_panel {
-            command["besidePanel"] = json!(true);
-        }
-        json!({
-            "label": "Catch up",
-            "count": count,
-            "hint": main_counts(pings, review, suggestions),
-            "command": command,
-        })
-    };
-    let asks = ask_rows(rows);
-    let mut main = main_of(asks.len(), false);
-    if main.is_object() {
-        let own = (asks.iter()).filter(|row| !super::work_panel::lists_inbox_row(row));
-        main["besidePanel"] = main_of(own.count(), true);
-    }
+    let pings = ask_rows(rows).len();
+    let count = pings + review + suggestions;
     json!({
-        "main": main,
+        "main": if count == 0 {
+            Value::Null
+        } else {
+            json!({
+                "label": "Catch up",
+                "count": count,
+                "hint": main_counts(pings, review, suggestions),
+                "command": start("main"),
+            })
+        },
         "finished": if finished == 0 {
             Value::Null
         } else {
@@ -362,38 +348,17 @@ fn main_counts(pings: usize, review: usize, suggestions: usize) -> String {
     .join(", ")
 }
 
-/// The Inbox bar's Catch up button (▶ and its `count`), `null` when there is nothing to go through. Its
-/// `besidePanel` is the same button for an Inbox beside the docked Work panel: it counts and walks
-/// only the asks the panel does not list (`work_panel::lists_inbox_row`), `null` when that leaves
-/// nothing; a renderer without a docked panel ignores it.
+/// The Inbox bar's Catch up button (▶ and its `count`), `null` when there is nothing to go through.
 pub fn button(rows: &[Value], statuses: &[Value]) -> Value {
-    let mut out = button_for(rows, statuses, false);
-    if out.is_object() {
-        let own: Vec<Value> = rows
-            .iter()
-            .filter(|row| !super::work_panel::lists_inbox_row(row))
-            .cloned()
-            .collect();
-        out["besidePanel"] = button_for(&own, statuses, true);
-    }
-    out
-}
-
-fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
     let asks = ask_rows(rows).len();
     if asks == 0 && statuses.is_empty() {
         return Value::Null;
     }
-    let command = if beside_panel {
-        json!({ "type": "inboxCatchUp", "op": "start", "besidePanel": true })
-    } else {
-        json!({ "type": "inboxCatchUp", "op": "start" })
-    };
     json!({
         "label": "Catch up",
         "count": statuses.len() + asks,
         "hint": counts(asks, review_count(statuses.iter()), statuses.len()),
-        "command": command,
+        "command": { "type": "inboxCatchUp", "op": "start" },
     })
 }
 
@@ -1388,11 +1353,8 @@ pub fn handle(
             .iter()
             .map(|row| (status_id(row).to_string(), text(row, "thread").to_string()))
             .collect();
-        // Started beside the docked Work panel, it walks only the asks the Inbox shows there.
-        let beside_panel = params.get("besidePanel").and_then(Value::as_bool) == Some(true);
         let mut walked: Vec<&Value> = ask_rows(&rows)
             .into_iter()
-            .filter(|row| !beside_panel || !super::work_panel::lists_inbox_row(row))
             .filter(|row| part.takes_ask(row))
             .collect();
         if part == Part::Main {
@@ -1427,7 +1389,6 @@ pub fn handle(
             statuses,
             asks,
             rows: started,
-            beside_panel,
             hears_pages: run.hears_pages,
             ..run.closed()
         };
