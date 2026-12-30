@@ -199,7 +199,7 @@ impl GhostexGpuiApp {
                         .hover(move |s| s.bg(ink.opacity(0.08)))
                         .focus_visible(move |s| s.bg(ink.opacity(0.12)))
                         .child(muted(line).text_color(quiet_ink()).truncate())
-                        .child(titlebar_svg_icon(
+                        .child(div().flex_none().child(titlebar_svg_icon(
                             if open {
                                 "titlebar/chevron-up.svg"
                             } else {
@@ -207,7 +207,7 @@ impl GhostexGpuiApp {
                             },
                             13.,
                             quiet_ink(),
-                        ))
+                        )))
                         .on_bound_press(press),
                 ),
             )
