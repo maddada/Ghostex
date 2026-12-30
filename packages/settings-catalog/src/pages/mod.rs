@@ -19,6 +19,7 @@ mod extensions;
 mod flow;
 mod freefall;
 mod grok_bot;
+mod gx_air;
 mod integrations;
 mod mac_permissions;
 mod media_gen;
@@ -83,6 +84,7 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         dictation::page(),
         voice_agent::page(),
         freefall::page(),
+        gx_air::page(),
         storage::page(),
         mac_permissions::page(),
     ]

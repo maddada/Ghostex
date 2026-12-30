@@ -71,7 +71,7 @@ impl GhostexGpuiApp {
             Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "error",
                         failure,
                         "That computer isn't connected.",
@@ -86,7 +86,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             if let Err(error) = gx_rpc(target, endpoint, params).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast("error", failure, &error.message, cx);
+                    this.dispatch_gpui_sidebar_toast("error", failure, &error.message, cx);
                 });
             }
         })
@@ -98,18 +98,13 @@ impl GhostexGpuiApp {
         if let Err(error) =
             crate::app::helpers::gpui_open_project_folder(std::path::Path::new(folder))
         {
-            self.dispatch_gpui_workspace_action_toast(
-                "error",
-                "Couldn't open the folder",
-                &error,
-                cx,
-            );
+            self.dispatch_gpui_sidebar_toast("error", "Couldn't open the folder", &error, cx);
         }
     }
 
     #[cfg(ghostex_web)]
     fn open_project_folder_path(&mut self, _folder: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_workspace_action_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Open the folder on the computer",
             "This page can't open folders. Use the Ghostex app on that computer.",
@@ -155,13 +150,13 @@ impl GhostexGpuiApp {
             )
             .await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(_) => this.dispatch_gpui_workspace_action_toast(
+                Ok(_) => this.dispatch_gpui_sidebar_toast(
                     "success",
                     "Folder added",
                     &format!("{name} is now part of this project."),
                     cx,
                 ),
-                Err(error) => this.dispatch_gpui_workspace_action_toast(
+                Err(error) => this.dispatch_gpui_sidebar_toast(
                     "error",
                     "Couldn't add the folder",
                     &error.message,
@@ -174,7 +169,7 @@ impl GhostexGpuiApp {
 
     #[cfg(ghostex_web)]
     fn pick_project_folder_to_add(&mut self, _project: ProjectKey, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_workspace_action_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Add folders in the app",
             "Adding a folder needs the folder picker of the Ghostex app on that computer.",

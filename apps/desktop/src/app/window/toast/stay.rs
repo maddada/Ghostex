@@ -1,7 +1,7 @@
 //! How long the toasts stay: each toast's time, which stands still while the pointer is on one.
 //! The desktop and the web build both keep one [`ToastTimes`] beside their toasts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::EntityId;
@@ -16,7 +16,7 @@ const LEAST_REST: Duration = Duration::from_secs(3);
 pub(crate) type ToastTimer = (String, u64, u64);
 
 /// CDXC:AppModal 2026-12-30 DECISION:
-/// User: "let's not let the toast go away when I'm hovering over it." While the pointer is on any toast, none leaves by itself: one alone that waited let the others go, and the stack slid under the pointer. When the pointer leaves, each has the rest of its time, 3 seconds at least. One opened to its whole text stays until it is closed. A toast that comes meanwhile goes on top of the stack, and the oldest over the limit leaves only once the pointer did, so nothing moves under it. What an Undo takes back still goes out on time (`GpuiChatUndoToast::ends_on_time`): that toast stays too, with its Undo grey.
+/// User: "let's not let the toast go away when I'm hovering over it." While the pointer is on any toast, none leaves by itself: one alone that waited let the others go, and the stack slid under the pointer. When the pointer leaves, each has the rest of its time, 3 seconds at least. One opened to its whole text stays until it is closed. A toast that comes meanwhile goes on top of the stack, and the oldest over the limit leaves only once the pointer did, so nothing moves under it. The countdown of an Undo stops meanwhile and goes on from the same second. What goes out on time (`UndoClock::on_time`) still does: that toast stays too, with its Undo grey.
 #[derive(Default)]
 pub(crate) struct ToastTimes {
     /// Each toast's epoch, when its timer started and how long that was for.
@@ -39,10 +39,11 @@ impl ToastTimes {
             .insert(id.clone(), (*epoch, Instant::now(), own));
     }
 
-    /// The pointer came onto `stack`.
-    pub(crate) fn hold(&mut self, stack: EntityId) {
-        let since = self.held.map_or_else(Instant::now, |(_, since)| since);
-        self.held = Some((stack, since));
+    /// The pointer came onto `stack`: whether it was on none before.
+    pub(crate) fn hold(&mut self, stack: EntityId) -> bool {
+        let since = self.held.map(|(_, since)| since);
+        self.held = Some((stack, since.unwrap_or_else(Instant::now)));
+        since.is_none()
     }
 
     /// The pointer left `stack`: the timers to start for `toasts`.
@@ -50,12 +51,14 @@ impl ToastTimes {
         &mut self,
         stack: EntityId,
         toasts: &mut Vec<GpuiAppToast>,
+        sidebar: &HashSet<String>,
         last_epoch: &mut u64,
     ) -> Vec<ToastTimer> {
         let Some((_, since)) = self.held.take_if(|(held, _)| *held == stack) else {
             return Vec::new();
         };
-        self.trim(toasts);
+        self.trim(toasts, sidebar);
+        self.set_clocks(toasts);
         // Oldest first, so the new epochs keep the toasts' ages.
         let mut by_age: Vec<_> = toasts.iter_mut().collect();
         by_age.sort_by_key(|toast| toast.epoch);
@@ -75,15 +78,26 @@ impl ToastTimes {
     ) -> Option<ToastTimer> {
         if open {
             self.open.entry(id.to_string()).or_insert_with(Instant::now);
+            self.set_clocks(toasts);
             return None;
         }
         let since = self.open.remove(id)?;
+        self.set_clocks(toasts);
         // The pointer still holds it.
         if self.is_held() {
             return None;
         }
         let toast = toasts.iter_mut().find(|toast| toast.id == id)?;
         self.rest(toast, since, last_epoch)
+    }
+
+    /// The countdown of an Undo stands still for as long as its toast stays.
+    fn set_clocks(&self, toasts: &[GpuiAppToast]) {
+        for toast in toasts {
+            if let Some(clock) = toast.undo_clock() {
+                clock.hold(self.is_held() || self.open.contains_key(&toast.id));
+            }
+        }
     }
 
     /// The timer for what is left of the time of `toast`, which stood still from `since` on.
@@ -95,51 +109,54 @@ impl ToastTimes {
     ) -> Option<ToastTimer> {
         // One that ends on time still has its own timer. The switch request keeps its time itself
         // (`resume_gpui_switch_request_toast`).
-        if toast.ends_on_time() || toast.id == GPUI_SWITCH_REQUEST_TOAST_ID {
+        let clock = toast.undo_clock().filter(|clock| !clock.is_over());
+        if clock.is_some_and(UndoClock::runs_on) || toast.id == GPUI_SWITCH_REQUEST_TOAST_ID {
             return None;
         }
+        // An Undo goes on from the second its countdown stopped at (window/toast/undo_clock.rs).
+        let left = clock.map(|clock| clock.left().max(Duration::from_millis(50)));
         let (epoch, started, own) = self.started.get(&toast.id)?;
         if *epoch != toast.epoch {
             return None;
         }
         let rest = own.saturating_sub(since.saturating_duration_since(*started));
+        let rest = left.unwrap_or(rest.max(LEAST_REST));
         *last_epoch = last_epoch.wrapping_add(1);
         toast.epoch = *last_epoch;
-        Some((
-            toast.id.clone(),
-            toast.epoch,
-            rest.max(LEAST_REST).as_millis() as u64,
-        ))
+        let ms = rest.as_millis() as u64;
+        Some((toast.id.clone(), toast.epoch, ms))
     }
 
     /// The time of the toast `id` is over: whether it leaves now.
-    pub(crate) fn leaves(&self, toasts: &mut [GpuiAppToast], id: &str, epoch: u64) -> bool {
+    pub(crate) fn leaves(&self, toasts: &[GpuiAppToast], id: &str, epoch: u64) -> bool {
         // The epoch guard keeps an update-in-place (same id) from being dismissed by the
         // superseded toast's timer.
-        let Some(toast) = toasts
-            .iter_mut()
-            .find(|toast| toast.id == id && toast.epoch == epoch)
-        else {
-            return false;
-        };
-        let stays = self.is_held() || self.open.contains_key(id);
-        if stays
-            && let Some(GpuiAppToastAction::ChatUndo(undo)) = &mut toast.action
-            && undo.ends_on_time()
-        {
-            undo.close();
-        }
-        !stays
+        let there = (toasts.iter()).any(|toast| toast.id == id && toast.epoch == epoch);
+        there && !self.is_held() && !self.open.contains_key(id)
     }
 
-    /// Puts the new `toast` in the stack.
-    pub(crate) fn insert(&self, toasts: &mut Vec<GpuiAppToast>, toast: GpuiAppToast) {
+    /// Puts the new `toast` in its stack. `sidebar` has the ids of the sidebar's.
+    pub(crate) fn insert(
+        &self,
+        toasts: &mut Vec<GpuiAppToast>,
+        toast: GpuiAppToast,
+        sidebar: &HashSet<String>,
+    ) {
         if self.is_held() {
             toasts.insert(0, toast);
         } else {
             toasts.push(toast);
-            self.trim(toasts);
+            self.trim(toasts, sidebar);
         }
+    }
+
+    /// Puts `toast` in the place of the one with its id. One that says something else starts closed:
+    /// the sidebar's Undo is a new one each time.
+    pub(crate) fn replace(&mut self, shown: &mut GpuiAppToast, toast: GpuiAppToast) {
+        if shown.title != toast.title {
+            self.open.remove(&toast.id);
+        }
+        *shown = toast;
     }
 
     /// Forgets the times of toasts that are gone. Answers the stack the pointer was on when it is
@@ -153,18 +170,29 @@ impl ToastTimes {
             .retain(|id, _| toasts.iter().any(|toast| toast.id == *id));
         self.open
             .retain(|id, _| toasts.iter().any(|toast| toast.id == *id));
+        self.set_clocks(toasts);
         let (stack, _) = self.held?;
         (!stacks.contains(&Some(stack))).then_some(stack)
     }
 
-    /// The oldest toasts over the limit leave, but none that is open.
-    fn trim(&self, toasts: &mut Vec<GpuiAppToast>) {
-        while toasts.len() > GPUI_APP_TOAST_MAX_VISIBLE {
-            let oldest = (0..toasts.len())
-                .filter(|at| !self.open.contains_key(&toasts[*at].id))
-                .min_by_key(|at| toasts[*at].epoch);
-            let Some(oldest) = oldest else { return };
-            toasts.remove(oldest);
+    /// The oldest toasts over the limit of their stack leave, but none that is open.
+    fn trim(&self, toasts: &mut Vec<GpuiAppToast>, sidebar: &HashSet<String>) {
+        for (in_sidebar, most) in [
+            (false, GPUI_APP_TOAST_MAX_VISIBLE),
+            (true, GPUI_SIDEBAR_TOAST_MAX_VISIBLE),
+        ] {
+            loop {
+                let stack: Vec<_> = (0..toasts.len())
+                    .filter(|at| sidebar.contains(&toasts[*at].id) == in_sidebar)
+                    .collect();
+                let oldest = (stack.iter().copied())
+                    .filter(|at| !self.open.contains_key(&toasts[*at].id))
+                    .min_by_key(|at| toasts[*at].epoch);
+                match oldest {
+                    Some(oldest) if stack.len() > most => toasts.remove(oldest),
+                    _ => break,
+                };
+            }
         }
     }
 }
@@ -188,13 +216,14 @@ mod tests {
         }
     }
 
-    fn undo(id: &str, epoch: u64, command: serde_json::Value) -> GpuiAppToast {
+    fn undo(id: &str, epoch: u64, clock: UndoClock) -> GpuiAppToast {
         GpuiAppToast {
             action: Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
                 chat: gpui::WeakEntity::new_invalid(),
-                command,
+                command: serde_json::json!({ "undo": id }),
                 label: None,
                 run: None,
+                clock,
             }))),
             ..toast(id, epoch)
         }
@@ -222,15 +251,15 @@ mod tests {
         let mut toasts = vec![toast("a", 1), toast("b", 2)];
         let mut times = started(&toasts, 2);
         times.hold(stack());
-        assert!(!times.leaves(&mut toasts, "a", 1));
-        assert!(!times.leaves(&mut toasts, "b", 2));
+        assert!(!times.leaves(&toasts, "a", 1));
+        assert!(!times.leaves(&toasts, "b", 2));
         let mut epoch = 2;
-        let timers = times.release(stack(), &mut toasts, &mut epoch);
+        let timers = times.release(stack(), &mut toasts, &HashSet::new(), &mut epoch);
         assert_eq!(timers.len(), 2);
         assert!(timers.iter().all(|(_, _, ms)| (5_900..=6_000).contains(ms)));
         // The old timers no longer count, the new ones do.
-        assert!(!times.leaves(&mut toasts, "a", 1));
-        assert!(times.leaves(&mut toasts, "a", 3));
+        assert!(!times.leaves(&toasts, "a", 1));
+        assert!(times.leaves(&toasts, "a", 3));
     }
 
     #[test]
@@ -238,7 +267,7 @@ mod tests {
         let mut toasts = vec![toast("a", 1)];
         let mut times = started(&toasts, 60);
         times.hold(stack());
-        let timers = times.release(stack(), &mut toasts, &mut 1);
+        let timers = times.release(stack(), &mut toasts, &HashSet::new(), &mut 1);
         assert_eq!(timers, [("a".to_string(), 2, 3_000)]);
     }
 
@@ -247,30 +276,84 @@ mod tests {
         let mut toasts: Vec<_> = (1..=4).map(|at| toast(&at.to_string(), at)).collect();
         let mut times = started(&toasts, 0);
         times.hold(stack());
-        times.insert(&mut toasts, toast("new", 5));
+        times.insert(&mut toasts, toast("new", 5), &HashSet::new());
         let ids = |toasts: &[GpuiAppToast]| {
             let ids: Vec<_> = toasts.iter().map(|toast| toast.id.clone()).collect();
             ids.join(" ")
         };
         assert_eq!(ids(&toasts), "new 1 2 3 4");
-        times.release(stack(), &mut toasts, &mut 5);
+        times.release(stack(), &mut toasts, &HashSet::new(), &mut 5);
         assert_eq!(ids(&toasts), "new 2 3 4");
     }
 
     #[test]
     fn an_undo_that_ends_on_time_stays_grey_under_the_pointer() {
-        let sent = serde_json::json!({"undoPageSend": "1"});
-        let mut toasts = vec![undo("sent", 1, sent), toast("b", 2)];
+        let second = Duration::from_secs(1);
+        let sent = |id: &str, epoch, left| undo(id, epoch, UndoClock::running(second * 8, left));
+        let mut toasts = vec![sent("over", 1, Duration::ZERO), sent("runs", 2, second * 5)];
         let mut times = started(&toasts, 1);
         times.hold(stack());
-        assert!(!times.leaves(&mut toasts, "sent", 1));
-        let Some(GpuiAppToastAction::ChatUndo(undo)) = &toasts[0].action else {
-            panic!("the toast lost its button");
+        times.sync(&toasts, &[Some(stack())]);
+        assert!(!times.leaves(&toasts, "over", 1));
+        let clock = |toast: &GpuiAppToast| toast.undo_clock().cloned().expect("an Undo");
+        assert!(clock(&toasts[0]).is_over());
+        assert!(clock(&toasts[1]).runs_on());
+        // The first then leaves like any other, and the second still has its own timer.
+        let timers = times.release(stack(), &mut toasts, &HashSet::new(), &mut 2);
+        assert_eq!(timers.len(), 1);
+        assert_eq!(timers[0].0, "over");
+    }
+
+    #[test]
+    fn an_undos_countdown_stands_still_while_its_toast_stays() {
+        let clock = UndoClock::default();
+        clock.start(Duration::from_millis(400));
+        let mut toasts = vec![undo("a", 1, clock.clone()), toast("b", 2)];
+        let mut times = started(&toasts, 0);
+        let mut epoch = 2;
+        assert!(times.hold(stack()));
+        times.sync(&toasts, &[Some(stack())]);
+        let left = clock.left();
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(clock.left(), left);
+        // It goes on from there, without the three seconds.
+        let timers = times.release(stack(), &mut toasts, &HashSet::new(), &mut epoch);
+        assert_eq!((timers[0].0.as_str(), timers[0].2 <= 400), ("a", true));
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(clock.left() < left);
+        times.set_open("a", true, &mut toasts, &mut epoch);
+        let left = clock.left();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(clock.left(), left);
+    }
+
+    #[test]
+    fn each_stack_has_its_own_limit() {
+        let mut toasts: Vec<_> = (1..=7).map(|at| toast(&at.to_string(), at)).collect();
+        let sidebar: HashSet<_> = ["1", "3", "5"].map(String::from).into();
+        let times = started(&toasts, 0);
+        times.insert(&mut toasts, toast("new", 8), &sidebar);
+        let ids: Vec<_> = toasts.iter().map(|toast| toast.id.as_str()).collect();
+        assert_eq!(ids, ["1", "3", "4", "5", "6", "7", "new"]);
+        let sidebar: HashSet<_> = ["1", "3", "5", "side"].map(String::from).into();
+        times.insert(&mut toasts, toast("side", 9), &sidebar);
+        let ids: Vec<_> = toasts.iter().map(|toast| toast.id.as_str()).collect();
+        assert_eq!(ids, ["3", "4", "5", "6", "7", "new", "side"]);
+    }
+
+    #[test]
+    fn a_toast_that_says_something_else_starts_closed() {
+        let mut toasts = vec![toast("a", 1)];
+        let mut times = started(&toasts, 0);
+        times.set_open("a", true, &mut toasts, &mut 1);
+        times.replace(&mut toasts[0], toast("a", 2));
+        assert!(!times.leaves(&toasts, "a", 2));
+        let other = GpuiAppToast {
+            title: "Other".to_string(),
+            ..toast("a", 3)
         };
-        assert!(undo.is_over());
-        // It then leaves like any other.
-        let timers = times.release(stack(), &mut toasts, &mut 2);
-        assert_eq!(timers.len(), 2);
+        times.replace(&mut toasts[0], other);
+        assert!(times.leaves(&toasts, "a", 3));
     }
 
     #[test]
@@ -279,15 +362,15 @@ mod tests {
         let mut times = started(&toasts, 60);
         let mut epoch = 2;
         assert_eq!(times.set_open("a", true, &mut toasts, &mut epoch), None);
-        assert!(!times.leaves(&mut toasts, "a", 1));
-        assert!(times.leaves(&mut toasts, "b", 2));
+        assert!(!times.leaves(&toasts, "a", 1));
+        assert!(times.leaves(&toasts, "b", 2));
         // The pointer came and went: the open one still has no timer.
         times.hold(stack());
-        let timers = times.release(stack(), &mut toasts, &mut epoch);
+        let timers = times.release(stack(), &mut toasts, &HashSet::new(), &mut epoch);
         assert_eq!(timers, [("b".to_string(), 3, 3_000)]);
         let closed = times.set_open("a", false, &mut toasts, &mut epoch);
         assert_eq!(closed, Some(("a".to_string(), 4, 3_000)));
-        assert!(times.leaves(&mut toasts, "a", 4));
+        assert!(times.leaves(&toasts, "a", 4));
     }
 
     #[test]

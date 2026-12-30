@@ -39,7 +39,8 @@ impl GhostexGpuiApp {
             rows[row].contents.push(id);
             rows[row].along.push((id, with));
         }
-        if left.is_empty() || stays {
+        // One of another workspace keeps its place, like those with chats.
+        if left.is_empty() || stays || self.strip_is_elsewhere(lane) {
             return;
         }
         // The strip of a project that was removed, or whose computer is away, leaves its pages by

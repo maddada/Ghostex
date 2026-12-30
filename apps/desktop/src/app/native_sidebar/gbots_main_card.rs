@@ -175,7 +175,7 @@ impl GhostexGpuiApp {
                     app.ask_about_main_computer(&picked, cx);
                 }
                 if let Some(message) = failure {
-                    app.dispatch_gpui_app_modal_toast("warning", title, &message, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", title, &message, cx);
                 }
                 cx.notify();
             });

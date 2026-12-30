@@ -1,6 +1,8 @@
 //! Preview of the What's New window. States: `full` (the changelog open), `fixes` (a release with
-//! only fixes), `offline` (no picture can be loaded), `report` (a computer that can't go back); the default shows the newest folder of
-//! whats-new/ in the repository, or the one GHOSTEX_NATIVE_MODAL_DEMO_RELEASE names.
+//! only fixes), `older` (one step back with the arrow), `offline` (no picture can be loaded),
+//! `report` (a computer that can't go back); the default shows the release that is being made, or
+//! the one GHOSTEX_NATIVE_MODAL_DEMO_RELEASE names.
+use super::release_notice::PictureLoader;
 use super::whats_new::*;
 use super::whats_new_modal::*;
 use gpui::{App, AppContext as _, Image, ImageFormat};
@@ -8,48 +10,38 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// The release that is being made.
+const NEXT: &str = "15.1.0";
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// The release's own file, without the checksums build.rs puts in.
-fn release() -> Option<ReleaseNews> {
-    let folders = std::fs::read_dir(format!("{REPOSITORY}/whats-new")).ok()?;
-    let newest = folders
+/// The releases' own files, without the checksums build.rs puts in.
+pub(super) fn releases() -> Vec<ReleaseNews> {
+    let read = |name: String| -> Option<ReleaseNews> {
+        version(&name)?;
+        let path = format!("{REPOSITORY}/whats-new/{name}/whats-new.json");
+        let text = std::fs::read_to_string(path).ok()?;
+        let mut release: serde_json::Value = serde_json::from_str(&text).ok()?;
+        release["version"] = name.into();
+        serde_json::from_value(release).ok()
+    };
+    let folders = std::fs::read_dir(format!("{REPOSITORY}/whats-new"));
+    folders
+        .into_iter()
         .flatten()
-        .map(|folder| folder.file_name().to_string_lossy().into_owned())
-        .filter(|name| version(name).is_some())
-        .max_by_key(|name| version(name));
-    let named = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_RELEASE").ok();
-    let name = named.or(newest)?;
-    let text =
-        std::fs::read_to_string(format!("{REPOSITORY}/whats-new/{name}/whats-new.json")).ok()?;
-    let mut release: serde_json::Value = serde_json::from_str(&text).ok()?;
-    release["version"] = name.into();
-    for picture in release["pictures"].as_array_mut()? {
-        picture["sha256"] = "".into();
-    }
-    serde_json::from_value(release).ok()
+        .flatten()
+        .filter_map(|folder| read(folder.file_name().to_string_lossy().into_owned()))
+        .collect()
 }
 
-pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
-    let state = demo.state.clone();
-    let fixes = "- **Chats close at once.** Closing a chat with a long history took up to ten seconds.\n- **The Mac's Update button is back** after the computer woke up.\n- **Dropping files works on KDE Plasma.**";
-    let release = release().filter(|_| state != "fixes");
-    let shown = match &release {
-        Some(release) => release.version.clone(),
-        None => "15.2.1".to_string(),
-    };
-    let changelog = match state.as_str() {
-        "fixes" => fixes.to_string(),
-        _ => std::fs::read_to_string(format!("{REPOSITORY}/CHANGELOG.md"))
-            .unwrap_or_default()
-            .lines()
-            .skip(4)
-            .take(120)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    };
-    let offline = state == "offline";
-    let load: PictureLoader = Arc::new(move |version, picture| {
+/// CHANGELOG.md, whose part for the next release is still called Unreleased.
+pub(super) fn changelog() -> String {
+    std::fs::read_to_string(format!("{REPOSITORY}/CHANGELOG.md"))
+        .unwrap_or_default()
+        .replacen("\n## Unreleased", &format!("\n## {NEXT}"), 1)
+}
+
+pub(super) fn picture_loader(offline: bool) -> PictureLoader {
+    Arc::new(move |version, picture| {
         if offline {
             return Err("no internet".to_string());
         }
@@ -59,7 +51,22 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .join(&picture.file);
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         Ok(Arc::new(Image::from_bytes(ImageFormat::Webp, bytes)))
-    });
+    })
+}
+
+pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
+    let state = demo.state.clone();
+    let shown = match state.as_str() {
+        "fixes" => "15.0.2".to_string(),
+        _ => std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_RELEASE").unwrap_or(NEXT.to_string()),
+    };
+    let to = version(&shown).expect("a version like 15.1.0");
+    let (changelog, releases) = (changelog(), releases());
+    let mut pages = pages_between(None, to, &changelog, &releases);
+    let all = pages.clone();
+    pages.truncate(12);
+    let load_all: PagesLoader = Arc::new(move || Ok(all.clone()));
+    let load = picture_loader(state == "offline");
     let host: WhatsNewHost = Rc::new(|command, cx: &mut App| match command {
         WhatsNewCommand::Close => cx.quit(),
         WhatsNewCommand::ShowBig { index, .. } => eprintln!("show picture {index} big"),
@@ -73,17 +80,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
     });
     let palette = demo.palette;
-    let news = News { release, changelog };
     super::open_modal_window(
         WHATS_NEW_MODAL_WIDTH,
         WHATS_NEW_MODAL_HEIGHT,
         move |window, cx| {
             cx.new(|cx| {
                 let mut view =
-                    WhatsNewModalWindow::new(shown, news, palette, load, host, window, cx)
+                    WhatsNewModalWindow::new(pages, palette, load, load_all, host, window, cx)
                         .with_downgrade(state != "report");
-                if state == "full" {
-                    view.toggle_full(cx);
+                if state == "older" {
+                    view.go(true, window, cx);
+                }
+                if let Some(notice) = view.notice().filter(|_| state == "full") {
+                    notice.update(cx, |notice, cx| notice.toggle_full(cx));
                 }
                 view
             })

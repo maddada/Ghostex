@@ -586,6 +586,7 @@ impl NativeChatView {
             "description": text(undo, "detail"),
             "durationMs": shown_ms,
             "chatUndo": undo["command"],
+            "chatUndoEndsOnTime": undo["endsOnTime"],
         })));
     }
 }

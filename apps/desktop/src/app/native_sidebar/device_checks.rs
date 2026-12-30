@@ -126,6 +126,14 @@ pub(crate) struct Checks {
     list_stands: std::cell::Cell<bool>,
 }
 
+impl Checks {
+    /// Whether the computer-removal confirmation question is currently open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_removal(&self) -> bool {
+        self.open && self.removal.is_some()
+    }
+}
+
 /// What of the page is still to come.
 #[derive(Clone, Copy)]
 #[cfg_attr(ghostex_web, allow(dead_code))]
