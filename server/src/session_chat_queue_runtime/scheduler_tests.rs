@@ -18,6 +18,7 @@ fn row(startup_send: bool, age_hours: i64) -> SessionChatQueuedPrompt {
         updated_at: created,
         version: None,
         paused: false,
+        send_request_id: None,
         compact_reason: None,
         after_restart: false,
         suggestions: Vec::new(),

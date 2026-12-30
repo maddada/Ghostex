@@ -192,6 +192,7 @@ fn read_from_database(
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
                     paused: row.get(9)?,
+                    send_request_id: None,
                     compact_reason: row.get(10)?,
                     suggestions: Vec::new(),
                     suggestion_edited: false,
