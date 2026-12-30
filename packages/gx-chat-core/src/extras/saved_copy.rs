@@ -1,13 +1,17 @@
-//! The line a chat shows above its composer while it is drawn from its saved copy and Ghostex has
+//! The pill a chat shows over the end of its transcript while it is drawn from its saved copy and Ghostex has
 //! not answered yet.
 //!
 //! CDXC:SessionChat 2026-12-05 DECISION: the user picked "Saved copy first" (Q569) for a chat that
 //! is slow to load: it opens on its saved copy at once, with the model and chips it had, and a small
 //! muted line above the chat box says "Updating" until Ghostex answers. After 10 seconds without an
 //! answer the line says "Ghostex is busy, so this may be out of date." with a Try now button. A chat
-//! with no saved copy keeps the loading hold (`extras/welcome.rs`, `transcriptSkeleton`).
+//! with no saved copy keeps the loading hold (`extras/welcome.rs`, `transcriptSkeleton`). Since
+//! 2026-12-30 it is no line above the chat box but a pill floating over the transcript's end; the
+//! user's words are on the desktop file.
+//! Since the same day the first text is "Loading". User (Q3817), saying yes to the pill: "it's not updating though,
+//! should say "Loading" instead".
 //! SEE-ALSO: apps/desktop/src/app/native_chat/saved_copy_line.rs,
-//! apps/mobile/app/src/chat/components/SavedCopyLine.tsx.
+//! apps/mobile/app/src/chat/native/composer/SavedCopyLine.tsx.
 
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
@@ -22,7 +26,7 @@
 use crate::document::SavedCopyNotice;
 use crate::state::{ChatContext, ChatState};
 
-/// How long a saved copy is shown before the line says it is updating: a chat that answers in that
+/// How long a saved copy is shown before the line says it is loading: a chat that answers in that
 /// time (most do, in a fraction of a second) never shows the line at all.
 pub const SAVED_COPY_UPDATING_DELAY_MS: f64 = 1_000.0;
 /// How long the chat waits for Ghostex before the line says the copy may be out of date.
@@ -44,7 +48,7 @@ pub fn notice(state: &ChatState, context: &ChatContext) -> Option<SavedCopyNotic
     }
     (elapsed >= SAVED_COPY_UPDATING_DELAY_MS).then(|| SavedCopyNotice {
         stage: SAVED_COPY_STAGE_UPDATING.to_string(),
-        title: "Updating".to_string(),
+        title: "Loading".to_string(),
         action: String::new(),
     })
 }
@@ -97,7 +101,7 @@ pub fn confirmed(state: &mut ChatState) {
     }
 }
 
-/// Try now asked Ghostex again: the line says it is updating again, and waits its full time before
+/// Try now asked Ghostex again: the line says it is loading again, and waits its full time before
 /// saying the copy may be out of date.
 pub fn retried(state: &mut ChatState, now_ms: f64) {
     if state.messages.saved_copy_since_ms.is_some() {

@@ -7,7 +7,7 @@
 //! instead of unfolding inside the list.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
-use super::settings_icon;
+use super::{settings_icon, take_unread};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -25,7 +25,8 @@ pub(crate) struct SubPageHeader {
     pub(crate) title: SharedString,
     /// Small tags right after the title (Custom).
     pub(crate) tag: Option<AnyElement>,
-    /// One quiet line under the title.
+    /// One quiet line under the title. What `say_unread` said before the header was made takes its
+    /// place.
     pub(crate) note: Option<SharedString>,
     pub(crate) controls: Vec<AnyElement>,
 }
@@ -38,6 +39,10 @@ pub(crate) fn sub_page_header<V: 'static>(
 ) -> AnyElement {
     let hover = p.foreground;
     let back = ghostex_i18n::tr(&header.back).to_string();
+    // Without a note the line fits in the row's own height (26 and 14 are its 40).
+    let unread_height = if header.note.is_some() { 18.0 } else { 14.0 };
+    let unread = take_unread(cx);
+    let note = header.note.filter(|_| unread.is_none());
     v_flex()
         .w_full()
         .px(px(2.0))
@@ -96,7 +101,14 @@ pub(crate) fn sub_page_header<V: 'static>(
                                 )
                                 .children(header.tag),
                         )
-                        .when_some(header.note, |this, note| {
+                        .children(unread.map(|line| {
+                            h_flex()
+                                .w_full()
+                                .h(px(unread_height))
+                                .items_center()
+                                .child(line)
+                        }))
+                        .when_some(note, |this, note| {
                             this.child(
                                 div()
                                     .text_size(px(13.0))

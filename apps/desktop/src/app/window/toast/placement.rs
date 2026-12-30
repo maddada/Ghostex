@@ -841,7 +841,21 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if undo.is_none() {
-            self.dispatch_gpui_workspace_action_toast(level, &title, &description, cx);
+            self.upsert_gpui_app_toast(
+                GpuiAppToast {
+                    id: GPUI_SETTINGS_RESULT_TOAST_ID.to_string(),
+                    level: GpuiAppToastLevel::from_raw(Some(level)),
+                    title,
+                    description: (!description.is_empty()).then_some(description),
+                    copy_text: None,
+                    action: None,
+                    loading: false,
+                    persistent: false,
+                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                    epoch: 0,
+                },
+                cx,
+            );
             return;
         }
         self.show_settings_undo("settings-undo", level, title, description, undo, cx);

@@ -20,6 +20,7 @@ pub(crate) use check::{
 };
 pub(crate) use embed::{embed_media, MediaReport};
 pub(crate) use files::{is_video_route, serve_video};
+pub(super) use separate::keep_picture;
 
 /// Writes one picture of the film at `film` to `output` (a JPEG), with what this computer has for it.
 pub(crate) fn film_picture(film: &std::path::Path, output: &std::path::Path) -> bool {

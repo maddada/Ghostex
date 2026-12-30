@@ -12,6 +12,10 @@
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
 - **A click anywhere closes a picture you opened large.** The mouse wheel or a pinch zooms to where you point, up to 20 times the picture's real size, and dragging moves it. In a Live page, X and Escape close the picture or film first, and the page stays open with everything you picked and typed.
+- **Live pages are made of ready-made parts.** Agents put a page together from galleries, videos, graphs, mockups, choices and more, so pages look the same everywhere, fit the phone, and come sooner. When a part gets better, the pages already made with it get better too.
+- **Live pages are written for you, not for the code.** Agents say what changes for you and what a choice costs. Details that only some want are folded, also inside a question.
+- **A gallery on Live pages.** Swipe through many pictures, or drag them with the mouse, with small ones below. The pictures stay on the computer that has them and come as you swipe, so a big gallery uses little mobile data; a page you keep online takes them along.
+- **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
 - **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
 
 ### 🌊 Ghostex Flow
@@ -25,9 +29,9 @@
 
 ### 🩹 Fixes
 
+- **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
 - **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
-- **macOS no longer asks about your local network right after an update.** Ghostex's built-in browser looked up names at your router itself. Now macOS does that for it.
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
 - **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).

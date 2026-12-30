@@ -74,7 +74,7 @@ pub(crate) fn quiet_unseen_turn_end(session: &Value, update: &mut ActivityUpdate
         || update.activity.get("sessionChatPrompt").is_some()
         || crate::agents::session_chat_prompt_setting(session).is_some()
         || crate::session_approval::session_has_question(session)
-        || !turn_ended_with_an_ack_to(session, |prompt| {
+        || !turn_ended_with_an_ack_to(session, update, |prompt| {
             ghostex_gx_chat_core::transcript::internal_wake::shown_words(prompt).is_empty()
         })
     {
@@ -156,7 +156,7 @@ pub(crate) fn quiet_coordinator_turn_end(
     // An internal wake/report turn ending in bare `ok` / `noted` must always settle quietly even
     // while unrelated Live pages or Pings wait in Inbox; otherwise every internal wake with an
     // open page bypassed `is_quiet_internal_ack_turn` and wrote an `"ok"` Finished feed row.
-    let quiet_ack = is_quiet_internal_ack_turn(session);
+    let quiet_ack = is_quiet_internal_ack_turn(session, update);
     if !quiet_ack && crate::session_approval::session_has_question(session) {
         return false;
     }
@@ -191,9 +191,21 @@ pub(crate) fn is_quiet_ack_text(text: &str) -> bool {
 }
 
 /// Shared classifier for an internal wake/report prompt sent into a coordinator (not typed by the
-/// user): the chat core's list of Ghostex-written notices, plus peer agent messages.
+/// user): the chat core's list of Ghostex-written notices, plus peer agent messages. A note can also
+/// stand before the user's words (`with_leading_system_notes`): that message is the user's.
 pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
-    ghostex_gx_chat_core::transcript::internal_wake::is_internal_coordinator_wake_text(text)
+    use ghostex_gx_chat_core::transcript::internal_wake;
+    let shown;
+    let text = if text.trim_start().starts_with("<ghostex-system>") {
+        shown = internal_wake::shown_words(text);
+        if shown.trim().is_empty() {
+            return true;
+        }
+        shown.as_str()
+    } else {
+        text
+    };
+    internal_wake::is_internal_coordinator_wake_text(text)
         || text
             .lines()
             .any(|line| line.trim() == super::AGENT_MESSAGE_OPENER)
@@ -201,13 +213,18 @@ pub(crate) fn is_internal_coordinator_wake_text(text: &str) -> bool {
 
 /// Returns `true` when the session's newest completed turn was triggered by an internal wake or
 /// thread report and the coordinator answered with a bare quiet acknowledgement (`ok`/`noted`).
-fn is_quiet_internal_ack_turn(session: &Value) -> bool {
-    turn_ended_with_an_ack_to(session, is_internal_coordinator_wake_text)
+fn is_quiet_internal_ack_turn(session: &Value, update: &ActivityUpdate) -> bool {
+    turn_ended_with_an_ack_to(session, update, is_internal_coordinator_wake_text)
 }
 
 /// Whether the session's newest prompt is one `prompt_is` accepts and its turn ended with a bare
-/// quiet acknowledgement.
-fn turn_ended_with_an_ack_to(session: &Value, prompt_is: impl Fn(&str) -> bool) -> bool {
+/// quiet acknowledgement, with nothing in that turn for the user: a prompt that reached the agent
+/// while it worked on the user's message leaves the turn the user's.
+fn turn_ended_with_an_ack_to(
+    session: &Value,
+    update: &ActivityUpdate,
+    prompt_is: impl Fn(&str) -> bool,
+) -> bool {
     use crate::session_chat::{SessionChatBlock, SessionChatRole};
     let Some(messages) = crate::notification_feed::body::tail_messages_within(session, 24) else {
         return false;
@@ -233,13 +250,26 @@ fn turn_ended_with_an_ack_to(session: &Value, prompt_is: impl Fn(&str) -> bool) 
     if !prompt_is(&join_text(&messages[prompt_idx])) {
         return false;
     }
-    messages[prompt_idx + 1..]
-        .iter()
-        .rev()
-        .find(|msg| {
-            msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
-        })
-        .is_some_and(|reply| is_quiet_ack_text(&join_text(reply)))
+    let Some(reply) = messages[prompt_idx + 1..].iter().rev().find(|msg| {
+        msg.role == SessionChatRole::Assistant && !msg.queued && !join_text(msg).is_empty()
+    }) else {
+        return false;
+    };
+    if !is_quiet_ack_text(&join_text(reply)) {
+        return false;
+    }
+    // The user's message can stand further back than the newest prompt.
+    use crate::notification_feed::body::{tail_messages_and_more, EARLIER_TURNS_SCAN_LIMIT};
+    let Some((rows, more_before)) = tail_messages_and_more(session, EARLIER_TURNS_SCAN_LIMIT)
+    else {
+        return false;
+    };
+    let Some(at) = rows.iter().rposition(|row| row.id == reply.id) else {
+        return false;
+    };
+    let since = crate::session_status::working_started_ms(Some(&update.activity));
+    !crate::session_chat_joined_report::turn_before_ack(&rows, at, since, more_before, prompt_is)
+        .users
 }
 
 /// Whether any open thread of the coordinator is working: one here as the sidebar classifies it

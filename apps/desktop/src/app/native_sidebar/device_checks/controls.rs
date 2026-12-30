@@ -5,6 +5,7 @@ use super::*;
 use crate::app::model::GpuiAppModalKind;
 use crate::app::window::settings_modal::{
     DevicesPage, GpuiSettingsModalWindow, SettingsOpenRequest,
+    fields::steady::{RoomSide, room_for},
     model::SettingsTabId,
     palette::SettingsPalette,
     store::SettingsStore,
@@ -296,8 +297,8 @@ impl GhostexGpuiApp {
         // A page draws its own title. What a search found stands under its page's, or as results.
         let head = searching.then(|| {
             let title = match only {
-                Some(page) => page_head(page, None),
-                None => head_line("Search results", None, None),
+                Some(page) => page_head(page, None, None),
+                None => head_line("Search results", None, None, None),
             };
             // In the same column as what stands under it (settings_modal/page.rs).
             v_flex()
@@ -353,11 +354,18 @@ pub(super) fn search_flash(count: u64) -> impl IntoElement {
 /// intros.rs), and the page's main actions.
 ///
 /// CDXC:RemoteMachines 2026-12-24 DECISION: User: "let's please move devices to be on the left on the rail in settings, and the tabs here at the top should be on the left instead of on the top". The pages are the Settings list's rows, and the title names the open one. Since 2026-12-28 (CDXC:Settings in the catalog's pages/remote.rs) it stands on the page itself like every other page's title, no card around it.
-pub(super) fn page_head(page: SettingsTabId, actions: Option<AnyElement>) -> gpui::Div {
+///
+/// `unread`: why the page couldn't be read, in the room of the intro.
+pub(super) fn page_head(
+    page: SettingsTabId,
+    actions: Option<AnyElement>,
+    unread: Option<AnyElement>,
+) -> gpui::Div {
     head_line(
         page.title(),
         ghostex_settings_catalog::page_intro(page.id()),
         actions,
+        unread,
     )
 }
 
@@ -365,7 +373,15 @@ fn head_line(
     title: &'static str,
     intro: Option<&'static str>,
     actions: Option<AnyElement>,
+    unread: Option<AnyElement>,
 ) -> gpui::Div {
+    let intro = intro.map(|intro| muted(ghostex_i18n::tr(intro).to_string()).into_any_element());
+    let line = match (unread, intro) {
+        (Some(unread), Some(intro)) => {
+            Some(room_for(RoomSide::Start, Some(unread), vec![intro]).into_any_element())
+        }
+        (unread, intro) => unread.or(intro),
+    };
     h_flex()
         .w_full()
         .flex_none()
@@ -385,7 +401,7 @@ fn head_line(
                         .font_weight(FontWeight::MEDIUM)
                         .child(ghostex_i18n::tr(title)),
                 )
-                .children(intro.map(|intro| muted(ghostex_i18n::tr(intro).to_string()))),
+                .children(line),
         )
         .children(actions)
 }

@@ -618,6 +618,8 @@ pub(crate) fn accounts_report_from_discovered(
         let plans = match account.provider {
             crate::accounts::model::Provider::Claude => &mut report.claude_plans,
             crate::accounts::model::Provider::Codex => &mut report.codex_plans,
+            // Its plan is read from no account yet.
+            crate::accounts::model::Provider::Grok => continue,
         };
         if let Some(plan) = account.plan {
             if !plans.contains(&plan) {

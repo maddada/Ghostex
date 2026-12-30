@@ -579,6 +579,10 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "autonomous bots",
             "departments",
         ],
+        // Its first name, and that of the full window beside it (CDXC:GxAir 2026-12-30 in the desktop app's gx_air/mod.rs).
+        "gxAir" | "gxAirEnabled" | "gxAirShowBig" | "gxAirOpenPages" | "gxAirArchiveAfter" => {
+            &["gx air", "gx max", "simple mode"]
+        }
         "ghostexApps" | "ghostexAppsEnabled" => &[
             "html apps",
             "web apps",
@@ -706,6 +710,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "to-do",
             "todo",
             "reply form",
+        ],
+        "chatAnswerTap" => &[
+            "one-click answers",
+            "question card",
+            "send answers",
+            "answer pill",
+            "collect answers",
+            "tap",
+            "click",
         ],
         "chatEnterSends" => &[
             "enter sends",

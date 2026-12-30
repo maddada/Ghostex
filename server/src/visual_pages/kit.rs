@@ -278,7 +278,7 @@ gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(-
 .gx-example-bar>.gx-example-restart{margin-left:auto;height:28px;background:transparent;border-color:transparent;color:var(--gx-muted)}
 .gx-example-bar>.gx-example-restart:hover{color:var(--gx-fg);background:color-mix(in srgb,var(--gx-fg) 6%,transparent)}
 .gx-figure{display:flex;flex-direction:column;gap:10px}
-.gx-figure>img{display:block;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
+.gx-figure>img{display:block;box-sizing:border-box;max-width:100%;height:auto;border-radius:12px;border:1px solid var(--gx-line)}
 .gx-figure figcaption{font-size:13px;line-height:1.5;color:var(--gx-muted)}
 .gx-frame{max-width:100%;overflow-x:auto;padding-bottom:4px}
 /* A mockup narrower than its frame sits in the middle; one that is wider starts at the left edge and scrolls. */
@@ -635,6 +635,7 @@ html[data-gx-controls=left] .gx-outside-bar{left:var(--gx-controls-inset,18px);r
     include_str!("kit/people.css"),
     include_str!("kit/section_numbers.css"),
     include_str!("kit/question_list.css"),
+    include_str!("kit/clear_picks.css"),
     include_str!("kit/print.css"),
     "</style>",
 );
@@ -1064,7 +1065,7 @@ function question(qe,index,used,changed){
     button.type="button";button.setAttribute("role",multiple?"checkbox":"radio");button.setAttribute("aria-checked","false");
 
     nodes.forEach(function(node){body.append(node);});
-    button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));if(recommended)button.append(star());list.append(button);
+    button.append(el("span","gx-mark"),body);if(recommended)button.append(star());button.append(el("span","gx-letter",letter));list.append(button);
     var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
     button.addEventListener("click",function(){legacyOther=false;var on=!c.on(),left=on&&!multiple?choices.filter(function(o){return o.on();})[0]:null,at=left&&pieceAt(left.button);if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);if(at)slide(left.button,button,at);notify();});
@@ -1464,9 +1465,11 @@ function tidyCards(questions,ties){
 "#,
     include_str!("kit/send_bar.js"),
     include_str!("kit/steady.js"),
+    include_str!("kit/card_page.js"),
     include_str!("kit/send_one.js"),
     include_str!("kit/people.js"),
     include_str!("kit/question_list.js"),
+    include_str!("kit/clear_picks.js"),
     include_str!("kit/setup.js"),
     r#"/* The page's theme: the attribute PAGE_BOOTSTRAP set (Ghostex's theme, else the system's). A page that paints its own background in the other theme decides instead ("follow paint"), so the kit's cards always match what the page shows; the reader's Dark / Light switch, which a v2 page gets, wins over both. */
 var html=document.documentElement,picked=false,themeSwitch=null;

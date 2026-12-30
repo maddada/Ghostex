@@ -173,6 +173,12 @@ fn sidebar_agent_button_value(
     ) {
         button.insert("usesOwnLogin".to_string(), Value::Bool(true));
     }
+    // Only with a second account is there one to choose (accounts/grok_homes.rs).
+    if agent_id == crate::agents::retired::GROK_AGENT_ID
+        && crate::accounts::grok_homes::Homes::here().in_use()
+    {
+        button.insert("grokAccounts".to_string(), Value::Bool(true));
+    }
     Value::Object(button)
 }
 

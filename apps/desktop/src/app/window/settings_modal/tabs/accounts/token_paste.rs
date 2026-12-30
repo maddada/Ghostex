@@ -150,7 +150,7 @@ impl TokenPaste {
                 .text_size(px(12.5))
                 .line_height(px(17.0))
                 .text_color(color)
-                .child(text)
+                .child(crate::app::window::native_modal_kit::tr_text(text))
         };
         v_flex()
             .w_full()
@@ -173,7 +173,7 @@ impl TokenPaste {
                     .child(
                         div().flex_none().w(px(230.0)).child(
                             DatePicker::new(&self.made)
-                                .placeholder("Day it was made (optional)")
+                                .placeholder(crate::app::window::native_modal_kit::tr_text("Day it was made (optional)"))
                                 .cleanable(true)
                                 .focus_ring(false),
                         ),

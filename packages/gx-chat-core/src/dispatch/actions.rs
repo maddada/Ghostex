@@ -48,7 +48,6 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ToggleSummary
         | ActionKind::SetVerbose
         | ActionKind::SetDetailLevel
-        | ActionKind::SetQuietView
         | ActionKind::LoadWork
         | ActionKind::RewindOpen
         | ActionKind::RewindCancel
@@ -130,6 +129,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
         | ActionKind::RestoreReturned
+        | ActionKind::BoxAnswersPlaced
         | ActionKind::ApplyReturned
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent

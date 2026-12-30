@@ -216,10 +216,10 @@ fn send_import(
     (saved, None)
 }
 
-/// Whether this CLI speaks as a Ghostex session: it holds the session's token, or the variables
+/// Whether this CLI speaks as a Ghostex session: it names the session's token, or the variables
 /// Ghostex sets in every session (the ones the CLI names its session with, rpc.rs).
 fn runs_in_a_session() -> bool {
-    std::env::var("GHOSTEX_SESSION_TOKEN").is_ok_and(|token| !token.trim().is_empty())
+    ghostex_agent_tools::session_token::named_by().is_some()
         || crate::ghostex_cli::rpc::caller_session_from_env().is_some()
 }
 

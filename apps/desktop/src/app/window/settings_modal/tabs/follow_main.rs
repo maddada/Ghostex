@@ -28,6 +28,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same words as gxserver's (server/src/settings_sync/not_seen.rs).
+const NOT_SEEN: &str = "Settings on your computers would change. Settings > Sync shows what changes before anything does.";
 
 /// The question a pressed "Use <main>'s settings" row asks, drawn over the window by its row. The
 /// store keeps it, so it stays while the page draws itself again.
@@ -84,7 +86,8 @@ impl AsksFirst for FollowQuestion {
         let Some(store) = self.store() else {
             return;
         };
-        let weak = store.downgrade();
+        // Kept until the answer: Settings can be closed by then.
+        let kept = store.clone();
         self.saving = true;
         cx.notify();
         let question = cx.weak_entity();
@@ -94,19 +97,22 @@ impl AsksFirst for FollowQuestion {
             params,
             SAVE_TIMEOUT,
             move |result, cx| {
-                let _ = question.update(cx, |question, cx| {
+                let store = kept;
+                let failed = not_saved(&result);
+                let asks_again = question.update(cx, |question, cx| {
                     question.saving = false;
                     cx.notify();
+                    let answer = result.as_ref().ok();
+                    answer.is_some_and(|answer| question.look_again(answer, cx))
                 });
-                let Some(store) = weak.upgrade() else {
+                if asks_again.unwrap_or(false) {
                     return;
-                };
-                match result {
-                    Ok(status) => {
-                        remember_followed_settings(&status, cx);
-                        store.update(cx, |_, cx| cx.notify());
-                    }
-                    Err(error) => say_not_saved(&store, &error, cx),
+                }
+                if let Some(why) = failed {
+                    say_not_saved(&store, &why, cx);
+                } else if let Ok(status) = result {
+                    remember_followed_settings(&status, cx);
+                    store.update(cx, |_, cx| cx.notify());
                 }
             },
             cx,
@@ -121,7 +127,16 @@ impl Render for FollowQuestion {
     }
 }
 
-fn say_not_saved(store: &Entity<SettingsStore>, why: &str, cx: &mut App) {
+/// Why a call that turns something on or picks a main computer changed nothing.
+pub(super) fn not_saved(result: &Result<Value, String>) -> Option<String> {
+    match result {
+        Ok(answer) if answer.get("lookAgain").is_some() => Some(NOT_SEEN.to_string()),
+        Ok(_) => None,
+        Err(error) => Some(error.clone()),
+    }
+}
+
+pub(super) fn say_not_saved(store: &Entity<SettingsStore>, why: &str, cx: &mut App) {
     store.update(cx, |store, cx| {
         store.toast(
             "error",
@@ -176,9 +191,7 @@ pub(crate) fn follow_main_row<V: SettingsPage>(
     let row = toggle_field_with(
         p,
         key,
-        RowSpec::new(format!("Use {name}'s settings")).description(format!(
-            "{what} follow {name}, the main computer in Settings > Sync. Off, this computer keeps its own."
-        )),
+        RowSpec::new(ghostex_i18n::tr_args("Use {name}'s settings", &[("name", &name)])).description(ghostex_i18n::tr_args("{what}: this computer follows {name}, the main computer in Settings > Sync. Off, it keeps its own.", &[("what", ghostex_i18n::tr(what)), ("name", &name)])),
         on,
         // Every one of these switches is off by default, so a reset is a press to off.
         Some(Rc::new(move |page: &mut V, _window, cx| {
@@ -243,9 +256,8 @@ fn pick_main_section<V: SettingsPage>(
     let row = setting_row(
         p,
         "followMainPick",
-        RowSpec::new("No main computer").hint(format!(
-            "Pick one in Settings > Sync to set {} once for all your computers.",
-            what.to_lowercase()
+        RowSpec::new("No main computer").hint(ghostex_i18n::tr(
+            "Pick one in Settings > Sync to set this once for all your computers.",
         )),
         None,
         open,
@@ -290,10 +302,7 @@ pub(crate) fn picked_follows_this_section<V: SettingsPage>(
     let row = setting_row(
         p,
         "followMainPicked",
-        RowSpec::new(format!("{picked_name} uses this computer's settings")).hint(format!(
-            "{what} on {picked_name} follow {}, the main computer. Change them here and {picked_name} gets them.",
-            main.name
-        )),
+        RowSpec::new(ghostex_i18n::tr_args("{name} uses this computer's settings", &[("name", picked_name)])).hint(ghostex_i18n::tr_args("{what}: {computer} follows {name}, the main computer. Change them here and {computer} gets them.", &[("what", ghostex_i18n::tr(what)), ("computer", picked_name), ("name", &main.name)])),
         None,
         show,
         cx,
@@ -347,8 +356,10 @@ mod tests {
     fn preview(changes: Value) -> Value {
         json!({
             "main": { "serverId": "a", "name": "Atlas", "known": true },
+            "mark": "atlas",
             "categories": [{
                 "settingKey": "syncAgents",
+                "mark": changes.to_string(),
                 "label": "Agents",
                 "merged": false,
                 "computers": [{
@@ -430,6 +441,9 @@ mod tests {
 
         let (path, reply) = host.borrow_mut().asked.remove(0);
         assert_eq!(path, "/api/turnOnSettingsSync");
+        let sent = host.borrow().sent.last().unwrap().clone();
+        assert_eq!(sent["seen"][0], json!("atlas"));
+        assert!(sent["seen"][1].as_str().unwrap().contains("Codex"));
         cx.update(|cx| reply(Ok(json!({})), cx));
         cx.run_until_parked();
         cx.update(|cx| press_row(&store, "syncAgents", false, cx));
@@ -467,6 +481,33 @@ mod tests {
     fn it_turns_on_at_once_when_nothing_would_change(cx: &mut TestAppContext) {
         let (_store, host) = press(Ok(preview(json!([]))), cx);
         assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+        let sent = host.borrow().sent.last().unwrap().clone();
+        assert_eq!(sent["seen"], json!(["atlas", "[]"]));
+    }
+
+    #[gpui::test]
+    fn it_asks_again_when_something_changed_meanwhile(cx: &mut TestAppContext) {
+        let change = |title: &str| json!({ "title": title, "from": "off", "to": "on" });
+        let (store, host) = press(Ok(preview(json!([change("Codex")]))), cx);
+        let question = store.read_with(cx, |store, _| store.follow_question.clone());
+        let question = question.expect("the question");
+        let say_yes = |cx: &mut TestAppContext| {
+            question.update(cx, |question, cx| question.do_what_was_asked(cx));
+            cx.run_until_parked();
+        };
+        say_yes(cx);
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        let now = preview(json!([change("Codex"), change("Gemini")]));
+        cx.update(|cx| reply(Ok(json!({ "lookAgain": now })), cx));
+        cx.run_until_parked();
+        assert!(!question.read_with(cx, |question, _| question.saving));
+        assert_eq!(asked(&host), Vec::<String>::new());
+
+        say_yes(cx);
+        assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+        let sent = host.borrow().sent.last().unwrap().clone();
+        assert_eq!(sent["switches"], json!(["syncAgents"]));
+        assert!(sent["seen"][1].as_str().unwrap().contains("Gemini"));
     }
 
     #[gpui::test]

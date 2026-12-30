@@ -38,7 +38,7 @@ impl RunningHelper {
         let Some(code) = notice(now) else { return };
         let name = crate::connected_computers::this_computer_name();
         let rows = ghostex_gx_protocol::remote_screen::macos_privacy_names(
-            crate::remote_screen::gate::macos_major(),
+            crate::remote_screen::gate::macos_version(),
         );
         let (title, pane) = if now.screen_recording {
             (

@@ -23,6 +23,8 @@ use gpui_component::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, rc::Rc};
+/// A text box grows up to this many lines, then it scrolls.
+const BOX_LINES: usize = 9;
 const TABS: [&str; 8] = [
     "Thread rules",
     "Goal & instructions",
@@ -757,7 +759,7 @@ impl ControlPanel {
         if !self.inputs.contains_key(path) {
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
-                    .auto_grow(2, 9)
+                    .auto_grow(2, BOX_LINES)
                     .default_value(default)
             });
             let key = path.to_string();
@@ -784,6 +786,7 @@ impl ControlPanel {
             &self.p,
             &self.inputs[path],
             64.,
+            BOX_LINES,
             false,
             self.busy,
             window,

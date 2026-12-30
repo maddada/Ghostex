@@ -290,6 +290,7 @@ fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Valu
     let (other, agent_id, label) = match provider {
         Provider::Codex => (Provider::Claude, "claude", "Claude"),
         Provider::Claude => (Provider::Codex, "codex", "Codex"),
+        Provider::Grok => return None,
     };
     (!crate::accounts::store::switchable(other).is_empty())
         .then(|| json!({ "agentId": agent_id, "label": label, "inPlace": true }))

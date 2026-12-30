@@ -433,6 +433,8 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         // CDXC:FocusRouting 2026-11-28 DECISION (issue #792): a dialog asked for while another app
         // is frontmost (an agent's first reply opening Connect a Device, an agent running
         // `ghostex settings open`) opens when the user comes back to Ghostex, never over the app

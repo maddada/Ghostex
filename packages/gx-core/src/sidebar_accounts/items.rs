@@ -147,6 +147,7 @@ pub(crate) fn session_account_page(
     let current = data.session_account_id();
     let mut items: Vec<MenuItem> = data
         .registered_for(provider)
+        .filter(|account| !account.refuses_chat)
         .map(|account| {
             let is_current = account.id.is_some() && account.id.as_deref() == current;
             // The launcher's usage line, so a flyout (the sidebar's and the terminal bar's) shows

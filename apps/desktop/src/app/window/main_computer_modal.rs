@@ -277,7 +277,9 @@ impl GpuiMainComputerModalWindow {
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(if row.failed { p.destructive } else { p.muted }))
-                            .child(crate::app::screenshot_mode::masked_string(row.line.clone())),
+                            .child(crate::app::screenshot_mode::masked_string(
+                                ghostex_i18n::tr(&row.line),
+                            )),
                     ),
             )
             .children(row.code.as_deref().map(|code| {
@@ -296,7 +298,7 @@ impl GpuiMainComputerModalWindow {
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child("Suggested"),
+                        .child(ghostex_i18n::tr("Suggested")),
                 )
             })
             .children(tick.map(|on| {
@@ -363,7 +365,7 @@ impl Render for GpuiMainComputerModalWindow {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(note)
+                .child(ghostex_i18n::tr(note))
                 .into_any_element()
         });
         let easy = easy_fallback_row(

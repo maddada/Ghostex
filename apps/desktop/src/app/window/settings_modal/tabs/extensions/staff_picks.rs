@@ -29,22 +29,21 @@
 //! User: "make delayed actions (delayed send and close after done) both staff pick extensions
 //! disabled by default for new users pls". Delayed Send and Close After Done join Talk to your
 //! agents as Feature cards whose switches are `delayedSendEnabled` and `closeAfterDoneEnabled`.
-use super::super::super::super::native_modal_kit::hsla;
+use super::super::super::fields::skeleton;
 use super::super::super::fields::small_switch_control;
-use super::super::super::fields::waiting_card;
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::ExtensionsTab;
 use super::cards::{
-    EXTENSION_LIST_COLUMNS, GridCardSpec, GridCell, card_grid, card_group_with_note,
-    extension_icon_tile, grid_card, tabler_tile,
+    EXTENSION_LIST_COLUMNS, GridCardSpec, GridCell, card_grid, card_group_with_note, grid_card,
+    tabler_tile,
 };
 use super::data::{
     CatalogEntry, ExtensionFilter, FilterSubject, SourceFilter, extension_view_scope_key,
     official_category, official_extensions,
 };
-use gpui::prelude::FluentBuilder as _;
+use super::still::CardList;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
     px,
@@ -176,7 +175,7 @@ impl ExtensionsTab {
     }
 
     /// The catalog entries marked `featured` that match `filter`, first first.
-    fn featured_store_entries(&self, filter: &ExtensionFilter) -> Vec<CatalogEntry> {
+    pub(super) fn featured_store_entries(&self, filter: &ExtensionFilter) -> Vec<CatalogEntry> {
         let mut featured: Vec<(u64, CatalogEntry)> = self
             .browser
             .catalog_entries()
@@ -244,13 +243,19 @@ impl ExtensionsTab {
             cx,
         );
         let (control, toggle) = control.into_row_parts();
+        let control = control.into_any_element();
+        let control = if loading {
+            skeleton(p, control).into_any_element()
+        } else {
+            control
+        };
         let store = self.store.clone();
         let card = grid_card(
             p,
             GridCardSpec {
                 id: SharedString::from("staff-picks-boosts"),
                 icon: tabler_tile(p, "modals/settings/sparkles.svg", false),
-                control: Some(control.into_any_element()),
+                control: Some(control),
                 leading: None,
                 title: BOOSTS_TITLE.into(),
                 badge: Some("Chat".into()),
@@ -261,7 +266,7 @@ impl ExtensionsTab {
                 status: None,
                 actions: Vec::new(),
                 editing: false,
-                enabled: on,
+                enabled: on || loading,
                 dragging: false,
                 source_url: None,
                 open: Some(Box::new(move |_, _, cx| {
@@ -316,28 +321,19 @@ impl ExtensionsTab {
                 card_grid(cells, None, EXTENSION_LIST_COLUMNS),
             ));
         }
-        if self.browser.unread() && !filter.is_active() {
+        if self.cards_coming(CardList::Featured, cx) > 0 {
+            let unread = self.render_unread_line(p, cx);
+            let unread = unread.map(|line| {
+                let line = div().text_size(px(13.0)).line_height(px(18.0)).child(line);
+                line.into_any_element()
+            });
+            let cells = self.cards_to_come(p, CardList::Featured, unread, cx);
             groups.push(card_group_with_note(
                 p,
                 "From the Community",
                 None,
                 true,
-                waiting_card(p, likely_card(p))
-                    .when(!self.browser.loading, |card| {
-                        // The list can't be read: the card stays, so nothing below it moves.
-                        card.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .px(px(16.0))
-                                .flex()
-                                .items_center()
-                                .text_size(px(13.0))
-                                .text_color(hsla(p.muted))
-                                .child(ghostex_i18n::tr("Extensions could not be loaded.")),
-                        )
-                    })
-                    .into_any_element(),
+                card_grid(cells, None, EXTENSION_LIST_COLUMNS),
             ));
         }
         for (label, picks) in GROUPS {
@@ -395,32 +391,4 @@ impl ExtensionsTab {
         // need this intro there").
         v_flex().w_full().children(groups).into_any_element()
     }
-}
-
-/// A card as large as the one featured extension the catalog usually has, for the room it takes
-/// until the catalog is read. Never drawn itself.
-fn likely_card(p: &SettingsPalette) -> AnyElement {
-    grid_card(
-        p,
-        GridCardSpec {
-            id: SharedString::from("staff-picks-likely"),
-            icon: extension_icon_tile(p, None, false, false),
-            control: Some(div().w(px(64.0)).h(px(24.0)).into_any_element()),
-            leading: None,
-            title: SharedString::from("Extension"),
-            badge: None,
-            description: SharedString::from("extension ".repeat(9)),
-            extra: None,
-            scope_summary: None,
-            meta: SharedString::from("Ghostex"),
-            status: None,
-            actions: Vec::new(),
-            editing: false,
-            enabled: true,
-            dragging: false,
-            open: None,
-            toggle: None,
-            source_url: None,
-        },
-    )
 }

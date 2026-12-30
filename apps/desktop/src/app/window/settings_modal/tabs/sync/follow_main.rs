@@ -116,7 +116,7 @@ impl SyncTab {
         let main = backup
             .get("mainName")
             .and_then(Value::as_str)
-            .unwrap_or("the main computer")
+            .unwrap_or(ghostex_i18n::tr("the main computer"))
             .to_string();
         let at = backup.get("atMs").and_then(Value::as_u64).unwrap_or(now);
         let count = backup.get("count").and_then(Value::as_u64).unwrap_or(0);

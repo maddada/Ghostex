@@ -173,12 +173,7 @@ impl NativeChatView {
         // What fits: the answers may take the first line while the question keeps half the row.
         let row_width = match look.width {
             Some(width) => width,
-            None => {
-                (match self.board.dock_width.get() {
-                    width if width > 0.0 => width,
-                    _ => DOCK_ROW_WIDTH_GUESS,
-                }) - 2.0 * DOCK_LIST_PAD
-            }
+            None => dock_rows_width(self),
         } - 2.0 * DOCK_ROW_PAD_X;
         // The age's slot, which the ⋯ takes under the pointer (`row_age_menu`): never narrower
         // than the ⋯, so the two swap without anything moving.

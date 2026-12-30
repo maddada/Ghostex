@@ -17,6 +17,8 @@ use super::pick;
 use crate::media::{catalog, runner, store, types};
 
 pub(crate) const MEDIA_REMOTE_ENDPOINT: &str = "/api/mediaRemote";
+/// `/api/readMediaGenShape` on the main computer.
+pub(crate) const READ_SHAPE_OP: &str = "readShape";
 
 fn bad(msg: impl Into<String>) -> DomainStateError {
     DomainStateError::bad_request(msg)
@@ -77,7 +79,7 @@ pub(crate) async fn handle_media_remote(
     }
 }
 
-async fn dispatch_op(
+pub(in crate::media) async fn dispatch_op(
     state: Arc<AppState>,
     op: &str,
     params: Map<String, Value>,
@@ -98,6 +100,12 @@ async fn dispatch_op(
             })
             .await
             .map_err(|_| bad("Media Gen state read failed."))?
+        }
+        READ_SHAPE_OP => {
+            let paths = state.paths.clone();
+            tokio::task::spawn_blocking(move || runner::local_read_shape(&paths))
+                .await
+                .map_err(|_| bad("Media Gen state read failed."))
         }
         "setKey" => {
             let paths = state.paths.clone();

@@ -8,7 +8,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     FieldStates, RowCardTone, RowSpec, editor_row, full_value_tooltip, row_card, settings_textarea,
-    short_id, short_path, short_version, waiting_bar, with_row_card,
+    short_id, short_path, short_version, skeleton, waiting_bar, with_row_card,
 };
 use super::RemoteTab;
 use super::model::*;
@@ -52,8 +52,12 @@ fn commit_ports(tab: &mut RemoteTab, cx: &mut Context<RemoteTab>) {
         return;
     };
     let Some(ports) = parse_easy_connect_ports_input(&draft) else {
-        tab.advanced.ports_error = Some(format!(
-            "Ports must be numbers between {EASY_CONNECT_MIN_PORT} and {EASY_CONNECT_MAX_PORT}, separated by commas."
+        tab.advanced.ports_error = Some(ghostex_i18n::tr_args(
+            "Ports must be numbers between {min} and {max}, separated by commas.",
+            &[
+                ("min", &EASY_CONNECT_MIN_PORT.to_string()),
+                ("max", &EASY_CONNECT_MAX_PORT.to_string()),
+            ],
         ));
         cx.notify();
         return;
@@ -105,7 +109,7 @@ fn ports_input(
     let initial = value.to_string();
     let input = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder(placeholder)
+            .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
             .default_value(initial)
     });
     let subscription = cx.subscribe_in(
@@ -146,15 +150,10 @@ fn row_value(t: &RemoteTokens, mono: bool) -> gpui::Div {
         .when(mono, |this| this.font_family(MODAL_MONO_FONT))
 }
 
-/// What stands for a value that only Easy Connect's answer tells: a quiet bar until it comes, and
-/// that it can't be checked when the read failed. Never "Not found" or "Turn on Easy Connect",
-/// which only an answer can say.
-fn not_known_yet(tab: &RemoteTab, t: &RemoteTokens, width: f32) -> AnyElement {
-    if tab.request_error.is_some() {
-        value_text(t, "Can’t check right now").into_any_element()
-    } else {
-        waiting_bar(&t.p, width, 18.57).into_any_element()
-    }
+/// What stands for a value that only Easy Connect's answer tells. Never "Not found" or "Turn on Easy
+/// Connect", which only an answer can say.
+fn not_known_yet(t: &RemoteTokens, width: f32) -> AnyElement {
+    waiting_bar(&t.p, width, 18.57).into_any_element()
 }
 
 /// The page's rows: the Relay picker, then the ports, keys, pairing address, binary, gxserver and
@@ -191,8 +190,8 @@ pub(super) fn advanced_rows(
         "servedPorts",
         "Easy Connect served ports",
         "Comma-separated local ports exposed to paired phones.",
-        if shown.is_some() {
-            remote_input(
+        {
+            let input = remote_input(
                 &t.p,
                 &input,
                 32.0,
@@ -202,9 +201,11 @@ pub(super) fn advanced_rows(
                 off,
                 window,
                 cx,
-            )
-        } else {
-            not_known_yet(tab, t, 120.0)
+            );
+            match shown {
+                Some(_) => input,
+                None => skeleton(&t.p, input).into_any_element(),
+            }
         },
     );
     let ports_card = tab.advanced.ports_error.clone().map(|error| {
@@ -296,7 +297,7 @@ pub(super) fn advanced_rows(
                         ))
                     } else {
                         this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                            &t.p, &textarea, 64.0, true, off, window, cx,
+                            &t.p, &textarea, 64.0, 12, true, off, window, cx,
                         )))
                     }
                 })
@@ -345,13 +346,15 @@ pub(super) fn advanced_rows(
             .into_any_element(),
         None => match &status {
             Some(status) => row_value(t, false)
-                .child(if status.enabled {
-                    "Not published yet"
-                } else {
-                    "Turn on Easy Connect"
-                })
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    if status.enabled {
+                        "Not published yet"
+                    } else {
+                        "Turn on Easy Connect"
+                    },
+                ))
                 .into_any_element(),
-            None => not_known_yet(tab, t, 110.0),
+            None => not_known_yet(t, 110.0),
         },
     };
     rows.push(info_row(
@@ -389,7 +392,7 @@ pub(super) fn advanced_rows(
                 on_screen(full).to_string(),
             ))
             .into_any_element(),
-        None if shown.is_none() => not_known_yet(tab, t, 140.0),
+        None if shown.is_none() => not_known_yet(t, 140.0),
         None => row_value(t, true)
             .child(ghostex_i18n::tr("Not found"))
             .into_any_element(),
@@ -405,17 +408,17 @@ pub(super) fn advanced_rows(
         "gxserver",
         "gxserver",
         "Local API the app and phones talk to.",
-        if status.is_none() && rpc && tab.request_error.is_none() {
-            not_known_yet(tab, t, 160.0)
+        if status.is_none() && rpc {
+            not_known_yet(t, 160.0)
         } else {
             row_value(t, true)
                 .max_w_full()
                 .child(format!(
                     "127.0.0.1:{api_port} · {}",
                     if rpc && status.is_some() {
-                        "running"
+                        ghostex_i18n::tr("running")
                     } else {
-                        "unreachable"
+                        ghostex_i18n::tr("unreachable")
                     }
                 ))
                 .into_any_element()

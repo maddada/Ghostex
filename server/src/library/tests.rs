@@ -24,7 +24,11 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        // Non-dot prefix: `tempfile::tempdir()` uses `.tmpXXXXXX`, which trips hidden-folder checks.
+        let temp = tempfile::Builder::new()
+            .prefix("ghostex-library-")
+            .tempdir()
+            .unwrap();
         // macOS' temporary folder is behind a link.
         let home = fs::canonicalize(temp.path()).unwrap().join("home");
         let project = home.join("work").join("shop");

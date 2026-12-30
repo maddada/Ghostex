@@ -69,18 +69,18 @@ impl ImageViewerWindow {
     fn action_button(
         &self,
         id: &'static str,
-        label: impl Into<gpui::SharedString>,
+        // Asked again when the tooltip opens: Download says Cancel Download while it runs.
+        label: impl Fn() -> gpui::SharedString + 'static,
         icon: &'static str,
         done: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
         action: impl Fn(&mut ImageViewerWindow, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        let label: gpui::SharedString = label.into();
         div()
             .id(id)
             .role(gpui::Role::Button)
-            .aria_label(label.clone())
+            .aria_label(label())
             .tab_index(0)
             .size(px(28.0))
             .flex()
@@ -91,7 +91,7 @@ impl ImageViewerWindow {
             .hover(|style| style.bg(p.input))
             .focus_visible(|style| style.bg(p.input))
             .tooltip(move |window, cx| {
-                crate::app::screenshot_mode::tooltip(label.clone()).build(window, cx)
+                crate::app::screenshot_mode::tooltip(label()).build(window, cx)
             })
             .child(
                 svg()
@@ -294,6 +294,13 @@ impl Render for ImageViewerWindow {
         // The X takes the top-left corner on macOS and the toolbar the whole right one, as in the
         // Files view's picture viewer (CDXC:AppModal 2026-11-10 in window/round_close_button.rs).
         let close_on_left = crate::app::window::round_close_button::close_buttons_on_left();
+        let (download_label, downloading) = {
+            let chat = self.chat.read(cx);
+            (
+                chat.picture_download_label(&image),
+                chat.picture_downloading(&image),
+            )
+        };
         // A picture that cannot be shown carries its own actions in its card (unavailable.rs).
         let toolbar = stop(
             div()
@@ -313,7 +320,7 @@ impl Render for ImageViewerWindow {
         .when(markup, |bar| {
             bar.child(self.action_button(
                 "chat-image-markup",
-                "Mark up",
+                || "Mark up".into(),
                 "titlebar/pencil.svg",
                 false,
                 &p,
@@ -325,12 +332,13 @@ impl Render for ImageViewerWindow {
             ))
         })
         .when(copyable, |bar| {
-            let copy_label = ghostex_gx_core::copy_path::copy_path_button(
+            let copy_label: gpui::SharedString = ghostex_gx_core::copy_path::copy_path_button(
                 self.chat.read(cx).file_computer().as_deref(),
-            );
+            )
+            .into();
             bar.child(self.action_button(
                 "chat-image-copy-path",
-                copy_label,
+                move || copy_label.clone(),
                 "titlebar/link.svg",
                 completed == Some("Path copied"),
                 &p,
@@ -340,16 +348,16 @@ impl Render for ImageViewerWindow {
         })
         .child(self.action_button(
             "chat-image-save",
-            ghostex_i18n::tr("Download"),
+            move || download_label().into(),
             "titlebar/download.svg",
-            completed == Some("Downloading"),
+            completed == Some("Downloading") && !downloading,
             &p,
             cx,
             |this, _, cx| this.chat.update(cx, |chat, cx| chat.save_viewer_image(cx)),
         ))
         .child(self.action_button(
             "chat-image-copy",
-            "Copy image",
+            || "Copy image".into(),
             "titlebar/copy.svg",
             completed == Some("Image copied"),
             &p,
