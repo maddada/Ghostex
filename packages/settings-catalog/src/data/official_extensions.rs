@@ -674,6 +674,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("platforms", crate::flow::READY_ON),
     ]),
     // CDXC:GxAir 2026-12-26 DECISION: User, on the Gx Air prototype: "please build this and merge it directly into main but put it as disabled beta extension". Off, nothing in the window changes; on, it only adds Switch to Gx Air to the sidebar's menu.
+    // CDXC:GxAir 2026-12-30 DECISION: User (Q3828): "please set a setting page for this on the 2ndary sidebar". Turning Bots mode on adds its own Settings > Bots mode page under Extensions in the secondary sidebar (`settingsPages`), holding Big picture, Open Live pages and Archive quiet projects instead of inline rows under this card.
     J::Obj(&[
         ("description", J::Str("A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu.")),
         ("category", J::Str("experimental")),
@@ -684,6 +685,8 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Bots mode")),
         ("badge", J::Str("Beta")),
+        ("settingKeys", J::Arr(&[J::Str("gxAirShowBig"), J::Str("gxAirOpenPages"), J::Str("gxAirArchiveAfter")])),
+        ("settingsPages", J::Arr(&[J::Str("gxAir")])),
     ]),
     // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one

@@ -13001,5 +13001,6 @@
  "{step} took too long and was stopped.": "{step} に時間がかかりすぎたため、停止しました。",
  "{step}: couldn't run {command}: {error}": "{step}: {command} を実行できませんでした: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "あなたに任せました: スーパーバイザーが時間内に応答しなかったため (上限に達しているか、失敗している可能性があります)、承認されていません。",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "あなたに任せました: スーパーバイザーが応答する前にオートパイロットの設定が変わったため、承認されていません。"
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "あなたに任せました: スーパーバイザーが応答する前にオートパイロットの設定が変わったため、承認されていません。",
+ "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "ボットモードの見た目と動作：プロジェクトの画像、Live ページを開く場所、動きのないプロジェクトをアーカイブする時期を設定します。"
 }

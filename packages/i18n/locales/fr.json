@@ -12997,5 +12997,6 @@
  "{step} took too long and was stopped.": "{step} : cela a pris trop de temps et a été arrêté.",
  "{step}: couldn't run {command}: {error}": "{step} : impossible d'exécuter {command} : {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Laissé à votre décision : le superviseur n'a pas répondu à temps (il a peut-être atteint sa limite ou rencontre une erreur), donc rien ne l'a approuvé.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Laissé à votre décision : les réglages d'Autopilot ont changé avant la réponse du superviseur, donc rien ne l'a approuvé."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Laissé à votre décision : les réglages d'Autopilot ont changé avant la réponse du superviseur, donc rien ne l'a approuvé.",
+ "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Apparence et fonctionnement du mode Bots : images des projets, où s'ouvrent les pages Live et quand archiver les projets inactifs."
 }

@@ -13003,5 +13003,6 @@
  "{step} took too long and was stopped.": "{step} 耗时太久，已被停止。",
  "{step}: couldn't run {command}: {error}": "{step}：无法运行 {command}：{error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "已留给你处理：监督者没有及时回复（可能已达上限或出现故障），因此未获批准。",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "已留给你处理：监督者回复之前自动驾驶的设置已更改，因此未获批准。"
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "已留给你处理：监督者回复之前自动驾驶的设置已更改，因此未获批准。",
+ "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "机器人模式的外观和行为：项目图片、实时页面的打开位置，以及何时归档不活跃的项目。"
 }

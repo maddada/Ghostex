@@ -12996,5 +12996,6 @@
  "{step} took too long and was stopped.": "{step} memakan waktu terlalu lama dan dihentikan.",
  "{step}: couldn't run {command}: {error}": "{step}: tidak dapat menjalankan {command}: {error}",
  "Left it for you: the supervisor didn't answer in time (it may be at its limit or failing), so nothing approved it.": "Diserahkan kepada Anda: supervisor tidak menjawab tepat waktu (mungkin batasnya tercapai atau sedang gagal), jadi tidak ada yang menyetujuinya.",
- "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Diserahkan kepada Anda: pengaturan Autopilot berubah sebelum supervisor menjawab, jadi tidak ada yang menyetujuinya."
+ "Left it for you: Autopilot's settings changed before the supervisor answered, so nothing approved it.": "Diserahkan kepada Anda: pengaturan Autopilot berubah sebelum supervisor menjawab, jadi tidak ada yang menyetujuinya.",
+ "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive.": "Tampilan dan cara kerja mode Bot: gambar proyek, tempat halaman Live dibuka, dan kapan proyek yang sepi diarsipkan."
 }
