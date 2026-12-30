@@ -1,11 +1,13 @@
-//! The line a chat shows above its composer while it is drawn from its saved copy and Ghostex has
+//! The pill a chat shows over the end of its transcript while it is drawn from its saved copy and Ghostex has
 //! not answered yet.
 //!
 //! CDXC:SessionChat 2026-12-05 DECISION: the user picked "Saved copy first" (Q569) for a chat that
 //! is slow to load: it opens on its saved copy at once, with the model and chips it had, and a small
 //! muted line above the chat box says "Updating" until Ghostex answers. After 10 seconds without an
 //! answer the line says "Ghostex is busy, so this may be out of date." with a Try now button. A chat
-//! with no saved copy keeps the loading hold (`extras/welcome.rs`, `transcriptSkeleton`).
+//! with no saved copy keeps the loading hold (`extras/welcome.rs`, `transcriptSkeleton`). Since
+//! 2026-12-30 it is no line above the chat box but a pill floating over the transcript's end; the
+//! user's words are on the desktop file.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/saved_copy_line.rs,
 //! apps/mobile/app/src/chat/components/SavedCopyLine.tsx.
 
