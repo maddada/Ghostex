@@ -557,37 +557,38 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
     let woke_worker = add_worker("Woke worker");
     let recent_at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
     let ten_days_ago = (chrono::Utc::now() - chrono::Duration::days(10)).to_rfc3339();
-    let set_last_active = |key: &Key, at: &str| {
-        shop.old
-            .db()
-            .execute(
-                "UPDATE sessions SET lastActiveAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
-                rusqlite::params![&key.0, &key.1, at],
-            )
+    let stamp = |key: &Key, last_active: &str, activity: Value| {
+        let mut runtime = session(&shop.old, key)["runtimeSettings"].clone();
+        runtime["agentActivity"] = activity;
+        DomainRepository::new(&shop.old.db(), shop.old.id())
+            .update_session(&params(json!({
+                "projectId": key.0, "sessionId": key.1,
+                "lifecycleState": "running",
+                "lastActiveAt": last_active,
+                "runtimeSettings": runtime,
+            })))
             .expect("stamped");
     };
-    set_last_active(&shop.worker, &recent_at);
-    set_last_active(&old_worker, &ten_days_ago);
-    set_last_active(&busy_worker, &ten_days_ago);
-    set_last_active(&woke_worker, &ten_days_ago);
-    let mut runtime = session(&shop.old, &busy_worker)["runtimeSettings"].clone();
-    runtime["agentActivity"] = json!({ "activity": "working", "agentName": "claude" });
-    DomainRepository::new(&shop.old.db(), shop.old.id())
-        .update_session(&params(json!({
-            "projectId": busy_worker.0, "sessionId": busy_worker.1,
-            "lifecycleState": "running", "runtimeSettings": runtime,
-        })))
-        .expect("working");
-    let mut woke_runtime = session(&shop.old, &woke_worker)["runtimeSettings"].clone();
-    woke_runtime["agentActivity"] = json!({
-        "activity": "idle", "agentName": "claude", "lastChangedAt": recent_at,
-    });
-    DomainRepository::new(&shop.old.db(), shop.old.id())
-        .update_session(&params(json!({
-            "projectId": woke_worker.0, "sessionId": woke_worker.1,
-            "lifecycleState": "running", "runtimeSettings": woke_runtime,
-        })))
-        .expect("woke");
+    stamp(
+        &shop.worker,
+        &recent_at,
+        json!({ "activity": "idle", "agentName": "claude", "lastChangedAt": recent_at }),
+    );
+    stamp(
+        &old_worker,
+        &ten_days_ago,
+        json!({ "activity": "idle", "agentName": "claude", "lastChangedAt": ten_days_ago }),
+    );
+    stamp(
+        &busy_worker,
+        &ten_days_ago,
+        json!({ "activity": "working", "agentName": "claude", "lastChangedAt": ten_days_ago }),
+    );
+    stamp(
+        &woke_worker,
+        &ten_days_ago,
+        json!({ "activity": "idle", "agentName": "claude", "lastChangedAt": recent_at }),
+    );
     let rt = tokio::runtime::Runtime::new().expect("runtime");
     let ids = |days: Option<u32>| -> Vec<String> {
         let mut list: Vec<String> = rt
