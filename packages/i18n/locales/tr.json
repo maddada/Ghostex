@@ -5834,6 +5834,7 @@
  "Install the OpenSSH server: sudo apt install openssh-server (Debian, Ubuntu) or sudo dnf install openssh-server (Fedora).": "OpenSSH sunucusunu kurun: sudo apt install openssh-server (Debian, Ubuntu) veya sudo dnf install openssh-server (Fedora).",
  "Install the helper": "Yardımcıyı kur",
  "Install the hook when I turn on an agent": "Bir ajanı açtığımda kancayı kur",
+ "Install {name}": "{name} yükle",
  "Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.": "Tarayıcı, VS Code görünümü, web sitesi ve eklenti görünümleri ile Dosyalar'daki HTML dosyaları tarafından kullanılan isteğe bağlı web çalışma zamanını kurun, yeniden kurun veya kaldırın. Ayrıca ona ihtiyaç duyan ilk görünümden de kurulur.",
  "Install, update, or connect gxserver on a saved remote machine.": "Kayıtlı bir uzak makinede gxserver'ı kurun, güncelleyin veya bağlayın.",
  "Install, update, reinstall or uninstall the tools Ghostex sets up for you: Node.js and npm, uv, Homebrew, Linux system tools, the GitHub and GitLab CLIs, and Google's Gemini API CLI. Each Install button says how it installs; your own copies are used when you have them.": "Ghostex'in sizin için kurduğu araçları kurun, güncelleyin, yeniden kurun veya kaldırın: Node.js ve npm, uv, Homebrew, Linux sistem araçları, GitHub ve GitLab CLI'ları ve Google'ın Gemini API CLI'ı. Her Kur düğmesi nasıl kurduğunu söyler; sizde varsa kendi kopyalarınız kullanılır.",

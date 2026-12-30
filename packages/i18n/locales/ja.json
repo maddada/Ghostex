@@ -5820,6 +5820,7 @@
  "Install the OpenSSH server: sudo apt install openssh-server (Debian, Ubuntu) or sudo dnf install openssh-server (Fedora).": "OpenSSH サーバーをインストール: sudo apt install openssh-server(Debian、Ubuntu)または sudo dnf install openssh-server(Fedora)。",
  "Install the helper": "ヘルパーをインストール",
  "Install the hook when I turn on an agent": "エージェントをオンにしたらフックをインストール",
+ "Install {name}": "{name} をインストール",
  "Install, reinstall or uninstall the optional web runtime used by the Browser, the VS Code view, website and extension views, and HTML files in Files. It also installs from the first view that needs it.": "ブラウザ、VS Code ビュー、Web サイトと拡張機能のビュー、ファイルの HTML ファイルで使う、オプションの Web ランタイムをインストール、再インストール、アンインストールします。最初に必要とするビューからもインストールされます。",
  "Install, update, or connect gxserver on a saved remote machine.": "保存したリモートマシンに gxserver をインストール、アップデート、または接続します。",
  "Install, update, reinstall or uninstall the tools Ghostex sets up for you: Node.js and npm, uv, Homebrew, Linux system tools, the GitHub and GitLab CLIs, and Google's Gemini API CLI. Each Install button says how it installs; your own copies are used when you have them.": "Ghostex がセットアップするツールをインストール、アップデート、再インストール、アンインストールします: Node.js と npm、uv、Homebrew、Linux のシステムツール、GitHub と GitLab の CLI、Google の Gemini API CLI。各「インストール」ボタンにインストール方法が表示されます。お持ちのコピーがあればそれを使います。",

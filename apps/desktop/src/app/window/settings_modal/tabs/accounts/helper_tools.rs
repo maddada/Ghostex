@@ -389,15 +389,15 @@ impl AccountsTab {
         let tooltip: SharedString = unavailable
             .clone()
             .or_else(|| tool.install_plan())
-            .unwrap_or_else(|| format!("Install {name}"))
+            .unwrap_or_else(|| tr_args("Install {name}", &[("name", name)]))
             .into();
         let button = settings_sized_button(
             p,
             SharedString::from(format!("{id_prefix}-{provider}-install")),
             if installing {
-                format!("Installing {name}…")
+                tr_args("Installing {name}…", &[("name", name)])
             } else {
-                format!("Install {name}")
+                tr_args("Install {name}", &[("name", name)])
             },
             Some(if installing {
                 "modals/settings/loader-2.svg"
@@ -409,11 +409,11 @@ impl AccountsTab {
             SizedButtonSize::Sm,
             installing || unavailable.is_some() || running.is_some(),
             Some(if installing {
-                format!("Installing {name}…").into()
+                tr_args("Installing {name}…", &[("name", name)]).into()
             } else {
                 unavailable
                     .map(SharedString::from)
-                    .unwrap_or_else(|| format!("Installing {name}…").into())
+                    .unwrap_or_else(|| tr_args("Installing {name}…", &[("name", name)]).into())
             }),
             move |page: &mut Self, _window, cx| {
                 page.run_helper_action(provider.to_string(), "install", cx)
