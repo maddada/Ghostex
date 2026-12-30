@@ -1139,9 +1139,10 @@ fn coordinator_refusal(
         return None;
     };
     let (project_key, session_key) = match endpoint_path {
-        "/api/linkCoordinatorThread" | "/api/linkRemoteCoordinatorThread" => {
-            ("coordinatorProjectId", "coordinatorSessionId")
-        }
+        // A session marks only threads of its own, never itself as one that stays.
+        "/api/linkCoordinatorThread"
+        | "/api/linkRemoteCoordinatorThread"
+        | "/api/keepCoordinatorThreadHere" => ("coordinatorProjectId", "coordinatorSessionId"),
         // CDXC:Coordinators 2026-12-01 FIX (security review of #996, finding 3): a session renames
         // only itself (`rename-self`) or, as their coordinator, its own threads; the thread's own
         // record is checked in coordinators/rename.rs.

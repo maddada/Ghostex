@@ -259,6 +259,52 @@ pub(super) fn link_here(
         .count())
 }
 
+/// Links the worker that came as `key` to the coordinator that led it from here as `thread`. Answers
+/// its last words when they were never reported.
+pub(super) fn link_arrived(
+    db: &Connection,
+    key: &Key,
+    thread: &crate::coordinators::RemoteThreadRecord,
+    reply: Option<&str>,
+) -> Result<Option<String>> {
+    let _threads = CoordinatorThreadsWriteGuard::new();
+    let known = thread.last_report.as_deref().or(Some(""));
+    let unreported = reply.filter(|reply| thread.observed_working && !said_already(known, reply));
+    let last_report = unreported.or(thread.last_report.as_deref());
+    db.execute(
+        "INSERT INTO coordinator_threads (projectId, sessionId, coordinatorProjectId, \
+         coordinatorSessionId, task, resolvedAt, observedWorking, reportedAt, lastReport, \
+         createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, ?9)",
+        params![
+            key.0,
+            key.1,
+            thread.coordinator_project_id,
+            thread.coordinator_session_id,
+            thread.task,
+            thread.resolved_at,
+            thread
+                .reported_at
+                .clone()
+                .or_else(|| unreported.map(|_| now_iso())),
+            last_report,
+            now_iso(),
+        ],
+    )
+    .map_err(internal)?;
+    Ok(unreported.map(str::to_string))
+}
+
+/// The worker `key` is started with a message, whose end is one to report.
+pub(super) fn is_at_work(db: &Connection, key: &Key) -> Result<()> {
+    let _threads = CoordinatorThreadsWriteGuard::new();
+    db.execute(
+        "UPDATE coordinator_threads SET observedWorking = 1 WHERE projectId = ?1 AND sessionId = ?2",
+        params![key.0, key.1],
+    )
+    .map(|_| ())
+    .map_err(internal)
+}
+
 fn led(db: &Connection, server_id: &str, worker: &Worker) -> bool {
     let found: rusqlite::Result<bool> = if worker.server_id == server_id {
         db.query_row(

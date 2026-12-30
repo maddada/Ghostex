@@ -175,6 +175,14 @@ pub const ENTRIES: &[SessionMenuEntry] = &[
         "Reopen Thread",
         "rotate-clockwise",
     ),
+    // Only for a worker whose coordinator could move away (`Move Coordinator…`).
+    toggle(
+        "stayHere",
+        "Keep on This Computer",
+        "device-desktop",
+        "Let It Move with Its Coordinator",
+        "device-desktop",
+    ),
     row("copy", "Copy", "copy"),
     row("tagAs", "Tag As", "tag"),
     keyed(
@@ -402,6 +410,7 @@ fn spot_rows(spot: SessionMenuSpot) -> SpotRows {
             ],
             more: &[
                 "links",
+                "stayHere",
                 "moveToGroup",
                 "moveToOtherProject",
                 "sleepBelow",

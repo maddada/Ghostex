@@ -368,6 +368,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "406947cb55a41b55",
         changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
     },
+    CoordinatorRelease {
+        version: "2.60",
+        instructions: "25f2fb96cf7004f8",
+        changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
+    },
 ];
 
 /// A `major.minor` coordinator version.
