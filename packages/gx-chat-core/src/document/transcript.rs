@@ -159,6 +159,9 @@ pub struct GroupedTurn {
     /// Its rows are still on the server (`WorkTally::unread`). Never on the wire.
     #[serde(skip)]
     pub unread: bool,
+    /// The agent worked on after its reply (`WorkTally::worked_on`). Never on the wire.
+    #[serde(skip)]
+    pub worked_on: bool,
     /// The turn's own "Worked for 22s", as its `completed-work` row had it. Never on the wire.
     #[serde(skip)]
     pub label: String,
@@ -175,6 +178,9 @@ pub struct WorkTally {
     /// How far the turn carries a line it does not open: an OMP wake-up's reply only, the way a
     /// prompt's own label runs on through them (`presentation::turn_worked_label`), else its end.
     pub extends_to_ms: Option<i64>,
+    /// The agent worked on after the words it has for a reply, so its turn did not end with them: a
+    /// message that reached the agent mid-turn cut the turn here.
+    pub worked_on: bool,
     /// Its rows are still on the server, so what opening it shows is not known yet.
     pub unread: bool,
     /// Its tool calls, as `work_summary::work_stats` counts them.
