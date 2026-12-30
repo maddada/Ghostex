@@ -11362,5 +11362,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Сначала их нужно усыпить, а чат, который работает, остановится. Откройте чат, чтобы продолжить.",
  "Sleep and continue": "Усыпить и продолжить",
  "Some notes were different": "Некоторые заметки отличались",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Заметки других ваших аккаунтов о проекте остаются. Заметки этого аккаунта сохранены в {folder}."
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Заметки других ваших аккаунтов о проекте остаются. Заметки этого аккаунта сохранены в {folder}.",
+ "Account removed": "Аккаунт удалён",
+ "Removed account": "Удалённый аккаунт",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "Удалён из Ghostex. Используйте вход этого компьютера или добавьте аккаунт в Настройках.",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "Удалён из Ghostex. Используйте вход этого компьютера или переключитесь на другой аккаунт.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "Аккаунт {agent} этого чата удалён из Ghostex. Пока он продолжает работать; используйте вход этого компьютера до выхода из системы или перезапуска.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "Аккаунт {agent} этого чата удалён из Ghostex. Пока он продолжает работать; используйте вход этого компьютера или переключитесь на другой аккаунт до выхода из системы или перезапуска.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "Аккаунт {agent} этого чата удалён из Ghostex. Используйте вход этого компьютера, чтобы продолжить. Ожидающие сообщения останутся в очереди до тех пор.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "Аккаунт {agent} этого чата удалён из Ghostex. Используйте вход этого компьютера или переключитесь на другой аккаунт. Ожидающие сообщения останутся в очереди до тех пор.",
+ "This computer's login": "Вход этого компьютера",
+ "Use login →": "Использовать вход →",
+ "Use this computer's login": "Использовать вход этого компьютера",
+ "Use this computer’s login or switch accounts to send this.": "Используйте вход этого компьютера или переключите аккаунт для отправки.",
+ "Uses Claude Code's own sign-in on this computer.": "Использует собственный вход Claude Code на этом компьютере.",
+ "Uses Codex's own sign-in on this computer.": "Использует собственный вход Codex на этом компьютере.",
+ "{account} was removed": "Аккаунт {account} удалён"
 }

@@ -903,9 +903,9 @@ impl ThreadScreenWait {
         let at_limit =
             |notice: &SessionChatTerminalNotice| notice.kind == SESSION_CHAT_NOTICE_USAGE_LIMIT;
         // Only blocking sign-in prompts (`loginExpired`, never informational `empryoSignIn`
-        // banners that stay on screen after resolution) turn into a Needs you wait.
+        // banners or passive removed-account cards on healthy running chats) turn into a wait.
         let is_sign_in = |notice: &SessionChatTerminalNotice| {
-            notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+            (notice.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED && !notice.passive_account_removed)
                 || (notice.kind == SESSION_CHAT_NOTICE_EMPRYO_SIGN_IN && notice.blocks_input())
         };
         // A dialog the chat reads off the screen ("Enter plan mode?") or a screen it can only pass

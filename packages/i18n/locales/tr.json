@@ -11360,5 +11360,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Önce uyumaları gerekir ve çalışan sohbet durur. Devam etmek için sohbeti açın.",
  "Sleep and continue": "Uyut ve devam et",
  "Some notes were different": "Bazı notlar farklıydı",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Diğer hesaplarınızın bir proje hakkındaki notları kalır. Bu hesabın notları {folder} içinde saklanır."
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Diğer hesaplarınızın bir proje hakkındaki notları kalır. Bu hesabın notları {folder} içinde saklanır.",
+ "Account removed": "Hesap kaldırıldı",
+ "Removed account": "Kaldırılan hesap",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "Ghostex'ten kaldırıldı. Bu bilgisayarın oturumunu kullanın veya Ayarlar'dan bir hesap ekleyin.",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "Ghostex'ten kaldırıldı. Bu bilgisayarın oturumunu kullanın veya başka bir hesaba geçin.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "Bu sohbetin {agent} hesabı Ghostex'ten kaldırıldı. Şimdilik çalışmaya devam ediyor; oturum kapanmadan veya yeniden başlamadan önce bu bilgisayarın oturumunu kullanın.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "Bu sohbetin {agent} hesabı Ghostex'ten kaldırıldı. Şimdilik çalışmaya devam ediyor; oturum kapanmadan veya yeniden başlamadan önce bu bilgisayarın oturumunu kullanın ya da başka bir hesaba geçin.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "Bu sohbetin {agent} hesabı Ghostex'ten kaldırıldı. Devam etmek için bu bilgisayarın oturumunu kullanın. Bekleyen mesajlar o zamana kadar sırada kalır.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "Bu sohbetin {agent} hesabı Ghostex'ten kaldırıldı. Bu bilgisayarın oturumunu kullanın veya başka bir hesaba geçin. Bekleyen mesajlar o zamana kadar sırada kalır.",
+ "This computer's login": "Bu bilgisayarın oturumu",
+ "Use login →": "Oturumu kullan →",
+ "Use this computer's login": "Bu bilgisayarın oturumunu kullan",
+ "Use this computer’s login or switch accounts to send this.": "Göndermek için bu bilgisayarın oturumunu kullanın veya hesap değiştirin.",
+ "Uses Claude Code's own sign-in on this computer.": "Bu bilgisayarda Claude Code'un kendi oturumunu kullanır.",
+ "Uses Codex's own sign-in on this computer.": "Bu bilgisayarda Codex'in kendi oturumunu kullanır.",
+ "{account} was removed": "{account} kaldırıldı"
 }

@@ -11365,5 +11365,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "它们需要先休眠，正在工作的聊天会停止。打开聊天即可继续。",
  "Sleep and continue": "休眠并继续",
  "Some notes were different": "部分笔记不同",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "你的其他账户关于项目的笔记会保留。此账户自己的笔记保存在 {folder}。"
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "你的其他账户关于项目的笔记会保留。此账户自己的笔记保存在 {folder}。",
+ "Account removed": "账号已移除",
+ "Removed account": "已移除的账号",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "已从 Ghostex 中移除。请使用这台电脑的登录，或在“设置”中添加账号。",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "已从 Ghostex 中移除。请使用这台电脑的登录，或切换到其他账号。",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "此聊天的 {agent} 账号已从 Ghostex 中移除。目前仍可继续运行；请在它退出登录或重启前使用这台电脑的登录。",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "此聊天的 {agent} 账号已从 Ghostex 中移除。目前仍可继续运行；请在它退出登录或重启前使用这台电脑的登录，或切换到其他账号。",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "此聊天的 {agent} 账号已从 Ghostex 中移除。请使用这台电脑的登录以继续。待发送的消息会在此之前保持排队。",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "此聊天的 {agent} 账号已从 Ghostex 中移除。请使用这台电脑的登录，或切换到其他账号。待发送的消息会在此之前保持排队。",
+ "This computer's login": "这台电脑的登录",
+ "Use login →": "使用此登录 →",
+ "Use this computer's login": "使用这台电脑的登录",
+ "Use this computer’s login or switch accounts to send this.": "请使用此电脑的登录或切换账号后发送。",
+ "Uses Claude Code's own sign-in on this computer.": "使用这台电脑上 Claude Code 自身的登录。",
+ "Uses Codex's own sign-in on this computer.": "使用这台电脑上 Codex 自身的登录。",
+ "{account} was removed": "{account} 已被移除"
 }

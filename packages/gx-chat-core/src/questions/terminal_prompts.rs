@@ -332,16 +332,18 @@ pub fn terminal_notice_action_answer(
 }
 
 /// `terminalNoticeActionShortcutEligible`: whether the primary shortcut may trigger the action.
-/// Trust and Remember, every Sign in (and its Cancel), Reconnect, "Don't show again for this
-/// agent", Update Codex, and "Rewind last message" are deliberately click-only: a shortcut meant
-/// to accept one prompt must not also change what happens on every later one, start or stop a
-/// sign-in, update the Codex every chat runs, or rewind the conversation by accident.
+/// Trust and Remember, every Sign in (and its Cancel), Reconnect, "Use this computer's login",
+/// "Don't show again for this agent", Update Codex, and "Rewind last message" are deliberately
+/// click-only: a shortcut meant to accept one prompt must not also change what happens on every
+/// later one, start or stop a sign-in, switch a chat's login, update the Codex every chat runs, or
+/// rewind the conversation by accident.
 pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -> bool {
     action.kind != "trustAndRemember"
         && !matches!(
             action.id.as_str(),
             "signInAccount"
                 | "reconnectAccount"
+                | "useOwnLogin"
                 | "agentSignIn"
                 | "agentSignInCancel"
                 | "agentSignInOtherWay"
@@ -379,6 +381,33 @@ mod tests {
             Some(json!({
                 "kind": "restartAgent",
                 "actionId": "rewindLastMessage",
+            }))
+        );
+    }
+
+    #[test]
+    fn use_own_login_action_is_click_only_and_uses_restart_agent_lane() {
+        let action = TerminalNoticeAction {
+            id: "useOwnLogin".to_string(),
+            label: "Use this computer's login".to_string(),
+            kind: "restartAgent".to_string(),
+            send: None,
+        };
+        assert!(!terminal_notice_action_shortcut_eligible(&action));
+
+        let notice = TerminalNotice::parse(Some(&json!({
+            "kind": "loginExpired",
+            "severity": "error",
+            "title": "Work was removed",
+            "source": "watchdog",
+            "detectedAt": "2026-12-30T10:00:00.000Z"
+        })))
+        .expect("parse notice");
+        assert_eq!(
+            terminal_notice_action_answer(&notice, &action),
+            Some(json!({
+                "kind": "restartAgent",
+                "actionId": "useOwnLogin",
             }))
         );
     }

@@ -29,6 +29,67 @@ pub(crate) fn identity(process_id: i64, agent: &str, home: &Path) -> Option<Stri
     login_identity(provider, &root, home)
 }
 
+/// The config folder this computer's own bare `claude` or `codex` launch uses: shell
+/// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` when set (scoped to `home` via `ghostex_paths`), else
+/// `~/.claude` / `~/.codex`.
+pub(crate) fn own_login_home(provider: Provider, home: &Path) -> PathBuf {
+    match provider {
+        Provider::Claude => {
+            ghostex_paths::env_dir_for_home_expanding_tilde(home, "CLAUDE_CONFIG_DIR")
+                .unwrap_or_else(|| ghostex_paths::agent_homes::claude_default_home(home))
+        }
+        Provider::Codex => ghostex_paths::agent_homes::codex_home(home, true),
+        Provider::Grok => super::usage_only::grok::grok_home(),
+    }
+}
+
+/// Whether `process_id` runs `agent` against this computer's own login folder (no
+/// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` pointing at a separate cswap/xswap profile).
+/// Returns `None` when the process environment cannot be read.
+pub(crate) fn uses_default_home(process_id: i64, agent: &str, home: &Path) -> Option<bool> {
+    let (provider, key) = match agent {
+        "claude" => (Provider::Claude, "CLAUDE_CONFIG_DIR"),
+        "codex" => (Provider::Codex, "CODEX_HOME"),
+        _ => return None,
+    };
+    let configured = environment_value(process_id, key)?;
+    Some(env_uses_own_login_home(
+        provider,
+        home,
+        configured.as_deref(),
+    ))
+}
+
+pub(crate) fn env_uses_own_login_home(
+    provider: Provider,
+    home: &Path,
+    configured: Option<&str>,
+) -> bool {
+    let expected_root = own_login_home(provider, home);
+    let default_root = match provider {
+        Provider::Claude => ghostex_paths::agent_homes::claude_default_home(home),
+        Provider::Codex => ghostex_paths::agent_homes::codex_default_home(home),
+        Provider::Grok => super::usage_only::grok::grok_home(),
+    };
+    env_matches_own_login_home(&expected_root, &default_root, configured)
+}
+
+pub(crate) fn env_matches_own_login_home(
+    expected_root: &Path,
+    default_root: &Path,
+    configured: Option<&str>,
+) -> bool {
+    match configured {
+        None => ghostex_paths::same_path(default_root, expected_root),
+        Some(value) => {
+            let Some(root) = absolute_root(value.to_string()) else {
+                return false;
+            };
+            ghostex_paths::same_path(&root, expected_root)
+        }
+    }
+}
+
 pub(super) fn configured_home(process_id: i64, key: &str) -> Option<PathBuf> {
     absolute_root(environment_value(process_id, key)??)
 }

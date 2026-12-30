@@ -25,6 +25,7 @@ pub const QUEUED_CARD: &str = "accountSwitchQueued";
 #[derive(Clone, Debug, PartialEq)]
 pub struct BusySwitchPick {
     pub account_id: String,
+    pub use_own_login: bool,
 }
 
 fn card_command(card: &str, step: &str) -> Value {
@@ -52,19 +53,30 @@ pub fn intercept(state: &mut ChatState, request: &Value) -> Option<Vec<Effect>> 
     {
         return None;
     }
+    let use_own_login = request.get("useOwnLogin") == Some(&Value::Bool(true));
     let account_id = text(request, "accountId");
-    if account_id.is_empty() {
+    if !use_own_login && account_id.is_empty() {
         return None;
     }
     let accounts = crate::menus::options::accounts_state(state);
     let session = accounts.as_ref().and_then(|data| data.session.as_ref());
     if session.is_some_and(|session| {
-        session.recovery.is_some() || session.account_id.as_deref() == Some(account_id)
+        session.recovery.is_some()
+            || if use_own_login {
+                session.account_id.is_none()
+            } else {
+                session.account_id.as_deref() == Some(account_id)
+            }
     }) {
         return None;
     }
     state.menus.busy_switch = Some(BusySwitchPick {
-        account_id: account_id.to_string(),
+        account_id: if use_own_login {
+            String::new()
+        } else {
+            account_id.to_string()
+        },
+        use_own_login,
     });
     let cards = &mut state.extras.panels.composer_cards;
     cards.errors.remove(CONFIRM_CARD);
@@ -116,10 +128,19 @@ pub fn cards(
         let accounts = crate::menus::options::accounts_state(state);
         let current = accounts
             .as_ref()
-            .and_then(|data| data.account(data.session.as_ref()?.account_id.as_deref()))
-            .map(|account| account_text(state.core.hide_account_emails, &account.name))
+            .and_then(|data| {
+                let session = data.session.as_ref()?;
+                data.account(session.account_id.as_deref())
+                    .map(|account| account.name.as_str())
+                    .or(session.removed_account_name.as_deref())
+            })
+            .map(|name| account_text(state.core.hide_account_emails, name))
             .filter(|name| !name.is_empty());
-        let target = account_name(state, &pick.account_id, None);
+        let target = if pick.use_own_login {
+            "this computer's login".to_string()
+        } else {
+            account_name(state, &pick.account_id, None)
+        };
         let change = current.map_or_else(
             || format!("to {target}"),
             |from| format!("from {from} to {target}"),
@@ -141,15 +162,20 @@ pub fn cards(
     let Tri::Value(queued) = &state.session.account_switch_queued else {
         return out;
     };
+    let use_own_login = queued.get("useOwnLogin") == Some(&Value::Bool(true));
     let account_id = text(queued, "accountId");
-    if account_id.is_empty() {
+    if !use_own_login && account_id.is_empty() {
         return out;
     }
-    let name = account_name(
-        state,
-        account_id,
-        queued.get("accountName").and_then(Value::as_str),
-    );
+    let name = if use_own_login {
+        "this computer's login".to_string()
+    } else {
+        account_name(
+            state,
+            account_id,
+            queued.get("accountName").and_then(Value::as_str),
+        )
+    };
     let failed = text(queued, "failed");
     if failed.is_empty() {
         out.push(json!({
@@ -207,7 +233,11 @@ pub fn card_action(
             let Some(pick) = &state.menus.busy_switch else {
                 return Some(None);
             };
-            let mut request = json!({ "operation": "select", "accountId": pick.account_id });
+            let mut request = if pick.use_own_login {
+                json!({ "operation": "select", "useOwnLogin": true })
+            } else {
+                json!({ "operation": "select", "accountId": pick.account_id })
+            };
             let flag = if step == "whenFinished" {
                 "whenIdle"
             } else {

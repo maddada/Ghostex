@@ -42,7 +42,7 @@ const SHORT_HELP: &str = "ghostex agents: create, message and manage agent sessi
   whoami | types | list [--all]
   create <agent-id> --title <title> --task <text>|--body-file <path>
   send <ref> <text>|--body-file <path> [--interrupt|--queue|--with-next]
-  switch-account <ref> --account <n> | reload <ref> | close <ref>
+  switch-account <ref> --account <n>|--computer-login | reload <ref> | close <ref>
   wait-reply <ref> | held | unhold <ref> | role | link | unlink | links
   default <agent> --model <model> [--effort <effort>] | show <agent> | hide <agent>
   <verb> --help shows its usage; --help --all shows the full reference.
@@ -215,11 +215,15 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                 print_json(&result);
             } else {
                 let account = &result["account"];
-                let target = format!(
-                    "account {} ({})",
-                    identity::text(account, "number"),
-                    identity::text(account, "email")
-                );
+                let target = if account["useOwnLogin"] == true {
+                    "this computer's login".to_string()
+                } else {
+                    format!(
+                        "account {} ({})",
+                        identity::text(account, "number"),
+                        identity::text(account, "email")
+                    )
+                };
                 let reference = identity::text(&result["session"], "globalRef");
                 // The agent would not exit to its shell, so the switch restarted the session like
                 // Full Reload (accounts/restart.rs).

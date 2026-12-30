@@ -244,7 +244,7 @@ pub enum SessionChatSendStep {
     /// Keep the restart sequence exclusive until the selected login is running and ready.
     WaitForAccountReady {
         agent: String,
-        expected_identity: String,
+        expected_identity: Option<String>,
         home_dir: PathBuf,
         previous_process_id: Option<i64>,
         timeout_ms: u64,

@@ -46,6 +46,9 @@ pub(super) struct Arguments {
     pub start_kind: crate::ghostex_cli::free_computers::Kind,
     /// `--account`: the account number, email or id switch-account moves the session to.
     pub account: Option<String>,
+    /// `--computer-login`: switch-account moves the session onto this computer's own CLI login
+    /// (`~/.claude` / `~/.codex`) instead of a saved account.
+    pub computer_login: bool,
     /// `--force`: switch-account interrupts a running turn and sends "." after the switch.
     pub force: bool,
     /// `--user-named`: switch-account moves to a manual-only account because the user named it
@@ -105,6 +108,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
         chrome: false,
         start_kind: Default::default(),
         account: None,
+        computer_login: false,
         force: false,
         user_named: false,
         json: false,
@@ -162,6 +166,7 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
                     }
                 });
             }
+            "--computer-login" => parsed.computer_login = true,
             "--force" => parsed.force = true,
             "--user-named" => parsed.user_named = true,
             "--interrupt" | "--queue" | "--with-next" => {
@@ -232,11 +237,11 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
             "--request-id is only available for send.".into(),
         ));
     }
-    if (parsed.account.is_some() || parsed.force || parsed.user_named)
+    if (parsed.account.is_some() || parsed.computer_login || parsed.force || parsed.user_named)
         && parsed.command != "switch-account"
     {
         return Err(CliError::Other(
-            "--account, --force and --user-named are only available for switch-account.".into(),
+            "--account, --computer-login, --force and --user-named are only available for switch-account.".into(),
         ));
     }
     if parsed
@@ -516,14 +521,21 @@ pub(super) fn parse(args: &[String]) -> CliResult<Arguments> {
                     if parsed.command == "reload" {
                         "reload <session-ref>"
                     } else {
-                        "switch-account <session-ref> --account <number|email> [--force] [--user-named]"
+                        "switch-account <session-ref> (--account <number|email> | --computer-login) [--force] [--user-named]"
                     }
                 )));
             }
-            if parsed.command == "switch-account" && parsed.account.is_none() {
-                return Err(CliError::Other(
-                    "switch-account requires --account <number|email>. ghostex accounts status says which ones you may use.".into(),
-                ));
+            if parsed.command == "switch-account" {
+                if parsed.account.is_some() && parsed.computer_login {
+                    return Err(CliError::Other(
+                        "Choose --account or --computer-login, not both.".into(),
+                    ));
+                }
+                if parsed.account.is_none() && !parsed.computer_login {
+                    return Err(CliError::Other(
+                        "switch-account requires --account <number|email> or --computer-login. ghostex accounts status says which saved accounts you may use.".into(),
+                    ));
+                }
             }
         }
         other => {

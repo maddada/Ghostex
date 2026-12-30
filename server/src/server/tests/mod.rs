@@ -58,6 +58,7 @@ mod queued_suggestions;
 mod queued_wake;
 mod remote_screen_switch;
 mod remote_thread_stall;
+mod removed_account_own_login;
 mod renderer_and_titles;
 mod rewind_wakes_stopped;
 mod session_chat_agent_gone;

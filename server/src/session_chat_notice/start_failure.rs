@@ -489,14 +489,35 @@ impl SessionChatTerminalNotice {
                 .any(|action| action.id == SESSION_CHAT_NOTICE_ACTION_SIGN_IN)
     }
 
+    /// The chat's saved account was removed from Ghostex (`accounts/removed_account.rs`).
+    pub fn account_removed(&self) -> bool {
+        self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+            && (self.removed_account_kept_apart
+                || self.actions.iter().any(|action| {
+                    use crate::accounts::removed_account::{
+                        ACTION_KEPT_APART, ACTION_USE_OWN_LOGIN,
+                    };
+                    [ACTION_USE_OWN_LOGIN, ACTION_KEPT_APART].contains(&action.id.as_str())
+                }))
+    }
+
+    /// True when the removed-account card came from an actual login or start failure (so sends and
+    /// queued messages must hold until the user switches logins), false for the passive card shown
+    /// while a running agent is still working on its existing login.
+    pub fn account_removed_blocking(&self) -> bool {
+        self.account_removed() && !self.passive_account_removed
+    }
+
     /// Claude or Codex reported that a request could not sign in ("Login expired · Please run
     /// /login") while the agent kept running: not a disabled organization, a missing saved login,
-    /// or a sign-in screen waiting in the terminal, which all block input or have their own card.
+    /// a removed saved account, or a sign-in screen waiting in the terminal, which all block input
+    /// or have their own card.
     pub fn sign_in_error(&self) -> bool {
         self.kind == SESSION_CHAT_NOTICE_LOGIN_EXPIRED
             && !self.blocks_input()
             && !self.account_disabled()
             && !self.missing_login()
+            && !self.account_removed()
     }
 
     /// The agent's start command ended before the agent came up (`agent_start_failure_notice`):

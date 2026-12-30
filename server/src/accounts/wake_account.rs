@@ -109,6 +109,11 @@ pub(super) fn move_conversation(
         session["sessionId"].as_str().unwrap_or_default(),
         switched_at,
     );
+    super::removed_account::sync_session_from_db(
+        repository,
+        session["projectId"].as_str().unwrap_or_default(),
+        session["sessionId"].as_str().unwrap_or_default(),
+    );
     Ok(updated)
 }
 

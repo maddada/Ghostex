@@ -697,6 +697,8 @@ pub async fn run_gxserver_foreground(
     crate::acp::leave_terminal::start_leave_terminal_runtime(state.clone());
     // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
     crate::accounts::queued_switch::resume_waiting(&state);
+    // Chats whose saved account was removed from Ghostex (accounts/removed_account.rs).
+    crate::accounts::removed_account::restore(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());

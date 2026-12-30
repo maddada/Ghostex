@@ -273,6 +273,9 @@ impl SessionChatTerminalNoticeAction {
         map.insert("id".to_string(), json!(self.id));
         map.insert("label".to_string(), json!(self.label));
         map.insert("kind".to_string(), json!(self.kind.as_str()));
+        if self.id == crate::accounts::removed_account::ACTION_USE_OWN_LOGIN {
+            map.insert("primary".to_string(), json!(true));
+        }
         if let Some(send) = self.send.as_deref() {
             let key = match self.kind {
                 SessionChatTerminalNoticeActionKind::OpenLink => "url",
@@ -399,6 +402,13 @@ pub struct SessionChatTerminalNotice {
     /// `detected_at` is when the agent itself recorded this, not when Ghostex first saw it, so a
     /// later one in the same words is another notice (`with_recorded_at`). Never sent to a client.
     recorded: bool,
+    /// Informational removed-account card shown on a healthy running chat whose live agent still
+    /// works (`accounts/removed_account.rs`). Never blocks sends, queue delivery, or coordinators;
+    /// cleared when an actual agent login/start failure decorates the notice. Never sent on wire.
+    pub(crate) passive_account_removed: bool,
+    /// True for a removed-account card whose account kept its chats apart (`accounts/removed_account.rs`),
+    /// which carries no actions on a Native chat. Never sent on wire.
+    pub(crate) removed_account_kept_apart: bool,
 }
 
 impl SessionChatTerminalNotice {
@@ -441,6 +451,8 @@ impl SessionChatTerminalNotice {
             blocks_input: session_chat_notice_kind_blocks_input(kind),
             request_identity: None,
             recorded: false,
+            passive_account_removed: false,
+            removed_account_kept_apart: false,
         }
     }
 
@@ -607,6 +619,8 @@ impl SessionChatTerminalNotice {
                 && self.plan == other.plan
                 && self.source == other.source
                 && self.blocks_input == other.blocks_input
+                && self.passive_account_removed == other.passive_account_removed
+                && self.removed_account_kept_apart == other.removed_account_kept_apart
                 && self.actions == other.actions
                 && self.dialog == other.dialog
                 && self.conversation_lock == other.conversation_lock
@@ -753,6 +767,9 @@ impl SessionChatTerminalNotice {
     }
 
     pub fn blocks_queued_delivery(&self) -> bool {
+        if self.passive_account_removed {
+            return false;
+        }
         self.blocks_input()
             || matches!(
                 self.kind.as_str(),

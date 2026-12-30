@@ -530,6 +530,22 @@ pub(crate) fn wake_session_holding_startup_send(
         let reason = match outcome {
             WakeOutcome::Blocked(reason) => format!("The session cannot be woken: {reason}."),
             WakeOutcome::Failed(detail) => {
+                if detail.contains("was removed from Ghostex")
+                    || crate::accounts::removed_account::blocks_without_replacement_for_state(
+                        &state,
+                        &open_gxserver_database(&state.paths)
+                            .ok()
+                            .and_then(|db| {
+                                DomainRepository::new(&db, state.metadata.server_id.as_str())
+                                    .get_session(&project_id, &session_id)
+                                    .ok()
+                                    .flatten()
+                            })
+                            .unwrap_or(Value::Null),
+                    )
+                {
+                    return;
+                }
                 if !held_wake_failures_exhausted(&project_id, &session_id) {
                     return;
                 }
@@ -678,11 +694,62 @@ fn waiting_message_ids(state: &AppState, project_id: &str, session_id: &str) -> 
         .collect()
 }
 
-fn forget_held_wake_failures(project_id: &str, session_id: &str) {
+pub(crate) fn forget_held_wake_failures(project_id: &str, session_id: &str) {
     FAILED_HELD_WAKES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .remove(&format!("{project_id}\u{1f}{session_id}"));
+}
+
+/// Wakes a sleeping session that has waiting messages right after an explicit unblock (such as
+/// clicking "Use this computer's login" on a removed-account chat), regardless of the head row's
+/// age, so waiting messages go out once each without waiting for the user to send again.
+pub(crate) fn wake_for_unblocked_messages(state: &AppState, project_id: &str, session_id: &str) {
+    let head_id = open_gxserver_database(&state.paths).ok().and_then(|db| {
+        let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let session = repo.get_session(project_id, session_id).ok()??;
+        if session["lifecycleState"].as_str() != Some("sleeping") {
+            return None;
+        }
+        let snapshot = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+            &db, project_id, session_id,
+        );
+        let head = snapshot.deliverable_head()?;
+        Some((head.id.clone(), head.startup_send))
+    });
+    let Some((prompt_id, already_startup)) = head_id else {
+        return;
+    };
+    if !already_startup
+        && crate::session_chat_queue::hold_queued_prompt_for_wake(
+            &state.paths,
+            project_id,
+            session_id,
+            &prompt_id,
+        )
+    {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, project_id, session_id,
+        );
+    }
+    forget_held_wake_failures(project_id, session_id);
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let state = state.clone();
+    let project_id = project_id.to_string();
+    let session_id = session_id.to_string();
+    tokio::spawn(async move {
+        let outcome = wake_session(&state, &project_id, &session_id).await;
+        record_wake(
+            &state,
+            &project_id,
+            &session_id,
+            &outcome,
+            "Waiting messages were unblocked after switching to this computer's login.",
+        );
+        crate::session_chat_queue_runtime::kick_session_chat_queue();
+    });
 }
 
 /// CDXC:SessionChat 2026-10-12 WHY:

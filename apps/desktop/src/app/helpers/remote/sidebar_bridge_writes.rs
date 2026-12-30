@@ -365,16 +365,31 @@ pub(crate) fn gpui_remote_sidebar_agent_accounts_params(
         "list" => serde_json::json!({}),
         "session" => gpui_remote_sidebar_session_lifecycle_params(params.clone(), None)?,
         "select" => {
-            let account_id = params
-                .get("accountId")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|value| {
-                    bounded_label(value, GPUI_REMOTE_SIDEBAR_MAX_ACCOUNT_ID_CHARS)
-                        .filter(|trimmed| *trimmed == value && !value.contains(['/', '\\']))
-                })?
-                .to_string();
+            let use_own_login = match params.get("useOwnLogin") {
+                None => false,
+                Some(serde_json::Value::Bool(flag)) => *flag,
+                Some(_) => return None,
+            };
             let mut shaped = gpui_remote_sidebar_session_lifecycle_params(params.clone(), None)?;
-            shaped["accountId"] = serde_json::Value::String(account_id);
+            if use_own_login {
+                if params
+                    .get("accountId")
+                    .is_some_and(|value| !value.is_null())
+                {
+                    return None;
+                }
+                shaped["useOwnLogin"] = serde_json::Value::Bool(true);
+            } else {
+                let account_id = params
+                    .get("accountId")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|value| {
+                        bounded_label(value, GPUI_REMOTE_SIDEBAR_MAX_ACCOUNT_ID_CHARS)
+                            .filter(|trimmed| *trimmed == value && !value.contains(['/', '\\']))
+                    })?
+                    .to_string();
+                shaped["accountId"] = serde_json::Value::String(account_id);
+            }
             // A pick never refreshes.
             if refresh.is_some() {
                 return None;
@@ -444,5 +459,39 @@ mod space_icon_tests {
         let untouched = sent(json!({})).expect("sent");
         assert!(untouched.get("hidden").is_none() && untouched.get("workspaceId").is_none());
         assert!(sent(json!({ "hidden": "yes" })).is_none());
+    }
+
+    #[test]
+    fn remote_sidebar_agent_accounts_allows_use_own_login_and_rejects_both() {
+        use super::gpui_remote_sidebar_agent_accounts_params;
+        let own = gpui_remote_sidebar_agent_accounts_params(json!({
+            "operation": "select",
+            "projectId": "P1abc",
+            "sessionId": "G1abc",
+            "useOwnLogin": true,
+        }))
+        .expect("useOwnLogin select allowed");
+        assert_eq!(own["operation"], "select");
+        assert_eq!(own["useOwnLogin"], true);
+        assert!(own.get("accountId").is_none());
+
+        assert!(
+            gpui_remote_sidebar_agent_accounts_params(json!({
+                "operation": "select",
+                "projectId": "P1abc",
+                "sessionId": "G1abc",
+                "accountId": "claude:1",
+                "useOwnLogin": true,
+            }))
+            .is_none()
+        );
+        let saved = gpui_remote_sidebar_agent_accounts_params(json!({
+            "operation": "select",
+            "projectId": "P1abc",
+            "sessionId": "G1abc",
+            "accountId": "claude:1",
+        }))
+        .expect("saved account select still allowed");
+        assert_eq!(saved["accountId"], "claude:1");
     }
 }

@@ -41,7 +41,8 @@ pub mod windows_tray_pause;
 
 pub use home_env::{
     appdata_dir_for_home, env_dir_for_home, env_dir_for_home_expanding_tilde,
-    env_dir_for_home_expanding_tilde_or_relative, local_appdata_dir_for_home, xdg_dir_for_home,
+    env_dir_for_home_expanding_tilde_or_relative, is_within, local_appdata_dir_for_home, same_path,
+    xdg_dir_for_home,
 };
 
 #[cfg(test)]

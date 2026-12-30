@@ -50,28 +50,57 @@ async fn accept_remembered_trust(target: &AccountReadyTarget<'_>, agent: &str) {
     .await;
 }
 
+enum StartFailure {
+    /// A switch onto this computer's own login started on default home, and that login itself is
+    /// signed out: the switch succeeded and the chat now shows the computer's own Sign in card.
+    OwnLoginSignedOut,
+    Failed(String),
+}
+
 /// Why the switched-to agent refused to start, once its Native host reported it. It never opens a
 /// channel then, so waiting on would only end in "has not started yet" (GitHub #1772).
-fn failed_start(target: &AccountReadyTarget<'_>) -> Option<String> {
+fn failed_start(
+    target: &AccountReadyTarget<'_>,
+    expected_identity: Option<&str>,
+) -> Option<StartFailure> {
     let error = crate::acp::startup_error::get(target.project_id, target.session_id)?;
     if error.is_auth {
-        return Some(
+        if expected_identity.is_none() {
+            return Some(StartFailure::OwnLoginSignedOut);
+        }
+        return Some(StartFailure::Failed(
             "The selected account's login has expired. Sign in to it again in Settings > Accounts, then try again."
                 .to_string(),
-        );
+        ));
     }
     let first = crate::acp::startup_error::first_line_for_log(&error.message);
-    Some(format!("The selected account could not start: {first}"))
+    let who = if expected_identity.is_some() {
+        "The selected account"
+    } else {
+        "This computer's login"
+    };
+    Some(StartFailure::Failed(format!(
+        "{who} could not start: {first}"
+    )))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ObservedLogin {
+    Identity(String),
+    DefaultHome,
+    Unknown,
 }
 
 /// The login of the agent the switch started: `None` while no new agent of this kind runs in the
-/// session, `Some(None)` when its login cannot be read.
+/// session. When `expect_default_home` is true, verifies the process runs against the default
+/// provider home rather than a cswap/xswap slot.
 async fn observe_new_login(
     zmx_name: &str,
     agent: &str,
     home_dir: &Path,
     previous_process_id: Option<i64>,
-) -> Option<Option<String>> {
+    expect_default_home: bool,
+) -> Option<ObservedLogin> {
     let name = zmx_name.to_string();
     let home = home_dir.to_path_buf();
     let provider = agent.to_string();
@@ -86,7 +115,21 @@ async fn observe_new_login(
         if process.agent_id.as_deref() != Some(provider.as_str()) {
             return None;
         }
-        Some(super::process_login::identity(pid, &provider, &home))
+        if expect_default_home {
+            return Some(
+                match super::process_login::uses_default_home(pid, &provider, &home) {
+                    Some(true) => ObservedLogin::DefaultHome,
+                    Some(false) => ObservedLogin::Identity(String::new()),
+                    None => ObservedLogin::Unknown,
+                },
+            );
+        }
+        Some(
+            match super::process_login::identity(pid, &provider, &home) {
+                Some(identity) => ObservedLogin::Identity(identity),
+                None => ObservedLogin::Unknown,
+            },
+        )
     })
     .await
     .ok()
@@ -136,7 +179,8 @@ async fn observe_new_acp_login(
     agent: &str,
     home_dir: &Path,
     previous_process_id: Option<i64>,
-) -> Option<(serde_json::Value, Option<String>)> {
+    expect_default_home: bool,
+) -> Option<(serde_json::Value, ObservedLogin)> {
     let project = project_id.to_string();
     let session = session_id.to_string();
     let name = zmx_name.to_string();
@@ -209,7 +253,7 @@ async fn observe_new_acp_login(
             // `CLAUDE_CONFIG_DIR` / `CODEX_HOME` and would falsely match the default login). Keep
             // polling until the inner agent child appears.
             if child_is_account_wrapper && agent_pids.is_empty() {
-                return Some((snap, None));
+                return Some((snap, ObservedLogin::Unknown));
             }
             // Prefer deeper actual agent processes (inside cswap/xswap) before the wrapper pid.
             agent_pids.reverse();
@@ -221,14 +265,45 @@ async fn observe_new_acp_login(
         if !child_is_account_wrapper && !candidate_pids.contains(&child_pid) {
             candidate_pids.push(child_pid);
         }
-        let identity = candidate_pids
+        if expect_default_home {
+            if child_is_account_wrapper {
+                return Some((snap, ObservedLogin::Identity(String::new())));
+            }
+            let observed = candidate_pids
+                .into_iter()
+                .find_map(|pid| super::process_login::uses_default_home(pid, &provider, &home))
+                .map_or(ObservedLogin::Unknown, |default| {
+                    if default {
+                        ObservedLogin::DefaultHome
+                    } else {
+                        ObservedLogin::Identity(String::new())
+                    }
+                });
+            return Some((snap, observed));
+        }
+        let observed = candidate_pids
             .into_iter()
-            .find_map(|pid| super::process_login::identity(pid, &provider, &home));
-        Some((snap, identity))
+            .find_map(|pid| super::process_login::identity(pid, &provider, &home))
+            .map_or(ObservedLogin::Unknown, ObservedLogin::Identity);
+        Some((snap, observed))
     })
     .await
     .ok()
     .flatten()
+}
+
+fn observed_matches(
+    agent: &str,
+    expected_identity: Option<&str>,
+    observed: &ObservedLogin,
+) -> bool {
+    match (expected_identity, observed) {
+        (Some(expected), ObservedLogin::Identity(identity)) => {
+            is_expected_login(agent, expected, identity)
+        }
+        (None, ObservedLogin::DefaultHome) => true,
+        _ => false,
+    }
 }
 
 /// Whether the agent the switch started runs on the selected login, whatever its screen shows.
@@ -237,27 +312,33 @@ pub(crate) async fn runs_on_selected_login(
     session_id: &str,
     zmx_name: &str,
     agent: &str,
-    expected_identity: &str,
+    expected_identity: Option<&str>,
     home_dir: &Path,
     previous_process_id: Option<i64>,
 ) -> bool {
-    if let Some((_, identity)) = observe_new_acp_login(
+    let expect_default = expected_identity.is_none();
+    if let Some((_, observed)) = observe_new_acp_login(
         project_id,
         session_id,
         zmx_name,
         agent,
         home_dir,
         previous_process_id,
+        expect_default,
     )
     .await
     {
-        return identity
-            .is_some_and(|identity| is_expected_login(agent, expected_identity, &identity));
+        return observed_matches(agent, expected_identity, &observed);
     }
-    observe_new_login(zmx_name, agent, home_dir, previous_process_id)
-        .await
-        .flatten()
-        .is_some_and(|identity| is_expected_login(agent, expected_identity, &identity))
+    observe_new_login(
+        zmx_name,
+        agent,
+        home_dir,
+        previous_process_id,
+        expect_default,
+    )
+    .await
+    .is_some_and(|observed| observed_matches(agent, expected_identity, &observed))
 }
 
 /// CDXC:AgentProviders 2026-09-11 DECISION:
@@ -268,69 +349,83 @@ pub(crate) async fn runs_on_selected_login(
 pub(crate) async fn wait_for_account_ready(
     target: AccountReadyTarget<'_>,
     agent: &str,
-    expected_identity: &str,
+    expected_identity: Option<&str>,
     home_dir: &Path,
     previous_process_id: Option<i64>,
     timeout_ms: u64,
     cancelled: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), String> {
     let zmx_name = target.zmx_name;
+    let expect_default = expected_identity.is_none();
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    let mut reason = "The selected account has not started yet.".to_string();
+    let mut reason = if expect_default {
+        "This computer's login has not started yet.".to_string()
+    } else {
+        "The selected account has not started yet.".to_string()
+    };
     let mut saw_agent = false;
     let mut trust_answered_at: Option<Instant> = None;
     loop {
         if cancelled() {
             return Err("The account switch was cancelled.".to_string());
         }
-        if let Some(reason) = failed_start(&target) {
-            return Err(reason);
+        match failed_start(&target, expected_identity) {
+            Some(StartFailure::OwnLoginSignedOut) => return Ok(()),
+            Some(StartFailure::Failed(reason)) => return Err(reason),
+            None => {}
         }
-        if let Some((acp_snap, acp_identity)) = observe_new_acp_login(
+        if let Some((acp_snap, acp_observed)) = observe_new_acp_login(
             target.project_id,
             target.session_id,
             zmx_name,
             agent,
             home_dir,
             previous_process_id,
+            expect_default,
         )
         .await
         {
             saw_agent = true;
-            match acp_identity {
-                Some(identity) if is_expected_login(agent, expected_identity, &identity) => {
-                    if let Some(fatal) = acp_snap
-                        .get("fatalError")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        return Err(fatal.to_string());
-                    }
-                    let exited = acp_snap
-                        .get("childExited")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true);
-                    // CDXC:AgentProviders 2026-12-05 WHY:
-                    // A Native agent's `working` is set only by a turn it is running, so it proves the agent is up, not that it is still starting. The check used to wait for `working` to clear, and the Win PM coordinator, busy with a turn as soon as its new host came up, stayed busy past the 30 seconds: the switch failed with "waiting for the Native agent to finish initializing" (2026-12-05 00:32:46 UTC) while it already ran on the selected login, and only Retry finished it. A running host on the selected login is ready; an automatic switch's "." still waits for the input box (continuation.rs).
-                    if cancelled() {
-                        return Err("The account switch was cancelled.".to_string());
-                    }
-                    if !exited {
-                        return Ok(());
-                    }
-                    reason =
-                        "The selected account started, but its Native agent stopped.".to_string();
+            if observed_matches(agent, expected_identity, &acp_observed) {
+                if let Some(fatal) = acp_snap
+                    .get("fatalError")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    return Err(fatal.to_string());
                 }
-                Some(_) => {
-                    return Err(
-                        "The agent started with a different login than the selected account."
-                            .to_string(),
-                    );
+                let exited = acp_snap
+                    .get("childExited")
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true);
+                // CDXC:AgentProviders 2026-12-05 WHY:
+                // A Native agent's `working` is set only by a turn it is running, so it proves the agent is up, not that it is still starting. The check used to wait for `working` to clear, and the Win PM coordinator, busy with a turn as soon as its new host came up, stayed busy past the 30 seconds: the switch failed with "waiting for the Native agent to finish initializing" (2026-12-05 00:32:46 UTC) while it already ran on the selected login, and only Retry finished it. A running host on the selected login is ready; an automatic switch's "." still waits for the input box (continuation.rs).
+                if cancelled() {
+                    return Err("The account switch was cancelled.".to_string());
                 }
-                None => {
-                    reason = "Could not verify the new Native agent process's account login."
-                        .to_string();
+                if !exited {
+                    return Ok(());
+                }
+                reason = if expect_default {
+                    "This computer's login started, but its Native agent stopped.".to_string()
+                } else {
+                    "The selected account started, but its Native agent stopped.".to_string()
+                };
+            } else {
+                match acp_observed {
+                    ObservedLogin::Unknown => {
+                        reason = "Could not verify the new Native agent process's account login."
+                            .to_string();
+                    }
+                    _ => {
+                        return Err(if expect_default {
+                            "The agent did not start on this computer's login.".to_string()
+                        } else {
+                            "The agent started with a different login than the selected account."
+                                .to_string()
+                        });
+                    }
                 }
             }
             if Instant::now() >= deadline {
@@ -339,62 +434,88 @@ pub(crate) async fn wait_for_account_ready(
             tokio::time::sleep(Duration::from_millis(250)).await;
             continue;
         }
-        let observation = observe_new_login(zmx_name, agent, home_dir, previous_process_id).await;
-        if let Some(identity) = observation {
+        let observation = observe_new_login(
+            zmx_name,
+            agent,
+            home_dir,
+            previous_process_id,
+            expect_default,
+        )
+        .await;
+        if let Some(observed) = observation {
             saw_agent = true;
-            match identity {
-                Some(identity) if is_expected_login(agent, expected_identity, &identity) => {
-                    if let Some(screen) = capture_session_terminal_text(zmx_name).await {
-                        let notice = classify_session_chat_terminal_notice(Some(agent), &screen);
-                        if notice
-                            .as_ref()
-                            .is_some_and(|notice| notice.usage_limit_chooser())
-                            && !cancelled()
-                        {
-                            return Ok(());
-                        }
-                        // A resumed transcript can repaint the old account's usage limit. The switch already suppresses that replay.
-                        let notice =
-                            notice.filter(|notice| notice.kind != SESSION_CHAT_NOTICE_USAGE_LIMIT);
-                        let composer = detect_session_chat_composer_readiness(
-                            Some(agent),
-                            &screen,
-                            notice.as_ref(),
-                        );
-                        if composer.state == SessionChatComposerState::Ready && !cancelled() {
-                            return Ok(());
-                        }
-                        let trust_prompt = notice
-                            .as_ref()
-                            .is_some_and(|notice| notice.kind == SESSION_CHAT_NOTICE_TRUST_PROMPT);
-                        if target.accept_remembered_trust
-                            && trust_prompt
-                            && trust_answered_at.is_none_or(|at| at.elapsed() >= TRUST_ANSWER_RETRY)
-                            && !cancelled()
-                        {
-                            trust_answered_at = Some(Instant::now());
-                            accept_remembered_trust(&target, agent).await;
-                        }
-                        // The folder question is the user's to answer, and the chat shows it as a card.
-                        if trust_prompt {
-                            reason = "The selected account started, but it asks whether to trust this folder. Answer the folder question in the chat to continue.".to_string();
-                            tokio::time::sleep(Duration::from_millis(250)).await;
-                            if Instant::now() >= deadline {
-                                return Err(reason);
-                            }
-                            continue;
-                        }
+            if observed_matches(agent, expected_identity, &observed) {
+                if let Some(screen) = capture_session_terminal_text(zmx_name).await {
+                    let notice = classify_session_chat_terminal_notice(Some(agent), &screen);
+                    if (notice
+                        .as_ref()
+                        .is_some_and(|notice| notice.usage_limit_chooser())
+                        || (expect_default
+                            && notice.as_ref().is_some_and(|notice| {
+                                notice.kind
+                                    == crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED
+                            })))
+                        && !cancelled()
+                    {
+                        return Ok(());
                     }
-                    reason = "The selected account started, but it is not ready for messages. Check the chat for a sign-in or setup question.".to_string();
+                    // A resumed transcript can repaint the old account's usage limit. The switch already suppresses that replay.
+                    let notice =
+                        notice.filter(|notice| notice.kind != SESSION_CHAT_NOTICE_USAGE_LIMIT);
+                    let composer = detect_session_chat_composer_readiness(
+                        Some(agent),
+                        &screen,
+                        notice.as_ref(),
+                    );
+                    if composer.state == SessionChatComposerState::Ready && !cancelled() {
+                        return Ok(());
+                    }
+                    let trust_prompt = notice
+                        .as_ref()
+                        .is_some_and(|notice| notice.kind == SESSION_CHAT_NOTICE_TRUST_PROMPT);
+                    if target.accept_remembered_trust
+                        && trust_prompt
+                        && trust_answered_at.is_none_or(|at| at.elapsed() >= TRUST_ANSWER_RETRY)
+                        && !cancelled()
+                    {
+                        trust_answered_at = Some(Instant::now());
+                        accept_remembered_trust(&target, agent).await;
+                    }
+                    let who = if expect_default {
+                        "This computer's login"
+                    } else {
+                        "The selected account"
+                    };
+                    // The folder question is the user's to answer, and the chat shows it as a card.
+                    if trust_prompt {
+                        reason = format!("{who} started, but it asks whether to trust this folder. Answer the folder question in the chat to continue.");
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        if Instant::now() >= deadline {
+                            return Err(reason);
+                        }
+                        continue;
+                    }
                 }
-                Some(_) => {
-                    return Err(
-                        "The agent started with a different login than the selected account."
-                            .to_string(),
-                    )
-                }
-                None => {
-                    reason = "Could not verify the new agent process's account login.".to_string()
+                let who = if expect_default {
+                    "This computer's login"
+                } else {
+                    "The selected account"
+                };
+                reason = format!("{who} started, but it is not ready for messages. Check the chat for a sign-in or setup question.");
+            } else {
+                match observed {
+                    ObservedLogin::Unknown => {
+                        reason =
+                            "Could not verify the new agent process's account login.".to_string();
+                    }
+                    _ => {
+                        return Err(if expect_default {
+                            "The agent did not start on this computer's login.".to_string()
+                        } else {
+                            "The agent started with a different login than the selected account."
+                                .to_string()
+                        });
+                    }
                 }
             }
         }
@@ -404,7 +525,12 @@ pub(crate) async fn wait_for_account_ready(
                     .await
                     .and_then(|screen| terminal_tail(&screen))
                 {
-                    reason = format!("The selected account did not start. The agent said: {tail}");
+                    let who = if expect_default {
+                        "This computer's login"
+                    } else {
+                        "The selected account"
+                    };
+                    reason = format!("{who} did not start. The agent said: {tail}");
                 }
             }
             return Err(reason);

@@ -1388,6 +1388,7 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_agent_sign_in::ACTION_OPEN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
+                    | crate::accounts::removed_account::ACTION_USE_OWN_LOGIN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_REWIND_LAST_MESSAGE
                     | crate::no_project::ACTION_MOVE

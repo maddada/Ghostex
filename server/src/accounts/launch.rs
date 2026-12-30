@@ -545,6 +545,12 @@ pub(crate) fn apply_new_session(
     {
         return Ok(None);
     }
+    // Explicit `"accountId": null` marks a chat switched onto this computer's own login
+    // (`endpoint::select_target(None)`): later draft/no-conversation launch rebuilds keep it
+    // unbound instead of re-binding a saved account.
+    if runtime.get("accountId").is_some_and(Value::is_null) {
+        return Ok(None);
+    }
     let registry = store::read(db)?;
     // CDXC:AgentProviders 2026-09-11 DECISION: User: use the current CLI login until an account is added to Ghostex for that provider (2026-09-09); once accounts exist, a launch without an explicit account uses the provider's Account for new sessions rule from Settings (Most limit remaining by default, see default_account.rs), which supersedes the lowest-slot choice. When that rule yields no account the launch keeps the current CLI login, so a normal CLI launch needs no account switcher.
     let snapshot = super::runtime::current_snapshot();
@@ -763,10 +769,15 @@ pub(crate) fn validate_session(
             runtime["accountSlot"].as_str().unwrap_or(""),
             runtime["accountName"].as_str().unwrap_or(""),
         );
+        let next = if provider == Some(Provider::Grok) {
+            "Switch the session to another account before resuming it"
+        } else {
+            "Switch the session to another account or use this computer's login before resuming it"
+        };
         return Err(account_refusal(
             session,
             provider,
-            &format!("{label}, which was removed from Ghostex. Switch the session to another account before resuming it"),
+            &format!("{label}, which was removed from Ghostex. {next}"),
         ));
     };
     validate_identity(&home()?, account).map_err(|_| {
@@ -994,14 +1005,14 @@ mod tests {
             &session,
             Some(Provider::Claude),
             &format!(
-                "{}, which was removed from Ghostex. Switch the session to another account before resuming it",
+                "{}, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it",
                 account_label("3", "Work")
             ),
         );
         assert_eq!(error.code, ACCOUNT_UNAVAILABLE);
         assert_eq!(
             error.message,
-            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account before resuming it."
+            "“Fix login bug” (Claude) is on Claude account Work, which was removed from Ghostex. Switch the session to another account or use this computer's login before resuming it."
         );
         let untitled = account_refusal(&json!({}), None, &account_label("", ""));
         assert_eq!(untitled.message, "This session is on an account.");

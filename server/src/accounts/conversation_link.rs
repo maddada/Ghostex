@@ -62,6 +62,227 @@ pub(crate) fn bring_claude_conversation(
     Ok(())
 }
 
+const MISSING_OWN_LOGIN_HISTORY: &str = "This conversation's history file couldn't be found on this computer, so Ghostex couldn't move it to this computer's login. The session stays on its current account.";
+
+/// Hard-links a Claude conversation from a `cswap` slot's private `projects/` folder into the
+/// computer's own Claude home (`CLAUDE_CONFIG_DIR` or `~/.claude`) so switching a chat onto this
+/// computer's own login can resume its conversation cleanly. Refuses the switch if the chat has a
+/// recorded conversation id/path whose transcript file cannot be found.
+pub(crate) fn bring_claude_conversation_to_default(
+    home: &Path,
+    session: &Value,
+) -> Result<(), DomainStateError> {
+    let target_home = super::process_login::own_login_home(super::model::Provider::Claude, home);
+    bring_claude_conversation_to_home(home, &target_home, session)
+}
+
+pub(crate) fn bring_claude_conversation_to_home(
+    home: &Path,
+    target_home: &Path,
+    session: &Value,
+) -> Result<(), DomainStateError> {
+    let raw_id = session
+        .pointer("/runtimeSettings/agentSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let raw_path = session
+        .pointer("/runtimeSettings/agentSessionPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
+    if raw_id.is_none() && raw_path.is_none() {
+        return Ok(());
+    }
+    let target_projects = target_home.join("projects");
+    let mut roots = projects_roots(home);
+    if !roots
+        .iter()
+        .any(|root| ghostex_paths::same_path(root, &target_projects))
+    {
+        roots.insert(0, target_projects.clone());
+    }
+    let source = if let Some(id) = raw_id.filter(|id| is_conversation_id(id)) {
+        let file_name = format!("{id}.jsonl");
+        newest_copy(&roots, &file_name).or_else(|| {
+            raw_path.map(PathBuf::from).filter(|path| {
+                path.is_file()
+                    && path
+                        .file_name()
+                        .is_some_and(|name| name == std::ffi::OsStr::new(&file_name))
+            })
+        })
+    } else {
+        raw_path.map(PathBuf::from).filter(|path| path.is_file())
+    };
+    let Some(source) = source else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    if ghostex_paths::is_within(&source, &target_projects) {
+        return Ok(());
+    }
+    let (Some(project_folder), Some(file_name)) = (
+        source.parent().and_then(Path::file_name),
+        source.file_name(),
+    ) else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    let folder = target_projects.join(project_folder);
+    let dest = folder.join(file_name);
+    link_file(&source, &dest).map_err(|reason| {
+        DomainStateError::bad_request(format!(
+            "This conversation can't move to this computer's login: {reason} The session stays on its current account."
+        ))
+    })?;
+    if let (Some(id), Some(parent)) = (raw_id.filter(|id| is_conversation_id(id)), source.parent())
+    {
+        link_tree(&parent.join(id), &folder.join(id));
+    }
+    Ok(())
+}
+
+/// Hard-links a Codex rollout file from an `xswap` slot's private `sessions/` or
+/// `archived_sessions/` folder into this computer's own Codex home (`CODEX_HOME` or `~/.codex`)
+/// so switching onto this computer's own login resumes the same conversation. Refuses the switch
+/// if the chat has a recorded conversation id/path whose rollout file cannot be found.
+pub(crate) fn bring_codex_conversation_to_default(
+    home: &Path,
+    session: &Value,
+) -> Result<(), DomainStateError> {
+    let target_home = super::process_login::own_login_home(super::model::Provider::Codex, home);
+    bring_codex_conversation_to_home(home, &target_home, session)
+}
+
+pub(crate) fn bring_codex_conversation_to_home(
+    home: &Path,
+    target_home: &Path,
+    session: &Value,
+) -> Result<(), DomainStateError> {
+    let raw_path = session
+        .pointer("/runtimeSettings/agentSessionPath")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
+    let raw_id = session
+        .pointer("/runtimeSettings/agentSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    if raw_path.is_none() && raw_id.is_none() {
+        return Ok(());
+    }
+    let default_home = ghostex_paths::agent_homes::codex_default_home(home);
+    let xswap_root = super::launch::xswap_root(home);
+    let path = raw_path.and_then(resolve_real_codex_rollout).or_else(|| {
+        let id = raw_id?;
+        find_codex_rollout_in(target_home, id)
+            .or_else(|| find_xswap_codex_rollout(&xswap_root, id))
+            .or_else(|| {
+                (!ghostex_paths::same_path(&default_home, target_home))
+                    .then(|| find_codex_rollout_in(&default_home, id))
+                    .flatten()
+            })
+    });
+    let Some(path) = path else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    if ghostex_paths::is_within(&path, target_home) {
+        return Ok(());
+    }
+    let Some(history_dir) = path.ancestors().find(|ancestor| {
+        ancestor
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|name| matches!(name, "sessions" | "archived_sessions"))
+    }) else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    let Some(folder_name) = history_dir.file_name() else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    let Ok(relative) = path.strip_prefix(history_dir) else {
+        return Err(DomainStateError::bad_request(MISSING_OWN_LOGIN_HISTORY));
+    };
+    let dest = target_home.join(folder_name).join(relative);
+    link_file(&path, &dest).map_err(|reason| {
+        DomainStateError::bad_request(format!(
+            "This conversation can't move to this computer's login: {reason} The session stays on its current account."
+        ))
+    })
+}
+
+/// Resolves a stored Codex rollout path (including gxserver's mirror path or a `.jsonl` path that
+/// Codex later compressed into `.jsonl.zst`) to the real Codex-owned rollout file on disk.
+fn resolve_real_codex_rollout(raw: &str) -> Option<PathBuf> {
+    let real = crate::codex_rollout_archive::source_rollout_path(Path::new(raw));
+    if real.is_file() {
+        return Some(real);
+    }
+    let name = real.file_name()?.to_str()?;
+    if name.ends_with(".jsonl") {
+        let compressed = real.with_file_name(format!("{name}.zst"));
+        if compressed.is_file() {
+            return Some(compressed);
+        }
+    }
+    None
+}
+
+/// Finds the newest Codex rollout file for `session_id` under `<root>/{sessions,archived_sessions}`.
+fn find_codex_rollout_in(root: &Path, session_id: &str) -> Option<PathBuf> {
+    let mut stack: Vec<PathBuf> = ["sessions", "archived_sessions"]
+        .into_iter()
+        .map(|sub| root.join(sub))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    find_newest_codex_rollout(&mut stack, session_id)
+}
+
+/// Finds the newest Codex rollout file for `session_id` under `<xswap_root>/profiles/*/{sessions,archived_sessions}`.
+fn find_xswap_codex_rollout(xswap_root: &Path, session_id: &str) -> Option<PathBuf> {
+    let profiles = std::fs::read_dir(xswap_root.join("profiles")).ok()?;
+    let mut stack: Vec<PathBuf> = Vec::new();
+    for profile in profiles.flatten() {
+        for sub in ["sessions", "archived_sessions"] {
+            let dir = profile.path().join(sub);
+            if dir.is_dir() {
+                stack.push(dir);
+            }
+        }
+    }
+    find_newest_codex_rollout(&mut stack, session_id)
+}
+
+fn find_newest_codex_rollout(stack: &mut Vec<PathBuf>, session_id: &str) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|name| {
+                    (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+                        && name.contains(session_id)
+                })
+            {
+                let modified = std::fs::metadata(&path)
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                if best.as_ref().is_none_or(|(prev, _)| modified > *prev) {
+                    best = Some((modified, path));
+                }
+            }
+        }
+    }
+    best.map(|(_, path)| path)
+}
+
 /// Claude names conversations by UUID; anything else is not a file name to look for.
 pub(super) fn is_conversation_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')

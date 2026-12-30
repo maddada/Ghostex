@@ -675,6 +675,19 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             let head = snapshot.deliverable_head();
+            // A sleeping chat bound to a removed account with no usable saved replacement cannot
+            // wake until the user clicks "Use this computer's login" or switches accounts. Hold
+            // waiting messages cleanly instead of failing wake attempts.
+            if lifecycle.as_deref() == Some("sleeping")
+                && head.is_some()
+                && crate::accounts::removed_account::blocks_without_replacement(
+                    repository, &session,
+                )
+            {
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, WaitReason::RemovedAccount)
+                });
+            }
             return match not_running_head(lifecycle.as_deref(), head) {
                 NotRunningHead::CheckWake(id) => {
                     if self.composer_holds.wake_check_due(key, id, now) {
@@ -1044,7 +1057,9 @@ impl SessionChatQueueRuntime {
             let recovery = &session["runtimeSettings"]["accountRecovery"];
             return hold(
                 head,
-                if crate::accounts::limit_hold::waits_at_limit(&session) {
+                if crate::accounts::removed_account::for_session(repository, &session).is_some() {
+                    WaitReason::RemovedAccount
+                } else if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
                 } else if recovery["trigger"].as_str() == Some("loginExpired")
                     && recovery["status"].as_str() != Some("retrying")
@@ -1180,6 +1195,10 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::AgentExited);
         }
         if let Some(notice) = notice {
+            if notice.account_removed_blocking() {
+                self.reset_gate(key);
+                return hold(head, WaitReason::RemovedAccount);
+            }
             if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
                 return hold(head, reason);
@@ -1517,7 +1536,9 @@ fn notice_fails_a_row(notice: &crate::session_chat_notice::SessionChatTerminalNo
 fn startup_notice_wait(
     notice: &crate::session_chat_notice::SessionChatTerminalNotice,
 ) -> Option<WaitReason> {
-    if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
+    if notice.account_removed_blocking() {
+        Some(WaitReason::RemovedAccount)
+    } else if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)

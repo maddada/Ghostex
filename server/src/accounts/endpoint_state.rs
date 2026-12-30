@@ -229,7 +229,17 @@ pub(super) fn state_value(
         } else if let Some(p) = launch::account_provider(&project, &session) {
             let account_id =
                 super::session_identity::display_account_id(registry, p, &session, home);
+            let removed = super::removed_account::of_session(registry, &project, &session);
             value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});
+            // A chat kept apart isn't offered this computer's login, whose chats everyone shares.
+            let own_login_refused =
+                super::apart::move_refusal(repository.db, registry, &session, None)?.is_some();
+            if let Some(removed) = removed.filter(|_| !own_login_refused) {
+                value["session"]["accountRemoved"] = json!(true);
+                if !removed.label.is_empty() {
+                    value["session"]["removedAccountName"] = json!(removed.label);
+                }
+            }
             // Why the menu can't offer an account to this chat (apart.rs), null for the others.
             for row in value["accounts"].as_array_mut().into_iter().flatten() {
                 let id = row["id"].as_str().map(str::to_string);

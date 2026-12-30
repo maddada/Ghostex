@@ -698,9 +698,55 @@ pub(crate) fn recover(
         || launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
-        || !crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
-            .is_some_and(|notice| notice.sign_in_error())
     {
+        return Ok(false);
+    }
+    let notice = crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid);
+    // A running chat bound to a removed account stays untouched while healthy, but once its live
+    // agent reports an actual login/start failure (`account_removed_blocking`) persist the hold so
+    // waiting messages stay held across a gxserver restart until the user clicks.
+    if notice
+        .as_ref()
+        .is_some_and(|notice| notice.account_removed_blocking())
+    {
+        if old
+            .pointer("/runtimeSettings/accountRecoverySuppressed")
+            .and_then(Value::as_bool)
+            != Some(true)
+            && old
+                .pointer("/runtimeSettings/accountRecovery/status")
+                .and_then(Value::as_str)
+                != Some("needsAttention")
+        {
+            let _gate = state.accounts.mutation_gate();
+            if let Some(session) = repo.get_session(pid, sid)? {
+                let registry = store::read(db)?;
+                if super::removed_account::of_session(&registry, project, &session).is_some()
+                    && session["lifecycleState"].as_str() == Some("running")
+                    && !disabled::switch_in_progress(&session)
+                    && session
+                        .pointer("/runtimeSettings/accountRecoverySuppressed")
+                        .and_then(Value::as_bool)
+                        != Some(true)
+                    && session
+                        .pointer("/runtimeSettings/accountRecovery/status")
+                        .and_then(Value::as_str)
+                        != Some("needsAttention")
+                {
+                    let attention = json!({
+                        "status": "needsAttention",
+                        "trigger": "loginExpired",
+                        "attempt": 0,
+                        "reason": "Account removed",
+                        "updatedAt": Utc::now().to_rfc3339(),
+                    });
+                    super::recovery::save(state, repo, &session, attention)?;
+                }
+            }
+        }
+        return Ok(true);
+    }
+    if !notice.is_some_and(|notice| notice.sign_in_error()) {
         return Ok(false);
     }
     let _gate = state.accounts.mutation_gate();

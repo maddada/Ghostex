@@ -53,15 +53,16 @@ fn runtime_of(session: &Value) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Records a switch to `account_id` for when the session's task ends, refusing the accounts an
-/// immediate switch refuses. Picking the account the session is already on drops the wait.
+/// Records a switch to `account_id` (or this computer's own login when `None`) for when the
+/// session's task ends, refusing the accounts an immediate switch refuses. Picking the account the
+/// session is already on drops the wait.
 pub(crate) fn queue(
     repository: &DomainRepository<'_>,
     registry: &Registry,
     snapshot: &Snapshot,
     provider: Provider,
     session: &Value,
-    account_id: &str,
+    account_id: Option<&str>,
 ) -> Result<(), DomainStateError> {
     crate::agentbox::refuse_for_agentbox_session(session, "Switching the account")?;
     if launch::session_uses_own_login(provider, session) {
@@ -69,24 +70,43 @@ pub(crate) fn queue(
             endpoint::OWN_LOGIN_SWITCH_REFUSED,
         ));
     }
-    let account = endpoint::switch_target(registry, snapshot, provider, account_id)?;
-    let mut runtime = runtime_of(session);
-    if session
+    let current = session
         .pointer("/runtimeSettings/accountId")
         .and_then(Value::as_str)
-        == Some(account_id)
-    {
-        runtime.remove(KEY);
-    } else {
-        runtime.insert(
-            KEY.into(),
-            json!({
-                "accountId": account.id,
-                "accountName": account.name,
-                "provider": provider,
-                "requestedAt": chrono::Utc::now().to_rfc3339(),
-            }),
-        );
+        .filter(|id| !id.is_empty());
+    let mut runtime = runtime_of(session);
+    match account_id {
+        Some(account_id) => {
+            let account = endpoint::switch_target(registry, snapshot, provider, account_id)?;
+            if current == Some(account_id) {
+                runtime.remove(KEY);
+            } else {
+                runtime.insert(
+                    KEY.into(),
+                    json!({
+                        "accountId": account.id,
+                        "accountName": account.name,
+                        "provider": provider,
+                        "requestedAt": chrono::Utc::now().to_rfc3339(),
+                    }),
+                );
+            }
+        }
+        None => {
+            if current.is_none() {
+                runtime.remove(KEY);
+            } else {
+                runtime.insert(
+                    KEY.into(),
+                    json!({
+                        "useOwnLogin": true,
+                        "accountName": "This computer's login",
+                        "provider": provider,
+                        "requestedAt": chrono::Utc::now().to_rfc3339(),
+                    }),
+                );
+            }
+        }
     }
     endpoint::update_session_members(repository, session, &runtime, &[KEY])?;
     Ok(())
@@ -229,7 +249,11 @@ pub(crate) fn spawn_waiter(state: &AppState, project_id: &str, session_id: &str)
                     .ok()
                     .and_then(|db| read_frame_session(&db, &project, &session, None))
                     .and_then(|session| read(&session["runtimeSettings"]))
-                    .is_some_and(|q| q.get("accountId").is_some() && q.get("failed").is_none());
+                    .is_some_and(|q| {
+                        (q.get("accountId").is_some()
+                            || q.get("useOwnLogin").and_then(Value::as_bool) == Some(true))
+                            && q.get("failed").is_none()
+                    });
                 if !pending {
                     if let Ok(mut running) = running_waiters().lock() {
                         running.remove(&(project, session));
@@ -250,8 +274,9 @@ pub(crate) fn spawn_waiter(state: &AppState, project_id: &str, session_id: &str)
 enum Step {
     Wait,
     Done,
-    /// Switch to this account now; the stored wait, to put back with a reason if it fails.
-    Switch(String, Value),
+    /// Switch to this account (`None` for this computer's own login) now; the stored wait, to put
+    /// back with a reason if it fails.
+    Switch(Option<String>, Value),
 }
 
 /// What the waiting switch does now, read from the session as stored.
@@ -274,7 +299,12 @@ fn next_step(state: &AppState, project_id: &str, session_id: &str) -> Step {
     if record.contains_key("failed") {
         return Step::Done;
     }
-    let Some(account_id) = record.get("accountId").and_then(Value::as_str) else {
+    let use_own_login = record.get("useOwnLogin").and_then(Value::as_bool) == Some(true);
+    let target = if use_own_login {
+        None
+    } else if let Some(account_id) = record.get("accountId").and_then(Value::as_str) {
+        Some(account_id.to_string())
+    } else {
         return Step::Done;
     };
     // A chat that was closed has no task to wait for and no agent to move.
@@ -302,7 +332,7 @@ fn next_step(state: &AppState, project_id: &str, session_id: &str) -> Step {
     if working && !super::reset_used::waits_at_usage_limit(state, &session) {
         return Step::Wait;
     }
-    Step::Switch(account_id.to_string(), Value::Object(record.clone()))
+    Step::Switch(target, Value::Object(record.clone()))
 }
 
 /// Waits until the agent stops working, then switches. A refusal leaves `failed` on the session.
@@ -314,9 +344,9 @@ async fn switch_when_idle(state: &AppState, project_id: &str, session_id: &str) 
             session_id.to_string(),
         );
         let step = tokio::task::spawn_blocking(move || next_step(&owned, &project, &session)).await;
-        let (account_id, record) = match step {
+        let (target, record) = match step {
             Ok(Step::Done) => return,
-            Ok(Step::Switch(account_id, record)) => (account_id, record),
+            Ok(Step::Switch(target, record)) => (target, record),
             Ok(Step::Wait) | Err(_) => {
                 let notified = wake().notified();
                 tokio::select! {
@@ -337,7 +367,15 @@ async fn switch_when_idle(state: &AppState, project_id: &str, session_id: &str) 
             params.insert("operation".into(), json!("select"));
             params.insert("projectId".into(), json!(project));
             params.insert("sessionId".into(), json!(session));
-            params.insert("accountId".into(), json!(account_id));
+            match target {
+                Some(account_id) => {
+                    params.insert("accountId".into(), json!(account_id));
+                }
+                None => {
+                    params.insert("useOwnLogin".into(), json!(true));
+                    params.insert(super::usage_only::USER_ASKED.into(), json!(true));
+                }
+            }
             endpoint::dispatch_checked(&owned, &params, Some(&expected)).map(|_| ())
         })
         .await;

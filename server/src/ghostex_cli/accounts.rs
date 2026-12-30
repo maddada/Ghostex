@@ -51,7 +51,7 @@ unavailable, disabled, loading in --json as status) and usage per window with re
 
 CLIProxyAPI hubs and their accounts: ghostex accounts hub --help
 Use a limit reset (when asked):      ghostex accounts use-reset --help
-Move a session to another account:   ghostex agents switch-account <session-ref> --account <number|email>
+Move a session to another account:   ghostex agents switch-account <session-ref> (--account <number|email> | --computer-login)
 Restart a stuck session's agent:     ghostex agents reload <session-ref>";
 
 const USE_RESET_HELP: &str = "Usage: ghostex accounts use-reset <number|email> [--agent claude|codex] [--reset <n>] [--json] [--server <profile>]

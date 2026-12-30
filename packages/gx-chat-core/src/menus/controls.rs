@@ -92,20 +92,31 @@ pub fn reported_switch(state: &ChatState) -> Option<SwitchProgress> {
 
 /// `ready`: the target account is bound and no queued model change is still pending.
 pub fn switch_ready(state: &ChatState) -> bool {
-    let bound = match switch_progress(state).and_then(|progress| progress.to_account_id) {
+    let bound = match switch_progress(state) {
         None => true,
-        Some(target) if target.is_empty() => true,
-        Some(target) => {
-            crate::menus::options::accounts_state(state)
-                .and_then(|accounts| {
-                    accounts
-                        .session
-                        .as_ref()
-                        .and_then(|session| session.account_id.clone())
-                })
-                .as_deref()
-                == Some(target.as_str())
-        }
+        Some(progress) if progress.to_own_login => crate::menus::options::accounts_state(state)
+            .and_then(|accounts| {
+                accounts
+                    .session
+                    .as_ref()
+                    .map(|session| session.account_id.is_none())
+            })
+            .unwrap_or(false),
+        Some(progress) => match progress.to_account_id {
+            None => true,
+            Some(target) if target.is_empty() => true,
+            Some(target) => {
+                crate::menus::options::accounts_state(state)
+                    .and_then(|accounts| {
+                        accounts
+                            .session
+                            .as_ref()
+                            .and_then(|session| session.account_id.clone())
+                    })
+                    .as_deref()
+                    == Some(target.as_str())
+            }
+        },
     };
     let pending_state = state
         .session

@@ -11358,5 +11358,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Chat harus ditidurkan dulu, dan yang sedang bekerja akan berhenti. Buka chat untuk melanjutkannya.",
  "Sleep and continue": "Tidurkan dan lanjutkan",
  "Some notes were different": "Beberapa catatan berbeda",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Catatan akun Anda yang lain tentang suatu proyek tetap ada. Catatan akun ini disimpan di {folder}."
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Catatan akun Anda yang lain tentang suatu proyek tetap ada. Catatan akun ini disimpan di {folder}.",
+ "Account removed": "Akun dihapus",
+ "Removed account": "Akun dihapus",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "Dihapus dari Ghostex. Gunakan login komputer ini atau tambahkan akun di Pengaturan.",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "Dihapus dari Ghostex. Gunakan login komputer ini atau beralih ke akun lain.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "Akun {agent} chat ini telah dihapus dari Ghostex. Untuk sementara masih berjalan; gunakan login komputer ini sebelum keluar atau dimulai ulang.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "Akun {agent} chat ini telah dihapus dari Ghostex. Untuk sementara masih berjalan; gunakan login komputer ini atau beralih ke akun lain sebelum keluar atau dimulai ulang.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "Akun {agent} chat ini telah dihapus dari Ghostex. Gunakan login komputer ini untuk melanjutkan. Pesan yang menunggu tetap dalam antrean sampai saat itu.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "Akun {agent} chat ini telah dihapus dari Ghostex. Gunakan login komputer ini atau beralih ke akun lain. Pesan yang menunggu tetap dalam antrean sampai saat itu.",
+ "This computer's login": "Login komputer ini",
+ "Use login →": "Gunakan login →",
+ "Use this computer's login": "Gunakan login komputer ini",
+ "Use this computer’s login or switch accounts to send this.": "Gunakan login komputer ini atau ganti akun untuk mengirim ini.",
+ "Uses Claude Code's own sign-in on this computer.": "Menggunakan login Claude Code sendiri di komputer ini.",
+ "Uses Codex's own sign-in on this computer.": "Menggunakan login Codex sendiri di komputer ini.",
+ "{account} was removed": "{account} telah dihapus"
 }

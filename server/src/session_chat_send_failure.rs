@@ -1052,11 +1052,43 @@ pub(crate) async fn resend_after_start(
     project_id: &str,
     session_id: &str,
 ) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        failure.next == SendFailureNext::StartAgain
+    })
+    .await
+}
+
+pub(crate) fn should_resend_after_account_switch(failure: &SendFailure, was_removed: bool) -> bool {
+    failure.reason.contains("was removed from Ghostex")
+        || (was_removed && failure.next == SendFailureNext::StartAgain)
+}
+
+/// After a user switches a chat off a removed account (or onto this computer's login), retry a
+/// failed message whose reason was that removed account (or a startup failure while on the removed
+/// account), checking the transcript first so nothing is ever sent twice.
+pub(crate) async fn resend_after_account_switch(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    was_removed: bool,
+) -> Result<(), DomainStateError> {
+    resend_matching_failure(state, project_id, session_id, |failure| {
+        should_resend_after_account_switch(failure, was_removed)
+    })
+    .await
+}
+
+async fn resend_matching_failure(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    matches: impl Fn(&SendFailure) -> bool,
+) -> Result<(), DomainStateError> {
     let prompt_id = registry().lock().ok().and_then(|registry| {
         registry
             .cards
             .get(&card_key(project_id, session_id))
-            .filter(|failure| failure.next == SendFailureNext::StartAgain)
+            .filter(|failure| matches(failure))
             .map(|failure| failure.prompt_id.clone())
     });
     let Some(prompt_id) = prompt_id else {

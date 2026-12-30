@@ -69,6 +69,8 @@ pub(super) enum WaitReason {
     AccountRecovery,
     /// The chat stands at its usage limit (accounts/limit_hold.rs).
     AtLimit(RowWaitsFor),
+    /// The chat's saved account was removed from Ghostex (accounts/removed_account.rs).
+    RemovedAccount,
     MissingLogin,
     StartFailed,
     /// The agent exited again and Ghostex may not restart it on its own yet: its card offers
@@ -115,6 +117,9 @@ impl WaitReason {
             }
             // The mockup's words for a message held behind the chat's sign-in card
             // (session_chat_agent_sign_in.rs).
+            Self::RemovedAccount => {
+                "Use this computer’s login or switch accounts to send this."
+            }
             Self::MissingLogin => "Sign in to send this.",
             Self::StartFailed => "The agent couldn’t start. Start it again to send this.",
             Self::AgentExited => "Restart the agent to send this.",
@@ -158,6 +163,7 @@ impl WaitReason {
             Self::AtLimit(RowWaitsFor::Stopped) => "Stopped",
             Self::AtLimit(RowWaitsFor::Continue) => "Waiting for Continue",
             Self::AtLimit(RowWaitsFor::Retry) => "Waiting for Retry",
+            Self::RemovedAccount => "Account removed",
             Self::MissingLogin => "Not signed in",
             Self::StartFailed => "Didn’t start",
             Self::AgentExited => "Agent stopped",
@@ -184,6 +190,7 @@ impl WaitReason {
             Self::ModelChange => "modelChange",
             Self::AccountRecovery => "accountRecovery",
             Self::AtLimit(_) => "atLimit",
+            Self::RemovedAccount => "removedAccount",
             Self::MissingLogin => "missingLogin",
             Self::StartFailed => "startFailed",
             Self::AgentExited => "agentExited",
@@ -208,7 +215,8 @@ impl WaitReason {
     pub(super) fn shown_at_once(&self) -> bool {
         matches!(
             self,
-            Self::MissingLogin
+            Self::RemovedAccount
+                | Self::MissingLogin
                 | Self::AccountRecovery
                 | Self::AtLimit(_)
                 | Self::AgentUpdating

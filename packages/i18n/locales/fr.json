@@ -11359,5 +11359,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Ils doivent d'abord être mis en veille, et celui qui travaille s'arrête. Ouvrez un chat pour le continuer.",
  "Sleep and continue": "Mettre en veille et continuer",
  "Some notes were different": "Certaines notes étaient différentes",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Les notes de vos autres comptes sur un projet restent. Celles de ce compte sont conservées dans {folder}."
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Les notes de vos autres comptes sur un projet restent. Celles de ce compte sont conservées dans {folder}.",
+ "Account removed": "Compte supprimé",
+ "Removed account": "Compte supprimé",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "Supprimé de Ghostex. Utilisez la connexion de cet ordinateur ou ajoutez un compte dans Réglages.",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "Supprimé de Ghostex. Utilisez la connexion de cet ordinateur ou passez à un autre compte.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "Le compte {agent} de cette discussion a été supprimé de Ghostex. Elle continue de tourner pour le moment ; utilisez la connexion de cet ordinateur avant une déconnexion ou un redémarrage.",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "Le compte {agent} de cette discussion a été supprimé de Ghostex. Elle continue de tourner pour le moment ; utilisez la connexion de cet ordinateur ou passez à un autre compte avant une déconnexion ou un redémarrage.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "Le compte {agent} de cette discussion a été supprimé de Ghostex. Utilisez la connexion de cet ordinateur pour continuer. Les messages en attente restent en file jusque-là.",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "Le compte {agent} de cette discussion a été supprimé de Ghostex. Utilisez la connexion de cet ordinateur ou passez à un autre compte. Les messages en attente restent en file jusque-là.",
+ "This computer's login": "Connexion de cet ordinateur",
+ "Use login →": "Utiliser cette connexion →",
+ "Use this computer's login": "Utiliser la connexion de cet ordinateur",
+ "Use this computer’s login or switch accounts to send this.": "Utilisez la connexion de cet ordinateur ou changez de compte pour envoyer ce message.",
+ "Uses Claude Code's own sign-in on this computer.": "Utilise la propre connexion de Claude Code sur cet ordinateur.",
+ "Uses Codex's own sign-in on this computer.": "Utilise la propre connexion de Codex sur cet ordinateur.",
+ "{account} was removed": "{account} a été supprimé"
 }

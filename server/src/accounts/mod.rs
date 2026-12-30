@@ -18,6 +18,10 @@ pub(crate) mod codex_identity;
 mod codex_identity_migration;
 pub(crate) mod continuation;
 mod conversation_link;
+#[cfg(test)]
+pub(crate) use conversation_link::{
+    bring_claude_conversation_to_home, bring_codex_conversation_to_home,
+};
 pub(crate) mod default_account;
 pub(crate) mod default_login;
 pub(crate) mod disabled;
@@ -63,6 +67,8 @@ mod moved_slots;
 mod process_login;
 mod usage_prices;
 mod usage_summary;
+#[cfg(test)]
+pub(crate) use process_login::env_matches_own_login_home;
 #[cfg(unix)]
 pub(crate) use process_login::process_arguments;
 pub(crate) use process_login::process_launch;
@@ -72,6 +78,7 @@ pub(crate) mod queued_switch;
 pub(crate) mod quota_wait;
 pub(crate) mod recovery;
 mod recovery_conversation;
+pub(crate) mod removed_account;
 pub(crate) mod replaced_login;
 pub(crate) mod reset_asks;
 mod reset_claim;

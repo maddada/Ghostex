@@ -703,6 +703,26 @@ async fn send_message_attempt(
             Some("accountRecovery"),
         );
     }
+    // A sleeping chat whose saved account was removed from Ghostex and has no other usable saved
+    // account cannot wake until the user clicks "Use this computer's login" or switches accounts
+    // (CDXC:AgentProviders 2026-12-30, Q3646). Hold the message cleanly instead of failing wake.
+    if !interrupt
+        && crate::presentation::effective_lifecycle_state(&target.session) == "sleeping"
+        && crate::accounts::removed_account::blocks_without_replacement_for_state(
+            state,
+            &target.session,
+        )
+    {
+        return crate::session_chat_send_wake::queue_startup_send_with_reason(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            Some("accountRecovery"),
+        );
+    }
     let waits_for_account =
         !interrupt && crate::accounts::limit_hold::hold_sent(state, &target.session, &text).await;
     // A message never reaches the agent ahead of the model change the user picked before it
@@ -815,7 +835,7 @@ async fn send_message_attempt(
             &target.project_id,
             &target.session_id,
         )
-        .is_some_and(|notice| notice.sign_in_error())
+        .is_some_and(|notice| notice.sign_in_error() || notice.account_removed_blocking())
             || recovery_status == Some("retrying")
             || (recovery_trigger == Some("loginExpired")
                 && matches!(

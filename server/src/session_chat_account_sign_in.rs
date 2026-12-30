@@ -187,6 +187,13 @@ pub(crate) fn enrich_notice_in(
     ) {
         return;
     }
+    // A chat bound to a saved account removed from Ghostex offers "Use this computer's login"
+    // instead of a broken sign-in or /login action (CDXC:AgentProviders 2026-12-30, Q3646).
+    if crate::accounts::removed_account::decorate_notice_in(
+        repository, project_id, session_id, notice,
+    ) {
+        return;
+    }
     if !notice.sign_in_error() && !notice.account_disabled() {
         return;
     }

@@ -229,7 +229,7 @@ pub(super) async fn run_session_chat_send_worker(
                                 accept_remembered_trust,
                             },
                             &agent,
-                            &expected_identity,
+                            expected_identity.as_deref(),
                             &home_dir,
                             previous_process_id,
                             timeout_ms,

@@ -221,6 +221,11 @@ pub(crate) fn resolve_session_chat_read_state(
         });
     // Its agent can change here, but it can't go to another project or computer.
     let chat_stays = switches && crate::joined_chat::switch::kept_apart(&db, &session).is_some();
+    crate::accounts::removed_account::sync_session_if_bound(
+        &repository,
+        project.as_ref(),
+        &session,
+    );
     drop(session);
     drop(repository);
     drop(db);
@@ -311,6 +316,13 @@ pub(crate) fn resolve_session_chat_read_state(
                 .hash(&mut hasher);
         }
         None => 0u8.hash(&mut hasher),
+    }
+    if !lifecycle_running {
+        if let Some(notice) = crate::accounts::long_token::night_cover::card(project_id, session_id)
+            .or_else(|| crate::accounts::removed_account::card(project_id, session_id))
+        {
+            notice.identity().hash(&mut hasher);
+        }
     }
     /*
     CDXC:SessionChat 2026-08-23:
@@ -1252,10 +1264,11 @@ pub(crate) async fn handle_read_session_chat_http(
             result.insert("screenProbed".to_string(), json!(true));
         }
     } else {
-        // A chat stopped while its account's sign-in is checked: nothing else says why it waits
-        // (accounts/long_token/night_cover.rs).
+        // A chat stopped while its account's sign-in is checked, or whose saved account was
+        // removed from Ghostex: nothing else says why it waits.
         if let Some(notice) =
             crate::accounts::long_token::night_cover::card(&project_id, &session_id)
+                .or_else(|| crate::accounts::removed_account::card(&project_id, &session_id))
         {
             result.insert("terminalNotice".to_string(), notice.to_value());
         }

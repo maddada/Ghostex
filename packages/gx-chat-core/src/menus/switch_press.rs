@@ -34,9 +34,11 @@ pub fn begin(state: &mut ChatState, request: &Value, request_id: u64, from_card:
     if text("operation") != Some("select") || request.get("whenIdle") == Some(&Value::Bool(true)) {
         return;
     }
-    let Some(target) = text("accountId").filter(|id| !id.is_empty()) else {
+    let use_own_login = request.get("useOwnLogin") == Some(&Value::Bool(true));
+    let target = text("accountId").filter(|id| !id.is_empty());
+    if !use_own_login && target.is_none() {
         return;
-    };
+    }
     let Some(accounts) = crate::menus::options::accounts_state(state) else {
         return;
     };
@@ -44,12 +46,25 @@ pub fn begin(state: &mut ChatState, request: &Value, request_id: u64, from_card:
     let Some(provider) = crate::menus::controls::account_providers(state).switch else {
         return;
     };
-    if accounts.account(Some(target)).is_none() {
-        return;
+    if let Some(target) = target {
+        if accounts.account(Some(target)).is_none() {
+            return;
+        }
     }
-    let from = accounts.session.and_then(|session| session.account_id);
+    let from = accounts
+        .session
+        .as_ref()
+        .and_then(|session| session.account_id.clone());
+    let from_name = accounts
+        .session
+        .as_ref()
+        .and_then(|session| session.removed_account_name.clone());
     let failed = reported_switch(state).is_some_and(|progress| progress.phase == "failed");
-    if from.as_deref() == Some(target) && !failed {
+    if use_own_login {
+        if from.is_none() && !failed {
+            return;
+        }
+    } else if from.as_deref() == target && !failed {
         return;
     }
     state.menus.switch_press = Some(SwitchPress {
@@ -60,7 +75,9 @@ pub fn begin(state: &mut ChatState, request: &Value, request_id: u64, from_card:
             source: "manual".to_string(),
             phase: "switching".to_string(),
             from_account_id: from,
-            to_account_id: Some(target.to_string()),
+            from_account_name: from_name,
+            to_account_id: target.map(str::to_string),
+            to_own_login: use_own_login,
             ..SwitchProgress::default()
         },
         before: reported(state),

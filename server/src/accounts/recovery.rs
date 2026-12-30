@@ -1032,6 +1032,7 @@ pub(crate) fn plan_session(
         && (crate::session_chat_notice_progress::has_cleared_error(state, pid, sid)
             || super::limit_hold::answered_since(&session))
         && crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .filter(|notice| !notice.passive_account_removed)
             .is_none()
     {
         recovery["status"] = json!("resumed");
@@ -1101,7 +1102,9 @@ pub(crate) fn plan_session(
         .then(|| super::api_errors::claude_open_failure(&session))
         .flatten();
     let notice =
-        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid) {
+        match crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
+            .filter(|notice| !notice.passive_account_removed)
+        {
             // Its card asks the user for Restart. An open API failure in the transcript must not
             // plan a wait either, or the queued message says it waits for the account.
             Some(notice) if notice.exited_again() => return Ok(None),

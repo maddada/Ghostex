@@ -11363,5 +11363,20 @@
  "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "先にスリープする必要があり、作業中のチャットは止まります。続けるにはチャットを開いてください。",
  "Sleep and continue": "スリープして続ける",
  "Some notes were different": "一部のメモが異なっていました",
- "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "プロジェクトについてのほかのアカウントのメモはそのまま残ります。このアカウントのメモは {folder} に保存されています。"
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "プロジェクトについてのほかのアカウントのメモはそのまま残ります。このアカウントのメモは {folder} に保存されています。",
+ "Account removed": "アカウント削除済み",
+ "Removed account": "削除されたアカウント",
+ "Removed from Ghostex. Use this computer's login, or add an account in Settings.": "Ghostex から削除されました。このコンピューターのログインを使用するか、設定でアカウントを追加してください。",
+ "Removed from Ghostex. Use this computer's login, or switch to another account.": "Ghostex から削除されました。このコンピューターのログインを使用するか、別のアカウントに切り替えてください。",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login before it signs out or restarts.": "このチャットの {agent} アカウントは Ghostex から削除されました。今は引き続き動作していますが、サインアウトまたは再起動される前にこのコンピューターのログインを使用してください。",
+ "This chat's {agent} account was removed from Ghostex. It keeps running for now; use this computer's login, or switch to another account, before it signs out or restarts.": "このチャットの {agent} アカウントは Ghostex から削除されました。今は引き続き動作していますが、サインアウトまたは再起動される前にこのコンピューターのログインを使用するか、別のアカウントに切り替えてください。",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login to continue. Waiting messages stay queued until then.": "このチャットの {agent} アカウントは Ghostex から削除されました。続行するにはこのコンピューターのログインを使用してください。待機中のメッセージはそれまでキューに残ります。",
+ "This chat's {agent} account was removed from Ghostex. Use this computer's login, or switch to another account. Waiting messages stay queued until then.": "このチャットの {agent} アカウントは Ghostex から削除されました。このコンピューターのログインを使用するか、別のアカウントに切り替えてください。待機中のメッセージはそれまでキューに残ります。",
+ "This computer's login": "このコンピューターのログイン",
+ "Use login →": "ログインを使用 →",
+ "Use this computer's login": "このコンピューターのログインを使用",
+ "Use this computer’s login or switch accounts to send this.": "このコンピュータのログインを使うか、アカウントを切り替えると送信します。",
+ "Uses Claude Code's own sign-in on this computer.": "このコンピューター上の Claude Code 自身のサインインを使用します。",
+ "Uses Codex's own sign-in on this computer.": "このコンピューター上の Codex 自身のサインインを使用します。",
+ "{account} was removed": "{account} は削除されました"
 }

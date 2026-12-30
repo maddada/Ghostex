@@ -1461,6 +1461,7 @@ pub fn detect_session_chat_terminal_state(
                         Some(found)
                     })
                 };
+            crate::accounts::removed_account::sync_session_if_bound(repository, None, &session);
             if let Some(notice) = notice.as_mut() {
                 crate::session_chat_account_sign_in::enrich_notice(
                     repository, project_id, session_id, notice,
@@ -1673,6 +1674,12 @@ pub fn detect_session_chat_terminal_state(
     // A Hermes approval the gateway waits on gets its choices as buttons (hermes_gateway.rs).
     if agent == Some(SessionChatOptionAgent::Hermes) {
         crate::hermes_gateway::enrich_notice(repository, project_id, session_id, &mut notice);
+    }
+    if matches!(
+        agent,
+        Some(SessionChatOptionAgent::Claude | SessionChatOptionAgent::Codex)
+    ) {
+        crate::accounts::removed_account::sync_session_from_db(repository, project_id, session_id);
     }
     if let Some(notice) = notice.as_mut() {
         crate::session_chat_codex_lock::enrich_notice(repository, project_id, session_id, notice);

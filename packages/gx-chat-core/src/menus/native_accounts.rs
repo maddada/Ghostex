@@ -347,6 +347,9 @@ pub struct PanelOtherAccount {
     pub usage: Vec<PanelUsageBar>,
     pub ready: bool,
     pub action: String,
+    /// True when picking this row switches the chat onto the computer's own login (`useOwnLogin`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_own_login: bool,
 }
 
 /// The session's automatic-continuation settings.
@@ -444,12 +447,13 @@ pub fn native_account_panel(
     let text = |value: &str| account_text(hide_account_emails, value);
     let session = data.and_then(|data| data.session.as_ref());
     // Same gate as SessionAccountsPanel: without a saved account for this provider, offer Add
-    // account.
+    // account — unless this chat is bound to a removed account, in which case the panel stays
+    // open to offer "Use this computer's login" (CDXC:AgentProviders 2026-12-30 Q3646).
     if let (Some(data), Some(session)) = (data, session) {
         let has_registered = data.accounts.iter().any(|account| {
             account.registered && account.provider.as_deref() == session.provider.as_deref()
         });
-        if !has_registered {
+        if !has_registered && !session.account_removed {
             return AccountPanel::NoAccounts { kind: "noAccounts" };
         }
     }
@@ -515,7 +519,7 @@ pub fn native_account_panel(
     // Its account keeps its chats apart: gxserver refuses every other one.
     let stays = data.accounts.iter().any(|a| offered(&a))
         && data.accounts.iter().filter(offered).all(|a| a.refuses_chat);
-    let others: Vec<PanelOtherAccount> = data
+    let mut others: Vec<PanelOtherAccount> = data
         .accounts
         .iter()
         .filter(offered)
@@ -542,9 +546,74 @@ pub fn native_account_panel(
                     "Reconnect"
                 }
                 .to_string(),
+                use_own_login: false,
             }
         })
         .collect();
+    let has_other_accounts = !others.is_empty();
+    if session.account_removed {
+        let cli_detail = match session.provider.as_deref() {
+            Some("codex") => "Uses Codex's own sign-in on this computer.",
+            _ => "Uses Claude Code's own sign-in on this computer.",
+        };
+        others.insert(
+            0,
+            PanelOtherAccount {
+                identity: AccountIdentity {
+                    provider: session.provider.clone(),
+                    figures: Vec::new(),
+                },
+                id: None,
+                name: "This computer's login".to_string(),
+                detail: Some(cli_detail.to_string()),
+                email: None,
+                usage_error: None,
+                usage: Vec::new(),
+                ready: true,
+                action: "Use login \u{2192}".to_string(),
+                use_own_login: true,
+            },
+        );
+    }
+    let current_identity = current.map(identity).or_else(|| {
+        session.account_removed.then(|| AccountIdentity {
+            provider: session.provider.clone(),
+            figures: Vec::new(),
+        })
+    });
+    let current_name = if let Some(account) = current {
+        account
+            .name
+            .as_str()
+            .chars()
+            .next()
+            .map(|_| account.name.as_str())
+            .unwrap_or("Choose an account")
+    } else if session.account_removed {
+        session
+            .removed_account_name
+            .as_deref()
+            .unwrap_or("Removed account")
+    } else {
+        "Choose an account"
+    };
+    let current_problem = current
+        .and_then(|account| current_account_problem(account, now_ms))
+        .map(|problem| PanelProblem {
+            message: text(&problem.message),
+            action: problem.action,
+        })
+        .or_else(|| {
+            session.account_removed.then(|| PanelProblem {
+                message: if has_other_accounts {
+                    "Removed from Ghostex. Use this computer's login, or switch to another account."
+                } else {
+                    "Removed from Ghostex. Use this computer's login, or add an account in Settings."
+                }
+                .to_string(),
+                action: None,
+            })
+        });
     body(
         None,
         Some(PanelSession {
@@ -552,13 +621,8 @@ pub fn native_account_panel(
                 .recovery
                 .as_ref()
                 .map(|recovery| panel_recovery(recovery, hide_account_emails, chat_context)),
-            current: current.map(identity),
-            name: text(
-                current
-                    .map(|account| account.name.as_str())
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or("Choose an account"),
-            ),
+            current: current_identity,
+            name: text(current_name),
             email: current.and_then(|account| {
                 account
                     .email
@@ -568,18 +632,13 @@ pub fn native_account_panel(
             }),
             account_id: current.and_then(|account| account.id.clone()),
             active_label: current.map(|_| "Active".to_string()),
-            problem: current
-                .and_then(|account| current_account_problem(account, now_ms))
-                .map(|problem| PanelProblem {
-                    message: text(&problem.message),
-                    action: problem.action,
-                }),
+            problem: current_problem,
             usage: current
                 .map(|account| panel_usage_bars(account, now_ms))
                 .unwrap_or_default(),
-            switch_heading: if current.is_some() && stays {
+            switch_heading: if stays && !session.account_removed {
                 "This chat stays on its account"
-            } else if current.is_some() {
+            } else if current.is_some() || session.account_removed {
                 "Switch account"
             } else {
                 "Accounts"
@@ -624,6 +683,8 @@ pub struct AccountSwitchCard {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchRetry {
     pub account_id: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub use_own_login: bool,
     pub busy: bool,
 }
 
@@ -654,12 +715,26 @@ pub fn native_account_switch_card(
     relabel(&mut card.from);
     relabel(&mut card.to);
     card.failure = card.failure.as_deref().map(text);
-    let retry = match (&progress.to_account_id, progress.phase.as_str()) {
-        (Some(account_id), "failed") if !account_id.is_empty() => Some(SwitchRetry {
-            account_id: account_id.clone(),
-            busy,
-        }),
-        _ => None,
+    let retry = if progress.phase == "failed" {
+        if progress.to_own_login {
+            Some(SwitchRetry {
+                account_id: String::new(),
+                use_own_login: true,
+                busy,
+            })
+        } else {
+            progress
+                .to_account_id
+                .as_ref()
+                .filter(|id| !id.is_empty())
+                .map(|account_id| SwitchRetry {
+                    account_id: account_id.clone(),
+                    use_own_login: false,
+                    busy,
+                })
+        }
+    } else {
+        None
     };
     Some(AccountSwitchCard {
         card,
@@ -1044,5 +1119,79 @@ mod tests {
             !message.as_str().unwrap().contains("someone@example.com"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn removed_account_panel_stays_open_with_zero_saved_accounts_and_offers_computer_login() {
+        let accounts = AccountsState::from_value(&json!({
+            "accounts": [],
+            "session": {
+                "provider": "claude",
+                "accountId": "claude:removed",
+                "accountRemoved": true,
+                "removedAccountName": "work@example.com",
+                "policy": { "enabled": true, "atLimit": "switch", "priority": "leastUsed" },
+                "override": null
+            }
+        }));
+        let panel = serde_json::to_value(native_account_panel(
+            Some(&accounts),
+            None,
+            false,
+            true,
+            &crate::ChatContext::default(),
+        ))
+        .unwrap();
+        assert_eq!(panel["kind"], "panel");
+        let session = &panel["session"];
+        assert!(
+            !session["name"]
+                .as_str()
+                .unwrap()
+                .contains("work@example.com"),
+            "Hide emails must mask removedAccountName: {}",
+            session["name"]
+        );
+        assert_eq!(session["activeLabel"], Value::Null);
+        assert_eq!(
+            session["problem"]["message"],
+            "Removed from Ghostex. Use this computer's login, or add an account in Settings."
+        );
+        let others = session["others"].as_array().unwrap();
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0]["name"], "This computer's login");
+        assert_eq!(others[0]["useOwnLogin"], true);
+        assert_eq!(others[0]["action"], "Use login \u{2192}");
+
+        // Broadcast mode hides the removed account's real name.
+        let unnamed = accounts.unnamed();
+        assert_eq!(
+            unnamed.session.unwrap().removed_account_name.as_deref(),
+            Some("Removed account")
+        );
+    }
+
+    #[test]
+    fn switch_card_for_computer_login_labels_target_and_retries_without_account_id() {
+        let progress = SwitchProgress::from_value(&json!({
+            "id": "sw-own",
+            "provider": "claude",
+            "source": "manual",
+            "phase": "failed",
+            "fromAccountId": "claude:removed",
+            "fromAccountName": "Work",
+            "toAccountId": null,
+            "toOwnLogin": true,
+            "updatedAt": "2026-12-30T10:00:00.000Z",
+            "reason": "Could not restart."
+        }))
+        .unwrap();
+        let card = native_account_switch_card(&progress, None, None, false, false, false, NOW)
+            .expect("switch card");
+        assert_eq!(card.card.from.label, "Work");
+        assert_eq!(card.card.to.label, "This computer's login");
+        let retry = card.retry.expect("retry");
+        assert!(retry.use_own_login);
+        assert!(retry.account_id.is_empty());
     }
 }
