@@ -1184,6 +1184,10 @@ fn build_session(
     if row.gbots_main {
         details.insert("gbotsMain".to_string(), Value::Bool(true));
     }
+    if row.gbots_opened_by_user {
+        let created = row.timing.created_ms.unwrap_or_default();
+        details.insert("gbotsUserOpenedMs".to_string(), Value::from(created));
+    }
     if let Some((text, at)) = &row.gbots_last_message {
         details.insert("gbotsLastMessage".to_string(), Value::String(text.clone()));
         if let Some(at) = at {

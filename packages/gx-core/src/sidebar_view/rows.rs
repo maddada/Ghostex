@@ -469,6 +469,11 @@ pub(crate) fn session_row(
         named_by_computer: false,
         is_gbots_chat: session.gbots_chat.is_some(),
         opened_by_chief,
+        // A computer that names no opener predates the others: the user opened it.
+        gbots_opened_by_user: session
+            .gbots_chat
+            .as_ref()
+            .is_some_and(|chat| matches!(chat.opened_by.as_str(), "" | "user")),
         gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
         gbots_last_message: session
             .gbots_chat
