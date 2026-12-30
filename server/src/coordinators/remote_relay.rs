@@ -118,6 +118,11 @@ pub(crate) fn started_by_peer_coordinator(
 
 /// The card this computer would relay for `session` now, when it waits on one.
 pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
+    card_and_turn(session).0
+}
+
+/// [`peer_thread_card`], and whether the turn of the session's agent is over.
+pub(super) fn card_and_turn(session: &Value) -> (Option<Value>, bool) {
     let state = classify_thread_session(
         Some(session),
         ThreadProgress {
@@ -127,9 +132,10 @@ pub(crate) fn peer_thread_card(session: &Value) -> Option<Value> {
         &crate::presentation::now_iso(),
         false,
     );
-    (state == ThreadState::Waiting)
+    let card = (state == ThreadState::Waiting)
         .then(|| super::relay::relay_card(session))
-        .flatten()
+        .flatten();
+    (card, state == ThreadState::Finished)
 }
 
 /*

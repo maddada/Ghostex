@@ -49,22 +49,33 @@ pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &s
     if !follows_screen_of(&thread) {
         return;
     }
-    let screen = crate::session_chat_options::cached_session_chat_screen_state(
-        state, project_id, session_id,
-    );
-    let answered = follow_reading(state, &thread, &screen);
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let (read, news, answered) = {
+        // A reading looked up before a newer one must not be written down after it.
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let screen = crate::session_chat_options::cached_session_chat_screen_state(
+            state, project_id, session_id,
+        );
+        let (news, answered) = note_reading(state, &thread, &screen);
+        (screen.read, news, answered)
+    };
+    if news {
+        show_session(state, &thread);
+        thread_card_changed();
+    }
     // Last: the lists know by now what is asked instead.
-    if let (Some((read_at, true)), false) = (screen.read, answered) {
+    if let (Some((read_at, true)), false) = (read, answered) {
         over_approvals::note_screen_read(project_id, session_id, read_at);
     }
 }
 
-/// The lists follow `screen`, the last reading; `true` while it shows a prompt that was answered.
-fn follow_reading(
+/// Takes over `screen`, the last reading: whether the lists have to follow, and whether it shows a
+/// prompt that was answered.
+fn note_reading(
     state: &AppState,
     thread: &SessionKey,
     screen: &CachedSessionChatScreenState,
-) -> bool {
+) -> (bool, bool) {
     let read = screen.read;
     let wait = ThreadScreenWait::from_screen(
         screen.notice.as_ref(),
@@ -80,7 +91,7 @@ fn follow_reading(
     }
     // A reading that failed does not say that nothing is asked.
     if wait.is_none() && read.is_some_and(|(_, whole)| !whole) {
-        return false;
+        return (false, false);
     }
     let answered = (wait.as_ref()).is_some_and(|wait| wait.is_answered(thread));
     if answered {
@@ -97,12 +108,7 @@ fn follow_reading(
         asks || before.is_some() != waits
             || before.as_ref().is_some_and(ThreadScreenWait::is_question)
     });
-    if !news && !ended {
-        return answered;
-    }
-    show_session(state, thread);
-    thread_card_changed();
-    answered
+    (news || ended, answered)
 }
 
 /// Of requests made at the same time the terminal asks the first and the stored card is the last:

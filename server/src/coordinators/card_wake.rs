@@ -47,7 +47,8 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
     let news = {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         stored_session(state, thread).is_some_and(|session| {
-            show_card(&thread_key, super::peer_thread_card(&session).as_ref())
+            let (card, turn_is_over) = super::remote_relay::card_and_turn(&session);
+            show_card(&thread_key, card.as_ref(), turn_is_over)
         })
     };
     // Not while the others wait: sending can wait for a pass that holds the panels.
@@ -62,9 +63,10 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
 pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, read: Option<Value>) {
     let card = (read.as_ref()).and_then(|read| read.get("card").filter(|card| card.is_object()));
     let card = card.cloned();
+    let turn_is_over = (read.as_ref()).is_some_and(|read| read["state"] == "finished");
     // First: a pass that starts after this must not find the old card in the last read.
     super::note_remote_thread_read(thread, read);
-    if show_card(thread, card.as_ref()) {
+    if show_card(thread, card.as_ref(), turn_is_over) {
         send_lists(state, thread);
     }
 }

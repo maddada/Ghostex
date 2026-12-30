@@ -411,6 +411,8 @@ struct ThreadRelay {
     /// The card the thread itself last said it shows (`None`: none), and when that changed: the truth
     /// for every list and every pass that began before.
     shown: Option<(i64, Option<Value>)>,
+    /// Whether its agent's turn was over when the thread last said so, as after a Deny.
+    turn_is_over: bool,
     /// When a pass last listed the thread.
     listed_ms: i64,
 }
@@ -427,8 +429,9 @@ const WHOSE: [&str; 7] = [
 ];
 
 /// A thread's row, made while it waited on a card, after that card: nothing waits on the user.
-pub(super) fn goes_on(row: &mut Map<String, Value>) {
-    row.insert("state".into(), json!("working"));
+pub(super) fn goes_on(row: &mut Map<String, Value>, turn_is_over: bool) {
+    let state = if turn_is_over { "finished" } else { "working" };
+    row.insert("state".into(), json!(state));
     row.insert("waitNeedsUser".into(), json!(false));
     row.insert("needsApproval".into(), json!(false));
 }
@@ -648,7 +651,7 @@ pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
         let asked = current.is_some();
         let current = relay.current(current, read_from);
         if asked && current.is_none() && !relay.waits() {
-            goes_on(object);
+            goes_on(object, relay.turn_is_over);
         }
         let current_key = key_of(current.as_ref()).map(str::to_string);
         relay.end_unless(current_key.as_deref(), now);
@@ -678,12 +681,12 @@ pub fn track_approvals(rows: &mut [Value], read_from: i64) -> Value {
 
 /// `thread` shows the card `current` now, or none. The lists built before follow it from then on
 /// ([`since`]); `false` when it is nothing to them.
-pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>) -> bool {
-    relays()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get_mut(thread)
-        .is_some_and(|relay| relay.show(current, now_ms()))
+pub(super) fn show_card(thread: &RelayKey, current: Option<&Value>, turn_is_over: bool) -> bool {
+    let mut relays = relays().lock().unwrap_or_else(PoisonError::into_inner);
+    relays.get_mut(thread).is_some_and(|relay| {
+        relay.turn_is_over = turn_is_over;
+        relay.show(current, now_ms())
+    })
 }
 
 /// The thread a row or a card of a coordinator's lists is about.
@@ -708,6 +711,7 @@ pub(super) struct Since {
     pub next: Option<Value>,
     /// The thread waits on another card, which may not be listed yet.
     pub waits: bool,
+    pub turn_is_over: bool,
 }
 
 /// What became of `card`, open in a list built earlier; `None` while it is still asked.
@@ -734,6 +738,7 @@ pub(super) fn since(card: &Value) -> Option<Since> {
         }),
         next: relay.live.as_ref().map(|live| live.card.clone()),
         waits: relay.waits(),
+        turn_is_over: relay.turn_is_over,
     })
 }
 
