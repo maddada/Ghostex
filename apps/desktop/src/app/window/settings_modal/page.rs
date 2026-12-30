@@ -504,7 +504,7 @@ fn settings_page_with(
     };
     pinned_page(
         pinned,
-        header,
+        header.into_any_element(),
         header_top(titled),
         scroll.into_any_element(),
     )
