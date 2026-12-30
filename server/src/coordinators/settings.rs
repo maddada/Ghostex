@@ -384,8 +384,6 @@ fn read_view(
     }))
 }
 
-/// Saves `setup` as the shared setup, keeping what the page does not change (the
-/// accounts the old interview named).
 /// `/api/readCoordinatorShape`: only what decides which rows the page has. The desktop asks it by
 /// itself before the page was ever opened, so it reads no agent, model or coordinator, and names no
 /// computer.
@@ -409,6 +407,8 @@ fn shape_of(stored: Option<&Value>, computers: &[Value]) -> Value {
     })
 }
 
+/// Saves `setup` as the shared setup, keeping what the page does not change (the
+/// accounts the old interview named).
 fn save(db: &Connection, setup: &mut Setup) -> Result<(), DomainStateError> {
     if setup.low != "own" {
         setup.rule = rule_for(
