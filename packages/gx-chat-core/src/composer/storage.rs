@@ -39,9 +39,6 @@ pub const VERBOSE_STORE: &str = "verbose";
 /// The per-session Normal record (`"1"` Normal, `"0"` Detailed, absent follows Default to Detailed
 /// view): with `summary` and `verbose` it is the chat's one view level (transcript/view_level.rs).
 pub const SIMPLE_STORE: &str = "simple";
-/// The per-session Quiet View choice from the chat's View menu (`"1"` on, `"0"` off, absent
-/// follows the default; `transcript/quiet_view.rs`).
-pub const QUIET_VIEW_STORE: &str = "quietView";
 /// When each view record was picked and whether the session's computer has the pick
 /// (`transcript/view_sync.rs`).
 pub const VIEW_SYNC_STORE: &str = "viewSync";
@@ -258,14 +255,6 @@ pub fn draft_key(session_key: &str) -> crate::event::StorageKey {
 pub fn summary_key(session_key: &str) -> crate::event::StorageKey {
     crate::event::StorageKey {
         store: SUMMARY_STORE.to_string(),
-        suffix: session_key.to_string(),
-    }
-}
-
-/// `ghostex.sessionChat.quietView.<sessionKey>`.
-pub fn quiet_view_key(session_key: &str) -> crate::event::StorageKey {
-    crate::event::StorageKey {
-        store: QUIET_VIEW_STORE.to_string(),
         suffix: session_key.to_string(),
     }
 }

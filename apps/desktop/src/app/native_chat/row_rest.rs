@@ -221,7 +221,7 @@ impl NativeChatView {
             let own = this.board.done_hovered.as_ref() == Some(&name);
             if *on != own {
                 this.board.done_hovered = on.then(|| name.clone());
-                this.notify_composer(cx);
+                this.notify_inbox(cx);
             }
         })
     }

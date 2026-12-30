@@ -10,7 +10,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::UpdatesTab;
-use super::go_back::{RELEASES_URL, muted};
+use super::this_version::{RELEASES_URL, muted};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, div};
 
 impl UpdatesTab {

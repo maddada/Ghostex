@@ -63,6 +63,21 @@ pub(super) fn skill_agents(status: Option<&Value>, skill_name: &str) -> Vec<Skil
         .unwrap_or_default()
 }
 
+/// Lined up under the row's label: past its status dot, gaps and 32px icon.
+pub(super) fn agent_lines(lines: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .w_full()
+        .pl(px(20.0 + 6.0 + 24.0 + 32.0 + 24.0))
+        .pr(px(20.0))
+        .pb(px(10.0))
+        .mt(px(-4.0))
+        .children(lines)
+        .into_any_element()
+}
+
+/// The height of an agent's line.
+pub(super) const AGENT_LINE: f32 = 30.0;
+
 impl IntegrationsTab {
     /// The agent lines under `skill`'s row, from the shown computer's last answer; none while the
     /// skill isn't installed or the answer has no agents.
@@ -75,6 +90,9 @@ impl IntegrationsTab {
     ) -> Option<AnyElement> {
         if !installed {
             return None;
+        }
+        if self.skills_coming() {
+            return self.agent_lines_to_come(p, cx);
         }
         let agents = skill_agents(self.remote.status.as_ref(), &skill.skill_name);
         if agents.is_empty() {
@@ -112,7 +130,7 @@ impl IntegrationsTab {
             });
             h_flex()
                 .w_full()
-                .min_h(px(30.0))
+                .min_h(px(AGENT_LINE))
                 .gap(px(8.0))
                 .items_center()
                 .children(agent.icon.map(|icon| {
@@ -138,26 +156,18 @@ impl IntegrationsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child(if agent.can_see {
-                            "Installed"
-                        } else {
-                            "Can't see it"
-                        }),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            if agent.can_see {
+                                "Installed"
+                            } else {
+                                "Can't see it"
+                            },
+                        )),
                 )
                 .children(fix)
                 .into_any_element()
         });
-        // Lined up under the row's label: past its status dot, gaps and 32px icon.
-        Some(
-            v_flex()
-                .w_full()
-                .pl(px(20.0 + 6.0 + 24.0 + 32.0 + 24.0))
-                .pr(px(20.0))
-                .pb(px(10.0))
-                .mt(px(-4.0))
-                .children(lines)
-                .into_any_element(),
-        )
+        Some(agent_lines(lines.collect()))
     }
 
     /// Fix: links the skill into the agent's skills folder on the shown computer, then reads its
@@ -171,16 +181,18 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) {
         self.remote.busy_skill = Some(format!("{skill_name}:{agent_id}"));
+        let failed = ghostex_i18n::tr_args("{name} not fixed", &[("name", &skill_label)]);
         self.remote_request(
             json!({ "action": "linkSkill", "skillName": skill_name, "agentId": agent_id }),
+            Some(failed.clone()),
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match page.remote.error.take() {
-                    Some(error) => ("warning", format!("{skill_label} not fixed"), error),
+                    Some(error) => ("warning", failed, error),
                     None => (
                         "success",
-                        format!("{skill_label} fixed"),
-                        format!("{agent_name} can see it now."),
+                        ghostex_i18n::tr_args("{name} fixed", &[("name", &skill_label)]),
+                        ghostex_i18n::tr_args("{agent} can see it now.", &[("agent", &agent_name)]),
                     ),
                 };
                 page.store

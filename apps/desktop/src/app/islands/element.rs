@@ -213,6 +213,14 @@ impl IslandsStage {
         let sliding = self.scene.sliding() || self.scene.resizing();
         let coming = self.coming(&frame, window, cx);
         self.pictures.borrow_mut().begin(sliding, focused, &coming);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let held = self.held.is_some() || self.scene.dragging();
+            let back = !self.scene.in_overview();
+            self.pictures
+                .borrow_mut()
+                .zoomed(frame.overview, held, back, focused);
+        }
         for island in &frame.islands {
             strip = strip.children(self.island(island, &frame, window, cx));
         }
@@ -331,7 +339,7 @@ impl IslandsStage {
                 let look = self.bar_look(tile, cx);
                 let bar = || {
                     let bar = div().w(whole.width).h(whole.height);
-                    self.bar(bar, content.w, tile, window, cx)
+                    self.bar(bar, content.w, false, tile, window, cx)
                         .into_any_element()
                 };
                 let mut pictures = self.pictures.borrow_mut();
@@ -389,6 +397,8 @@ impl IslandsStage {
             .overflow_hidden()
             .child(at(place).child(view))
         });
+        // Where not every island is a picture, one without has a card with all it says.
+        let pictured = PICTURED || self.pictures.borrow().has(id);
         let small = self.face(id).filter(|_| PICTURED && scale != 1.0);
         let stand_in = small.and_then(|face| {
             let drawn = self.pictures.borrow().has(id);
@@ -449,13 +459,15 @@ impl IslandsStage {
                         let cut = under > 0.0;
                         let (x, y) = if cut { (0.0, 0.0) } else { (slid + past, -1.0) };
                         let bar = bar.left(px(x)).top(px(y)).w(px(room));
-                        let bar = self.bar(bar, room, tile, window, cx);
+                        let touches_top =
+                            island.whole && !island.closing && self.touches_top(tile.id);
+                        let bar = self.bar(bar, room, touches_top, tile, window, cx);
                         let place = Rect::new(slid + past, -1.0, room, bar_height);
                         body.child(match cut {
                             true => at(place).overflow_hidden().child(bar).into_any_element(),
                             false => bar.into_any_element(),
                         })
-                    } else if !PICTURED {
+                    } else if !pictured {
                         // The bar goes as the card comes, which has all it says.
                         let out = smoothstep(0.0, 0.5, frame.overview);
                         let place = at(Rect::new(slid, -1.0, rect.w, rect.h));

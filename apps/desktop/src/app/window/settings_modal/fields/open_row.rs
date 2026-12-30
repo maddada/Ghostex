@@ -3,6 +3,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, settings_icon};
+use super::steady::skeleton;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -13,9 +14,14 @@ use gpui_component::{h_flex, v_flex};
 pub(crate) struct OpenRow {
     pub(crate) icon: Option<AnyElement>,
     pub(crate) title: String,
+    /// The title is an app's or an agent's own name, or translated already: it stays as it is.
+    pub(crate) named: bool,
     pub(crate) detail: Option<String>,
     /// How it stands, in one or two words.
     pub(crate) value: Option<String>,
+    /// `value` is only its likely one: a skeleton of its size stands there until an answer brings
+    /// the real one (fields/steady.rs).
+    pub(crate) coming: bool,
 }
 
 pub(crate) fn settings_open_row<V: 'static>(
@@ -37,6 +43,10 @@ fn open_row_bound(
     let hover = hsla(p.raised_hover);
     let shown =
         |text: String| crate::app::screenshot_mode::masked_string(tr_text(text).to_string());
+    let title = match row.named {
+        true => row.title,
+        false => tr_text(row.title).to_string(),
+    };
     h_flex()
         .id(id)
         .w_full()
@@ -48,7 +58,7 @@ fn open_row_bound(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .role(gpui::Role::Button)
-        .aria_label(tr_text(row.title.clone()))
+        .aria_label(title.clone())
         .on_bound_press(open)
         .children(row.icon.map(|icon| {
             div()
@@ -69,7 +79,7 @@ fn open_row_bound(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(shown(row.title)),
+                        .child(crate::app::screenshot_mode::masked_string(title)),
                 )
                 .children(
                     row.detail
@@ -85,12 +95,16 @@ fn open_row_bound(
                 ),
         )
         .children(row.value.filter(|value| !value.is_empty()).map(|value| {
-            div()
+            let value = div()
                 .flex_shrink_0()
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .whitespace_nowrap()
-                .child(shown(value))
+                .child(shown(value));
+            match row.coming {
+                true => skeleton(p, value).flex_shrink_0(),
+                false => value,
+            }
         }))
         .child(settings_icon("modals/settings/chevron-right.svg", 16.0, p.muted).flex_shrink_0())
         .into_any_element()

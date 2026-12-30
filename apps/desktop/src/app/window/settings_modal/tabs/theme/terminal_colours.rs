@@ -58,6 +58,7 @@ impl ThemeTab {
                 ),
                 Some(reset_key::<Self>("terminalGhosttyTheme")),
                 &options,
+                Some(GHOSTTY_THEME_UNMANAGED_VALUE),
                 &shown_value,
                 palette_dark_dropdown,
                 |page: &mut Self, next, _window, cx| {
@@ -89,6 +90,7 @@ impl ThemeTab {
                 ),
                 Some(reset_key::<Self>("terminalGhosttyLightTheme")),
                 &options,
+                None,
                 &current,
                 palette_light_dropdown,
                 |page: &mut Self, next, _window, cx| {

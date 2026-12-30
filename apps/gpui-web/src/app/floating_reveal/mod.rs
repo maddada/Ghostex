@@ -97,6 +97,11 @@ impl GhostexGpuiApp {
         self.sidebar_hidden_for_narrow_window && self.web_reveal.open && self.web_reveal.held
     }
 
+    /// Whether the hidden sidebar is currently floating out over the work area.
+    pub(crate) fn web_floating_reveal_open(&self) -> bool {
+        self.web_reveal.open
+    }
+
     /// The sidebar button in a narrow window. A panel the pointer floated out stays then.
     pub(crate) fn web_toggle_narrow_sidebar(&mut self, cx: &mut Context<Self>) {
         if self.web_narrow_sidebar_open() {

@@ -68,10 +68,17 @@ pub(crate) fn start(cx: &mut gpui::App) {
 
     cx.spawn(async move |cx| {
         while let Some(scale) = receiver.next().await {
+            let before = detected_scale().and_then(|detected| detected.automatic);
             note_live_automatic_scale(scale);
-            cx.update(|_| {
+            cx.update(|cx| {
                 if !gpui_platform::set_x11_scale_factor(scale) {
                     log::warn!("Display scale: no X11 client took the new scale {scale}");
+                }
+                // Capture's button and prompt box keep their frames in points of their own.
+                if let Some(before) = before {
+                    for app in crate::app::workspace_windows::workspace_window_apps() {
+                        app.update(cx, |app, cx| app.zoom_ghostex_capture(scale / before, cx));
+                    }
                 }
             });
         }
