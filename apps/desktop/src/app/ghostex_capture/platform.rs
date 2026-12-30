@@ -14,6 +14,10 @@ use gpui::{Bounds, Pixels, Point, point, px};
 /// A native window reference: the NSView on macOS, the HWND on Windows, the X11 window id on Linux.
 pub(crate) type NativeWindow = usize;
 
+/// The button's title, for the window manager: nothing shows it.
+#[cfg(target_os = "linux")]
+pub(crate) const BUTTON_TITLE: &str = "Ghostex Capture";
+
 /// What the windows of an area picture are called, with the screen's number after it.
 #[cfg(target_os = "linux")]
 pub(crate) const AREA_TITLE: &str = "Ghostex Capture, screen ";

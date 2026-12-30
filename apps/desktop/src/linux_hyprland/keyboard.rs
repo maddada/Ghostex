@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{instance_directory, running_on_hyprland, send_request};
-use crate::app::ghostex_capture::platform::AREA_TITLE;
+use crate::app::ghostex_capture::platform::BUTTON_TITLE;
 use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLES};
 
 /// The address of the window that had the keyboard before the card.
@@ -38,6 +38,41 @@ fn focus(directory: &PathBuf, window: &str) {
     if !send_request(directory, &lua).is_ok_and(|answer| answer.trim() == "ok") {
         let _ = send_request(directory, &format!("dispatch focuswindow {window}"));
     }
+}
+
+/// Hey Ghostex's windows, Capture's button and its area pictures, whose titles begin with the button's.
+fn takes_no_typing(title: &str) -> bool {
+    TITLES.contains(&title) || title.starts_with(BUTTON_TITLE)
+}
+
+/// The address of the window used last of those that take typing, on a workspace that is shown.
+fn last_used(directory: &PathBuf) -> Option<String> {
+    let read = |what: &str| -> Option<Value> {
+        serde_json::from_str(&send_request(directory, what).ok()?).ok()
+    };
+    let (clients, monitors) = (read("j/clients")?, read("j/monitors")?);
+    let shown: Vec<_> = monitors
+        .as_array()?
+        .iter()
+        .map(|monitor| &monitor["activeWorkspace"]["id"])
+        .collect();
+    clients
+        .as_array()?
+        .iter()
+        .filter(|window| {
+            window["mapped"] == true
+                && window["hidden"] == false
+                && shown.contains(&&window["workspace"]["id"])
+                && !window["title"].as_str().is_some_and(takes_no_typing)
+        })
+        .filter_map(|window| {
+            let used = window["focusHistoryID"]
+                .as_i64()
+                .filter(|used| *used >= 0)?;
+            Some((used, window["address"].as_str()?))
+        })
+        .min_by_key(|(used, _)| *used)
+        .map(|(_, address)| address.to_string())
 }
 
 fn is_last(request: u64) -> bool {
@@ -82,9 +117,8 @@ fn take_for(directory: &PathBuf, request: u64, title: &str, tries: u32) {
             return;
         }
         // A click on one of the pen's pictures of the screens gave it to that.
-        if let Some((_, address)) = front.filter(|(title, _)| {
-            !TITLES.contains(&title.as_str()) && !title.starts_with(AREA_TITLE)
-        }) && let Ok(mut before) = BEFORE.lock()
+        if let Some((_, address)) = front.filter(|(title, _)| !takes_no_typing(title))
+            && let Ok(mut before) = BEFORE.lock()
         {
             *before = Some(address);
         }
@@ -136,6 +170,9 @@ pub(crate) fn give_back() {
 
 /// After an area picture, whose windows close with a key or a click of the user's. They may be gone
 /// before Hyprland answers, and what it gave the keyboard to by itself doesn't count.
+///
+/// CDXC:GhostexCapture 2026-12-30 WHY:
+/// The app from before can have closed while the picture was open. Hyprland then chooses, and with the mouse over Capture's button it chose that, where typing went nowhere. The window used last gets it then.
 pub(crate) fn give_back_after_area() {
     start(|directory, request| {
         if !is_last(request) {
@@ -144,6 +181,17 @@ pub(crate) fn give_back_after_area() {
         let before = BEFORE.lock().ok().and_then(|mut before| before.take());
         if let Some(address) = before {
             focus(&directory, &format!("address:{address}"));
+        }
+        for wait in [100, 300] {
+            std::thread::sleep(Duration::from_millis(wait));
+            if !is_last(request) {
+                return;
+            }
+            if active(&directory).is_some_and(|(title, _)| title.starts_with(BUTTON_TITLE))
+                && let Some(address) = last_used(&directory)
+            {
+                focus(&directory, &format!("address:{address}"));
+            }
         }
     });
 }

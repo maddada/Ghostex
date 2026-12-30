@@ -164,7 +164,7 @@ impl GhostexGpuiApp {
                     crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
                     // Hyprland is told which window it is by this (usable_areas.rs `OwnWindow`).
                     #[cfg(target_os = "linux")]
-                    window.set_window_title("Ghostex Capture");
+                    window.set_window_title(platform::BUTTON_TITLE);
                     cx.new(|cx| CaptureIconView {
                         _observe: match observed.upgrade() {
                             Some(app) => cx.observe(&app, |_, _, cx| cx.notify()),
