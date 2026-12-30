@@ -174,7 +174,7 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
             // The request was allowed, but the chat still asks, or stops only later: say so.
             if let Some(toast) = crate::questions::approval_why::still_asks(result) {
                 // "Saved, it stops once its agent is ready" is told too, but keeps the label.
-                let stops = result.get("stopped") == Some(&Value::Bool(true));
+                let stops = result["stopped"] == true;
                 if let Some(pending) = state.questions.pending_approval.as_mut().filter(|_| !stops)
                 {
                     pending.label = "Allow".to_string();
