@@ -9,7 +9,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
-use super::model::status_summary;
+use super::model::{StatusSummary, status_summary};
 use super::rows::{Line, Row, RowIcon, plain_title, price_block, row_info};
 use super::{CloudBoxesTab, homepage_link};
 use ghostex_gx_protocol::cloud_box::{
@@ -116,24 +116,7 @@ impl CloudBoxesTab {
                     &[("error", error)],
                 )
             });
-        // Rows from before wait for a read that works: the line over them says so, with the button
-        // beside it.
-        let retry = failed.is_some().then(|| {
-            settings_button(
-                p,
-                "cloud-providers-retry",
-                "Try Again",
-                None,
-                ButtonVariant::Outline,
-                self.cloud.loading.contains("providers"),
-                None,
-                |page: &mut Self, _window, cx| {
-                    page.cloud.regroup = true;
-                    page.refresh_all(cx);
-                },
-                cx,
-            )
-        });
+        let mut agentbox_failed = false;
         let mut rest = Vec::new();
         let mut rest_count = 0;
         for (id, label) in services {
@@ -155,6 +138,7 @@ impl CloudBoxesTab {
             }
             let row = if id == "agentbox" {
                 let summary = status_summary(self.status.as_ref());
+                agentbox_failed = self.agentbox_check_failed(&summary);
                 self.status_row(p, &summary, window, cx)
             } else {
                 self.cloud_provider_row(p, id, label, window, cx)
@@ -172,6 +156,24 @@ impl CloudBoxesTab {
             rows.push(self.rest_heading(p, rest_count, groups.rest_open, searching, cx));
             rows.extend(rest);
         }
+        // Rows from before wait for a read that works: the line over them says so, with the button
+        // beside it. AgentBox says it in its row.
+        let retry = (failed.is_some() || agentbox_failed).then(|| {
+            settings_button(
+                p,
+                "cloud-providers-retry",
+                "Try Again",
+                None,
+                ButtonVariant::Outline,
+                self.cloud.loading.contains("providers") || self.status_loading,
+                None,
+                |page: &mut Self, _window, cx| {
+                    page.cloud.regroup = true;
+                    page.refresh_all(cx);
+                },
+                cx,
+            )
+        });
         let (title, description) = if pick {
             ("Pick a service", "You can connect more than one.")
         } else {
@@ -195,6 +197,11 @@ impl CloudBoxesTab {
         let description = failed.map_or_else(|| description.into(), SharedString::from);
         settings_section(p, title, Some(description), actions, rows)
             .map(IntoElement::into_any_element)
+    }
+
+    /// Whether AgentBox's last check failed: gxserver didn't answer, or AgentBox reported it.
+    pub(super) fn agentbox_check_failed(&self, summary: &StatusSummary) -> bool {
+        self.status_error.is_some() || (summary.installed == Some(true) && summary.error.is_some())
     }
 
     /// The services of the page, in order.

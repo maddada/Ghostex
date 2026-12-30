@@ -359,6 +359,31 @@ fn what_an_earlier_visit_knew_waits_for_a_read_that_works(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_failed_check_of_agentbox_alone_can_be_tried_again(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let read = "agentbox status";
+    let failed = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, _| {
+            page.agentbox_check_failed(&status_summary(page.status.as_ref()))
+        })
+    };
+    assert!(!failed(cx), "it is still on its way");
+    requests.answer(read, Err("no answer".to_string()), cx);
+    assert!(failed(cx));
+
+    let status = |error: Value| Ok(json!({ "supported": true, "installed": true, "error": error }));
+    page.update(cx, |page, cx| page.refresh_all(cx));
+    requests.answer(read, status(Value::Null), cx);
+    assert!(!failed(cx));
+    page.update(cx, |page, cx| page.refresh_all(cx));
+    requests.answer(read, status(json!("no answer")), cx);
+    assert!(failed(cx), "it answered that its own check failed");
+}
+
+#[gpui::test]
 fn a_first_visit_waits_in_the_shape_of_the_last_one(cx: &mut TestAppContext) {
     let (store, host) = settings(cx);
     let cx = cx.add_empty_window();
