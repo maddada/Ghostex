@@ -255,6 +255,8 @@ pub struct DockInputs {
     threads: u64,
     held_threads: Option<crate::document::SharedValue>,
     own_work: crate::state::Stamped<Option<Value>>,
+    /// Which questions the chat box answers now (`questions::box_answers::mark_rows`).
+    in_box: crate::state::Stamped<crate::questions::box_answers::InBox>,
     needs_you: Option<Value>,
     askers: crate::state::Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
@@ -340,6 +342,7 @@ impl DockInputs {
             threads: state.session.coordinator_threads.stamp(),
             held_threads: (*state.session.coordinator_threads).clone(),
             own_work: state.session.session_work.clone(),
+            in_box: state.composer.in_box.clone(),
             needs_you: state.session.needs_you.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
@@ -412,6 +415,7 @@ impl DockInputs {
             threads,
             held_threads,
             own_work,
+            in_box,
             needs_you,
             askers,
             questions,
@@ -483,6 +487,7 @@ impl DockInputs {
             && *utc_offset_minutes == context.utc_offset_minutes
             && *clock_format == context.clock_format
             && own_work.same_as(&state.session.session_work)
+            && in_box.same_as(&state.composer.in_box)
             && *needs_you == state.session.needs_you
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)

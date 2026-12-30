@@ -13,6 +13,8 @@ const PICK_BOX: f32 = 13.0;
 /// The foot of a pick-several ask's Choices menu: its 2px gap and hairline, 6px above its 26px
 /// Send and 2px under it (render.rs `render_pick_send`).
 const PICK_SEND_HEIGHT: f32 = 37.0;
+/// Its button's 10px sides and the foot's own 4px ones.
+const PICK_SEND_SIDES: f32 = 28.0;
 
 /// The box sizes of a menu panel's plain rows, in unscaled pixels.
 #[derive(Clone, Copy)]
@@ -266,6 +268,12 @@ fn natural_width(
         .enumerate()
         .filter(|(_, row)| row["separator"] != true)
         .map(|(index, row)| {
+            // The foot's button (`render_pick_send`), wider than short answers: 12px semibold
+            // letters, a little wider than the regular ones measured here.
+            if row["pickSend"]["intoChat"] == true {
+                let words = text_width(super::render::PUT_IN_CHAT) * 12.0 / m.text * 1.08;
+                return words + PICK_SEND_SIDES;
+            }
             let label = text_width(row["label"].as_str().unwrap_or_default());
             let description = row["description"].as_str().map(text_width).unwrap_or(0.0);
             let icon = if row["icon"].is_string() || row["iconPath"].is_string() {

@@ -395,6 +395,7 @@ pub(crate) mod tests {
             answers_wait_for_idle: Some(false),
             varied_working_words: None,
             inbox_reply_in_chat: None,
+            answer_tap_in_chat: None,
             model_picks_session_only: None,
             enabled_agent_icons: Some(vec!["claude".into()]),
             marked_heading_strength: Some(40.0),

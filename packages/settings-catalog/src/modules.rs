@@ -581,6 +581,7 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 "CHAT_INBOX_REPLY_ARROW_OPTIONS",
                 CHAT_INBOX_REPLY_ARROW_OPTIONS.to_json(),
             ),
+            ("CHAT_ANSWER_TAP_OPTIONS", CHAT_ANSWER_TAP_OPTIONS.to_json()),
             (
                 "ATTENTION_ALERTS_FOR_OPTIONS",
                 ATTENTION_ALERTS_FOR_OPTIONS.to_json(),

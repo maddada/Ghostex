@@ -20,6 +20,8 @@ struct Host {
     turn: u128,
     /// The delivery calls still waiting for gxserver's answer: (request id, method, params).
     out: Vec<(u64, ChatRpcMethod, Value)>,
+    /// The calls gxserver keeps a copy of while a message waits out its Unsend.
+    held: Vec<Value>,
     /// Every delivery call ever made, in order.
     delivered: Vec<(ChatRpcMethod, Value)>,
     /// The host actions the core raised, by name, with their params.
@@ -45,6 +47,7 @@ impl Host {
             now_ms: 1_794_358_800_000.0,
             turn: 0,
             out: Vec::new(),
+            held: Vec::new(),
             delivered: Vec::new(),
             host_actions: Vec::new(),
             storage_fails: false,
@@ -70,6 +73,16 @@ impl Host {
             }
             let mut next = Vec::new();
             for effect in std::mem::take(&mut effects) {
+                if let Effect::SendRpc {
+                    method: ChatRpcMethod::HoldSessionChatAnswer,
+                    params,
+                    ..
+                } = &effect
+                {
+                    if params["op"] == "hold" {
+                        self.held.push(params["body"].clone());
+                    }
+                }
                 let answer = match effect {
                     Effect::WriteStorage { key, .. } => Event::StorageWritten {
                         key,
@@ -574,4 +587,42 @@ fn a_held_message_says_why_on_its_row_and_goes_when_the_hold_ends() {
     host.ok();
     assert!(host.rows()[0].1.is_null());
     assert_eq!(host.delivered.len(), 1, "once");
+}
+
+/// Answers collected in the chat box (Settings > Chat, Tapping an answer: Put in chat).
+#[test]
+fn collected_answers_wait_out_their_unsend_and_go_as_their_copy_would() {
+    use ghostex_gx_chat_core::questions::answer_pills::card_pill;
+    let card = "<ghostex-page-answers page=\"0123456789abcdef0123456789abcdef\" title=\"Look\">\n\
+                {\"Q1\":\"Left\"}\n</ghostex-page-answers>";
+    let text = format!(
+        "[Merge it?](answering:Q9) Yes, but later\n{}",
+        card_pill("Look", card)
+    );
+    let mut host = Host::new();
+    host.core.state_mut().core.answer_tap_in_chat = true;
+    let enter = |id: &str| {
+        json!({ "type": "send", "text": text, "sendRequestId": id, "unsendMs": 5_000,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } })
+    };
+
+    host.act(enter("id-1"));
+    let document = serde_json::to_value(host.core.document()).unwrap();
+    assert_eq!(document["unsending"].as_array().map(Vec::len), Some(1));
+    assert!(host.delivered.is_empty(), "it waits");
+    host.act(json!({ "type": "unsend" }));
+    host.wait(10_000.0);
+    assert!(host.delivered.is_empty(), "taken back, it never goes");
+
+    host.act(enter("id-2"));
+    host.wait(5_000.0);
+    assert_eq!(host.ids(), ["id-2"]);
+    // What gxserver sends if the app closes meanwhile is this very message: the card's answers,
+    // not its pill, under the same draft revision.
+    let (sent, copy) = (&host.delivered[0].1, host.held.last().expect("a copy"));
+    assert_eq!(sent["text"], copy["text"]);
+    assert_eq!(sent["draftVersion"], copy["draftVersion"]);
+    let words = sent["text"].as_str().unwrap();
+    assert!(words.starts_with(card), "{words}");
+    assert!(words.ends_with("Yes, but later"), "{words}");
 }

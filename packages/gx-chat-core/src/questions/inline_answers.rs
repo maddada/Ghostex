@@ -897,6 +897,109 @@ pub(crate) fn project_copies(
             json!([{ "indices": index.map(|index| vec![index]).unwrap_or_default() }]),
         );
     }
+    mark_pill_answers(state, projected);
+    mark_waiting_changes(state, projected);
+}
+
+/// Whether what names `tag` means the one-click form `id`: a copy of the newest question with that
+/// tag. An older question whose tag was used again after its answer (issue #579) keeps its own.
+pub(super) fn tag_means(state: &ChatState, tag: &str, id: &str) -> bool {
+    newest_for_tag(state, tag)
+        .is_some_and(|newest| copies(state, &newest).iter().any(|copy| copy == id))
+}
+
+/// A sent answer whose change waits in the chat box (`questions/box_answers.rs`) is being changed:
+/// the renderers show the waiting one, and another tap replaces it there. Decided on each form's
+/// final state, which [`project_copies`] can still make answered.
+fn mark_waiting_changes(
+    state: &ChatState,
+    projected: &mut std::collections::BTreeMap<String, Value>,
+) {
+    if state.composer.in_box.is_empty() {
+        return;
+    }
+    for form in &state.transcript_view.question_forms {
+        let Some(value) = projected.get_mut(&form.id).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if !form.inline || !value.contains_key("inBox") {
+            continue;
+        }
+        if inline_tag(form).is_some_and(|tag| !tag_means(state, tag, &form.id)) {
+            value.remove("inBox");
+        } else if matches!(
+            value.get("state").and_then(Value::as_str),
+            Some("answered" | "queued")
+        ) {
+            value.insert("changing".to_string(), json!(true));
+        }
+    }
+}
+
+/// An answered question whose newest answer went out as a pill in the reader's own message (answers
+/// collected in the chat box do, `questions/box_answers.rs`) marks the choice the words after the
+/// pill open with, and none when they are the reader's own.
+fn mark_pill_answers(state: &ChatState, projected: &mut std::collections::BTreeMap<String, Value>) {
+    let forms = &state.transcript_view.question_forms;
+    if !forms.iter().any(|form| inline_tag(form).is_some()) {
+        return;
+    }
+    let said = pill_messages(state);
+    if said.is_empty() {
+        return;
+    }
+    for form in forms {
+        let (Some(tag), Some(question)) = (inline_tag(form), form.questions.first()) else {
+            continue;
+        };
+        let Some(value) = projected.get_mut(&form.id).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if value.get("state").and_then(Value::as_str) != Some("answered")
+            || !tag_means(state, tag, &form.id)
+        {
+            continue;
+        }
+        let Some(words) = pill_words(&said, tag) else {
+            continue;
+        };
+        let labels = question.choices.iter().map(|choice| choice.label.as_str());
+        let index = crate::questions::box_answers::choice_and_rest(labels, &words);
+        let indices: Vec<usize> = index.map(|(index, _)| index).into_iter().collect();
+        value.insert("drafts".to_string(), json!([{ "indices": indices }]));
+        value.insert("ownAnswer".to_string(), json!(""));
+    }
+}
+
+/// The reader's messages from the first one with a pill on; empty in a chat that has none.
+fn pill_messages(state: &ChatState) -> Vec<(&ghostex_gx_protocol::ChatMessage, String)> {
+    state
+        .messages
+        .composed
+        .iter()
+        .filter(|message| message.role == ghostex_gx_protocol::ChatRole::User)
+        .map(|message| {
+            let text = crate::transcript::prose::prose_markdown(&message.blocks);
+            (&**message, text)
+        })
+        .skip_while(|(_, text)| !text.contains("](answering:"))
+        .collect()
+}
+
+/// The words after `tag`'s pill in the newest message that answers it; `None` when that one
+/// answers it another way.
+fn pill_words(said: &[(&ghostex_gx_protocol::ChatMessage, String)], tag: &str) -> Option<String> {
+    let tag = tag.to_ascii_uppercase();
+    let (_, text) = said.iter().rev().find(|(message, text)| {
+        text.to_ascii_uppercase().contains(&tag)
+            && crate::transcript::open_questions::said_in(message).contains(&tag)
+    })?;
+    let (_, around) = crate::transcript::page_answers::split_all_page_answers(text);
+    crate::questions::answer_pills::answers_in(&around)
+        .into_iter()
+        .rev()
+        .find(|(pill, _)| pill.settles && pill.questions().contains(&tag))
+        .map(|(_, words)| words)
 }
 
 /// The answer a form that is no one-click question gave `tag`, newest first, when the chat holds
@@ -1594,6 +1697,41 @@ mod tests {
         let _ = &mut state;
     }
 
+    /// Collected in the chat box and sent, an answer is marked on its question; a newer one takes
+    /// its place, whichever way either went.
+    #[test]
+    fn an_answer_sent_as_a_pill_is_marked_on_its_question() {
+        let mut state = state_after(&[("m1", FIRST)]);
+        let id = state.transcript_view.question_forms[0].id.clone();
+        let mut says = |id: &str, text: &str| {
+            let message: ghostex_gx_protocol::ChatMessage = serde_json::from_value(json!({
+                "id": id, "role": "user", "source": "transcript",
+                "blocks": [{"type": "text", "text": text}],
+            }))
+            .unwrap();
+            state.messages.composed.push(std::sync::Arc::new(message));
+            *state.transcript_view.askers =
+                crate::transcript::open_questions::askers(&state.messages.composed, &[]);
+            crate::questions::forms::project(&state)[&*state.transcript_view.question_forms[0].id]
+                .clone()
+        };
+        let form = says("u1", "[Add the log line?](answering:Q7) Leave it, for now");
+        assert_eq!(form["state"], "answered", "{id}");
+        assert_eq!(form["drafts"][0]["indices"], json!([1]));
+        let form = says("u2", "[Add the log line?](answering:Q7) Add it");
+        assert_eq!(form["drafts"][0]["indices"], json!([0]));
+        let form = says("u3", "[Add the log line?](answering:Q7) Ask Sam");
+        assert_eq!(form["drafts"][0]["indices"], json!([]));
+        assert_eq!(form["changing"], false);
+        // Its change waits in the chat box: that one is shown, and another tap replaces it.
+        let waiting = std::collections::BTreeMap::from([("Q7".to_string(), "Add it".to_string())]);
+        state.composer.in_box = crate::state::Stamped::new(waiting);
+        let form = crate::questions::forms::project(&state)[&id].clone();
+        assert_eq!(form["state"], "answered");
+        assert_eq!(form["inBox"], "Add it");
+        assert_eq!(form["changing"], true);
+    }
+
     #[test]
     fn answering_the_first_copy_of_q1652_shows_every_copy_answered() {
         use crate::transcript::inline_answers::tests::{Q1652_AGAIN, Q1652_FIRST};
@@ -1675,10 +1813,8 @@ mod tests {
         assert_eq!(projected[&inline]["drafts"][0]["indices"][0], 1);
     }
 
-    /// Issue #579: a one-click question that reuses a tag answered before it was asked is its own
-    /// question: open, not "Sent · Change", and a click answers it rather than the old one.
-    #[test]
-    fn a_tag_reused_after_its_answer_is_answered_on_its_own() {
+    /// Q55 asked and answered with Yes, then used again for another question: the two forms.
+    fn reused_tag() -> (ChatState, String, String) {
         let old_text = "- Q55: Ship the build? [Yes](ghostex-answer:Q55) [No](ghostex-answer:Q55)";
         let new_text =
             "- Q55: Rename the branch? [Yes](ghostex-answer:Q55) [No](ghostex-answer:Q55)";
@@ -1710,6 +1846,14 @@ mod tests {
             });
         *state.transcript_view.askers =
             crate::transcript::open_questions::askers(&state.messages.composed, &[old.clone()]);
+        (state, old, new)
+    }
+
+    /// Issue #579: a one-click question that reuses a tag answered before it was asked is its own
+    /// question: open, not "Sent · Change", and a click answers it rather than the old one.
+    #[test]
+    fn a_tag_reused_after_its_answer_is_answered_on_its_own() {
+        let (mut state, old, new) = reused_tag();
         assert_eq!(copies(&state, &new), [new.clone()]);
         let projected = crate::questions::forms::project(&state);
         assert_eq!(projected[&old]["state"], "answered");
@@ -1719,5 +1863,30 @@ mod tests {
         let text = sent_text(&pick(&mut state, &context, &new, 1, ""));
         assert!(text.contains(&format!("page=\"{new}\"")), "{text}");
         assert!(!text.contains("Changed from"), "{text}");
+    }
+
+    #[test]
+    fn a_pill_for_a_reused_tag_leaves_the_older_question_as_it_was() {
+        let (mut state, old, new) = reused_tag();
+        let pill: ghostex_gx_protocol::ChatMessage = serde_json::from_value(json!({
+            "id": "u2", "role": "user", "source": "transcript", "timestamp": 4,
+            "blocks": [{"type": "text", "text": "[Rename the branch?](answering:Q55) No"}],
+        }))
+        .unwrap();
+        state.messages.composed.push(std::sync::Arc::new(pill));
+        *state.transcript_view.askers =
+            crate::transcript::open_questions::askers(&state.messages.composed, &[old.clone()]);
+        // The change of the new one waits in the chat box.
+        let waiting = std::collections::BTreeMap::from([("Q55".to_string(), "Yes".to_string())]);
+        state.composer.in_box = crate::state::Stamped::new(waiting);
+        let projected = crate::questions::forms::project(&state);
+        assert_eq!(projected[&old]["state"], "answered");
+        assert_eq!(projected[&old]["drafts"][0]["indices"], json!([0]));
+        assert_eq!(projected[&old]["changing"], false);
+        assert!(projected[&old].get("inBox").is_none());
+        assert_eq!(projected[&new]["state"], "answered");
+        assert_eq!(projected[&new]["drafts"][0]["indices"], json!([1]));
+        assert_eq!(projected[&new]["changing"], true);
+        assert_eq!(projected[&new]["inBox"], "Yes");
     }
 }

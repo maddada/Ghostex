@@ -130,6 +130,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::RefreshComposerChrome
         | ActionKind::Stash
         | ActionKind::RestoreReturned
+        | ActionKind::BoxAnswersPlaced
         | ActionKind::ApplyReturned
         | ActionKind::RestoreSubmission
         | ActionKind::EditUnsent

@@ -46,8 +46,18 @@ impl NativeChatView {
         let phase = form["state"].as_str().unwrap_or("open");
         let changing = form["changing"] == true;
         let withdrawn = form["tagWithdrawn"] == true || matches!(phase, "withdrawn" | "canceled");
-        let picked = form["drafts"][0]["indices"][0].as_u64();
+        // Its answer waits in the chat box, not sent yet: the pill shows which one, and another tap
+        // puts that one there instead.
+        let in_box = form["inBox"]
+            .as_str()
+            .filter(|_| !withdrawn && (phase == "open" || changing));
+        let picked = match in_box {
+            Some(words) => in_box_choice(mark["choices"].as_array(), words),
+            None => form["drafts"][0]["indices"][0].as_u64(),
+        };
         let sent = matches!(phase, "sending" | "queued" | "held" | "answered");
+        // One answer is drawn as the one picked.
+        let marked = sent || in_box.is_some();
         let clickable = !withdrawn && (phase == "open" || (changing && phase != "sending"));
         // A newer copy of this question sits further down; every copy answers it there.
         let asked_again = form["askedAgain"] == true && phase == "open" && !changing && !withdrawn;
@@ -69,11 +79,11 @@ impl NativeChatView {
         // SessionChat 2026-12-14 decision there): Ghostex AI's getting-started picks.
         let chips = mark["chips"] == true;
         let stacked = !chips
-            && self.inline_answers_overflow(&choices, sent, picked, clickable, gutter, p, cx);
+            && self.inline_answers_overflow(&choices, marked, picked, clickable, gutter, p, cx);
         let segments = choices.iter().enumerate().map(|(index, choice)| {
             let label = choice["label"].as_str().unwrap_or_default().to_string();
-            let chosen = sent && picked == Some(index as u64);
-            let recommended = choice["recommended"] == true && !sent;
+            let chosen = marked && picked == Some(index as u64);
+            let recommended = choice["recommended"] == true && !marked;
             let faded = (sent && !chosen && !changing) || withdrawn;
             let action = json!({"type":"inlineAnswer","form":form_id,"choice":index});
             div()
@@ -236,6 +246,8 @@ impl NativeChatView {
         let words = own_answer.map_or_else(String::new, |own| format!(" “{}”", short(own)));
         let status = if withdrawn {
             Some(("Withdrawn".to_string(), None))
+        } else if in_box.is_some() {
+            Some((super::question_form::IN_CHAT_BOX.to_string(), None))
         } else if changing {
             Some(("Pick another answer ·".to_string(), Some("Cancel")))
         } else if asked_again {
@@ -369,6 +381,21 @@ impl NativeChatView {
         let room = self.frame_text_width - 32.0 * s - gutter;
         segments + own + 2.0 > room
     }
+}
+
+/// The choice the words after a question's pill in the chat box open with ("Left, but smaller" is
+/// Left); the longest when several do.
+pub(super) fn in_box_choice(choices: Option<&Vec<Value>>, words: &str) -> Option<u64> {
+    choices?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, choice)| {
+            let label = choice["label"].as_str().filter(|label| !label.is_empty())?;
+            let rest = words.strip_prefix(label)?;
+            (!rest.starts_with(char::is_alphanumeric)).then_some((label.len(), index as u64))
+        })
+        .max_by_key(|(length, _)| *length)
+        .map(|(_, index)| index)
 }
 
 /// The reader's own answer as the pill's status quotes it: its first line, at most 48 characters.

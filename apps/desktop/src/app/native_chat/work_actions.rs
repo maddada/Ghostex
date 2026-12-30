@@ -85,7 +85,14 @@ fn pick_key(answers: &[Value]) -> String {
 /// be inside choices". The card keeps its one Choices button, which reads "Choices: 2" once some
 /// are ticked; the menu lists the answers with a box each and "Send 2" at its foot. No summary of
 /// the picks shows anywhere else (the user said no).
-fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Value> {
+///
+/// With tapped answers going into the chat box (`into_chat`), Send says "Put in chat" instead.
+fn pick_menu_rows(
+    answers: &[Value],
+    ticked: &[String],
+    surface: &str,
+    into_chat: bool,
+) -> Vec<Value> {
     let key = pick_key(answers);
     let choices: Vec<&Value> = answers
         .iter()
@@ -114,6 +121,7 @@ fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Va
                 "key": key,
                 "surface": surface,
                 "command": first["command"],
+                "intoChat": into_chat,
             },
         }));
     }
@@ -296,6 +304,13 @@ impl NativeChatView {
             buttons.extend(self.work_answer_buttons(&format!("{key}:rest"), &rest, busy, p, cx));
             return buttons;
         }
+        // The answer that waits in the chat box, not sent yet (gx-chat-core
+        // `questions/box_answers.rs`).
+        let in_box = answers
+            .iter()
+            .find_map(|answer| answer["command"]["ask"].as_str())
+            .and_then(|tag| self.snapshot["answersInBox"][tag.to_ascii_uppercase()].as_str())
+            .and_then(|words| super::inline_answers::in_box_choice(Some(&answers.to_vec()), words));
         answers
             .iter()
             .enumerate()
@@ -329,11 +344,16 @@ impl NativeChatView {
                 let show_draft_dot =
                     reply.is_object() && !picked && !locked && self.has_reply_draft();
                 let stays_open = answer["staysOpen"] == true;
+                let in_box = in_box == Some(index as u64);
                 self.dock_tone_button(
                     gpui::SharedString::from(format!("work-answer:{key}:{index}")),
                     &label,
                     icon,
-                    ToneButton::Secondary,
+                    if in_box {
+                        ToneButton::Primary
+                    } else {
+                        ToneButton::Secondary
+                    },
                     None,
                     (busy || locked) && !picked,
                     p,
@@ -360,7 +380,13 @@ impl NativeChatView {
                         }),
                     |button, tip| button.tooltip(tip),
                 )
-                .when(answer["recommended"] == true, |button| {
+                .when(in_box, |button| {
+                    button.tooltip(|window, cx| {
+                        crate::app::screenshot_mode::tooltip(super::question_form::IN_CHAT_BOX)
+                            .build(window, cx)
+                    })
+                })
+                .when(answer["recommended"] == true && !in_box, |button| {
                     button
                         .aria_label(format!("{label}, Recommended"))
                         .tooltip(|window, cx| {
@@ -477,7 +503,7 @@ impl NativeChatView {
         let (rows, label) = if multiple {
             let ticked = self.ask_ticks(answers);
             (
-                pick_menu_rows(answers, &ticked, key),
+                pick_menu_rows(answers, &ticked, key, self.answers_go_in_chat()),
                 choices_label(ticked.len()),
             )
         } else {
@@ -521,6 +547,10 @@ impl NativeChatView {
             })
         })
         .into_any_element()
+    }
+
+    fn answers_go_in_chat(&self) -> bool {
+        self.snapshot["answersGoInChat"] == true
     }
 
     /// The answers ticked in a pick-several ask's Choices menu, in the order it shows them: those
@@ -920,7 +950,7 @@ impl NativeChatView {
             let (rows, label, count) = if multiple {
                 let ticked = self.ask_ticks(&choices);
                 (
-                    pick_menu_rows(&choices, &ticked, key),
+                    pick_menu_rows(&choices, &ticked, key, self.answers_go_in_chat()),
                     choices_label(ticked.len()),
                     choices.len(),
                 )

@@ -432,11 +432,13 @@ impl NativeChatView {
             let open = self.is_expanded(&card.key, card.open);
             let frame = self.disclosure_frame(&card.key, open, cx);
             let line = self.quiet_answers_line(&card, open, p, cx);
-            if !open && frame.is_none() {
+            let unsend = self.answers_unsend_line(message, p, cx);
+            if !open && frame.is_none() && unsend.is_none() {
                 return line;
             }
+            let shown = open || frame.is_some();
             // Opens and shuts with the chat's fold motion (disclosure_motion.rs).
-            let card_row = self.message_row_drawn(message, p, window, cx);
+            let card_row = shown.then(|| self.message_row_drawn(message, p, window, cx));
             let gap = 4.0 * p.scale;
             return div()
                 .flex()
@@ -445,7 +447,10 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(px(gap))
                 .child(line)
-                .child(self.disclosure_body_motion(&card.key, frame, gap, card_row))
+                .children(
+                    card_row.map(|row| self.disclosure_body_motion(&card.key, frame, gap, row)),
+                )
+                .children(unsend)
                 .into_any_element();
         }
         if !self.in_subagent
@@ -597,7 +602,11 @@ impl NativeChatView {
             }
             // The user's own words besides the answers follow as their ordinary message.
             if message["pageAnswers"]["withText"] != true {
-                return row.into_any_element();
+                // Under Quiet View's line the caller draws it.
+                let unsend = (!under_quiet_answers)
+                    .then(|| self.answers_unsend_line(message, p, cx))
+                    .flatten();
+                return row.children(unsend).into_any_element();
             }
         }
         if message["shellCommand"] == true {
