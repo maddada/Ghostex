@@ -34,7 +34,7 @@ pub(super) fn queues(state: &ChatState) -> bool {
 /// The word on the button that has a suggestion done.
 pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     if queues(state) {
-        suggestion_types::QUEUE_IT
+        suggestion_types::HANDLE_IT
     } else {
         suggestion_types::DO_IT
     }
@@ -63,10 +63,10 @@ pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -
     }
     json!({
         "key": comment_key(key),
-        "label": suggestion_types::COMMENT_AND_QUEUE,
+        "label": suggestion_types::REPLY,
         // It waits in the queue, where Edit puts it in the chat box.
         "sendOnly": true,
-        "sendLabel": suggestion_types::COMMENT_AND_QUEUE,
+        "sendLabel": suggestion_types::REPLY,
         "hint": suggestion_types::COMMENT_HINT,
         "tag": "",
         "name": super::work_cards::reply_name(title),

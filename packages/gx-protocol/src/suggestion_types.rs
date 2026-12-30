@@ -55,13 +55,16 @@ pub const SUGGESTION_TYPES: [SuggestionType; 6] = [
     },
 ];
 
-/// The words on a suggestion's buttons (Reply is every card's own). Queue it took Do it's place
+/// The words on a suggestion's two buttons that put it in the queue. Handle it took Do it's place
 /// (CDXC:Coordinators 2026-12-27 in server/src/session_needs_you/suggestion_queue.rs), which stays
 /// for a gxserver from before the queue.
-pub const QUEUE_IT: &str = "Queue it";
-/// Queue it with the user's words about it, both in one message
+///
+/// CDXC:Inbox 2026-12-31 DECISION:
+/// User, of Catch up's "Comment + queue" and "Queue it": "I don't like comment + queue / Call it just Reply / and call queue it \"Handle it\"". Both do what they did, so notes from before this day still say Queue it and Comment + queue.
+pub const HANDLE_IT: &str = "Handle it";
+/// Handle it with the user's words about it, both in one message
 /// (CDXC:Coordinators 2026-12-28 in packages/gx-chat-core/src/extras/suggestion_queue.rs).
-pub const COMMENT_AND_QUEUE: &str = "Comment + queue";
+pub const REPLY: &str = "Reply";
 /// What its box asks.
 pub const COMMENT_HINT: &str = "Your comment goes to the agent with this suggestion\u{2026}";
 /// How the queue's message starts the user's comment, on a line of its own after the suggestion.
@@ -77,7 +80,7 @@ pub const WHY_DRAFT: &str = ":why";
 pub fn is_own_draft(row: &str) -> bool {
     row.ends_with(COMMENT_DRAFT) || row.ends_with(WHY_DRAFT)
 }
-/// What was done with one after [`QUEUE_IT`], and its way out of the queue at the chat box.
+/// What was done with one after [`HANDLE_IT`], and its way out of the queue at the chat box.
 pub const QUEUED: &str = "Queued";
 pub const TAKE_BACK: &str = "Take back";
 /// The two rows of the ⋯ on Suggestions (CDXC:Coordinators 2026-12-26 in

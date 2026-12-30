@@ -632,7 +632,7 @@ impl InboxPage {
                 (
                     "queue",
                     QUEUE_ICON,
-                    suggestion_types::QUEUE_IT,
+                    suggestion_types::HANDLE_IT,
                     &queue_it["command"],
                     done_words(&queued, &title),
                 ),
@@ -668,7 +668,7 @@ impl InboxPage {
                         icon_button(
                             id("comment"),
                             COMMENT_ICON,
-                            suggestion_types::COMMENT_AND_QUEUE,
+                            suggestion_types::REPLY,
                             p,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
