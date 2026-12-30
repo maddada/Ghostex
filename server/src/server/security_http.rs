@@ -520,7 +520,7 @@ fn enroll_key(
     use ghostex_gx_protocol::approval::EnrollKeyParams;
     let security = &state.security;
     let now = security::now_ms();
-    // `askOwner: false` (the app's quiet opener): never make a request, answer
+    // `askOwner: false` (the app's quiet opener, and its try over SSH): never make a request, answer
     // `ownerApprovalNeeded` instead. `approvalId` is read from the body by the gate below.
     let ask_owner = params.get(ASK_OWNER_PARAM).and_then(Value::as_bool) != Some(false);
     let mut params = params;
@@ -688,7 +688,8 @@ fn enroll_key(
         && !took_first_key
         && security.has_owner_device()
     {
-        if !ask_owner {
+        // The app's own call puts the question; its try over SSH only opens where that needs none.
+        if !ask_owner || ssh_manager_enroll {
             return Err(EnrollRefusal::Reply(
                 OWNER_APPROVAL_NEEDED,
                 format!(

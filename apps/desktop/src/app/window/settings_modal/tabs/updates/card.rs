@@ -113,7 +113,7 @@ pub(crate) fn spinner(p: &SettingsPalette, id: &str, size: f32) -> AnyElement {
 }
 
 /// The pills' height.
-const PILL_HEIGHT: f32 = 28.0;
+pub(super) const PILL_HEIGHT: f32 = 28.0;
 
 /// The version a pill or card shows, and the whole value when that was shortened (its tooltip).
 /// A build id or hash is never shown whole (`long_value.rs`).
@@ -181,7 +181,7 @@ pub(super) fn install_pill(
                 .child(name.clone()),
         );
     if installing {
-        let step = ghostex_i18n::tr(text(item, "progress").unwrap_or("Installing…")).to_string();
+        let step = ghostex_i18n::tr_sent(text(item, "progress").unwrap_or("Installing…"));
         return full_value_tooltip(
             pill.child(spinner(p, &format!("updates-installing-{id}"), 12.0)),
             format!("{name}: {step}"),
@@ -240,7 +240,7 @@ pub(super) fn up_to_date_row(
                         .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
-                        .child(detail),
+                        .child(crate::app::window::native_modal_kit::tr_text(detail)),
                 ),
         )
         .children(control)
@@ -286,7 +286,7 @@ impl LinuxUpdate {
             release_url: plan
                 .get("releaseUrl")
                 .and_then(Value::as_str)
-                .unwrap_or(super::go_back::RELEASES_URL)
+                .unwrap_or(super::this_version::RELEASES_URL)
                 .to_string(),
             appimage: plan.get("kind").and_then(Value::as_str) == Some("appimage"),
             here: item["computer"]
@@ -297,7 +297,7 @@ impl LinuxUpdate {
                 .map(str::to_string),
             computer: text(item, "computerName")
                 .or(text(item, "name"))
-                .unwrap_or("that computer")
+                .unwrap_or(ghostex_i18n::tr("that computer"))
                 .to_string(),
             password: item["passwordUpdate"] == true,
             failed: item["state"] == "failed",
@@ -464,7 +464,7 @@ impl UpdatesTab {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .text_color(hsla(p.foreground))
-                            .child(summary.to_string()),
+                            .child(ghostex_i18n::tr_sent(summary)),
                     )
                     .into_any_element(),
             ),
@@ -515,7 +515,7 @@ impl UpdatesTab {
         }
         let line = if updating {
             let step = text(item, "progress").unwrap_or("Updating…");
-            Some(ghostex_i18n::tr(step).to_string())
+            Some(ghostex_i18n::tr_sent(step))
         } else if let Some(linux) = linux
             .as_ref()
             .filter(|linux| !(linux.password && linux.failed))
@@ -524,7 +524,7 @@ impl UpdatesTab {
         } else {
             text(item, "error")
                 .or(text(item, "note"))
-                .map(str::to_string)
+                .map(ghostex_i18n::tr_sent)
         };
 
         let action: Option<AnyElement> = if let Some(linux) = linux.as_ref().filter(|_| !updating) {
@@ -573,7 +573,7 @@ impl UpdatesTab {
                 ButtonVariant::Default,
                 ButtonSize::Xs,
                 !can_update,
-                blocked.map(|reason| SharedString::from(reason.to_string())),
+                blocked.map(|reason| SharedString::from(ghostex_i18n::tr_sent(reason))),
                 move |tab: &mut Self, _window, cx| tab.install(&install, cx),
                 cx,
             );
@@ -609,13 +609,20 @@ impl UpdatesTab {
         let auto = (item["canAuto"] == true).then(|| {
             let toggle = id.clone();
             let checked = self.auto(item);
+            let tooltip = matches!(item["kind"].as_str(), Some("app" | "machine")).then(|| {
+                SharedString::from(ghostex_i18n::tr(if item["endsSessions"] == true {
+                    "Installs Ghostex updates while you're away, nothing is working, and no terminal is open. Idle agents end, your chats stay."
+                } else {
+                    "Installs Ghostex updates while you're away and no agent is working."
+                }))
+            });
             let auto_switch = small_switch_control(
                 p,
                 SharedString::from(format!("updates-auto-{id}")),
                 ghostex_i18n::tr_args("Update {name} automatically", &[("name", &name)]),
                 checked,
                 false,
-                None,
+                tooltip,
                 move |tab: &mut Self, enabled, _window, cx| tab.set_auto(&toggle, enabled, cx),
                 cx,
             );
@@ -676,14 +683,14 @@ impl UpdatesTab {
                     .text_size(px(12.0))
                     .line_height(px(16.5))
                     .text_color(hsla(p.foreground_alpha(0.7)))
-                    .child(line)
+                    .child(ghostex_i18n::tr_sent(&line))
             }))
             .children(
                 linux
                     .as_ref()
                     .and_then(|linux| linux.command.clone())
                     .map(|command| {
-                        div()
+                        self.keep_command_lines(div(), cx)
                             .id(SharedString::from(format!("updates-linux-command-{id}")))
                             .min_w_0()
                             .px(px(8.0))
@@ -694,7 +701,7 @@ impl UpdatesTab {
                             .bg(hsla(p.surface))
                             .font_family(MODAL_MONO_FONT)
                             .text_size(px(12.0))
-                            .line_height(px(17.0))
+                            .line_height(px(super::still::COMMAND_LINE))
                             .text_color(hsla(p.foreground))
                             .child(command)
                     }),

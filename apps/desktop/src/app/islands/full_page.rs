@@ -1,6 +1,6 @@
 //! What takes Classic's work area over (claude_web/takeover.rs), and every other way to a view
 //! that comes from outside the strip: the app's own pages (Agents Hub, All Automations, Usage,
-//! Storage, Media Gen) are in the strip's place like the Inbox (inbox.rs), and a web page (Claude,
+//! Storage, the Library) are in the strip's place like the Inbox (inbox.rs), and a web page (Claude,
 //! Grok, Codex, Hermes, a link of the sidebar) is a pane of the strip.
 
 use std::path::PathBuf;
@@ -19,6 +19,12 @@ use crate::app::model::titlebar_mode::*;
 /// How long a folder that was just opened may take to be a project of the sidebar.
 const FOLDER_LOOKS: usize = 50;
 const FOLDER_LOOK_EVERY: Duration = Duration::from_millis(100);
+
+/// The scope of the pane that shows `mode` for this project.
+fn view_scope_of(mode: TitlebarMode, project_id: &str) -> ViewScope {
+    let project = super::views::keeps_project(mode).then(|| project_id.to_string());
+    ViewScope { project, mode }
+}
 
 impl GhostexGpuiApp {
     /// The app's own page in the strip's place, while the window shows the strip.
@@ -47,9 +53,13 @@ impl GhostexGpuiApp {
             TakeoverPage::Inbox => self.islands_show_inbox(cx),
             _ if self.islands_full_page() == Some(page) => {}
             _ => {
+                let switches = page.is_library()
+                    && (self.islands_full_page()).is_some_and(TakeoverPage::is_library);
                 self.islands_uncover();
                 // Made anew, for what it shows is of now. Classic's own stays as it is there.
-                self.forget_takeover_page(page);
+                if !switches {
+                    self.forget_takeover_page(page);
+                }
                 self.islands.full_page = Some(page);
                 self.islands_reconcile(cx);
                 self.islands_hand_over_keyboard();
@@ -64,7 +74,7 @@ impl GhostexGpuiApp {
             TakeoverPage::AgentsHub => self.agents_hub_takeover = None,
             TakeoverPage::Usage => self.usage_takeover = None,
             TakeoverPage::Storage => self.storage_takeover = None,
-            TakeoverPage::MediaGen => self.media_gen_takeover = None,
+            TakeoverPage::Library | TakeoverPage::MediaGen => self.library_takeover = None,
             TakeoverPage::Achievements => self.achievements_takeover = None,
             TakeoverPage::LivePages => self.live_pages_takeover = None,
             TakeoverPage::AllAutomations | TakeoverPage::Inbox | TakeoverPage::Web(_) => {}
@@ -98,8 +108,8 @@ impl GhostexGpuiApp {
             Some(TakeoverPage::Storage) => {
                 Some(self.storage_takeover.as_ref()?.read(cx).focus.clone())
             }
-            Some(TakeoverPage::MediaGen) => {
-                Some(self.media_gen_takeover.as_ref()?.read(cx).focus.clone())
+            Some(TakeoverPage::Library | TakeoverPage::MediaGen) => {
+                Some(self.library_takeover.as_ref()?.read(cx).focus.clone())
             }
             Some(TakeoverPage::Achievements) => {
                 Some(self.achievements_takeover.as_ref()?.read(cx).focus.clone())
@@ -123,7 +133,9 @@ impl GhostexGpuiApp {
             }
             TakeoverPage::Usage => self.usage_takeover_view(window, cx).into_any_element(),
             TakeoverPage::Storage => self.render_storage_page(window, cx),
-            TakeoverPage::MediaGen => self.media_gen_takeover_view(window, cx).into_any_element(),
+            page @ (TakeoverPage::Library | TakeoverPage::MediaGen) => {
+                self.render_library_page(page == TakeoverPage::MediaGen, window, cx)
+            }
             TakeoverPage::Achievements => self
                 .achievements_takeover_view(window, cx)
                 .into_any_element(),
@@ -150,10 +162,28 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                app.islands_show_view_of(mode, project, cx);
+                app.islands_show_view_of(mode, project, None, cx);
                 cx.notify();
             });
         });
+        true
+    }
+
+    /// `islands_show_view` for a view that the chat `by` asked for: one that isn't open yet opens
+    /// right of it, with both in view when there is room. One that is open stays where the user put
+    /// it, and the strip goes there.
+    pub(crate) fn islands_show_view_beside(
+        &mut self,
+        mode: TitlebarMode,
+        project: String,
+        by: ContentId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.gx_air_keeps_out(cx) {
+            return false;
+        }
+        self.islands_show_view_of(mode, Some(project), Some(by), cx);
+        cx.notify();
         true
     }
 
@@ -161,6 +191,7 @@ impl GhostexGpuiApp {
         &mut self,
         mode: TitlebarMode,
         project: Option<String>,
+        by: Option<ContentId>,
         cx: &mut Context<Self>,
     ) {
         match mode {
@@ -183,22 +214,22 @@ impl GhostexGpuiApp {
                         self.islands_reconcile(cx);
                         self.islands_hand_over_keyboard();
                     }
-                    None => _ = self.islands_open_view(mode, project, None, cx),
+                    None => _ = self.islands_open_view(mode, project, by, true, cx),
                 }
             }
         }
     }
 
-    /// Opens the view as a pane beside `by` without going there, or beside the focused island and
-    /// goes there.
+    /// Opens the view as a pane beside `by`, else beside the focused island, and goes there with
+    /// `go`.
     fn islands_open_view(
         &mut self,
         mode: TitlebarMode,
         project: Option<String>,
         by: Option<ContentId>,
+        go: bool,
         cx: &mut Context<Self>,
     ) -> ContentId {
-        let go = by.is_none();
         if go {
             self.islands_uncover();
         }
@@ -210,12 +241,15 @@ impl GhostexGpuiApp {
         let content = self.islands.contents.view_opened(Some(mode));
         self.islands.contents.set_view(content.id, mode, project);
         let focused = self.islands.focused.filter(|by| !self.is_popped_out(*by));
-        let by = by.or(focused);
-        if let Some(by) = by {
-            self.islands.contents.came_from(content.id, by);
+        let from = by.or(focused);
+        if let Some(from) = from {
+            self.islands.contents.came_from(content.id, from);
         }
         let stage = self.islands_stage(cx);
-        stage.update(cx, |stage, cx| stage.open_beside(content, by, go, cx));
+        stage.update(cx, |stage, cx| match by.filter(|_| go) {
+            Some(by) => stage.open_with(content, by, cx),
+            None => stage.open_beside(content, from, go, cx),
+        });
         self.islands_reconcile(cx);
         content.id
     }
@@ -284,37 +318,77 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// The pane of this session of the project, while it is in a strip and not in a window of its
+    /// own.
+    pub(crate) fn island_of_session(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        cx: &gpui::App,
+    ) -> Option<ContentId> {
+        let project = ProjectKey::parse_workspace_project_id(project_id)?;
+        let session = ghostex_gx_core::SessionKey {
+            machine: project.machine,
+            project_id: project.project_id,
+            session_id: session_id.to_string(),
+        };
+        let id = self.islands.contents.id_of(&session)?;
+        let lanes = &self.islands.stage.as_ref()?.read(cx).scene.lanes;
+        (!self.is_popped_out(id) && lanes.place(id).is_some()).then_some(id)
+    }
+
     /// Opens the view in the strip of its project, on screen or not, while the user stays where they
-    /// are. Returns false when nothing of the project is open.
+    /// are: right of `by`, else beside the pane they are in, else beside the first one of the project.
+    /// One that is open already is left alone, wherever it is. Returns whether it opened now, `None`
+    /// when nothing of the project is open.
     pub(crate) fn islands_open_view_unshown(
         &mut self,
         mode: TitlebarMode,
         project_id: &str,
+        by: Option<ContentId>,
         cx: &mut Context<Self>,
-    ) -> bool {
-        let scope = ViewScope {
-            project: Some(project_id.to_string()),
-            mode,
-        };
-        if self.view_pane_of(&scope).is_some() {
-            return true;
+    ) -> Option<bool> {
+        if self
+            .view_pane_of(&view_scope_of(mode, project_id))
+            .is_some()
+        {
+            return Some(false);
         }
         let contents = &self.islands.contents;
         let of_project = |id: &ContentId| {
             let key = contents.key(*id);
             key.is_some_and(|key| key.project_key().to_workspace_project_id() == project_id)
         };
-        let Some(by) = contents.ids().into_iter().find(of_project) else {
-            return false;
+        let in_strip = |id: &ContentId| {
+            let stage = self.islands.stage.as_ref();
+            stage.is_some_and(|stage| stage.read(cx).scene.lanes.place(*id).is_some())
         };
-        self.islands_open_view(mode, Some(project_id.to_string()), Some(by), cx);
-        true
+        let ids = contents.ids();
+        let mut of_project = ids.into_iter().filter(of_project).collect::<Vec<_>>();
+        // One in a window of its own has no place in the strip.
+        of_project.sort_by_key(|id| !in_strip(id));
+        let here = self.view_project_id() == Some(project_id);
+        let focused = self.islands.focused.filter(|id| here && in_strip(id));
+        let by = by.or(focused).or_else(|| of_project.first().copied())?;
+        self.islands_open_view(mode, Some(project_id.to_string()), Some(by), false, cx);
+        Some(true)
     }
 
-    /// Whether the pane of this view is on screen.
-    pub(crate) fn islands_view_on_screen(&self, mode: TitlebarMode, project_id: &str) -> bool {
-        let project = Some(project_id.to_string());
-        self.view_pane_shown(&ViewScope { project, mode })
+    /// Whether the user can see the pane of this view, now or once the strip is at rest: one that is
+    /// partly past the edge doesn't count.
+    pub(crate) fn islands_view_on_screen(
+        &self,
+        mode: TitlebarMode,
+        project_id: &str,
+        cx: &gpui::App,
+    ) -> bool {
+        let pane = self.view_pane_of(&view_scope_of(mode, project_id));
+        let stage = self.islands.stage.as_ref();
+        self.islands_on()
+            && !self.islands_covered()
+            && pane
+                .zip(stage)
+                .is_some_and(|(pane, stage)| stage.read(cx).scene.in_view(pane))
     }
 
     /// The open pane of the view: anywhere for one that stays with its project, else in this strip.

@@ -22,6 +22,7 @@ pub(crate) mod follow_main;
 pub(crate) mod freefall;
 pub(crate) mod general;
 pub(crate) mod grok_bot;
+pub(crate) mod gx_air;
 mod hey_ghostex;
 pub(crate) mod hey_ghostex_shortcut;
 pub(crate) mod hotkeys;
@@ -118,6 +119,7 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Dictation => voice_agent::dictation_tab_view(store, window, cx),
         SettingsTabId::VoiceAgent => voice_agent::voice_agent_tab_view(store, window, cx),
         SettingsTabId::Freefall => freefall::freefall_tab_view(store, window, cx),
+        SettingsTabId::GxAir => gx_air::gx_air_tab_view(store, cx),
         // TAB-ARMS: one arm per page.
     }
 }

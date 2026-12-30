@@ -110,7 +110,7 @@ impl StoragePage {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .w(px(210.0))
+                        .min_w(px(210.0))
                         .child(modal_segmented_control(
                             p,
                             "storage-metric",

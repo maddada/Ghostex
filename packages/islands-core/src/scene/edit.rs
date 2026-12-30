@@ -74,8 +74,8 @@ impl Scene {
                 self.relayout(true);
                 true
             }
-            LaneNext => self.go_lane(self.lanes.at() as i32 + 1),
-            LanePrev => self.go_lane(self.lanes.at() as i32 - 1),
+            LaneNext => self.walk_to_lane(self.lanes.at() as i32 + 1),
+            LanePrev => self.walk_to_lane(self.lanes.at() as i32 - 1),
             Lane(i) => self.go_lane(i as i32),
             LaneById(id) => {
                 self.recall(|l| l.id == id);
@@ -98,6 +98,17 @@ impl Scene {
         self.overview.to(0.0);
     }
 
+    /// To the lane beside this one, which the opposite step finds again (`Lanes::walked`). Returns
+    /// whether it is another lane than before.
+    pub(crate) fn walk_to_lane(&mut self, to: i32) -> bool {
+        let from = self.lanes.current().map(|lane| lane.id);
+        let went = self.go_lane(to);
+        if let Some(from) = from.filter(|_| went) {
+            self.lanes.walk_from(from);
+        }
+        went
+    }
+
     /// Returns whether it is another lane than before.
     pub(crate) fn go_lane(&mut self, to: i32) -> bool {
         if to < 0 || to as usize >= self.lanes.list().len() {
@@ -105,6 +116,10 @@ impl Scene {
         }
         let (from, to) = (self.lanes.at(), to as usize);
         let changed = from != to;
+        if changed {
+            // The gap that is held belongs to the lane that goes out of view.
+            self.resize_drop();
+        }
         self.jump(from, to);
         self.lanes.go(to);
         self.lane_pos.to(to as f32);
@@ -171,7 +186,7 @@ impl Scene {
         if self.in_overview() {
             return self.step_row(dir);
         }
-        self.go_lane(self.lanes.at() as i32 + dir)
+        self.walk_to_lane(self.lanes.at() as i32 + dir)
     }
 
     /// Goes to it where it is open. Otherwise it opens in `row`: right of the island that has the
@@ -207,6 +222,10 @@ impl Scene {
     /// Goes to it where it is open. Otherwise it takes the place of the first of `over` that is the
     /// tab in front of an island of `row`'s lane, and with none of them there it opens as in `open`.
     pub fn open_over(&mut self, content: Content, row: &Row, over: &[ContentId]) {
+        // With another chat the user is somewhere else than where they walked to.
+        if matches!(content.kind, ContentKind::Chat | ContentKind::Terminal) {
+            self.lanes.end_walk();
+        }
         self.recall(|l| l.id == row.lane || l.place(content.id).is_some());
         let front = |id: &ContentId| {
             let place = self.lanes.get(row.lane)?.place(*id)?;
@@ -393,6 +412,10 @@ impl Scene {
             tile.remove(i);
             self.relayout(true);
             return true;
+        }
+        if self.lanes.current().is_some_and(|lane| lane.id == at) {
+            // While the numbers of the columns beside the gap still fit.
+            self.resize_drop();
         }
         self.fade_out(id);
         let Some(lane) = self.lanes.get_mut(at) else {

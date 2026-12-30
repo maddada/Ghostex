@@ -26,7 +26,7 @@ impl GhostexGpuiApp {
             Some(machine_id) => match self.gpui_remote_gxserver_request_target(machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "error",
                         "Could not bring back to parent",
                         "That computer isn't connected.",
@@ -54,12 +54,7 @@ impl GhostexGpuiApp {
                         Some(title) => format!("Sent new turns to \"{title}\"."),
                         None => "Sent new turns to the parent session.".to_string(),
                     };
-                    this.dispatch_gpui_workspace_action_toast(
-                        "info",
-                        "Brought back to parent",
-                        &detail,
-                        cx,
-                    );
+                    this.dispatch_gpui_sidebar_toast("info", "Brought back to parent", &detail, cx);
                 }
                 Err(error) => {
                     let detail = if error.message.trim().is_empty() {
@@ -67,7 +62,7 @@ impl GhostexGpuiApp {
                     } else {
                         error.message.as_str()
                     };
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Could not bring back to parent",
                         detail,

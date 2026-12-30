@@ -1212,7 +1212,7 @@ impl GhostexGpuiApp {
             .and_then(|session| session.agent_icon.or(session.agent_id))
             .filter(|agent| agent == "claude" || agent == "codex");
         self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: format!("gpui-app-toast-{}", self.app_toast_id_counter),
                 level: GpuiAppToastLevel::Warning,

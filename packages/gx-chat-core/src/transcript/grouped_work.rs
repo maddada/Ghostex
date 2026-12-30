@@ -155,6 +155,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
         turns.push(GroupedTurn {
             work_start: turn_start,
             unread: tally.unread,
+            worked_on: tally.worked_on,
             label: turn_label,
             id: turn_id,
             deferred,
@@ -228,6 +229,7 @@ fn merge(run: Vec<TranscriptItem>, hidden: Option<&[String]>) -> TranscriptItem 
             started_ms: started,
             ended_ms: ended,
             extends_to_ms: ended,
+            worked_on: false,
             unread: false,
             tool_calls,
             sent_calls,

@@ -15,6 +15,7 @@ pub mod link;
 pub mod relay;
 mod relay_lists;
 mod relay_program;
+pub mod session_token;
 pub mod stdio;
 pub mod tools;
 #[cfg(windows)]

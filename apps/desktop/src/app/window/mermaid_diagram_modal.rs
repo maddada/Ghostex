@@ -425,7 +425,7 @@ impl GpuiMermaidDiagramModalWindow {
                     .items_center()
                     .gap(px(6.0))
                     .children(leading_close)
-                    .child(div().w(px(180.0)).child(mode)),
+                    .child(div().flex_none().min_w(px(180.0)).child(mode)),
             )
             .child(actions.children(trailing_close))
             .into_any_element()

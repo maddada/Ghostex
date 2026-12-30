@@ -19,6 +19,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, store_gxserver_rpc};
+use super::follow_main::{not_saved, say_not_saved};
 use ghostex_gx_core::settings_sync::{EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES};
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
@@ -31,6 +32,7 @@ use std::time::Duration;
 
 use turn_on::AsksFirst as _;
 
+mod change_words;
 mod follow_main;
 mod transfer;
 pub(crate) mod turn_on;
@@ -119,7 +121,15 @@ impl SyncTab {
         )
         .detach();
         cx.spawn(async move |page, cx| {
-            let _ = page.update(cx, |page, cx| page.reload(cx));
+            let _ = page.update(cx, |page, cx| {
+                page.reload(cx);
+                let picked = page.store.update(cx, |store, _| {
+                    store.request_mut().initial_main_computer.take()
+                });
+                if let Some(server_id) = picked {
+                    page.ask_first(turn_on::Ask::Main(server_id), cx);
+                }
+            });
         })
         .detach();
         Self {
@@ -182,54 +192,85 @@ impl SyncTab {
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
+        let store = self.store.clone();
+        let changes = (path != READ_PATH).then(|| store.clone());
         store_gxserver_rpc(
-            &self.store.clone(),
+            &store,
             path,
             params,
             READ_TIMEOUT,
             move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    if call != page.calls {
-                        // The newest answer says how things are, unless it was given before this
-                        // call saved something.
-                        match result {
-                            _ if path == READ_PATH => {}
-                            Ok(_) => page.reload(cx),
-                            Err(error) => {
-                                page.error = Some(error);
-                                cx.notify();
-                            }
-                        }
-                        return;
-                    }
-                    match result {
-                        Ok(result) if result.get("computers").is_some() => {
-                            remember_followed_settings(&result, cx);
-                            keep_answer(PAGE, None, "status", result.clone());
-                            page.status = Some(result);
-                            page.newest = Newest::Good;
-                            page.loading = false;
-                            page.own_answer = true;
-                            page.error = None;
-                            let waiting = std::mem::take(&mut page.turn_on_once_read);
-                            if !waiting.is_empty() {
-                                page.turn_on_switches(waiting, cx);
-                            }
-                        }
-                        // A change is under way until the read after it.
-                        Ok(_) => page.reload(cx),
-                        Err(error) => {
-                            page.newest = Newest::Failed;
-                            page.loading = false;
-                            page.turn_on_once_read.clear();
-                            page.error = Some(error);
-                        }
-                    }
-                    cx.notify();
-                });
+                let failed = changes.zip(not_saved(&result));
+                let shown = this.update(cx, |page, cx| page.answered(call, path, result, cx));
+                // The page was left, or Settings closed, before the answer.
+                if let Some((store, why)) = failed
+                    && !shown.unwrap_or(false)
+                {
+                    say_not_saved(&store, &why, cx);
+                }
             },
             cx,
         );
+    }
+
+    /// The answer to call number `call`. False when the user doesn't see here what came of it.
+    fn answered(
+        &mut self,
+        call: u64,
+        path: &'static str,
+        result: Result<Value, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let list = result
+            .as_ref()
+            .ok()
+            .filter(|answer| answer.get("lookAgain").is_some());
+        if let Some(list) = list
+            && self.was_active
+            && self.look_again(list, cx)
+        {
+            self.reload(cx);
+            return true;
+        }
+        let shown = self.was_active && list.is_none();
+        if call != self.calls {
+            // The newest answer says how things are, unless it was given before this call saved
+            // something.
+            match result {
+                _ if path == READ_PATH => {}
+                Ok(_) => self.reload(cx),
+                Err(error) => {
+                    self.error = Some(error);
+                    cx.notify();
+                }
+            }
+            return shown;
+        }
+        match result {
+            Ok(result) if result.get("computers").is_some() => {
+                remember_followed_settings(&result, cx);
+                keep_answer(PAGE, None, "status", result.clone());
+                self.status = Some(result);
+                self.newest = Newest::Good;
+                self.loading = false;
+                self.own_answer = true;
+                self.error = None;
+                let waiting = std::mem::take(&mut self.turn_on_once_read);
+                if !waiting.is_empty() {
+                    self.turn_on_switches(waiting, cx);
+                }
+            }
+            // A change is under way until the read after it.
+            Ok(_) => self.reload(cx),
+            Err(error) => {
+                self.newest = Newest::Failed;
+                self.loading = false;
+                self.turn_on_once_read.clear();
+                self.error = Some(error);
+            }
+        }
+        cx.notify();
+        shown
     }
 
     /// Turns `keys` on. With a main computer a switch holds on every computer, so the confirm shows
@@ -320,7 +361,7 @@ impl SyncTab {
             })
             .collect();
         match primary_name(self.status.as_ref()) {
-            Some(name) => settings_section(p, format!("What follows {name}"), None, None, rows),
+            Some(name) => settings_section(p, ghostex_i18n::tr_args("What follows {name}", &[("name", &name)]), None, None, rows),
             None => settings_section(
                 p,
                 "What syncs",
@@ -401,16 +442,9 @@ impl SyncTab {
                     ListItemStatus::Success
                 );
                 match (in_touch, last_sync) {
-                    (true, _) => format!(
-                        "Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too."
-                    ),
-                    (false, Some(at)) => format!(
-                        "{name} is offline. {this_name} keeps the settings it got from {name} {}.",
-                        ago(now, at)
-                    ),
-                    (false, None) => format!(
-                        "{name} is offline. {this_name} uses {name}'s settings once they meet."
-                    ),
+                    (true, _) => ghostex_i18n::tr_args("Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too.", &[("name", &name)]),
+                    (false, Some(at)) => ghostex_i18n::tr_args("{name} is offline. {computer} keeps the settings it got from {name} {ago}.", &[("name", &name), ("computer", &this_name), ("ago", &ago(now, at))]),
+                    (false, None) => ghostex_i18n::tr_args("{name} is offline. {computer} uses {name}'s settings once they meet.", &[("name", &name), ("computer", &this_name)]),
                 }
             }
         };
@@ -461,17 +495,26 @@ impl SyncTab {
             } else {
                 let last_sync = computer.get("lastSyncMs").and_then(Value::as_u64);
                 let synced = last_sync
-                    .map(|at| format!("Synced {}", ago(now, at)))
-                    .unwrap_or_else(|| "Not synced yet".to_string());
+                    .map(|at| ghostex_i18n::tr_args("Synced {ago}", &[("ago", &ago(now, at))]))
+                    .unwrap_or_else(|| ghostex_i18n::tr("Not synced yet").to_string());
                 let connected = flag(&computer, "connected");
                 let dot = sync_dot(connected, last_sync, now);
                 // A phone carries changes between computers each time it reaches one.
                 if flag(&computer, "phone") {
-                    (dot, format!("Phone · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Phone · {synced}", &[("synced", &synced)]),
+                    )
                 } else if connected {
-                    (dot, format!("Connected · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Connected · {synced}", &[("synced", &synced)]),
+                    )
                 } else {
-                    (dot, format!("Not connected · {synced}"))
+                    (
+                        dot,
+                        ghostex_i18n::tr_args("Not connected · {synced}", &[("synced", &synced)]),
+                    )
                 }
             };
             let is_primary =
@@ -481,7 +524,7 @@ impl SyncTab {
                     div()
                         .text_size(px(12.0))
                         .text_color(gpui::Hsla::from(p.muted))
-                        .child("Primary")
+                        .child(ghostex_i18n::tr("Primary"))
                         .into_any_element(),
                 )
             } else {
@@ -492,6 +535,7 @@ impl SyncTab {
                         ("Remove", "/api/removeSettingsSyncComputer")
                     };
                     let id = server_id.clone();
+                    let was_main = removed && flag(&computer, "wasMain");
                     settings_button(
                         p,
                         SharedString::from(format!("sync-computer-{server_id}")),
@@ -501,7 +545,11 @@ impl SyncTab {
                         disabled,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.call(path, json!({ "serverId": id }), cx)
+                            if was_main {
+                                page.ask_first(turn_on::Ask::MainBack(id.clone()), cx);
+                            } else {
+                                page.call(path, json!({ "serverId": id }), cx);
+                            }
                         },
                         cx,
                     )
@@ -513,7 +561,11 @@ impl SyncTab {
                 None,
                 // A computer without a name falls back to its server id: never shown whole.
                 short_id(&text(&computer, "name")),
-                Some(div().child(detail).into_any_element()),
+                Some(
+                    div()
+                        .child(crate::app::window::native_modal_kit::tr_text(detail))
+                        .into_any_element(),
+                ),
                 control,
             ));
         }
@@ -554,14 +606,17 @@ impl SyncTab {
                 None,
                 None,
                 // Broadcast mode masks what changed and where.
-                crate::app::screenshot_mode::masked_string(text(&note, "text")),
+                crate::app::screenshot_mode::masked_string(change_words::change_words(&text(
+                    &note, "text",
+                ))),
                 Some(
                     div()
-                        .child(crate::app::screenshot_mode::masked_string(format!(
-                            "Changed on {} · {}",
-                            text(&note, "keptOn"),
-                            ago(now, at)
-                        )))
+                        .child(crate::app::screenshot_mode::masked_string(
+                            ghostex_i18n::tr_args(
+                                "Changed on {computer} · {ago}",
+                                &[("computer", &text(&note, "keptOn")), ("ago", &ago(now, at))],
+                            ),
+                        ))
                         .into_any_element(),
                 ),
                 Some(control),
@@ -584,7 +639,9 @@ impl SyncTab {
                     p,
                     None,
                     None,
-                    crate::app::screenshot_mode::masked_string(text(&moved, "text")),
+                    crate::app::screenshot_mode::masked_string(change_words::moves_words(&text(
+                        &moved, "text",
+                    ))),
                     Some(div().child(ago(now, at)).into_any_element()),
                     None,
                 )
@@ -818,10 +875,12 @@ fn sync_dot(connected: bool, last_sync: Option<u64>, now: u64) -> ListItemStatus
 fn ago(now: u64, at: u64) -> String {
     let minutes = now.saturating_sub(at) / 60_000;
     match minutes {
-        0 => "just now".to_string(),
-        1..=59 => format!("{minutes} min ago"),
-        60..=1439 => format!("{} h ago", minutes / 60),
-        _ => format!("{} d ago", minutes / 1440),
+        0 => ghostex_i18n::tr("just now").to_string(),
+        1..=59 => ghostex_i18n::tr_args("{count} min ago", &[("count", &minutes.to_string())]),
+        60..=1439 => {
+            ghostex_i18n::tr_args("{count} h ago", &[("count", &(minutes / 60).to_string())])
+        }
+        _ => ghostex_i18n::tr_args("{count} d ago", &[("count", &(minutes / 1440).to_string())]),
     }
 }
 
@@ -962,6 +1021,63 @@ pub(crate) mod tests {
             .map(|ask| ask.0.clone())
             .collect();
         assert_eq!(asked, ["/api/previewSettingsSync"]);
+    }
+
+    /// Atlas was said yes to as the main computer, and gxserver hasn't answered yet.
+    fn yes_to_atlas(cx: &mut TestAppContext) -> (Entity<SyncTab>, Rc<RefCell<Host>>) {
+        let (page, host) = open(cx);
+        answer(&host, Ok(json!({ "computers": [], "primary": null })), cx);
+        page.update(cx, |page, cx| {
+            page.ask_first(turn_on::Ask::Main("a".to_string()), cx);
+        });
+        cx.run_until_parked();
+        let (path, reply) = host.borrow_mut().asked.remove(0);
+        assert_eq!(path, "/api/previewSettingsSync");
+        let list = json!({
+            "main": { "serverId": "a", "name": "Atlas", "known": false },
+            "mark": "first",
+            "categories": [],
+        });
+        cx.update(|cx| reply(Ok(list), cx));
+        cx.run_until_parked();
+        page.update(cx, |page, cx| page.do_what_was_asked(cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().asked[0].0, "/api/setSettingsSyncPrimary");
+        (page, host)
+    }
+
+    fn another_list() -> Value {
+        json!({ "lookAgain": {
+            "main": { "serverId": "a", "name": "Atlas", "known": false },
+            "mark": "second",
+            "categories": [],
+        } })
+    }
+
+    #[gpui::test]
+    fn a_list_that_changed_before_the_yes_is_asked_again(cx: &mut TestAppContext) {
+        let (page, host) = yes_to_atlas(cx);
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|cx| reply(Ok(another_list()), cx));
+        cx.run_until_parked();
+        assert_eq!(host.borrow().told, Vec::<String>::new());
+        page.update(cx, |page, cx| page.do_what_was_asked(cx));
+        cx.run_until_parked();
+        let sent = host.borrow().sent.last().unwrap().clone();
+        assert_eq!(sent, json!({ "serverId": "a", "seen": ["second"] }));
+    }
+
+    #[gpui::test]
+    fn a_yes_that_was_not_saved_is_said_after_settings_closed(cx: &mut TestAppContext) {
+        for result in [Ok(another_list()), Err("no answer".to_string())] {
+            let (page, host) = yes_to_atlas(cx);
+            drop(page);
+            cx.run_until_parked();
+            let (_, reply) = host.borrow_mut().asked.remove(0);
+            cx.update(|cx| reply(result, cx));
+            cx.run_until_parked();
+            assert_eq!(host.borrow().told.len(), 1);
+        }
     }
 
     #[gpui::test]
@@ -1114,6 +1230,24 @@ pub(crate) mod tests {
         assert_eq!(sent(&host), Vec::<String>::new());
         press_everything(cx);
         assert_eq!(sent(&host), ["/api/removeSettingsSyncComputer"]);
+    }
+
+    #[gpui::test]
+    fn a_pick_from_the_gbots_list_is_asked_here_once(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        store.update(cx, |store, _| {
+            store.request_mut().initial_main_computer = Some("a".to_string());
+        });
+        let visit = |cx: &mut TestAppContext| {
+            let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store.clone(), cx)));
+            cx.run_until_parked();
+            let asked: Vec<String> = (host.borrow_mut().asked.drain(..))
+                .map(|ask| ask.0)
+                .collect();
+            (page, asked)
+        };
+        assert_eq!(visit(cx).1, [READ_PATH, "/api/previewSettingsSync"]);
+        assert_eq!(visit(cx).1, [READ_PATH]);
     }
 
     #[gpui::test]

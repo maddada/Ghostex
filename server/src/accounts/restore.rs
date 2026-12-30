@@ -384,6 +384,33 @@ pub(super) fn lineage(credentials: &str) -> Option<String> {
     Some(Generation::read(credentials)?.fingerprint)
 }
 
+/// Whether `credentials` holds no Claude login at all (blank, or a JSON object whose
+/// `claudeAiOauth` is absent or has neither an access token nor a refresh token, as Claude leaves
+/// after a sign-out or refused renewal). Returns `false` for live sign-ins, one-year tokens, API
+/// keys, and anything unreadable.
+pub(super) fn is_empty_login(credentials: &str) -> bool {
+    let trimmed = credentials.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) else {
+        return false;
+    };
+    match map.get("claudeAiOauth") {
+        None | Some(Value::Null) => true,
+        Some(Value::Object(oauth)) => {
+            let has = |key: &str| {
+                oauth
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|token| !token.trim().is_empty())
+            };
+            !has("accessToken") && !has("refreshToken")
+        }
+        Some(_) => false,
+    }
+}
+
 /// A sign-in of an account as Claude last renewed it, without its keys.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SignIn {
@@ -955,5 +982,26 @@ mod tests {
         // Unreadable is not the same as none.
         std::fs::write(&vault, "not a login").unwrap();
         assert_eq!(newest(), Err(()));
+    }
+
+    #[test]
+    fn empty_login_distinguishes_signed_out_from_tokens() {
+        assert!(is_empty_login(""));
+        assert!(is_empty_login("   \n"));
+        assert!(is_empty_login("{}"));
+        assert!(is_empty_login(r#"{"mcpOAuth":{"s":{"accessToken":"x"}}}"#));
+        assert!(is_empty_login(r#"{"claudeAiOauth":null}"#));
+        assert!(is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":""},"mcpOAuth":{}}"#
+        ));
+        // Live sign-in, one-year token, API key, and unreadable content must never match.
+        assert!(!is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-one-year","scopes":["user:inference"]}}"#
+        ));
+        assert!(!is_empty_login(
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"sk-ant-ort01-live"}}"#
+        ));
+        assert!(!is_empty_login("sk-ant-api03-managed-key"));
+        assert!(!is_empty_login("not valid json"));
     }
 }

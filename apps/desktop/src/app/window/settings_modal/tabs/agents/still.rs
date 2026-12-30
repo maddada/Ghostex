@@ -6,12 +6,18 @@
 //! changes words and buttons in place; what would move the page waits for the next visit. So an
 //! agent found broken only after the page was drawn says so in its row, with its button, and leads
 //! the page from the next visit on.
+//!
+//! Before gxserver's list is there the app knows the agents that are on and every built-in one that
+//! isn't, so those stand from the first frame. Only the user's own agents that are off are still to
+//! come: they have skeletons at the list's end, and come in there. A built-in one that is off keeps
+//! its tile under Add an agent on this visit, also when it was used before
+//! (CDXC:Settings 2026-12-30 DECISION in fields/steady.rs).
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::fields::{last_answer, settings_text_width, waiting_bar};
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::cli::cli_definition;
-use super::model::{AgentButton, HookStatus};
+use super::model::{AgentButton, HookStatus, agents_from_hud, roster_from_hud_answer};
 use super::roster::{NotePart, RowNote, WAITING_NOTE};
 use super::row_controls::ROW_PERMISSION_WIDTH;
 use gpui::{
@@ -34,19 +40,46 @@ pub(super) const MEMORY: &str = "memory";
 pub(super) const SKILLS: &str = "skills";
 pub(super) const DEFAULT_AGENT: &str = "default agent";
 
+/// Your agents, whose number of rows is remembered (`SettingsStore::skeleton_rows`).
+const ROWS: &str = "agents/list";
+/// How many agents are likely on while not even that is known.
+const LIKELY_ON: usize = 3;
+
 /// The roster as gxserver told it last.
 #[derive(Clone)]
 pub(super) struct KnownRoster {
     /// The `hud.agents` it was read against: with other agents since, it says nothing any more.
-    pub(super) hud: String,
+    hud: Vec<AgentButton>,
     pub(super) agents: Vec<AgentButton>,
     pub(super) pins: HashMap<String, String>,
+}
+
+impl KnownRoster {
+    /// A `readSidebarHud { includeAgentRoster }` answer; `None` from a gxserver without a roster.
+    pub(super) fn read(answer: &Value, hud: Option<&Value>) -> Option<Self> {
+        let pins = answer.get("agentModelPins").and_then(Value::as_object);
+        Some(Self {
+            hud: agents_from_hud(hud),
+            agents: roster_from_hud_answer(answer)?,
+            pins: pins
+                .into_iter()
+                .flatten()
+                .filter_map(|(family, pin)| {
+                    let model = pin.get("model").and_then(Value::as_str)?;
+                    (!ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(model))
+                        .then(|| (family.clone(), model.to_string()))
+                })
+                .collect(),
+        })
+    }
 }
 
 /// What this visit to the page was drawn with first.
 #[derive(Default)]
 pub(super) struct Held {
     needs_you: Option<NeedsYou>,
+    /// The page was drawn before gxserver's list was there.
+    pub(super) first: Option<FirstRows>,
     /// Add an agent's tiles, or the picked computer's agents.
     order: Vec<String>,
     list: Option<HeldList>,
@@ -58,6 +91,14 @@ pub(super) struct Held {
     install_room: Option<bool>,
     /// The open agent's page (own_page.rs).
     pub(super) own_page: Option<HeldPage>,
+}
+
+/// The agents of Your agents and Add an agent as they stood before gxserver's list was there. The
+/// rows it adds follow these on this visit, wherever their place is.
+#[derive(Default)]
+pub(super) struct FirstRows {
+    pub(super) rows: Vec<String>,
+    tiles: Vec<String>,
 }
 
 /// Needs you: the agents that didn't work, and the ones turned on from another computer whose
@@ -116,6 +157,8 @@ impl AgentsTab {
         self.recall_memory();
         self.recall_skill_agents();
         self.remote_hooks = computer.and_then(|_| last_answer(PAGE, computer, HOOKS));
+        self.roster_unread = false;
+        self.roster_error = None;
         if computer.is_some() {
             return;
         }
@@ -126,12 +169,72 @@ impl AgentsTab {
         self.roster_fresh = false;
         self.roster_late = false;
         self.roster = None;
-        if let Some(known) = last_answer::<KnownRoster>(PAGE, None, ROSTER)
-            .filter(|known| known.hud == self.hud_agents_signature(cx))
+        let on = agents_from_hud(self.store.read(cx).hud());
+        if let Some(known) =
+            last_answer::<KnownRoster>(PAGE, None, ROSTER).filter(|known| known.hud == on)
         {
             self.roster = Some(known.agents);
             self.agent_model_pins = known.pins;
         }
+        self.roster_unread = self.roster.is_none() && self.cli_connected(cx);
+    }
+
+    /// Not even which agents are on is known yet: Settings opened before the app had read anything.
+    pub(super) fn agents_unknown(&self, cx: &gpui::App) -> bool {
+        self.roster_unread && agents_from_hud(self.store.read(cx).hud()).is_empty()
+    }
+
+    /// The agent's place is Your agents, not Add an agent.
+    pub(super) fn has_row(&self, agent: &AgentButton) -> bool {
+        let first_a_tile =
+            (self.held.first.as_ref()).is_some_and(|first| first.tiles.contains(&agent.agent_id));
+        agent.listed() && (agent.enabled || !first_a_tile)
+    }
+
+    /// Notes the page as it stands while gxserver's list is on its way.
+    pub(super) fn hold_first_rows(
+        &mut self,
+        rows: &[AgentButton],
+        tiles: &[AgentButton],
+        cx: &gpui::App,
+    ) {
+        if !self.roster_unread {
+            return;
+        }
+        let ids = |agents: &[AgentButton]| -> Vec<String> {
+            agents.iter().map(|agent| agent.agent_id.clone()).collect()
+        };
+        self.held.first = Some(match self.agents_unknown(cx) {
+            true => FirstRows::default(),
+            false => FirstRows {
+                rows: ids(rows),
+                tiles: ids(tiles),
+            },
+        });
+    }
+
+    /// How many rows gxserver's list is likely to add to the `shown` ones.
+    pub(super) fn rows_to_come(&self, shown: usize, cx: &gpui::App) -> usize {
+        if !self.roster_unread {
+            return 0;
+        }
+        let guess = match self.agents_unknown(cx) {
+            true => LIKELY_ON,
+            false => shown,
+        };
+        let likely = self.store.read(cx).skeleton_rows(ROWS, guess);
+        likely.saturating_sub(shown)
+    }
+
+    /// Remembers for the next first visit how many rows the list then has.
+    pub(super) fn remember_roster_rows(&mut self, cx: &mut Context<Self>) {
+        let agents = self.all_agents(cx);
+        let rows = agents
+            .iter()
+            .filter(|agent| agent.enabled || !agent.is_default);
+        let rows = rows.count();
+        self.store
+            .update(cx, |store, cx| store.remember_rows(ROWS, rows, cx));
     }
 
     /// The agents' hooks as the app says them now, or as it said them last while it still looks.
@@ -141,16 +244,6 @@ impl AgentsTab {
             return Some(status.clone());
         }
         last_answer(PAGE, None, HOOKS).or_else(|| now.cloned())
-    }
-
-    /// The list is not known yet and its answer is on its way. Its card stands empty meanwhile and
-    /// what follows it is not shown, since how many agents there are says where that stands.
-    pub(super) fn roster_pending(&self, cx: &gpui::App) -> bool {
-        self.active
-            && self.shown_machine.is_none()
-            && self.roster.is_none()
-            && !self.roster_answered
-            && self.cli_connected(cx)
     }
 
     /// Needs you as this visit drew it first.
@@ -265,25 +358,19 @@ impl AgentsTab {
         }
     }
 
-    /// A row's second line while the versions are being read, or couldn't be: `None` for an agent
-    /// that has none.
+    /// A row's second line until the versions are read (kept_list.rs says why they can't be): `None`
+    /// for an agent that has none.
     pub(super) fn note_to_come(
         &self,
         agent: &AgentButton,
         cli_agent: &str,
         cx: &gpui::App,
     ) -> Option<RowNote> {
-        if !agent.is_default
-            || !self.cli.list.is_empty()
-            || !self.cli_connected(cx)
-            || cli_definition(cli_agent).is_none()
-        {
-            return None;
-        }
-        Some(match self.cli.list_error {
-            Some(_) => "Couldn't check".to_string().into(),
-            None => RowNote::waiting(),
-        })
+        (agent.is_default
+            && self.cli.list.is_empty()
+            && self.cli_connected(cx)
+            && cli_definition(cli_agent).is_some())
+        .then(RowNote::waiting)
     }
 
     /// Whether the Windows links notice leads the page on this visit.

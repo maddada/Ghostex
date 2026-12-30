@@ -441,6 +441,9 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::UpdateAvailable => {
                 self.open_gpui_update_available_modal(open_message, cx);
             }
+            GpuiAppModalKind::WhatsNew => self.open_whats_new(cx),
+            // Never from a message (downgrade_lifecycle.rs opens it).
+            GpuiAppModalKind::Downgrade => {}
             GpuiAppModalKind::NewCoordinator => {
                 self.open_gpui_new_coordinator_modal(open_message, cx);
             }
@@ -626,6 +629,10 @@ impl GhostexGpuiApp {
                             app.settings_window = None;
                         } else {
                             app.native_app_modal = None;
+                            #[cfg(not(ghostex_web))]
+                            if kind == GpuiAppModalKind::Downgrade {
+                                app.downgrade_window_gone();
+                            }
                         }
                         app.sync_app_modal_over_chat(cx);
                     });
@@ -700,8 +707,16 @@ impl GhostexGpuiApp {
             self.main_card_closed(cx);
         }
         #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
+        }
+        #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
         }
         self.sync_app_modal_over_chat(cx);
         self.restore_keyboard_focus_after_app_modal(cx);
@@ -782,8 +797,16 @@ impl GhostexGpuiApp {
             self.main_card_covered();
         }
         #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
+        }
+        #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteSetup {
             self.connect_window_gone(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::ThemeEditor {
+            cx.notify();
         }
         // Quick Access keeps a live controller (quick_access/host.rs); tell it to
         // stop publishing when its window is replaced or dismissed.

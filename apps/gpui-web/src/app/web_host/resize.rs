@@ -62,12 +62,12 @@ fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
-fn saved_number(key: &str) -> Option<f32> {
+pub(crate) fn saved_number(key: &str) -> Option<f32> {
     let value: f32 = local_storage()?.get_item(key).ok()??.parse().ok()?;
     value.is_finite().then_some(value)
 }
 
-fn save_number(key: &str, value: f32) {
+pub(crate) fn save_number(key: &str, value: f32) {
     if let Some(storage) = local_storage() {
         let _ = storage.set_item(key, &value.to_string());
     }

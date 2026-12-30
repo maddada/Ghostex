@@ -647,8 +647,11 @@ pub async fn run_gxserver_foreground(
     crate::accounts::long_token::start(state.clone());
     {
         let home = paths.home_dir.clone();
-        std::thread::spawn(move || crate::accounts::replaced_login::clear_left(&home));
+        let _ = std::thread::Builder::new()
+            .name("gx-replaced-logins".to_string())
+            .spawn(move || crate::accounts::replaced_login::clear_left(&home));
     }
+    crate::accounts::grok_homes::Homes::of(&paths).clear_removed();
     crate::accounts::recovery::start(state.clone());
     crate::accounts::reset_watch::start(state.clone());
     crate::accounts::usage_warning::start(state.clone());
@@ -677,6 +680,8 @@ pub async fn run_gxserver_foreground(
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     // Whether this computer is in use and how much room it has (free_computers/).
     crate::free_computers::start(state.clone());
+    // What agents make, in one folder of the user's and on one page (library/).
+    crate::library::start(state.clone());
     // The Storage page's cleanups and low-space notice (storage_extension/).
     crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());

@@ -6,6 +6,7 @@ use std::{
 };
 
 pub mod agent_homes;
+pub mod agents_folder;
 pub mod antigravity_plugins;
 pub mod chat_link;
 pub mod codex_workers;
@@ -15,6 +16,7 @@ pub mod folder_below;
 pub mod git_safety;
 pub mod home_env;
 pub mod home_layout;
+pub mod lasting_program;
 pub mod loopback_connect;
 pub mod loopback_owner;
 #[cfg(target_os = "macos")]

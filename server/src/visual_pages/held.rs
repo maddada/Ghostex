@@ -83,7 +83,14 @@ pub(crate) async fn submit_http(
         if cancelled {
             super::change_send::keep_undone(&state.paths.root_dir, &id, &asked.note);
         }
-        return reply(StatusCode::OK, json!({"ok": true, "sent": !cancelled}));
+        // Answers that left cards open went out: the app shows the page as open again.
+        let left_open = !cancelled
+            && super::store::read_record(&state.paths.root_dir, &id)
+                .is_some_and(|record| super::cards::is_left_open(&record));
+        return reply(
+            StatusCode::OK,
+            json!({"ok": true, "sent": !cancelled, "leftOpen": left_open}),
+        );
     }
     let suffix = match asked.route.as_str() {
         "answers" => VISUAL_PAGE_ANSWERS_SUFFIX,

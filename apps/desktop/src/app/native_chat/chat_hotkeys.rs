@@ -168,6 +168,7 @@ impl NativeChatView {
     /// Highlights an Inbox row (run_inbox_action clamps it to the rows shown).
     pub(crate) fn set_inbox_focus(&mut self, index: usize) {
         self.board.inbox_focus = Some(index);
+        self.board.inbox_focus_tries.set(4);
     }
 
     /// Focus Session Inbox hotkey (Cmd+Shift+I / Ctrl+Shift+I by default): expands the Inbox if
@@ -177,23 +178,23 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
         let has_rows = !self.inbox_rows_shown().is_empty();
         if !has_rows {
             return false;
         }
-        if self.effective_dock_hidden() {
-            self.set_optimistic_dock_hidden(false, cx);
-        }
-        if self.board.dock_folded_for_room {
-            self.board.dock_peeked = true;
+        self.show_inbox(cx);
+        // The rows its keys go over are the pings.
+        let pings = &self.snapshot["workDock"]["pings"];
+        let open = pings["folded"] != true;
+        if pings.is_object() && !self.effective_dock_section_open("pings", open) {
+            self.press_dock_section("pings", false, cx);
         }
         let handle = self
             .board
             .inbox_focus_handle
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        self.board.inbox_focus = Some(0);
+        self.set_inbox_focus(0);
         handle.focus(window, cx);
         cx.notify();
         true

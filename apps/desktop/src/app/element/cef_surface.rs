@@ -963,6 +963,10 @@ impl CefSurface {
         &self.browser
     }
 
+    pub(crate) fn frame(&self) -> &SharedPageFrame {
+        &self.frame
+    }
+
     pub(crate) fn browser_identifier(&self) -> i32 {
         self.browser.identifier()
     }
@@ -1165,6 +1169,11 @@ impl CefSurface {
         } else {
             HiddenEvictOutcome::NothingToEvict
         }
+    }
+
+    /// The address it shows now, as the browser has it (never what the page says of itself).
+    pub(crate) fn address(&self) -> Option<String> {
+        self.browser.main_frame_address()
     }
 
     pub(crate) fn typed_in_frame(&self) -> bool {

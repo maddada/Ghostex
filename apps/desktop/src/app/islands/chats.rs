@@ -342,6 +342,7 @@ impl GhostexGpuiApp {
             }
             self.islands_follow_project(cx);
             self.islands_note_visit(cx);
+            self.islands_note_first_strip(cx);
             self.islands_put_message_box(cx);
             self.flush_asked_of_chats_on_screen(cx);
         } else if !self.islands.popped.is_empty() {
@@ -439,9 +440,13 @@ impl GhostexGpuiApp {
     pub(super) fn islands_sidebar_shows_whose_page(&mut self, cx: &mut Context<Self>) {
         let stage = self.islands.stage.as_ref().map(|stage| stage.read(cx));
         let empty = || stage.is_some_and(|stage| stage.empty_in_view().is_some());
+        // A swipe with nothing focused leaves it so, also at another workspace's project.
+        let active = self.gx_store.core.focus().active_project.as_ref();
+        let left_behind =
+            || active.is_some_and(|project| self.foreign_workspace_of_project(project).is_some());
         let of_project = match self.islands.focused {
             Some(id) => self.islands.contents.key(id).is_none(),
-            None => empty(),
+            None => empty() || left_behind(),
         };
         let nothing_open = self.islands.focused.is_none() && of_project;
         let project = of_project.then(|| self.islands_project_in_view(cx));
