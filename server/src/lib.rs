@@ -427,6 +427,7 @@ pub mod sidebar_hud;
 pub mod sidebar_project_collections;
 pub mod sidebar_spaces;
 pub mod source_control;
+mod stop_asking;
 pub mod storage;
 pub mod storage_cleanup;
 pub(crate) mod storage_extension;

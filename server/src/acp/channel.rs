@@ -1551,7 +1551,54 @@ pub(crate) async fn set_approval_level(
     })?;
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     set_approval_level_locked(state, project_id, session_id, level, is_user_device).await
+}
+
+/// Turns on Skip permissions for one chat after the user allowed one request on its card
+/// (server/src/stop_asking/). Other requests that already wait keep their cards. The caller has
+/// checked that the user's own device asked. `None` when `still_wanted` says no once the chat's
+/// turn to change its level came: the user picked a level meanwhile. `follows`: the computer went
+/// to Skip permissions and this chat only follows it, so no level is saved as the chat's own pick.
+pub(crate) async fn skip_permissions_from_card<Wanted: std::future::Future<Output = bool>>(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    follows: bool,
+    still_wanted: impl Fn() -> Wanted,
+) -> Option<Result<Value, DomainStateError>> {
+    let lock = approval_lock(project_id, session_id);
+    let _guard = lock.lock().await;
+    if !still_wanted().await {
+        return None;
+    }
+    // Before the host learns the level: from then on its cards could be answered for the user.
+    if let Err(error) = crate::stop_asking::mark_before_raise(state, project_id, session_id).await {
+        return Some(Err(DomainStateError {
+            code: "internalError",
+            message: format!("The requests that wait could not be kept for you: {error}"),
+        }));
+    }
+    let level = super::AcpApprovalLevel::FullAccess;
+    let raised = FROM_ONE_CARD
+        .scope(
+            FromCard { follows },
+            set_approval_level_locked(state, project_id, session_id, level, true),
+        )
+        .await;
+    crate::stop_asking::settle_after_raise(state, project_id, session_id);
+    Some(raised)
+}
+
+/// What [`skip_permissions_from_card`] says about the change it makes.
+#[derive(Clone, Copy)]
+struct FromCard {
+    follows: bool,
+}
+
+tokio::task_local! {
+    /// Set while [`skip_permissions_from_card`] changes a level. A spawned task doesn't see it.
+    static FROM_ONE_CARD: FromCard;
 }
 
 async fn set_approval_level_locked(
@@ -1591,14 +1638,20 @@ async fn set_approval_level_locked(
     };
 
     // Persist BEFORE pushing to `acp-host` so channel open/reconnect can never read a stale level.
-    persist_approval_level(state, project_id, session_id, level, true).await?;
+    // A chat that follows the computer keeps no pick of its own (`saved_level_counts`).
+    let picked = !FROM_ONE_CARD.try_with(|card| card.follows).unwrap_or(false);
+    persist_approval_level(state, project_id, session_id, level, picked).await?;
 
     if live(project_id, session_id, "mode").is_some() {
         match request(
             project_id,
             session_id,
             "mode",
-            json!({ "mode": level.as_str() }),
+            // From one request's card, the others that wait keep theirs.
+            json!({
+                "mode": level.as_str(),
+                "keepWaiting": FROM_ONE_CARD.try_with(|_| ()).is_ok(),
+            }),
             // Strictly above `ACP_RPC_TIMEOUT` (30s) in `acp/host/` so slow `session/set_mode`
             // answers are not prematurely dropped as `NoAnswer`.
             Duration::from_secs(35),
@@ -1681,6 +1734,7 @@ pub(crate) async fn cycle_mode(
 ) -> Result<Value, DomainStateError> {
     let lock = approval_lock(project_id, session_id);
     let _guard = lock.lock().await;
+    crate::stop_asking::level_was_picked(project_id, session_id);
     let current = current_approval_level(state, project_id, session_id).await;
     let next = current.next_in_cycle();
     set_approval_level_locked(state, project_id, session_id, next, is_user_device).await

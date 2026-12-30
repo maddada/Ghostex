@@ -49,6 +49,8 @@ pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         stored_session(state, thread).is_some_and(|session| {
             let (card, turn) = super::remote_relay::card_and_turn(&session);
+            // With its reason, as the pass lists it.
+            let card = card.map(|card| super::relay::with_why(&state.paths, &session, card));
             show_card(&thread_key, card.as_ref(), turn)
         })
     };

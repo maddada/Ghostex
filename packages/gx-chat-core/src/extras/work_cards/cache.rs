@@ -262,6 +262,10 @@ pub struct DockInputs {
     questions: crate::questions::forms::QuestionsInputs,
     pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
     prompt_key: Option<String>,
+    /// The approval's reason line and button as drawn (`questions::approval_why`), and the card
+    /// whose notice is open, which may be a worker's.
+    approval_why: Option<Value>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     notice_error: Option<String>,
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,
@@ -348,6 +352,8 @@ impl DockInputs {
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             pending_approval: state.questions.pending_approval.clone(),
             prompt_key: state.questions.prompt_key.clone(),
+            approval_why: crate::questions::approval_why::project(state),
+            stop_asking_open: state.questions.stop_asking_open.clone(),
             notice_error: state.questions.notice_error.clone(),
             settled_approval: state.questions.settled_approval.clone(),
             terminal_notice: state.session.terminal_notice.clone(),
@@ -421,6 +427,8 @@ impl DockInputs {
             questions,
             pending_approval,
             prompt_key,
+            approval_why,
+            stop_asking_open,
             notice_error,
             settled_approval,
             terminal_notice,
@@ -493,6 +501,8 @@ impl DockInputs {
             && questions.matches(&state.questions)
             && *pending_approval == state.questions.pending_approval
             && *prompt_key == state.questions.prompt_key
+            && *stop_asking_open == state.questions.stop_asking_open
+            && *approval_why == crate::questions::approval_why::project(state)
             && *notice_error == state.questions.notice_error
             && *settled_approval == state.questions.settled_approval
             && *terminal_notice == state.session.terminal_notice
