@@ -79,8 +79,14 @@ pub(crate) async fn handle_read_session_where_http(
             ));
         }
         let state = state.clone();
-        let counts = params.get("counts") != Some(&Value::Bool(false));
-        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id, counts))
+        let ask = if params.get("look") == Some(&Value::Bool(true)) {
+            Ask::Look
+        } else if params.get("counts") == Some(&Value::Bool(false)) {
+            Ask::NoCounts
+        } else {
+            Ask::Poll
+        };
+        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id, ask))
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
     }
@@ -95,11 +101,23 @@ pub(crate) async fn handle_read_session_where_http(
     }
 }
 
+/// Who asks for the where line's facts, which says how its changed files and lines are read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// `counts: false`: they aren't on screen, so git isn't started.
+    NoCounts,
+    /// Asks again and again, so the kept lines do while new ones are read.
+    Poll,
+    /// `look: true`: somebody opened the card. It asks this once, so it waits for the new lines, and
+    /// `git.fresh` says whether they came in time.
+    Look,
+}
+
 fn read_where(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    counts: bool,
+    ask: Ask,
 ) -> Result<Value, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| {
         failure(
@@ -137,12 +155,30 @@ fn read_where(
     };
     let parent_name = parent.as_ref().and_then(|parent| text(parent, "/name"));
     let git = folder.as_deref().and_then(|folder| {
-        if !counts {
+        let without_counts = || {
             crate::session_git_status::git_stamp::resolve_repo_layout(Path::new(folder))?;
             let branch = crate::session_branch_change::head_branch(folder);
-            return Some(json!({ "branch": branch, "countsLeftOut": true }));
+            Some(json!({ "branch": branch, "countsLeftOut": true }))
+        };
+        if ask == Ask::NoCounts {
+            return without_counts();
         }
-        let mut git = crate::session_details::read_changes(folder)?;
+        let mut git = if ask == Ask::Look {
+            let (git, fresh) = crate::session_details::read_changes_now(folder);
+            let Some(mut git) = git else {
+                if fresh {
+                    return None;
+                }
+                // A first read that takes too long: the branch is known, and the rest is asked again.
+                let mut git = without_counts()?;
+                git["fresh"] = json!(false);
+                return Some(git);
+            };
+            git["fresh"] = json!(fresh);
+            git
+        } else {
+            crate::session_details::read_changes(folder)?
+        };
         // The kept answer may be from before a `git switch` (it is handed out while a new one is
         // read): the branch is the HEAD file's, which costs one small read.
         if let Some(branch) = crate::session_branch_change::head_branch(folder) {
