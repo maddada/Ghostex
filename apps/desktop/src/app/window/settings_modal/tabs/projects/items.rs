@@ -51,28 +51,31 @@ pub(super) fn projects_from_hud(hud: Option<&Value>) -> Vec<ProjectItem> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|project| {
-            Some(ProjectItem {
-                project_id: filled(project, "projectId")?,
-                name: text(project, "name"),
-                path: text(project, "path"),
-                worktree_command: text(project, "worktreeCommand"),
-                beads_display_key: text(project, "beadsDisplayKey"),
-                beads_directory: text(project, "beadsDirectory"),
-                docs_directory: text(project, "docsDirectory"),
-                worktree_parent_project_id: filled(project, "worktreeParentProjectId"),
-                workspace_id: filled(project, "workspaceId"),
-                cloud_box: (project.get("cloudBox").cloned())
-                    .and_then(|saved| serde_json::from_value(saved).ok())
-                    .unwrap_or_default(),
-                ghostex_own: project.get("ghostexOwn").and_then(Value::as_bool) == Some(true),
-                icon_data_url: filled(project, "iconDataUrl"),
-                icon_tile: project
-                    .get("iconTile")
-                    .and_then(ghostex_gx_protocol::ProjectIconTile::from_icon),
-            })
-        })
+        .filter_map(project_of)
         .collect()
+}
+
+/// One entry of `hud.projectSettingsProjects`.
+pub(super) fn project_of(project: &Value) -> Option<ProjectItem> {
+    Some(ProjectItem {
+        project_id: filled(project, "projectId")?,
+        name: text(project, "name"),
+        path: text(project, "path"),
+        worktree_command: text(project, "worktreeCommand"),
+        beads_display_key: text(project, "beadsDisplayKey"),
+        beads_directory: text(project, "beadsDirectory"),
+        docs_directory: text(project, "docsDirectory"),
+        worktree_parent_project_id: filled(project, "worktreeParentProjectId"),
+        workspace_id: filled(project, "workspaceId"),
+        cloud_box: (project.get("cloudBox").cloned())
+            .and_then(|saved| serde_json::from_value(saved).ok())
+            .unwrap_or_default(),
+        ghostex_own: project.get("ghostexOwn").and_then(Value::as_bool) == Some(true),
+        icon_data_url: filled(project, "iconDataUrl"),
+        icon_tile: project
+            .get("iconTile")
+            .and_then(ghostex_gx_protocol::ProjectIconTile::from_icon),
+    })
 }
 
 /// The project a worktree belongs to, when the page lists it.
