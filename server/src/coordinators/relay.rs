@@ -515,12 +515,13 @@ impl ThreadRelay {
     }
 
     /// The card of a row read at `read_from` or later: the row's own, unless the thread said since
-    /// that it shows another one. What it said before is in the row.
+    /// what it shows. What it said before is in the row. Its word counts for the same command too:
+    /// asked again it has the same key, and the row can hold the prompt that was answered.
     fn current(&mut self, of_row: Option<Value>, read_from: i64) -> Option<Value> {
         self.shown.take_if(|(at, _)| *at < read_from);
         match &self.shown {
-            Some((_, said)) if key_of(said.as_ref()) != key_of(of_row.as_ref()) => said.clone(),
-            _ => of_row,
+            Some((_, said)) => said.clone(),
+            None => of_row,
         }
     }
 }

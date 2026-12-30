@@ -359,15 +359,16 @@ pub(crate) fn dispatch_agent_http_blocking(
             // A turn that ended, or a card the hooks just stored: Autopilot looks at once instead
             // of at its next sweep (CDXC:Autopilot 2026-12-05 in autopilot_answers.rs).
             let card_stored = flag("sessionChatPromptChanged");
-            // A Codex subagent's hook, or an approval Codex's own reviewer decides, asks the user
-            // nothing (`ingest_agent_hook_event_with_presence`).
-            let not_the_sessions = matches!(
-                result.get("reason").and_then(Value::as_str),
-                Some("subagent-hook" | "codex-auto-review")
-            );
-            if endpoint_path == "/api/ingestAgentHookEvent" && !not_the_sessions {
+            if endpoint_path == "/api/ingestAgentHookEvent" {
                 if let Some((project_id, session_id)) = presentation_session.as_ref() {
-                    let event = params.get("eventName").and_then(Value::as_str);
+                    // A request of a Codex subagent, or one Codex's own reviewer decides, is none of
+                    // the session's (`ingest_agent_hook_event_with_presence`).
+                    let not_the_sessions = matches!(
+                        result.get("reason").and_then(Value::as_str),
+                        Some("subagent-hook" | "codex-auto-review")
+                    );
+                    let event = (params.get("eventName").and_then(Value::as_str))
+                        .filter(|event| !not_the_sessions || *event != "PermissionRequest");
                     crate::coordinators::agent_reported(state, project_id, session_id, event);
                 }
             }

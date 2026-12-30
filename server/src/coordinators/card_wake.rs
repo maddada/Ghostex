@@ -43,11 +43,18 @@ pub(super) fn stored_session(state: &AppState, thread: &SessionKey) -> Option<Va
 /// the row before it.
 pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-    stored_session(state, thread).is_some_and(|session| {
-        let card = super::peer_thread_card(&session);
-        show(state, &local_key(thread), card.as_ref())
-    })
+    let thread_key = local_key(thread);
+    let news = {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        stored_session(state, thread).is_some_and(|session| {
+            show_card(&thread_key, super::peer_thread_card(&session).as_ref())
+        })
+    };
+    // Not while the others wait: sending can wait for a pass that holds the panels.
+    if news {
+        send_lists(state, &thread_key);
+    }
+    news
 }
 
 /// The same for a thread on another computer, by what that computer just answered about it, or by
@@ -57,16 +64,14 @@ pub(crate) fn remote_thread_read_arrived(state: &AppState, thread: &RelayKey, re
     let card = card.cloned();
     // First: a pass that starts after this must not find the old card in the last read.
     super::note_remote_thread_read(thread, read);
-    show(state, thread, card.as_ref());
+    if show_card(thread, card.as_ref()) {
+        send_lists(state, thread);
+    }
 }
 
-fn show(state: &AppState, thread: &RelayKey, card: Option<&Value>) -> bool {
-    let news = show_card(thread, card);
-    if news {
-        crate::inbox_list::hurry();
-        publish_lists(state, thread);
-    }
-    news
+fn send_lists(state: &AppState, thread: &RelayKey) {
+    crate::inbox_list::hurry();
+    publish_lists(state, thread);
 }
 
 /// Sends the chats that list a card of `thread` as they are now. A pass can hold the lists for a
