@@ -599,6 +599,12 @@ impl NativeChatView {
             if super::unsend::presses_control(key, window) {
                 return;
             }
+            // Esc is named under a waiting message, so it works after a click in the chat too.
+            if this.unsend_on_background_escape(key, window, cx) {
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             if this.side_question_key(key, cx) || this.composer_background_key(key, window, cx) {
                 cx.stop_propagation();
                 window.prevent_default();

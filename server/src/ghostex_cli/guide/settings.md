@@ -483,6 +483,7 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **compactBeforeSendingChoice** `compactBeforeSendingChoice` (text, default send) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendAsked** `chatUnsendAsked` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendStartedOff** `chatUnsendStartedOff` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **chatUnsendWaits** `chatUnsendWaits` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
