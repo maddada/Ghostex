@@ -497,6 +497,15 @@ fn read_account(selector: String, folder: &Path) -> DiscoveredAccount {
         account.status = "disabled".into();
     } else if !account.identity.is_empty() {
         let read = grok::read_folder(folder);
+        // Re-verify the folder's login after reading so a sign-in switch mid-read never attaches
+        // one account's usage to another.
+        if identity_in(folder).as_deref() != Some(account.identity.as_str()) {
+            account.status = "identityChanged".into();
+            account.usage_error = Some(
+                "This Grok folder's sign-in changed while reading usage. Refresh Accounts.".into(),
+            );
+            return account;
+        }
         if !read.signed_out {
             account.status = "ready".into();
             if read.error.is_none() {

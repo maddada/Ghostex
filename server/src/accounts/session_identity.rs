@@ -50,6 +50,18 @@ pub(crate) fn display_account_id<'a>(
         return Some(id);
     }
     let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
     let identity = login_identity(provider, &root, home)?;
     match_account_by_identity(registry, provider, &identity)
 }
@@ -80,6 +92,18 @@ pub(crate) fn running_account_id<'a>(
         return Some(id);
     }
     let root = configured_home(session, provider)?;
+    // A shared-history Claude Swap session links its `projects/` folder into `~/.claude/projects`,
+    // so an unbound transcript path cannot identify which slot actually ran it.
+    if provider == Provider::Claude
+        && session
+            .pointer("/runtimeSettings/externalAgentHome")
+            .and_then(Value::as_str)
+            .is_none()
+        && std::fs::symlink_metadata(root.join("projects"))
+            .is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return None;
+    }
     let default_home = match provider {
         Provider::Claude => ghostex_paths::agent_homes::claude_default_home(home),
         Provider::Codex => ghostex_paths::agent_homes::codex_default_home(home),

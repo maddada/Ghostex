@@ -233,6 +233,12 @@ pub fn successor_after_close(
     main_coordinator_of(db, repository, &closed.0).filter(|successor| successor != closed)
 }
 
+/// Whether the kept answer (`mains`) names `key`: one read, for a caller that runs after a row
+/// was built, which keeps it current.
+pub(crate) fn is_stored_main(db: &Connection, key: &SessionKey) -> bool {
+    stored(db, &key.0).as_deref() == Some(key.1.as_str())
+}
+
 /// Whether a presentation session is its project's main coordinator, for `isMainCoordinator`.
 pub(crate) fn is_main_in(mains: &BTreeMap<String, String>, session: &Value) -> bool {
     let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();

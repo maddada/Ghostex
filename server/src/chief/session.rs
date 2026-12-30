@@ -276,7 +276,7 @@ fn replace_pinned(
         .to_string();
     if expected.is_some_and(|key| key != &old.key()) {
         return Err(DomainStateError::bad_request(
-            "The pinned Chief changed. Refresh before handing off.",
+            "The pinned Ghostex AI chat changed. Refresh before handing off.",
         ));
     }
     let old_alive = session_open(&repository, &old);
@@ -716,7 +716,7 @@ fn create_chief_session(
         .map_err(sql)?;
     if read_record(db).map(|r| r.key()).as_ref() != previous {
         return Err(DomainStateError::bad_request(
-            "The pinned Chief changed. Refresh and retry.",
+            "The pinned Ghostex AI chat changed. Refresh and retry.",
         ));
     }
     if let Some(old) = previous.filter(|_| verified) {
@@ -727,7 +727,7 @@ fn create_chief_session(
              rusqlite::params![old.0,old.1,chrono::Utc::now().timestamp_millis()-86400000],|r|r.get(0)).map_err(sql)?;
         if pending {
             return Err(DomainStateError::bad_request(
-                "Settle queued, delayed and unconfirmed sends in the pinned Chief chat first.",
+                "Settle queued, delayed and unconfirmed sends in the pinned Ghostex AI chat first.",
             ));
         }
     }
@@ -770,7 +770,7 @@ fn create_chief_session(
             .is_none()
             {
                 return Err(DomainStateError::bad_request(
-                    "Settle the held Chief messages first.",
+                    "Settle the held Ghostex AI messages first.",
                 ));
             }
             crate::coordinators::transfer_coordinator_digests(db, old, &record.key(), false);
