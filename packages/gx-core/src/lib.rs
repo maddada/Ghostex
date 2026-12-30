@@ -245,7 +245,8 @@ pub use crate::sidebar_actions::{
 };
 pub use crate::sidebar_actions::{
     plan_remote_project_open, session_history_id, session_is_restorable_on_close,
-    RecentlyClosedSessions, RemoteProjectOpen, ToastButton, REMOTE_SSH_OPEN_TARGET_IDS,
+    session_key_from_history_id, RecentlyClosedSessions, RemoteProjectOpen, ToastButton,
+    REMOTE_SSH_OPEN_TARGET_IDS,
 };
 pub use crate::sidebar_actions::{plan_sidebar_undo, sidebar_undo_title, SidebarUndoStep};
 pub use crate::sidebar_actions::{

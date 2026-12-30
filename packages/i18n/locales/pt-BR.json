@@ -13224,5 +13224,21 @@
   "Move pane": "Mover painel",
   "Updates in the chat": "Atualizações de andamento no chat",
   "Could not reach this account's computer to refresh usage.": "Não foi possível alcançar o computador desta conta para atualizar o uso.",
-  "Could not refresh this account's usage right now.": "Não foi possível atualizar o uso desta conta agora."
+  "Could not refresh this account's usage right now.": "Não foi possível atualizar o uso desta conta agora.",
+  "Are you sure?": "Tem certeza?",
+  "Chat deleted": "Chat excluído",
+  "Couldn't bring the chat back": "Não foi possível trazer o chat de volta",
+  "Couldn't delete the chat": "Não foi possível excluir o chat",
+  "Delete? Its threads stay": "Excluir? As threads ficam",
+  "Deleted {count} chats": "{count} chats excluídos",
+  "Deleted “{title}”": "“{title}” excluído",
+  "Stop it and delete?": "Parar e excluir?",
+  "This chat was deleted.": "Este chat foi excluído.",
+  "The main coordinator can't be deleted. Close it first.": "O coordenador principal não pode ser excluído. Feche-o primeiro.",
+  "Ghostex AI's chat can't be deleted.": "O chat do Ghostex AI não pode ser excluído.",
+  "The chat with Flow can't be deleted.": "O chat com o Flow não pode ser excluído.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "O chat de um GBot não pode ser excluído. Remova o GBot.",
+  "Autopilot's own chat can't be deleted.": "O chat do Piloto automático não pode ser excluído.",
+  "Delete a side chat in the Side chats of its chat.": "Exclua um chat lateral nos chats laterais do chat dele.",
+  "If it disappears, Undo brings it back.": "Se ele sumir, Desfazer o traz de volta."
 }

@@ -948,8 +948,8 @@ impl SidebarMenuPanel {
             label += 4.0 + text(&item["suffix"], size);
         }
         if item["confirm"] == true {
-            let ask = ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL;
-            label = label.max(self.text_width(ask, 13.0));
+            let ask = ghostex_gx_core::confirm_in_place::question(item);
+            label = label.max(self.text_width(ghostex_i18n::tr(ask), 13.0));
         }
         if item["callout"] != true {
             label = label.max(text(&item["detail"], 11.0));

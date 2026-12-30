@@ -70,6 +70,8 @@ pub struct SessionMenuInput<'a> {
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
     pub group_moves: Option<&'a SessionGroupMoves>,
+    /// Whether the row offers Delete, and what it asks (delete_chat.rs). Only read for a whole menu.
+    pub delete: Option<super::delete_chat::DeleteOffer>,
 }
 
 /// The groups a session row can move between: its project's user-made groups and the project's
@@ -1235,6 +1237,18 @@ impl Places<'_, '_> {
             "close" if !self.in_strip(HoverAction::Close) => {
                 self.rows.close.clone().into_iter().collect()
             }
+            "delete" => input
+                .delete
+                .map(|offer| MenuItem {
+                    confirm_label: offer.question,
+                    ..layout_row(
+                        "delete",
+                        false,
+                        MenuCommand::command(message::delete_session(id)),
+                    )
+                })
+                .into_iter()
+                .collect(),
             // Popout is the desktop's own tile (gx_store/sidebar_menus.rs), Branches lives in the
             // chat's core, and the chat box's and the phone's own rows are theirs to fill.
             _ => Vec::new(),

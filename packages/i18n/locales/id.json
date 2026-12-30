@@ -13222,5 +13222,21 @@
   "Move pane": "Pindahkan panel",
   "Updates in the chat": "Kabar perkembangan di chat",
   "Could not reach this account's computer to refresh usage.": "Tidak dapat menjangkau komputer akun ini untuk menyegarkan penggunaan.",
-  "Could not refresh this account's usage right now.": "Tidak dapat menyegarkan penggunaan akun ini saat ini."
+  "Could not refresh this account's usage right now.": "Tidak dapat menyegarkan penggunaan akun ini saat ini.",
+  "Are you sure?": "Yakin?",
+  "Chat deleted": "Chat dihapus",
+  "Couldn't bring the chat back": "Tidak dapat mengembalikan chat",
+  "Couldn't delete the chat": "Tidak dapat menghapus chat",
+  "Delete? Its threads stay": "Hapus? Thread tetap ada",
+  "Deleted {count} chats": "{count} chat dihapus",
+  "Deleted “{title}”": "“{title}” dihapus",
+  "Stop it and delete?": "Hentikan dan hapus?",
+  "This chat was deleted.": "Chat ini sudah dihapus.",
+  "The main coordinator can't be deleted. Close it first.": "Koordinator utama tidak dapat dihapus. Tutup dulu.",
+  "Ghostex AI's chat can't be deleted.": "Chat Ghostex AI tidak dapat dihapus.",
+  "The chat with Flow can't be deleted.": "Chat dengan Flow tidak dapat dihapus.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "Chat GBot tidak dapat dihapus. Hapus GBot-nya saja.",
+  "Autopilot's own chat can't be deleted.": "Chat milik Autopilot tidak dapat dihapus.",
+  "Delete a side chat in the Side chats of its chat.": "Hapus chat samping di Chat Samping pada chat-nya.",
+  "If it disappears, Undo brings it back.": "Jika hilang, Urungkan akan mengembalikannya."
 }

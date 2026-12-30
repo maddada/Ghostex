@@ -197,6 +197,10 @@ fn remove_expired_closed_sessions(state: &AppState) -> usize {
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let mut removed = 0;
     for (project_id, session_id) in expired {
+        // Deleted by the user: it goes on its own once its Undo is over (crate::session_delete).
+        if crate::session_delete::is_deleted(&project_id, &session_id) {
+            continue;
+        }
         let mut params = Map::new();
         params.insert("projectId".into(), json!(project_id));
         params.insert("sessionId".into(), json!(session_id));

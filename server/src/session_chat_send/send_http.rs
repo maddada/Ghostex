@@ -42,6 +42,12 @@ pub(crate) fn resolve_session_chat_send_target(
         code: "internalError",
         message: format!("SQLite gxserver state error: {error}"),
     })?;
+    // Nothing is typed into a chat the user deleted, whoever asks, but the stop of its turn.
+    if operation != "interruptSessionChat"
+        && crate::session_delete::is_deleted(&project_id, &session_id)
+    {
+        return Err(crate::session_delete::gone());
+    }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session = repository
         .get_session(&project_id, &session_id)?

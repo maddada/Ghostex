@@ -285,7 +285,7 @@ impl GhostexGpuiApp {
                     .letter(item_index, None)
                     .filter(|_| !panel.row_confirm_is_armed(item));
                 let label = menu_text(if panel.row_confirm_is_armed(item) {
-                    ghostex_gx_core::confirm_in_place::CONFIRM_IN_PLACE_LABEL
+                    ghostex_gx_core::confirm_in_place::question(item)
                 } else {
                     item["label"].as_str().unwrap_or_default()
                 });

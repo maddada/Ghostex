@@ -13222,5 +13222,21 @@
   "Move pane": "Bereich verschieben",
   "Updates in the chat": "Zwischenstände im Chat",
   "Could not reach this account's computer to refresh usage.": "Der Computer dieses Kontos war nicht erreichbar, um die Nutzung zu aktualisieren.",
-  "Could not refresh this account's usage right now.": "Die Nutzung dieses Kontos konnte gerade nicht aktualisiert werden."
+  "Could not refresh this account's usage right now.": "Die Nutzung dieses Kontos konnte gerade nicht aktualisiert werden.",
+  "Are you sure?": "Sind Sie sicher?",
+  "Chat deleted": "Chat gelöscht",
+  "Couldn't bring the chat back": "Der Chat konnte nicht zurückgeholt werden",
+  "Couldn't delete the chat": "Der Chat konnte nicht gelöscht werden",
+  "Delete? Its threads stay": "Löschen? Threads bleiben",
+  "Deleted {count} chats": "{count} Chats gelöscht",
+  "Deleted “{title}”": "„{title}“ gelöscht",
+  "Stop it and delete?": "Stoppen und löschen?",
+  "This chat was deleted.": "Dieser Chat wurde gelöscht.",
+  "The main coordinator can't be deleted. Close it first.": "Der Hauptkoordinator kann nicht gelöscht werden. Schließen Sie ihn zuerst.",
+  "Ghostex AI's chat can't be deleted.": "Der Chat von Ghostex AI kann nicht gelöscht werden.",
+  "The chat with Flow can't be deleted.": "Der Chat mit Flow kann nicht gelöscht werden.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "Der Chat eines GBots kann nicht gelöscht werden. Entfernen Sie stattdessen den GBot.",
+  "Autopilot's own chat can't be deleted.": "Der eigene Chat von Autopilot kann nicht gelöscht werden.",
+  "Delete a side chat in the Side chats of its chat.": "Löschen Sie einen Seitenchat in den Seitenchats seines Chats.",
+  "If it disappears, Undo brings it back.": "Falls er verschwindet, holt Rückgängig ihn zurück."
 }

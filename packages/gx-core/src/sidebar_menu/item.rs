@@ -80,6 +80,8 @@ pub struct MenuItem {
     pub danger: bool,
     /// The row asks "Are you sure?" in its own place before it runs (crate::confirm_in_place).
     pub confirm: bool,
+    /// What the armed row asks, when it says more than "Are you sure?".
+    pub confirm_label: Option<&'static str>,
     pub separator: bool,
     /// Snooze's Custom…: the renderer shows its picker in the panel and runs `command` with the end
     /// picked there (gx-protocol `snooze::with_custom_end`).
@@ -255,6 +257,7 @@ impl MenuItem {
         text("hotkey", &self.hotkey);
         text("info", &self.info);
         text("letter", &self.letter.map(String::from));
+        text("confirmLabel", &self.confirm_label.map(String::from));
         let mut flag = |key: &str, value: bool| {
             if value {
                 object.insert(key.to_string(), Value::Bool(true));
