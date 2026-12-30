@@ -10,9 +10,9 @@
 //! User: "i want to have a history area at the bototm of the settings voice page that lets you see all that you transcribed and be able to recover stuff you dismissed and be able to play old recordings or download them or transcribe them and get text into your clipboard. recover basically sends that voice recording to the api to get you the text basically (wasn't send because u dismissed)". The look follows Wispr Flow's history (rows grouped by day, the time on the left, actions on hover, a search field). Recordings stay for 60 days, or until the user deletes them (Q1712, 2026-12-16 in server/src/voice_agent/recordings.rs).
 
 use super::super::super::native_modal_kit::*;
-use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonSize, ButtonVariant, settings_button_sized, settings_note_row, settings_text_input,
+    unread_line, unseen, waiting_bar,
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::{
@@ -33,6 +33,9 @@ use std::time::Duration;
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(180);
+/// The list's name for its skeleton (`SettingsStore::skeleton_rows`).
+const ROWS: &str = "dictation/recordings";
+const NONE_YET: &str = "No dictations yet. Press the microphone in a chat box to dictate.";
 /// Rows drawn at first; Show more adds this many again.
 const PAGE: usize = 100;
 
@@ -43,6 +46,8 @@ pub(crate) struct DictationHistory {
     count: u64,
     total_bytes: u64,
     loaded: bool,
+    /// A read is on its way.
+    reading: bool,
     error: Option<String>,
     shown: usize,
     /// Rows waiting for gxserver (transcribing, deleting).
@@ -82,6 +87,7 @@ impl DictationHistory {
             count: 0,
             total_bytes: 0,
             loaded: false,
+            reading: false,
             error: None,
             shown: PAGE,
             busy: HashSet::new(),
@@ -99,14 +105,16 @@ impl DictationHistory {
     fn load(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_string();
         let page = cx.entity().downgrade();
+        self.reading = true;
         store_gxserver_rpc(
             &self.store,
             "/api/listDictations",
-            json!({ "query": query }),
+            json!({ "query": &query }),
             LIST_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
                     page.loaded = true;
+                    page.reading = false;
                     match result {
                         Ok(answer) => {
                             page.error = None;
@@ -114,6 +122,11 @@ impl DictationHistory {
                                 answer["dictations"].as_array().cloned().unwrap_or_default();
                             page.count = answer["count"].as_u64().unwrap_or(0);
                             page.total_bytes = answer["totalBytes"].as_u64().unwrap_or(0);
+                            if query.is_empty() {
+                                let rows = page.items.len();
+                                page.store
+                                    .update(cx, |store, cx| store.remember_rows(ROWS, rows, cx));
+                            }
                         }
                         Err(error) => page.error = Some(error),
                     }
@@ -310,6 +323,38 @@ impl DictationHistory {
             });
         })
         .detach();
+    }
+
+    /// A recording that is still to come, as high as one whose words take one line.
+    fn coming_row(&self, p: &SettingsPalette, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        const WORDS: [f32; 4] = [320.0, 224.0, 384.0, 268.0];
+        let likely = json!({ "id": format!("coming-{index}"), "status": "done", "text": "Words" });
+        div()
+            .relative()
+            .w_full()
+            .child(unseen(self.render_row(p, &likely, cx)))
+            .child(
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .px(px(16.0))
+                    .py(px(10.0))
+                    .gap(px(14.0))
+                    .items_start()
+                    .child(
+                        v_flex()
+                            .w(px(52.0))
+                            .flex_shrink_0()
+                            .child(waiting_bar(p, 36.0, 20.0))
+                            .child(waiting_bar(p, 28.0, 18.0)),
+                    )
+                    .child(div().flex_1().min_w_0().child(waiting_bar(
+                        p,
+                        WORDS[index % WORDS.len()],
+                        22.0,
+                    ))),
+            )
+            .into_any_element()
     }
 
     fn render_row(&self, p: &SettingsPalette, item: &Value, cx: &mut Context<Self>) -> AnyElement {
@@ -640,20 +685,48 @@ impl Render for DictationHistory {
             }
             list = list.child(self.render_row(&p, item, cx));
         }
+        if !self.loaded || (self.error.is_some() && self.items.is_empty()) {
+            // Three is what fits under the rest of the page.
+            let rows = self.store.read(cx).skeleton_rows(ROWS, 3);
+            if rows > 0 {
+                list = list.child(
+                    div()
+                        .px(px(16.0))
+                        .pt(px(14.0))
+                        .pb(px(4.0))
+                        .child(waiting_bar(&p, 56.0, 18.0)),
+                );
+            }
+            for index in 0..rows {
+                list = list.child(self.coming_row(&p, index, cx));
+            }
+            if rows == 0 {
+                let line = h_flex().absolute().inset_0().px(px(16.0));
+                list = list.child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(unseen(settings_note_row(&p, NONE_YET)))
+                        .child(line.child(waiting_bar(&p, 340.0, 19.0))),
+                );
+            }
+        }
         let more = self.items.len() > self.shown;
-        let error_card = self.error.clone().map(|error| {
-            NoticeCard::new(
-                "dictation-history-error",
-                "titlebar/alert-circle.svg",
-                "Couldn't read the dictation history",
-            )
-            .detail(Some(error))
-            .action(NoticeAction::primary(
-                "Try again",
-                bind_press(cx, |page: &mut Self, _window, cx| page.load(cx)),
-            ))
-            .render(&settings_notice_colors(&p))
-        });
+        // Why the list couldn't be read stands in the room of the line that says how much it holds.
+        let summary = match self.error.clone() {
+            Some(error) => unread_line(
+                &p,
+                "dictation-history-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| {
+                    page.load(cx);
+                    cx.notify();
+                },
+                cx,
+            ),
+            None => summary.into_any_element(),
+        };
         v_flex()
             .w_full()
             .gap(px(4.0))
@@ -683,9 +756,6 @@ impl Render for DictationHistory {
                         cx,
                     ))),
             )
-            .when_some(error_card, |this, card| {
-                this.child(div().px(px(16.0)).pt(px(8.0)).child(card))
-            })
             .when(
                 self.loaded && self.items.is_empty() && self.error.is_none(),
                 |this| {
@@ -693,7 +763,7 @@ impl Render for DictationHistory {
                     this.child(settings_note_row(
                         &p,
                         if self.search.read(cx).value().trim().is_empty() {
-                            "No dictations yet. Press the microphone in a chat box to dictate."
+                            NONE_YET
                         } else {
                             "No dictation matches your search."
                         },

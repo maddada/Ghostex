@@ -14,8 +14,9 @@
 //! CDXC:Dictate 2026-12-24 DECISION: Install Hex opens the setup dialog the user approved (Q2459, window/hex_setup_modal.rs) instead of a confirm dialog and the system's presence prompt (Q2460 "Install is enough"), and Remove Hex shows the space it frees. User, of the old "Hex isn't running on this computer. Open Hex." row: "omg this message is SO BAD. Please fix": the title never repeats the engine name, and each state is a status line, one help line and its buttons. User: "also put link to their website please so ppl can dl from there if they want: https://anoma.ly/hex/ - please make this section look nice!". Supersedes the 2026-11-08 row, whose three numbered steps were the user's to do in Hex.
 //! SEE-ALSO: server/src/voice_agent/speech/hex.rs (CDXC:Dictate 2026-11-07), server/src/managed_tools/hex_setup/.
 
+use super::super::super::fields::row::CONTROL_HEIGHT;
 use super::super::super::fields::{
-    SettingsDialogSpec, dialog_footer, settings_dialog, tooltip_text,
+    SettingsDialogSpec, dialog_footer, settings_dialog, skeleton, tooltip_text, waiting_bar,
 };
 use super::super::super::store::store_host_message;
 use super::*;
@@ -157,12 +158,81 @@ impl VoiceAgentTab {
         }
     }
 
+    /// The Hex row while it is still to come: beside each other in one line, or its help and
+    /// buttons under its name.
+    pub(super) fn hex_row_coming(
+        &self,
+        p: &SettingsPalette,
+        lines: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = skeleton(p, self.check_again(p, cx));
+        let (spec, body) = if lines < 2 {
+            let model = div().w(px(HEX_MODEL_PICKER_WIDTH)).h(px(CONTROL_HEIGHT));
+            let controls = h_flex()
+                .gap(px(8.0))
+                .child(skeleton(p, model))
+                .child(button);
+            (RowSpec::coming_name(1), controls)
+        } else {
+            let help = waiting_bar(p, 300.0, 18.5);
+            let lines = v_flex().w_full().gap(px(10.0));
+            let lines = lines.child(help).child(h_flex().child(button));
+            (RowSpec::coming_name(1).wide(), lines)
+        };
+        setting_row(p, "dictateHex", spec, None, body.into_any_element(), cx)
+    }
+
+    /// Remove Hex's row while it isn't known yet whether there is one, as the last time.
+    pub(super) fn hex_remove_row_coming(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = self.remove_button(p, cx);
+        let spec = RowSpec::coming_row(3);
+        setting_row(p, "dictateHexRemove", spec, None, button, cx)
+    }
+
+    fn check_again(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        settings_button(
+            p,
+            "dictate-hex-check",
+            "Check again",
+            None,
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, _window, cx| page.refresh_dictate_quietly(cx),
+            cx,
+        )
+    }
+
+    fn remove_button(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        settings_button(
+            p,
+            "dictate-hex-remove",
+            "Remove…",
+            None,
+            ButtonVariant::Outline,
+            (self.dictate.wait).off(self.dictate.hex_checked, false, cx),
+            None,
+            |page: &mut Self, window, cx| {
+                page.dictate.hex_remove_confirm = true;
+                page.dictate.hex_remove_focus.focus(window, cx);
+                cx.notify();
+            },
+            cx,
+        )
+    }
+
+    /// The Hex row, and how many lines it takes.
     pub(super) fn hex_row(
         &mut self,
         p: &SettingsPalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, usize)> {
         let answer = self.dictate.answer.clone()?;
         if answer["settings"]["engine"] != "hex" || !Self::hex_offered(&answer) {
             return None;
@@ -173,17 +243,7 @@ impl VoiceAgentTab {
         let setup = self.hex_setup_percent(hex, cx);
         let removing = self.dictate.hex_removing.is_some();
         let status = self.hex_status(hex, state, setup);
-        let check_again = settings_button(
-            p,
-            "dictate-hex-check",
-            "Check again",
-            None,
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| page.refresh_dictate_quietly(cx),
-            cx,
-        );
+        let check_again = self.check_again(p, cx);
         let hex_link = self.hex_link(p, HEX_SITE, "anoma.ly/hex", "dictate-hex-site", cx);
         let open_hex = {
             let opening = self.dictate.hex_opening.is_some();
@@ -286,7 +346,8 @@ impl VoiceAgentTab {
         if !compact {
             spec = spec.wide();
         }
-        Some(setting_row(p, "dictateHex", spec, None, body, cx))
+        let row = setting_row(p, "dictateHex", spec, None, body, cx);
+        Some((row, if compact { 1 } else { 2 }))
     }
 
     /// A link-styled control that opens `url` in the browser.
@@ -357,21 +418,7 @@ impl VoiceAgentTab {
         {
             return None;
         }
-        let button = settings_button(
-            p,
-            "dictate-hex-remove",
-            "Remove…",
-            None,
-            ButtonVariant::Outline,
-            (self.dictate.wait).off(self.dictate.hex_checked, false, cx),
-            None,
-            |page: &mut Self, window, cx| {
-                page.dictate.hex_remove_confirm = true;
-                page.dictate.hex_remove_focus.focus(window, cx);
-                cx.notify();
-            },
-            cx,
-        );
+        let button = self.remove_button(p, cx);
         Some(setting_row(
             p,
             "dictateHexRemove",

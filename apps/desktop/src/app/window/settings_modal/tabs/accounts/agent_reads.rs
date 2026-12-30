@@ -53,13 +53,17 @@ impl AccountsTab {
         }
     }
 
-    /// Claude and Codex, which the accounts list and Add account offer unless Don't allow is
+    /// Claude, Codex and Grok Build once it has several accounts, which the accounts list offers unless Don't allow is
     /// chosen (Cursor, Copilot and Antigravity read no Claude or Codex sign-in, so they stay).
     pub(crate) fn sign_in_providers(&self, cx: &App) -> &'static [&'static str] {
         if self.sign_ins_denied(cx) {
             &[]
+        } else if let Some(data) = &self.client.read(cx).data {
+            data.chat_providers()
+        } else if self.last_rows(super::to_come::GROK_SAVED, 0, cx) > 0 {
+            &super::data::CHAT_PROVIDERS
         } else {
-            &super::data::PROVIDERS
+            self.sidebar_accounts(cx).chat_providers()
         }
     }
 

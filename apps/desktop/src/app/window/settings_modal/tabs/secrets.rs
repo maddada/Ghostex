@@ -11,14 +11,17 @@
 //! CDXC:Secrets 2026-12-19 WHY:
 //! With another computer picked at the top (machine_picker.rs, issue #1814) the page lists that computer's 1Password accounts read only, from its `/api/readSecretProviders` (names, accounts and whether each is signed in; never a value). Adding, removing and checking run `op` there, which may ask to unlock 1Password on that computer, so they stay in Settings on that computer.
 //! SEE-ALSO: server/src/secret_providers/ (the store and the `op` reads), server/src/ghostex_cli/secret.rs (`ghostex secret providers`).
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests;
+
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, card_inset,
-    keep_answer, last_answer, setting_row, settings_button, settings_icon_button,
+    keep_answer, last_answer, say_unread, setting_row, settings_button, settings_icon_button,
     settings_list_item, settings_note_row, settings_section, settings_section_heading,
-    settings_text_input,
+    settings_text_input, skeleton, unread_line, waiting_bar, waiting_card, waiting_name,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -54,6 +57,14 @@ const ONE_PASSWORD_SUBTITLE: &str = "Paste an op:// reference instead of a key. 
 const CHECK: &str = "secretReferenceCheck";
 const REQUESTS: &str = "secretRequests";
 
+/// The 1Password accounts, and the notice under them, as the last visit had them
+/// (`SettingsStore::skeleton_rows`).
+const ACCOUNT_ROWS: &str = "secrets/accounts";
+const NOTICE: &str = "secrets/notice";
+const NO_NOTICE: usize = 0;
+const NO_ACCOUNT: usize = 1;
+const NO_CLI: usize = 2;
+
 pub(crate) fn secrets_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -72,6 +83,20 @@ struct ProviderRow {
     status: String,
 }
 
+fn provider_list(answer: &Value) -> Vec<ProviderRow> {
+    answer["providers"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|row| ProviderRow {
+            id: text(row, "id"),
+            label: text(row, "label"),
+            account: text(row, "account"),
+            status: text(row, "status"),
+        })
+        .collect()
+}
+
 pub(crate) struct SecretsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
@@ -83,6 +108,8 @@ pub(crate) struct SecretsTab {
     wait: Wait,
     cli_installed: bool,
     read_error: Option<String>,
+    /// A read of the accounts shown is on its way.
+    reading: bool,
     add_open: bool,
     name: Entity<InputState>,
     account: Entity<InputState>,
@@ -145,6 +172,7 @@ impl SecretsTab {
             wait: Wait::begin(cx),
             cli_installed,
             read_error: None,
+            reading: false,
             add_open: false,
             name: input("Name, e.g. Personal", window, cx),
             account: input("1Password account, e.g. my.1password.com", window, cx),
@@ -175,11 +203,20 @@ impl SecretsTab {
         if machine == self.machine {
             return;
         }
-        self.machine = machine.clone();
+        self.machine = machine;
         self.remote = None;
-        let Some(machine) = machine else {
-            return;
+        self.reading = false;
+        if self.machine.is_some() {
+            self.read_shown(cx);
+        }
+    }
+
+    /// Reads the accounts of the computer shown.
+    fn read_shown(&mut self, cx: &mut Context<Self>) {
+        let Some(machine) = self.machine.clone() else {
+            return self.read(cx);
         };
+        self.reading = true;
         let page = cx.entity().downgrade();
         store_machine_gxserver_rpc(
             &self.store,
@@ -192,19 +229,8 @@ impl SecretsTab {
                     if page.machine.as_deref() != Some(machine.as_str()) {
                         return;
                     }
-                    page.remote = Some(result.map(|answer| {
-                        answer["providers"]
-                            .as_array()
-                            .map_or(&[][..], Vec::as_slice)
-                            .iter()
-                            .map(|row| ProviderRow {
-                                id: text(row, "id"),
-                                label: text(row, "label"),
-                                account: text(row, "account"),
-                                status: text(row, "status"),
-                            })
-                            .collect()
-                    }));
+                    page.reading = false;
+                    page.remote = Some(result.map(|answer| provider_list(&answer)));
                     cx.notify();
                 });
             },
@@ -221,8 +247,15 @@ impl SecretsTab {
         let name = self.machine_name.clone().unwrap_or_default();
         let mut rows = Vec::new();
         match &self.remote {
-            None => rows.push(settings_note_row(p, "Reading its 1Password accounts…")),
-            Some(Err(error)) => rows.push(settings_note_row(p, error.clone())),
+            // Its name is to come; most have one account.
+            None | Some(Err(_)) => rows.push(setting_row(
+                p,
+                "secrets-remote-to-come",
+                RowSpec::coming_row(0),
+                None,
+                div().into_any_element(),
+                cx,
+            )),
             Some(Ok(providers)) if providers.is_empty() => rows.push(settings_note_row(
                 p,
                 format!("{name} has no 1Password accounts added."),
@@ -269,6 +302,7 @@ impl SecretsTab {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
+        self.reading = true;
         let page = cx.entity().downgrade();
         store_gxserver_rpc(
             &self.store,
@@ -277,21 +311,12 @@ impl SecretsTab {
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = page.update(cx, |page, cx| {
+                    page.reading &= page.machine.is_some();
                     match result {
                         Ok(answer) => {
                             page.read_error = None;
                             page.cli_installed = answer["onePasswordCliInstalled"] != false;
-                            let providers: Vec<ProviderRow> = answer["providers"]
-                                .as_array()
-                                .map_or(&[][..], Vec::as_slice)
-                                .iter()
-                                .map(|row| ProviderRow {
-                                    id: text(row, "id"),
-                                    label: text(row, "label"),
-                                    account: text(row, "account"),
-                                    status: text(row, "status"),
-                                })
-                                .collect();
+                            let providers = provider_list(&answer);
                             keep_answer(
                                 "secrets",
                                 None,
@@ -300,20 +325,62 @@ impl SecretsTab {
                             );
                             page.providers = Some(providers);
                             page.own_answer = true;
+                            page.remember(cx);
                         }
-                        Err(error) => {
-                            // Known accounts make way for the error: they may be old.
-                            if !page.own_answer {
-                                page.providers = None;
-                            }
-                            page.read_error = Some(error);
-                        }
+                        // Accounts known from the last visit stay, held: nothing moves.
+                        Err(error) => page.read_error = Some(error),
                     }
                     cx.notify();
                 });
             },
             cx,
         );
+    }
+
+    /// Keeps how many accounts there are and which notice stands under them.
+    fn remember(&self, cx: &mut Context<Self>) {
+        let accounts = self.providers.as_ref().map_or(0, Vec::len);
+        let notice = match (self.cli_installed, accounts) {
+            (false, _) => NO_CLI,
+            (true, 0) => NO_ACCOUNT,
+            (true, _) => NO_NOTICE,
+        };
+        self.store.update(cx, |store, cx| {
+            store.remember_rows(ACCOUNT_ROWS, accounts, cx);
+            store.remember_rows(NOTICE, notice, cx);
+        });
+    }
+
+    /// How many accounts are likely, and the notice under them, while nothing is known.
+    fn likely(&self, cx: &App) -> (usize, usize) {
+        let store = self.store.read(cx);
+        (
+            store.skeleton_rows(ACCOUNT_ROWS, 1),
+            store.skeleton_rows(NOTICE, NO_NOTICE),
+        )
+    }
+
+    /// Why the accounts couldn't be read, in the room of the line under the page's title.
+    fn say_why_unread(&self, p: &super::super::palette::SettingsPalette, cx: &mut Context<Self>) {
+        let error = match (&self.machine, &self.remote) {
+            (Some(_), Some(Err(error))) => Some(error),
+            (Some(_), _) => None,
+            (None, _) => self.read_error.as_ref(),
+        };
+        if let Some(error) = error {
+            let line = unread_line(
+                p,
+                "secrets-unread",
+                error,
+                self.reading,
+                |page: &mut Self, _window, cx| {
+                    page.read_shown(cx);
+                    cx.notify();
+                },
+                cx,
+            );
+            say_unread(line, cx);
+        }
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -427,6 +494,10 @@ impl SecretsTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
+        if self.providers.is_none() {
+            let (accounts, _) = self.likely(cx);
+            rows.extend((0..accounts).map(|index| self.account_to_come(p, index, cx)));
+        }
         let providers = self.providers.clone().unwrap_or_default();
         // The 1Password accounts are registered for Broadcast mode's mask everywhere
         // (app/broadcast_known_values.rs), and masked here (CDXC:ScreenshotMode 2026-12-16 in
@@ -534,7 +605,7 @@ impl SecretsTab {
                         )),
                 )
                 .into_any_element()
-        } else if self.no_account_notice_shown() {
+        } else if self.no_account_notice_shown(cx) {
             // The "No 1Password account yet" card has Add an account.
             return rows;
         } else {
@@ -556,13 +627,44 @@ impl SecretsTab {
         rows
     }
 
+    /// An account whose name is still to come: each part a quiet bar or block where the real one is.
+    fn account_to_come(
+        &self,
+        p: &super::super::palette::SettingsPalette,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let remove = settings_icon_button(
+            p,
+            SharedString::from(format!("secret-provider-to-come-{index}")),
+            ICON_TRASH,
+            14.0,
+            24.0,
+            ButtonVariant::Ghost,
+            None,
+            true,
+            |_: &mut Self, _window, _cx| {},
+            cx,
+        );
+        settings_list_item(
+            p,
+            Some(ListItemStatus::Neutral),
+            None,
+            waiting_name(p, index, 18.9),
+            Some(waiting_bar(p, 232.0, 18.2).into_any_element()),
+            Some(skeleton(p, remove).flex_shrink_0().into_any_element()),
+        )
+    }
+
     /// No 1Password account is saved and the CLI is there to read one: the card that offers the
-    /// Add form (it stands in for the Add 1Password account button while it shows).
-    fn no_account_notice_shown(&self) -> bool {
-        !self.add_open
-            && self.cli_installed
-            && self.read_error.is_none()
-            && self.providers.as_ref().is_some_and(Vec::is_empty)
+    /// Add form (it stands in for the Add 1Password account button while it shows). Before the
+    /// first answer it has its place where it stood the last time.
+    fn no_account_notice_shown(&self, cx: &App) -> bool {
+        let none = match &self.providers {
+            Some(providers) => self.cli_installed && providers.is_empty(),
+            None => self.likely(cx).1 == NO_ACCOUNT,
+        };
+        !self.add_open && none
     }
 
     fn open_add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -572,8 +674,8 @@ impl SecretsTab {
         cx.notify();
     }
 
-    /// The 1Password group's notices, under its card: the accounts could not be read, the CLI is
-    /// missing, or no account is saved yet.
+    /// The 1Password group's notices, under its card: the CLI is missing, or no account is saved yet.
+    /// Before the first answer the likely one is a skeleton in its size.
     fn notice_cards(
         &mut self,
         p: &super::super::palette::SettingsPalette,
@@ -581,23 +683,12 @@ impl SecretsTab {
     ) -> Vec<AnyElement> {
         let colors = settings_notice_colors(p);
         let mut cards = Vec::new();
-        if let Some(error) = self.read_error.clone() {
-            cards.push(
-                NoticeCard::new(
-                    "secrets-read-error",
-                    "titlebar/alert-circle.svg",
-                    "Couldn't read your 1Password accounts",
-                )
-                .detail(Some(error))
-                .action(NoticeAction::primary(
-                    "Try again",
-                    bind_press(cx, |page: &mut Self, _window, cx| page.read(cx)),
-                ))
-                .render(&colors),
-            );
-            return cards;
-        }
-        if !self.cli_installed {
+        let unread = self.providers.is_none();
+        let no_cli = match unread {
+            true => self.likely(cx).1 == NO_CLI,
+            false => !self.cli_installed,
+        };
+        if no_cli {
             cards.push(
                 NoticeCard::new(
                     "secrets-cli-missing",
@@ -622,7 +713,7 @@ impl SecretsTab {
                 .render(&colors),
             );
         }
-        if self.no_account_notice_shown() {
+        if self.no_account_notice_shown(cx) {
             cards.push(
                 NoticeCard::new(
                     "secrets-no-account",
@@ -638,6 +729,11 @@ impl SecretsTab {
                 ))
                 .render(&colors),
             );
+        }
+        if unread {
+            cards = (cards.into_iter())
+                .map(|card| notice_to_come(p, card))
+                .collect();
         }
         cards
     }
@@ -663,11 +759,31 @@ impl SecretsTab {
             .into_iter()
             .filter(|provider| provider.status != "unsupported")
             .collect();
-        if readable.is_empty() {
+        let unread = self.providers.is_none();
+        let to_come = if unread { self.likely(cx).0 } else { 0 };
+        if readable.is_empty() && to_come == 0 {
             return None;
         }
         let (title, subtitle) = Self::catalog_row(CHECK)?;
         let mut buttons = h_flex().gap(px(8.0)).items_center();
+        for index in 0..to_come {
+            let label = match to_come {
+                1 => "Check".to_string(),
+                _ => format!("Check with {}", "1Password"),
+            };
+            let button = settings_button(
+                p,
+                SharedString::from(format!("secret-check-to-come-{index}")),
+                label,
+                None,
+                ButtonVariant::Outline,
+                true,
+                None,
+                |_: &mut Self, _window, _cx| {},
+                cx,
+            );
+            buttons = buttons.child(skeleton(p, button));
+        }
         for provider in &readable {
             let id = provider.id.clone();
             let label = if readable.len() == 1 {
@@ -696,6 +812,11 @@ impl SecretsTab {
             (Some(note), false) => Some(note.clone()),
             (None, false) => None,
         };
+        let input = settings_text_input(p, &self.reference, None, true, window, cx);
+        let input = match unread {
+            true => skeleton(p, input).flex_1().into_any_element(),
+            false => input,
+        };
         let control = v_flex()
             .w_full()
             .gap(px(6.0))
@@ -704,14 +825,7 @@ impl SecretsTab {
                     .w_full()
                     .gap(px(8.0))
                     .items_center()
-                    .child(settings_text_input(
-                        p,
-                        &self.reference,
-                        None,
-                        true,
-                        window,
-                        cx,
-                    ))
+                    .child(input)
                     .child(buttons),
             )
             .when_some(note, |this, (ok, note)| {
@@ -740,6 +854,24 @@ impl SecretsTab {
     }
 }
 
+/// `card`, the likely notice, while it is to come: its frame and size, with quiet bars for its words.
+fn notice_to_come(p: &super::super::palette::SettingsPalette, card: AnyElement) -> AnyElement {
+    let words = v_flex()
+        .absolute()
+        .inset_0()
+        .px(px(16.0))
+        .py(px(14.0))
+        .gap(px(4.0))
+        .child(waiting_bar(p, 196.0, 18.0))
+        .child(waiting_bar(p, 340.0, 17.4));
+    div()
+        .relative()
+        .w_full()
+        .child(waiting_card(p, card))
+        .child(words)
+        .into_any_element()
+}
+
 impl Render for SecretsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (p, search, matching) = {
@@ -756,8 +888,7 @@ impl Render for SecretsTab {
             )
         };
         self.follow_picked_machine(cx);
-        // How many accounts there are decides where everything under them stands.
-        let unread = self.providers.is_none() && self.read_error.is_none();
+        self.say_why_unread(&p, cx);
         let mut blocks = Vec::new();
         if self.machine.is_some() {
             blocks.extend(self.remote_blocks(&p, cx));
@@ -768,9 +899,7 @@ impl Render for SecretsTab {
         let show_providers = search.row_visible("providers", PROVIDERS);
         let show_check = search.row_visible("providers", CHECK);
         if (show_providers || show_check) && Self::catalog_row(PROVIDERS).is_some() {
-            let mut rows = if unread {
-                vec![settings_note_row(&p, "Reading…")]
-            } else if show_providers {
+            let mut rows = if show_providers {
                 self.provider_rows(&p, window, cx)
             } else {
                 Vec::new()
@@ -813,8 +942,7 @@ impl Render for SecretsTab {
                 blocks.push(block);
             }
         }
-        if !unread
-            && search.row_visible("requests", REQUESTS)
+        if search.row_visible("requests", REQUESTS)
             && let Some((title, subtitle)) = Self::catalog_row(REQUESTS)
             && let Some(section) =
                 settings_section(&p, title, None, None, vec![settings_note_row(&p, subtitle)])

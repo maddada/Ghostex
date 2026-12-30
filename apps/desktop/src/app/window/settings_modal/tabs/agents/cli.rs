@@ -394,6 +394,7 @@ pub(super) struct CliModel {
     wait: Wait,
     /// Why the last `list` read failed (a remote machine not connected, or too old to answer).
     pub(super) list_error: Option<String>,
+    pub(super) list_reading: bool,
     list_seq: u64,
     jobs: HashMap<(CliSlot, String), CliJob>,
     seq: u64,
@@ -799,6 +800,7 @@ impl AgentsTab {
             self.cli.wait = Wait::begin(cx);
         }
         self.cli.list_seq += 1;
+        self.cli.list_reading = true;
         let seq = self.cli.list_seq;
         self.cli_request(
             json!({ "action": "list" }),
@@ -806,6 +808,7 @@ impl AgentsTab {
                 if page.cli.list_seq != seq {
                     return;
                 }
+                page.cli.list_reading = false;
                 // Rows fall back to hook status on a failed list; the program row shows the error.
                 let value = match result {
                     Ok(value) => value,

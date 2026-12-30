@@ -57,6 +57,8 @@ pub(crate) struct EditorDraft {
     pub(super) reset_busy: bool,
     pub(super) reset_notice: Option<String>,
     pub(crate) swap_target: String,
+    /// Keep its chats apart waits for an answer: on or off, and how many chats run (workspace.rs).
+    pub(super) apart_waits: Option<(bool, u64)>,
 }
 
 impl EditorDraft {
@@ -73,6 +75,7 @@ impl EditorDraft {
             reset_busy: false,
             reset_notice: None,
             swap_target: String::new(),
+            apart_waits: None,
         }
     }
 
@@ -222,11 +225,7 @@ impl AccountsTab {
         let hide = self.hide_emails(cx);
         let busy = self.client.read(cx).off(cx);
         let id = account.id();
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let draft = self.editor_draft(account);
         let flow_key = format!("reconnect:{id}");
         let flow_started = self.flow_started(&flow_key);
@@ -601,17 +600,29 @@ impl AccountsTab {
         } else {
             "manual"
         };
-        let options = [
+        // A Grok chat never moves by itself, so there is one Manual and nothing to say of moving.
+        let stays = account.provider() == "grok";
+        let value = if stays && value == "rigid" {
+            "manual"
+        } else {
+            value
+        };
+        let options: Vec<_> = [
             ("auto", "Automatically"),
-            ("manual", "Manual (flexible)"),
+            ("manual", if stays { "Manual" } else { "Manual (flexible)" }),
             ("rigid", "Manual (rigid)"),
             ("paused", "Paused"),
         ]
+        .into_iter()
+        .filter(|(value, _)| !stays || *value != "rigid")
         .map(|(value, label)| SettingOption {
             label: label.into(),
             value: value.into(),
-        });
+        })
+        .collect();
         let description = match value {
+            "auto" if stays => "New chats can use it.",
+            "manual" if stays => "Only used when you choose it.",
             "auto" => "New chats and automatic switches can use it.",
             "manual" => {
                 "Only used when you choose it. At a limit, its chats move to an Automatically account."
@@ -709,7 +720,7 @@ impl AccountsTab {
         ))
     }
 
-    /// When Ghostex uses it: how, whether every new chat starts on it, its usage in the sidebar,
+    /// When Ghostex uses it: how, for which workspace, whether every new chat starts on it, its usage in the sidebar,
     /// and the chat Settings was opened from.
     fn render_uses(
         &mut self,
@@ -720,6 +731,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![self.render_use_row(p, account, busy, window, cx)];
+        rows.extend(self.workspace_rows(p, account, busy, window, cx));
         if !account.user_disabled() {
             rows.extend(self.always_start_row(p, account, busy, cx));
             let id = account.id();
@@ -758,14 +770,12 @@ impl AccountsTab {
         busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let id = account.id();
         let hide = self.hide_emails(cx);
-        let data = self.client.read(cx).data.as_ref()?;
+        let unread = self.never_read(cx);
+        let sidebar = unread.then(|| self.sidebar_accounts(cx));
+        let data = self.client.read(cx).data.as_ref().or(sidebar.as_ref())?;
         let choice = data.new_session_choice(provider);
         let on = choice["rule"] == "pinned" && choice["id"] == id.as_str();
         if !on && account.status() != "ready" {
@@ -773,6 +783,7 @@ impl AccountsTab {
         }
         let label = match provider {
             "claude" => "Always start new Claude chats here",
+            "grok" => "Always start new Grok Build chats here",
             _ => "Always start new Codex chats here",
         };
         let hint = if on {
@@ -781,10 +792,15 @@ impl AccountsTab {
             let now = self.new_chats_label(data, provider, hide);
             ghostex_i18n::tr_args("Now: {account}", &[("account", &now)])
         };
+        let row = RowSpec::new(label);
+        let row = match unread {
+            true => row.hint_coming(hint).coming(true),
+            false => row.hint(hint),
+        };
         Some(setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-always")),
-            RowSpec::new(label).hint(hint),
+            row,
             None,
             switch_control(
                 p,
@@ -827,7 +843,9 @@ impl AccountsTab {
         let id = account.id();
         let mut rows: Vec<AnyElement> = Vec::new();
         // A synced account without a local slot has no number to swap.
-        let can_swap = !account.selector().is_empty()
+        // Grok Build accounts have no helper tool that orders them.
+        let can_swap = account.provider() != "grok"
+            && !account.selector().is_empty()
             && accounts
                 .iter()
                 .any(|other| other.id() != id && !other.selector().is_empty());
@@ -915,10 +933,14 @@ impl AccountsTab {
                 ghostex_i18n::tr("Remove from Ghostex"),
                 Some(
                     div()
-                        .child(ghostex_i18n::tr_args(
-                            "The saved login stays in {helper}.",
-                            &[("helper", helper_label(&account.provider()))],
-                        ))
+                        .child(if account.provider() == "grok" && account.selector() != "1" {
+                            ghostex_i18n::tr("Its sign-in is deleted, so a chat still running on it stops answering. The history stays.").to_string()
+                        } else {
+                            ghostex_i18n::tr_args(
+                                "The saved login stays in {helper}.",
+                                &[("helper", helper_label(&account.provider()))],
+                            )
+                        })
                         .into_any_element(),
                 ),
                 Some(remove),
@@ -1189,6 +1211,8 @@ impl AccountsTab {
                 cx,
             );
             let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
+            // A Grok account that was added has its sign-in nowhere else; number 1 is the computer's own.
+            let deletes_sign_in = account.provider() == "grok" && account.selector() != "1";
             let sessions = account.session_count();
             let effect = match sessions {
                 0 => "No saved chats are linked.".to_string(),
@@ -1228,6 +1252,8 @@ impl AccountsTab {
                                     "Its sign-in is deleted from {}. You can add it again at any time.",
                                     computer.as_deref().unwrap_or("this computer")
                                 )
+                            } else if deletes_sign_in {
+                                effect
                             } else {
                                 format!(
                                     "{effect} Your login and history stay in {}.",
@@ -1235,6 +1261,13 @@ impl AccountsTab {
                                 )
                             }),
                     )
+                    .children(deletes_sign_in.then(|| {
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(17.0))
+                            .text_color(hsla(p.muted))
+                            .child(tr_text("Its sign-in is deleted, so a chat still running on it stops answering. The history stays."))
+                    }))
                     .child(h_flex().gap(px(8.0)).child(confirm).child(cancel)),
             );
         }

@@ -167,7 +167,8 @@ impl AgentsTab {
                     )
                 })
                 .collect();
-            if prompt_options.is_empty() {
+            let unknown = self.agents_unknown(cx);
+            if prompt_options.is_empty() && !unknown {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
@@ -246,6 +247,7 @@ impl AgentsTab {
                 };
                 let mut spec = RowSpec::new(PROMPT_AGENT_LABEL)
                     .description(description)
+                    .coming(unknown)
                     .modified(if default_agent.is_empty() {
                         raw != default
                     } else {

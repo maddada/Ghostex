@@ -2,6 +2,7 @@
 //! action so the busy check, queued card, cancellation and errors all belong to gx-chat-core.
 use super::super::super::fields::{
     SizedButtonSize, SizedButtonVariant, settings_icon, settings_list_item, settings_sized_button,
+    waiting_bar,
 };
 use super::super::super::model::SettingsOpenRequest;
 use super::super::super::palette::SettingsPalette;
@@ -26,7 +27,7 @@ impl SettingsOpenRequest {
         view: &Entity<NativeChatView>,
         row: &ghostex_gx_core::protocol::PresentationSession,
     ) {
-        let Some(agent @ ("claude" | "codex")) = row.agent_id.as_deref() else {
+        let Some(agent @ ("claude" | "codex" | "grok")) = row.agent_id.as_deref() else {
             return;
         };
         if row.agentbox.is_some() {
@@ -106,16 +107,25 @@ impl AccountsTab {
                 )
             }
         } else {
-            let list = self.client.read(cx).data.as_ref()?.accounts();
-            let account = list.iter().find(|a| Some(a.id()) == chat.account)?;
-            (
-                format!(
+            let used = chat.account.as_deref()?;
+            let list = match &self.client.read(cx).data {
+                Some(data) => data.accounts(),
+                None => self.sidebar_accounts(cx).accounts(),
+            };
+            let note = match list.iter().find(|account| account.id() == used) {
+                Some(account) => format!(
                     "{} · Current chat",
                     account_text(&account.shown_name(), self.hide_emails(cx))
                 ),
-                "Open chat",
-                None,
-            )
+                // Its account's name is still to come.
+                None if self.never_read(cx) => String::new(),
+                None => return None,
+            };
+            (note, "Open chat", None)
+        };
+        let note = match note.is_empty() {
+            true => waiting_bar(p, 150.0, 18.2),
+            false => div().child(note),
         };
         let button = settings_sized_button(
             p,
@@ -149,7 +159,7 @@ impl AccountsTab {
                     .into_any_element(),
             ),
             title,
-            Some(div().child(note).into_any_element()),
+            Some(note.into_any_element()),
             Some(button),
         ))
     }

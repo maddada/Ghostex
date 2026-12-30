@@ -2,12 +2,12 @@
 //! dot and wraps, and at the right a price and the buttons.
 use super::super::super::fields::{
     LIST_ITEM_DOT, ListItemStatus, Off, RoomSide, description_info_button, locked_cover, room_for,
-    settings_icon, settings_list_item_wrapped_with_icon, tooltip_text,
+    settings_icon, settings_list_item_wrapped_with_icon, skeleton, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
 use super::CloudBoxesTab;
-use crate::app::window::native_modal_kit::{tr_text, ui_focus_ring_inset};
+use crate::app::window::native_modal_kit::ui_focus_ring_inset;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
@@ -23,8 +23,8 @@ pub(super) struct Line {
     pub(super) facts: Vec<String>,
     /// The last fact, in the text's full colour: what it cost.
     pub(super) strong: Option<String>,
-    /// What will most likely stand here once it is known; the line already takes its room.
-    pub(super) awaited: Option<String>,
+    /// It isn't known yet: a skeleton of this, what will most likely stand here.
+    pub(super) to_come: Option<String>,
 }
 
 impl Line {
@@ -33,11 +33,26 @@ impl Line {
             dot,
             facts: vec![text.into()],
             strong: None,
-            awaited: None,
+            to_come: None,
+        }
+    }
+
+    /// A line that isn't known yet and will most likely be `likely`.
+    pub(super) fn to_come(likely: String) -> Self {
+        Self {
+            dot: ListItemStatus::Neutral,
+            facts: Vec::new(),
+            strong: None,
+            to_come: Some(likely),
         }
     }
 
     fn render(self, p: &SettingsPalette) -> AnyElement {
+        let dot = if self.to_come.is_some() {
+            Hsla::from(p.foreground_alpha(0.07))
+        } else {
+            Hsla::from(self.dot.dot_color(p))
+        };
         let mut text = (self.facts.into_iter())
             .filter(|fact| !fact.is_empty())
             .collect::<Vec<_>>()
@@ -54,10 +69,10 @@ impl Line {
             };
             (start..text.len(), style)
         });
-        let text = in_room_of(
-            StyledText::new(text).with_highlights(highlight),
-            self.awaited,
-        );
+        let text = match self.to_come {
+            Some(likely) => words_to_come(p, likely),
+            None => (StyledText::new(text).with_highlights(highlight)).into_any_element(),
+        };
         h_flex()
             .w_full()
             .items_start()
@@ -69,7 +84,7 @@ impl Line {
                     .mt(px(6.0))
                     .size(px(LIST_ITEM_DOT))
                     .rounded_full()
-                    .bg(Hsla::from(self.dot.dot_color(p))),
+                    .bg(dot),
             )
             .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
@@ -152,6 +167,15 @@ pub(super) fn in_room_of(text: impl IntoElement, other: Option<String>) -> AnyEl
     }
 }
 
+/// Words that are still to come: a quiet block as wide and as high as `likely` is in their place.
+pub(super) fn words_to_come(p: &SettingsPalette, likely: impl Into<SharedString>) -> AnyElement {
+    let words = div().min_w_0().child(likely.into());
+    h_flex()
+        .w_full()
+        .child(skeleton(p, words))
+        .into_any_element()
+}
+
 /// Beside a heading whose rows are from before, because they couldn't be read again.
 pub(super) fn stale_note(p: &SettingsPalette, id: &'static str, why: String) -> AnyElement {
     div()
@@ -197,26 +221,6 @@ pub(super) fn only_shown(controls: Div, off: Off) -> Div {
         .when(off.locked(), |controls| {
             controls.relative().child(locked_cover())
         })
-}
-
-/// The row that says what could not be read, in the place of what is missing.
-pub(super) fn failed_row(
-    p: &SettingsPalette,
-    id: &str,
-    icon: &'static str,
-    title: &'static str,
-    error: String,
-    retry: Option<AnyElement>,
-) -> AnyElement {
-    Row {
-        id,
-        icon: RowIcon::Plain(icon),
-        title: tr_text(title).into_any_element(),
-        info: None,
-        line: Line::new(ListItemStatus::Warning, error),
-        controls: retry.into_iter().collect(),
-    }
-    .render(p)
 }
 
 fn row_group(id: &str) -> SharedString {

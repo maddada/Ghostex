@@ -11,7 +11,7 @@ mod antigravity;
 mod cli_login;
 mod copilot;
 mod cursor;
-mod grok;
+pub(crate) mod grok;
 mod http;
 mod retire;
 mod sealed;
@@ -467,9 +467,12 @@ pub(crate) fn rows(
     wait: Wait,
     user_asked: bool,
 ) -> Vec<Value> {
+    let grok_accounts = super::grok_homes::Homes::of(paths).in_use();
     let snapshotted: Vec<_> = snapshot_accounts_with_epochs(paths)
         .into_iter()
         .filter(|(account, _)| !retire::is_retired(account.provider))
+        // This computer's own Grok sign-in is account 1 of the accounts then (grok_homes.rs).
+        .filter(|(account, _)| account.provider != UsageProvider::Grok || !grok_accounts)
         .filter(|(account, _)| {
             account.provider != UsageProvider::Antigravity || antigravity::supported_here()
         })

@@ -14,7 +14,7 @@ const HELP: &str = "Usage: ghostex accounts [--all] [--refresh] [--json] [--serv
                                                       Claude or Codex account (agents: only when the
                                                       user explicitly asks for it)
 
-Lists every saved Claude (Claude Swap) and Codex (Codex Swap) account: its number, email,
+Lists every saved Claude (Claude Swap), Codex (Codex Swap) and Grok Build account: its number, email,
 state (ready, limitReached, needsSignIn, refused when Claude refuses its plan or
 organization, disabled when turned off in Settings; a ready account
 with no usage reading says so, noUsageReading in --json, and may be at its limit unseen), usage
@@ -141,7 +141,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     if rows.is_empty() && usage_rows.is_empty() {
         println!("No accounts are saved. Add one in Settings > Accounts.");
     }
-    for provider in ["claude", "codex"] {
+    for provider in ["claude", "codex", "grok"] {
         let accounts: Vec<&Value> = rows
             .iter()
             .filter(|row| row["provider"] == provider)
@@ -151,10 +151,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }
         println!(
             "{}",
-            if provider == "claude" {
-                "CLAUDE"
-            } else {
-                "CODEX"
+            match provider {
+                "claude" => "CLAUDE",
+                "grok" => "GROK BUILD",
+                _ => "CODEX",
             }
         );
         for row in accounts {
@@ -568,7 +568,11 @@ fn print_status(roster: &Value, json_output: bool) -> CliResult<()> {
         println!("No accounts are saved. Add one in Settings > Accounts.");
         return Ok(());
     }
-    for (provider, heading) in [("claude", "Claude"), ("codex", "Codex")] {
+    for (provider, heading) in [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("grok", "Grok Build"),
+    ] {
         let accounts: Vec<&Value> = rows
             .iter()
             .filter(|row| row["provider"] == provider)

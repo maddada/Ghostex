@@ -803,6 +803,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "settings"
     };
     let mut request = SettingsOpenRequest::from_open_message(modal_id, &open_message);
+    request.sidebar_workspaces = settings_workspaces::known_to_the_app(&state);
     if state == "pick-color" {
         request.open_color_picker = Some("workspaceBackgroundColor".to_string());
     }
@@ -846,6 +847,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         settings_f2::gxserver_rpc_available(&state) || settings_f1::gxserver_rpc_available(&state)
     };
     request.preview_state = (!state.is_empty()).then(|| state.clone());
+    request.sidebar_accounts = settings_f1::sidebar_accounts(&state);
     request.air = air();
     let (base_width, base_height) = if request.air {
         super::native_modal_kit::simple_settings_base_size()

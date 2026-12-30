@@ -299,6 +299,33 @@ pub(crate) fn account_switch_resume_command(
                 }
             }
         }
+        // Every Grok account shares its conversations, so the one it wrote opens on any of them. One
+        // nobody has typed into starts fresh, as Claude's and Codex's do.
+        "grok" => {
+            let reference = get_exact_agent_session_reference("grok", &input).filter(|id| {
+                !crate::session_chat_paths::is_safe_grok_session_id(id)
+                    || crate::session_chat_paths::find_grok_chat_history(id).is_some()
+            });
+            if input.acp_mode {
+                crate::acp::spec::build_acp_host_launch_command_with_profile(
+                    "grok",
+                    Some(command),
+                    reference.as_deref(),
+                    input.acp_approval_level,
+                    &[],
+                    input.acp_model.as_deref(),
+                    input.acp_effort.as_deref(),
+                    false,
+                    input.acp_read_only,
+                    &input.acp_profile,
+                )
+            } else {
+                match reference {
+                    Some(id) => format!("{command} -r {}", quote_shell_double_arg(&id)),
+                    None => command.to_string(),
+                }
+            }
+        }
         _ => return None,
     };
     // A raw shell write must be one input line, including custom command arguments.

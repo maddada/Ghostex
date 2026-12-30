@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button,
-    tooltip_text,
+    tooltip_text, waiting_bar,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -54,6 +54,7 @@ impl AccountsTab {
         for provider in super::data::PROVIDERS {
             let tool = self.helper_tool(provider, cx);
             let reading = !self.helpers_were_read();
+            let unread = reading && self.never_read(cx);
             let name = helper_label(provider);
             let mut rows: Vec<AnyElement> = Vec::new();
             match tool {
@@ -61,11 +62,7 @@ impl AccountsTab {
                     p,
                     None,
                     None,
-                    ghostex_i18n::tr(if self.helpers.checking {
-                        "Checking…"
-                    } else {
-                        "Not read yet"
-                    }),
+                    ghostex_i18n::tr("Not read yet"),
                     None,
                     None,
                 )),
@@ -147,8 +144,14 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        version,
-                        Some(div().child(state).into_any_element()),
+                        match unread {
+                            true => waiting_bar(p, 104.0, 18.9),
+                            false => div().child(version),
+                        },
+                        Some(match unread {
+                            true => waiting_bar(p, 72.0, 18.2).into_any_element(),
+                            false => div().child(state).into_any_element(),
+                        }),
                         Some(update),
                     ));
                     let reinstall = settings_sized_button(
@@ -299,25 +302,31 @@ impl AccountsTab {
                 self.render_cliproxy_card(p, cx),
             ),
         ];
-        if let Some(data) = data {
-            let hide = self.hide_emails(cx);
-            let pane = self.pane.clone().unwrap_or(Pane::AddWizard);
-            let list = self.render_hub_list(p, data, &pane, hide, cx);
-            if !list.is_empty() {
-                sections.push((
-                    "accounts-hub-list".to_string(),
-                    v_flex()
-                        .id("accounts-hub-list")
-                        .w_full()
-                        .p(px(6.0))
-                        .rounded(px(MODAL_RADIUS_SECTION))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.raised))
-                        .children(list)
-                        .into_any_element(),
-                ));
+        let list = match data {
+            Some(data) => {
+                let hide = self.hide_emails(cx);
+                let pane = self.pane.clone().unwrap_or(Pane::AddWizard);
+                self.render_hub_list(p, data, &pane, hide, cx)
             }
+            None => match self.last_rows(super::to_come::HUBS, 0, cx) {
+                0 => Vec::new(),
+                rows => super::hubs::hub_list_to_come(p, rows),
+            },
+        };
+        if !list.is_empty() {
+            sections.push((
+                "accounts-hub-list".to_string(),
+                v_flex()
+                    .id("accounts-hub-list")
+                    .w_full()
+                    .p(px(6.0))
+                    .rounded(px(MODAL_RADIUS_SECTION))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .bg(hsla(p.raised))
+                    .children(list)
+                    .into_any_element(),
+            ));
         }
         sections
     }

@@ -5,19 +5,19 @@
 //! then shows a 6-digit code to type on Boat's page.
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, MenuRow, MoreMenu, settings_button, settings_more_menu,
-    settings_section, settings_text_input,
+    settings_section_unread, settings_text_input, skeleton, unread_line,
 };
 use super::super::super::palette::SettingsPalette;
 use super::cloud_state::ConnectForm;
-use super::model::status_summary;
-use super::rows::{Line, Row, RowIcon, failed_row, plain_title, price_block, row_info};
+use super::model::{StatusSummary, status_summary};
+use super::rows::{Line, Row, RowIcon, plain_title, price_block, row_info};
 use super::{CloudBoxesTab, homepage_link};
 use ghostex_gx_protocol::cloud_box::{
     CloudConnectMethod, CloudProvider, CloudProviderConnectionState, CloudProviderId,
     ConnectResult, ProvidersResult,
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
+    AnyElement, App, AppContext as _, Context, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
@@ -106,43 +106,16 @@ impl CloudBoxesTab {
         // A search for prices shows what each service asks for.
         let prices = show("cloudBoxesPrices");
         let mut rows = Vec::new();
-        let mut failed = self.cloud.providers_error.as_ref().map(|error| {
-            ghostex_i18n::tr_args(
-                "Ghostex could not read the services: {error}",
-                &[("error", error)],
-            )
-        });
-        // In the place of the rows that are missing. Rows from before wait for a read that works: the
-        // line over them says so, with the button beside it.
-        let mut retry = failed.is_some().then(|| {
-            settings_button(
-                p,
-                "cloud-providers-retry",
-                "Try Again",
-                None,
-                ButtonVariant::Outline,
-                self.cloud.loading.contains("providers"),
-                None,
-                |page: &mut Self, _window, cx| {
-                    page.cloud.regroup = true;
-                    page.refresh_all(cx);
-                },
-                cx,
-            )
-        });
-        if self.cloud.providers.is_none()
-            && let Some(error) = failed.take()
-        {
-            let id = "cloud-providers-error";
-            rows.push(failed_row(
-                p,
-                id,
-                ICON_CLOUD,
-                "Services",
-                error,
-                retry.take(),
-            ));
-        }
+        // Without a service to show, the line under the page's title says it.
+        let known = self.cloud.providers.is_some();
+        let mut failed = (self.cloud.providers_error.as_ref())
+            .filter(|_| known)
+            .map(|error| {
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read the services: {error}",
+                    &[("error", error)],
+                )
+            });
         let mut rest = Vec::new();
         let mut rest_count = 0;
         for (id, label) in services {
@@ -152,11 +125,7 @@ impl CloudBoxesTab {
                 "agentbox" => "agentboxStatus",
                 _ => "cloudBoxesInstabox",
             };
-            // The row above says that nothing could be read about them.
-            let unread = id != "agentbox"
-                && self.cloud.providers_error.is_some()
-                && self.cloud.provider(id).is_none();
-            if unread || (!show(key) && !prices) {
+            if !show(key) && !prices {
                 continue;
             }
             let on = pick || groups.on.contains(&id);
@@ -168,6 +137,12 @@ impl CloudBoxesTab {
             }
             let row = if id == "agentbox" {
                 let summary = status_summary(self.status.as_ref());
+                // Its row says only that the check failed. Not a word for the translators: a name
+                // and what the server said.
+                failed = failed.or_else(|| {
+                    let error = self.agentbox_error(&summary)?;
+                    Some(["AgentBox", error].join(": "))
+                });
                 self.status_row(p, &summary, window, cx)
             } else {
                 self.cloud_provider_row(p, id, label, window, cx)
@@ -185,6 +160,21 @@ impl CloudBoxesTab {
             rows.push(self.rest_heading(p, rest_count, groups.rest_open, searching, cx));
             rows.extend(rest);
         }
+        // Rows from before wait for a read that works. The reason takes the room of the line over
+        // them, so nothing under it moves, however long it is.
+        let unread = failed.map(|failed| {
+            unread_line(
+                p,
+                "cloud-providers-unread",
+                &failed,
+                self.cloud.loading.contains("providers") || self.status_loading,
+                |page: &mut Self, _window, cx| {
+                    page.cloud.regroup = true;
+                    page.refresh_all(cx);
+                },
+                cx,
+            )
+        });
         let (title, description) = if pick {
             ("Pick a service", "You can connect more than one.")
         } else {
@@ -194,20 +184,16 @@ impl CloudBoxesTab {
             )
         };
         let all_prices = self.prices_button(p, cx);
-        let actions = match retry {
-            Some(retry) => Some(
-                h_flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(retry)
-                    .children(all_prices)
-                    .into_any_element(),
-            ),
-            None => all_prices,
-        };
-        let description = failed.map_or_else(|| description.into(), SharedString::from);
-        settings_section(p, title, Some(description), actions, rows)
+        settings_section_unread(p, title, Some(description.into()), unread, all_prices, rows)
             .map(IntoElement::into_any_element)
+    }
+
+    /// Why AgentBox's last check failed: gxserver didn't answer, or AgentBox reported it.
+    pub(super) fn agentbox_error<'a>(&'a self, summary: &'a StatusSummary) -> Option<&'a str> {
+        let reported = summary.error.as_ref();
+        (self.status_error.as_ref())
+            .or(reported.filter(|_| summary.installed == Some(true)))
+            .map(String::as_str)
     }
 
     /// The services of the page, in order.
@@ -273,7 +259,11 @@ impl CloudBoxesTab {
             return Line::new(ListItemStatus::Warning, tr("Server not reachable"));
         }
         let Some(provider) = self.cloud.provider(id) else {
-            return Line::new(ListItemStatus::Neutral, tr("Checking…"));
+            return if self.to_come("providers", cx) {
+                Line::to_come(self.likely_line(id, cx))
+            } else {
+                Line::new(ListItemStatus::Neutral, tr("Not connected"))
+            };
         };
         if waiting {
             return Line::new(
@@ -309,7 +299,7 @@ impl CloudBoxesTab {
                     },
                     facts,
                     strong: None,
-                    awaited: None,
+                    to_come: None,
                 }
             }
             // The notice at the top of the page says what that means (notices.rs).
@@ -321,6 +311,7 @@ impl CloudBoxesTab {
                 (provider.error.as_deref())
                     .map_or_else(|| tr("Connection failed"), ghostex_i18n::tr_sent),
             ),
+            _ if self.to_come("sizes", cx) => Line::to_come(self.likely_offer(id)),
             _ => {
                 let offer = (self.cloud.about(id)).map(|about| about.offer.as_str());
                 Line::new(
@@ -333,6 +324,52 @@ impl CloudBoxesTab {
                 )
             }
         }
+    }
+
+    /// What will most likely stand under the name of service `id`: its account when the last visit
+    /// saw it connected, else what gxserver says it offers (packages/gx-cloud `services`).
+    pub(super) fn likely_line(&self, id: &str, cx: &Context<Self>) -> String {
+        if id != "agentbox" && self.was_on(id, cx) {
+            let plan = if id == "agent37" {
+                ghostex_i18n::tr("No plan needed").to_string()
+            } else {
+                ghostex_i18n::tr_args("{plan} plan", &[("plan", "starter")])
+            };
+            let limit = ghostex_i18n::tr("One box at a time");
+            return format!("{plan} · name@example.com · {limit}");
+        }
+        self.likely_offer(id)
+    }
+
+    pub(super) fn likely_offer(&self, id: &str) -> String {
+        if let Some(about) = (self.cloud.about(id)).filter(|about| !about.offer.is_empty()) {
+            return ghostex_i18n::tr_sent(&about.offer);
+        }
+        ghostex_i18n::tr_sent(match id {
+            "instabox" => {
+                "Free plan with one box and a card, which isn't charged. Then from $20 a month."
+            }
+            "boat" => "Free for 7 days with a card. Then from $20 a month.",
+            "agent37" => "$5 free with a card, which isn't charged. No plan needed.",
+            _ => "Free tool for your own server or five more clouds.",
+        })
+    }
+
+    /// What service `id` asks for an hour, at the right of its row.
+    pub(super) fn service_price(
+        &self,
+        p: &SettingsPalette,
+        id: &str,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        if let Some(about) = self.cloud.about(id) {
+            return price_block(p, &about.price, &about.price_of);
+        }
+        if id == "local" || !self.to_come("sizes", cx) {
+            return None;
+        }
+        let likely = price_block(p, "$0.034 an hour", "for 4 CPU and 8 GB");
+        likely.map(|price| skeleton(p, price).into_any_element())
     }
 
     fn cloud_provider_row(
@@ -352,10 +389,25 @@ impl CloudBoxesTab {
             .or(self.cloud.busy.contains(id));
         let form_open = matches!(&self.cloud.connect, Some((open, _)) if open == id);
         let state = provider.as_ref().map(|provider| provider.state.clone());
-        let mut controls: Vec<AnyElement> = (self.cloud.about(id))
-            .and_then(|about| price_block(p, &about.price, &about.price_of))
-            .into_iter()
-            .collect();
+        let mut controls: Vec<AnyElement> = self.service_price(p, id, cx).into_iter().collect();
+        if provider.is_none() && self.to_come("providers", cx) {
+            let likely = if self.was_on(id, cx) {
+                div().size(px(32.0)).into_any_element()
+            } else {
+                settings_button(
+                    p,
+                    SharedString::from(format!("cloud-boxes-connect-{id}")),
+                    "Connect…",
+                    None,
+                    ButtonVariant::Outline,
+                    false,
+                    None,
+                    |_: &mut Self, _, _| {},
+                    cx,
+                )
+            };
+            controls.push(skeleton(p, likely).into_any_element());
+        }
         if self.rpc_available(cx)
             && id != "local"
             && let Some(provider) = &provider

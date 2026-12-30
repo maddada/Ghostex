@@ -16,8 +16,37 @@
 //! machines, so the picker shows.
 use serde_json::{Map, Value, json};
 
-/// The saved machines the picker lists (the Linux box connected, the others not).
+/// What the page remembers from the last time, and the saved machines the picker lists (the Linux
+/// box connected, the others not).
 pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
+    // Settings was open before, so it knows how long the page's lists are.
+    let rows = match state {
+        "updates" => json!({
+            "updates/cards": 12, "updates/tallRows": 1, "updates/moreLines": 1,
+            "updates/bareRows": 1, "updates/filter": 4, "updates/currentLines": 2,
+            "updates/currentRows": 1, "updates/missingLines": 0, "updates/goBack": 1,
+        }),
+        "updates-done" | "updates-checks" => json!({
+            "updates/cards": 0, "updates/filter": 1, "updates/currentLines": 2,
+            "updates/currentRows": 1, "updates/missingLines": 0, "updates/goBack": 1,
+        }),
+        "updates-linux" => json!({
+            "updates/cards": 1, "updates/tallRows": 1, "updates/moreLines": 6,
+            "updates/filter": 2, "updates/currentLines": 2, "updates/currentRows": 1,
+            "updates/missingLines": 0, "updates/goBack": 1,
+        }),
+        "updates-computers" => json!({
+            "updates/cards": 2, "updates/filter": 3, "updates/currentLines": 1,
+            "updates/currentRows": 0, "updates/missingLines": 1, "updates/goBack": 1,
+        }),
+        _ => Value::Null,
+    };
+    if !rows.is_null() {
+        settings.insert(
+            "settingsModalNavigation".into(),
+            json!({ "activeTab": "updates", "listRows": rows, "version": 1 }),
+        );
+    }
     if state == "updates-checks" {
         settings.insert("updatesCheckExtensions".into(), json!("manual"));
         return;

@@ -6,12 +6,11 @@
 //! hooks are the card below (remote_hooks.rs); turning agents on, their order and defaults stay
 //! with This computer.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::{settings_icon, settings_section};
+use super::super::super::fields::settings_section;
 use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
-use super::cli::{CliState, cli_catalog, spinning_icon};
+use super::cli::{CliState, cli_catalog};
 use super::groups::{AgentGroups, Group};
-use super::icons;
 use super::model::default_agent_by_id;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -78,63 +77,30 @@ impl AgentsTab {
         agents
     }
 
-    /// The card for a remote machine: its CLI rows, or why there are none yet.
+    /// The card for a remote machine: its CLI rows, or skeletons until it answers.
     pub(super) fn render_remote_agents(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let machine = self.cli_machine_label();
         let agents = self.remote_agents();
         let mut rows: Vec<AnyElement> = Vec::new();
+        let place = |index: usize| {
+            div().w_full().px(px(16.0)).when(index > 0, |this| {
+                this.border_t_1().border_color(hsla(p.hairline))
+            })
+        };
         if agents.is_empty() {
-            let (text, loading) = match &self.cli.list_error {
-                Some(error) => (error.clone(), false),
-                None => (format!("Reading the agents on {machine}…"), true),
-            };
-            rows.push(
-                h_flex()
-                    .w_full()
-                    .px(px(20.0))
-                    .py(px(16.0))
-                    .gap(px(10.0))
-                    .items_center()
-                    .when(loading, |this| {
-                        this.child(spinning_icon(
-                            icons::REFRESH,
-                            14.0,
-                            p.muted,
-                            "remote-agents-loading",
-                        ))
-                    })
-                    .when(!loading, |this| {
-                        this.child(
-                            settings_icon(icons::ALERT_TRIANGLE, 14.0, p.muted).flex_shrink_0(),
-                        )
-                    })
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .text_color(hsla(p.muted))
-                            .child(tr_text(text)),
-                    )
-                    .into_any_element(),
-            );
+            // It answers for every agent Ghostex can install. Why it doesn't stands under the page's
+            // title (kept_list.rs `say_what_is_unread`).
+            let waiting = (0..cli_catalog().len())
+                .map(|index| place(index).child(super::roster::waiting_agent(p, index, false)));
+            rows.push(v_flex().w_full().children(waiting).into_any_element());
         } else {
             let mut list = v_flex().w_full();
             for (index, agent) in agents.iter().enumerate() {
                 let row = self.render_remote_agent_row(p, agent, cx);
-                list = list.child(
-                    div()
-                        .w_full()
-                        .px(px(16.0))
-                        .when(index > 0, |this| {
-                            this.border_t_1().border_color(hsla(p.hairline))
-                        })
-                        .child(row),
-                );
+                list = list.child(place(index).child(row));
             }
             rows.push(list.into_any_element());
         }

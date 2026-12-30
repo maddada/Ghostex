@@ -299,14 +299,11 @@ impl ExtensionsTab {
         self.read_lists(cx);
     }
 
-    /// Reads again after the list couldn't be read. A page that knows its cards stays as it is,
-    /// locked and with what went wrong, until the answer comes.
+    /// Reads again after the list couldn't be read. The page stays as it is, locked and with what
+    /// went wrong, until the answer comes.
     pub(crate) fn try_again(&mut self, cx: &mut Context<Self>) {
         if self.browser.reading_again() {
             return;
-        }
-        if self.browser.catalog.is_none() {
-            self.browser.start_over();
         }
         self.read_lists(cx);
     }
@@ -357,6 +354,7 @@ impl ExtensionsTab {
                     if page.browser.load_generation == generation {
                         let knew = page.browser.outdated();
                         page.browser.receive(&mut answers.borrow_mut());
+                        page.remember_cards(cx);
                         if !knew && page.browser.outdated() {
                             page.say_unread(cx);
                         }
@@ -930,6 +928,14 @@ mod tests {
         // Staff picks has no line that could say so, and says it once.
         assert_eq!(host.borrow().told.len(), 1);
 
+        // The app was started again: the first frame has as many cards as there were.
+        page.read_with(cx, |page, cx| {
+            let known = page.store.read(cx);
+            assert_eq!(known.skeleton_rows("extensions/installed", 7), 1);
+            assert_eq!(known.skeleton_rows("extensions/on", 7), 1);
+            assert_eq!(known.skeleton_rows("extensions/community", 7), 0);
+        });
+
         // Trying again changes nothing until it worked.
         page.update(cx, |page, cx| page.try_again(cx));
         answer(&host, LIST, Err("still no answer".to_string()), cx);
@@ -941,5 +947,25 @@ mod tests {
         assert!(!page.read_with(cx, |page, _| page.browser.locked("notes")));
         assert!(page.read_with(cx, |page, _| page.browser.read_error().is_none()));
         assert!(!is_on(&page, cx));
+    }
+
+    #[gpui::test]
+    fn a_first_read_that_fails_keeps_its_reason_while_it_is_tried_again(cx: &mut TestAppContext) {
+        let (page, host, cx) = open(cx);
+        let state = |page: &Entity<ExtensionsTab>, cx: &mut VisualTestContext| {
+            page.read_with(cx, |page, _| {
+                (page.browser.unread(), page.browser.read_error().is_some())
+            })
+        };
+        assert_eq!(state(&page, cx), (true, false));
+        answer(&host, CATALOG, catalog(), cx);
+        answer(&host, LIST, Err("no answer".to_string()), cx);
+        assert_eq!(state(&page, cx), (true, true));
+
+        page.update(cx, |page, cx| page.try_again(cx));
+        assert_eq!(state(&page, cx), (true, true));
+        answer(&host, LIST, list(true), cx);
+        answer(&host, CATALOG, catalog(), cx);
+        assert_eq!(state(&page, cx), (false, false));
     }
 }

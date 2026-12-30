@@ -14,8 +14,9 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     RoomSide, RowSpec, card_inset, reset_key, room_for, settings_icon, toggle_field_with,
+    waiting_words,
 };
-use super::easy_connect::{hidden_qr, pending_qr, qr_block, qr_meta};
+use super::easy_connect::{coming_qr, hidden_qr, pending_qr, qr_block, qr_meta};
 use super::model::{AccessStatus, read_remote_access_status_result};
 use super::style::*;
 use super::{PathCard, RemoteTab};
@@ -243,7 +244,16 @@ fn tailscale_steps(
         let on = line(SSH_IS_ON.to_string());
         room_for(RoomSide::Start, Some(state), vec![on]).into_any_element()
     };
+    // What it says now comes with this computer's answers; the steps themselves are always the same.
+    let coming = access.is_none();
+    let running_line = if coming {
+        let likely = line("Signed in as your account".to_string());
+        waiting_words(&t.p, likely, 220.0, 18.57).into_any_element()
+    } else {
+        line(running_check.detail)
+    };
     let qr_left = match &code {
+        None if coming || tab.pairing.is_none() => coming_qr(t, cx),
         Some(_) => hidden_qr(
             tab,
             t,
@@ -339,7 +349,7 @@ fn tailscale_steps(
             1,
             running_check.done,
             running_check.title,
-            line(running_check.detail),
+            running_line,
             None,
         ),
         step(t, 2, ssh_check.done, ssh_check.title, ssh_line, None),

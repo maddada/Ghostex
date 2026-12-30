@@ -18,9 +18,10 @@ use super::super::super::native_modal_kit::{MODAL_MONO_FONT, looks_like_path, pa
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, SettingsPage, SliderBinding,
-    SliderSaver, advanced_fold_header, segmented_field, select_field, settings_button,
-    settings_section, slider_number_field_with, static_note, toggle_field_with,
+    ButtonVariant, FieldStates, Off, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, SettingsPage,
+    SliderBinding, SliderSaver, Wait, advanced_fold_header, keep_answer, last_answer, say_unread,
+    segmented_field, select_field, settings_button, settings_section, slider_number_field_with,
+    static_note, toggle_field_with, unread_line, waiting_bar,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -38,11 +39,20 @@ use std::time::Duration;
 
 mod supervisor_picker;
 
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "autopilot";
+/// The most sessions left for the user the summary lists.
+pub(super) const PARKED: usize = 5;
+const SWEEP: &str = "autopilotSweepMinutes";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the open page reads the log and the summary again.
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 /// Log lines read at first; Show more adds this many.
 pub(super) const LOG_PAGE: u64 = 50;
+/// How many rows stood there the last time, for their skeletons (`SettingsStore::skeleton_rows`):
+/// under the switch (none while Autopilot is off), and under the supervisor's settings.
+const SCOPE_ROWS: &str = "autopilot/scope";
+const SUPERVISOR_LINES: &str = "autopilot/supervisorLines";
 
 pub(crate) fn autopilot_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| AutopilotTab::new(store.clone(), cx)).into()
@@ -51,9 +61,18 @@ pub(crate) fn autopilot_tab_view(store: &Entity<SettingsStore>, cx: &mut App) ->
 pub(crate) struct AutopilotTab {
     pub(super) store: Entity<SettingsStore>,
     fields: FieldStates,
-    /// The last `/api/autopilot` answer, with this page's unsaved changes applied.
+    /// The last `/api/autopilot` answer, with this page's unsaved changes applied. Until this
+    /// visit's own came (`fresh`) it is what an earlier visit drew ([`to_keep`]), to look at only.
     pub(super) view: Option<Value>,
+    pub(super) fresh: bool,
+    /// Since when this visit waits for its own answer.
+    wait: Wait,
+    /// Why the last change wasn't saved, or that the background service isn't reachable at all.
     pub(super) error: Option<String>,
+    /// Why Autopilot couldn't be read, said in one line under the page's title.
+    unread: Option<String>,
+    /// A read is on its way.
+    reading: bool,
     /// Log lines asked for.
     pub(super) log_limit: u64,
     /// The log's dialog while it is open (autopilot_log.rs).
@@ -84,6 +103,8 @@ impl AutopilotTab {
             let active = store.read(cx).active_tab() == SettingsTabId::Autopilot;
             if active && !page.was_active {
                 machine_picker::request_machine_states(&page.store, cx);
+                page.fresh = false;
+                page.wait = Wait::begin(cx);
                 page.reload(cx);
             }
             page.was_active = active;
@@ -104,8 +125,12 @@ impl AutopilotTab {
         Self {
             store,
             fields: FieldStates::default(),
-            view: None,
+            view: last_answer(PAGE, None, "view"),
+            fresh: false,
+            wait: Wait::begin(cx),
             error: None,
+            unread: None,
+            reading: false,
             log_limit: LOG_PAGE,
             log_dialog: None,
             saving: 0,
@@ -120,6 +145,21 @@ impl AutopilotTab {
         self.store.read(cx).request().gxserver_rpc_available
     }
 
+    /// Whether what changes a setting is off: what it shows is from an earlier visit.
+    pub(super) fn holds(&self, cx: &App) -> Off {
+        let failed = self.unread.is_some() || self.error.is_some();
+        self.wait.off(self.fresh, failed, cx)
+    }
+
+    /// Takes the shown computer's own answer.
+    pub(super) fn take(&mut self, answer: Value) {
+        keep_answer(PAGE, self.machine.as_deref(), "view", to_keep(&answer));
+        self.view = Some(answer);
+        self.fresh = true;
+        self.error = None;
+        self.unread = None;
+    }
+
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         self.call(json!({ "op": "read" }), cx);
     }
@@ -132,6 +172,12 @@ impl AutopilotTab {
             return;
         }
         let read = params["op"] == "read";
+        if !read && self.holds(cx).locked() {
+            // Changed with the keys before this visit's own answer: the slider goes back.
+            self.fields.sliders.remove(SWEEP);
+            cx.notify();
+            return;
+        }
         let shared_change = params["op"] == "set"
             && params["patch"]
                 .as_object()
@@ -144,7 +190,9 @@ impl AutopilotTab {
             return;
         }
         params["limit"] = json!(self.log_limit);
-        if !read {
+        if read {
+            self.reading = true;
+        } else {
             self.saving += 1;
         }
         let this = cx.weak_entity();
@@ -164,12 +212,15 @@ impl AutopilotTab {
                     if page.machine != machine {
                         return;
                     }
+                    if read {
+                        page.reading = false;
+                    }
                     match result {
                         // A read that lands while a change is saving would undo it on screen.
                         Ok(_) if read && page.saving > 0 => {}
-                        Ok(answer) => {
-                            page.view = Some(answer);
-                            page.error = None;
+                        Ok(answer) => page.take(answer),
+                        Err(error) if read && !is_service_unreachable(&error) => {
+                            page.unread = Some(error);
                         }
                         Err(error) => {
                             page.error = Some(error);
@@ -187,7 +238,9 @@ impl AutopilotTab {
 
     /// Changes some of Autopilot's choices: on screen at once, then saved.
     fn set(&mut self, patch: Value, cx: &mut Context<Self>) {
-        if let (Some(config), Some(patch_fields)) = (
+        let held = self.holds(cx).locked();
+        if let (false, Some(config), Some(patch_fields)) = (
+            held,
             self.view
                 .as_mut()
                 .and_then(|view| view.get_mut("config"))
@@ -213,7 +266,8 @@ impl AutopilotTab {
         self.call(json!({ "op": "set", "patch": patch }), cx);
     }
 
-    /// Follows the computer picker: a newly picked computer clears the page and reads its Autopilot.
+    /// Follows the computer picker: a newly picked computer shows what an earlier visit read of it,
+    /// if any did, and reads its Autopilot.
     fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
         let machine = machine_picker::picked_machine_choice(&self.store, cx)
             .and_then(|choice| choice.machine_id);
@@ -221,26 +275,53 @@ impl AutopilotTab {
             return;
         }
         self.machine = machine.clone();
-        self.view = None;
+        self.view = last_answer(PAGE, self.machine.as_deref(), "view");
+        self.fresh = false;
+        self.wait = Wait::begin(cx);
         self.error = None;
+        self.unread = None;
         for picker in self.pickers.clone() {
             picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
         }
         self.reload(cx);
     }
 
-    fn config(&self) -> Value {
-        self.view
-            .as_ref()
-            .and_then(|view| view.get("config"))
-            .cloned()
-            .unwrap_or(Value::Null)
+    /// What the page draws, and whether it is still to come: then only the likely answer, whose
+    /// controls stand there as skeletons. Whether Autopilot is on decides which rows there are, so
+    /// they are the last time's.
+    fn view_or_likely(&self, cx: &App) -> (Value, bool) {
+        if let Some(view) = &self.view {
+            return (view.clone(), false);
+        }
+        // Before there is a last time, whoever has used it most likely has it on.
+        let store = self.store.read(cx);
+        let used = store.set_up_here(SettingsTabId::Autopilot);
+        let on = store.skeleton_rows(SCOPE_ROWS, usize::from(used)) > 0;
+        let likely = json!({
+            "config": { "enabled": on, "scope": "all" },
+            "supervisorLabels": {},
+        });
+        (likely, true)
     }
 
-    fn switch_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
-        let config = self.config();
+    /// Keeps how many rows `list` has on this computer, for the next visit's skeletons.
+    pub(super) fn remember(&self, list: &str, rows: usize, cx: &mut Context<Self>) {
+        if self.machine.is_none() {
+            self.store
+                .update(cx, |store, cx| store.remember_rows(list, rows, cx));
+        }
+    }
+
+    fn switch_section(
+        &mut self,
+        p: &SettingsPalette,
+        view: &Value,
+        coming: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let held = self.holds(cx);
+        let config = view["config"].clone();
         let on = config["enabled"].as_bool() == Some(true);
-        let view = self.view.clone().unwrap_or(Value::Null);
         let covered = view["watching"]["covered"].as_u64().unwrap_or(0);
         let status = if on {
             format!(
@@ -257,7 +338,10 @@ impl AutopilotTab {
         let mut rows = vec![toggle_field_with(
             p,
             "autopilotEnabled",
-            RowSpec::new("Autopilot").description(status),
+            RowSpec::new("Autopilot")
+                .description(status)
+                .coming(coming)
+                .held(held),
             on,
             None,
             |page: &mut Self, checked, _, cx| page.set(json!({ "enabled": checked }), cx),
@@ -266,6 +350,9 @@ impl AutopilotTab {
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): while Autopilot is off its page is
         // this one choice (and what it did); every choice under it shows once it is on.
         if !on {
+            if !coming {
+                self.remember(SCOPE_ROWS, 0, cx);
+            }
             return settings_section(p, "", None, None, rows);
         }
         let scope = config["scope"].as_str().unwrap_or("all").to_string();
@@ -276,7 +363,9 @@ impl AutopilotTab {
                 "projects" => "Only the projects switched on below, with their worktrees. A session's Autopilot pill takes it out or puts it back.",
                 "sessions" => "Only sessions you put in one by one, with the Autopilot pill in their chat.",
                 _ => "Every session, coordinators and threads included. A project's right-click menu (More > Autopilot) or a session's Autopilot pill takes it out; what is left out is listed below.",
-            }),
+            })
+            .coming(coming)
+            .held(held),
             None,
             &[
                 option("Every session", "all"),
@@ -290,12 +379,12 @@ impl AutopilotTab {
         ));
         // Projects I pick lists every project with its switch; Every session lists only the ones
         // taken out (CDXC:Autopilot 2026-11-14 on `left_out_note`).
-        let projects: Vec<Value> = list(&view, "projects")
+        let projects: Vec<Value> = list(view, "projects")
             .into_iter()
             .filter(|project| scope == "projects" || (scope == "all" && project["in"] == false))
             .collect();
         let named = |name: &str| {
-            list(&view, "projects")
+            list(view, "projects")
                 .iter()
                 .filter(|project| text(project, "name").eq_ignore_ascii_case(name))
                 .count()
@@ -305,7 +394,7 @@ impl AutopilotTab {
             let name = text(project, "name");
             let inside = project["in"].as_bool() == Some(true);
             let id = row_id(format!("autopilot-project-{project_id}"));
-            let mut spec = RowSpec::new(name.clone()).dependent();
+            let mut spec = RowSpec::new(name.clone()).dependent().held(held);
             // Two projects with one name ("Ghostex", "ghostex") show their folders.
             if named(&name) > 1 {
                 spec = spec.description(home_relative(&text(project, "path")));
@@ -323,7 +412,7 @@ impl AutopilotTab {
             ));
         }
         // A session set one by one shows in every scope: in Every session that is one taken out.
-        for session in list(&view, "sessions") {
+        for session in list(view, "sessions") {
             let project_id = text(&session, "projectId");
             let session_id = text(&session, "sessionId");
             let session_on = session["on"].as_bool() == Some(true);
@@ -341,7 +430,8 @@ impl AutopilotTab {
                 } else {
                     "Set from its chat's Autopilot pill."
                 })
-                .dependent(),
+                .dependent()
+                .held(held),
                 session_on,
                 None,
                 move |page: &mut Self, checked, _, cx| {
@@ -358,13 +448,32 @@ impl AutopilotTab {
                 cx,
             ));
         }
+        if coming {
+            let listed = self.store.read(cx).skeleton_rows(SCOPE_ROWS, 1);
+            for index in 1..listed {
+                rows.push(toggle_field_with(
+                    p,
+                    row_id(format!("autopilot-coming-{index}")),
+                    RowSpec::coming_row(index).dependent(),
+                    false,
+                    None,
+                    |_: &mut Self, _, _, _| {},
+                    cx,
+                ));
+            }
+        } else {
+            // Without the switch itself.
+            self.remember(SCOPE_ROWS, rows.len() - 1, cx);
+        }
         settings_section(p, "", None, None, rows)
     }
 
     fn set_project(&mut self, project_id: &str, on: bool, cx: &mut Context<Self>) {
+        let held = self.holds(cx).locked();
         if let Some(projects) = self
             .view
             .as_mut()
+            .filter(|_| !held)
             .and_then(|view| view.get_mut("projects"))
             .and_then(Value::as_array_mut)
         {
@@ -386,10 +495,12 @@ impl AutopilotTab {
     fn allowed_section(
         &mut self,
         p: &SettingsPalette,
-        _window: &mut Window,
+        view: &Value,
+        coming: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let config = self.config();
+        let held = self.holds(cx);
+        let config = view["config"].clone();
         let mut rows = vec![padded_text(
             p,
             &[(
@@ -401,7 +512,7 @@ impl AutopilotTab {
         rows.push(segmented_field(
             p,
             "autopilotAnswerQuestions",
-            RowSpec::new("When it asks a question").description(match question.as_str() {
+            RowSpec::new("When it asks a question").coming(coming).held(held).description(match question.as_str() {
                 "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
                 "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
                 minutes => format!(
@@ -426,7 +537,7 @@ impl AutopilotTab {
         rows.push(segmented_field(
             p,
             "autopilotAnswerLivePages",
-            RowSpec::new("When it shows a Live page").description(match live_pages.as_str() {
+            RowSpec::new("When it shows a Live page").coming(coming).held(held).description(match live_pages.as_str() {
                 "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
                 "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
                 minutes => format!(
@@ -451,7 +562,7 @@ impl AutopilotTab {
         rows.push(toggle_field_with(
             p,
             "autopilotAnswerApprovals",
-            RowSpec::new("Answer approval cards").description(
+            RowSpec::new("Answer approval cards").coming(coming).held(held).description(
                 match (answers_cards, config["tier"].as_str()) {
                     (false, _) => "Approval cards wait for you.",
                     // Safe steps, chosen on an older Ghostex or a phone of one.
@@ -473,7 +584,7 @@ impl AutopilotTab {
         rows.push(toggle_field_with(
             p,
             "autopilotUseLimitResets",
-            RowSpec::new("Use a limit reset when an account hits its limit").description(
+            RowSpec::new("Use a limit reset when an account hits its limit").coming(coming).held(held).description(
                 "When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the Activity log and the bell. Off by default; only you can turn it on.",
             ),
             config["useLimitResets"].as_bool() == Some(true),
@@ -487,10 +598,13 @@ impl AutopilotTab {
     fn supervisor_section(
         &mut self,
         p: &SettingsPalette,
+        view: &Value,
+        coming: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let config = self.config();
+        let held = self.holds(cx);
+        let config = view["config"].clone();
         let supervisor = config["supervisor"]
             .as_str()
             .unwrap_or("opusMedium")
@@ -498,20 +612,14 @@ impl AutopilotTab {
         // CDXC:Autopilot 2026-11-26 SEE-ALSO: tabs/autopilot/supervisor_picker.rs (issue #765:
         // the row opens the new session's picker; Q5009 adds the fallback row). An older gxserver
         // sends no `supervisorLabels`, so its two choices stay a dropdown.
-        let pickers = self
-            .view
-            .as_ref()
-            .is_some_and(|view| view["supervisorLabels"].is_object());
+        let pickers = view["supervisorLabels"].is_object();
         let mut rows = if pickers {
-            let automatic = self
-                .view
-                .as_ref()
-                .is_none_or(|view| view["supervisorLabels"]["fallback"].is_null());
+            let automatic = view["supervisorLabels"]["fallback"].is_null();
             vec![
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Supervisor,
-                    RowSpec::new("Supervisor model").description(
+                    RowSpec::new("Supervisor model").coming(coming).held(held).description(
                         "The agent that wakes only for judgment calls. It runs commands without asking and starts on whichever of your accounts has room.",
                     ),
                     window,
@@ -520,7 +628,7 @@ impl AutopilotTab {
                 self.supervisor_pick_row(
                     p,
                     supervisor_picker::Slot::Fallback,
-                    RowSpec::new("When it's at its limit").description(if automatic {
+                    RowSpec::new("When it's at its limit").coming(coming).held(held).description(if automatic {
                         "Opus 5.6 or GPT 6.2 Sol, whichever has room."
                     } else {
                         "Then Opus 5.6 or GPT 6.2 Sol."
@@ -534,7 +642,7 @@ impl AutopilotTab {
                 self,
                 p,
                 "autopilotSupervisor",
-                RowSpec::new("Supervisor model").description(
+                RowSpec::new("Supervisor model").held(held).description(
                     "The agent that wakes only for judgment calls. It starts on whichever of your accounts has room.",
                 ),
                 None,
@@ -555,7 +663,7 @@ impl AutopilotTab {
             self,
             p,
             "autopilotCheckup",
-            RowSpec::new("Supervisor check-up").description(
+            RowSpec::new("Supervisor check-up").coming(coming).held(held).description(
                 "Ghostex looks for sessions that seem stuck in ways its rules don't settle, and wakes the supervisor only when it finds one.",
             ),
             None,
@@ -592,12 +700,12 @@ impl AutopilotTab {
         rows.push(slider_number_field_with(
             self,
             p,
-            RowSpec::new("Look at every session every (minutes)").description(
+            RowSpec::new("Look at every session every (minutes)").coming(coming).held(held).description(
                 "A session whose turn ends is looked at right away; the sweep catches the rest, like a command that hangs.",
             ),
             None,
             SliderBinding {
-                key: "autopilotSweepMinutes",
+                key: SWEEP,
                 min: 1.0,
                 max: 10.0,
                 step: 1.0,
@@ -607,11 +715,21 @@ impl AutopilotTab {
             window,
             cx,
         ));
-        let supervisor = &self
-            .view
-            .as_ref()
-            .map(|view| view["supervisor"].clone())
-            .unwrap_or(Value::Null);
+        if coming {
+            let last_time = self.store.read(cx).skeleton_rows(SUPERVISOR_LINES, 1);
+            for index in 0..last_time {
+                rows.push(
+                    div()
+                        .w_full()
+                        .px(px(ROW_PADDING_X))
+                        .py(px(ROW_PADDING_Y + 2.0))
+                        .child(waiting_bar(p, 420.0 - 80.0 * index as f32, 19.0))
+                        .into_any_element(),
+                );
+            }
+            return settings_section(p, "Supervisor", None, None, rows);
+        }
+        let supervisor = &view["supervisor"];
         let status = match supervisor["agent"].as_str() {
             // User, on the old "It hasn't been needed yet" line: "why has this never been
             // needed??" It wakes only for what the rules can't settle, so the line says which.
@@ -711,8 +829,72 @@ impl AutopilotTab {
                 ],
             ));
         }
+        self.remember(SUPERVISOR_LINES, 1 + usize::from(!notes.is_empty()), cx);
         settings_section(p, "Supervisor", None, None, rows)
     }
+}
+
+/// What the page draws of an answer, for the next visit. A note says what Autopilot saw, which can be
+/// a command: only its length is kept, for the room of its line. Of the log it is the newest title.
+fn to_keep(answer: &Value) -> Value {
+    let part = |of: &Value, keys: &[&str]| {
+        let kept = keys.iter().filter_map(|key| {
+            let value = of.get(*key)?;
+            Some((key.to_string(), value.clone()))
+        });
+        Value::Object(kept.collect())
+    };
+    let config = part(
+        &answer["config"],
+        &[
+            "answerAfterMinutes",
+            "answerApprovals",
+            "answerLivePages",
+            "answerLivePagesAfterMinutes",
+            "answerQuestions",
+            "checkupMinutes",
+            "enabled",
+            "enabledAt",
+            "scope",
+            "supervisor",
+            "sweepSeconds",
+            "tier",
+            "useLimitResets",
+        ],
+    );
+    let mut summary = part(
+        &answer["summary"],
+        &["actions", "keptMoving", "parkedCount", "failed"],
+    );
+    let parked = list(&answer["summary"], "parked").into_iter().take(PARKED);
+    summary["parked"] = (parked.map(|session| {
+        let mut kept = part(&session, &["title", "project", "at"]);
+        kept["noteLength"] = json!(text(&session, "note").chars().count());
+        kept
+    }))
+    .collect();
+    let newest = list(answer, "log").into_iter().take(1);
+    let mut kept = part(
+        answer,
+        &["projects", "sessions", "watching", "supervisorLabels"],
+    );
+    kept["config"] = config;
+    kept["summary"] = summary;
+    kept["log"] = newest.map(|entry| part(&entry, &["title", "at"])).collect();
+    kept["supervisor"] = part(
+        &answer["supervisor"],
+        &[
+            "agent",
+            "label",
+            "lastWakeAt",
+            "notesDir",
+            "projectId",
+            "sessionId",
+            "waiting",
+            "wakes",
+        ],
+    );
+    kept
 }
 
 /// When it asks a question: `wait`, or the minutes it waits before answering. An old saved Heal
@@ -891,6 +1073,20 @@ impl Render for AutopilotTab {
             )
         };
         self.follow_picked_machine(cx);
+        if let Some(error) = self.unread.clone() {
+            let line = unread_line(
+                &p,
+                "autopilot-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| {
+                    page.reload(cx);
+                    cx.notify();
+                },
+                cx,
+            );
+            say_unread(line, cx);
+        }
         let mut blocks: Vec<PageBlock> = Vec::new();
         if !search.tab.is_searching
             && let Some(name) =
@@ -929,7 +1125,8 @@ impl Render for AutopilotTab {
             )));
             return settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx);
         }
-        if self.error.as_deref().is_some_and(is_service_unreachable) {
+        let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
+        if unreachable {
             blocks.push(PageBlock::plain(service_unreachable_state(
                 &p,
                 "autopilot-unreachable",
@@ -974,36 +1171,31 @@ impl Render for AutopilotTab {
         if self.machine.is_none() {
             let _ = super::super::fields::primary_line::followed_marker("autopilotShared", cx);
         }
-        if self.view.is_none() {
-            if self.error.is_none() {
-                blocks.push(PageBlock::plain(static_note(
-                    &p,
-                    "Reading Autopilot…",
-                    false,
-                )));
-            }
+        // What an earlier visit knew doesn't stand under a service that isn't there.
+        if !self.fresh && unreachable {
             return settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx);
         }
-        let enabled = self.config()["enabled"].as_bool() == Some(true);
+        let (view, coming) = self.view_or_likely(cx);
+        let enabled = view["config"]["enabled"].as_bool() == Some(true);
         let shown = |section: &str| {
             let result = search.section(section);
             !result.is_searching || result.has_visible()
         };
         if shown("switch")
-            && let Some(section) = self.switch_section(&p, cx)
+            && let Some(section) = self.switch_section(&p, &view, coming, cx)
         {
             let mut block = PageBlock::section("switch", section);
             block.margin_top += 20.0;
             blocks.push(block);
         }
         if shown("activity")
-            && let Some(section) = self.summary_section(&p, cx)
+            && let Some(section) = self.summary_section(&p, &view, coming, cx)
         {
             blocks.push(PageBlock::section("summary", section));
         }
         if enabled
             && shown("allowed")
-            && let Some(section) = self.allowed_section(&p, window, cx)
+            && let Some(section) = self.allowed_section(&p, &view, coming, cx)
         {
             blocks.push(PageBlock::section("allowed", section));
         }
@@ -1015,7 +1207,7 @@ impl Render for AutopilotTab {
             let tab = SettingsTabId::Autopilot;
             if search.tab.is_searching {
                 if shown("supervisor")
-                    && let Some(section) = self.supervisor_section(&p, window, cx)
+                    && let Some(section) = self.supervisor_section(&p, &view, coming, window, cx)
                 {
                     blocks.push(PageBlock::section("supervisor", section));
                 }
@@ -1041,13 +1233,15 @@ impl Render for AutopilotTab {
                         cx,
                     ),
                 ));
-                if open && let Some(section) = self.supervisor_section(&p, window, cx) {
+                if open
+                    && let Some(section) = self.supervisor_section(&p, &view, coming, window, cx)
+                {
                     blocks.push(PageBlock::section("supervisor", section));
                 }
             }
         }
         if shown("activity")
-            && let Some(section) = self.log_section(&p, cx)
+            && let Some(section) = self.log_section(&p, &view, coming, cx)
         {
             blocks.push(PageBlock::section("activity", section));
         }
@@ -1055,5 +1249,116 @@ impl Render for AutopilotTab {
             blocks.push(PageBlock::plain(dialog));
         }
         settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx)
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::TestAppContext;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[gpui::test]
+    fn the_first_visit_waits_with_the_rows_of_the_last_time(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, _host) = settings(cx);
+        let page = cx.update(|cx| cx.new(|cx| AutopilotTab::new(store, cx)));
+        page.update(cx, |page, cx| {
+            // Off, as it is on a new computer: the switch stands alone.
+            let (likely, coming) = page.view_or_likely(cx);
+            assert!(coming && likely["config"]["enabled"] == false);
+
+            page.remember(SCOPE_ROWS, 3, cx);
+            assert_eq!(page.view_or_likely(cx).0["config"]["enabled"], true);
+
+            // Another computer's rows are never kept.
+            page.machine = Some("remote-1".to_string());
+            page.remember(SCOPE_ROWS, 0, cx);
+            assert_eq!(page.store.read(cx).skeleton_rows(SCOPE_ROWS, 0), 3);
+
+            let answer = json!({ "config": { "enabled": false } });
+            page.view = Some(answer.clone());
+            assert_eq!(page.view_or_likely(cx), (answer, false));
+        });
+    }
+
+    fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<AutopilotTab> {
+        let page = cx.update(|cx| cx.new(|cx| AutopilotTab::new(store.clone(), cx)));
+        cx.run_until_parked();
+        page
+    }
+
+    /// Answers the oldest open `/api/autopilot` question.
+    fn answer(host: &Rc<RefCell<Host>>, result: Result<Value, String>, cx: &mut TestAppContext) {
+        let at = (host.borrow().asked.iter()).position(|(path, _)| path == "/api/autopilot");
+        let (_, reply) = (host.borrow_mut().asked).remove(at.expect("Autopilot was asked for"));
+        cx.update(|cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn holds(page: &Entity<AutopilotTab>, cx: &mut TestAppContext) -> Off {
+        page.read_with(cx, |page, cx| page.holds(cx))
+    }
+
+    #[gpui::test]
+    fn the_next_visit_shows_what_was_known_and_changes_nothing_with_it(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        store.update(cx, |store, cx| {
+            store.set_active_tab(SettingsTabId::Autopilot, cx)
+        });
+        let page = open(&store, cx);
+        let state = json!({
+            "config": { "enabled": true, "scope": "all", "rules": "s3cret" },
+            "projects": [{ "projectId": "p1", "name": "Atlas", "in": false }],
+            "summary": { "actions": 4, "parked": [
+                { "title": "Boats", "project": "Atlas", "note": "Asked to run: s3cret" },
+            ] },
+            "log": [
+                { "title": "Boats", "at": "2026-12-30T08:00:00Z", "saw": "s3cret", "did": "s3cret" },
+                { "title": "Older" },
+            ],
+        });
+        answer(&host, Ok(state.clone()), cx);
+        assert_eq!(holds(&page, cx), Off::No);
+        drop(page);
+
+        host.borrow_mut().asked.clear();
+        let again = open(&store, cx);
+        assert_eq!(holds(&again, cx), Off::Waits);
+        again.read_with(cx, |page, cx| {
+            let (view, coming) = page.view_or_likely(cx);
+            assert!(!coming);
+            assert_eq!(view["config"]["enabled"], true);
+            assert_eq!(view["projects"], state["projects"]);
+            assert_eq!(view["summary"]["parked"][0]["title"], "Boats");
+            assert_eq!(view["summary"]["parked"][0]["noteLength"], 20);
+            assert_eq!(list(&view, "log").len(), 1);
+            assert!(!view.to_string().contains("s3cret"));
+        });
+
+        // Neither a switch nor a project changes, and nothing is sent.
+        let sent = host.borrow().sent.len();
+        again.update(cx, |page, cx| {
+            page.set(json!({ "enabled": false }), cx);
+            page.set_project("p1", true, cx);
+            let (view, _) = page.view_or_likely(cx);
+            assert_eq!(view["config"]["enabled"], true);
+            assert_eq!(view["projects"], state["projects"]);
+        });
+        assert_eq!(host.borrow().sent.len(), sent);
+
+        // A read that fails leaves it there, off.
+        answer(&host, Err("no answer".to_string()), cx);
+        assert_eq!(holds(&again, cx), Off::Yes);
+        assert!(again.read_with(cx, |page, _| page.view.is_some()));
+
+        again.update(cx, |page, cx| page.reload(cx));
+        answer(&host, Ok(state), cx);
+        assert_eq!(holds(&again, cx), Off::No);
+        again.update(cx, |page, cx| page.set(json!({ "enabled": false }), cx));
+        assert_eq!(host.borrow().sent.len(), sent + 2);
     }
 }

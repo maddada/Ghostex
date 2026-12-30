@@ -34,21 +34,23 @@ const CHECK_ICON: &str = "titlebar/check.svg";
 
 impl GhostexGpuiApp {
     /// The session's sidebar id when its flyout lists accounts: the same sessions as the chat's
-    /// account panel (Claude and Codex), on this computer.
+    /// account panel, on this computer.
     pub(super) fn terminal_agent_bar_account_target(
         &self,
         session_id: TerminalSessionId,
     ) -> Option<String> {
-        if !matches!(
-            self.agents_session_chat_transcript_agent(session_id),
-            Some("claude" | "codex")
-        ) {
+        let agent = self.agents_session_chat_transcript_agent(session_id)?;
+        if !matches!(agent, "claude" | "codex" | "grok") {
             return None;
         }
         let key = self
             .local_workspace_session_mappings
             .iter()
             .find_map(|(key, mapped)| (*mapped == session_id).then(|| key.clone()))?;
+        // One Grok Build sign-in leaves nothing to choose.
+        if agent == "grok" && !self.gx_store_grok_accounts() {
+            return None;
+        }
         Some(
             ghostex_gx_core::SessionKey::local(key.project_id, key.session_id)
                 .to_sidebar_session_id(),

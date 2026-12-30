@@ -6,15 +6,22 @@
 //!
 //! CDXC:Settings 2026-12-29 DECISION:
 //! User, on the Agents page: "only thing for this one and other pages pls make sure if loading finishes stuff doesn't shift / i see big shift in the table here due to versions coming later". So nothing a Settings page has drawn moves when an answer arrives: its room is there from the first frame, the last known value stays until the new one replaces it in place, and what can't be measured ahead comes at the end of the page.
+//!
+//! CDXC:Settings 2026-12-30 DECISION:
+//! User, on the first visit after the app's start: "the page is completely empty, and then it jumps. I don't like that. [...] We know half the things on the page. [...] For just the part that needs loading, just show me a skeleton on them. Make sure the skeleton that you show me matches the size of the final." So a page never begins with an empty card, a lone "Reading…" or a part that is missing: headings, labels, hints and everything the app knows by itself stand from the first frame, and only what an answer brings is a [`skeleton`], in the size of the real thing. A list whose length isn't known yet has as many [`skeleton_row`]s as it had the last time (`SettingsStore::skeleton_rows`, `remember_rows`).
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SectionTracker;
-use gpui::{
-    AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
-    Window, div, px,
+use super::row::{
+    CONTROL_HEIGHT, LIST_ITEM_DOT, LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X, tooltip_text,
 };
-use gpui_component::h_flex;
+use super::sized_button::{SizedButtonSize, SizedButtonVariant, settings_sized_button};
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, Element, ElementId, Global, GlobalElementId,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use gpui_component::{h_flex, v_flex};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -81,6 +88,187 @@ pub(crate) fn waiting_bar(p: &SettingsPalette, width: f32, line_height: f32) -> 
                 .rounded(px(3.0))
                 .bg(hsla(p.foreground_alpha(0.07))),
         )
+}
+
+/// A quiet block in place of a control, a value or a picture that is still to come, exactly as large
+/// as `of`, the real one with its likely content: laid out for real and never drawn, so the size is
+/// right in every width and language. Nothing can be pressed.
+pub(crate) fn skeleton(p: &SettingsPalette, of: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .child(unseen(of))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .bg(hsla(p.foreground_alpha(0.07))),
+        )
+}
+
+/// A quiet bar in place of a line or a few lines of words that are still to come, as high as `of`, the
+/// likely ones, which are laid out for real and never drawn.
+pub(crate) fn waiting_words(
+    p: &SettingsPalette,
+    of: impl IntoElement,
+    width: f32,
+    line_height: f32,
+) -> Div {
+    div().relative().w_full().min_w_0().child(unseen(of)).child(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(waiting_bar(p, width, line_height)),
+    )
+}
+
+/// The width of a name still to come, by its row's place, so a list doesn't look like a table.
+const NAME_WIDTHS: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
+
+/// A quiet bar in place of the name of the row at `index`.
+pub(crate) fn waiting_name(p: &SettingsPalette, index: usize, line_height: f32) -> Div {
+    waiting_bar(p, NAME_WIDTHS[index % NAME_WIDTHS.len()], line_height)
+}
+
+/// A `settings_list_item` with an icon that is still to come: as high as `row`, the real one with
+/// its likely content, with a quiet block for its icon, bars for its name and what stands under it,
+/// and one for its control, each where the real one puts it.
+pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElement) -> Div {
+    let name = NAME_WIDTHS[index % NAME_WIDTHS.len()];
+    let block = || div().flex_shrink_0().bg(hsla(p.foreground_alpha(0.07)));
+    div().relative().w_full().child(unseen(row)).child(
+        h_flex()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .px(px(ROW_PADDING_X))
+            .gap(px(ROW_GAP))
+            .child(
+                block()
+                    .size(px(LIST_ITEM_ICON))
+                    .rounded(px(MODAL_RADIUS_CONTROL)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.0))
+                    .child(waiting_bar(p, name, 18.9))
+                    .child(waiting_bar(p, name + 72.0, 18.2)),
+            )
+            .child(
+                block()
+                    .w(px(64.0))
+                    .h(px(24.0))
+                    .rounded(px(MODAL_RADIUS_CONTROL)),
+            ),
+    )
+}
+
+/// [`skeleton_row`] for a `settings_list_item` without an icon: with room for its status `dot`, and
+/// for its control when it has one.
+pub(crate) fn skeleton_item(
+    p: &SettingsPalette,
+    index: usize,
+    dot: bool,
+    control: bool,
+    row: impl IntoElement,
+) -> Div {
+    let name = NAME_WIDTHS[index % NAME_WIDTHS.len()];
+    let block = || div().flex_shrink_0().bg(hsla(p.foreground_alpha(0.07)));
+    let mut line = h_flex()
+        .absolute()
+        .inset_0()
+        .items_center()
+        .px(px(ROW_PADDING_X))
+        .gap(px(ROW_GAP));
+    if dot {
+        line = line.child(block().size(px(LIST_ITEM_DOT)).rounded_full());
+    }
+    line = line.child(
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.0))
+            .child(waiting_bar(p, name, 18.9))
+            .child(waiting_bar(p, name + 108.0, 18.2)),
+    );
+    if control {
+        let button = block().w(px(96.0)).h(px(CONTROL_HEIGHT));
+        line = line.child(button.rounded(px(MODAL_RADIUS_CONTROL)));
+    }
+    div().relative().w_full().child(unseen(row)).child(line)
+}
+
+/// Why the page being drawn couldn't be read, for its head ([`say_unread`]).
+#[derive(Default)]
+struct UnreadLine(Option<AnyElement>);
+
+impl Global for UnreadLine {}
+
+/// Why something couldn't be read, in one line with Try again beside it; all of it in the tooltip.
+/// It is as high as a line of text, so it can take the place of one.
+pub(crate) fn unread_line<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    error: &str,
+    reading_again: impl Into<Off>,
+    try_again: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let error = SharedString::from(crate::app::screenshot_mode::masked_string(
+        error.to_string(),
+    ));
+    let words = div()
+        .id(id)
+        .min_w_0()
+        .truncate()
+        .text_size(px(13.5))
+        .line_height(px(19.0))
+        .text_color(hsla(p.destructive))
+        .tooltip(tooltip_text(error.clone()))
+        .child(tr_text(error));
+    let button = settings_sized_button(
+        p,
+        (id, 1usize),
+        "Try again",
+        Some("modals/settings/refresh.svg"),
+        None,
+        SizedButtonVariant::Outline,
+        SizedButtonSize::Xs,
+        reading_again,
+        None,
+        try_again,
+        cx,
+    );
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(8.0))
+        .child(words)
+        // Higher than a line of text, but the line doesn't get higher by it.
+        .child(div().flex_shrink_0().my(px(-4.0)).child(button))
+        .into_any_element()
+}
+
+/// Puts an [`unread_line`] in the room of the grey line under the page's title for this frame, so a
+/// read that fails late moves nothing. Everything the read would have brought stays a [`skeleton`].
+/// Call it while the page is drawn. On a page opened from a row, and on Accounts, which draw their
+/// own title, it stands under that title.
+pub(crate) fn say_unread(line: AnyElement, cx: &mut App) {
+    cx.default_global::<UnreadLine>().0 = Some(line);
+}
+
+/// What [`say_unread`] left for the page that is drawn now.
+pub(crate) fn take_unread(cx: &mut App) -> Option<AnyElement> {
+    cx.has_global::<UnreadLine>()
+        .then(|| cx.global_mut::<UnreadLine>().0.take())
+        .flatten()
 }
 
 /// An empty card with exactly the size of `card`, the real one with likely or last known content.

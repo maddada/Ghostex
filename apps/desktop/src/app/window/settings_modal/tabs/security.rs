@@ -328,6 +328,7 @@ impl SecurityTab {
             "security-log-open",
             "Activity log",
             summary,
+            false,
             |page: &mut Self, window, cx| page.open_log(window, cx),
             cx,
         )

@@ -87,6 +87,64 @@ fn the_page_of_a_sign_in_ends_with_the_visit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn only_what_the_page_draws_is_kept_for_the_next_visit(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let _first = open(&store, cx);
+    let providers = json!({ "providers": [{
+        "id": "instabox", "label": "Instabox", "state": "connected",
+        "connectMethods": ["browser"], "available": true, "plan": "pro",
+        "accountLabel": "sam", "accountEmail": "sam@example.com",
+        "orgId": "org-1", "purpose": "Builds", "connectedAt": "2026-12-01T10:00:00Z",
+    }] });
+    requests.answer("cloudBoxes providers", Ok(providers), cx);
+    let boxes = json!({ "boxes": [{
+        "boxId": "gx_one", "provider": "instabox", "providerBoxId": "machine-1",
+        "name": "box-one", "state": "running",
+        "projectKey": "github.com/example/cake-shop", "tailcatAddress": "address-1",
+        "privateDir": "/private/one", "gxserverVersion": "1.0.0", "costTotalUsd": 1.5,
+        "sessions": [{
+            "projectId": "project-1", "sessionId": "session-1", "title": "fix the login page",
+            "agentSessionId": "agent-1", "branch": "login",
+        }],
+    }] });
+    requests.answer("cloudBoxes list", Ok(boxes), cx);
+
+    let again = open(&store, cx);
+    let (service, row) = again.read_with(cx, |page, _| {
+        let service = page.cloud.providers.as_ref().expect("known")[0].clone();
+        let row = page.cloud.boxes.as_ref().expect("known")[0].clone();
+        (json!(service), json!(row))
+    });
+    for (drawn, value) in [
+        (&service["label"], "Instabox"),
+        (&service["plan"], "pro"),
+        (&service["accountEmail"], "sam@example.com"),
+        (&row["name"], "box-one"),
+        (&row["projectKey"], "cake-shop"),
+        (&row["sessions"][0]["title"], "fix the login page"),
+    ] {
+        assert_eq!(drawn, value);
+    }
+    let kept = format!("{service}{row}");
+    for hidden in [
+        "org-1",
+        "Builds",
+        "2026-12-01",
+        "machine-1",
+        "github.com",
+        "address-1",
+        "/private",
+        "1.0.0",
+        "agent-1",
+        "\"login\"",
+    ] {
+        assert!(!kept.contains(hidden), "{hidden} is kept");
+    }
+}
+
+#[gpui::test]
 fn a_list_from_before_a_destroy_is_not_used(cx: &mut TestAppContext) {
     let (store, host) = settings(cx);
     let cx = cx.add_empty_window();
@@ -298,6 +356,131 @@ fn what_an_earlier_visit_knew_waits_for_a_read_that_works(cx: &mut TestAppContex
     page.update(cx, |page, cx| page.load_cloud_limit(cx));
     requests.answer(read, Err("no answer".to_string()), cx);
     assert_eq!(held(cx), (Some(40.0), None));
+}
+
+#[gpui::test]
+fn a_failed_check_of_agentbox_alone_can_be_tried_again(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let read = "agentbox status";
+    let failed = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, _| {
+            let summary = status_summary(page.status.as_ref());
+            page.agentbox_error(&summary).is_some()
+        })
+    };
+    assert!(!failed(cx), "it is still on its way");
+    requests.answer(read, Err("no answer".to_string()), cx);
+    assert!(failed(cx));
+
+    let status = |error: Value| Ok(json!({ "supported": true, "installed": true, "error": error }));
+    page.update(cx, |page, cx| page.refresh_all(cx));
+    requests.answer(read, status(Value::Null), cx);
+    assert!(!failed(cx));
+    page.update(cx, |page, cx| page.refresh_all(cx));
+    requests.answer(read, status(json!("no answer")), cx);
+    assert!(failed(cx), "it answered that its own check failed");
+}
+
+#[gpui::test]
+fn a_first_visit_waits_in_the_shape_of_the_last_one(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    store.update(cx, |store, cx| store.set_cloud_services_on(&["boat"], cx));
+    let page = open(&store, cx);
+    let shape = |cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| {
+            let new_here = page.first_visit(cx);
+            page.cloud.first_visit = Some(new_here);
+            let groups = page.service_groups(&["instabox", "boat"], cx);
+            (new_here, groups.on, page.to_come("providers", cx))
+        })
+    };
+    assert_eq!(shape(cx), (false, vec!["boat"], true));
+    let providers = |instabox: &str, boat: &str| {
+        let service = |id: &str, state: &str| {
+            json!({
+                "id": id, "label": id, "state": state,
+                "connectMethods": ["browser"], "available": true,
+            })
+        };
+        Ok(json!({ "providers": [service("instabox", instabox), service("boat", boat)] }))
+    };
+    let read = "cloudBoxes providers";
+    // The first answer still sorts them; a later one leaves the rows where they are.
+    requests.answer(read, providers("connected", "notConnected"), cx);
+    assert_eq!(shape(cx), (false, vec!["instabox"], false));
+    page.update(cx, |page, cx| page.load_cloud_all(cx));
+    requests.answer(read, providers("connected", "connected"), cx);
+    assert_eq!(shape(cx), (false, vec!["instabox"], false));
+}
+
+#[gpui::test]
+fn how_long_the_lists_are_is_remembered(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let rows = |list: &'static str, cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| page.rows_to_come(list, 9, cx))
+    };
+    let runs = json!({ "boxes": [
+        { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+    ] });
+    requests.answer("cloudBoxes runs", Ok(runs), cx);
+    assert_eq!(rows(last_answers::AWAKE_BOXES, cx), 9);
+    requests.answer("cloudBoxes list", Ok(json!({ "boxes": [] })), cx);
+    assert_eq!(rows(last_answers::AWAKE_BOXES, cx), 1);
+    assert_eq!(rows(last_answers::ASLEEP_BOXES, cx), 0);
+
+    let logins = json!({ "logins": [
+        { "accountId": "main", "agent": "claude", "state": "off" },
+        { "accountId": "work", "agent": "codex", "state": "off" },
+    ] });
+    requests.answer("cloudBoxes agentLogins", Ok(logins), cx);
+    assert_eq!(rows(last_answers::ACCOUNTS, cx), 2);
+
+    // Without AgentBox its group of boxes isn't there at all.
+    let list = json!({ "boxes": [{ "name": "shop" }] });
+    requests.answer("agentbox list", Ok(list), cx);
+    let status = |installed: bool| Ok(json!({ "supported": true, "installed": installed }));
+    requests.answer("agentbox status", status(true), cx);
+    assert_eq!(rows(AGENTBOX_ROWS, cx), 2);
+    page.update(cx, |page, cx| page.load_status(false, cx));
+    requests.answer("agentbox status", status(false), cx);
+    assert_eq!(rows(AGENTBOX_ROWS, cx), 0);
+}
+
+#[gpui::test]
+fn what_could_not_be_read_is_still_to_come(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let page = open(&store, cx);
+    let to_come = |read: &'static str, cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| page.to_come(read, cx))
+    };
+    let failed = || Err("no answer".to_string());
+    for read in ["runLimit", "spend", "sizes", "agentLogins"] {
+        assert!(to_come(read, cx));
+        requests.answer(&format!("cloudBoxes {read}"), failed(), cx);
+        assert!(to_come(read, cx));
+    }
+
+    // Chat boxes that are known show, also when the ones for commands couldn't be read.
+    requests.answer("cloudBoxes list", Ok(json!({ "boxes": [] })), cx);
+    requests.answer("cloudBoxes runs", failed(), cx);
+    assert!(to_come("list", cx));
+    let runs = json!({ "boxes": [
+        { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+    ] });
+    page.update(cx, |page, cx| page.load_cloud_all(cx));
+    requests.answer("cloudBoxes list", failed(), cx);
+    requests.answer("cloudBoxes runs", Ok(runs), cx);
+    assert!(!to_come("list", cx));
 }
 
 #[gpui::test]

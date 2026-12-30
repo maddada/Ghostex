@@ -1,3 +1,4 @@
+use super::super::super::fields::forget_answers;
 use super::super::sync::tests::{Host, settings};
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
@@ -69,4 +70,42 @@ fn what_an_earlier_visit_knew_is_not_this_ones_answer(cx: &mut TestAppContext) {
     answer(&host, READ, a_day(7.0), cx);
     assert!(again.read_with(cx, |page, _| page.read_error.is_none() && page.fresh));
     assert_eq!(limit(&again, cx), Some(7.0));
+}
+
+/// What the page draws before an answer: the start page?, the services with a key, the row of
+/// another computer?
+fn likely(page: &Entity<MediaGenTab>, cx: &mut VisualTestContext) -> (bool, usize, bool) {
+    page.read_with(cx, |page, cx| {
+        assert!(page.waiting());
+        let likely = page.likely(cx);
+        let computer = likely.computers().is_some();
+        (likely.first_visit(), likely.keys(), computer)
+    })
+}
+
+#[gpui::test]
+fn the_page_begins_as_it_was_the_last_time(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let service = |id: &str, mode: &str, configured: bool| json!({ "id": id, "mode": mode, "configured": configured, "enabled": true });
+    let two_keys = json!({
+        "providers": [service("fal", "api", true), service("gemini", "api", true)],
+        "mediaMain": { "thisComputer": false, "choices": [] },
+    });
+    let page = open(&store, cx);
+    answer(&host, READ, Ok(two_keys), cx);
+    host.borrow_mut().asked.clear();
+
+    // The app was started again: only the numbers are left.
+    forget_answers();
+    let page_again = open(&store, cx);
+    assert_eq!(likely(&page_again, cx), (false, 2, true));
+    drop(page);
+
+    // Everything was taken away again: the page to start with.
+    let nothing = json!({ "providers": [service("codex", "worker", false)] });
+    answer(&host, READ, Ok(nothing), cx);
+    forget_answers();
+    let page = open(&store, cx);
+    assert_eq!(likely(&page, cx), (true, 0, false));
 }

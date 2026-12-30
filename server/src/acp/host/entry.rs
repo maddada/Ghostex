@@ -48,6 +48,11 @@ pub(in crate::acp) fn exec_interactive_cli(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> i32 {
+    // Never the computer's own account in place of the chat's.
+    if let Some(Err(why)) = crate::acp::spec::grok_account_folder(spec.family, profile) {
+        eprintln!("\r\n{why}");
+        return 1;
+    }
     let (mut envs, program, mut args) = build_cli_switch_argv_with_options(
         spec,
         cli_command,

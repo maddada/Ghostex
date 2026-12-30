@@ -176,11 +176,12 @@ fn text(body: &'static str, size: f32, color: Rgba) -> gpui::Div {
         .child(body)
 }
 
-/// The preview's frame: a window-coloured card with a hairline edge.
+/// The preview's frame: a window-coloured card with a hairline edge, cut off where its room ends.
 fn frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
     v_flex()
         .id(id)
         .w_full()
+        .min_h_0()
         .rounded(z(14.0))
         .border_1()
         .overflow_hidden()
@@ -267,41 +268,49 @@ pub(super) fn box_preview(
         )))
         .child(label("Queued · Tab", 11.0, ink.dim));
     v_flex()
+        .min_h_0()
         .child(
             frame("chat-box-preview")
                 .border_color(hsla(ink.line))
                 .bg(hsla(ink.window))
-                .p(z(12.0))
-                .gap(z(8.0))
-                .child(reply)
-                .child(working)
-                .child(block_part(
-                    state.look(Part::BranchCard),
-                    36.0,
-                    &ink,
-                    branch_card,
-                ))
-                .child(block_part(
-                    state.look(Part::QueuedMessage),
-                    32.0,
-                    &ink,
-                    queued,
-                ))
-                .child(composer(&ink, state, min_lines))
-                .child(send_hint(&ink, state, mod_key))
-                .child(block_part(
-                    state.look(Part::StatusLine),
-                    22.0,
-                    &ink,
-                    h_flex()
-                        .size_full()
-                        .px(z(6.0))
-                        .gap(z(10.0))
-                        .items_center()
-                        .child(label("Opus", 11.5, ink.muted))
-                        .child(label("42% context", 11.5, ink.muted))
-                        .child(label("main", 11.5, ink.muted)),
-                )),
+                // In a lower room the end of the chat stays: the chat box is what the rows change.
+                .justify_end()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .flex_shrink_0()
+                        .p(z(12.0))
+                        .gap(z(8.0))
+                        .child(reply)
+                        .child(working)
+                        .child(block_part(
+                            state.look(Part::BranchCard),
+                            36.0,
+                            &ink,
+                            branch_card,
+                        ))
+                        .child(block_part(
+                            state.look(Part::QueuedMessage),
+                            32.0,
+                            &ink,
+                            queued,
+                        ))
+                        .child(composer(&ink, state, min_lines))
+                        .child(send_hint(&ink, state, mod_key))
+                        .child(block_part(
+                            state.look(Part::StatusLine),
+                            22.0,
+                            &ink,
+                            h_flex()
+                                .size_full()
+                                .px(z(6.0))
+                                .gap(z(10.0))
+                                .items_center()
+                                .child(label("Opus", 11.5, ink.muted))
+                                .child(label("42% context", 11.5, ink.muted))
+                                .child(label("main", 11.5, ink.muted)),
+                        )),
+                ),
         )
         .into_any_element()
 }
@@ -478,6 +487,7 @@ pub(super) fn transcript_preview(
             .child(agent_reply(&ink, state))
             .child(running_turn(&ink, state)),
     )
+    .flex_shrink_0()
     .w(relative(share));
     frame("chat-transcript-preview")
         .border_color(hsla(ink.line))

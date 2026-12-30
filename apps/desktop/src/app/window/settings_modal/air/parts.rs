@@ -2,7 +2,7 @@
 //! button. Unlike Gx Max's rows, a row says its small line under the name instead of in a tooltip.
 
 use super::super::super::native_modal_kit::*;
-use super::super::fields::{settings_icon, settings_switch};
+use super::super::fields::{settings_icon, settings_switch, skeleton, waiting_bar, waiting_name};
 use super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -69,6 +69,27 @@ pub(crate) fn air_row(
     text: RowText,
     end: Option<AnyElement>,
 ) -> Stateful<Div> {
+    let text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.0))
+        .child(
+            div()
+                .text_size(px(14.5))
+                .line_height(px(20.0))
+                .text_color(hsla(p.foreground))
+                .child(text.title),
+        )
+        .children(text.line.map(|line| air_small(p, line)));
+    air_row_with(id, lead, text, end)
+}
+
+fn air_row_with(
+    id: impl Into<SharedString>,
+    lead: Option<AnyElement>,
+    text: Div,
+    end: Option<AnyElement>,
+) -> Stateful<Div> {
     h_flex()
         .id(id.into())
         .w_full()
@@ -78,21 +99,26 @@ pub(crate) fn air_row(
         .gap(px(14.0))
         .items_center()
         .children(lead)
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(1.0))
-                .child(
-                    div()
-                        .text_size(px(14.5))
-                        .line_height(px(20.0))
-                        .text_color(hsla(p.foreground))
-                        .child(text.title),
-                )
-                .children(text.line.map(|line| air_small(p, line))),
-        )
+        .child(text)
         .children(end.map(|end| div().flex_shrink_0().child(end)))
+}
+
+/// An [`air_row`] that is still to come, in its size: a quiet block for its picture, bars for its name
+/// and the line under it, and one for its end (fields/steady.rs).
+pub(crate) fn air_row_to_come(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    index: usize,
+) -> Stateful<Div> {
+    let block = skeleton(p, div().size(px(20.0))).into_any_element();
+    let text = v_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(1.0))
+        .child(waiting_name(p, index, 20.0))
+        .child(waiting_bar(p, 168.0, 18.0));
+    let end = waiting_bar(p, 110.0, 18.0).into_any_element();
+    air_row_with(id, Some(block), text, Some(end))
 }
 
 /// Small quiet words.

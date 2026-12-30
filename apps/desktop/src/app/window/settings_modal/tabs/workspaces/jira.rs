@@ -6,7 +6,9 @@
 //! CDXC:WorkMode 2026-11-28 DECISION:
 //! The repository owner picked one Jira row per workspace with three fields and one Save on the Jira mock (not three rows each saved on its own), Jira Cloud only.
 //! SEE-ALSO: server/src/work_mode/jira.rs, server/src/server/route_http/work_mode.rs.
+use super::super::super::fields::skeleton;
 use super::super::super::store::store_gxserver_rpc;
+use super::coming::stand_in;
 use super::*;
 use gpui_component::v_flex;
 
@@ -91,7 +93,8 @@ impl WorkspacesTab {
         );
     }
 
-    /// One labelled field of the row: the label, then the input.
+    /// One labelled field of the row: the label, then the input. `known` is whether what is saved in
+    /// it is.
     fn jira_field(
         &mut self,
         p: &SettingsPalette,
@@ -100,6 +103,7 @@ impl WorkspacesTab {
         label: &'static str,
         saved: &str,
         placeholder: &str,
+        known: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -115,6 +119,7 @@ impl WorkspacesTab {
                 cx,
             );
         }
+        let input = settings_text_input(p, &input, Some(220.0), true, window, cx);
         h_flex()
             .max_w_full()
             .flex_wrap()
@@ -128,22 +133,22 @@ impl WorkspacesTab {
                     .text_color(p.muted)
                     .child(label),
             )
-            .child(settings_text_input(
-                p,
-                &input,
-                Some(220.0),
-                true,
-                window,
-                cx,
-            ))
+            .child(if known {
+                input
+            } else {
+                skeleton(p, input).into_any_element()
+            })
             .into_any_element()
     }
 
-    /// The Jira row: status line, the three fields and Save / Remove.
+    /// The Jira row: status line, the three fields and Save / Remove. What is saved is a skeleton
+    /// until it is `known`.
     pub(super) fn jira_row(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace_id: &str,
+        known: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -161,14 +166,16 @@ impl WorkspacesTab {
         // and since a text box cannot draw a masked copy while it edits, the Site and Email boxes
         // are left out while Broadcast mode is on (in app/screenshot_mode.rs).
         let account_name = saved_text("accountName");
-        crate::app::broadcast_known_values::contribute(
-            "jira",
-            crate::app::broadcast_known_values::values([
-                saved_site.as_str(),
-                saved_email.as_str(),
-                account_name.as_str(),
-            ]),
-        );
+        if known {
+            crate::app::broadcast_known_values::contribute(
+                "jira",
+                crate::app::broadcast_known_values::values([
+                    saved_site.as_str(),
+                    saved_email.as_str(),
+                    account_name.as_str(),
+                ]),
+            );
+        }
         let broadcast = crate::app::screenshot_mode::screenshot_mode_on();
         const TOKEN_HELP: &str = "Make a token at id.atlassian.com → Security → API tokens.";
         let status = if saving {
@@ -186,23 +193,32 @@ impl WorkspacesTab {
         } else {
             format!("Not set. Jira Cloud only. {TOKEN_HELP}")
         };
+        // Fields of their own until then: what is saved comes into the real ones as they are made.
+        let stand_in = stand_in(at);
+        let fields_of = if known {
+            workspace_id
+        } else {
+            stand_in.as_str()
+        };
         let site = self.jira_field(
             p,
-            workspace_id,
+            fields_of,
             "site",
             "Site",
             &saved_site,
             "acme.atlassian.net",
+            known,
             window,
             cx,
         );
         let email = self.jira_field(
             p,
-            workspace_id,
+            fields_of,
             "email",
             "Email",
             &saved_email,
             "you@acme.com",
+            known,
             window,
             cx,
         );
@@ -213,6 +229,7 @@ impl WorkspacesTab {
             "API token",
             "",
             "Paste the API token",
+            true,
             window,
             cx,
         );
@@ -226,30 +243,44 @@ impl WorkspacesTab {
                 .trim()
                 .is_empty()
         };
-        let can_save = !saving
+        let can_save = known
+            && !saving
             && filled(self, "site", &saved_site)
             && filled(self, "email", &saved_email)
             && filled(self, "apiToken", "");
         let save_workspace = workspace_id.to_string();
         let remove_workspace = workspace_id.to_string();
+        if known {
+            self.remember(at, "jira", usize::from(saved.is_some()), cx);
+        }
+        let removes = if known {
+            saved.is_some() && !saving
+        } else {
+            self.last_rows(at, "jira", 0, cx) > 0
+        };
+        let remove = removes.then(|| {
+            settings_button(
+                p,
+                SharedString::from(format!("workspace-jira-remove-{workspace_id}")),
+                "Remove",
+                None,
+                ButtonVariant::Ghost,
+                false,
+                None,
+                move |page: &mut Self, _window, cx| page.remove_jira(remove_workspace.clone(), cx),
+                cx,
+            )
+        });
         let buttons = h_flex()
             .gap(px(8.0))
             .justify_end()
-            .when(saved.is_some() && !saving, |row| {
-                row.child(settings_button(
-                    p,
-                    SharedString::from(format!("workspace-jira-remove-{workspace_id}")),
-                    "Remove",
-                    None,
-                    ButtonVariant::Ghost,
-                    false,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.remove_jira(remove_workspace.clone(), cx)
-                    },
-                    cx,
-                ))
-            })
+            .children(remove.map(|remove| {
+                if known {
+                    remove
+                } else {
+                    skeleton(p, remove).into_any_element()
+                }
+            }))
             .child(settings_button(
                 p,
                 SharedString::from(format!("workspace-jira-save-{workspace_id}")),
@@ -270,7 +301,11 @@ impl WorkspacesTab {
         setting_row(
             p,
             format!("workspace-jira-{workspace_id}"),
-            RowSpec::new("Jira").description(status),
+            if known {
+                RowSpec::new("Jira").description(status)
+            } else {
+                RowSpec::new("Jira")
+            },
             None,
             control.into_any_element(),
             cx,

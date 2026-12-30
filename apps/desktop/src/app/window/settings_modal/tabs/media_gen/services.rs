@@ -12,7 +12,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::super::accounts::widgets::account_logo;
 use super::snapshot::{Service, Snapshot};
-use super::{KeyForm, MediaGenTab, OpenForm};
+use super::{KeyForm, LINE, MediaGenTab, OpenForm, control_to_come, words_to_come};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Div, IntoElement as _, ParentElement as _, SharedString,
@@ -113,6 +113,16 @@ const PLANS: [Plan; 2] = [
     },
 ];
 
+/// An agent whose plan makes pictures.
+pub(super) fn is_plan(agent: &str) -> bool {
+    PLANS.iter().any(|plan| plan.id == agent)
+}
+
+/// What a status dot takes before its line, with the gap after it (`ServiceRow`).
+const STATUS_DOT: f32 = 6.0 + 7.0;
+/// The two lines of a price: their size and height (`ServiceRow`).
+const PRICE_LINES: [(f32, f32); 2] = [(14.0, 18.9), (12.0, 16.0)];
+
 const PAY: &str = "With your own key. The service bills you, not Ghostex.";
 
 impl MediaGenTab {
@@ -120,16 +130,21 @@ impl MediaGenTab {
         &mut self,
         p: &SettingsPalette,
         media: &Snapshot,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let rows = PLANS
             .iter()
-            .filter_map(|plan| Some(self.plan_row(p, media, plan, media.service(plan.id)?, cx)))
+            .filter_map(|plan| {
+                let service = media.service(plan.id)?;
+                Some(self.plan_row(p, media, plan, service, window, cx))
+            })
             .collect();
-        self.card(
+        settings_section(
             p,
             "In your plans",
             Some("Costs nothing extra, but counts toward your plan's own limits.".into()),
+            None,
             rows,
         )
     }
@@ -142,9 +157,10 @@ impl MediaGenTab {
         media: &Snapshot,
         plan: &'static Plan,
         service: &Service,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let row = self.plan_row_as_said(p, media, plan, service, cx);
+        let row = self.plan_row_as_said(p, media, plan, service, window, cx);
         if !service.configured {
             return row;
         }
@@ -154,7 +170,7 @@ impl MediaGenTab {
             signed_in: Some(signed_out),
             ..service.clone()
         };
-        let other = self.plan_row_as_said(p, media, plan, &other, cx);
+        let other = self.plan_row_as_said(p, media, plan, &other, window, cx);
         // From the top, so the name stays when one of the two needs a line less.
         room_for(RoomSide::Start, Some(row), vec![other])
             .w_full()
@@ -167,6 +183,7 @@ impl MediaGenTab {
         media: &Snapshot,
         plan: &'static Plan,
         service: &Service,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let signing_in = self
@@ -213,11 +230,8 @@ impl MediaGenTab {
             );
             // In the room of "Sign In…", so the name and its line stand in the same place with both.
             let sign_in = self.set_up_button(p, media, plan, service, cx);
-            let control = room_for(
-                RoomSide::End,
-                Some(control.into_row_parts().0),
-                vec![sign_in],
-            );
+            let control = control_to_come(p, self.waiting(), control.into_row_parts().0);
+            let control = room_for(RoomSide::End, Some(control), vec![sign_in]);
             (
                 Some(if on {
                     ListItemStatus::Success
@@ -228,15 +242,19 @@ impl MediaGenTab {
                 control.into_any_element(),
             )
         };
-        ServiceRow::new(
+        let row = ServiceRow::new(
             format!("media-gen-plan-row-{}", plan.id),
             account_logo(p, plan.id, 18.0),
             plan.name,
-            state,
+            state.clone(),
         )
-        .status(status)
-        .action(action)
-        .render(p)
+        .action(action);
+        if self.waiting() {
+            return row
+                .line_to_come(words_to_come(p, state, STATUS_DOT, LINE, window))
+                .render(p);
+        }
+        row.status(status).render(p)
     }
 
     /// "Set Up…" for a plan whose app isn't there, "Sign In…" for one that is signed out.
@@ -273,7 +291,13 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let rows = self.key_rows(p, media, window, cx);
-        self.card(p, "Pay per picture, video or sound", Some(PAY.into()), rows)
+        settings_section(
+            p,
+            "Pay per picture, video or sound",
+            Some(PAY.into()),
+            None,
+            rows,
+        )
     }
 
     /// What someone starts with who has set nothing up: a plan they may already have, then the
@@ -297,8 +321,9 @@ impl MediaGenTab {
                 // Set up somewhere else while the page is open: the row says so in its place.
                 let set_up = service.configured && service.signed_in != Some(false);
                 if signing_in || set_up {
-                    return Some(self.plan_row(p, media, plan, service, cx));
+                    return Some(self.plan_row(p, media, plan, service, window, cx));
                 }
+                let set_up = self.set_up_button(p, media, plan, service, cx);
                 Some(
                     ServiceRow::new(
                         format!("media-gen-plan-row-{}", plan.id),
@@ -306,13 +331,13 @@ impl MediaGenTab {
                         plan.name,
                         plan.start_with,
                     )
-                    .action(self.set_up_button(p, media, plan, service, cx))
+                    .action(control_to_come(p, self.waiting(), set_up))
                     .render(p),
                 )
             })
             .collect();
         let mut keys = self.key_rows(p, media, window, cx);
-        keys.push(no_surprises(p, media));
+        keys.push(no_surprises(p, media, self.waiting(), window));
         [
             settings_section(
                 p,
@@ -417,6 +442,9 @@ impl MediaGenTab {
         } else {
             (None, ghostex_i18n::tr(service.no_key).to_string())
         };
+        // On the start page no service has a key; only what one costs is still to come.
+        let waiting = self.waiting();
+        let unread = waiting && !media.first_visit();
         let adding =
             matches!(&self.form, Some(OpenForm::Key(form)) if form.service.id == service.id);
         let action = if known.configured {
@@ -451,7 +479,7 @@ impl MediaGenTab {
                 KEY_BUTTONS[usize::from(known.unreadable)],
                 None,
                 ButtonVariant::Outline,
-                false,
+                self.until_read(cx),
                 None,
                 move |page: &mut Self, window, cx| page.open_key_form(service.id, window, cx),
                 cx,
@@ -461,11 +489,10 @@ impl MediaGenTab {
             format!("media-gen-key-row-{}", service.id),
             service_mark(p, ICON_KEY),
             name,
-            line,
+            line.clone(),
         )
         .info(info)
-        .status(status)
-        .action(action)
+        .action(control_to_come(p, unread, action))
         .action_width(
             KEY_BUTTONS
                 .into_iter()
@@ -476,11 +503,25 @@ impl MediaGenTab {
                 })
                 .fold(0.0, f32::max),
         );
+        row = if unread {
+            row.line_to_come(words_to_come(p, line, STATUS_DOT, LINE, window))
+        } else {
+            row.status(status)
+        };
         if let Some((picture, video)) = media.prices(service.id) {
-            row = row.price(
-                ghostex_i18n::tr_args("About {price} a picture", &[("price", &dollars(picture))]),
-                ghostex_i18n::tr_args("5 s of video from {price}", &[("price", &dollars(video))]),
-            );
+            let picture =
+                ghostex_i18n::tr_args("About {price} a picture", &[("price", &dollars(picture))]);
+            let video =
+                ghostex_i18n::tr_args("5 s of video from {price}", &[("price", &dollars(video))]);
+            row = if waiting {
+                let [first, second] = PRICE_LINES;
+                row.price(
+                    words_to_come(p, picture, 0.0, first, window),
+                    words_to_come(p, video, 0.0, second, window),
+                )
+            } else {
+                row.price(picture, video)
+            };
         }
         row.render(p)
     }
@@ -728,7 +769,12 @@ pub(super) fn problem(p: &SettingsPalette, text: String) -> Div {
         ))
 }
 
-fn no_surprises(p: &SettingsPalette, media: &Snapshot) -> AnyElement {
+fn no_surprises(
+    p: &SettingsPalette,
+    media: &Snapshot,
+    waiting: bool,
+    window: &Window,
+) -> AnyElement {
     let text = ghostex_i18n::tr_args(
         "No surprises: your agents ask you before one costs more than {price}, and before each one after {limit} in a day. You can change both.",
         &[
@@ -742,6 +788,10 @@ fn no_surprises(p: &SettingsPalette, media: &Snapshot) -> AnyElement {
             .items_start()
             .gap(px(14.0))
             .child(settings_icon(ICON_SHIELD, 18.0, p.muted).flex_shrink_0())
-            .child(quiet(p, text).flex_1().min_w_0()),
+            .child(div().flex_1().min_w_0().child(if waiting {
+                words_to_come(p, text, 0.0, LINE, window)
+            } else {
+                quiet(p, text).into_any_element()
+            })),
     )
 }

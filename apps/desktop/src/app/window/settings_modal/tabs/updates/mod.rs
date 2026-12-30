@@ -31,6 +31,7 @@ mod checks;
 mod downloads;
 mod go_back;
 mod release_notes;
+mod still;
 pub(super) mod switch;
 
 pub(super) use card::spinner;
@@ -42,14 +43,14 @@ use super::super::fields::ROW_PADDING_X;
 use super::super::fields::settings_segmented;
 use super::super::fields::{
     ButtonSize, ButtonVariant, RowSpec, SettingsPage, setting_row, settings_button_sized,
-    settings_section,
+    settings_section, skeleton, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, post_store_message};
-use super::extensions::cards::{GridCell, card_grid, grid_columns, page_column_width};
+use super::extensions::cards::{GridCell, grid_columns, page_column_width};
 use super::machine_picker;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -60,6 +61,7 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use still::{Coming, list_unknown};
 
 pub(crate) fn updates_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| UpdatesTab::new(store.clone(), cx)).into()
@@ -85,6 +87,8 @@ pub(crate) struct UpdatesTab {
     checks_open: bool,
     /// The card whose "Switch, no more passwords" confirmation shows (its id, switch.rs).
     confirm_switch: Option<String>,
+    /// Try again was pressed after a read that failed, until the app's next list.
+    trying_again: bool,
 }
 
 impl SettingsPage for UpdatesTab {
@@ -141,6 +145,8 @@ impl UpdatesTab {
                 let SettingsStoreEvent::HostPayload(kind) = event;
                 if kind == "updatesState" {
                     tab.pending_auto.clear();
+                    tab.trying_again = false;
+                    tab.remember_lengths(cx);
                     cx.notify();
                 }
             },
@@ -187,6 +193,7 @@ impl UpdatesTab {
             go_back_copied: false,
             linux_command_copied: None,
             confirm_switch: None,
+            trying_again: false,
             checks_open,
         }
     }
@@ -257,19 +264,32 @@ impl UpdatesTab {
         payload: Option<&Value>,
         items: &[&Value],
         shown: &[&Value],
+        coming: Option<&Coming>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let running = payload.is_some_and(|payload| payload["running"] == true)
             || items.iter().any(|item| item["state"] == "updating");
         let checked = match payload {
             None => ghostex_i18n::tr("Checking for updates…").to_string(),
-            Some(payload) if payload["error"].is_string() => ghostex_i18n::tr_args(
-                "Couldn't check: {error}",
-                &[("error", payload["error"].as_str().unwrap_or_default())],
-            ),
             Some(_) if running => ghostex_i18n::tr("Updating…").to_string(),
             Some(payload) => checked_line(payload),
         };
+        let unread = payload
+            .and_then(|payload| payload["error"].as_str())
+            .map(|error| {
+                unread_line(
+                    p,
+                    "updates-unread",
+                    &ghostex_i18n::tr_args("Couldn't check: {error}", &[("error", error)]),
+                    self.trying_again,
+                    |tab: &mut Self, _, cx| {
+                        tab.trying_again = true;
+                        tab.post(json!({ "type": "updates", "op": "check" }), cx);
+                        cx.notify();
+                    },
+                    cx,
+                )
+            });
         // The cards shown: the shown machine's updates in the picked group (Update all computers,
         // above them, runs every machine's).
         //
@@ -280,20 +300,24 @@ impl UpdatesTab {
             .filter(|item| updatable(item))
             .filter_map(|item| item["id"].as_str().map(str::to_string))
             .collect();
-        let update_all = update_ids.len();
+        let update_all = coming.map_or(update_ids.len(), |coming| coming.cards);
+        let all = items.iter().filter(|item| on_card(item)).count();
         let mut options = vec![SettingOption {
             label: format!(
                 "{} {}",
                 ghostex_i18n::tr("All"),
-                items.iter().filter(|item| on_card(item)).count()
+                coming.map_or(all, |coming| coming.cards)
             ),
             value: "all".to_string(),
         }];
-        for (group, label) in GROUPS {
-            let count = items
-                .iter()
-                .filter(|item| on_card(item) && item["group"] == group)
-                .count();
+        for (index, (group, label)) in GROUPS.into_iter().enumerate() {
+            let count = match coming {
+                Some(coming) => usize::from(index + 1 < coming.filter),
+                None => items
+                    .iter()
+                    .filter(|item| on_card(item) && item["group"] == group)
+                    .count(),
+            };
             if count > 0 {
                 options.push(SettingOption {
                     label: format!("{} {count}", ghostex_i18n::tr(label)),
@@ -306,6 +330,11 @@ impl UpdatesTab {
         } else {
             "all".to_string()
         };
+        // How many there are comes with the list, and with it the width of both.
+        let until_known = |control: AnyElement| match coming {
+            Some(_) => skeleton(p, control).into_any_element(),
+            None => control,
+        };
         h_flex()
             .w_full()
             .items_end()
@@ -317,6 +346,8 @@ impl UpdatesTab {
             .child(
                 v_flex()
                     .min_w_0()
+                    // A long reason is cut, it doesn't push the buttons under it.
+                    .when(unread.is_some(), |this| this.flex_1())
                     .gap(px(4.0))
                     .child(
                         div()
@@ -326,8 +357,9 @@ impl UpdatesTab {
                             .text_color(hsla(p.foreground))
                             .child(ghostex_i18n::tr("Updates")),
                     )
-                    .child(
-                        h_flex()
+                    .child(match unread {
+                        Some(unread) => div().w_full().h(px(18.85)).child(unread),
+                        None => h_flex()
                             .gap(px(4.0))
                             .text_size(px(13.0))
                             .line_height(px(18.85))
@@ -350,7 +382,7 @@ impl UpdatesTab {
                                         .child(ghostex_i18n::tr("Check now")),
                                 )
                             }),
-                    ),
+                    }),
             )
             .child(
                 h_flex()
@@ -362,7 +394,7 @@ impl UpdatesTab {
                     .justify_end()
                     .gap(px(8.0))
                     .when(options.len() > 2, |this| {
-                        this.child(settings_segmented(
+                        this.child(until_known(settings_segmented(
                             p,
                             "updates-filter",
                             &options,
@@ -372,9 +404,9 @@ impl UpdatesTab {
                                 cx.notify();
                             },
                             cx,
-                        ))
+                        )))
                     })
-                    .child(settings_button_sized(
+                    .child(until_known(settings_button_sized(
                         p,
                         "updates-update-all",
                         {
@@ -402,7 +434,7 @@ impl UpdatesTab {
                             );
                         },
                         cx,
-                    )),
+                    ))),
             )
             .into_any_element()
     }
@@ -428,7 +460,7 @@ impl UpdatesTab {
             .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
         if !pills.is_empty() {
-            rows.push(pill_row(pills));
+            rows.push(self.keep_pill_lines(still::CURRENT_LINES, pill_row(pills), cx));
         }
         for item in items
             .iter()
@@ -491,7 +523,7 @@ impl UpdatesTab {
             .collect();
         let mut rows: Vec<AnyElement> = Vec::new();
         if !pills.is_empty() {
-            rows.push(pill_row(pills));
+            rows.push(self.keep_pill_lines(still::MISSING_LINES, pill_row(pills), cx));
         }
         for item in missing.iter().filter(|item| item["error"].is_string()) {
             let id = item["id"].as_str().unwrap_or_default().to_string();
@@ -526,6 +558,7 @@ impl UpdatesTab {
         p: &SettingsPalette,
         items: &[Value],
         computers: &[Value],
+        unknown: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if machine_picker::store_choices(self.store.read(cx)).len() < 2 {
@@ -545,7 +578,11 @@ impl UpdatesTab {
                 (id, name, ids)
             })
             .collect();
-        let total: usize = plan.iter().map(|(_, _, ids)| ids.len()).sum();
+        let total: usize = if unknown {
+            self.coming(true, cx).cards
+        } else {
+            plan.iter().map(|(_, _, ids)| ids.len()).sum()
+        };
         let button = settings_button_sized(
             p,
             "updates-update-all-machines",
@@ -577,7 +614,8 @@ impl UpdatesTab {
             p,
             "updates-all-computers",
             RowSpec::new("All your computers")
-                .description("Updates every computer that is connected right now, not only the one in the title."),
+                .description("Updates every computer that is connected right now, not only the one in the title.")
+                .coming(unknown),
             None,
             button,
             cx,
@@ -594,7 +632,7 @@ impl UpdatesTab {
 }
 
 /// One plain line in a raised panel (no cards, an offline computer, a too-old Ghostex).
-fn plain_line(p: &SettingsPalette, message: &str) -> AnyElement {
+fn plain_line(p: &SettingsPalette, line: impl IntoElement) -> AnyElement {
     div()
         .w_full()
         .rounded(px(MODAL_RADIUS_SECTION))
@@ -606,7 +644,7 @@ fn plain_line(p: &SettingsPalette, message: &str) -> AnyElement {
         .text_size(px(13.0))
         .line_height(px(18.85))
         .text_color(hsla(p.muted))
-        .child(ghostex_i18n::tr(message).to_string())
+        .child(line)
         .into_any_element()
 }
 
@@ -615,9 +653,9 @@ fn pill_row(pills: Vec<AnyElement>) -> AnyElement {
     h_flex()
         .w_full()
         .flex_wrap()
-        .gap(px(8.0))
+        .gap(px(still::PILL_GAP))
         .px(px(ROW_PADDING_X))
-        .py(px(16.0))
+        .py(px(still::PILLS_PADDING))
         .children(pills)
         .into_any_element()
 }
@@ -802,15 +840,6 @@ fn checked_line(payload: &Value) -> String {
     }
 }
 
-/// gxserver's list hasn't come yet; the app's own rows can be there before it.
-fn first_check(payload: Option<&Value>) -> bool {
-    payload.is_none_or(|payload| {
-        payload["checkedAt"].is_null()
-            && payload["error"].is_null()
-            && payload["unchecked"].as_array().is_none_or(Vec::is_empty)
-    })
-}
-
 /// "Checked 4 min ago" from milliseconds since 1970.
 fn checked_ago(at_ms: Option<i64>) -> String {
     let Some(at_ms) = at_ms else {
@@ -876,24 +905,28 @@ impl Render for UpdatesTab {
         let computer = computers
             .iter()
             .find(|computer| computer["id"] == shown_id.as_str());
+        // It is connected, and its first list is on the way.
+        let reading = computer.is_some_and(|computer| computer["state"] == "checking");
         // A machine that can't be read shows its one line, never items from before.
-        let line: Option<String> = if shown_id == THIS_COMPUTER {
-            None
-        } else {
-            match computer {
-                Some(computer) => computer["line"].as_str().map(str::to_string),
-                None => Some(
-                    picked
-                        .as_ref()
-                        .and_then(|choice| choice.unavailable.clone())
-                        .unwrap_or_else(|| "Not connected".to_string()),
-                ),
-            }
+        let line: Option<String> = match computer {
+            _ if shown_id == THIS_COMPUTER || reading => None,
+            Some(computer) => computer["line"].as_str().map(str::to_string),
+            None => picked
+                .as_ref()
+                .and_then(|choice| choice.unavailable.clone())
+                .or_else(|| payload.is_some().then(|| "Not connected".to_string())),
         };
-        let readable = line.is_none() || computer.is_some_and(|c| c["state"] == "checking");
+        // The list of the computer shown, and this computer's, which the app reads first.
+        let unknown = list_unknown(payload.as_ref());
+        let waits = if shown_id == THIS_COMPUTER {
+            unknown
+        } else {
+            reading || (payload.is_none() && line.is_none())
+        };
+        let coming = waits.then(|| self.coming(shown_id == THIS_COMPUTER, cx));
         let here: Vec<&Value> = items
             .iter()
-            .filter(|item| readable && computer_of(item) == shown_id)
+            .filter(|item| line.is_none() && computer_of(item) == shown_id)
             .collect();
         let shown: Vec<&Value> = here
             .iter()
@@ -901,44 +934,59 @@ impl Render for UpdatesTab {
             .filter(|item| self.filter == "all" || item["group"] == self.filter.as_str())
             .collect();
 
-        if let Some(all) = self.all_computers(&p, &items, &computers, cx) {
+        if let Some(all) = self.all_computers(&p, &items, &computers, unknown, cx) {
             blocks.push(PageBlock::section("allComputers", all));
         }
 
-        let header = self.header(&p, payload.as_ref(), &here, &shown, cx);
-        let cards: Vec<GridCell> = shown
-            .iter()
-            .filter(|item| on_card(item))
-            .map(|item| GridCell::card(self.card(&p, item, cx)))
-            .collect();
+        let header = self.header(&p, payload.as_ref(), &here, &shown, coming.as_ref(), cx);
+        let columns = grid_columns(page_column_width(window));
+        let mut cards: Vec<GridCell> = Vec::new();
+        let mut last: Vec<GridCell> = Vec::new();
+        for item in shown.iter().filter(|item| on_card(item)) {
+            let card = GridCell::card(self.card(&p, item, cx));
+            // Among those still to come: a computer's Ghostex leads its list, what only this app
+            // can update ends it.
+            if coming.is_some() && item["kind"] != "machine" {
+                last.push(card);
+            } else {
+                cards.push(card);
+            }
+        }
+        if let Some(coming) = &coming {
+            let known = cards.len() + last.len();
+            cards.extend(coming.cards(&p, columns, cards.len(), known));
+        }
+        cards.extend(last);
         let mut top = v_flex().w_full().gap(px(12.0)).child(header);
         if !cards.is_empty() {
-            top = top.child(card_grid(
-                cards,
-                None,
-                grid_columns(page_column_width(window)),
-            ));
+            top = top.child(self.update_grid(cards, columns, coming.is_none(), cx));
         } else {
-            let message = match (&line, first_check(payload.as_ref())) {
-                (Some(line), _) => line.as_str(),
-                (None, true) => "Checking what can be updated…",
-                (None, false) if shown_id == THIS_COMPUTER => {
-                    "Everything Ghostex can update is up to date."
-                }
-                (None, false) => "Everything here is up to date.",
+            let up_to_date = if shown_id == THIS_COMPUTER {
+                "Everything Ghostex can update is up to date."
+            } else {
+                "Everything here is up to date."
             };
-            top = top.child(plain_line(&p, message));
+            top = top.child(match (&coming, &line) {
+                (Some(_), _) => plain_line(&p, still::line_to_come(&p, up_to_date)),
+                (None, line) => {
+                    let line = line.as_deref().unwrap_or(up_to_date);
+                    plain_line(&p, ghostex_i18n::tr(line).to_string())
+                }
+            });
         }
         blocks.push(PageBlock::section("updates", top));
-        // How long the list is comes with the first check: nothing stands below that it would push
-        // down (CDXC:Settings 2026-12-29 in fields/steady.rs).
-        if line.is_none() && first_check(payload.as_ref()) && !search.tab.is_searching {
-            return settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx);
-        }
-        if let Some(section) = self.up_to_date(&p, &shown, cx) {
+        let current = match &coming {
+            Some(coming) => coming.current(&p),
+            None => self.up_to_date(&p, &shown, cx),
+        };
+        if let Some(section) = current {
             blocks.push(PageBlock::section("upToDate", section));
         }
-        if let Some(section) = self.not_installed(&p, &shown, cx) {
+        let missing = match &coming {
+            Some(coming) => coming.missing(&p),
+            None => self.not_installed(&p, &shown, cx),
+        };
+        if let Some(section) = missing {
             blocks.push(PageBlock::section("notInstalled", section));
         }
         if let Some(section) = self.release_notes_section(&p, cx) {
@@ -972,37 +1020,5 @@ impl Render for UpdatesTab {
                 )),
         ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::first_check;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn the_rest_of_the_page_waits_for_the_first_check_only() {
-        let sent = |checked: Value, unchecked: Value, error: Value| {
-            json!({
-                "items": [{ "id": "app" }],
-                "checkedAt": checked,
-                "unchecked": unchecked,
-                "error": error,
-            })
-        };
-        assert!(first_check(None));
-        assert!(first_check(Some(&sent(
-            json!(null),
-            json!([]),
-            json!(null)
-        ))));
-        // Checked, not checked by choice, or not to be had: the page is complete.
-        for known in [
-            sent(json!(1), json!([]), json!(null)),
-            sent(json!(null), json!(["agents"]), json!(null)),
-            sent(json!(null), json!([]), json!("no answer")),
-        ] {
-            assert!(!first_check(Some(&known)), "{known}");
-        }
     }
 }

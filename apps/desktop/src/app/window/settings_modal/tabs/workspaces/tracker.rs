@@ -20,14 +20,31 @@ const TRACKER_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Settings knows about one workspace's tracker.
 #[derive(Clone, Default)]
 pub(crate) struct TrackerState {
-    loading: bool,
+    pub(super) loading: bool,
     /// The last `/api/readWorkTracker` answer.
     answer: Option<Value>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     saving: bool,
 }
 
 impl TrackerState {
+    /// Its rows stand in for the ones still to come; `scope_missing` is the second one.
+    pub(super) fn likely(scope_missing: bool) -> Self {
+        let access = if scope_missing { "missingScope" } else { "ok" };
+        Self {
+            answer: Some(json!({
+                "tracker": "github",
+                "trackers": ["linear", "github", "jira"],
+                "githubProjects": { "access": access },
+            })),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn answered(&self) -> bool {
+        self.answer.is_some()
+    }
+
     pub(super) fn to_keep(&self) -> Self {
         Self {
             answer: self.answer.clone(),
@@ -41,14 +58,6 @@ impl TrackerState {
 }
 
 impl WorkspacesTab {
-    fn ensure_tracker_loaded(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        let state = self.trackers.entry(workspace_id.to_string()).or_default();
-        if state.loading || state.answer.is_some() || state.error.is_some() {
-            return;
-        }
-        self.load_tracker(workspace_id.to_string(), cx);
-    }
-
     pub(super) fn load_tracker(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
@@ -123,22 +132,14 @@ impl WorkspacesTab {
         workspace_id: &str,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.ensure_tracker_loaded(workspace_id, cx);
-        let (answer, error, saving) = {
+        let (answer, saving) = {
             let state = self.trackers.entry(workspace_id.to_string()).or_default();
-            (state.answer.clone(), state.error.clone(), state.saving)
+            (state.answer.clone(), state.saving)
         };
         let row_id = format!("workspace-tracker-{workspace_id}");
+        // Until then its skeletons stand here (coming.rs).
         let Some(answer) = answer else {
-            let note = error.unwrap_or_else(|| "Reading…".to_string());
-            return vec![setting_row(
-                p,
-                row_id,
-                RowSpec::new("Primary tracker").description(note),
-                None,
-                div().into_any_element(),
-                cx,
-            )];
+            return Vec::new();
         };
         let tracker = answer["tracker"].as_str().unwrap_or("linear").to_string();
         let team = answer["team"].as_bool() == Some(true);

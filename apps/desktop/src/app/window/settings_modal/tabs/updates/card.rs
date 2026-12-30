@@ -113,7 +113,7 @@ pub(crate) fn spinner(p: &SettingsPalette, id: &str, size: f32) -> AnyElement {
 }
 
 /// The pills' height.
-const PILL_HEIGHT: f32 = 28.0;
+pub(super) const PILL_HEIGHT: f32 = 28.0;
 
 /// The version a pill or card shows, and the whole value when that was shortened (its tooltip).
 /// A build id or hash is never shown whole (`long_value.rs`).

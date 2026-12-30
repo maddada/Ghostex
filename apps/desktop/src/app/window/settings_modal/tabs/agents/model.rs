@@ -87,6 +87,48 @@ pub(in super::super) fn agents_from_hud(hud: Option<&Value>) -> Vec<AgentButton>
         .unwrap_or_default()
 }
 
+/// Every agent as the app knows it before gxserver's list is there: the ones that are on, in their
+/// order, then each built-in agent that isn't. Only the list says which of those were used before,
+/// and the user's own ones that are off.
+pub(super) fn agents_known_first(hud: Option<&Value>) -> Vec<AgentButton> {
+    // `terminalOnly` (server/src/agents/terminal_only.rs). fx and Claude (cloud) only run as a chat.
+    let terminal_only = |agent_id: &str| {
+        !matches!(agent_id, "fx" | "claude-cloud")
+            && ghostex_settings_catalog::native_agent(agent_id).is_none()
+    };
+    let mut agents = agents_from_hud(hud);
+    for agent in agents.iter_mut().filter(|agent| agent.is_default) {
+        agent.terminal_only = terminal_only(&agent.agent_id);
+        if let Some(default) = default_agent_by_id(&agent.agent_id) {
+            agent.default_name = Some(default.name.clone());
+            agent.default_command = Some(default.command.clone());
+        }
+    }
+    for default in default_agents() {
+        if agents
+            .iter()
+            .any(|agent| agent.agent_id == default.agent_id)
+        {
+            continue;
+        }
+        agents.push(AgentButton {
+            agent_id: default.agent_id.clone(),
+            name: default.name.clone(),
+            command: Some(default.command.clone()),
+            icon: Some(default.icon.clone()).filter(|icon| !icon.is_empty()),
+            accept_all_mode: None,
+            enabled: false,
+            is_default: true,
+            last_used_at: None,
+            default_name: Some(default.name.clone()),
+            default_command: Some(default.command.clone()),
+            synced_from: None,
+            terminal_only: terminal_only(&default.agent_id),
+        });
+    }
+    agents
+}
+
 /// The `agentRoster` of a `readSidebarHud { includeAgentRoster }` answer: every agent, on and
 /// off, in the shared order. `None` from a gxserver that predates it.
 pub(super) fn roster_from_hud_answer(answer: &Value) -> Option<Vec<AgentButton>> {

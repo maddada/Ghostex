@@ -138,11 +138,7 @@ impl AccountsTab {
             .helper(&provider)
             .is_some_and(|helper| helper["installed"].as_bool() == Some(true));
         let flow = installed.then(|| {
-            let provider_id: &'static str = if provider == "claude" {
-                "claude"
-            } else {
-                "codex"
-            };
+            let provider_id = super::data::chat_provider(&provider).unwrap_or("codex");
             let consent_needed = !data
                 .registered(provider_id)
                 .iter()

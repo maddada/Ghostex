@@ -154,6 +154,7 @@ pub(super) fn relay_rows(
 ) -> Vec<AnyElement> {
     // Until it answers the rows show what was saved the last time, and nothing can be changed.
     let relay = shown_status(tab).map(|status| status.relay.clone());
+    let coming = relay.is_none();
     let relay = relay.unwrap_or_default();
     let off = tab.waits_for_easy_connect(cx).or(!rpc);
     let custom_open = tab.relay.custom_open;
@@ -209,9 +210,13 @@ pub(super) fn relay_rows(
     let row = editor_row(
         &t.p,
         "easyConnectRelay",
-        RowSpec::new("Relay")
-            .hint(on_screen(relay_detail(&relay, custom_open)))
-            .wide(),
+        if coming {
+            RowSpec::new("Relay").hint_coming(relay_detail(&relay, false))
+        } else {
+            RowSpec::new("Relay").hint(on_screen(relay_detail(&relay, custom_open)))
+        }
+        .coming(coming)
+        .wide(),
         picker,
     );
     let error = relay

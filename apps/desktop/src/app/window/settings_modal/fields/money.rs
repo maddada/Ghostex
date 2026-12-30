@@ -4,7 +4,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::slider::settings_number_input;
-use super::{FieldStates, SettingsPage};
+use super::{FieldStates, SettingsPage, skeleton};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, Window, div, px,
@@ -75,7 +75,7 @@ fn typed_dollars(typed: &str) -> Option<f64> {
 }
 
 /// `$ [5] a day`. `on_save` gets an amount in whole cents, from 0 to `most`, that differs from
-/// `kept`.
+/// `kept`. While `to_come`, `kept` is only a likely amount: the box is a skeleton.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn money_field<V: SettingsPage>(
     page: &mut V,
@@ -84,17 +84,22 @@ pub(crate) fn money_field<V: SettingsPage>(
     kept: f64,
     most: f64,
     after: &'static str,
+    to_come: bool,
     on_save: impl Fn(&mut V, f64, &mut Context<V>) + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let input = money_input(page, id, kept, most, on_save, window, cx);
+    let mut amount = settings_number_input(p, &input, BOX_WIDTH, window, cx);
+    if to_come {
+        amount = skeleton(p, amount).flex_shrink_0().into_any_element();
+    }
     h_flex()
         .flex_shrink_0()
         .items_center()
         .gap(px(8.0))
         .child(quiet(p, "$"))
-        .child(settings_number_input(p, &input, BOX_WIDTH, window, cx))
+        .child(amount)
         .child(quiet(p, ghostex_i18n::tr(after).to_string()).min_w(px(UNIT_WIDTH)))
         .into_any_element()
 }

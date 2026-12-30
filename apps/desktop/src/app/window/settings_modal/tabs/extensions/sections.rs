@@ -26,6 +26,7 @@ use super::data::{
 };
 use super::gx_air_card::gx_air_choices;
 use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
+use super::still::CardList;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -573,8 +574,8 @@ impl ExtensionsTab {
         )
     }
 
-    /// Extensions Store: the error banner, the loading and error states, and the Installed and
-    /// Available groups.
+    /// Extensions Store: the error banner, and the Installed and Available groups or, until they are
+    /// read, their skeletons (still.rs).
     pub(crate) fn render_store_section(
         &mut self,
         p: &SettingsPalette,
@@ -641,11 +642,7 @@ impl ExtensionsTab {
             Some("modals/settings/refresh.svg"),
             None,
             SizedButtonVariant::Outline,
-            if self.browser.catalog.is_some() {
-                SizedButtonSize::Xs
-            } else {
-                SizedButtonSize::Sm
-            },
+            SizedButtonSize::Xs,
             self.browser.reading_again(),
             None,
             |page: &mut Self, _window, cx| page.try_again(cx),
@@ -653,22 +650,19 @@ impl ExtensionsTab {
         )
     }
 
-    /// What went wrong with something that was pressed here, or without any cards why there are
-    /// none.
+    /// What went wrong with something that was pressed here.
     pub(super) fn render_error(&self, p: &SettingsPalette) -> Option<AnyElement> {
-        let unread = (self.browser.read_error()).filter(|_| self.browser.catalog.is_none());
-        let error = self.browser.error.as_ref().or(unread)?;
+        let error = self.browser.error.as_ref()?;
         Some(error_banner(p, error.clone()))
     }
 
-    /// Why the cards couldn't be read again, in one line with Try again beside it; all of it in
-    /// the tooltip. `None` while they could, or when there are no cards.
+    /// Why the cards couldn't be read, in one line with Try again beside it; all of it in the
+    /// tooltip. `None` while they could.
     pub(super) fn render_unread_line(
         &self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.browser.catalog.as_ref()?;
         let error = self.browser.read_error()?.clone();
         let error = SharedString::from(crate::app::screenshot_mode::masked_string(error));
         let words = div()
@@ -717,29 +711,7 @@ impl ExtensionsTab {
         let mut children: Vec<AnyElement> = Vec::new();
         children.extend(self.render_error(p));
         children.extend(self.render_download_failure(p, cx));
-        if self.browser.loading && self.browser.catalog.is_none() {
-            children.push(empty_state(
-                p,
-                "modals/settings/puzzle.svg",
-                "Loading extensions…",
-                "Reading the installed registry and extension catalog.",
-                None,
-            ));
-        } else if let (Some(error), None) = (
-            self.browser.read_error().cloned(),
-            self.browser.catalog.as_ref(),
-        ) {
-            let retry = self.try_again_button(p, cx);
-            children.push(empty_state(
-                p,
-                "modals/settings/puzzle.svg",
-                "Extensions unavailable",
-                error,
-                Some(retry),
-            ));
-        } else {
-            children.push(self.render_store_tab(p, window, cx));
-        }
+        children.push(self.render_store_tab(p, window, cx));
         v_flex()
             .w_full()
             .gap(px(12.0))
@@ -747,7 +719,7 @@ impl ExtensionsTab {
             .into_any_element()
     }
 
-    /// `StoreTab`: Installed, then Available.
+    /// `StoreTab`: Installed, then Available. What isn't read yet has skeletons, and no count.
     fn render_store_tab(
         &mut self,
         p: &SettingsPalette,
@@ -765,15 +737,25 @@ impl ExtensionsTab {
         if !installed_shown {
             installed_matches.clear();
         }
-        if !self.tab_shown(super::page_tabs::PageTab::Community, cx) {
+        let mut store_coming = Vec::new();
+        if self.tab_shown(super::page_tabs::PageTab::Community, cx) {
+            store_coming = self.cards_to_come(p, CardList::Community, None, cx);
+        } else {
             store_matches.clear();
         }
-        let collab = if installed_shown {
-            self.render_collab_group(p, &filter, columns, installed_matches.is_empty(), cx)
-        } else {
-            None
-        };
-        if installed_matches.is_empty() && store_matches.is_empty() && collab.is_none() {
+        let mut installed_coming = Vec::new();
+        let mut collab = None;
+        if installed_shown {
+            installed_coming = self.cards_to_come(p, CardList::Installed, None, cx);
+            let first = installed_matches.is_empty() && installed_coming.is_empty();
+            collab = self.render_collab_group(p, &filter, columns, first, cx);
+        }
+        let nothing_comes = installed_coming.is_empty() && store_coming.is_empty();
+        if installed_matches.is_empty()
+            && store_matches.is_empty()
+            && collab.is_none()
+            && nothing_comes
+        {
             return empty_state(
                 p,
                 super::super::super::fields::icon::SEARCH,
@@ -783,6 +765,10 @@ impl ExtensionsTab {
             );
         }
         let mut groups: Vec<AnyElement> = Vec::new();
+        if !installed_coming.is_empty() {
+            let grid = card_grid(installed_coming, None, columns);
+            groups.push(card_group(p, "Installed", None, true, grid));
+        }
         if !installed_matches.is_empty() {
             let mut cells = Vec::new();
             for index in &installed_matches {
@@ -801,6 +787,11 @@ impl ExtensionsTab {
             ));
         }
         groups.extend(collab);
+        if !store_coming.is_empty() {
+            let first = groups.is_empty();
+            let grid = card_grid(store_coming, None, columns);
+            groups.push(card_group(p, "Available", None, first, grid));
+        }
         if !store_matches.is_empty() {
             let mut cells = Vec::new();
             for index in &store_matches {

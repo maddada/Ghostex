@@ -70,6 +70,9 @@ pub(super) struct Panel {
     /// Which open Devices page is reading the mesh. A page opened again gets a number of its own.
     polling: Option<u64>,
     pub(super) shown: Option<Shown>,
+    /// Counts what replaced `shown` or may have, so a read that began earlier doesn't bring back
+    /// what was there before.
+    turn: u64,
     pub(super) notice: String,
     /// The notices said since the last press: a round that fails the same way again is quiet.
     pub(super) told: Vec<String>,
@@ -87,13 +90,32 @@ impl Panel {
         let came = matches!(&self.ask, Some(Ask::Add(new, ..)) if now.has(&new.server));
         self.ask.take_if(|_| came && !self.busy);
         self.old &= now.stale;
+        self.keep(now);
+    }
+
+    pub(super) fn keep(&mut self, now: Shown) {
+        self.turn += 1;
         self.shown = Some(now);
+    }
+
+    /// A read ahead of the page begins: an earlier one doesn't count any more.
+    fn begin_ahead(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
+    }
+
+    /// What the read of `turn` found, unless something newer is known.
+    fn end_ahead(&mut self, turn: u64, now: Shown) {
+        if self.turn == turn && self.shown.is_some() {
+            self.keep(now);
+        }
     }
 
     /// What a page opened again starts with.
     pub(super) fn known(self) -> Self {
         Self {
             shown: self.shown.map(Shown::to_keep),
+            turn: self.turn + 1,
             old: true,
             ..Default::default()
         }
@@ -1326,6 +1348,33 @@ fn member_from(ready: &Value, server: &str) -> Result<Member, String> {
 }
 
 impl GhostexGpuiApp {
+    /// Settings opened: what Devices keeps of the group is read again before the user is there, so a
+    /// computer that joined since the last visit stands in its row from the first frame. The page
+    /// reads it once more itself.
+    pub(crate) fn read_group_ahead(&mut self, cx: &mut Context<Self>) {
+        let checks = &mut self.native_sidebar.checks;
+        let Some(kept) = checks.mesh.shown.as_ref().filter(|_| !checks.open) else {
+            return;
+        };
+        let own = kept.own.clone();
+        let turn = checks.mesh.begin_ahead();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = status(true).await else {
+                return;
+            };
+            let now = executor.spawn(async move { Shown::new(answer, own).to_keep() });
+            let now = now.await;
+            let _ = this.update(cx, |app, _| {
+                let checks = &mut app.native_sidebar.checks;
+                if !checks.open {
+                    checks.mesh.end_ahead(turn, now);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Reads the mesh now and every few seconds while Devices is open.
     pub(super) fn poll_mesh(&mut self, cx: &mut Context<Self>) {
         static PAGES: AtomicU64 = AtomicU64::new(0);

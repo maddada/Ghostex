@@ -180,6 +180,12 @@ fn refuse_ineligible(
             "That session is a thread of \"{coordinator}\". A thread reports to its coordinator, so it cannot also lead threads of its own; make another session the coordinator instead."
         )));
     }
+    // No session list shows a side chat, so a coordinator there and its threads would be nowhere to see.
+    if crate::side_chats::parent_of(session).is_some() {
+        return Err(DomainStateError::bad_request(
+            "A side chat can't become a coordinator, because the session lists don't show it. Make its main chat the coordinator instead.",
+        ));
+    }
     if session.get("kind").and_then(Value::as_str) != Some("agent") {
         return Err(DomainStateError::bad_request(
             "Only an agent session can become a coordinator.",

@@ -5,7 +5,6 @@ use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AccountsTab;
 use super::client::PAGE;
-use super::overview::AccountsView;
 use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
@@ -193,20 +192,16 @@ pub(super) fn is_ready(state: &YearAccountState) -> bool {
 }
 
 impl AccountsTab {
-    /// The first time, the accounts wait for the answer about the card that stands above them.
-    pub(super) fn waits_for_year(&self, cx: &gpui::App) -> bool {
-        let client = self.client.read(cx);
-        !self.year.answered
-            && self.year.answer.is_none()
-            && self.pane.is_none()
-            && self.view == AccountsView::Overview
-            && client.machine().is_none()
-            && !self.store.read(cx).request().air
-            && !self.sign_ins_denied(cx)
-            && client
-                .data
-                .as_ref()
-                .is_some_and(|data| !data.listed("claude").is_empty())
+    /// Whether the card above the Claude accounts still waits for its first answer. It goes on
+    /// waiting when that failed.
+    pub(super) fn waits_for_year(&self) -> bool {
+        self.year.answer.is_none() && (!self.year.answered || self.year.failed.is_some())
+    }
+
+    /// Why the card, which has its place, still waits.
+    pub(super) fn year_unread(&self) -> Option<String> {
+        let waits = self.waits_for_year() && self.settled.year_placed();
+        self.year.failed.clone().filter(|_| waits)
     }
 
     /// Reads how it stands unless that was just done. Only this computer's accounts can be set up

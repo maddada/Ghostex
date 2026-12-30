@@ -164,6 +164,7 @@ impl ProjectsTab {
         scroll.set_offset(point(px(0.0), px(0.0)));
         self.linear.came_late = self.linear.unread();
         self.leads.came_late = self.leads.unread();
+        self.cloud_box.drawn_unread = false;
         self.open_project = Some(project_id.to_string());
         self.more_menu = None;
         cx.notify();
@@ -312,7 +313,7 @@ impl Render for ProjectsTab {
         if projects.is_empty() && !searching {
             blocks.push(PageBlock::section("noProjects", no_projects(&p, cx)));
         }
-        let (mut project_blocks, more_to_come, flags) = shown
+        let (mut project_blocks, flags) = shown
             .as_ref()
             .map(|project| {
                 self.project_blocks(
@@ -328,13 +329,7 @@ impl Render for ProjectsTab {
                 )
             })
             .unwrap_or_default();
-        let flag_may_come = search.row_visible(leads::SECTION, leads::ROW) && self.leads.may_come();
-        if searching
-            && project_blocks.len() == 1
-            && !more_to_come
-            && flags.is_empty()
-            && !flag_may_come
-        {
+        if searching && project_blocks.len() == 1 && flags.is_empty() {
             // Its name alone: nothing of this project matches.
             project_blocks.clear();
         }
@@ -352,7 +347,7 @@ impl Render for ProjectsTab {
             ));
         }
         // On a project's own page the shared values are in its rows.
-        if (searching || alone || shown.is_none()) && !more_to_come {
+        if searching || alone || shown.is_none() {
             blocks.extend(self.shared_blocks(&p, &search, projects.is_empty(), window, cx));
         }
         if searching {

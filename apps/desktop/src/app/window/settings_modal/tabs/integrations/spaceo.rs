@@ -125,7 +125,8 @@ impl IntegrationsTab {
                 ),
             );
         }
-        let installed_prefix = if installed {
+        let controls = controls_to_come(p, self.coming, controls);
+        let installed_prefix = if installed && !self.coming {
             match text(status, "spaceoVersion") {
                 Some(version) => format!("Version {version} installed. "),
                 None => "Installed. ".to_string(),
@@ -136,7 +137,7 @@ impl IntegrationsTab {
         let row = integration_row(
             p,
             "spaceo",
-            Some(if checking {
+            Some(if checking || self.coming {
                 ListItemStatus::Neutral
             } else if needs_repair {
                 ListItemStatus::Warning
@@ -401,6 +402,7 @@ impl IntegrationsTab {
                 cx,
             ));
         }
+        let controls = controls_to_come(p, self.coming, controls);
         integration_row(
             p,
             "spaceo-install-command",

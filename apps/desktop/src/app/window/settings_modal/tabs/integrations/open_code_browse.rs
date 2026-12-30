@@ -107,6 +107,7 @@ impl IntegrationsTab {
                 cx,
             ));
         }
+        let controls = controls_to_come(p, self.coming, controls);
         let link = div()
             .id("integrations-browse-repository")
             .flex_shrink_0()
@@ -125,6 +126,7 @@ impl IntegrationsTab {
             }))
             .child(BROWSE_REPOSITORY_LABEL)
             .into_any_element();
+        let checking = checking || self.coming;
         let state = if checking {
             ""
         } else if installed {

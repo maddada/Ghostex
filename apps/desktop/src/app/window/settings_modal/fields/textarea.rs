@@ -84,6 +84,14 @@ impl FieldStates {
     }
 }
 
+const PADDING: f32 = 12.0;
+const LINE_HEIGHT: f32 = 20.0;
+
+/// How high [`settings_textarea`] is around `lines` lines, for its `min_height`.
+pub(crate) fn textarea_height(lines: usize) -> f32 {
+    lines as f32 * LINE_HEIGHT + 2.0 * (PADDING + 1.0)
+}
+
 /// The Settings textarea skin. `min_height` is the React `min-h` (64px for the stock textarea,
 /// taller where a page's class sets one); the field grows with its content.
 pub(crate) fn settings_textarea(
@@ -101,8 +109,8 @@ pub(crate) fn settings_textarea(
         .w_full()
         .min_w_0()
         .min_h(px(min_height))
-        .px(px(12.0))
-        .py(px(12.0))
+        .px(px(PADDING))
+        .py(px(PADDING))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
         .border_color(hsla(if focused { p.muted } else { p.hairline }))
@@ -122,7 +130,7 @@ pub(crate) fn settings_textarea(
                 .px(px(0.0))
                 .py(px(0.0))
                 .text_size(px(14.0))
-                .line_height(px(20.0))
+                .line_height(px(LINE_HEIGHT))
                 .text_color(hsla(p.foreground)),
         )
         .when(off.waits(), |this| this.relative().child(locked_cover()))

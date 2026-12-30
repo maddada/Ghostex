@@ -108,6 +108,11 @@ fn login_command(provider: &str, account: Option<&Account>, email: &str) -> Stri
             quote(&account.selector())
         ),
         ("claude", None) => "ghostex account-login claude --json".to_string(),
+        ("grok", Some(account)) => format!(
+            "ghostex account-login grok --account {} --json",
+            quote(&account.selector())
+        ),
+        ("grok", None) => "ghostex account-login grok --json".to_string(),
         (_, Some(account)) => format!("xswap login {}", quote(&account.selector())),
         (_, None) if !email.is_empty() => format!(
             "xswap add --login --share-history --email {} --json",
@@ -150,11 +155,7 @@ impl AccountsTab {
         }
         self.flows
             .insert(key.clone(), FlowState::new(account.email(), true, None));
-        let provider = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         self.start_flow(&key, provider, Some(account.clone()), None, cx);
     }
 

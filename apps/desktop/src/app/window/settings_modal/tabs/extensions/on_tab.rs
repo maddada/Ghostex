@@ -15,6 +15,7 @@ use super::data::{
 };
 use super::page_tabs::PageTab;
 use super::sections::plain_section;
+use super::still::CardList;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
 };
@@ -138,6 +139,11 @@ impl ExtensionsTab {
                     ));
                 }
             }
+            // Their number isn't known yet, so the group has no count.
+            if tab == PageTab::Installed {
+                cells.extend(self.cards_to_come(p, CardList::On, None, cx));
+            }
+            let coming = !cells.is_empty() && tab == PageTab::Installed;
             if tab == PageTab::Installed && has_transport {
                 let (installed, _) = filter_store(
                     &filter,
@@ -173,7 +179,7 @@ impl ExtensionsTab {
             groups.push(card_group_with_note(
                 p,
                 tab.label(),
-                Some(SharedString::from(format!("{on} on"))),
+                (!coming).then(|| SharedString::from(format!("{on} on"))),
                 first,
                 card_grid(cells, None, EXTENSION_LIST_COLUMNS),
             ));
@@ -192,7 +198,7 @@ impl ExtensionsTab {
         let about = div()
             .child(ghostex_i18n::tr("Everything you have turned on, from every tab. Something you turn off here stays until you leave the tab."))
             .into_any_element();
-        let about = if self.browser.outdated() {
+        let about = if self.browser.outdated() || self.browser.unread() {
             self.said_or_unread(p, about, cx)
         } else {
             about

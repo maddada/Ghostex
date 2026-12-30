@@ -55,7 +55,10 @@ impl SettingsStore {
     pub(crate) fn page_exists_here(&self, tab: SettingsTabId) -> bool {
         built_in::page_available_on(tab.id(), Platform::current())
             && match tab {
-                SettingsTabId::Collab => self.collab_installed(),
+                // While nobody has said yet, only for whoever asked for it.
+                SettingsTabId::Collab => {
+                    self.collab_installed() || (!self.collab_known() && tab == self.active_tab())
+                }
                 SettingsTabId::MacPermissions => {
                     super::tabs::mac_permissions::mac_permissions_listed(self)
                 }

@@ -3,9 +3,9 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
-    PageAction, RowSpec, SELECT_WIDTH, SliderBinding, action_buttons_field, grok_logins_field,
-    ignored_ports_field, number_box_field, reset_key, segmented_field, setting_row,
-    settings_section, settings_select_with_unavailable, text_field,
+    PageAction, RowSpec, SELECT_WIDTH, SliderBinding, action_buttons_field, ignored_ports_field,
+    number_box_field, reset_key, segmented_field, setting_row, settings_section,
+    settings_select_with_unavailable, text_field,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
@@ -213,7 +213,8 @@ fn read_aloud_rows(
 /// than the usual select.
 const READ_ALOUD_VOICE_WIDTH: f32 = 280.0;
 
-/// Settings > Grok Bot Embed: the Grok Bot view's rows (claude_web/grok.rs), the extension's own
+/// Settings > Grok Bot Embed: the Grok Bot view's start page (its logins are in Settings > Accounts,
+/// tabs/accounts/grok_page.rs), the extension's own
 /// page, listed while it is on (CDXC:Settings 2026-12-10 in the settings catalog's general/tools.rs
 /// `grok_web`, which moved them here from Files & Links).
 pub(super) fn grok_web_sections(
@@ -246,17 +247,6 @@ pub(super) fn grok_web_sections(
             None,
             window,
             cx,
-        ));
-    }
-    if g.visible(s, "grokWebLogins") {
-        let spec = g.spec(
-            "grokWebLogins",
-            "Grok Bot logins",
-            "The logins the bar above the Grok Bot page switches between, each signed in on its own. Removing one signs it out.",
-        );
-        let value = g.values.value("grokWebLogins");
-        rows.push(grok_logins_field(
-            page, &g.p, spec, None, &value, window, cx,
         ));
     }
     // No heading: it would repeat the page title (CDXC:Settings 2026-11-11 at fields/row.rs

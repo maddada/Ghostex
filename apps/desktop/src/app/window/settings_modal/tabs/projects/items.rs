@@ -3,6 +3,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{full_value_tooltip, settings_icon};
 use super::super::super::palette::SettingsPalette;
+use ghostex_gx_protocol::cloud_box::ProjectCloudBoxSettings;
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, div,
@@ -24,6 +25,7 @@ pub(crate) struct ProjectItem {
     pub(crate) docs_directory: String,
     pub(crate) worktree_parent_project_id: Option<String>,
     pub(crate) workspace_id: Option<String>,
+    pub(crate) cloud_box: ProjectCloudBoxSettings,
     /// Ghostex made it for its own chats: Main Hub, No project, a GBot's folder.
     pub(crate) ghostex_own: bool,
     /// The icon its sidebar row draws, as a data URL.
@@ -60,6 +62,9 @@ pub(super) fn projects_from_hud(hud: Option<&Value>) -> Vec<ProjectItem> {
                 docs_directory: text(project, "docsDirectory"),
                 worktree_parent_project_id: filled(project, "worktreeParentProjectId"),
                 workspace_id: filled(project, "workspaceId"),
+                cloud_box: (project.get("cloudBox").cloned())
+                    .and_then(|saved| serde_json::from_value(saved).ok())
+                    .unwrap_or_default(),
                 ghostex_own: project.get("ghostexOwn").and_then(Value::as_bool) == Some(true),
                 icon_data_url: filled(project, "iconDataUrl"),
                 icon_tile: project

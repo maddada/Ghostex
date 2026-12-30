@@ -213,11 +213,11 @@ impl AgentsTab {
         };
         let mut spec = RowSpec::new(label).description(description);
         if status.is_none() {
-            spec = spec.readout(if self.memory.asking {
-                "Checking\u{2026}"
-            } else {
-                "Couldn't check"
-            });
+            // Whether it is on comes with the answer.
+            spec = spec.coming(true);
+            if !self.memory.asking {
+                spec = spec.readout("Couldn't check");
+            }
         } else if status
             .as_ref()
             .and_then(|status| status.get("found"))

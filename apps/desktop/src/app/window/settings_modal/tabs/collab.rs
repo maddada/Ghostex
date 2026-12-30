@@ -576,6 +576,7 @@ impl CollabTab {
             "collab-log-open",
             ghostex_i18n::tr("Guest messages log"),
             summary,
+            false,
             |page: &mut Self, window, cx| {
                 page.log_dialog = Some(open_log_dialog(window, cx));
                 cx.notify();

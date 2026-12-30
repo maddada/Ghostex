@@ -45,6 +45,7 @@ pub(super) enum ConnectForm {
 pub(super) struct CloudState {
     pub(super) providers: Option<Vec<CloudProvider>>,
     pub(super) providers_error: Option<String>,
+    pub(super) sizes_error: Option<String>,
     pub(super) limit_error: Option<String>,
     pub(super) spend: Option<CloudSpend>,
     pub(super) spend_error: Option<String>,
@@ -70,6 +71,8 @@ pub(super) struct CloudState {
     pub(super) shown_on: Option<Vec<&'static str>>,
     pub(super) moved: Vec<&'static str>,
     pub(super) rest_open: Option<bool>,
+    /// An answer sorted them; until then only what the last visit saw did.
+    pub(super) sorted: bool,
     pub(super) limit: Option<super::cloud_limit::DailyLimit>,
     /// The daily limit's number box and the number it was given.
     pub(super) limit_input: Option<(Entity<InputState>, String)>,
@@ -88,9 +91,10 @@ pub(super) struct CloudState {
     pub(super) heard: HashMap<&'static str, bool>,
     /// Since when this visit waits for them.
     pub(super) wait: Wait,
-    /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
+    /// The first reads that haven't answered: until then the page may still change its shape
+    /// (last_answers.rs).
     pub(super) unanswered: HashSet<&'static str>,
-    /// A deep link's section, kept until the page is drawn.
+    /// A deep link's section, kept until the page knows whether it has it.
     pub(super) linked: Option<String>,
     /// What the first draw showed stays for the visit: whether it is a first visit
     /// (service_groups.rs), and the notices at the top, by id (notices.rs).
@@ -264,7 +268,7 @@ impl CloudBoxesTab {
             move |result, cx: &mut App| {
                 let _ = this.update(cx, |page, cx| {
                     reply(page, result, cx);
-                    page.remember_answers();
+                    page.remember_answers(cx);
                     page.cloud_watch(cx);
                     cx.notify();
                 });
@@ -342,12 +346,14 @@ impl CloudBoxesTab {
         self.cloud_read::<SizesResult>(
             "sizes",
             json!({}),
-            |cloud, result| {
-                if let Ok(answer) = result {
+            |cloud, result| match result {
+                Ok(answer) => {
                     cloud.sizes = answer.sizes;
                     cloud.prices = answer.prices;
                     cloud.about = answer.about;
+                    cloud.sizes_error = None;
                 }
+                Err(error) => cloud.sizes_error = Some(error),
             },
             cx,
         );

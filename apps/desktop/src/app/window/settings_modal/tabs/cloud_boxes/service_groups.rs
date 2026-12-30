@@ -7,6 +7,7 @@
 use super::super::super::fields::{FoldFrame, FoldRow, settings_fold_row};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
+use super::last_answers::{ASLEEP_BOXES, AWAKE_BOXES};
 use super::model::status_summary;
 use crate::app::window::native_modal_kit::tr_text;
 use ghostex_gx_protocol::cloud_box::CloudProviderConnectionState;
@@ -48,7 +49,7 @@ impl CloudBoxesTab {
 
     /// Whether nothing is set up and there is no box: the page then says what boxes are for and
     /// lets the user pick a service. What the last visit saw stands in for AgentBox until it
-    /// answers. The page keeps the shape it was first drawn in until the user changes a service.
+    /// answers. After the first answer the page keeps its shape until the user changes a service.
     pub(super) fn first_visit(&self, cx: &Context<Self>) -> bool {
         let has_box = self
             .cloud
@@ -56,10 +57,14 @@ impl CloudBoxesTab {
             .as_ref()
             .is_some_and(|rows| !rows.is_empty())
             || (self.cloud.run_boxes.as_ref()).is_some_and(|rows| !rows.is_empty());
-        if has_box {
+        // Until they are known, what the last visit saw counts.
+        let had_box = self.cloud.boxes.is_none()
+            && self.rows_to_come(AWAKE_BOXES, 0, cx) + self.rows_to_come(ASLEEP_BOXES, 0, cx) > 0;
+        if has_box || had_box {
             return false;
         }
-        if let Some(drawn) = self.cloud.first_visit.filter(|_| !self.cloud.regroup) {
+        let kept = self.cloud.sorted && !self.cloud.regroup;
+        if let Some(drawn) = self.cloud.first_visit.filter(|_| kept) {
             return drawn;
         }
         !(self.listed_services().iter())
@@ -73,8 +78,9 @@ impl CloudBoxesTab {
     }
 
     /// The groups of `ids`. What the last visit saw stands in for a service that hasn't answered,
-    /// so the page opens in the shape it will have. A row never moves by itself: one that turns out
-    /// to belong in the other group goes there the next time the page opens.
+    /// so the page opens in the shape it will have. Only the first answer may still put a row in the
+    /// other group, when a service was connected or disconnected since. After it a row never moves
+    /// by itself: AgentBox, which answers late, goes there the next time the page opens.
     pub(super) fn service_groups(
         &mut self,
         ids: &[&'static str],
@@ -102,9 +108,10 @@ impl CloudBoxesTab {
                 let moved = on.iter().filter(|id| !before.contains(id)).copied();
                 self.cloud.moved.extend(moved);
             }
-            Some(before) => on = before.clone(),
-            None => {}
+            Some(before) if self.cloud.sorted => on = before.clone(),
+            _ => self.cloud.rest_open = None,
         }
+        self.cloud.sorted |= self.cloud.providers.is_some();
         self.cloud.moved.retain(|id| on.contains(id));
         self.cloud.shown_on = Some(on.clone());
         // Kept for the visit: connecting the first service must not fold the rows away under the

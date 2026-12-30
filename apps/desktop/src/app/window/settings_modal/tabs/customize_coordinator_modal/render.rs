@@ -18,7 +18,7 @@ use super::super::super::super::new_coordinator_modal::old_copies_note;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, icon, settings_button, settings_dialog_sheet, settings_dialog_sheet_close_shown,
-    settings_segmented, settings_select_in_dialog, settings_textarea,
+    settings_segmented, settings_select_in_dialog, settings_textarea, skeleton,
 };
 use super::super::super::palette::SettingsPalette;
 use gpui::prelude::FluentBuilder as _;
@@ -1026,7 +1026,24 @@ pub(crate) fn customize_coordinator_control<V: HasCustomizeCoordinator>(
     rpc_available: bool,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let label = summary.unwrap_or("Ghostex Coordinator v2 · Default");
+    let label = div()
+        .max_w(px(300.0))
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .text_size(px(13.0))
+        .text_color(hsla(p.muted))
+        .child(
+            summary
+                .unwrap_or("Ghostex Coordinator v2 · Default")
+                .to_string(),
+        );
+    // Which one is chosen is still to come: only its room is known.
+    let label = if summary.is_none() && rpc_available {
+        skeleton(p, label)
+    } else {
+        label
+    };
     let open = settings_button(
         p,
         format!("{id}-customize"),
@@ -1044,16 +1061,7 @@ pub(crate) fn customize_coordinator_control<V: HasCustomizeCoordinator>(
         .justify_end()
         .gap(px(10.0))
         .items_center()
-        .child(
-            div()
-                .max_w(px(300.0))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .text_size(px(13.0))
-                .text_color(hsla(p.muted))
-                .child(label.to_string()),
-        )
+        .child(label)
         .child(open)
         .into_any_element()
 }

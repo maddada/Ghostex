@@ -18,7 +18,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     RowCardTone, RowSpec, editor_row, reset_key, row_card, segmented_field, settings_icon,
-    toggle_field_with, with_row_card,
+    skeleton, toggle_field_with, with_row_card,
 };
 use super::super::super::search::{SectionSearch, should_show_setting};
 use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission};
@@ -49,6 +49,8 @@ const LOCK_ON_END: &str = "remoteScreenLockOnEnd";
 const SHARE_CLIPBOARD: &str = "remoteScreenShareClipboard";
 const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
+/// The always allowed devices, for their skeletons (`SettingsStore::skeleton_rows`).
+const ALLOWED: &str = "remote screen/allowed";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
 const NOTIFICATION_TARGETS: [(&str, &str); 2] = [
@@ -68,8 +70,8 @@ const QUALITIES: [(&str, &str); 3] = [
 pub(crate) struct RemoteScreenView {
     /// `/api/remoteScreenStatus`, read with the page's slow refresh.
     pub(super) status: Option<RemoteScreenStatus>,
-    /// It answered since the page opened, also with an error.
-    answered: bool,
+    /// Why it couldn't be read the last time.
+    pub(super) unread: Option<String>,
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
@@ -141,15 +143,14 @@ impl RemoteTab {
             TIMEOUT,
             cx,
             |this, answer, cx| {
-                this.remote_screen.answered = true;
                 let status: Result<RemoteScreenStatus, String> = answer
                     .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
-                if let Err(error) = &status {
+                this.remote_screen.unread = status.as_ref().err().cloned();
+                if status.is_err() {
                     this.unread.insert(Answer::Screen);
-                    this.say_it_is_old(Answer::Screen, error, cx);
                 }
-                // An older gxserver has no Remote screen: the row then shows its switch only.
                 if let Ok(status) = status {
+                    this.remember_rows(ALLOWED, status.approved_devices.len(), cx);
                     this.remote_screen.status = Some(status);
                     this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
@@ -295,15 +296,6 @@ pub(super) fn remote_screen_sections(
         main = main.readout(on_screen(line));
     }
     let mut main_rows = vec![switch_row(tab, t, ENABLED, main, cx)];
-    // Which rows there are and how high they get comes with the answer, and what stood under them
-    // would move.
-    let known = tab.remote_screen.status.is_some() || tab.remote_screen.answered;
-    let known = known && tab.remote_screen_mic.stands();
-    if tab.rpc_available(cx) && !tab.stands("screen", known) {
-        return devices_section(t, "", None, None, main_rows)
-            .into_iter()
-            .collect();
-    }
     // The rows under the switch hide while it is off (AGENTS.md, dependent Settings rows).
     let shared_rows = if enabled {
         shared_rows(tab, t, search, cx)
@@ -328,6 +320,22 @@ pub(super) fn remote_screen_sections(
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// Whether this computer is a Mac: as it says itself, and until then as the app knows. The preview
+/// program shows a Mac's page anywhere.
+pub(super) fn on_a_mac(tab: &RemoteTab, cx: &gpui::App) -> bool {
+    if let Some(status) = &tab.remote_screen.status {
+        return status.platform == "macos";
+    }
+    let preview = tab.store.read(cx).request().preview_state.as_deref();
+    let of_another = |state: &str| state.ends_with("-linux") || state.ends_with("-windows");
+    cfg!(target_os = "macos")
+        || preview.is_some_and(|state| {
+            state == "remote-screen"
+                || state.starts_with("remote-screen-mac")
+                || (state.starts_with("remote-screen-mic-") && !of_another(state))
+        })
 }
 
 /// The one name of the switch, on Your devices and on this page.
@@ -446,12 +454,7 @@ fn shared_rows(
         ));
     }
     // One window can be shown alone only on a Mac (server/src/remote_screen/windows.rs).
-    let mac = tab
-        .remote_screen
-        .status
-        .as_ref()
-        .is_some_and(|status| status.platform == "macos");
-    if mac && shown(NOTIFICATION_TARGET) {
+    if on_a_mac(tab, cx) && shown(NOTIFICATION_TARGET) {
         rows.push(choice_row(
             tab,
             t,
@@ -599,9 +602,14 @@ fn capture_row(
 ) -> Option<AnyElement> {
     const ID: &str = "remoteScreenCapture";
     const TITLE: &str = "Screen capture permission";
+    const DIRECTLY: &str = "The screen is captured directly.";
     let Some(status) = tab.remote_screen.status.as_ref() else {
-        let value = value_text(t, "Checking\u{2026}").into_any_element();
-        return Some(editor_row(&t.p, ID, RowSpec::new(TITLE), value));
+        if on_a_mac(tab, cx) {
+            return Some(mac_permissions_row(tab, t, None, cx));
+        }
+        let spec = RowSpec::new(TITLE).description(DIRECTLY).coming(true);
+        let value = value_text(t, "Ready").into_any_element();
+        return Some(editor_row(&t.p, ID, spec, value));
     };
     if let Some(download) = status.helper_download.as_ref() {
         // A failure from before sharing was switched off is no fault of a feature that is off.
@@ -640,7 +648,9 @@ fn capture_row(
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
         "macos" => match status.permissions {
-            Some(permissions) => return Some(mac_permissions_row(tab, t, permissions, cx)),
+            Some(permissions) => {
+                return Some(mac_permissions_row(tab, t, Some(permissions), cx));
+            }
             // An older gxserver can't check.
             None => (
                 "macOS asks for Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27), under System Settings > Privacy & Security.",
@@ -648,7 +658,7 @@ fn capture_row(
                 false,
             ),
         },
-        "windows" => ("The screen is captured directly.", "Ready", false),
+        "windows" => (DIRECTLY, "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
     let value = h_flex()
@@ -703,26 +713,28 @@ fn helper_part_row(
 
 /// What macOS lets GhostexScreen do, with Open on Settings > System > Permissions, where it is
 /// allowed (CDXC:MacPermissions 2026-12-24 in packages/gx-protocol/src/mac_permissions.rs).
+/// `permissions`: none while they are still to come.
 fn mac_permissions_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
-    permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    permissions: Option<ghostex_gx_protocol::remote_screen::RemoteScreenPermissions>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    let missing = permissions.missing_words();
+    let missing = permissions.and_then(|permissions| permissions.missing_words());
     let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
         Some(missing) => (
             spec.hint(format!(
                 "macOS doesn't allow {missing} for GhostexScreen yet."
             )),
-            "Not allowed",
+            value_text(t, "Not allowed"),
         ),
+        None if permissions.is_none() => (spec, skeleton(&t.p, value_text(t, "Allowed"))),
         None => (
             spec.description(
                 "macOS lets GhostexScreen record the screen and use the mouse and keyboard.",
             ),
-            "Allowed",
+            value_text(t, "Allowed"),
         ),
     };
     let button = if mac_permissions_listed(tab.store.read(cx)) {
@@ -757,7 +769,7 @@ fn mac_permissions_row(
         .flex_shrink_0()
         .items_center()
         .gap(px(12.0))
-        .child(value_text(t, value))
+        .child(value)
         .children(button);
     editor_row(&t.p, "remoteScreenCapture", spec, end.into_any_element())
 }
@@ -768,15 +780,24 @@ fn approved_device_rows(
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
 ) -> Vec<AnyElement> {
-    let devices = tab
-        .remote_screen
-        .status
-        .as_ref()
+    let status = tab.remote_screen.status.as_ref();
+    let to_come = match status {
+        Some(_) => 0,
+        None => tab.store.read(cx).skeleton_rows(ALLOWED, 0),
+    };
+    let devices = status
         .map(|status| status.approved_devices.clone())
         .unwrap_or_default();
     let count = match devices.len() {
+        0 if to_come > 0 => to_come.to_string(),
         0 => "None yet".to_string(),
         count => count.to_string(),
+    };
+    let count = value_text(t, count);
+    let count = if status.is_some() {
+        count
+    } else {
+        skeleton(&t.p, count)
     };
     let remove_card = tab.remote_screen.error.clone().map(|error| {
         row_card(
@@ -794,10 +815,29 @@ fn approved_device_rows(
             "remoteScreenApprovedDevices",
             "Always allowed devices",
             "The devices you answered Always allow. They open the screen without asking; remove one and it asks again.",
-            value_text(t, count).into_any_element(),
+            count.into_any_element(),
         ),
         remove_card,
     )];
+    for index in 0..to_come {
+        let remove = row_button(
+            t,
+            format!("remote-screen-remove-to-come-{index}"),
+            "Remove",
+            false,
+            false,
+            None,
+            |_: &mut RemoteTab, _window, _cx| {},
+            cx,
+        );
+        let id = format!("remote-screen-device-to-come-{index}");
+        rows.push(editor_row(
+            &t.p,
+            id,
+            RowSpec::coming_row(index).dependent(),
+            remove,
+        ));
+    }
     for device in devices {
         let removing = tab.remote_screen.removing.as_deref() == Some(device.device_id.as_str());
         let name = if device.device_name.trim().is_empty() {
