@@ -55,40 +55,46 @@ struct Scan {
     scope: Option<SessionScope>,
 }
 
-/// When `Scan::files` were last read from or written to disk (history_kept.rs).
+/// What `Scan::files` share with the disk (history_kept.rs).
 #[derive(Default)]
 struct Keeping {
     loaded: bool,
+    waiting: history_kept::Waiting,
+    /// When the kept file was last read or written; `None` writes the next change at once.
     at: Option<Instant>,
-    changes: Changes,
+    changed: bool,
+    /// This scan counts other conversations than the last one.
+    scope_changed: bool,
 }
 
-/// What changed in the files since they were kept.
-#[derive(Default)]
-struct Changes {
-    added: bool,
-    /// A file is gone or no longer counted; its records leave the disk at once.
-    removed: bool,
-}
-
-/// A start reads at most this much of the newest work again.
+/// A start reads at most this much of the newest work again. The file can be tens of megabytes.
 const KEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 impl Keeping {
-    fn load(&mut self, path: &Path, files: &mut history_kept::Files) {
+    fn load(&mut self, path: &Path) {
         if !std::mem::replace(&mut self.loaded, true) {
-            *files = history_kept::load(path, first_day(Local::now().date_naive()));
-            self.at = (!files.is_empty()).then(Instant::now);
+            self.waiting = history_kept::load(path, first_day(Local::now().date_naive()));
+            self.at = (!self.waiting.is_empty()).then(Instant::now);
+        }
+    }
+
+    /// Files are gone or no longer counted. Those of a conversation that isn't counted any more
+    /// leave the disk at once.
+    fn removed(&mut self, at_once: bool) {
+        self.changed = true;
+        if at_once {
+            self.at = None;
         }
     }
 
     fn save(&mut self, path: &Path, files: &history_kept::Files) {
-        let due = self.at.is_none_or(|at| at.elapsed() >= KEEP_EVERY);
-        if (self.changes.removed || (self.changes.added && due))
+        self.scope_changed = false;
+        if self.changed
+            && self.at.is_none_or(|at| at.elapsed() >= KEEP_EVERY)
             && history_kept::save(path, first_day(Local::now().date_naive()), files).is_ok()
         {
             self.at = Some(Instant::now());
-            self.changes = Changes::default();
+            self.changed = false;
         }
     }
 }
@@ -127,19 +133,15 @@ impl HistoryRuntime {
             let mut files = std::mem::take(&mut scan.files);
             let mut merged = std::mem::take(&mut scan.merged);
             let mut keeping = std::mem::take(&mut scan.keeping);
+            keeping.scope_changed = scope_changed;
             let runtime = Arc::clone(self);
             if std::thread::Builder::new()
                 .name("gx-usage-history".to_string())
                 .spawn(move || {
-                    keeping.load(&kept, &mut files);
+                    keeping.load(&kept);
                     for provider in [Provider::Claude, Provider::Codex] {
-                        let result = collect(
-                            provider,
-                            &scope,
-                            &mut files,
-                            &mut merged,
-                            &mut keeping.changes,
-                        );
+                        let result =
+                            collect(provider, &scope, &mut files, &mut merged, &mut keeping);
                         let mut snapshot =
                             runtime.snapshot.write().unwrap_or_else(|e| e.into_inner());
                         if !snapshot.is_object() {
@@ -301,11 +303,11 @@ fn collect(
     scope: &SessionScope,
     cache: &mut history_kept::Files,
     merged: &mut BTreeMap<Provider, (u64, Value)>,
-    changes: &mut Changes,
+    keeping: &mut Keeping,
 ) -> Value {
     let today = Local::now().date_naive();
     let found = transcript_files(provider, scope, first_day(today));
-    count(provider, found, today, cache, merged, changes)
+    count(provider, found, today, cache, merged, keeping)
 }
 
 /// The chart's days up to `today` from the files `found`, and whether some could not be read.
@@ -315,7 +317,7 @@ fn count(
     today: NaiveDate,
     cache: &mut history_kept::Files,
     merged: &mut BTreeMap<Provider, (u64, Value)>,
-    changes: &mut Changes,
+    keeping: &mut Keeping,
 ) -> Value {
     let first = first_day(today);
     let fingerprint = {
@@ -336,12 +338,19 @@ fn count(
     }
     let held = cache.len();
     cache.retain(|(p, path), _| *p != provider || files.contains_key(path));
-    changes.removed |= cache.len() != held;
+    if cache.len() != held {
+        keeping.removed(keeping.scope_changed);
+    }
     let mut unique: HashMap<String, Entry> = HashMap::new();
     for (path, metadata) in files {
-        let cached = cache.entry((provider, path.clone())).or_default();
+        let cached = cache.entry((provider, path.clone())).or_insert_with(|| {
+            let kept = (!keeping.waiting.is_empty())
+                .then(|| (provider, history_kept::name(&path)))
+                .and_then(|name| keeping.waiting.remove(&name));
+            kept.unwrap_or_default()
+        });
         if cached.size != metadata.len() || cached.modified != metadata.modified().ok() {
-            changes.added = true;
+            keeping.changed = true;
             if update_file(provider.into(), &path, metadata.len(), cached).is_err() {
                 partial = true;
             } else {
@@ -354,6 +363,12 @@ fn count(
         for entry in cached.entries.values() {
             merge(&mut unique, entry.clone());
         }
+    }
+    let held = keeping.waiting.len();
+    keeping.waiting.retain(|(p, _), _| *p != provider);
+    if keeping.waiting.len() != held {
+        // Gone while gxserver was off, or no longer counted.
+        keeping.removed(true);
     }
     let has_data = !unique.is_empty();
     let mut days = BTreeMap::<NaiveDate, u64>::new();
@@ -390,6 +405,7 @@ pub(super) fn merge(entries: &mut HashMap<String, Entry>, entry: Entry) {
     }
 }
 
+/// A change to what this counts needs a new `VERSION` in history_kept.rs.
 pub(super) fn update_file(
     source: Source,
     path: &Path,
@@ -545,7 +561,7 @@ mod tests {
 
     impl Home {
         fn file(&self, name: &str) -> PathBuf {
-            self.0.path().join(name)
+            self.0.path().join("1-someone@example.com").join(name)
         }
 
         fn add(&self, name: &str, text: &str) {
@@ -559,7 +575,12 @@ mod tests {
             file.write_all(text.as_bytes()).unwrap();
         }
 
-        fn days(&self, today: NaiveDate, files: &mut history_kept::Files) -> Vec<Value> {
+        fn days(
+            &self,
+            today: NaiveDate,
+            files: &mut history_kept::Files,
+            keeping: &mut Keeping,
+        ) -> Vec<Value> {
             [(Provider::Claude, "claude"), (Provider::Codex, "codex")]
                 .into_iter()
                 .map(|(provider, folder)| {
@@ -569,14 +590,8 @@ mod tests {
                         &SessionScope::all(),
                         first_day(today),
                     );
-                    let mut value = count(
-                        provider,
-                        found,
-                        today,
-                        files,
-                        &mut BTreeMap::new(),
-                        &mut Changes::default(),
-                    );
+                    let mut value =
+                        count(provider, found, today, files, &mut BTreeMap::new(), keeping);
                     value.as_object_mut().unwrap().remove("updatedAt");
                     value
                 })
@@ -586,9 +601,19 @@ mod tests {
         /// One restart: the kept numbers must be those of reading everything again.
         fn restart(&self, today: NaiveDate) -> (Vec<Value>, history_kept::Files) {
             let kept = self.file("cache/read.json");
-            let mut files = history_kept::load(&kept, first_day(today));
-            let now = self.days(today, &mut files);
-            assert_eq!(now, self.days(today, &mut history_kept::Files::new()));
+            let mut files = history_kept::Files::new();
+            let mut keeping = Keeping {
+                waiting: history_kept::load(&kept, first_day(today)),
+                ..Keeping::default()
+            };
+            let now = self.days(today, &mut files, &mut keeping);
+            assert!(keeping.waiting.is_empty());
+            let again = self.days(
+                today,
+                &mut history_kept::Files::new(),
+                &mut Keeping::default(),
+            );
+            assert_eq!(now, again);
             history_kept::save(&kept, first_day(today), &files).unwrap();
             (now, files)
         }
@@ -651,18 +676,22 @@ mod tests {
         );
         home.add("codex/fork.jsonl", &codex_total(&at(yesterday, 10, 1), 900));
         home.add(
-            "codex/plain.jsonl",
-            &codex_total(&at(yesterday, 23, 59), 50),
+            "codex/task.jsonl",
+            &codex("session_meta", &at(yesterday, 9, 0), json!({"id":"c2"})),
         );
+        home.add("codex/task.jsonl", &codex_total(&at(yesterday, 23, 59), 50));
+        // An old log without an id: its records are told apart by its path, so it isn't kept.
+        home.add("codex/plain.jsonl", &codex_total(&at(yesterday, 23, 59), 7));
 
         let (first, _) = home.restart(today);
         assert_eq!(tokens(&first[0], yesterday), 110);
         assert_eq!(tokens(&first[0], today), 120);
         assert_eq!(tokens(&first[0], first_day(today)), 105);
-        assert_eq!(tokens(&first[1], yesterday), 50);
+        assert_eq!(tokens(&first[1], yesterday), 57);
         let kept = home.file("cache/read.json");
         let text = fs::read_to_string(&kept).unwrap();
         assert!(!text.contains("private words"));
+        assert!(!text.contains("someone@example.com") && !text.contains("jsonl"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -672,12 +701,16 @@ mod tests {
 
         // An unchanged file isn't opened after a restart; its place is still the kept one.
         let (_, files) = home.restart(today);
-        assert_eq!(files.len(), 5);
-        assert!(files.values().all(|file| file.resume.is_some()));
+        let read_again: Vec<_> = files
+            .iter()
+            .filter(|(_, file)| file.resume.is_none())
+            .map(|((_, path), _)| path.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!((files.len(), read_again), (6, vec!["plain.jsonl".into()]));
 
         // Grown: a repeated answer with more tokens, and counters that go on from the kept ones.
         home.add("claude/a.jsonl", &claude("m2", &at(today, 0, 1), 60));
-        home.add("codex/plain.jsonl", &codex_total(&at(today, 0, 1), 80));
+        home.add("codex/task.jsonl", &codex_total(&at(today, 0, 1), 80));
         home.add("codex/fork.jsonl", &codex_total(&at(today, 0, 1), 950));
         let started = Local::now().timestamp() + 60;
         home.add(
@@ -708,9 +741,12 @@ mod tests {
         assert_eq!(tokens(&changed[0], first_day(today)), 107);
 
         // Gone from the folder, gone from the kept file.
-        fs::remove_file(home.file("claude/copy.jsonl")).unwrap();
+        let copy = fs::canonicalize(home.file("claude/copy.jsonl")).unwrap();
+        let gone = history_kept::name(&copy);
+        assert!(fs::read_to_string(&kept).unwrap().contains(&gone));
+        fs::remove_file(copy).unwrap();
         home.restart(today);
-        assert!(!fs::read_to_string(&kept).unwrap().contains("copy.jsonl"));
+        assert!(!fs::read_to_string(&kept).unwrap().contains(&gone));
 
         // The next day the calendar moves on; a clock set back reads everything again.
         let (tomorrow, _) = home.restart(today + chrono::Duration::days(1));
