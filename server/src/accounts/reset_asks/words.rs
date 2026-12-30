@@ -208,6 +208,7 @@ pub(super) fn question(provider: Provider, shown: &[Shown], auto_redeem: bool) -
         detail: detail(shown, auto_redeem),
         recommended: offered[0].0.to_string(),
         opens_chat: vec![offered[0].0.to_string()],
+        from_autopilot: false,
         answers: offered.iter().map(|(label, _)| label.to_string()).collect(),
         answer_details: details,
     }

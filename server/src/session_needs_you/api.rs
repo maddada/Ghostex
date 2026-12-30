@@ -1003,7 +1003,9 @@ pub(crate) fn handle_needs_you_request_with_window(
             if after_approval::is_card(db, &project_id, &session_id, &tag) {
                 return Err(bad(after_approval::ONLY_THE_USER));
             }
-            if crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag) {
+            if NeedsYouRecord::of(&session_of(repository, &project_id, &session_id)?)
+                .is_from_autopilot(&tag)
+            {
                 return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
             }
             if crate::coordinators::main_import_confirm::is_pending_tag(
@@ -1179,6 +1181,8 @@ pub(crate) struct GhostexQuestion {
     pub(crate) answer_details: std::collections::BTreeMap<String, String>,
     /// The answers that go on in the chat.
     pub(crate) opens_chat: Vec<String>,
+    /// [`store::NeedsYouItem::from_autopilot`].
+    pub(crate) from_autopilot: bool,
 }
 
 /// Files `question` and returns its tag. Its caller alerts the user, so the chat's next turn end
@@ -1216,6 +1220,7 @@ pub(crate) fn add_ghostex_question(
         let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
         if let Some(open) = record.open.iter_mut().find(|open| open.tag == item.tag) {
             open.opens_chat = question.opens_chat;
+            open.from_autopilot = question.from_autopilot;
             open.notified = true;
         }
         store::write(db, project_id, session_id, &record)?;
@@ -1798,7 +1803,7 @@ pub(crate) fn route_board_answer(
     }
     if !owner_caller
         && matches!(op.as_str(), "snooze" | "unsnooze" | "restore")
-        && crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag)
+        && record.is_from_autopilot(&tag)
     {
         return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
     }
@@ -1942,9 +1947,7 @@ pub(crate) fn route_board_answer(
     if !owner_caller && after_approval::is_card(db, &project_id, &session_id, &tag) {
         return Err(bad(after_approval::ONLY_THE_USER));
     }
-    if !owner_caller
-        && crate::autopilot::is_handed_question(&state.paths, &project_id, &session_id, &tag)
-    {
+    if !owner_caller && record.is_from_autopilot(&tag) {
         return Err(bad(ONLY_THE_USER_ANSWERS_AUTOPILOT));
     }
     if !owner_caller
@@ -2347,12 +2350,7 @@ pub(crate) fn withdraw_todos_with(
                 // Ghostex asked it, not this session: only the user takes it off their list.
                 !crate::accounts::reset_asks::is_question(db, project_id, session_id, &item.tag)
                     && !after_approval::is_card(db, project_id, session_id, &item.tag)
-                    && !crate::autopilot::is_handed_question(
-                        &state.paths,
-                        project_id,
-                        session_id,
-                        &item.tag,
-                    )
+                    && !item.from_autopilot
                     && !crate::coordinators::main_import_confirm::is_pending_tag(
                         db,
                         &(project_id.to_string(), session_id.to_string()),

@@ -1,5 +1,5 @@
 //! The questions Autopilot's supervisor handed over (`ghostex autopilot decide … --ask`), so the
-//! same one is never asked twice and only the user answers the ones that became a card.
+//! same one is never asked twice.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -68,19 +68,6 @@ pub fn asked_about(paths: &GxserverPaths, project_id: &str, session_id: &str) ->
     asked
 }
 
-/// Whether `tag` in this chat is a card of a question handed over, which only the user answers.
-pub fn is_handed_question(
-    paths: &GxserverPaths,
-    project_id: &str,
-    session_id: &str,
-    tag: &str,
-) -> bool {
-    !tag.is_empty()
-        && asked_about(paths, project_id, session_id)
-            .iter()
-            .any(|asked| asked.tag.eq_ignore_ascii_case(tag))
-}
-
 /// Keeps `asked` before it is handed over, so two calls at once can't both ask it. `Ok(false)`:
 /// the chat was asked this already.
 pub fn keep(paths: &GxserverPaths, new: &Asked) -> std::io::Result<bool> {
@@ -138,7 +125,7 @@ mod tests {
         settle(&paths, &first, None).unwrap();
         assert!(keep(&paths, &first).unwrap());
         settle(&paths, &first, Some("Q4")).unwrap();
-        assert!(is_handed_question(&paths, "P1", "G1", "q4"));
-        assert!(!is_handed_question(&paths, "P1", "G2", "Q4"));
+        assert!(!keep(&paths, &first).unwrap());
+        assert_eq!(asked_about(&paths, "P1", "G1")[0].tag, "Q4");
     }
 }

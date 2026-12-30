@@ -112,6 +112,7 @@ impl HandoffFixture {
             snoozed_until: None,
             kind: String::new(),
             holds: false,
+            from_autopilot: false,
             screen_target: None,
         });
         crate::session_needs_you::write_record(&db, &self.project, &self.source, &ny)

@@ -565,12 +565,10 @@ fn read_view(
 
 /// The supervisor's session and wakes, with `label` naming the agent and model it runs on for the
 /// status line ("Antigravity, Orchestrator (Neon)"), and `standIn`, the line that says why it runs on
-/// something else than the user's first choice, only while it does.
+/// something else than the user's first choice, `null` while it doesn't.
 fn supervisor_view(state: &AppState, config: &AutopilotConfig) -> Value {
     let mut view = super::autopilot_judge::supervisor_view(&state.paths);
-    if let Some(line) = super::autopilot_judge::stand_in_line(&state.paths, config) {
-        view["standIn"] = json!(line);
-    }
+    view["standIn"] = json!(super::autopilot_judge::stand_in_line(&state.paths, config));
     if let Some(record) = autopilot::read_supervisor_record(&state.paths) {
         let label = super::autopilot_supervisor_menu::pick_label(&autopilot::SupervisorPick::new(
             &record.agent,

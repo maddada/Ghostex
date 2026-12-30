@@ -18,9 +18,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use serde_json::{json, Map, Value};
 
 pub use allowed_folders::{allowed_folder, MAX_ALLOWED_FOLDERS};
-pub use asked::{
-    asked_about, is_handed_question, keep as keep_asked, settle as settle_asked, Asked,
-};
+pub use asked::{asked_about, keep as keep_asked, settle as settle_asked, Asked};
 pub use config::{
     allowed_folders_now, apply_patch, read_config, update_config, AutopilotConfig, FlaggedRemovals,
     GhCommands, HardLimits, Membership, Scope, SupervisorPick, Tier, ANSWER_WAITS, CHECKUP_MINUTES,

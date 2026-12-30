@@ -297,6 +297,7 @@ fn show(state: &AppState, db: &rusqlite::Connection, chat: &SessionKey, card: &m
             recommended: String::new(),
             answer_details: Default::default(),
             opens_chat: Vec::new(),
+            from_autopilot: false,
         },
     ) {
         Ok(tag) => {

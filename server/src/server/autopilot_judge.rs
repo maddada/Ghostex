@@ -166,8 +166,9 @@ struct Judge {
     clearing: Option<(i64, bool)>,
     /// Already logged once that every supervisor account pool is at its usage limit.
     parked_no_usage: bool,
-    /// Since when the agent it runs on shows as signed out (`stays_on`).
-    signed_out_since: Option<i64>,
+    /// Since when the agent it runs on shows as signed out, and when a wake last saw that
+    /// (`stays_on`).
+    signed_out: Option<(i64, i64)>,
 }
 
 fn judge() -> &'static Mutex<Judge> {
@@ -668,6 +669,18 @@ fn runs_on(record: &SupervisorRecord, pick: &SupervisorPick) -> bool {
 /// the accounts are read several times in it, and a login that is only being renewed is back.
 const SIGNED_OUT_WAIT_MS: i64 = 10 * 60_000;
 
+/// A signed-out agent no wake saw for this long starts a new wait.
+const SIGNED_OUT_FORGOTTEN_MS: i64 = 5 * 60_000;
+
+/// Whether the supervisor may be put to sleep to go back to the user's pick. One that is only just
+/// waking up, or is in a long step with a still title, reads as idle too, and the decisions of its
+/// last wake would never come. A "working" nobody took back holds it only until the wake is stale.
+fn is_done_with_its_wake(shown_working: bool, agent_works: bool, since_wake: i64) -> bool {
+    !shown_working
+        && since_wake >= COMPACT_AFTER_WAKE_MS
+        && (!agent_works || since_wake >= WAKE_STALE_MS)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stays {
     Yes,
@@ -938,17 +951,19 @@ async fn wake(
                 );
             let working =
                 presentation_activity(&session, &crate::presentation::now_iso()) == "working";
-            let back = (!working)
-                .then(|| {
-                    come_back_to(&record, &candidates, now, |pick| {
-                        crate::accounts::autopilot::agent_has_room_to_come_back(
-                            &state.paths,
-                            &pick.agent,
-                            pick.model(),
-                        )
-                    })
-                })
-                .flatten();
+            let last_wake = judge().lock().map(|judge| judge.last_wake_ms).unwrap_or(0);
+            let agent_works = session["runtimeSettings"]["agentActivity"]["activity"] == "working";
+            let ahead = come_back_to(&record, &candidates, now, |pick| {
+                crate::accounts::autopilot::agent_has_room_to_come_back(
+                    &state.paths,
+                    &pick.agent,
+                    pick.model(),
+                )
+            });
+            let waits_to_go_back =
+                ahead.is_some() && !working && now - last_wake < COMPACT_AFTER_WAKE_MS;
+            let back =
+                ahead.filter(|_| is_done_with_its_wake(working, agent_works, now - last_wake));
             let room = match noted_limit {
                 true => AgentRoom::Full,
                 false => crate::accounts::autopilot::agent_room(
@@ -960,9 +975,17 @@ async fn wake(
             let signed_out_for = judge()
                 .lock()
                 .map(|mut judge| match room {
-                    AgentRoom::SignedOut => now - *judge.signed_out_since.get_or_insert(now),
+                    AgentRoom::SignedOut => {
+                        // One seen in an earlier row of wakes was another renewal.
+                        let since = judge
+                            .signed_out
+                            .filter(|(_, seen)| now - seen < SIGNED_OUT_FORGOTTEN_MS)
+                            .map_or(now, |(since, _)| since);
+                        judge.signed_out = Some((since, now));
+                        now - since
+                    }
                     _ => {
-                        judge.signed_out_since = None;
+                        judge.signed_out = None;
                         0
                     }
                 })
@@ -995,9 +1018,12 @@ async fn wake(
                 // parking as if the whole pool were empty.
                 return Err(BUSY.to_string());
             } else if provider_has_room {
+                // Wakes may come a minute apart, so without this a busy Autopilot never went back.
+                if waits_to_go_back {
+                    return Err(BUSY.to_string());
+                }
                 restore_title(state, &record, &session);
-                let last = judge().lock().map(|judge| judge.last_wake_ms).unwrap_or(0);
-                if working && now - last < WAKE_STALE_MS {
+                if working && now - last_wake < WAKE_STALE_MS {
                     return Err(BUSY.to_string());
                 }
                 if clears_first(state, &record, &session, now).await {
@@ -1584,6 +1610,19 @@ mod come_back_tests {
             SupervisorPick::new("claude", "opus[1m]", "medium"),
             SupervisorPick::new("codex", "gpt-6.2-sol", "high"),
         ]
+    }
+
+    #[test]
+    fn going_back_waits_for_the_last_wake() {
+        assert!(!is_done_with_its_wake(true, true, WAKE_STALE_MS));
+        assert!(!is_done_with_its_wake(
+            false,
+            false,
+            COMPACT_AFTER_WAKE_MS - 1
+        ));
+        assert!(is_done_with_its_wake(false, false, COMPACT_AFTER_WAKE_MS));
+        assert!(!is_done_with_its_wake(false, true, WAKE_STALE_MS - 1));
+        assert!(is_done_with_its_wake(false, true, WAKE_STALE_MS));
     }
 
     #[test]

@@ -105,6 +105,11 @@ pub(crate) struct NeedsYouItem {
     /// The agent stops until it is answered (`--holds`). Additive: older clients ignore it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Autopilot handed this question over (server/src/server/autopilot_ask.rs): no agent settles or
+    /// snoozes it, and it stays marked when it moves to another chat. Additive: older clients ignore
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Optional verified desktop window (`ghostex needs-you add --window <id or app>`). Additive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
@@ -177,6 +182,9 @@ pub(crate) struct SettledItem {
     pub(crate) asked_at: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) holds: bool,
+    /// Preserved from the open item ([`NeedsYouItem::from_autopilot`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) from_autopilot: bool,
     /// Preserved from the open item so Undo / Restore keeps a waiting-window to-do's window tie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) screen_target: Option<crate::notification_feed::screen_target::ScreenTarget>,
@@ -636,6 +644,7 @@ impl NeedsYouRecord {
             answer_details: item.answer_details.clone(),
             asked_at: item.asked_at.clone(),
             holds: item.holds,
+            from_autopilot: item.from_autopilot,
             screen_target: item.screen_target.clone(),
         });
         let keep = kept(
@@ -657,6 +666,14 @@ impl NeedsYouRecord {
         };
         item.snoozed_until = until;
         true
+    }
+
+    /// Whether Autopilot handed over the question `tag`, open or settled.
+    pub(crate) fn is_from_autopilot(&self, tag: &str) -> bool {
+        (self.open.iter())
+            .map(|item| (&item.tag, item.from_autopilot))
+            .chain((self.settled.iter()).map(|item| (&item.tag, item.from_autopilot)))
+            .any(|(known, from_autopilot)| from_autopilot && known.eq_ignore_ascii_case(tag))
     }
 
     /// Restores a settled to-do back into `open`: a dismissed one (Clear Inbox's Undo, Q4685 A) and,
@@ -695,6 +712,7 @@ impl NeedsYouRecord {
             snoozed_until: None,
             kind: String::new(),
             holds: settled.holds,
+            from_autopilot: settled.from_autopilot,
             screen_target: settled.screen_target,
         });
         true
@@ -986,6 +1004,7 @@ pub(crate) fn add(
         snoozed_until: None,
         kind: String::new(),
         holds: new.holds,
+        from_autopilot: false,
         screen_target: new.screen_target,
     };
     record.open.push(item.clone());

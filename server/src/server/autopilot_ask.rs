@@ -4,14 +4,16 @@
 //! answer goes to that chat.
 //!
 //! CDXC:Autopilot 2026-12-30 WHY:
-//! The supervisor can already tell a session how to carry on (`--message`), so this must not become a way to give orders in the user's name. Only its own session (or the user) may ask; it is a short question with its answers, wrapped in fixed words that say Autopilot asks and not the user; and a card made from it is answered by the user alone (`autopilot::is_handed_question`), never by Autopilot or an agent. A finished or closed chat, one that already waits for the user, and a question asked before get none, so the Inbox holds only what someone waits for.
+//! The supervisor can already tell a session how to carry on (`--message`), so this must not become a way to give orders in the user's name. Only its own session (or the user) may ask; it is a short question with its answers, wrapped in fixed words that say Autopilot asks and not the user; and a card made from it is answered by the user alone (`NeedsYouItem::from_autopilot`), never by Autopilot or an agent. A finished or closed chat, one that already waits for the user, and a question asked before get none, so the Inbox holds only what someone waits for.
 
 use super::*;
 
 use crate::autopilot::{self, Asked};
 use crate::coordinators::SessionKey;
 
-const LONGEST_QUESTION: usize = 240;
+/// With the longest answers this still fits a coordinator's note
+/// (`COORDINATOR_THREAD_NOTE_MAX_CHARS`).
+const LONGEST_QUESTION: usize = 200;
 const LONGEST_CHOICE: usize = 50;
 const MOST_CHOICES: usize = 4;
 /// A coordinator can't say here that it settled a question, so it gets at most one per thread in
@@ -138,7 +140,7 @@ impl Question {
             .collect::<Vec<_>>()
             .join(" / ");
         format!(
-            "[Autopilot, not the user] It can't decide this for the thread: \"{}\" Answers: {answers}. Decide it, or ask the user yourself; nothing to do if you track it already. Don't answer as the user.",
+            "[Autopilot, not the user] It can't decide this for the thread: \"{}\" Answers: {answers}. Decide it, or ask the user yourself; skip it if you track it already. Don't answer as the user.",
             self.text
         )
     }
@@ -185,7 +187,7 @@ fn target(
     let now_iso = crate::coordinators::now_iso();
     if crate::session_approval::session_waits_on_user(session, &now_iso) {
         return Err(refused(
-            "That chat already waits for the user with a card or question of its own. Say --leave.",
+            "That chat already waits for the user. Say --leave.",
         ));
     }
     let asked = autopilot::asked_about(&state.paths, &key.0, &key.1);
@@ -240,6 +242,7 @@ fn file_card(
             recommended: question.recommended.clone(),
             answer_details: Default::default(),
             opens_chat: Vec::new(),
+            from_autopilot: true,
         },
     )?;
     crate::notification_feed::notify_ghostex_questions(
@@ -380,5 +383,28 @@ mod tests {
             asked.for_coordinator().chars().count()
                 <= crate::coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS
         );
+    }
+
+    /// Only the user answers a card from it, also after an Undo and in another chat.
+    #[test]
+    fn its_card_stays_marked() {
+        use crate::session_needs_you::{NeedsYouItem, NeedsYouRecord};
+        let mut record = NeedsYouRecord {
+            open: vec![NeedsYouItem {
+                tag: "Q4".into(),
+                from_autopilot: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(record.is_from_autopilot("q4") && !record.is_from_autopilot("Q5"));
+        record.settle("Q4", "dismissed", "", "2026-12-30T00:00:00Z");
+        assert!(record.is_from_autopilot("Q4"));
+        assert!(record.restore("Q4") && record.open[0].from_autopilot);
+        let moved = serde_json::to_value(&record.open[0]).unwrap();
+        let moved: NeedsYouItem = serde_json::from_value(moved).unwrap();
+        assert!(moved.from_autopilot);
+        let older: NeedsYouItem = serde_json::from_str(r#"{"tag":"Q4"}"#).unwrap();
+        assert!(!older.from_autopilot);
     }
 }
