@@ -26,8 +26,6 @@ const TITLE_READY: &str = "Ghostex is ready to update";
 const TITLE_AVAILABLE: &str = "A Ghostex update is available";
 const FALLBACK_NOTES: &str = "This update includes improvements and fixes for Ghostex.";
 const PORTABLE_NOTE: &str = "This portable copy will be updated in place and remain portable.";
-const ENDS_ONE_SESSION: &str = "1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.";
-const ENDS_SESSIONS: &str = "{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.";
 /// The line's height in the body: two lines at 13/19.5 in the notes' width.
 const ENDS_SESSIONS_HEIGHT: f32 = 12.0 + 19.5 * 2.0;
 const LATER: &str = "Later";
@@ -857,11 +855,11 @@ impl GpuiUpdateAvailableModalWindow {
             )
             .child(self.render_go_back_line())
             .when(self.ends_sessions > 0, |this| {
-                let line = match self.ends_sessions {
-                    1 => ENDS_ONE_SESSION,
-                    _ => ENDS_SESSIONS,
-                };
                 let count = self.ends_sessions.to_string();
+                let line = match self.ends_sessions {
+                    1 => ghostex_i18n::tr("1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.").to_string(),
+                    _ => ghostex_i18n::tr_args("{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.", &[("count", &count)]),
+                };
                 // Last, right over the button that does it.
                 this.child(
                     div()
@@ -870,7 +868,7 @@ impl GpuiUpdateAvailableModalWindow {
                         .font_weight(FontWeight::MEDIUM)
                         // The amber of the share link's notices.
                         .text_color(gpui::rgb(if p.light { 0xb45309 } else { 0xfbbf24 }))
-                        .child(ghostex_i18n::tr_args(line, &[("count", &count)])),
+                        .child(line),
                 )
             })
             .into_any_element()
