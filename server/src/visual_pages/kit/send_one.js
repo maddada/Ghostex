@@ -269,11 +269,11 @@ function sendOne(questions,host){
     var see=place.sight(fold.node),side=before.top<see.top?"bottom":"top";
     fold.back=moved&&{side:side,from:before[side],scroll:moved.scroll,s:moved.s};
   }
-  /* A card the reader asked a Live page about, with nothing on it but what the page suggested (a note is no pick): it is not answered yet. */
+  /* A card the reader asked a Live page about, whose pick is still only what the page suggested (a note is no pick; `chose`, kit/setup.js): it is not answered yet. */
   function undecided(q){
-    var picks=own(q),was={};try{was=JSON.parse(q.suggested)||{};}catch(e){}
     if(!has(q))return true;
-    return was[q.key]!=null&&flat(picks[q.key])===flat(was[q.key])&&(!q.mine||Object.keys(picks).some(function(k){return k!==q.key;}));
+    var was={};try{was=JSON.parse(q.suggested)||{};}catch(e){}
+    return !q.chose&&was[q.key]!=null&&flat(own(q)[q.key])===flat(was[q.key]);
   }
   function waitsForPage(unit){return foldsOf(unit).some(function(f){return isAsked(f)&&f.qs.some(undecided);});}
   /* The questions the page's Send leaves open: such cards, and what goes together with them. The rest goes as ever and the page closes; Ghostex keeps it open for these (cards.rs `send_but`). `sure` is that card's own "Send this one", where it is all the page asks. */

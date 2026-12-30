@@ -1079,6 +1079,11 @@ const SENT_WORDS: &str = "sentWords";
 const SEND_IDS: &str = "sendIds";
 const REMEMBERED_SENDS: usize = 20;
 
+/// Whether the page is open after a Send that left cards on it (`send_but`).
+pub(super) fn is_left_open(record: &Value) -> bool {
+    record[SEND_IDS].is_array() && !answered_in(record)
+}
+
 /// The page's Send while the questions in `open` wait for their Live page: every other answer goes as
 /// a card (a question without one as skipped), with all the reader typed, and the page stays open.
 /// Answers the job to start, none when all of it went before; `None` when nothing stays open, so that
@@ -1098,6 +1103,10 @@ pub(super) fn send_but(
     // answered since, and this must not answer the page as a whole then.
     if send_id.is_some_and(|id| taken_ids.iter().any(|known| known.as_str() == Some(id))) {
         return Ok(Some(None));
+    }
+    // The agent has an answer to this page already: it gets one message with what changed on it.
+    if super::take_back::changes_an_answer(record) {
+        return Ok(None);
     }
     let stay = unsent_with_groups(record, open, questions);
     let Some(given) = answers.as_object().filter(|_| !stay.is_empty()) else {
@@ -1293,19 +1302,20 @@ pub(super) async fn submit_but(
             }
             super::card_pages::settle_answered(&worker, &page);
         }
-        (sent.map(|(job, _)| job), refused)
+        let sent = sent.map(|(job, record)| (job, !answered_in(&record)));
+        (sent, refused)
     })
     .await;
     match done {
         Ok((None, None)) => None,
-        Ok((Some(job), _)) => {
+        Ok((Some((job, left_open)), _)) => {
             let pending = job.is_some();
             if let Some(job) = job {
                 delivery::start(state.clone(), id.to_string(), job);
             }
             Some(reply(
                 StatusCode::OK,
-                json!({"ok": true, "leftOpen": true, "queued": false, "delivered": true, "deliveryPending": pending}),
+                json!({"ok": true, "leftOpen": left_open, "queued": false, "delivered": true, "deliveryPending": pending}),
             ))
         }
         Ok((None, Some(Refusal(status, error)))) => {
@@ -2004,6 +2014,19 @@ mod tests {
         assert_eq!(keep["#1"], "merge");
     }
 
+    #[test]
+    fn a_page_taken_back_before_its_agent_had_it_still_leaves_the_waiting_card_open() {
+        let given = json!({"#1": "merge", "#2": "yes"});
+        let mut record = page();
+        record["takenBack"] = json!({"atMs": 1, "answers": given, "reached": false});
+        assert!(send_rest(&mut record, &given, &["#2"]).flatten().is_some());
+        assert!(!is_sent(&record, "#2"));
+        // Its agent has the answer: the whole page goes, as one change.
+        record = page();
+        record["takenBack"] = json!({"atMs": 1, "answers": given, "reached": true});
+        assert_eq!(send_rest(&mut record, &given, &["#2"]), None);
+    }
+
     /// The reply got lost and the app posts the same body again.
     #[test]
     fn the_same_send_twice_makes_one_message_even_when_the_card_was_answered_since() {
@@ -2023,8 +2046,15 @@ mod tests {
             .ok()
             .expect("taken")
         };
+        assert!(!is_left_open(&record));
         assert!(post(&mut record).flatten().is_some());
         assert_eq!(post(&mut record), Some(None));
+        // The app shows the page as open again, until it was answered since.
+        assert!(is_left_open(&record));
+        let mut answered = record.clone();
+        answered["answeredAt"] = json!("2026-12-30T08:00:00Z");
+        assert_eq!(post(&mut answered), Some(None));
+        assert!(!is_left_open(&answered));
         send(&mut record, "#2", "close");
         let before = record.clone();
         // Not `None`, which would answer the page as a whole.
