@@ -10,7 +10,7 @@ use super::native_modal_kit::*;
 use crate::whats_new::{News, Picture};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, HighlightStyle, Image,
+    AnyElement, App, AppContext as _, Context, FocusHandle, FontWeight, HighlightStyle, Image,
     InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit, ParentElement as _, Render,
     ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _, StyledText,
     Window, div, img, px,

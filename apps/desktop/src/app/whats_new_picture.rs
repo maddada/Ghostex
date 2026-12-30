@@ -4,6 +4,7 @@
 //! CDXC:Updates 2026-12-30 SEE-ALSO:
 //! It looks like the chat's and Files' picture viewers (app/native_chat/image_viewer/, app/native_docs/picture_viewer.rs), which show a chat's or a project's own files with buttons to copy and download them. These pictures are part of Ghostex and have words of their own, so it has neither.
 
+use crate::app::core::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::window::native_modal_kit::PressExt as _;
 use crate::app::window::whats_new_modal::{BigPicture, caption, count};
