@@ -804,6 +804,7 @@ mod tests {
             client_id: "client".into(),
             level: Level::Send,
             projects: Projects::All,
+            computers: Vec::new(),
             enabled: true,
             connected_at_ms: 0,
             last_used_at_ms: None,

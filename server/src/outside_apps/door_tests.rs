@@ -121,6 +121,7 @@ impl Rig {
                 kind: Some("claude".into()),
                 level: Level::Send,
                 projects: Projects::All,
+                computers: Vec::new(),
             };
             all.pick(&id, picked, now_ms()).unwrap();
             id
