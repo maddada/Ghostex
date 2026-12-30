@@ -54,8 +54,8 @@ const GROUP_BLINK_FOR: std::time::Duration = std::time::Duration::from_millis(18
 /// bottom are the group's own edges: the groups above and below start right there, so going past
 /// them would draw over their headers.
 pub(super) const GROUP_BLINK_ROOM: f32 = 10.0;
-/// The same for an Inbox section in the docked panel, whose rows keep 8 pt inside their own edges.
-const SECTION_BLINK_ROOM: f32 = 2.0;
+/// The same for an Inbox section in the docked panel, whose rows reach the list's own sides.
+const SECTION_BLINK_ROOM: f32 = 0.0;
 
 /// The outline's opacity at the top of each blink: a soft line, not a full white one.
 const GROUP_BLINK_PEAK: f32 = 0.4;

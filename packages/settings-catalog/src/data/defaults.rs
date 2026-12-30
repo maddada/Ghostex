@@ -887,6 +887,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-13 SEE-ALSO: `chatQuietViewExpandLast`'s user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs.
     // CDXC:Coordinators 2026-12-27 SEE-ALSO: every new coordinator starts on v2; `coordinatorUseV2` is retired and ignored (the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs).
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-30 SEE-ALSO: Coordinator control panel UI button gate, off by default (the user decision is in packages/settings-catalog/src/data/official_extensions.rs and apps/desktop/src/app/native_chat/first_message_card.rs).
+    ("coordinatorControlPanelEnabled", J::Bool(false)),
     // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
     ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).

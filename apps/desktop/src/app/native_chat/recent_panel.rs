@@ -196,7 +196,7 @@ impl NativeChatView {
                         .child(outcome),
                 )
             })
-            .child(self.row_age_menu(&menu_key, &age, &hover, row, p, cx))
+            .child(self.row_age_menu(&menu_key, &age, &hover, row, false, p, cx))
             .into_any_element()
     }
 
