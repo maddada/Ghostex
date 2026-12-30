@@ -86,6 +86,8 @@ CHAT_TITLES = ("Show me the plan", "Claude Session")
 # Up to 15.0.2 it had none.
 BUTTON_TITLES = ("Ghostex Capture", "")
 BUTTON_SIZE = lambda width, height: 30 <= width <= 170 and 30 <= height <= 100
+# A hand starts gently: one jump out of a window's narrow top edge doesn't drag the window.
+DRAG_STEPS = [0.0025] * 4 + [0.0495] * 20
 REAL_SERVER_PORT = 58744
 # Megabytes of the graphics card. Ten rooms at once once filled a card of 8 GB that the user's desktop was on.
 ROOM_NEEDS, LEFT_FREE = 1000, 1000
@@ -281,8 +283,8 @@ class X11:
         at(0)
         time.sleep(0.3)
         button(1)
-        for step in range(21):
-            at(step / 20)
+        for step in range(1, len(DRAG_STEPS) + 1):
+            at(sum(DRAG_STEPS[:step]))
         button(0)
 
     def place(self, number, x, y, width, height):
@@ -480,10 +482,14 @@ hl.config({ ecosystem = { no_update_news = true, no_donation_nag = true }, misc 
     def drag(self, start, by):
         """With the left mouse button, in Hyprland's units."""
         self.point(start)
+        # Hyprland looks for the window under the mouse only when the mouse moves, and a hand is never quite still.
+        self.mouse.move((1, 0))
+        self.mouse.move((-1, 0))
+        time.sleep(0.1)
         self.mouse.button(1)
         time.sleep(0.2)
-        for _ in range(20):
-            self.mouse.move((by[0] / 20, by[1] / 20))
+        for share in DRAG_STEPS:
+            self.mouse.move((by[0] * share, by[1] * share))
             time.sleep(0.03)
         time.sleep(0.2)
         self.mouse.button(0)
@@ -891,6 +897,39 @@ class Room:
         self.check(what, len(right) == len(taken) == count,
                    f"pictures of {taken or 'nothing'}, drawn were {600 * scale:.0f} x {400 * scale:.0f}")
 
+    def hidden_page(self, main, other):
+        """A click in Ghostex hides a Live page, and it comes back where it was moved to, not where it opened."""
+        page = self.open("page")
+        self.back_from_hiding("Live page comes back where it opened", other, page)
+        page = self.leave_on("page", "Live page on the main window's screen", main)
+        self.back_from_hiding("Live page comes back where the window manager moved it to", main, page, 6)
+        page = self.desktop.window("page")
+        if page and self.desktop.seen_on(page):
+            # The top edge is the page's own: Ghostex moves the window then.
+            (x, y), (wide, _) = page["at"], page["size"]
+            left, top, *_ = self.desktop.screens()[other]
+            self.desktop.drag((x + wide * 0.4, y + 14), (left + 260 - x, top + 200 - y))
+            time.sleep(1.5)
+        page = self.desktop.window("page")
+        self.desktop.picture("page-dragged")
+        self.judge("Live page goes where its top edge is dragged", page, other)
+        self.back_from_hiding("Live page comes back where its top edge was dragged", other, page)
+        self.close("page")
+
+    def back_from_hiding(self, what, screen, like, times=3):
+        """More than once, because it didn't always go wrong at the first."""
+        page = like
+        for _ in range(times):
+            (left, top), (wide, high) = self.desktop.window("main")["at"], self.desktop.window("main")["size"]
+            self.desktop.drag((left + wide - 500, top + high - 420), (0, 0))
+            wait_for("the Live page to hide", lambda: not self.desktop.window("page"), 8)
+            page = self.open("page")
+            time.sleep(1)
+            page = self.desktop.window("page")
+            if not page or page["at"] != like["at"]:
+                break
+        self.judge(what, page, screen, like)
+
     def unplug_again(self, main, other):
         """The button has a place on each screen now, the same one: only the workspace is another."""
         plug = next(screen for screen in self.layout["screens"] if screen[0] == other)
@@ -917,10 +956,16 @@ class Room:
             self.close(which)
         button = wait_for("Capture's button", self.desktop.button, 10)
         self.judge("Capture's button is in sight", button)
+        asked = other
         if self.desktop.seen_on(button):
-            self.drag_button(other)
+            # There and back: between screens with different scales it got lost only now and then.
+            for asked in (other, main, other, main, other):
+                self.drag_button(asked)
+                button = self.desktop.button()
+                if not button or self.desktop.seen_on(button) != asked:
+                    break
         left["button"] = self.desktop.button()
-        self.judge("Capture's button goes where the mouse drags it", left["button"], other)
+        self.judge("Capture's button goes where the mouse drags it", left["button"], asked)
         self.prompt_box(other)
         if self.layout.get("unplug"):
             self.screens_become(1, lambda: self.desktop.unplug(other))
@@ -945,7 +990,9 @@ class Room:
                 self.judge(f"Capture's button is on the screen that is left{start}", self.desktop.button(), main)
             else:
                 self.judge(f"Capture's button is where it was left{start}", self.desktop.button(), other, left["button"], "button")
-        if self.layout.get("unplug") and not self.layout.get("kde"):
+        if not self.layout.get("unplug"):
+            self.hidden_page(main, other)
+        elif not self.layout.get("kde"):
             self.unplug_again(main, other)
         self.desktop.float(self.desktop.window("main"))
         if not self.layout.get("unplug"):
@@ -1072,8 +1119,8 @@ def checks_in(name):
     if name == "seed":
         return 1
     if LAYOUTS[name].get("kde"):
-        return 18 if LAYOUTS[name].get("unplug") else 20
-    return 21 if LAYOUTS[name].get("unplug") else 30
+        return 18 if LAYOUTS[name].get("unplug") else 25
+    return 21 if LAYOUTS[name].get("unplug") else 35
 
 
 def verdict(result):
