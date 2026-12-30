@@ -347,7 +347,7 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.5))
                     .text_color(hsla(p.destructive))
-                    .child(crate::app::window::native_modal_kit::tr_text(message))
+                    .child(ghostex_i18n::tr_sent(&message))
                     .into_any_element(),
             );
             if let Some(said) = job["errorDetail"].as_str().filter(|said| !said.is_empty()) {
