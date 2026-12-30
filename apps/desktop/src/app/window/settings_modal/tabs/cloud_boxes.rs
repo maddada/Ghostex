@@ -573,10 +573,8 @@ impl CloudBoxesTab {
         } else if let Some(error) = self.status_error.as_ref().filter(|_| self.status.is_none()) {
             (
                 ListItemStatus::Warning,
-                ghostex_i18n::tr_args(
-                    "Ghostex could not read agentbox status: {error}",
-                    &[("error", &error)],
-                ),
+                // One line, as while it waited. Why stands over the services.
+                "Last check failed".to_string(),
                 ghostex_i18n::tr_args(
                     "Ghostex could not read agentbox status: {error}",
                     &[("error", &error)],

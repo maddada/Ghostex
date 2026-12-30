@@ -5,8 +5,8 @@
 use super::super::super::fields::{
     ButtonVariant, FoldFrame, FoldRow, ListItemStatus, MenuRow, MoreMenu, ROW_PADDING_X,
     card_inset, settings_button, settings_fold_row, settings_more_menu, settings_note_row,
-    settings_section, settings_section_heading, skeleton, skeleton_row, static_note, unseen,
-    waiting_bar,
+    settings_section, settings_section_heading, settings_section_unread, skeleton, skeleton_row,
+    static_note, unread_line, unseen, waiting_bar,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
@@ -292,9 +292,18 @@ impl CloudBoxesTab {
             .collect();
         // The awake ones keep their order, so a row stays where it is from one read to the next.
         boxes.sort_by_key(|row| (!row.awake(), if row.awake() { 0 } else { -row.last_used() }));
-        // Why the rows are old stands in the line over them; without rows it stands in their place.
-        let description = (!boxes.is_empty())
-            .then(|| SharedString::from(failed.unwrap_or_else(|| awake_words(&boxes))));
+        let description = (!boxes.is_empty()).then(|| SharedString::from(awake_words(&boxes)));
+        // Why the rows are old stands in the room of the line over them.
+        let unread = failed.filter(|_| !boxes.is_empty()).map(|failed| {
+            unread_line(
+                p,
+                "cloud-boxes-list-unread",
+                &failed,
+                self.cloud.loading.contains("list"),
+                |page: &mut Self, _window, cx| page.refresh_boxes(cx),
+                cx,
+            )
+        });
         if boxes.is_empty() {
             let words = if read {
                 NONE_YET
@@ -348,7 +357,7 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Your boxes", description, Some(refresh), rows)
+        settings_section_unread(p, "Your boxes", description, unread, Some(refresh), rows)
             .map(IntoElement::into_any_element)
     }
 
