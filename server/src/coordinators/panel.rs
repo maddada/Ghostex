@@ -991,6 +991,13 @@ fn build_row(
     {
         row["detail"] = json!(detail);
         row["taskWait"] = json!(detail);
+    } else if live.is_some_and(|live| live.on_cloud)
+        && matches!(state, ThreadState::Finished | ThreadState::Sleeping)
+    {
+        // A wait like the one above, so its item stays under In progress.
+        let detail = "Waiting for its Claude cloud subworkers";
+        row["detail"] = json!(detail);
+        row["taskWait"] = json!(detail);
     } else if let Some(wait) = live
         .and_then(|live| live.waits_for.as_deref())
         .filter(|_| state == ThreadState::Finished || state == ThreadState::Sleeping)
@@ -2570,6 +2577,52 @@ mod tests {
 
     /// Otherwise a question the worker is already answering also pings the user, and a sign-in only
     /// the user can do must still reach them.
+    /// Its item stays under In progress, and nobody is woken to give it an owner.
+    #[test]
+    fn a_worker_resting_for_the_cloud_is_still_on_its_task() {
+        let now = chrono::Utc::now();
+        let thread = ThreadRecord {
+            project_id: "P1".into(),
+            session_id: "G1".into(),
+            coordinator_project_id: "P1".into(),
+            coordinator_session_id: "G0".into(),
+            task: "Translate the docs".into(),
+            resolved_at: None,
+            last_resolved_at: None,
+            observed_working: false,
+            reported_at: Some(now.to_rfc3339()),
+            reported_prompt_key: None,
+            last_report: None,
+            last_note: None,
+            last_note_at: None,
+            pending_message: None,
+            pending_message_at: None,
+            pending_message_send_id: None,
+            closed_with_coordinator_at: None,
+            created_at: now.to_rfc3339(),
+            updated_at: now.to_rfc3339(),
+        };
+        let session = json!({
+            "projectId": "P1", "sessionId": "G1", "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": { "agentActivity": {
+                "activity": "idle", "hasSeenWorking": true, "lastChangedAt": now.to_rfc3339(),
+            } },
+        });
+        let wait = |on_cloud: bool| {
+            let live = ThreadLive {
+                on_cloud,
+                ..Default::default()
+            };
+            let at = now.to_rfc3339();
+            let row = build_row("S1", &thread, Some(&session), Some(&live), &at, now);
+            assert_eq!(row["state"], "finished");
+            row["taskWait"].clone()
+        };
+        assert!(wait(false).is_null());
+        assert_eq!(wait(true), "Waiting for its Claude cloud subworkers");
+    }
+
     #[test]
     fn a_cloud_subworkers_question_is_no_ping() {
         let now = chrono::Utc::now();
