@@ -4,11 +4,11 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     CONTROL_HEIGHT, DropdownAlign, DropdownRow, DropdownState, ROW_PADDING_X, ROW_PADDING_Y, icon,
-    searchable_dropdown, settings_icon, toggle_dropdown,
+    searchable_dropdown, settings_icon, settings_section, toggle_dropdown,
 };
 use super::super::super::palette::SettingsPalette;
-use super::MediaGenTab;
 use super::snapshot::{KINDS, ModelRef, SOUND_GROUPS, Snapshot};
+use super::{MediaGenTab, control_to_come};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement as _,
@@ -79,8 +79,7 @@ impl MediaGenTab {
             },
             |_, _, _, _| {},
         );
-        let section = self.card(p, "Which model makes it", None, rows)?;
-        // On the section, not on a row: the rows aren't drawn before the first answer.
+        let section = settings_section(p, "Which model makes it", None, None, rows)?;
         Some(section.relative().child(measure.absolute().size_full()))
     }
 
@@ -176,7 +175,7 @@ impl MediaGenTab {
                 div()
                     .w_full()
                     .on_children_prepainted(capture_child_bounds(bounds, 0))
-                    .child(trigger),
+                    .child(control_to_come(p, self.waiting(), trigger)),
             )
             .children(popup)
             .into_any_element()

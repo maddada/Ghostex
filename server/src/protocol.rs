@@ -1233,7 +1233,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::READ_MEDIA_VOICE_SAMPLE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
-        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
+        // The shape is only for the app on this computer.
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT | crate::media::READ_MEDIA_GEN_SHAPE_ENDPOINT => {
+            full_local(path)
+        }
         // The Library (library/http.rs): the user's own apps on any of their devices; who else may
         // read the list is decided there. Only the app on this computer hands a file in by path.
         "/api/saveToLibrary" => full_local(path),
@@ -1319,6 +1322,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listSavedSecrets"
         | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
+        | "/api/readSecretShape"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"
         | "/api/checkSecretReference" => full_local(path),
@@ -1341,6 +1345,12 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readDictateEngine"
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => remote_allowed(path),
+        // The desktop asks it by itself, only for its own page's skeletons.
+        "/api/readCoordinatorShape"
+        | "/api/readDevicesShape"
+        | "/api/readDictateShape"
+        | "/api/readVoiceAgentShape"
+        | crate::accounts::shape::ENDPOINT => full_local(path),
         /*
         CDXC:Connectors 2026-12-11 WHY:
         The Connectors Hub map is read-only and holds no secret (service names, which way each agent gets them, MCP server names and addresses without their query, headers or keys), and the user chose the map on the phone (Q1103 A), so every client may read it.

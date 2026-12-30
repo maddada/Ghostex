@@ -40,6 +40,7 @@
 //! Ways to connect, and a shared screen's settings on Remote screen. `remote-this-computer` opens
 //! this computer's window. The app draws the map and the computers itself (device_checks.rs), so
 //! here Your devices shows the saved computers as the browser does.
+use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
@@ -563,6 +564,26 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             }
             "/api/pairedDevices" => {
                 Ok(json!({ "devices": fixture.devices, "pending": fixture.pending }))
+            }
+            // As server/src/remote_access/devices_shape.rs counts them.
+            "/api/readDevicesShape" => {
+                let platforms = fixture.devices.iter().map(|d| d["platform"].as_str());
+                let phones = platforms.flatten().filter(|p| is_phone_platform(p)).count();
+                let given = &fixture.screen["permissions"];
+                let missing = ["screenRecording", "accessibility"].map(|p| given[p] == false);
+                let mac = fixture.mic_status["platform"] == "macos";
+                Ok(json!({
+                    "phones": phones,
+                    "computersLetIn": fixture.devices.len() - phones,
+                    "links": 1,
+                    "fallsBack": 0,
+                    "helperMissing": usize::from(fixture.easy_connect["binaryFound"] == false),
+                    "sshOff": usize::from(fixture.access["ssh"]["enabled"] == false),
+                    "screenAllowed": fixture.screen["approvedDevices"].as_array().map(Vec::len),
+                    "screenPermissionsMissing": missing.iter().filter(|off| **off).count(),
+                    "microphoneInstalled":
+                        usize::from(mac && fixture.mic_status["driverInstalled"] == true),
+                }))
             }
             "/api/serverLinks" => Ok(json!({
                 "links": [

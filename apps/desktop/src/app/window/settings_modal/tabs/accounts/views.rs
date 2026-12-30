@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ROW_PADDING_X, SizedButtonSize, SizedButtonVariant, settings_section, settings_sized_button,
-    tooltip_text,
+    tooltip_text, waiting_bar,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -54,6 +54,7 @@ impl AccountsTab {
         for provider in super::data::PROVIDERS {
             let tool = self.helper_tool(provider, cx);
             let reading = !self.helpers_were_read();
+            let unread = reading && self.never_read(cx);
             let name = helper_label(provider);
             let mut rows: Vec<AnyElement> = Vec::new();
             match tool {
@@ -61,11 +62,7 @@ impl AccountsTab {
                     p,
                     None,
                     None,
-                    ghostex_i18n::tr(if self.helpers.checking {
-                        "Checking…"
-                    } else {
-                        "Not read yet"
-                    }),
+                    ghostex_i18n::tr("Not read yet"),
                     None,
                     None,
                 )),
@@ -147,8 +144,14 @@ impl AccountsTab {
                         p,
                         None,
                         None,
-                        version,
-                        Some(div().child(state).into_any_element()),
+                        match unread {
+                            true => waiting_bar(p, 104.0, 18.9),
+                            false => div().child(version),
+                        },
+                        Some(match unread {
+                            true => waiting_bar(p, 72.0, 18.2).into_any_element(),
+                            false => div().child(state).into_any_element(),
+                        }),
                         Some(update),
                     ));
                     let reinstall = settings_sized_button(
@@ -209,9 +212,12 @@ impl AccountsTab {
                 p,
                 name,
                 Some(
-                    format!(
-                        "Saves and switches {} accounts on {place}.",
-                        provider_label(provider)
+                    ghostex_i18n::tr_args(
+                        "Saves and switches {agent} accounts on {place}.",
+                        &[
+                            ("agent", &provider_label(provider)),
+                            ("place", &place.to_string()),
+                        ],
                     )
                     .into(),
                 ),
@@ -252,7 +258,10 @@ impl AccountsTab {
                 label,
                 Some(
                     div()
-                        .child(format!("Settings › {}", tab.title()))
+                        .child(ghostex_i18n::tr_args(
+                            "Settings › {title}",
+                            &[("title", &tab.title())],
+                        ))
                         .into_any_element(),
                 ),
                 Some(settings_sized_button(
@@ -299,25 +308,31 @@ impl AccountsTab {
                 self.render_cliproxy_card(p, cx),
             ),
         ];
-        if let Some(data) = data {
-            let hide = self.hide_emails(cx);
-            let pane = self.pane.clone().unwrap_or(Pane::AddWizard);
-            let list = self.render_hub_list(p, data, &pane, hide, cx);
-            if !list.is_empty() {
-                sections.push((
-                    "accounts-hub-list".to_string(),
-                    v_flex()
-                        .id("accounts-hub-list")
-                        .w_full()
-                        .p(px(6.0))
-                        .rounded(px(MODAL_RADIUS_SECTION))
-                        .border_1()
-                        .border_color(hsla(p.hairline))
-                        .bg(hsla(p.raised))
-                        .children(list)
-                        .into_any_element(),
-                ));
+        let list = match data {
+            Some(data) => {
+                let hide = self.hide_emails(cx);
+                let pane = self.pane.clone().unwrap_or(Pane::AddWizard);
+                self.render_hub_list(p, data, &pane, hide, cx)
             }
+            None => match self.last_rows(super::to_come::HUBS, 0, cx) {
+                0 => Vec::new(),
+                rows => super::hubs::hub_list_to_come(p, rows),
+            },
+        };
+        if !list.is_empty() {
+            sections.push((
+                "accounts-hub-list".to_string(),
+                v_flex()
+                    .id("accounts-hub-list")
+                    .w_full()
+                    .p(px(6.0))
+                    .rounded(px(MODAL_RADIUS_SECTION))
+                    .border_1()
+                    .border_color(hsla(p.hairline))
+                    .bg(hsla(p.raised))
+                    .children(list)
+                    .into_any_element(),
+            ));
         }
         sections
     }
@@ -375,9 +390,7 @@ impl AccountsTab {
                                 .text_size(px(13.0))
                                 .line_height(px(18.0))
                                 .text_color(hsla(p.muted))
-                                .child(format!(
-                                    "For every {label} account. Chats already open keep their accounts."
-                                )),
+                                .child(ghostex_i18n::tr_args("For every {label} account. Chats already open keep their accounts.", &[("label", &label)])),
                         )
                         .child(div().max_w(px(260.0)).child(picker)),
                 )
@@ -416,11 +429,14 @@ impl AccountsTab {
             body.push(super::sign_in_code_box::waiting_line(
                 p,
                 format!("accounts-{provider}-installing"),
-                format!("Installing {name}\u{2026}"),
+                ghostex_i18n::tr_args("Installing {name}…", &[("name", &name)]),
                 if waiting {
                     "Your browser opens when it's ready.".to_string()
                 } else {
-                    format!("Then sign in to add a {label} account.")
+                    ghostex_i18n::tr_args(
+                        "Then sign in to add a {label} account.",
+                        &[("label", &label)],
+                    )
                 },
             ));
         } else if let Some((reason, _)) = &failed {
@@ -429,7 +445,10 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
-                    .child(format!("{name} didn't install. {reason}"))
+                    .child(ghostex_i18n::tr_args(
+                        "{name} didn't install. {reason}",
+                        &[("name", &name), ("reason", &reason)],
+                    ))
                     .into_any_element(),
             );
         } else {
@@ -438,8 +457,13 @@ impl AccountsTab {
                     .text_size(px(12.5))
                     .line_height(px(18.0))
                     .text_color(hsla(p.muted))
-                    .child(format!(
-                        "Ghostex needs {name} on {place} to save and switch {label} accounts."
+                    .child(ghostex_i18n::tr_args(
+                        "Ghostex needs {name} on {place} to save and switch {label} accounts.",
+                        &[
+                            ("name", &name),
+                            ("place", &place.to_string()),
+                            ("label", &label),
+                        ],
                     ))
                     .into_any_element(),
             );
@@ -464,9 +488,7 @@ impl AccountsTab {
                         div()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child(format!(
-                                "You choose the account there. {label} accounts share their chat history."
-                            )),
+                            .child(ghostex_i18n::tr_args("You choose the account there. {label} accounts share their chat history.", &[("label", &label)])),
                     )
                     .into_any_element(),
             );

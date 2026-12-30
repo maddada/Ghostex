@@ -20,6 +20,15 @@ pub(crate) struct CoordinatorBoardView {
     /// How wide the docked column was last drawn, sliding included; 0 while it is not docked.
     pub(in crate::app::native_chat) dock_drawn_width: f32,
     pub(in crate::app::native_chat) scroll: ScrollHandle,
+    /// The docked column's box at its last paint, which a row's Choices menu stays inside.
+    pub(in crate::app::native_chat) panel_bounds:
+        std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// The docked column is being drawn: the Inbox's rows take its width and its scroll, not the
+    /// chat box's (work_cards/panel_inbox.rs).
+    pub(in crate::app::native_chat) drawing_panel: std::cell::Cell<bool>,
+    /// The docked column's width this frame (unscaled), and a drag of its edge (width.rs).
+    pub(super) width: f32,
+    pub(super) width_drag: Option<WidthDrag>,
     /// The view the switch last picked here: it applies at once, before the settings file comes
     /// back with it, and on the web page, which cannot save settings, for as long as the page is open.
     view_override: Option<&'static str>,
@@ -109,6 +118,12 @@ pub(crate) struct CoordinatorBoardView {
     /// The panel's window once open, and while it opens.
     pub(in crate::app::native_chat) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(in crate::app::native_chat) dock_modal_opening: bool,
+    /// Scroll handle of the open floating Inbox card's body (`dock_ask_modal.rs`).
+    pub(in crate::app::native_chat) dock_modal_scroll: gpui::ScrollHandle,
+    /// One-shot vertical scroll position (pixels from top) to restore on the floating Inbox card
+    /// after a restart once layout computes its scrollable height.
+    pub(in crate::app::native_chat) dock_modal_restore_scroll_y:
+        std::rc::Rc<std::cell::Cell<Option<f32>>>,
     /// Read message was pressed on this Being built page, at this time: its panel opens once the
     /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
     pub(in crate::app::native_chat) being_built_asked: Option<(String, web_time::Instant)>,
@@ -169,6 +184,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(in crate::app::native_chat) ask_picks: std::collections::HashMap<String, Vec<String>>,
     /// Keyboard-focused row index in the Session Inbox (`focusSessionInbox`, arrows/Enter/E/S/Esc).
     pub(in crate::app::native_chat) inbox_focus: Option<usize>,
+    /// Scroll attempts left for that row (`scroll_into_view`).
+    pub(in crate::app::native_chat) inbox_focus_tries: std::rc::Rc<std::cell::Cell<u8>>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(in crate::app::native_chat) inbox_focus_handle: Option<gpui::FocusHandle>,
     /// The quoted picture whose card shows, whether above its pill, and the wait before it does (request_words.rs).
@@ -439,8 +456,8 @@ impl NativeChatView {
     ) {
         let page = &command["page"];
         if let Some(url) = page["url"].as_str().filter(|url| !url.is_empty()) {
-            // A page is a jump like any other: the board closes first (`invoke_board_jump`).
-            self.close_board_for_jump(cx);
+            // A page is a jump like any other (`invoke_board_jump`).
+            self.close_board_over_chat(cx);
             self.open_page_card(
                 url.to_string(),
                 text(page, "title"),
@@ -458,21 +475,22 @@ impl NativeChatView {
     }
 
     /// Runs a board click. One that jumps into a chat (a question or page chip, a card's question
-    /// or page, a thread row that opens its chat) closes the board first, whichever way it is
-    /// showing (docked, the floating card, the columns), so the chat is visible at the target.
-    /// Everything that stays on the board (a drag, Done, the ×, a menu) keeps it open.
+    /// or page, a thread row that opens its chat) first closes a board that lies over the chat (the
+    /// floating card, the columns), so the chat is visible at the target. The docked panel covers
+    /// nothing and stays.
     ///
-    /// CDXC:Coordinators 2026-11-09 DECISION:
-    /// User: "when i click in the board to jump to a question please close the board".
+    /// CDXC:Coordinators 2026-12-30 DECISION:
+    /// User, of the Work panel beside the chat: "why does work collapse when i click on one of
+    /// them? keep it open". Only its ×, the header's Work button, Session details and the chat's
+    /// Inbox bar close the docked panel. Supersedes, for the docked panel, 2026-11-09's "when i click in the board to jump to a question please close the board", which still holds for the card and the columns.
     pub(super) fn invoke_board_jump(&mut self, action: Value, cx: &mut Context<Self>) {
         if board_action_jumps(&action) {
-            self.close_board_for_jump(cx);
+            self.close_board_over_chat(cx);
         }
         self.invoke(action, cx);
     }
 
-    fn close_board_for_jump(&mut self, cx: &mut Context<Self>) {
-        self.board.open = false;
+    fn close_board_over_chat(&mut self, cx: &mut Context<Self>) {
         self.close_pill_menu(cx);
         cx.notify();
     }
@@ -544,10 +562,19 @@ impl CoordinatorBoardDockHost {
 }
 
 impl Render for CoordinatorBoardDockHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match self.chat.upgrade() {
-            Some(chat) => chat.update(cx, |chat, cx| chat.render_coordinator_board_dock_body(cx)),
-            None => div().into_any_element(),
-        }
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(chat) = self.chat.upgrade() else {
+            return div().into_any_element();
+        };
+        chat.update(cx, |chat, cx| {
+            chat.board.drawing_panel.set(true);
+            let body = chat.render_coordinator_board_dock_body(cx);
+            chat.board.drawing_panel.set(false);
+            // An Inbox fold in it moves on this view's frames.
+            if chat.disclosure_motion.borrow().running() {
+                window.request_animation_frame();
+            }
+            body
+        })
     }
 }

@@ -20,13 +20,15 @@ use gpui_component::h_flex;
 
 /// CDXC:DesignSystem 2026-09-08 DECISION:
 /// User: replace dropdowns that usually have lots of items with the wider, rounded Sessions dropdown with search at the top.
-/// The trigger and, while open, the searchable dropdown of `options`.
+/// The trigger and, while open, the searchable dropdown of `options`. Their labels are names and
+/// stay as they are, but for the one whose value is `ours`: those are words of ours.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn searchable_select<V: SettingsPage>(
     page: &mut V,
     p: &SettingsPalette,
     id: &'static str,
     options: &[SettingOption],
+    ours: Option<&str>,
     value: &str,
     state: fn(&mut V) -> &mut DropdownState,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
@@ -34,8 +36,12 @@ pub(crate) fn searchable_select<V: SettingsPage>(
     cx: &mut Context<V>,
 ) -> AnyElement {
     let selected = options.iter().position(|option| option.value == value);
+    let shown = |option: &SettingOption| match ours == Some(option.value.as_str()) {
+        true => ghostex_i18n::tr(&option.label).to_string(),
+        false => option.label.clone(),
+    };
     let label = selected
-        .map(|index| options[index].label.clone())
+        .map(|index| shown(&options[index]))
         .unwrap_or_else(|| value.to_string());
     let (open, bounds) = {
         let dropdown = state(page);
@@ -85,8 +91,12 @@ pub(crate) fn searchable_select<V: SettingsPage>(
         let query = state(page).query(cx);
         let kept: Vec<(String, String)> = options
             .iter()
-            .filter(|option| modal_select_filter_matches(&query, &option.label))
-            .map(|option| (option.value.clone(), option.label.clone()))
+            .map(|option| (option, shown(option)))
+            .filter(|(option, label)| {
+                modal_select_filter_matches(&query, label)
+                    || modal_select_filter_matches(&query, &option.label)
+            })
+            .map(|(option, label)| (option.value.clone(), label))
             .collect();
         let rows: Vec<DropdownRow> = kept
             .iter()
@@ -135,12 +145,15 @@ pub(crate) fn searchable_select_field<V: SettingsPage>(
     spec: RowSpec,
     on_reset: Option<PageAction<V>>,
     options: &[SettingOption],
+    ours: Option<&str>,
     value: &str,
     state: fn(&mut V) -> &mut DropdownState,
     on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let control = searchable_select(page, p, id, options, value, state, on_change, window, cx);
+    let control = searchable_select(
+        page, p, id, options, ours, value, state, on_change, window, cx,
+    );
     setting_row(p, id, spec, on_reset, control, cx)
 }

@@ -14,8 +14,8 @@ use super::super::super::store::store_gxserver_rpc;
 use super::items::{ProjectItem, parent_of};
 use super::own_values::save_for_project_label;
 use super::value_row::{
-    EditRow, RowControls, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action,
-    row_button, save_button, value_row_until_read,
+    EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action, row_button,
+    save_button, to_come, value_row, value_row_to_come,
 };
 use super::{PAGE, ProjectsTab};
 use gpui::{AnyElement, Context, SharedString, Window};
@@ -67,6 +67,14 @@ impl LinearKeys {
 
     pub(super) fn unread(&self) -> bool {
         self.keys.is_none()
+    }
+
+    pub(super) fn failed(&self) -> bool {
+        self.failed
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        self.reading
     }
 
     /// Takes a read of the keys. Known ones make way when this visit never could read them.
@@ -332,31 +340,10 @@ impl ProjectsTab {
             return self.linear_key_edit(p, project, several, &key, shared, window, cx);
         }
         let own = self.has_own_linear_key(&project_id);
+        // Also when they couldn't be read: the line under the project's name says so.
+        let coming = self.linear.unread();
         let mut controls = Vec::new();
-        let mut may_come: Vec<RowControls> = Vec::new();
-        let (value, state) = if self.linear.keys.is_none() {
-            if self.linear.failed {
-                controls.push(row_button(
-                    p,
-                    format!("{key}-again"),
-                    "Try again",
-                    self.linear.reading,
-                    |tab, _window, cx| {
-                        tab.read_linear_keys(cx);
-                        cx.notify();
-                    },
-                    cx,
-                ));
-                ("Ghostex couldn't read your keys".to_string(), None)
-            } else {
-                for (state, label) in [(None, "Add key"), (Some(ValueState::Shared), "Change")] {
-                    let id = format!("{key}-room");
-                    let button = row_button(p, id, label, false, |_, _, _| {}, cx);
-                    may_come.push((state, vec![button]));
-                }
-                (String::new(), None)
-            }
-        } else if own {
+        let (value, state) = if own {
             let line = match self.linear.accounts.get(&project_id) {
                 Some(account) => account.clone(),
                 None => "This project's own key".to_string(),
@@ -370,51 +357,51 @@ impl ProjectsTab {
                 None,
             )
         };
-        if self.linear.keys.is_some() {
-            let read = self.linear.own_keys && self.linear.names_read;
-            let waiting = self.wait.off(read, false, cx);
-            if own {
-                let project_id = project_id.clone();
-                controls.push(row_button(
-                    p,
-                    format!("{key}-put-back"),
-                    if shared.is_some() {
-                        "Put back"
-                    } else {
-                        "Remove"
-                    },
-                    waiting,
-                    move |tab, _window, cx| tab.remove_own_linear_key(project_id.clone(), cx),
-                    cx,
-                ));
-            }
-            let owner = key.clone();
+        let read = self.linear.own_keys && self.linear.names_read;
+        let waiting = self.wait.off(read, false, cx);
+        if own {
+            let project_id = project_id.clone();
             controls.push(row_button(
                 p,
-                format!("{key}-change"),
-                if own || shared.is_some() {
-                    "Change"
+                format!("{key}-put-back"),
+                if shared.is_some() {
+                    "Put back"
                 } else {
-                    "Add key"
+                    "Remove"
                 },
                 waiting,
-                move |tab, _window, cx| tab.open_text(&owner, String::new(), cx),
+                move |tab, _window, cx| tab.remove_own_linear_key(project_id.clone(), cx),
                 cx,
             ));
         }
-        value_row_until_read(
+        let owner = key.clone();
+        let change = row_button(
             p,
-            ValueRow {
-                key: key.into(),
-                label: LABEL.into(),
-                help: Some(HELP.into()),
-                value: ghostex_i18n::tr(&value).to_string(),
-                full: None,
-                state,
-                controls,
+            format!("{key}-change"),
+            if own || shared.is_some() {
+                "Change"
+            } else {
+                "Add key"
             },
-            may_come,
-        )
+            waiting,
+            move |tab, _window, cx| tab.open_text(&owner, String::new(), cx),
+            cx,
+        );
+        controls.push(if coming { to_come(p, change) } else { change });
+        let row = ValueRow {
+            key: key.into(),
+            label: LABEL.into(),
+            help: Some(HELP.into()),
+            value: ghostex_i18n::tr(&value).to_string(),
+            full: None,
+            state,
+            controls,
+        };
+        if coming {
+            value_row_to_come(p, row, None)
+        } else {
+            value_row(p, row)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

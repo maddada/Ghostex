@@ -1,5 +1,5 @@
 //! Grok Build's non-interactive plan report. No session id, prompt or login command.
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use serde_json::Value;
 
@@ -13,7 +13,47 @@ use crate::managed_tools::run::{job_path, output_within, Unfinished};
 /// GitHub #1608: Grok Build 2.0.21 [unified] can report a quota without a
 /// sign-in in either legacy scope. An explicit sign-out must not resurrect a
 /// different legacy login, and a transient failure must keep the last reading.
-pub(super) fn read() -> Result<Option<Reading>, Failure> {
+///
+/// `folder` is the Grok folder of one saved account (accounts/grok_homes.rs); `None` reads the
+/// folder gxserver's own environment names.
+pub(super) fn read(folder: Option<&Path>) -> Result<Option<Reading>, Failure> {
+    let Some(command) = command(&["usage", "--json"], folder) else {
+        return Ok(None);
+    };
+    let output = match output_within(command, Duration::from_secs(10)) {
+        Ok(output) => output,
+        // Resolution succeeded. A broken interpreter or an inaccessible binary
+        // says nothing about the CLI's login, even when no legacy file exists.
+        Err(Unfinished::Start) => {
+            return Err(Failure::Unavailable(
+                "Ghostex couldn't start Grok Build. Check the installation and try again.".into(),
+            ))
+        }
+        Err(Unfinished::TimedOut(_)) => {
+            return Err(Failure::Unavailable(
+                "Grok Build took too long to report usage. Try again shortly.".into(),
+            ))
+        }
+    };
+
+    parse(output.status.success(), &output.stdout, &output.stderr)
+}
+
+/// Whether Grok Build says `folder` is signed in (`grok models`, which renews a token that ran
+/// out); `None` when it could not say.
+pub(super) fn signed_in(folder: &Path) -> Option<bool> {
+    let output =
+        output_within(command(&["models"], Some(folder))?, Duration::from_secs(20)).ok()?;
+    let text = format!("{}\n{}", output.stdout, output.stderr).to_ascii_lowercase();
+    if text.contains("not authenticated") {
+        Some(false)
+    } else {
+        output.status.success().then_some(true)
+    }
+}
+
+/// The installed Grok Build with `args`, outside any project; `None` when it isn't installed.
+fn command(args: &[&str], folder: Option<&Path>) -> Option<std::process::Command> {
     let home = crate::resume_lookup::home_dir();
     let program = crate::agent_cli::catalog::CATALOG
         .iter()
@@ -24,16 +64,13 @@ pub(super) fn read() -> Result<Option<Reading>, Failure> {
                 &agent.install_dirs(&home),
                 &home,
             )
-        });
-    let Some(program) = program else {
-        return Ok(None);
-    };
+        })?;
 
     // Use the same installed CLI as Settings, outside any project. Do not pass
     // gxserver's credentials, agent API keys or a Ghostex session to the probe.
     let mut command = crate::platform::process::background_command(program);
     command
-        .args(["usage", "--json"])
+        .args(args)
         .current_dir(&home)
         .env_clear()
         .env("HOME", &home)
@@ -82,23 +119,12 @@ pub(super) fn read() -> Result<Option<Reading>, Failure> {
     command
         .env("USERPROFILE", &home)
         .env("NoDefaultCurrentDirectoryInExePath", "1");
-    let output = match output_within(command, Duration::from_secs(10)) {
-        Ok(output) => output,
-        // Resolution succeeded. A broken interpreter or an inaccessible binary
-        // says nothing about the CLI's login, even when no legacy file exists.
-        Err(Unfinished::Start) => {
-            return Err(Failure::Unavailable(
-                "Ghostex couldn't start Grok Build. Check the installation and try again.".into(),
-            ))
-        }
-        Err(Unfinished::TimedOut(_)) => {
-            return Err(Failure::Unavailable(
-                "Grok Build took too long to report usage. Try again shortly.".into(),
-            ))
-        }
-    };
-
-    parse(output.status.success(), &output.stdout, &output.stderr)
+    let own = super::grok_home();
+    let inherited = std::env::var_os("GROK_HOME").is_some();
+    if let Some(folder) = folder.or(inherited.then_some(own.as_path())) {
+        command.env("GROK_HOME", folder);
+    }
+    Some(command)
 }
 
 fn parse(success: bool, stdout: &str, stderr: &str) -> Result<Option<Reading>, Failure> {

@@ -22,6 +22,9 @@ pub struct LauncherAgent {
     /// The HUD's `cliMissing`: gxserver found no CLI for this built-in agent on its computer.
     /// False when it is installed or the check can't tell (a custom command, an older gxserver).
     pub cli_missing: bool,
+    /// The HUD's `grokAccounts`: Grok Build has several accounts there. One sign-in, or an older
+    /// gxserver, offers nothing to choose.
+    pub grok_accounts: bool,
 }
 
 impl LauncherAgent {
@@ -31,6 +34,7 @@ impl LauncherAgent {
             return None;
         }
         super::account_provider(&self.agent_id, self.icon.as_deref())
+            .filter(|provider| *provider != "grok" || self.grok_accounts)
     }
 }
 
@@ -105,6 +109,18 @@ pub struct MenuHost {
 }
 
 impl MenuHost {
+    /// Whether the computer of `group_id`'s project keeps several Grok Build accounts.
+    pub fn grok_accounts(&self, group_id: &str) -> bool {
+        let remote = ProjectKey::parse_sidebar_group_id(group_id)
+            .is_some_and(|project| project.machine.remote_id().is_some());
+        let agents = match self.remote_launcher_for_group(group_id) {
+            Some(launcher) => &launcher.agents,
+            None if remote => return false,
+            None => &self.agents,
+        };
+        agents.iter().any(|agent| agent.grok_accounts)
+    }
+
     /// The host a menu of `group_id`'s project reads: this one for a project of this computer, and
     /// for a project on another computer this one with that computer's own agents and default.
     /// A computer whose HUD has not been read yet offers no agents rather than this computer's.

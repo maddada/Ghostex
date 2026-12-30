@@ -256,6 +256,7 @@ impl GhostexGpuiApp {
                 extension_projects: HashMap::new(),
                 extension_session_details: HashMap::new(),
                 extensions_refresh_in_flight: false,
+                extensions_refresh_again: false,
                 extensions_refreshed_at: None,
                 titlebar_accounts: Vec::new(),
                 titlebar_limits_order: None,
@@ -263,6 +264,8 @@ impl GhostexGpuiApp {
                 titlebar_accounts_revision: 0,
                 updater_started: false,
                 update_checking: false,
+                downgrade: Default::default(),
+                whats_new_picture: None,
                 update_available: false,
                 update_downloading: false,
                 update_download_progress: None,
@@ -322,6 +325,10 @@ impl GhostexGpuiApp {
                 library_takeover: None,
                 achievements_takeover: None,
                 live_pages_takeover: None,
+                #[cfg(not(ghostex_web))]
+                pending_open_reading_restore: None,
+                #[cfg(not(ghostex_web))]
+                pending_inbox_run_ui_restore: None,
                 sidebar_rail: crate::app::sidebar_rail::SidebarRailState::restored(
                     shell_layout_state.sidebar_rail_pinned_open,
                 ),
@@ -734,6 +741,8 @@ impl GhostexGpuiApp {
             this.sync_gpui_keep_awake_automation_from_settings(&settings_snapshot, cx);
             if lead {
                 this.reconcile_gpui_gxserver_agent_settings_in_background(cx);
+                #[cfg(not(ghostex_web))]
+                this.start_reopen_open_reading(cx);
                 #[cfg(all(unix, any(debug_assertions, feature = "freeze-detector")))]
                 crate::app::islands::control::listen(window, cx);
             }

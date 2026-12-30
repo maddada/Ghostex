@@ -136,7 +136,7 @@ pub(super) struct Pictures {
     /// When a picture wants to be replaced.
     due: Option<Duration>,
     /// Draws the strip again although nothing moves (`draw_again_in`).
-    again: Option<Task<()>>,
+    pub(super) again: Option<Task<()>>,
     watched: HashMap<ContentId, (EntityId, Subscription)>,
     bars: BarPictures,
 }
@@ -422,23 +422,5 @@ impl Pictures {
             }
         });
         self.watched.insert(id, (view, watch));
-    }
-}
-
-impl IslandsStage {
-    /// Unless it will be sooner already.
-    pub(super) fn draw_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
-        let mut pictures = self.pictures.borrow_mut();
-        if pictures.again.is_some() {
-            return;
-        }
-        let timer = cx.background_executor().timer(wait);
-        pictures.again = Some(cx.spawn(async move |stage, cx| {
-            timer.await;
-            let _ = stage.update(cx, |stage, cx| {
-                stage.pictures.borrow_mut().again = None;
-                cx.notify();
-            });
-        }));
     }
 }
