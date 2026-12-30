@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use super::super::super::super::native_modal_kit::hsla;
 use super::super::super::fields::{
     SizedButtonSize, SizedButtonVariant, is_long_value, settings_sized_button, short_version,
-    tooltip_text,
+    skeleton, tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -263,6 +263,13 @@ impl ExtensionsTab {
             Some(version) if installed => format!("Extension \u{b7} {version}"),
             _ => "Extension \u{b7} Downloaded when installed".to_string(),
         };
+        // Whether it is installed isn't known yet.
+        let unread = component.is_null() && self.collab_card.error.is_none();
+        let control = if unread {
+            skeleton(p, control).into_any_element()
+        } else {
+            control
+        };
         if let Some(update) = update.as_deref().filter(|update| is_long_value(update)) {
             meta.push_str(&format!(" \u{b7} Update {update}"));
         }
@@ -282,7 +289,7 @@ impl ExtensionsTab {
                 status: None,
                 actions,
                 editing: false,
-                enabled: installed,
+                enabled: installed || unread,
                 dragging: false,
                 open: None,
                 source_url: None,
