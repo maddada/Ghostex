@@ -153,17 +153,19 @@ pub(in crate::visual_pages) fn replace_pictures(
             });
             let value = &tag.value_spans[place];
             out.push_str(&html[at..value.start]);
-            out.push_str(&address);
-            // Right behind the closing quote; a stored page's values all have one.
             at = value.end;
-            if !more.is_empty() {
-                let quote = html[at..]
-                    .find(['"', '\''])
-                    .map_or(at, |quote| at + quote + 1);
-                out.push_str(&html[at..quote]);
-                out.push_str(&more);
-                at = quote;
+            // An agent's own HTML can have a value without quotes: it gets them here, since an empty
+            // one would take the next attribute for its value.
+            let bytes = html.as_bytes();
+            let quote = bytes[value.start - 1];
+            if matches!(quote, b'"' | b'\'') && bytes.get(at) == Some(&quote) {
+                out.push_str(&address);
+                at += 1;
+                out.push(char::from(quote));
+            } else {
+                out.push_str(&format!("\"{address}\""));
             }
+            out.push_str(&more);
         }
     }
     out.push_str(&html[at..]);
@@ -314,4 +316,31 @@ pub(in crate::visual_pages) fn local_film(address: &str, most: u64) -> Result<Ve
         return Err(Missing::TooBig);
     }
     std::fs::read(file).map_err(|_| Missing::Gone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two pictures without quotes and a quote further on once ended the online copy.
+    #[test]
+    fn pictures_written_without_quotes_are_replaced_too() {
+        let address = |digit: &str| format!("/visual/video/{}/stream", digit.repeat(32));
+        let (one, two) = (address("1"), address("2"));
+        let html = format!(
+            "<img src={one} alt=a><img alt=b data-gx-full={two}><p title=\"it's\">x</p><img src='{one}' alt=c>"
+        );
+        let online = replace_pictures(&html, |address, waits| {
+            Some((
+                format!("new{}", &address[14..15]),
+                format!(" data-n=\"{waits}\""),
+            ))
+        });
+        assert_eq!(
+            online,
+            "<img src=\"new1\" data-n=\"false\" alt=a><img alt=b data-gx-full=\"new2\" data-n=\"true\"><p title=\"it's\">x</p><img src='new1' data-n=\"false\" alt=c>"
+        );
+        let gone = replace_pictures(&html, |_, _| None);
+        assert!(gone.contains("data-gx-full=\"\">") && gone.contains("src=\"data:,\" alt=a"));
+    }
 }
