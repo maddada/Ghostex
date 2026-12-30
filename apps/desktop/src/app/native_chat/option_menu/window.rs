@@ -49,8 +49,11 @@ fn watch_pointer_presses() {
 ///
 /// CDXC:SessionChat 2026-10-30 WHY:
 /// User: "the pop up that appears when i click on reply goes away right away i cant type in it". GPUI's `activate_window` only queues `makeKeyAndOrderFront`, so the main window took key status from the Reply popover a moment after it opened, and a popover closes on key loss. Only macOS queues it that way, which is why the GPUI web build never showed this.
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// Closing the chat's ⋯ menu also queued `activate_window` on the main window before running `maximizeComposer` (async `SetActiveWindow`/`SetFocus` on Windows, `makeKeyAndOrderFront` on macOS, `_NET_ACTIVE_WINDOW` on Linux X11), which took keyboard focus back from `MaximizedComposer` after it opened so typing was lost until a click.
 fn row_opens_key_window(command: &Value) -> bool {
     command["type"] == "replyToSelection"
+        || (command["type"] == "composerHost" && command["action"] == "maximizeComposer")
 }
 
 /// How far (unscaled) a small button reaches above and below a press on it.
@@ -1623,6 +1626,18 @@ mod tests {
     fn reply_row_leaves_key_status_for_its_popover() {
         assert!(row_opens_key_window(
             &json!({"type":"replyToSelection","quote":"> words\n\n"})
+        ));
+    }
+
+    /// Maximize chat box opens `MaximizedComposer`, so closing the menu must not re-activate the
+    /// main window over it.
+    #[test]
+    fn maximize_composer_row_leaves_key_status_for_its_window() {
+        assert!(row_opens_key_window(
+            &json!({"type":"composerHost","action":"maximizeComposer"})
+        ));
+        assert!(!row_opens_key_window(
+            &json!({"type":"composerHost","action":"filesLinks"})
         ));
     }
 
