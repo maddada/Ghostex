@@ -51,10 +51,17 @@ thread_local! {
     /// A row that is gone keeps its last one, so the notice about it stays where it was.
     static SIDEBAR_ROWS: RefCell<HashMap<WindowId, HashMap<String, Bounds<Pixels>>>> =
         RefCell::new(HashMap::new());
-    /// What each view drew when it last drew: chats, and views that draw chats themselves, each
-    /// with how far from its own place it was shown (`begin_toast_frame`).
-    static DRAWN: RefCell<HashMap<EntityId, Vec<(EntityId, gpui::Point<Pixels>)>>> =
-        RefCell::new(HashMap::new());
+    /// What each view drew when it last drew (`begin_toast_frame`).
+    static DRAWN: RefCell<HashMap<EntityId, Vec<(EntityId, Shown)>>> = RefCell::new(HashMap::new());
+}
+
+/// Where a chat, or a view that draws chats itself, was drawn.
+#[derive(Clone, Copy)]
+struct Shown {
+    /// How far from its own place.
+    moved: gpui::Point<Pixels>,
+    /// The part of the window it can be seen in.
+    clip: Bounds<Pixels>,
 }
 
 /// A chat row the sidebar laid out at `bounds`.
@@ -138,10 +145,11 @@ pub(crate) fn drawn_marker(what: EntityId, moved: gpui::Point<Pixels>) -> impl I
     canvas(
         move |_, window, _| {
             let by = window.current_view();
+            let clip = window.content_mask().bounds;
             DRAWN.with_borrow_mut(|drawn| {
                 let drawn = drawn.entry(by).or_default();
                 drawn.retain(|(known, _)| *known != what);
-                drawn.push((what, moved));
+                drawn.push((what, Shown { moved, clip }));
             });
         },
         |_, _, _, _| {},
@@ -150,13 +158,13 @@ pub(crate) fn drawn_marker(what: EntityId, moved: gpui::Point<Pixels>) -> impl I
     .size_0()
 }
 
-/// How far from its own place `chat` is shown in the frame of the window whose root is `root`, or
-/// `None` when it isn't in it.
-fn chat_drawn(root: EntityId, chat: EntityId) -> Option<gpui::Point<Pixels>> {
+/// Where `chat` is shown in the frame of the window whose root is `root`, or `None` when it isn't in
+/// it.
+fn chat_drawn(root: EntityId, chat: EntityId) -> Option<Shown> {
     DRAWN.with_borrow(|drawn| {
         let shown_by = |view: EntityId| {
             let shown = drawn.get(&view)?.iter().find(|(what, _)| *what == chat);
-            shown.map(|(_, moved)| *moved)
+            shown.map(|(_, shown)| *shown)
         };
         shown_by(root).or_else(|| {
             drawn
@@ -167,6 +175,22 @@ fn chat_drawn(root: EntityId, chat: EntityId) -> Option<gpui::Point<Pixels>> {
     })
 }
 
+/// How wide a toast above a chat whose controls are `controls` wide is, at most.
+fn width_above(controls: Pixels) -> Pixels {
+    (controls - px(32.0)).min(px(GPUI_APP_TOAST_WIDTH))
+}
+
+/// Whether a toast above `controls` stays in `clip`, the part of the chat that is in view.
+///
+/// CDXC:AppModal 2026-12-30 WHY:
+/// Ghostex Flow leaves a slice of the panes beside the ones in view. A chat that opened a view and
+/// went out of view that way still had its toast, which then lay over the sidebar.
+fn room_above(controls: Bounds<Pixels>, clip: Bounds<Pixels>) -> bool {
+    let half = width_above(controls.size.width) / 2.0;
+    let middle = controls.center().x;
+    middle - half >= clip.left() && middle + half <= clip.right()
+}
+
 /// The toast stacks of one window and what they sit next to.
 pub(crate) struct ToastPlacement {
     /// The stack above a chat's controls.
@@ -175,7 +199,7 @@ pub(crate) struct ToastPlacement {
     pub(crate) beside: Option<BesideSidebar>,
     /// The chats whose controls the main stack may sit above, best first after the ones its toasts
     /// came from and the one it already sits above. Only a chat in this frame counts
-    /// (`drawn_marker`).
+    /// (`drawn_marker`), with room for a toast in the part of it that is in view (`room_above`).
     pub(crate) chats: Vec<gpui::Entity<NativeChatView>>,
 }
 
@@ -522,9 +546,9 @@ impl ToastPlacement {
             let mut chats = came_from.iter().chain(stays).chain(&self.chats);
             let root = window.current_view();
             let (chat, controls) = chats.find_map(|chat| {
-                let moved = chat_drawn(root, chat.entity_id())?;
-                let controls = chat.read(cx).toast_anchor_bounds()?;
-                Some((chat.entity_id(), controls + moved))
+                let shown = chat_drawn(root, chat.entity_id())?;
+                let controls = chat.read(cx).toast_anchor_bounds()? + shown.moved;
+                room_above(controls, shown.clip).then_some((chat.entity_id(), controls))
             })?;
             stack.above.set(Some(chat));
             Some(controls)
@@ -534,7 +558,7 @@ impl ToastPlacement {
             Some(controls) => (
                 controls.center().x,
                 controls.top() - px(2.0),
-                controls.size.width - px(32.0),
+                width_above(controls.size.width),
             ),
             None => (
                 area.center().x,
