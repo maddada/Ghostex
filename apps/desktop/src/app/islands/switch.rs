@@ -259,6 +259,7 @@ impl GhostexGpuiApp {
             if let Some(session) = self.islands_focused_session().cloned() {
                 self.gx_store_space_stays_for(&session);
             }
+            self.show_whats_new_once(cx);
         } else {
             self.islands_rest(cx);
             self.islands_reconcile(cx);
