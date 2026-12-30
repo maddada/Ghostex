@@ -173,6 +173,57 @@ pub(super) fn text_press(id: String, light: bool) -> gpui::Stateful<gpui::Div> {
         .focus(move |style| style.bg(shade))
 }
 
+const ARROW_ROOM: char = '\u{a0}';
+
+/// `words` with room for a [`more_arrow`] after them. The spaces don't break, so the arrow never
+/// stands alone on a line.
+pub(super) fn more_room(words: &str) -> String {
+    let room = std::iter::repeat_n(ARROW_ROOM, 5);
+    words.chars().chain(room).collect()
+}
+
+/// The small arrow after a toast's cut `text`, in the room [`more_room`] left: down, and up while
+/// the toast is open. A picture only, the click lands on [`text_press`].
+pub(super) fn more_arrow(
+    text: gpui::TextLayout,
+    open: bool,
+    colors: &GpuiAppToastColors,
+) -> AnyElement {
+    let ink = colors.title.opacity(0.8);
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let words = text.text();
+            let end = words.trim_end_matches(ARROW_ROOM).len();
+            let Some(at) = text.position_for_index(end) else {
+                return;
+            };
+            let size = px(12.0);
+            let top = (text.line_height() - size) / 2.0 + px(1.0);
+            let bounds = gpui::Bounds::new(at + gpui::point(px(3.0), top), gpui::size(size, size));
+            let mut turn = gpui::TransformationMatrix::unit();
+            if open {
+                let middle = bounds.center().scale(window.scale_factor());
+                turn = turn
+                    .translate(middle)
+                    .rotate(gpui::percentage(0.5).into())
+                    .translate(middle.map(|side| side * -1.0));
+            }
+            let _ = window.paint_svg(
+                bounds,
+                "files-view/l-chevron-down-275.svg".into(),
+                None,
+                turn,
+                ink,
+                cx,
+            );
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 /// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
 pub(super) fn toast_word(
     id: impl Into<gpui::ElementId>,

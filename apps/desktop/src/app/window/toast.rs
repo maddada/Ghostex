@@ -16,8 +16,8 @@ pub(crate) use card::{
     standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
-    behind_divider, one_line, open_toast_row, text_press, toast_detail_line, toast_dot, toast_row,
-    toast_surface, toast_title_line, toast_word, toast_word_over,
+    behind_divider, more_arrow, more_room, one_line, open_toast_row, text_press, toast_detail_line,
+    toast_dot, toast_row, toast_surface, toast_title_line, toast_word, toast_word_over,
 };
 
 pub(crate) use placement::{
@@ -732,8 +732,9 @@ pub(crate) struct GpuiAppToastWindow {
     drawn_in: Option<gpui::WindowId>,
     /// The toasts opened to their whole text, the last opened one at the end.
     open: Vec<String>,
-    /// The toasts whose text was cut when they were drawn closed.
-    cut: std::collections::HashSet<String>,
+    /// The toasts whose text was cut when they were drawn closed, and which line has the arrow: the
+    /// last one that was cut, 0 for the title and 1 for the detail.
+    cut: std::collections::HashMap<String, usize>,
     /// The stack is only measured, with every toast closed (`ToastPlacement::closed_height`).
     measured_closed: std::cell::Cell<bool>,
     /// Escape closes an open toast, for as long as there is one.
@@ -772,7 +773,7 @@ impl GpuiAppToastWindow {
         let toasts = &self.toasts;
         let there = |id: &String| toasts.iter().any(|toast| toast.id == *id);
         self.open.retain(there);
-        self.cut.retain(there);
+        self.cut.retain(|id, _| there(id));
         self.keyboard.texts.retain(|id, _| there(id));
         if self.open.is_empty() {
             self.escape = None;
@@ -783,7 +784,7 @@ impl GpuiAppToastWindow {
     /// Opens the toast to its whole text, or closes it.
     ///
     /// CDXC:AppModal 2026-12-30 DECISION:
-    /// User: "right now it expands without me clicking anything. It looks ugly how it's expanding by itself." A round button beside the × was tried first: "I hate the button to expand let's please just lightly indicate that clicking on the text will expand it when we hover (if there's something to expand". So where text is cut, the lines have a faint shade under the pointer and a click on them opens the toast. An open toast stays, grows downwards, and closes with another click or Escape.
+    /// User: "right now it expands without me clicking anything. It looks ugly how it's expanding by itself." A round button beside the × was tried first: "I hate the button to expand let's please just lightly indicate that clicking on the text will expand it when we hover (if there's something to expand". So where text is cut, the lines have a faint shade under the pointer and a click on them opens the toast. Then "i want stuff that indicates without hovering on them": a small arrow follows the cut text all the time, and turns over while the toast is open. It is part of the text, no button. An open toast stays, grows downwards, and closes with another click or Escape.
     fn set_open(&mut self, toast_id: &str, open: bool, cx: &mut gpui::Context<Self>) {
         self.open.retain(|id| id != toast_id);
         if open {
@@ -819,12 +820,12 @@ impl GpuiAppToastWindow {
         cx.notify();
     }
 
-    fn note_cut(&mut self, toast_id: &str, cut: bool, cx: &mut gpui::Context<Self>) {
-        if cut == self.cut.contains(toast_id) {
+    fn note_cut(&mut self, toast_id: &str, line: Option<usize>, cx: &mut gpui::Context<Self>) {
+        if line == self.cut.get(toast_id).copied() {
             return;
         }
-        if cut {
-            self.cut.insert(toast_id.to_string());
+        if let Some(line) = line {
+            self.cut.insert(toast_id.to_string(), line);
         } else {
             self.cut.remove(toast_id);
         }
@@ -1090,7 +1091,7 @@ impl Render for GpuiAppToastWindow {
                 self.tell_hold(cx);
             }
         }
-        for id in self.cut.iter().chain(&self.open) {
+        for id in self.cut.keys().chain(&self.open) {
             if !self.keyboard.texts.contains_key(id) {
                 let text = cx.focus_handle().tab_index(0).tab_stop(true);
                 self.keyboard.texts.insert(id.clone(), text);
@@ -1197,20 +1198,37 @@ impl Render for GpuiAppToastWindow {
                                 }
                                 _ => None,
                             };
+                            let arrow_line = self.cut.get(&toast.id).copied();
                             let mut texts = Vec::new();
-                            let mut text = |words: String| {
+                            let mut text = |line: gpui::Div, words: String, from_start: bool| {
+                                let arrow = arrow_line == Some(texts.len());
+                                let (line, words) = match (arrow, open || from_start) {
+                                    (false, _) => (line, words),
+                                    (true, true) => (line, more_room(&words)),
+                                    (true, false) => {
+                                        let end =
+                                            gpui::TextOverflow::Truncate(more_room("…").into());
+                                        (line.text_overflow(end), words)
+                                    }
+                                };
                                 let text = gpui::StyledText::new(words.clone());
-                                texts.push((text.layout().clone(), words));
-                                text
+                                let layout = text.layout().clone();
+                                texts.push((layout.clone(), words));
+                                line.child(text).when(arrow, |line| {
+                                    line.child(more_arrow(layout, open, &colors))
+                                })
                             };
-                            let title = line(toast_title_line(&colors)).child(text(
+                            let title = text(
+                                line(toast_title_line(&colors)),
                                 crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
                                     &toast.title,
                                 )),
-                            ));
+                                false,
+                            );
                             let detail = description.map(|description| {
                                 let detail = toast_detail_line(&colors);
-                                let detail = if truncate_description_from_start && !open {
+                                let from_start = truncate_description_from_start && !open;
+                                let detail = if from_start {
                                     detail
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -1218,9 +1236,9 @@ impl Render for GpuiAppToastWindow {
                                 } else {
                                     line(detail)
                                 };
-                                detail.child(text(description))
+                                text(detail, description, from_start)
                             });
-                            let press = (open || self.cut.contains(&toast.id))
+                            let press = (open || self.cut.contains_key(&toast.id))
                                 .then(|| self.render_text_press(&toast.id, open, light, cx));
                             if open && let Some(press) = press {
                                 let most = window.viewport_size().height * 0.6;
@@ -1233,7 +1251,7 @@ impl Render for GpuiAppToastWindow {
                             let seen = gpui::canvas(
                                 move |_, _, cx| {
                                     let cut = (texts.iter())
-                                        .any(|(layout, words)| layout.text() != *words);
+                                        .rposition(|(layout, words)| layout.text() != *words);
                                     cx.defer(move |cx| {
                                         view.update(cx, |this, cx| this.note_cut(&id, cut, cx));
                                     });
