@@ -159,6 +159,26 @@ impl AppImageInstall {
             data_dir: install_dir.parent()?.to_path_buf(),
         })
     }
+
+    pub(crate) fn install_dir(&self) -> &Path {
+        &self.install_dir
+    }
+
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub(crate) fn update_dir(&self) -> PathBuf {
+        self.data_dir.join(UPDATE_DIRECTORY)
+    }
+
+    pub(crate) fn update_lock_path(&self) -> PathBuf {
+        self.data_dir.join(UPDATE_LOCK_FILE)
+    }
+
+    pub(crate) fn source_record_path(&self) -> PathBuf {
+        self.data_dir.join(APPIMAGE_SOURCE_FILE)
+    }
 }
 
 /// The AppImage install copy, when this build runs from one; deb, rpm, tarball and AUR do not.
@@ -189,7 +209,7 @@ pub(crate) fn record_appimage_source(install: &AppImageInstall) {
 /// The recorded AppImage file. Updates up to 15.0.2 left a path here that is no longer the user's
 /// file: its old name after they renamed it, or their own download when the new version started
 /// before that was deleted. Their log has the name the user's file got.
-fn recorded_appimage_source(install: &AppImageInstall) -> Option<PathBuf> {
+pub(crate) fn recorded_appimage_source(install: &AppImageInstall) -> Option<PathBuf> {
     let bytes = std::fs::read(install.data_dir.join(APPIMAGE_SOURCE_FILE)).ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let recorded = Path::new(text.trim());

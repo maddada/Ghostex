@@ -82,7 +82,10 @@ export const IGNORED_FOR_RELEASE = Object.freeze([
   { path: 'AGENTS.md', why: 'Agent instructions; metadata only.' },
   { path: 'ai', why: 'Agent reference material such as the CDXC area list; metadata only.' },
   { path: 'ANALYTICS.md', why: 'Analytics policy documentation; never compiled into a release artifact.' },
-  { path: 'CHANGELOG.md', why: 'Release notes source; metadata only (§4.11 rule 8).' },
+  {
+    path: 'CHANGELOG.md',
+    why: "Release notes source; metadata only (§4.11 rule 8). What's New carries it, but its text alone rebuilds no app.",
+  },
   { path: 'CLAUDE.md', why: 'Agent instructions; metadata only.' },
   { path: 'CONTRIBUTING.md', why: 'Contributor guide; metadata only.' },
   {
@@ -149,6 +152,8 @@ const DESKTOP_APP_PATHSPECS = Object.freeze([
   { pathspec: 'apps/desktop/**' },
   // Compiled into the app by go_back/mod.rs (include_str!): the oldest version Go back offers.
   { pathspec: 'release-go-back.json' },
+  // The words and the pictures' checksums of What's New, compiled in by build.rs.
+  { pathspec: 'whats-new/**' },
   { pathspec: ':(exclude)apps/desktop/build' },
   { pathspec: ':(exclude)apps/desktop/target' },
   /*

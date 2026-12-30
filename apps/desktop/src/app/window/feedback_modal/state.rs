@@ -1,17 +1,17 @@
 use super::agent_pill::{FeedbackAgentOptions, FeedbackAgentPick};
+use super::images::{AttachedImages, TakesImages};
 use super::offline_issue::{FeedbackScrubContext, offline_issue};
+use super::username::github_username;
 use crate::app::gx_store::{GxRpcError, gx_rpc, gx_rpc_with_timeout, write_client_document_value};
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::window::native_modal_kit::*;
-use base64::Engine as _;
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Image, KeyDownEvent,
-    Subscription, Window,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, KeyDownEvent, Subscription,
+    Window,
 };
 use gpui_component::input::{Enter, Escape, InputEvent, InputState, TextareaState};
 use serde_json::{Value, json};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) const FEEDBACK_MODAL_WIDTH: f32 = 600.0;
@@ -89,23 +89,6 @@ pub(crate) struct FeedbackModalConfig {
 /// Client storage's `feedbackGithubUser` store: the GitHub username the last feedback named.
 pub(crate) const FEEDBACK_GITHUB_USERNAME_STORAGE_KEY: &str = "ghostex.feedback.githubUsername";
 
-/// The username in the field, without its `@`: `Ok(None)` when the field is empty, `Err` when it
-/// is not a GitHub username (letters, digits and single hyphens, no hyphen at either end, up to 39
-/// characters).
-pub(super) fn github_username(raw: &str) -> Result<Option<&str>, ()> {
-    let name = raw.trim();
-    let name = name.strip_prefix('@').unwrap_or(name);
-    if name.is_empty() {
-        return Ok(None);
-    }
-    let valid = name.len() <= 39
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--");
-    if valid { Ok(Some(name)) } else { Err(()) }
-}
-
 pub(super) enum FeedbackStep {
     /// The message and its pasted images.
     Compose,
@@ -128,7 +111,7 @@ pub(crate) struct GpuiFeedbackModalWindow {
     pub(super) message_input: Entity<TextareaState>,
     /// Mirror of the message field, refreshed on every change.
     pub(super) message: String,
-    pub(super) images: Vec<Arc<Image>>,
+    pub(super) attached: AttachedImages,
     pub(super) github_input: Entity<InputState>,
     /// Mirror of the GitHub username field, refreshed on every change.
     pub(super) github: String,
@@ -143,9 +126,6 @@ pub(crate) struct GpuiFeedbackModalWindow {
     /// The agent whose models the open list shows; `None` shows the agents.
     pub(super) agent_menu_agent: Option<usize>,
     pub(super) agent_machine: Option<FeedbackAgentMachine>,
-    /// Pasted images still being checked (and shrunk when too large).
-    pub(super) pending_images: usize,
-    pub(super) image_error: Option<String>,
     pub(super) title_input: Entity<InputState>,
     pub(super) title: String,
     pub(super) body_input: Entity<TextareaState>,
@@ -164,6 +144,24 @@ pub(crate) struct GpuiFeedbackModalWindow {
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+impl TakesImages for GpuiFeedbackModalWindow {
+    fn attached(&self) -> &AttachedImages {
+        &self.attached
+    }
+
+    fn attached_mut(&mut self) -> &mut AttachedImages {
+        &mut self.attached
+    }
+
+    fn writing(&self) -> bool {
+        !self.busy && matches!(self.step, FeedbackStep::Compose)
+    }
+
+    fn images_palette(&self) -> ModalPalette {
+        self.palette
+    }
 }
 
 impl GpuiFeedbackModalWindow {
@@ -240,7 +238,7 @@ impl GpuiFeedbackModalWindow {
             step: FeedbackStep::Compose,
             message_input,
             message: String::new(),
-            images: Vec::new(),
+            attached: AttachedImages::default(),
             github_input,
             github,
             collect_with_agent: config.collect_with_agent,
@@ -250,8 +248,6 @@ impl GpuiFeedbackModalWindow {
             agent_select: ModalSelect::new(),
             agent_menu_agent: None,
             agent_machine: config.agent_machine,
-            pending_images: 0,
-            image_error: None,
             title_input,
             title: String::new(),
             body_input,
@@ -279,7 +275,7 @@ impl GpuiFeedbackModalWindow {
     /// Whether the primary Compose button (Review, or Start Agent) can go.
     pub(super) fn can_review(&self) -> bool {
         !self.busy
-            && self.pending_images == 0
+            && self.attached.pending == 0
             && !self.message.trim().is_empty()
             && self.username().is_some()
     }
@@ -302,24 +298,6 @@ impl GpuiFeedbackModalWindow {
                 );
             })
             .detach();
-    }
-
-    /// The pasted images as the `[{ name, dataBase64 }]` list gxserver takes, encoded off the UI
-    /// thread.
-    fn encoded_images(&self, cx: &mut Context<Self>) -> gpui::Task<Vec<Value>> {
-        let images = self.images.clone();
-        cx.background_executor().spawn(async move {
-            images
-                .iter()
-                .enumerate()
-                .map(|(index, image)| {
-                    json!({
-                        "name": format!("screenshot-{}.{}", index + 1, image.format().extension()),
-                        "dataBase64": base64::engine::general_purpose::STANDARD.encode(image.bytes()),
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
     }
 
     pub(super) fn can_send(&self) -> bool {
@@ -411,7 +389,7 @@ impl GpuiFeedbackModalWindow {
         let title = self.title.trim().to_string();
         let body = self.body.trim().to_string();
         let reporter = self.username().map(str::to_string);
-        let encode = self.encoded_images(cx);
+        let encode = self.attached.encoded(cx);
         cx.spawn_in(window, async move |this, cx| {
             let images = encode.await;
             let params = json!({
@@ -487,7 +465,7 @@ impl GpuiFeedbackModalWindow {
                 params["model"] = json!(model);
             }
         }
-        let encode = self.encoded_images(cx);
+        let encode = self.attached.encoded(cx);
         cx.spawn_in(window, async move |this, cx| {
             params["images"] = Value::Array(encode.await);
             let result =

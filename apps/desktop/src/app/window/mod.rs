@@ -26,6 +26,7 @@ pub(crate) mod custom_link_modal;
 pub(crate) mod delayed_send_modal;
 pub(crate) mod delete_worktree_modal;
 pub(crate) mod docs_window;
+pub(crate) mod downgrade_modal;
 pub(crate) mod easy_connect_helper_notice_modal;
 pub(crate) mod easy_fallback;
 pub(crate) mod edit_project_modal;
@@ -95,6 +96,7 @@ pub(crate) mod update_available_modal;
 pub(crate) mod usage_window;
 pub(crate) mod visual_page_modal;
 pub(crate) mod web_runtime_prompt_modal;
+pub(crate) mod whats_new_modal;
 pub(crate) mod window_name;
 pub(crate) mod work_link_picker_modal;
 
