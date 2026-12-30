@@ -10783,8 +10783,16 @@
  "{version} is available",
  "{version} is out",
  "{who} didn't answer. Try again in a moment.",
+<<<<<<< HEAD
  "{window}: {percent}% used",
  "{window}: {percent}% used, resets in {time}",
  "{window}: {percent}% used, resets now",
  "{window}: {percent}% used, resets {day}"
+=======
+  "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.",
+  "Auto-update waits until you're away; agents keep running.",
+  "Downloaded; waits until you're away. Agents keep running.",
+  "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.",
+  "Installs Ghostex updates while you're away and no agent is working."
+>>>>>>> 72bd4c322252a50f26038c8b3c2c418bc9e965f9
 ]

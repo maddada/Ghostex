@@ -11334,5 +11334,13 @@
  "{price} / 1,000 letters": "{price} / 1.000 Zeichen",
  "This goes past today's limit of {limit}.": "Damit überschreiten Sie das heutige Limit von {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Der Computer ist nicht erreichbar. Prüfen Sie, ob er eingeschaltet ist. Wenn ja, schalten Sie Ghostex unter Systemeinstellungen > Datenschutz & Sicherheit > Lokales Netzwerk ein.",
+<<<<<<< HEAD
  "{version} is available": "{version} ist verfügbar"
+=======
+  "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "Ein Schalter auf jeder Karte, standardmäßig aus: Ghostex installiert die Updates dieses Eintrags von selbst, nur solange er nicht in Gebrauch ist (ein Agent, solange keine seiner Sitzungen arbeitet, die anderen Tools, solange kein Agent arbeitet, Ghostex selbst, solange du weg bist und kein Agent arbeitet), sobald eine Prüfung sie findet. Auf der Karte von Ghostex selbst heißt er Diesen Rechner aktuell halten.",
+  "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Installiert Ghostex-Updates auf diesem Computer von selbst, solange du weg bist und keiner seiner Agents arbeitet. Sitzungen laufen durch den Neustart weiter.",
+  "Auto-update waits until you're away; agents keep running.": "Automatische Updates warten, bis du weg bist; Agents laufen weiter.",
+  "Installs Ghostex updates while you're away and no agent is working.": "Installiert Ghostex-Updates, solange du weg bist und kein Agent arbeitet.",
+  "Downloaded; waits until you're away. Agents keep running.": "Heruntergeladen; wartet, bis du weg bist. Agents laufen weiter."
+>>>>>>> 72bd4c322252a50f26038c8b3c2c418bc9e965f9
 }

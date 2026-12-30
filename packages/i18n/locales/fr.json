@@ -11336,5 +11336,13 @@
  "{price} / 1,000 letters": "{price} / 1 000 caractères",
  "This goes past today's limit of {limit}.": "Cela dépasse la limite d'aujourd'hui de {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "L'ordinateur est inaccessible. Vérifiez qu'il est allumé. Si c'est le cas, activez Ghostex dans Réglages Système > Confidentialité et sécurité > Réseau local.",
+<<<<<<< HEAD
  "{version} is available": "{version} est disponible"
+=======
+  "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "Un interrupteur sur chaque carte, désactivé par défaut : Ghostex installe seul les mises à jour de cet élément, uniquement quand il n'est pas utilisé (un agent quand aucune de ses sessions ne travaille, les autres outils quand aucun agent ne travaille, Ghostex lui-même quand vous êtes absent et qu'aucun agent ne travaille), une fois qu'une vérification les a trouvées. Sur la carte de Ghostex lui-même, c'est Garder cette machine à jour.",
+  "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Installe seul les mises à jour de Ghostex sur cet ordinateur quand vous êtes absent et qu'aucun de ses agents ne travaille. Les sessions continuent de s'exécuter pendant le redémarrage.",
+  "Auto-update waits until you're away; agents keep running.": "La mise à jour automatique attend votre absence ; les agents continuent de fonctionner.",
+  "Installs Ghostex updates while you're away and no agent is working.": "Installe les mises à jour de Ghostex quand vous êtes absent et qu'aucun agent ne travaille.",
+  "Downloaded; waits until you're away. Agents keep running.": "Téléchargée ; attend votre absence. Les agents continuent de fonctionner."
+>>>>>>> 72bd4c322252a50f26038c8b3c2c418bc9e965f9
 }

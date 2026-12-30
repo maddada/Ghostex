@@ -11337,5 +11337,13 @@
  "{price} / 1,000 letters": "{price} / 1.000 harf",
  "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın.",
+<<<<<<< HEAD
  "{version} is available": "{version} kullanıma hazır"
+=======
+  "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "Her kartta varsayılan olarak kapalı bir anahtar: bir kontrol güncellemeleri bulduğunda Ghostex o öğenin güncellemelerini yalnızca kullanımda değilken kendisi kurar (ajan için oturumlarından hiçbiri çalışmıyorken, diğer araçlar için hiçbir ajan çalışmıyorken, Ghostex'in kendisi için uzaktayken ve hiçbir ajan çalışmıyorken). Ghostex'in kendi kartında bu, Bu makineyi güncel tut'tur.",
+  "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Uzaktayken ve ajanlarından hiçbiri çalışmazken o bilgisayarda Ghostex güncellemelerini kendiliğinden kurar. Oturumlar yeniden başlatma boyunca çalışmaya devam eder.",
+  "Auto-update waits until you're away; agents keep running.": "Otomatik güncelleme siz uzaklaşana kadar bekler; ajanlar çalışmaya devam eder.",
+  "Installs Ghostex updates while you're away and no agent is working.": "Uzaktayken ve hiçbir ajan çalışmıyorken Ghostex güncellemelerini kurar.",
+  "Downloaded; waits until you're away. Agents keep running.": "İndirildi; siz uzaklaşana kadar bekler. Ajanlar çalışmaya devam eder."
+>>>>>>> 72bd4c322252a50f26038c8b3c2c418bc9e965f9
 }

@@ -11342,5 +11342,13 @@
  "{price} / 1,000 letters": "{price} / 1,000 字符",
  "This goes past today's limit of {limit}.": "这会超过今日上限 {limit}。",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "无法连接到这台电脑。请检查它是否已开机。如果已开机，请在系统设置 > 隐私与安全性 > 本地网络中打开 Ghostex。",
+<<<<<<< HEAD
  "{version} is available": "{version} 可用"
+=======
+  "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "每张卡片上的一个开关，默认关闭：一旦检查发现更新，Ghostex 会在该项未被使用时自动安装其更新（智能体在它没有会话在工作时，其他工具在没有智能体在工作时，Ghostex 自身在你离开且没有智能体在工作时）。在 Ghostex 自己的卡片上，它是“让这台机器保持最新”。",
+  "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "在你离开且那台电脑上的所有智能体都不工作时，自动安装 Ghostex 更新。会话在重启期间保持运行。",
+  "Auto-update waits until you're away; agents keep running.": "自动更新会等你离开后再安装；智能体会继续运行。",
+  "Installs Ghostex updates while you're away and no agent is working.": "在你离开且没有智能体工作时安装 Ghostex 更新。",
+  "Downloaded; waits until you're away. Agents keep running.": "已下载；会等你离开后再安装。智能体会继续运行。"
+>>>>>>> 72bd4c322252a50f26038c8b3c2c418bc9e965f9
 }
