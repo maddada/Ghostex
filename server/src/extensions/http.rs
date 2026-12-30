@@ -111,7 +111,13 @@ pub(crate) async fn handle_extensions_http(
                 endpoint_path.as_str(),
                 "/api/installExtension" | "/api/uninstallExtension" | "/api/updateExtensionState"
             ) {
-                super::ext_api::publish_extension_panels(state);
+                // An extension's own settings and storage are saved with the same call.
+                let switched = toggled_to.is_some() && enabled_before != toggled_to;
+                if endpoint_path != "/api/updateExtensionState" || switched {
+                    super::ext_api::publish_extensions_changed(state);
+                } else {
+                    super::ext_api::publish_extension_panels(state);
+                }
                 // Script extensions start, stop or (after an install) restart with their new code.
                 let installed = (endpoint_path == "/api/installExtension")
                     .then(|| answered("/extension/id"))
@@ -167,9 +173,17 @@ fn dispatch_extension_operation(
             let canvas_moved = super::canvas_migration::pending_note(registry.extensions_dir());
             Ok(json!({ "extensions": extensions, "canvasMoved": canvas_moved }))
         }
-        "/api/extensionsCatalog" => serde_json::to_value(registry.catalog()?).map_err(|error| {
-            ExtensionError::internal(format!("Could not encode catalog: {error}"))
-        }),
+        "/api/extensionsCatalog" => {
+            // `cached`: the app asks at its start, for the first look at Settings > Extensions.
+            let snapshot = if params.get("cached").and_then(Value::as_bool) == Some(true) {
+                registry.cached_catalog()?
+            } else {
+                registry.catalog()?
+            };
+            serde_json::to_value(snapshot).map_err(|error| {
+                ExtensionError::internal(format!("Could not encode catalog: {error}"))
+            })
+        }
         "/api/extensionStoreContent" => {
             reject_extension_token(token_extension_id)?;
             let id = required_text(&params, "id")?;

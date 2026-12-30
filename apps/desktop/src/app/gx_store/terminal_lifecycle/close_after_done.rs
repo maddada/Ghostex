@@ -40,7 +40,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(session) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Close After Done works only on chats and terminals.",
                 "",
@@ -54,7 +54,7 @@ impl GhostexGpuiApp {
                 match self.gpui_remote_gxserver_request_target(machine_id) {
                     Some(target) => Some(target),
                     None => {
-                        self.dispatch_gpui_app_modal_toast(
+                        self.dispatch_gpui_sidebar_toast(
                             "info",
                             "Close After Done works only on chats and terminals.",
                             "",
@@ -74,23 +74,23 @@ impl GhostexGpuiApp {
             .and_then(|loaded| loaded.server_session(&project_id, &session_id))
             .is_some_and(|row| row.close_after_done);
         if armed {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Close After Done enabled",
                 "It closes 3 minutes after it finishes.",
                 cx,
             );
         } else {
-            self.dispatch_gpui_app_modal_toast("info", "Close After Done canceled", "", cx);
+            self.dispatch_gpui_sidebar_toast("info", "Close After Done canceled", "", cx);
         }
         cx.spawn(async move |this, cx| {
             let result = toggle_close_after_done(remote, project_id, session_id, Some(armed)).await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(_) => {}
                 Err(error) if error.code.as_deref() == Some("notFound") => {
-                    this.dispatch_gpui_app_modal_toast("info", &error.message, "", cx)
+                    this.dispatch_gpui_sidebar_toast("info", &error.message, "", cx)
                 }
-                Err(error) => this.dispatch_gpui_app_modal_toast(
+                Err(error) => this.dispatch_gpui_sidebar_toast(
                     "error",
                     "Close After Done unavailable",
                     &error.message,

@@ -40,6 +40,7 @@
 //! Ways to connect, and a shared screen's settings on Remote screen. `remote-this-computer` opens
 //! this computer's window. The app draws the map and the computers itself (device_checks.rs), so
 //! here Your devices shows the saved computers as the browser does.
+use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
@@ -564,6 +565,31 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
             "/api/pairedDevices" => {
                 Ok(json!({ "devices": fixture.devices, "pending": fixture.pending }))
             }
+            // As server/src/remote_access/devices_shape.rs counts them.
+            "/api/readDevicesShape" => {
+                let platforms = fixture.devices.iter().map(|d| d["platform"].as_str());
+                let phones = platforms.flatten().filter(|p| is_phone_platform(p)).count();
+                let given = &fixture.screen["permissions"];
+                let missing = ["screenRecording", "accessibility"].map(|p| given[p] == false);
+                let mac = fixture.mic_status["platform"] == "macos";
+                Ok(json!({
+                    "phones": phones,
+                    "computersLetIn": fixture.devices.len() - phones,
+                    "links": 1,
+                    "fallsBack": 0,
+                    "helperMissing": usize::from(fixture.easy_connect["binaryFound"] == false),
+                    "sshOff": usize::from(fixture.access["ssh"]["enabled"] == false),
+                    "screenAllowed": fixture.screen["approvedDevices"].as_array().map(Vec::len),
+                    "screenPermissionsMissing": missing.iter().filter(|off| **off).count(),
+                    "microphoneInstalled":
+                        usize::from(mac && fixture.mic_status["driverInstalled"] == true),
+                }))
+            }
+            "/api/serverLinks" => Ok(json!({
+                "links": [
+                    { "serverId": "story-link", "name": "Windows Desk", "state": "linked", "outgoing": true, "incoming": true, "agentAccess": true },
+                ],
+            })),
             // Three pairings from before 11.0.1 still wait (tabs/remote/pair_again.rs), or a real
             // gxserver's answer saved to GHOSTEX_NATIVE_MODAL_DEMO_NOTICE.
             "/api/securityUpgradeNotice" => Ok(crate::security_upgrade_demo::saved_notice()
@@ -600,7 +626,19 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 };
                 Ok(json!({ "check": check, "entries": entries }))
             }
-            other => Err(format!("Story gxserver has no handler for {other}.")),
+            // Settings > Agent Permissions: what agents changed here, and a GBot with its own level.
+            "/api/agentControls" if params["op"] == "changes" => Ok(json!({ "changes": [
+                { "id": 2, "title": "Theme", "detail": "Light to Dark", "who": "Fix login bug", "atMs": 1794268800000_i64, "undoneAtMs": null, "undoneBy": null, "canUndo": true },
+                { "id": 1, "title": "Terminal font size", "detail": "13 to 14", "who": "Release checks", "atMs": 1794261600000_i64, "undoneAtMs": 1794265200000_i64, "undoneBy": "You", "canUndo": false },
+            ] })),
+            "/api/gbots" if params["op"] == "list" => Ok(json!({ "bots": [
+                { "botId": "bot-demo", "name": "Researcher", "agentId": "claude", "projectId": "", "approval": "ask", "followsLevel": false, "followedLevel": "ask-risky", "followedLevelLabel": "Ask for risky things" },
+            ] })),
+            other => {
+                // In the log too: a film of a page that only got this proves nothing about it.
+                eprintln!("no made-up answer: {other}");
+                Err(format!("Story gxserver has no handler for {other}."))
+            }
         }
     })
 }

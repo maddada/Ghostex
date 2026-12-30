@@ -500,7 +500,7 @@ pub fn compose_custom_coordinator_guide(resolved: &ResolvedCustomization) -> Str
     }
     if resolved.inbox_and_pages {
         extras.push(
-            "- Inbox & Live pages enabled: ask decisions with `ghostex needs-you add` or `ghostex visual build` + `ghostex show <file.html>`."
+            "- Inbox & Live pages enabled: ask decisions with `ghostex needs-you add` or a Live page of ready-made parts (`ghostex visual parts`, then `ghostex show <page.json>`)."
                 .to_string(),
         );
     }

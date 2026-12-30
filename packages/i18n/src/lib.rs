@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{PoisonError, RwLock};
 
-pub use sent::tr_sent;
+pub use sent::{tr_sent, tr_sent_with};
 
 /// The settings key the language is saved under (a code from [`Language::code`]).
 pub const SETTING_KEY: &str = "language";

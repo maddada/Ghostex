@@ -271,11 +271,14 @@ pub(super) enum KeyState {
 pub(crate) fn any_key_saved(paths: &GxserverPaths) -> bool {
     [Provider::Xai, Provider::OpenAi]
         .into_iter()
-        .any(|provider| {
-            uses_chatgpt_signin(paths, provider)
-                || reference_path(paths, provider).is_file()
-                || sealed_path(paths, provider).is_file()
-        })
+        .any(|provider| has_key(paths, provider))
+}
+
+/// Whether this provider has a key here, one that can be read or not, without opening it.
+pub(super) fn has_key(paths: &GxserverPaths, provider: Provider) -> bool {
+    uses_chatgpt_signin(paths, provider)
+        || reference_path(paths, provider).is_file()
+        || sealed_path(paths, provider).is_file()
 }
 
 /// Opens the saved key to see that it still can: one small file and the vault key the vault

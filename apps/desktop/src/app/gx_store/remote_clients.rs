@@ -331,6 +331,7 @@ impl GxStoreHost {
         // sidebar and HUD.
         let mut sidebar_changes = output.changes.clone();
         sidebar_changes.side_state.extension_panels = false;
+        sidebar_changes.side_state.installed_extensions = false;
         sidebar_changes.side_state.chat_extensions = false;
         let sidebar_changed = !sidebar_changes.is_empty();
         if sidebar_changed {

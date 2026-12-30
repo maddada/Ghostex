@@ -743,10 +743,9 @@ pub struct ChatSideState {
     pub resource_index: Option<crate::shared::Shared<Vec<Value>>>,
 }
 
-/// Settings > Chat > Advanced's three Quiet View switches as a chat read carries them
-/// (gx-chat-core `transcript/quiet_view.rs`): Coordinators open in Quiet View
-/// (`chatQuietViewCoordinators`), Other chats open in Quiet View (`chatQuietViewChats`) and Expand
-/// the last turn (`chatQuietViewExpandLast`). An absent switch is its default.
+/// What a chat read says of the quiet lines (gx-chat-core `transcript/quiet_view.rs`): Expand the
+/// last turn (`chatQuietViewExpandLast`), and for a phone from before 2026-12-30, whose core still
+/// had a switch for them, that they are on (`coordinators`, `chats`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatQuietViewSettings {
@@ -756,10 +755,6 @@ pub struct ChatQuietViewSettings {
     pub chats: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expand_last: Option<bool>,
-    /// Calm Quiet View (`chatQuietViewCalm`, Settings > Chat Transcript); absent from an older
-    /// computer, which is off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub calm: Option<bool>,
 }
 
 /// One of a chat's view records as the session's computer keeps it: the value the user picked
@@ -982,6 +977,11 @@ pub struct ReadSessionChatResult {
     /// the same way as `catch_up`; off, it opens the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// Whether an answer tapped in a chat goes into the chat box (`chatAnswerTap` set to `chat`), the
+    /// same way as `catch_up`; off, it is sent. Absent, this gxserver can't queue a message already
+    /// paused, so tapped answers are sent whatever the client's own setting says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_tap_in_chat: Option<bool>,
     /// Whether a plain model or effort pick applies to this chat only (`chatModelPickScope` set to
     /// `session`), the same way as `catch_up`; off or absent, a pick saves the agent's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]

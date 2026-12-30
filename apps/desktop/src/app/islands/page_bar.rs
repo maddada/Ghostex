@@ -232,6 +232,8 @@ impl IslandsStage {
             .flex()
             .items_center()
             .gap(px(GAP * scale))
+            .when(cfg!(target_os = "windows"), |controls| controls.occlude())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(press(
                 "back",
                 back,

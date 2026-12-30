@@ -60,6 +60,9 @@ pub(crate) async fn restart(
         Some(crate::accounts::quota_wait::ACTION_DISMISS_USAGE_LIMIT) => {
             return crate::accounts::quota_wait::answer_dismiss(state, params).await
         }
+        Some(crate::accounts::grok_limit::ACTION_MOVE) => {
+            return crate::accounts::grok_limit::answer(state, params).await
+        }
         Some(crate::accounts::carry_on::ACTION_CONTINUE) => {
             return crate::accounts::carry_on::answer(state, params, true).await
         }

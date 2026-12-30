@@ -79,6 +79,24 @@ fn a_provider_reads_through_op_and_reports_its_account() {
 
 #[test]
 #[cfg(unix)]
+fn the_shape_of_the_page_starts_no_op_and_names_no_account() {
+    let temp = tempfile::tempdir().unwrap();
+    let ran = temp.path().join("ran");
+    let op = fake_op(temp.path());
+    std::fs::write(&op, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+    let paths = get_gxserver_paths(Some(temp.path().join("home")));
+    let shape = |accounts: usize| serde_json::json!({ "ok": true, "accounts": accounts, "onePasswordCliInstalled": true });
+    assert_eq!(store::shape(&paths), shape(0));
+    store::save(&paths, None, "onePassword", "Work", "work.1password.com").unwrap();
+    assert_eq!(store::shape(&paths), shape(1));
+    assert!(!ran.exists());
+    // The page's own read does start it.
+    store::read_for_settings(&paths);
+    assert!(ran.exists());
+}
+
+#[test]
+#[cfg(unix)]
 fn writes_are_checked_and_unknown_accounts_flagged() {
     let temp = tempfile::tempdir().unwrap();
     fake_op(temp.path());

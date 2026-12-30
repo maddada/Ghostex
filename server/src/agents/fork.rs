@@ -91,12 +91,16 @@ fn fork_session_with(
     ) {
         return Err(DomainStateError::bad_request(reason).into());
     }
+    // The copy starts from the source's conversation, on the same account.
+    let source_session = crate::accounts::apart::claimed(repository, source_session)?;
+    crate::accounts::apart::before_start(repository, &source_session)?;
     if side_chat_question.is_some() && crate::side_chats::parent_of(&source_session).is_some() {
         return Err(DomainStateError::bad_request(
             "A side chat can't start another side chat. Start it from the main session.",
         )
         .into());
     }
+    crate::accounts::launch::refuse_under_grok_sandbox(&source_session)?;
     let settings = read_agent_settings(db)?;
     // Non-Claude "Fork from here" (Q5402): start a fresh session of the same agent seeded with
     // the handover export up to `message_id`, linked as a fork of the source session.

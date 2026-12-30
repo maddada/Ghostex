@@ -11,6 +11,8 @@ use crate::GhostexGpuiApp;
 use crate::app::helpers::titlebar_project_text_color;
 use crate::app::model::agents_terminal_startup::runtime_sessions::TerminalSessionId;
 use crate::app::native_chat::session_details::AirHead;
+use crate::app::native_sidebar::gbots_rows::GbotLook;
+use crate::app::native_sidebar::gbots_space::gbot_face;
 
 /// Draws a face on a background, in a light or dark window, at a size.
 type DrawFace = Rc<dyn Fn(Hsla, bool, f32) -> AnyElement>;
@@ -43,12 +45,17 @@ impl GhostexGpuiApp {
             || project
                 .and_then(|project| project.main.as_ref())
                 .is_some_and(|main| Some(main.row_id.as_str()) == row_id.as_deref());
-        let gx_ai = self
-            .native_sidebar_chief_of(ghostex_gx_core::LOCAL_MACHINE_ID)
-            .is_some_and(|chief| Some(chief.sidebar_session_id.as_str()) == row_id.as_deref());
-        if gx_ai {
+        // Ghostex AI, or one of its older chats, which goes by its own title.
+        let ai = list
+            .ai_chats()
+            .position(|chat| Some(chat.row_id.as_str()) == row_id.as_deref());
+        if let Some(at) = ai {
+            let is_ai = at == 0 && list.ai.is_some();
             return Some(OpenFace {
-                name: "Gx AI".to_string(),
+                name: match is_ai {
+                    true => ghostex_gx_core::CHIEF_TITLE.to_string(),
+                    false => title?,
+                },
                 face: Some(Rc::new(|behind, _, size| {
                     gx_ai_face(titlebar_project_text_color(), behind, size)
                 })),
@@ -67,6 +74,21 @@ impl GhostexGpuiApp {
             });
         };
         let project = Arc::new(project.clone());
+        if let Some(bot) = project.bot.clone() {
+            let color = GbotLook::of(&bot).color;
+            return Some(OpenFace {
+                name: match is_main {
+                    true => project.title.clone(),
+                    false => title?,
+                },
+                face_of: format!("{bot:?}"),
+                project: None,
+                color: Some(u32::from(gpui::Rgba::from(color)) >> 8),
+                face: Some(Rc::new(move |_, _, size| {
+                    gbot_face(&GbotLook::of(&bot), size)
+                })),
+            });
+        }
         // The main coordinator stands for its project, so it goes by the project's name.
         if is_main {
             let big = self.gx_air.big_face;

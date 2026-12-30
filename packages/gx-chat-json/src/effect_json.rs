@@ -69,6 +69,9 @@ fn encode(effect: Effect) -> Value {
         Effect::ClearComposerIfUnchanged { text } => {
             json!({ "type": "clearComposerIfUnchanged", "text": text })
         }
+        Effect::SwapComposerText { expected, content } => {
+            json!({ "type": "swapComposerText", "expected": expected, "content": content })
+        }
         Effect::Open(OpenTarget::Url { url, external }) => {
             let mut target = json!({ "kind": "url", "url": url });
             if external {

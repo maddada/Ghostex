@@ -43,6 +43,7 @@ fn saved_claude_account(
         signed_in_at: None,
         synced: None,
         sign_in_ignored: false,
+        keep_apart: false,
     }
 }
 

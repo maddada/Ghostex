@@ -39,6 +39,18 @@ pub(crate) enum WindowsWslSetupPhase {
 }
 
 #[cfg(target_os = "windows")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum WslScriptOutcome {
+    Success(String),
+    Failed {
+        code: Option<i32>,
+        stdout: String,
+        stderr: String,
+    },
+    Cancelled,
+}
+
+#[cfg(target_os = "windows")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct WindowsWslGhostexCliStatus {
     pub(crate) ghostex_path: Option<String>,
@@ -283,6 +295,20 @@ pub(crate) fn windows_path_for_wsl_path(
     path: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
     platform::windows_path_for_wsl_path(path)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn run_wsl_script_cancellable(
+    distribution: &str,
+    script: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<WslScriptOutcome, String> {
+    platform::run_wsl_script_cancellable(distribution, script, cancel)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn terminate_wsl_process(distribution: &str, pid: u32) -> Result<(), String> {
+    platform::terminate_wsl_process(distribution, pid)
 }
 
 #[cfg(not(target_os = "windows"))]

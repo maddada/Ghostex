@@ -132,6 +132,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // CDXC:LivePages 2026-12-29 DECISION:
     // User, on a place for all Live pages: "yes put it as an icon in the rail"; then, with it built right under Search: "Pls put this one in rail under the 3 dots sub menu". So it is a row of ⋯ for everyone until it is pinned, never pinned by default or on saved pins. A click opens the page in the work area (apps/desktop/src/app/native_live_pages/).
     item("livePages", "Live pages", "General"),
+    // Everything the agents made (apps/desktop/src/app/native_library/): a row of ⋯ until it is
+    // pinned, as Live pages is. Media Gen's button below opens the same page with Media Gen on.
+    item("library", "Library", "General"),
     item("commands", "Commands", "General"),
     // CDXC:RemoteMachines 2026-12-14 DECISION:
     // Devices opens Settings › Devices, the one home for computers and phones (Live page option A). Not pinned by default; it keeps the pin, drag and menu behavior of the other buttons so anyone can pin it from ⋯. The key stays `remote` so saved pins keep working. Supersedes the 2026-12-13 Remote rail page.
@@ -215,6 +218,11 @@ pub const EXTENSION_PLACES: &[ExtensionPlace] = &[
         "achievements",
         "achievements",
         "badges trophies progress what have i done learn ghostex",
+    ),
+    place(
+        "library",
+        "library",
+        "agents folder files made by agents pictures films sounds documents downloads find a file gallery",
     ),
     place(
         "livePages",
@@ -307,7 +315,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
 /// The settings key holding the keys that stay in view while the rail's other icons are tucked away.
 ///
 /// CDXC:Sidebar 2026-12-22 DECISION:
-/// User: "i wanna live page with lots of options on how to show much less icons in the rail until i hit a button then like the rail shows more for a bit then automatically it closes that space"; then picked on that page (Q2309 to Q2318): 6 icons stay (Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow and Settings), and a click on the arrow opens the other pinned icons in place, with ⋯. They close after a pick or 8 seconds after the pointer leaves the rail, unless the arrow's second click pins them open (2026-12-27 in apps/desktop/src/app/sidebar_rail/fold.rs). The user chooses what stays by dragging across the arrow or with Keep in rail and Tuck away in an icon's right-click menu. A tucked icon that needs the user puts its dot on the arrow. The rest slides open in the panels' motion. This tucks away Docs, Usage and GBots, which earlier decisions keep on the rail by default: they are still pinned, one click further; the Account usage switch is always in view since 2026-12-27 (`RAIL_FOOT_ITEM`).
+/// User: "i wanna live page with lots of options on how to show much less icons in the rail until i hit a button then like the rail shows more for a bit then automatically it closes that space"; then picked on that page (Q2309 to Q2318): 6 icons stay (Toggle sidebar, Search, Ask Ghostex AI, Agents Hub, an arrow and Settings), and a click on the arrow opens the other pinned icons in place, with ⋯. They close right after the user leaves the rail and what hangs on it (2026-12-30 in apps/desktop/src/app/sidebar_rail/fold.rs, instead of after a pick or 8 seconds), unless the arrow's second click pins them open (2026-12-27 there). The user chooses what stays by dragging across the arrow or with Keep in rail and Tuck away in an icon's right-click menu. A tucked icon that needs the user puts its dot on the arrow. The rest slides open in the panels' motion. This tucks away Docs, Usage and GBots, which earlier decisions keep on the rail by default: they are still pinned, one click further; the Account usage switch is always in view since 2026-12-27 (`RAIL_FOOT_ITEM`).
 /// WHY: what stays is a list of its own beside `sidebarRailPins`, so the pins and their one-time steps mean what they always did, an older version shows every pin, and an icon that a new feature pins starts out tucked away.
 pub const RAIL_KEPT_SETTINGS_KEY: &str = "sidebarRailKept";
 

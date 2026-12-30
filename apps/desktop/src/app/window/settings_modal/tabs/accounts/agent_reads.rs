@@ -11,6 +11,7 @@ use super::super::super::fields::{
     toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
+use super::super::super::store::SettingsStore;
 use super::AccountsTab;
 use super::widgets::account_logo;
 use gpui::prelude::FluentBuilder as _;
@@ -38,10 +39,15 @@ fn choice(value: &Value) -> Option<bool> {
     }
 }
 
+/// Whether Don't allow is chosen.
+pub(crate) fn sign_ins_denied(store: &SettingsStore) -> bool {
+    choice(&store.value(SIGN_INS)) == Some(false)
+}
+
 impl AccountsTab {
     /// Whether Don't allow is chosen: the page then leaves out the accounts it can't read.
     pub(super) fn sign_ins_denied(&self, cx: &App) -> bool {
-        choice(&self.store.read(cx).value(SIGN_INS)) == Some(false)
+        sign_ins_denied(self.store.read(cx))
     }
 
     /// The choice in a word or two, for the row that opens it.
@@ -53,13 +59,17 @@ impl AccountsTab {
         }
     }
 
-    /// Claude and Codex, which the accounts list and Add account offer unless Don't allow is
+    /// Claude, Codex and Grok Build once it has several accounts, which the accounts list offers unless Don't allow is
     /// chosen (Cursor, Copilot and Antigravity read no Claude or Codex sign-in, so they stay).
     pub(crate) fn sign_in_providers(&self, cx: &App) -> &'static [&'static str] {
         if self.sign_ins_denied(cx) {
             &[]
+        } else if let Some(data) = &self.client.read(cx).data {
+            data.chat_providers()
+        } else if self.last_rows(super::to_come::GROK_SAVED, 0, cx) > 0 {
+            &super::data::CHAT_PROVIDERS
         } else {
-            &super::data::PROVIDERS
+            self.sidebar_accounts(cx).chat_providers()
         }
     }
 
@@ -147,15 +157,19 @@ impl AccountsTab {
             Some(true) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                SIGN_INS_TITLE,
-                div().child(ALLOWED_LINE).into_any_element(),
+                ghostex_i18n::tr(SIGN_INS_TITLE),
+                div()
+                    .child(ghostex_i18n::tr(ALLOWED_LINE))
+                    .into_any_element(),
                 Some(change(cx)),
             ),
             Some(false) if !changing => settings_list_item_wrapped_with_icon(
                 p,
                 icon,
-                SIGN_INS_TITLE,
-                div().child(DENIED_LINE).into_any_element(),
+                ghostex_i18n::tr(SIGN_INS_TITLE),
+                div()
+                    .child(ghostex_i18n::tr(DENIED_LINE))
+                    .into_any_element(),
                 Some(change(cx)),
             ),
             _ => {
@@ -190,14 +204,20 @@ impl AccountsTab {
                     .when(changing, |row| row.child(change(cx)));
                 let detail = v_flex()
                     .gap(px(8.0))
-                    .child(div().child(ASK_LINE))
-                    .when(changing, |body| body.child(div().child("Don’t allow turns off these features. Saved logins stay on disk and running cloud boxes keep their copy.")))
+                    .child(div().child(ghostex_i18n::tr(ASK_LINE)))
+                    .when(changing, |body| body.child(div().child(ghostex_i18n::tr("Don’t allow turns off these features. Saved logins stay on disk and running cloud boxes keep their copy."))))
                     .when(open, |this| {
-                        this.child(div().text_color(hsla(p.muted)).child(DETAILS_LINE))
+                        this.child(div().text_color(hsla(p.muted)).child(ghostex_i18n::tr(DETAILS_LINE)))
                     })
                     .child(buttons.mt(px(2.0)))
                     .into_any_element();
-                settings_list_item_wrapped_with_icon(p, icon, SIGN_INS_TITLE, detail, None)
+                settings_list_item_wrapped_with_icon(
+                    p,
+                    icon,
+                    ghostex_i18n::tr(SIGN_INS_TITLE),
+                    detail,
+                    None,
+                )
             }
         }
     }
@@ -232,7 +252,9 @@ impl AccountsTab {
             settings_list_item_wrapped(
                 p,
                 title,
-                div().child(OUTSIDE_CHATS_LINE).into_any_element(),
+                div()
+                    .child(ghostex_i18n::tr(OUTSIDE_CHATS_LINE))
+                    .into_any_element(),
                 Some(switch.into_any_element()),
             ),
             press,

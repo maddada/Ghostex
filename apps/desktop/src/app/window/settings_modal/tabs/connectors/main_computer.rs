@@ -21,11 +21,12 @@ fn status_line(main: &Value) -> (ListItemStatus, String) {
     match text(main, "state").as_str() {
         "there" => (
             ListItemStatus::Success,
-            format!(
-                "Connector sign-ins live on {name}. Agents here use them, and sign-ins you start here finish there."
-            ),
+            ghostex_i18n::tr_args("Connector sign-ins live on {name}. Agents here use them, and sign-ins you start here finish there.", &[("name", &name)]),
         ),
-        "paused" | "older" => (ListItemStatus::Warning, text(main, "message")),
+        "paused" | "older" => (
+            ListItemStatus::Warning,
+            ghostex_i18n::tr_sent(&text(main, "message")),
+        ),
         _ => (
             ListItemStatus::Success,
             "Connector sign-ins live on this computer. Your other computers send their agents' connector calls here.".to_string(),
@@ -55,10 +56,10 @@ impl ConnectorsTab {
             .get("syncMain")
             .filter(|sync| sync.is_object())
             .map(|sync| text(sync, "name"))
-            .unwrap_or_else(|| "this computer".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("this computer").to_string());
         let mut options = vec![ComputerOption::choice(
             "auto",
-            format!("Auto ({sync_main})"),
+            ghostex_i18n::tr_args("Auto ({sync_main})", &[("sync_main", &sync_main)]),
         )];
         // This computer first, whatever the answer's order is.
         options.push(ComputerOption {
@@ -81,7 +82,7 @@ impl ConnectorsTab {
                 name: if flag(choice, "connected") {
                     name
                 } else {
-                    format!("{name} (not connected)")
+                    ghostex_i18n::tr_args("{name} (not connected)", &[("name", &name)])
                 },
                 icon: Some(crate::app::gx_chat::session_directory::computer_icon(&id)),
                 this_computer: false,

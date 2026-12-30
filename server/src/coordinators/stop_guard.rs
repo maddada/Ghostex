@@ -410,7 +410,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
                 super::coming_pages::unshown_page_title_for_thread(ctx.db, coord_key, &thread_key)
             {
                 return Some(format!(
-                    "This task asked for the Live page \"{page_title}\". Build it with `ghostex visual build` and publish it with `ghostex show <file.html>` before ending your turn."
+                    "This task asked for the Live page \"{page_title}\". Make it of ready-made parts (`ghostex visual parts`) and publish it with `ghostex show <page.json>` before ending your turn."
                 ));
             }
             return None;
@@ -455,7 +455,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
                 )
             } else {
                 format!(
-                    "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
+                    "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or make one of ready-made parts, `ghostex visual parts`, and run `ghostex show <page.json>`), then reply with its ```visual block and a 1-2 line summary."
                 )
             }
         }

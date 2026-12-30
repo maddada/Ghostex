@@ -268,8 +268,14 @@ pub fn coordinator_board_with_dock(
             more_label: if open { more_label } else { String::new() },
             not_shown: if open && expanded { not_shown } else { 0 },
             column_rows,
+            in_inbox: work_mode && crate::extras::work_panel::in_inbox(id, &threads["work"]),
         });
     }
+    let agent_fold = if work_mode {
+        agent_fold(&out, panels)
+    } else {
+        Value::Null
+    };
     let count = |id: &str| {
         out.iter()
             .find(|group| group.id == id)
@@ -371,6 +377,7 @@ pub fn coordinator_board_with_dock(
         ) && crate::extras::work_source::own_work(state).is_some(),
         title: if work_mode { "Work" } else { "Board" }.to_string(),
         groups: out,
+        agent_fold,
         meta: meta.join(" \u{b7} "),
         pill_counts,
         empty,
@@ -400,6 +407,24 @@ pub fn coordinator_board_with_dock(
                 })
                 .collect()
         }),
+    })
+}
+
+/// The Work panel's bottom fold over `groups` (`work_panel::AGENT_FOLD`), `null` with none in it.
+fn agent_fold(groups: &[BoardGroup], panels: &crate::state::PanelsState) -> Value {
+    use crate::extras::work_panel::{in_agent_fold, AGENT_FOLD, AGENT_FOLD_LABEL};
+    let inside: Vec<&BoardGroup> = (groups.iter())
+        .filter(|group| in_agent_fold(&group.id))
+        .collect();
+    if inside.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "id": AGENT_FOLD,
+        "label": AGENT_FOLD_LABEL,
+        "count": inside.iter().map(|group| group.count).sum::<usize>(),
+        "open": panels.board_toggled.contains(AGENT_FOLD),
+        "groups": inside.iter().map(|group| group.id.as_str()).collect::<Vec<_>>(),
     })
 }
 

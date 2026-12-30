@@ -1,14 +1,16 @@
 //! "What it costs": what was spent today of the day's limit and by which service, and above which
 //! price the user is asked.
 use super::super::super::fields::{
-    Spent, focus_money_field, money_field, money_input, settings_list_item_wrapped,
-    settings_section, spent_dollars, spent_of_limit,
+    RoomSide, Spent, focus_money_field, money_field, money_input, room_for,
+    settings_list_item_wrapped, settings_section, spent_dollars, spent_of_limit, spent_until_read,
 };
 use super::super::super::palette::SettingsPalette;
-use super::MediaGenTab;
 use super::services::KEY_SERVICES;
 use super::snapshot::Snapshot;
-use gpui::{AnyElement, Context, Div, IntoElement as _, Window};
+use super::{LINE, MediaGenTab, words_to_come};
+use gpui::{
+    AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, Window, div,
+};
 use serde_json::json;
 
 const DAY_FIELD: &str = "mediaGenDailyCap";
@@ -29,6 +31,8 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let hidden = crate::app::screenshot_mode::screenshot_mode_on();
+        let waiting = self.waiting();
+        let limit_said = (self.opened.as_ref()).is_some_and(|opened| opened.limit_notice);
         let limit = money_input(
             self,
             DAY_FIELD,
@@ -47,6 +51,7 @@ impl MediaGenTab {
             media.config.confirm_above_usd,
             MOST_EACH,
             ghostex_i18n::tr("each"),
+            waiting,
             |page: &mut Self, usd, cx| {
                 page.change_config(json!({ "confirmAboveUsd": usd }), cx);
             },
@@ -54,22 +59,40 @@ impl MediaGenTab {
             cx,
         );
         let part = media.today_spend_usd / media.config.daily_cap_usd.max(0.01);
-        let today = spent_of_limit(
-            p,
-            Spent {
-                amount: (!hidden).then(|| spent_dollars(media.today_spend_usd)),
-                part: Some(part),
-                warn: part >= DAY_WARNS,
-                limit: &limit,
-                for_now: None,
-                no_limit: false,
-                per: ghostex_i18n::tr("a day").to_string().into(),
-            },
-            window,
-            cx,
-        );
+        let today = Spent {
+            amount: (!hidden).then(|| spent_dollars(media.today_spend_usd)),
+            part: Some(part),
+            warn: part >= DAY_WARNS,
+            limit: &limit,
+            for_now: None,
+            no_limit: false,
+            per: ghostex_i18n::tr("a day").to_string().into(),
+        };
+        let today = if waiting {
+            spent_until_read(p, today, false, window, cx)
+        } else {
+            spent_of_limit(p, today, window, cx)
+        };
+        // Wrapped, so a long line goes on below instead of under the bar.
+        let line = |text: String| div().w_full().min_w_0().child(text).into_any_element();
+        let said = today_line(media, hidden, limit_said);
+        let said = if waiting {
+            words_to_come(p, said, 0.0, LINE, window)
+        } else {
+            line(said)
+        };
         let rows = vec![
-            wrapped_row(p, "Today", today_line(media, hidden), today),
+            settings_list_item_wrapped(
+                p,
+                ghostex_i18n::tr("Today").to_string(),
+                room_for(
+                    RoomSide::Start,
+                    Some(said),
+                    vec![line(longest_today(media, hidden))],
+                )
+                .into_any_element(),
+                Some(today),
+            ),
             wrapped_row(
                 p,
                 "Ask me before a picture, video or sound costs more than",
@@ -101,8 +124,9 @@ pub(super) fn wrapped_row(
 }
 
 /// "OpenRouter $0.20 · fal.ai $1.00. At the limit your agents ask you before each paid one."
-/// The notice above the page says what happens once the limit is reached.
-fn today_line(media: &Snapshot, hidden: bool) -> String {
+/// Once the limit is reached, the notice above the page says what happens, if it is there
+/// (`limit_said`).
+fn today_line(media: &Snapshot, hidden: bool, limit_said: bool) -> String {
     let spent: Vec<String> = KEY_SERVICES
         .iter()
         .filter_map(|service| {
@@ -110,16 +134,33 @@ fn today_line(media: &Snapshot, hidden: bool) -> String {
             (usd > 0.0).then(|| format!("{} {}", service.name, spent_dollars(usd)))
         })
         .collect();
-    let mut line = String::new();
+    let mut line = Vec::new();
     if !hidden && !spent.is_empty() {
-        line = format!("{}.", spent.join(" · "));
+        line.push(format!("{}.", spent.join(" · ")));
     }
-    if !media.limit_reached() {
-        let at_limit = ghostex_i18n::tr("At the limit your agents ask you before each paid one.");
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(at_limit);
+    let reached = media.limit_reached();
+    if !reached {
+        line.push(
+            ghostex_i18n::tr("At the limit your agents ask you before each paid one.").to_string(),
+        );
+    } else if !limit_said {
+        line.push(format!("{}.", ghostex_i18n::tr("Today's limit is reached")));
     }
-    line
+    line.join(" ")
+}
+
+/// [`today_line`] once every service with a key has cost something: the room the row keeps.
+fn longest_today(media: &Snapshot, hidden: bool) -> String {
+    let mut spent = media.clone();
+    spent.today_spend_usd = 0.0;
+    spent.today_by_provider = KEY_SERVICES
+        .iter()
+        .filter(|service| {
+            media
+                .service(service.id)
+                .is_some_and(|known| known.configured)
+        })
+        .map(|service| (service.id.to_string(), 88.88))
+        .collect();
+    today_line(&spent, hidden, false)
 }

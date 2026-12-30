@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::GPUI_APP_QUIT_IN_PROGRESS;
-use crate::app::helpers::{gpui_gxserver_rpc_result, gpui_macos_major};
+use crate::app::helpers::{gpui_gxserver_rpc_result, gpui_macos_version};
 
 #[cfg(target_os = "macos")]
 pub(crate) use read::answer_permission_probe_instead_of_app;
@@ -170,7 +170,9 @@ impl GhostexGpuiApp {
                 _ => MacPermissions::default(),
             };
             let mut now = before.with_rows(&rows);
-            now.macos_major = gpui_macos_major();
+            let macos = gpui_macos_version();
+            now.macos_major = macos.map(|macos| macos.major);
+            now.macos_minor = macos.and_then(|macos| macos.minor);
             now.read_at_ms = now_ms();
             state.now = Some(now.clone());
             // The user is looking at the list, or doing it right now.
