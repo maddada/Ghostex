@@ -2,7 +2,7 @@
 //! it back, and it is remembered for every chat and the next start.
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
-//! The user asked for the Work panel to be resizable by dragging its edge, and for the last width they set to come back whenever Work is opened again, also after a restart. One width for every chat, saved with the sidebar's own width in this computer's settings file (`workPanelWidth`). A pane too narrow for it shows less without changing what is remembered.
+//! The user asked for the Work panel to be resizable by dragging its edge, and for the last width they set to come back whenever Work is opened again, also after a restart. One width for every chat, saved with the sidebar's own width: in this computer's settings file (`workPanelWidth`), or in the browser on the web. A pane too narrow for it shows less without changing what is remembered.
 
 use super::*;
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
@@ -30,10 +30,13 @@ fn read() -> Option<f32> {
         .filter(|width| width.is_finite() && *width > 0.0)
 }
 
-/// The page keeps no settings file: the width lasts while the page is open.
+/// The page keeps it in the browser, as it does the sidebar's width.
+#[cfg(ghostex_web)]
+const WIDTH_SETTING: &str = "ghostex-web-work-panel-width";
+
 #[cfg(ghostex_web)]
 fn read() -> Option<f32> {
-    None
+    crate::app::web_host::resize::saved_number(WIDTH_SETTING).filter(|width| *width > 0.0)
 }
 
 fn remembered() -> Option<f32> {
@@ -47,6 +50,8 @@ fn remembered() -> Option<f32> {
 fn remember(width: f32) {
     let width = width.round();
     REMEMBERED.set(Some(Some(width)));
+    #[cfg(ghostex_web)]
+    crate::app::web_host::resize::save_number(WIDTH_SETTING, width);
     #[cfg(not(ghostex_web))]
     if let Some(number) = serde_json::Number::from_f64(f64::from(width)) {
         crate::app::helpers::write_native_chrome_number_setting(WIDTH_SETTING, number);
