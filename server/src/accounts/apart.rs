@@ -60,6 +60,7 @@ pub(super) fn fill(db: &Connection, registry: &mut Registry) -> Result<(), Domai
     for account in &mut registry.accounts {
         account.keep_apart = ids.contains(&account.id);
     }
+    registry.kept_apart = ids;
     Ok(())
 }
 

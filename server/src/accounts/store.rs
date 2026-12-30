@@ -152,6 +152,7 @@ fn take_grok(registry: &mut Registry) -> Registry {
             .collect(),
         grok_at_limit: std::mem::take(&mut registry.grok_at_limit),
         limits_order: Vec::new(),
+        kept_apart: Default::default(),
     }
 }
 pub(crate) fn read(db: &Connection) -> Result<Registry, DomainStateError> {
