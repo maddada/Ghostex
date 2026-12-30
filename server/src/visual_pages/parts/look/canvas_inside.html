@@ -5,5 +5,5 @@ box.forEach(function(r){left=Math.min(left,r.left+scrollX)});if(left<0)b.style.p
 box.forEach(function(r){h=Math.max(h,r.bottom+scrollY)});
 var m=[Math.max(D.scrollWidth,b.scrollWidth),Math.ceil(Math.max(h+P,40)),innerWidth],k=m.join();if(k===last&&again!==true)return;last=k;parent.postMessage({gxCanvas:m},"*")}
 var t=0;function soon(){clearTimeout(t);t=setTimeout(say,30)}
-addEventListener("load",say);addEventListener("resize",soon);addEventListener("message",function(e){var d=e.data||{};if(d.gxTheme)D.setAttribute("data-gx-theme",d.gxTheme);if("gxScroll" in d)D.classList.toggle("gx-scroll",d.gxScroll);if(d.gxAsk)say(true)});
+addEventListener("load",say);addEventListener("resize",soon);addEventListener("message",function(e){var d=e.data||{};if(d.gxTheme)D.setAttribute("data-gx-theme",d.gxTheme);if(d.gxInk&&P)Object.keys(d.gxInk).forEach(function(n){D.style.setProperty(n,d.gxInk[n])});if("gxScroll" in d)D.classList.toggle("gx-scroll",d.gxScroll);if(d.gxAsk)say(true)});
 if(window.ResizeObserver){var o=new ResizeObserver(soon);o.observe(D);addEventListener("load",function(){o.observe(document.body);[].slice.call(document.querySelectorAll("body *")).slice(0,300).forEach(function(e){o.observe(e)})})}})()</script>

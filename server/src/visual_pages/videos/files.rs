@@ -281,6 +281,14 @@ pub(crate) async fn serve_video(
             headers.insert(name, value);
         }
     }
+    // The page's sandbox gives it no origin of its own; without this the picture viewer can show a
+    // picture but not copy it. The address is the grant either way.
+    if content_type.starts_with("image/") {
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+    }
     answer
 }
 

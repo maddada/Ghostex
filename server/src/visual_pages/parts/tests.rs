@@ -229,7 +229,7 @@ fn a_gallerys_pictures_stay_beside_the_page_and_outlive_the_agents_folder() {
     large(folder.path(), "two.png", 2);
     let stored = published(
         &spec(
-            json!([{ "gallery": ["one.png", { "picture": "two.png", "title": "Two" }, "one.png"] }]),
+            json!([{ "gallery": ["one.png", { "picture": "two.png", "name": "Two" }, "one.png"] }]),
         ),
         folder.path(),
     );

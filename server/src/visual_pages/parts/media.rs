@@ -27,7 +27,7 @@ use crate::{
             inline_local_images, is_absolute_path_start, load_image, relative_file_path,
             sniff_image_mime,
         },
-        videos,
+        videos::{self, files::is_video_route},
     },
 };
 
@@ -55,8 +55,14 @@ impl Picture {
             .size
             .map(|(width, height)| format!(" width=\"{width}\" height=\"{height}\""))
             .unwrap_or_default();
+        // Asked for this way, so the app's picture viewer may copy it (videos/files.rs answers it).
+        let own = if is_video_route(&self.src) {
+            " crossorigin=\"anonymous\""
+        } else {
+            ""
+        };
         format!(
-            "<img src=\"{}\" alt=\"{}\"{size} loading=\"lazy\" decoding=\"async\">",
+            "<img src=\"{}\" alt=\"{}\"{size}{own} loading=\"lazy\" decoding=\"async\">",
             attr(&self.src),
             attr(alt)
         )

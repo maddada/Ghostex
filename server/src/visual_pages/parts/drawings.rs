@@ -27,7 +27,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "canvas",
         group: "Drawings",
         what: "Your own drawing: a mockup, a diagram, a graph of a special kind. It can't break the page, and a wide one scrolls or shrinks.",
-        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text) and \"min\" (the width in pixels it needs at least).\nDraw it at its real size and don't scale it yourself. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
+        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text) and \"min\" (the width in pixels it needs at least).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
         example: r#"{"name": "The new list", "html": "<style>.row{padding:10px 14px;border:1px solid #8886;border-radius:10px;width:420px}</style><div class=\"row\">Fix the login bug</div>"}"#,
         css: &[CANVAS_CSS],
         js: &[CANVAS_JS, include_str!("look/tryit.js")],

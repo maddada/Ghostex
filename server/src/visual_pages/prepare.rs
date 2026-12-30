@@ -9,7 +9,7 @@ use super::{
     store::{clip_chars, VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS},
 };
 
-const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
+pub(super) const IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// A local path longer than this is not a path a page would carry.
 const IMAGE_PATH_MAX_BYTES: usize = 4096;
 /// Attributes a browser loads an image from, whatever the file is called.

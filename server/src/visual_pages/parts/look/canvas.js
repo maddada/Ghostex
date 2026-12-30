@@ -10,7 +10,9 @@ c._seg.childNodes.forEach(function(b){b.setAttribute("aria-pressed",(b.dataset.v
 /* A drawing first gets the width there is; only one that needs more gets more, three times at most (a drawing in vw grows with its frame and never ends): after that it scrolls inside its own frame. */
 function hear(c,m){delete c.dataset.dead;c._ok=1;var room=c._v.clientWidth,now=Math.max(c._w||+c.dataset.min||0,room);if(Math.abs(m[2]-now)>2)return;c._h=m[1];
 if(m[0]>now+1){if((c._n=(c._n||0)+1)>3)post(c,{gxScroll:true});else c._w=Math.min(m[0],8000)}lay(c)}
-function theme(c){post(c,{gxTheme:document.documentElement.getAttribute("data-gx-theme")||"dark"})}
+/* A drawing can use the page's own colours by name, in dark and in light. */
+var INK="--gx-bg --gx-surface --gx-raised --gx-line --gx-line-strong --gx-card-border --gx-fg --gx-muted --gx-accent --gx-good --gx-warn --gx-bad --chart-1 --chart-2 --chart-3 --chart-4 --chart-5 --chart-6 --font-sans --font-mono".split(" ");
+function theme(c){var s=getComputedStyle(document.documentElement),ink={};INK.forEach(function(n){var v=s.getPropertyValue(n).trim();if(v)ink[n]=v});post(c,{gxTheme:document.documentElement.getAttribute("data-gx-theme")||"dark",gxInk:ink})}
 function start(c){if(c._v)return;c._v=c.querySelector(".gx-canvas-view");c.dataset.place=c.dataset.place||"top";c.dataset.size=c.dataset.size||"real";
 var bar=c._bar=el("div","gx-canvas-bar"),n=el("span"),seg=c._seg=el("div","gx-seg");n.textContent=c.dataset.name||"";seg.setAttribute("role","group");seg.setAttribute("aria-label","Size of the drawing");
 [["real","Real size"],["fit","Fit"]].forEach(function(x){var b=el("button");b.type="button";b.dataset.v=x[0];b.textContent=x[1];b.onclick=function(){c.dataset.size=x[0];lay(c)};seg.append(b)});bar.append(n,seg);

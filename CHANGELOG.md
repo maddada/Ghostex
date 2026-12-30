@@ -9,6 +9,9 @@
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
 - **x2 instead of 2 times.** A suggestion that several agents came across says x2 or x3 left of its rating, and keeps its time.
 - **Short times.** How long ago something came is never longer than three characters: 45m, 6h, 1d, 7w.
+- **Live pages are made of ready-made parts.** Agents put a page together from galleries, videos, graphs, mockups, choices and more, so pages look the same everywhere, fit the phone, and come sooner. When a part gets better, the pages already made with it get better too.
+- **A gallery on Live pages.** Swipe through many pictures, with small ones below. The pictures stay on the computer that has them and load when you open the page; a page you keep online takes them along.
+- **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press **Fit** to see the whole thing at once.
 
 ### 🌊 Ghostex Flow
 
