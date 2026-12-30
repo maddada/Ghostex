@@ -218,7 +218,6 @@ impl AgentsTab {
         agent: &AgentButton,
         status: Option<&HookStatus>,
         loading: bool,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         if !agent.enabled || self.turn_on.contains_key(&agent.agent_id) {

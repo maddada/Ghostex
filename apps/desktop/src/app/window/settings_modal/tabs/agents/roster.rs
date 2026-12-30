@@ -607,7 +607,7 @@ impl AgentsTab {
             });
             reorder_handle(p, LIST, index, name.clone(), grip.into_any_element())
         };
-        let row_status = self.render_row_status(p, agent, status, loading, window, cx);
+        let row_status = self.render_row_status(p, agent, status, loading, cx);
         let mut has_model = false;
         let pickers = agent.enabled.then(|| {
             // Side by side on a line of their own, else under their column names.
