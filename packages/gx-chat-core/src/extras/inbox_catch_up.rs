@@ -783,7 +783,7 @@ fn drawn(
             let row = step.ids.first()?;
             Some((row.as_str(), held::typed_for(state, row)?))
         });
-    let (undo, done) = steps::values(steps, typed, past, context.now_millis());
+    let (undo, done) = steps::values(steps, &run.settled, typed, past, context.now_millis());
     let mut out = json!({
         "title": "Catch up",
         "close": close,

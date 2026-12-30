@@ -127,10 +127,12 @@ pub(super) fn toast_row(
         .children(action)
 }
 
-/// A toast's action: the word alone, washed on hover. It goes in [`behind_divider`].
+/// A toast's action: the word alone, washed on hover, after the countdown of an Undo that runs out.
+/// It goes in [`behind_divider`].
 pub(super) fn toast_word(
     id: impl Into<gpui::ElementId>,
     label: impl Into<gpui::SharedString>,
+    clock: Option<&UndoClock>,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -141,6 +143,7 @@ pub(super) fn toast_word(
         .px(px(6.0))
         .flex()
         .items_center()
+        .gap(px(6.0))
         .rounded(px(6.0))
         .hover(move |style| style.bg(ink.opacity(0.08)))
         .active(move |style| style.bg(ink.opacity(0.14)))
@@ -149,6 +152,7 @@ pub(super) fn toast_word(
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(colors.title)
         .whitespace_nowrap()
+        .children(clock.map(|clock| clock.ring(colors.divider, colors.description)))
         .child(label.into())
 }
 
@@ -166,20 +170,23 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
 
 /// Compact Undo icon button placed directly below the green status dot inside a sidebar toast
 /// (CDXC:AppModal 2026-12-30 DECISION: User: "for 2nd one i don't like undo there at the bottom
-/// let's move it to be just icon button below the green dot there").
+/// let's move it to be just icon button below the green dot there"). The countdown of one that runs
+/// out goes around the icon: there is no room for the seconds.
 pub(super) fn toast_undo_icon_button(
     id: impl Into<gpui::ElementId>,
+    clock: Option<&UndoClock>,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
     let ink: Hsla = if light { gpui::black() } else { gpui::white() };
     div()
         .id(id)
+        .relative()
         .size(px(20.0))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0))
+        .rounded(px(if clock.is_some() { 10.0 } else { 5.0 }))
         .bg(ink.opacity(0.06))
         .hover(move |style| style.bg(ink.opacity(0.14)))
         .active(move |style| style.bg(ink.opacity(0.20)))
@@ -187,9 +194,10 @@ pub(super) fn toast_undo_icon_button(
         .child(
             gpui::svg()
                 .path("titlebar/arrow-back-up.svg")
-                .size(px(13.0))
+                .size(px(if clock.is_some() { 11.0 } else { 13.0 }))
                 .text_color(colors.title.opacity(0.9)),
         )
+        .children(clock.map(|clock| clock.ring_around(colors.divider, colors.description)))
 }
 
 /// Left column for a compact sidebar toast: status dot on line 1, with the Undo icon button
@@ -294,10 +302,9 @@ pub(crate) fn standing_toast(
     let colors = GpuiAppToastColors::resolve(light);
     let words = |words: &str| crate::app::screenshot_mode::masked_string(words.to_string());
     let undo = undo.map(|undo| {
-        let word = toast_word(id, "Undo", &colors, light)
+        let word = toast_word(id, "Undo", undo.clock.as_ref(), &colors, light)
             .role(gpui::Role::Button)
             .aria_label("Undo")
-            .gap(px(6.0))
             .children(undo.key)
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -392,9 +399,11 @@ pub(crate) fn pressable_toast(toast: PressableToast) -> gpui::Stateful<gpui::Div
         ))
 }
 
-/// Undo on a [`standing_toast`]: its key's cap, and what a press does.
+/// Undo on a [`standing_toast`]: its key's cap, the time it has when it runs out, and what a press
+/// does.
 pub(crate) struct StandingUndo {
     pub(crate) key: Option<AnyElement>,
+    pub(crate) clock: Option<UndoClock>,
     pub(crate) press: Box<dyn Fn(&mut Window, &mut gpui::App)>,
 }
 

@@ -18,8 +18,7 @@ use ghostex_gx_chat_core::transcript::chat_look::UserStyle;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    PathBuilder, RenderOnce, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, point, px, svg,
+    RenderOnce, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -48,50 +47,8 @@ pub(super) fn wait_ms() -> u64 {
 fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     let (track, color) = (p.border, p.muted);
-    let ring = move |left: f32| {
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let stroke = 1.5 * s;
-                let radius = (bounds.size.width.as_f32() - stroke) / 2.0;
-                let center = bounds.center();
-                let mut arc = |share: f32, color: gpui::Hsla| {
-                    // Two arcs at most: one arc cannot say a whole turn.
-                    let at = |turn: f32| {
-                        let angle = (turn - 0.25) * std::f32::consts::TAU;
-                        point(
-                            center.x + px(radius * angle.cos()),
-                            center.y + px(radius * angle.sin()),
-                        )
-                    };
-                    let mut path = PathBuilder::stroke(px(stroke));
-                    let from = 1.0 - share;
-                    path.move_to(at(from));
-                    let mut next = from;
-                    while next < 1.0 {
-                        next = (next + 0.45).min(1.0);
-                        path.arc_to(
-                            point(px(radius), px(radius)),
-                            px(0.0),
-                            false,
-                            true,
-                            at(next),
-                        );
-                    }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, color);
-                    }
-                };
-                arc(1.0, track);
-                if left > 0.01 {
-                    arc(left, color);
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
-        .size_full()
-    };
+    let ring =
+        move |left: f32| crate::app::window::toast::countdown_arc(left, 1.5 * s, track, color);
     let reduce_motion = crate::app::helpers::gpui_macos_reduce_motion_enabled();
     div()
         .relative()

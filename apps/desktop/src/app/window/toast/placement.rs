@@ -844,6 +844,7 @@ impl GhostexGpuiApp {
                     chat: gpui::WeakEntity::new_invalid(),
                     command: serde_json::json!({ "settingsUndo": true }),
                     label: None,
+                    clock: Default::default(),
                     run: undo,
                 }))),
                 loading: false,
@@ -863,7 +864,9 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<GhostexGpuiApp>,
     ) {
         if toasts.is_empty() {
-            *view = None;
+            if let Some(view) = view.take() {
+                view.read(cx).let_undo_clocks_run();
+            }
         } else if let Some(view) = view {
             view.update(cx, |view, cx| view.set_toasts(toasts, cx));
         } else {

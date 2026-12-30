@@ -42,6 +42,7 @@ pub(crate) use undo_after::watch_inbox_page;
 use super::gx_rpc;
 use crate::GhostexGpuiApp;
 use crate::app::model::GpuiRemoteGxserverRequestTarget;
+use crate::app::window::toast::UndoClock;
 
 /// How long an answer can be taken back: as long as Unsend is set to (Settings > Chat), five seconds
 /// while it is off, as in a chat's own Inbox (gx-chat-core `inbox_catch_up/held.rs`). What tells no agent
@@ -122,6 +123,8 @@ pub(crate) struct HeldInboxAnswer {
     /// What was done, and on the next line what it was done to (`done_words`).
     pub(crate) words: String,
     until: Instant,
+    /// How long that was when it was pressed.
+    wait: Duration,
     /// What the reader wrote and ticked, when this was a reply or a comment, and in which box.
     reply: Option<UnsentReply>,
     /// The word of a computer's list that says it can bring these back after their wait too:
@@ -136,6 +139,12 @@ pub(crate) struct UnsentReply {
     pub(crate) write: InboxWrite,
     pub(crate) words: String,
     pub(crate) picks: Vec<String>,
+}
+
+impl HeldInboxAnswer {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
 }
 
 impl UnsentReply {
@@ -291,6 +300,13 @@ impl InboxHost {
 
     fn can_take_back(&self, held: &HeldInboxAnswer) -> bool {
         held.until > Instant::now() || self.restores(held)
+    }
+
+    /// The time the Undo of what was sent as `id` has, when it is too late after that.
+    pub(crate) fn undo_clock(&self, id: &str) -> Option<UndoClock> {
+        let held = self.held.iter().rev().find(|held| held.id == id)?;
+        let left = held.until.checked_duration_since(Instant::now())?;
+        (!self.restores(held)).then(|| UndoClock::running(held.wait, left))
     }
 
     /// Whether the computers of `held` can bring it back once it went out.
@@ -639,6 +655,7 @@ impl GhostexGpuiApp {
                 answers: held,
                 words,
                 until: Instant::now() + wait,
+                wait,
                 reply,
                 way_back,
             });

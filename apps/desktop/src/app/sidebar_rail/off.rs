@@ -313,6 +313,7 @@ mod desktop {
                         chat: gpui::WeakEntity::new_invalid(),
                         command: json!({ "railUndo": true }),
                         label: None,
+                        clock: Default::default(),
                         run: Some(run),
                     }))),
                     loading: false,

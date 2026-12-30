@@ -1252,7 +1252,8 @@ impl NativeChatView {
         let undo = done["undo"].is_object().then(|| {
             let command = done["undo"].clone();
             let key = Some(bound_key("catchUpUndo")).filter(|key| !key.is_empty());
-            plain_button("inbox-catch-up-undo", "Undo", quiet_fills(p), p)
+            let ring = undo_clock(done).map(|clock| clock.ring(p.border, p.muted));
+            plain_button_after("inbox-catch-up-undo", ring, "Undo", quiet_fills(p), p)
                 .flex_shrink_0()
                 .children(key.map(|key| key_cap(&key, p)))
                 .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
@@ -1269,6 +1270,16 @@ impl NativeChatView {
             .into_any_element();
         std::iter::once(what).chain(undo).collect()
     }
+}
+
+/// The time the last step's Undo has, when it runs out.
+fn undo_clock(done: &Value) -> Option<crate::app::window::toast::UndoClock> {
+    let left = done["undoUntilMs"].as_i64()? - crate::app::gx_chat::now_millis() as i64;
+    let millis = |ms: i64| std::time::Duration::from_millis(ms.max(0) as u64);
+    Some(crate::app::window::toast::UndoClock::running(
+        millis(done["undoWaitMs"].as_i64()?),
+        millis(left),
+    ))
 }
 
 /// Where the last step and its Undo stand, when the header does not have them
@@ -1303,6 +1314,7 @@ fn done_toast(
         let press = cx.listener(move |this, _: &(), _, cx| this.invoke(command.clone(), cx));
         StandingUndo {
             key: key.map(|key| key_cap(&key, p)),
+            clock: undo_clock(done),
             press: Box::new(move |window, cx| press(&(), window, cx)),
         }
     });
@@ -1544,6 +1556,17 @@ fn plain_button(
     fills: super::appearance::ChatButtonFills,
     p: &ChatAppearance,
 ) -> gpui::Stateful<gpui::Div> {
+    plain_button_after(id, None, label, fills, p)
+}
+
+/// The same with `lead` before its label.
+fn plain_button_after(
+    id: impl Into<gpui::ElementId>,
+    lead: Option<AnyElement>,
+    label: &str,
+    fills: super::appearance::ChatButtonFills,
+    p: &ChatAppearance,
+) -> gpui::Stateful<gpui::Div> {
     let s = p.scale;
     div()
         .id(id)
@@ -1558,6 +1581,7 @@ fn plain_button(
         .text_color(p.foreground)
         .chat_filled(fills, true)
         .chat_cursor_pointer()
+        .children(lead)
         .child(label.to_string())
 }
 
