@@ -21,7 +21,7 @@ window.fetch=function(address,options){
 addEventListener("message",function(event){
   var m=event.data;if(event.source!==around.parent||!m)return;
   if(m.gx==="reply"&&asked[m.n]){asked[m.n](new Response(m.body,{status:m.status,headers:{"Content-Type":"application/json"}}));delete asked[m.n];}
-  if(m.gx==="picture"&&m.bytes)pictures(m.n).forEach(function(i){if(i._url)return;i._url=URL.createObjectURL(new Blob([m.bytes]));i.src=i._url;if(i.hasAttribute("data-gx-full"))i.setAttribute("data-gx-full",i._url);});
+  if(m.gx==="picture"&&m.bytes)pictures(m.n).forEach(function(i){if(i._url)return;i._url=URL.createObjectURL(new Blob([m.bytes]));i.loading="eager";i.src=i._url;if(i.hasAttribute("data-gx-full"))i.setAttribute("data-gx-full",i._url);});
   /* Not there yet, or no connection: its preview stays, and it is asked for a few times more. */
   if(m.gx==="picture"&&!m.bytes&&(tries[m.n]=(tries[m.n]||0)+1)<4)setTimeout(function(){tell({gx:"picture",n:m.n});},3000*tries[m.n]);
   if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why,m.left);

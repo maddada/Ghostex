@@ -3,7 +3,7 @@ var A='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x)e.textContent=x;if(t==="button")e.type="button";return e}
 /* The preview stays behind the picture until it is there, and comes back when it can't be had. An online copy brings its pictures another way (online_page.js). */
 function load(f){var m=f.querySelector("img[data-gx-full]");if(!m||m._got)return;m._got=1;if(window.gxPicture&&window.gxPicture(m))return;var a=m.getAttribute("data-gx-full"),was=m.src;if(!a)return;
-m.style.background="url("+was+") center/contain no-repeat";m.onload=function(){m.style.background=""};m.onerror=function(){m.onerror=null;m.style.background="";m.src=was;m._got=0};m.src=a}
+m.style.background="url("+was+") center/contain no-repeat";m.onload=function(){m.style.background=""};m.onerror=function(){m.onerror=null;m.style.background="";m.src=was;m._got=0};m.loading="eager";m.src=a}
 function start(g){if(g._t)return;var t=g._t=g.querySelector(".gx-gallery-track"),figs=[].slice.call(t.children),at=0,stage=t.parentNode;
 var p=el("button","gx-gallery-step gx-gallery-prev"),n=el("button","gx-gallery-step gx-gallery-next");p.innerHTML=A+'M15 5l-7 7 7 7"/></svg>';n.innerHTML=A+'M9 5l7 7-7 7"/></svg>';p.setAttribute("aria-label","Previous picture");n.setAttribute("aria-label","Next picture");stage.append(p,n);
 var foot=el("div","gx-gallery-foot"),name=el("span","gx-gallery-name"),count=el("span","gx-gallery-count"),every=el("button","gx-button"),pick=el("button","gx-button");name.setAttribute("aria-live","polite");foot.append(name,count,pick,every);stage.after(foot);
