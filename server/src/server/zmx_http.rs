@@ -342,6 +342,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
             )
         }
         Err(error) => {
+            if let Some(closing) = closing {
+                closing.finish(state, &repository);
+            }
             if is_close_request(&endpoint_path, &params) {
                 log_close_request(state, &endpoint_path, &params, "failed");
             }

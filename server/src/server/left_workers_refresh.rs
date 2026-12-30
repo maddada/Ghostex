@@ -111,6 +111,12 @@ fn send_moved(
             continue;
         }
         changed = true;
+        if !place.open && !matches!(read_coordinator(db, &key.0, &key.1), Ok(Some(_))) {
+            // Deleted, or its record moved to the session that replaced it.
+            if let Ok(mut places) = state.coordinator_places.lock() {
+                places.known.remove(key);
+            }
+        }
         let opened_or_closed = before.is_none_or(|before| before.open != place.open);
         rows.extend(rows_placed_by(db, repository, key, opened_or_closed).unwrap_or_default());
     }
