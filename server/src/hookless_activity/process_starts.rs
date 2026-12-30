@@ -22,7 +22,7 @@ const KEPT: usize = 64;
 /// A conversation's record is dropped once no process started on it for this long.
 const RETAIN: Duration = Duration::from_secs(60 * 60 * 24 * 30);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ClaudeStartSource {
     Startup,
     Resume,
@@ -54,7 +54,7 @@ impl ClaudeStartSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ClaudeProcessStart {
     /// Ms since the epoch.
     pub at: i64,
@@ -117,7 +117,7 @@ fn parse_starts(entries: &[Value]) -> Vec<ClaudeProcessStart> {
 
 /// How far a reader has applied a conversation's starts, so each is applied once, in transcript
 /// order: before the first record written at or after it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ProcessStartCursor {
     through: Option<i64>,
 }

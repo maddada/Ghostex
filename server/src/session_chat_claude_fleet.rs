@@ -19,14 +19,16 @@ use crate::transcript_incremental::{
     adaptive_buf_reader_capacity, read_bounded_jsonl_line, BoundedLine, PathSlots, TranscriptSeam,
 };
 
-#[derive(Clone, Default)]
+mod kept;
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Launch {
     name: Option<String>,
     task: Option<String>,
     at: i64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Child {
     launch: Launch,
     turn: Option<ChildTurn>,
@@ -36,7 +38,7 @@ struct Child {
     resident: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Parent {
     launches: HashMap<String, Launch>,
     children: HashMap<String, Child>,
@@ -58,6 +60,7 @@ struct ParentCacheEntry {
     seam: TranscriptSeam,
     applied_starts: Vec<crate::hookless_activity::ClaudeProcessStart>,
     parent: Arc<Parent>,
+    kept: kept::Written,
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -508,6 +511,15 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
     let mut guard = slot
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    read_parent_into(&mut guard, path, kept::folder().as_deref())
+}
+
+/// Reads on from what `slot` holds, or after a start of gxserver from what `kept_in` does.
+fn read_parent_into(
+    slot: &mut Option<ParentCacheEntry>,
+    path: &Path,
+    kept_in: Option<&Path>,
+) -> anyhow::Result<Arc<Parent>> {
     let version = read_transcript_file_version(path)?;
     // Read even when the file is unchanged: a process may have started on it since.
     let starts = path
@@ -515,19 +527,23 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
         .and_then(|stem| stem.to_str())
         .map(crate::hookless_activity::read_claude_process_starts)
         .unwrap_or_default();
-    if let Some(entry) = guard.as_ref() {
+    if let Some(entry) = slot.as_mut() {
         if entry.version == version && entry.applied_starts == starts {
+            kept::save(kept_in, path, entry);
             return Ok(Arc::clone(&entry.parent));
         }
     }
     let mut file = File::open(path)?;
-    let can_resume = guard.as_ref().is_some_and(|entry| {
+    if slot.is_none() {
+        *slot = kept_in.and_then(|folder| kept::restore(folder, path, &file, &version));
+    }
+    let can_resume = slot.as_ref().is_some_and(|entry| {
         entry.version.identity == version.identity
             && entry.consumed_to <= version.size
             && entry.seam.matches(&file, entry.consumed_to)
     });
     let entry = if can_resume {
-        guard.take().expect("checked above")
+        slot.take().expect("checked above")
     } else {
         ParentCacheEntry {
             version: TranscriptFileVersion {
@@ -540,10 +556,11 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
             seam: TranscriptSeam::default(),
             applied_starts: Vec::new(),
             parent: Arc::new(Parent::default()),
+            kept: kept::Written::default(),
         }
     };
     // What was read before an error is kept, so the next read goes on from there.
-    let entry = guard.insert(entry);
+    let entry = slot.insert(entry);
     let size = version.size;
     if entry.consumed_to < size {
         read_parent_records(&mut file, entry, size, &starts)?;
@@ -555,6 +572,7 @@ fn read_parent(path: &Path) -> anyhow::Result<Arc<Parent>> {
         apply_process_starts(parent, &starts, i64::MAX);
         entry.applied_starts = starts;
     }
+    kept::save(kept_in, path, entry);
     Ok(Arc::clone(&entry.parent))
 }
 

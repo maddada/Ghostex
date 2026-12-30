@@ -17,8 +17,9 @@ const MAX_COMMAND_CHARS: usize = 2_000;
 /// A launch without a description is titled by its command's first line, cut to this.
 const MAX_TITLE_CHARS: usize = 160;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Launch {
+    #[serde(deserialize_with = "kept_kind")]
     kind: &'static str,
     title: String,
     command: Option<String>,
@@ -27,7 +28,7 @@ struct Launch {
 }
 
 /// Background launches read off one parent transcript, kept in the fleet reader's incremental cache.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ClaudeBackgroundLaunches {
     /// Shell and monitor calls waiting for their result, by tool-use id. A result removes the
     /// entry whether or not it backgrounded, so this only ever holds calls still in flight.
@@ -36,6 +37,14 @@ pub(crate) struct ClaudeBackgroundLaunches {
     running: HashMap<String, Launch>,
     /// TaskStop calls waiting for their result, by tool-use id.
     stops: HashSet<String>,
+}
+
+fn kept_kind<'de, D: serde::Deserializer<'de>>(from: D) -> Result<&'static str, D::Error> {
+    let kept = <String as serde::Deserialize>::deserialize(from)?;
+    ["shell", "monitor"]
+        .into_iter()
+        .find(|kind| *kind == kept)
+        .ok_or_else(|| serde::de::Error::custom("unknown kind of background task"))
 }
 
 fn cut(text: &str, max: usize) -> String {

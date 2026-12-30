@@ -1062,6 +1062,83 @@ mod tests {
         assert!(restored(&saved_dir, &path).is_none(), "cut short");
     }
 
+    /// The copy also counts after an update and after a start of the computer, which can give the
+    /// disk another number; one of another format doesn't.
+    #[test]
+    fn a_kept_copy_counts_until_its_format_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved_dir = dir.path().join("saved");
+        let path = dir.path().join("chat.jsonl");
+        std::fs::write(&path, claude_reply("a1", "u1", &form("Q1", "One")) + "\n").unwrap();
+        caught_up(&path, Some(&saved_dir));
+        let mut version = read_transcript_file_version(&path).unwrap();
+        let number = version.identity.rsplit(':').next().unwrap().to_string();
+        version.identity = format!("another-disk:{number}");
+        let restored = Ledger::restore(&saved_dir, &path, &version).expect("another disk number");
+        assert_eq!(restored.identity, version.identity);
+        version.identity = format!("another-disk:{number}1");
+        assert!(Ledger::restore(&saved_dir, &path, &version).is_none());
+
+        let file = saved_ledger_file(&saved_dir, &path);
+        let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        kept["format"] = json!(kept["format"].as_u64().unwrap() - 1);
+        std::fs::write(&file, kept.to_string()).unwrap();
+        assert!(self::restored(&saved_dir, &path).is_none());
+    }
+
+    #[test]
+    fn the_kept_copy_keeps_its_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved_dir = dir.path().join("saved");
+        let path = dir.path().join("chat.jsonl");
+        let rows = [
+            claude_prompt("u1", "root", "start"),
+            claude_reply("a1", "u1", &form("Q1", "One")),
+            claude_reply(
+                "a2",
+                "a1",
+                "- Q2: Two?\n  - [Yes](ghostex-answer:Q2) [No](ghostex-answer:Q2)",
+            ),
+            claude_prompt("u2", "a2", "Q1: A"),
+            claude_reply(
+                "a3",
+                "u2",
+                "```visual\n{\"title\":\"Runs\",\"rows\":[{\"stats\":[{\"label\":\"Passed\",\"value\":3}]}]}\n```",
+            ),
+            claude_reply(
+                "a4",
+                "a3",
+                "```visual\n{\"title\":\"Page\",\"url\":\"https://example.com/p\",\"awaitsSeen\":true}\n```",
+            ),
+            claude_prompt("u3", "a4", &{
+                use ghostex_gx_chat_core::transcript::inline_answers::inline_questions;
+                use ghostex_gx_chat_core::transcript::question_forms::answers_message;
+                let asked = "- Q3: Three? [Yes](ghostex-answer:Q3) [No](ghostex-answer:Q3)";
+                answers_message(&inline_questions(asked)[0].form(), &json!({"Q3": "Yes"}))
+            }),
+        ];
+        std::fs::write(&path, rows.join("\n") + "\n").unwrap();
+        let mut ledger = Ledger::default();
+        ledger.notified.insert("turn-1".to_string());
+        catch_up(
+            &mut ledger,
+            &path,
+            &read_transcript_file_version(&path).unwrap(),
+            SessionChatTranscriptAgent::Claude,
+            Some(&saved_dir),
+        );
+        let bytes = std::fs::read(saved_ledger_file(&saved_dir, &path)).unwrap();
+        let mut kept: Value = serde_json::from_slice(&bytes).unwrap();
+        // These two differ from run to run.
+        kept["path"] = json!("");
+        kept["identity"] = json!("");
+        crate::transcript_incremental::assert_kept_format(
+            "open-questions",
+            u32::try_from(kept["format"].as_u64().unwrap()).unwrap(),
+            &kept,
+        );
+    }
+
     /// A copy is rewritten only once the ledger read further, and at most once a minute.
     #[test]
     fn the_kept_copy_is_written_at_most_once_a_minute() {

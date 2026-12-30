@@ -37,6 +37,30 @@ pub(crate) fn adaptive_buf_reader_capacity(remaining: u64) -> usize {
     remaining.clamp(MIN_BUF_READER_BYTES as u64, MAX_BUF_READER_BYTES as u64) as usize
 }
 
+/// The file's own number in a `TranscriptFileVersion::identity`, without the disk's: Linux numbers
+/// a btrfs disk anew at each start of the computer. For what is kept on disk between two starts.
+pub(crate) fn file_number(identity: &str) -> &str {
+    identity.rsplit(':').next().unwrap_or(identity)
+}
+
+/// Removes the files in `folder` that nobody wrote for `unused_for`.
+pub(crate) fn forget_unused_files(folder: &Path, unused_for: std::time::Duration) {
+    let Ok(files) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for file in files.flatten() {
+        let unused = file
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > unused_for);
+        if unused {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
+}
+
 /// Captured edge bytes of a transcript prefix `0..consumed_to`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TranscriptSeam {
@@ -202,6 +226,30 @@ impl<T: Default> PathSlots<T> {
             .insert(path.to_path_buf(), (Arc::clone(&slot), now));
         slot
     }
+}
+
+/// Compares what is kept on disk with the copy of the same format number in testdata/kept.
+///
+/// CDXC:ServerDaemon 2026-12-30 WHY:
+/// A kept file is used after an update too, so its format number is all that tells an old one apart. When this fails, raise the number in the code: the next run then writes a new copy to commit, and the old one can go. Never change a copy whose number stays the same.
+#[cfg(test)]
+pub(crate) fn assert_kept_format(name: &str, format: u32, kept: &serde_json::Value) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/kept")
+        .join(format!("{name}.{format}.json"));
+    let Ok(expected) = std::fs::read(&path) else {
+        let text = serde_json::to_string_pretty(kept).unwrap() + "\n";
+        std::fs::write(&path, text).unwrap();
+        panic!(
+            "{} is new: read it, run the test again and commit it",
+            path.display()
+        );
+    };
+    let expected: serde_json::Value = serde_json::from_slice(&expected).unwrap();
+    assert!(
+        &expected == kept,
+        "what {name} keeps has changed, so files kept before would be read wrongly: raise its format number (now {format}).\nIt was {expected:#}\nand is {kept:#}"
+    );
 }
 
 #[cfg(test)]
