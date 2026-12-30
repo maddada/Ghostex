@@ -209,12 +209,22 @@ export class Lab {
   }
 
   /**
-   * Larger packets vanish without the message that would tell the sender. Most such routers lower TCP's segment size to
-   * what fits (`tcpFits`), so only large UDP packets are lost; without that hardly any website loads there either.
+   * Larger packets vanish without the message that would tell the sender. Most such routers also do `fitTcp`, so only
+   * large UDP packets are lost; without that hardly any website loads there either.
    */
-  dropAbove(bytes: number, tcpFits: boolean): void {
-    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'meta', 'length', '>', String(bytes), 'drop']);
-    if (tcpFits) this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', 'flags', 'syn', 'tcp', 'option', 'maxseg', 'size', 'set', String(bytes - 40)]);
+  dropAbove(bytes: number): void {
+    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'meta', 'length', '>', String(bytes), 'counter', 'drop']);
+  }
+
+  /** TCP connections that start from now on use segments that fit into packets of this size. */
+  fitTcp(bytes: number): void {
+    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', 'flags', 'syn', 'tcp', 'option', 'maxseg', 'size', 'set', String(bytes - 40)]);
+  }
+
+  /** How many packets were too large so far in this run; undefined where there is no such limit. */
+  tooLarge(): number | undefined {
+    const counted = /counter packets (\d+)/.exec(this.network.in('home', ['nft', 'list', 'chain', 'inet', 'lab', 'forward']));
+    return counted === null ? undefined : Number(counted[1]);
   }
 
   /** The phone's only network goes or comes back, and Android tells the app; answers when. */

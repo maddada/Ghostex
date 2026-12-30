@@ -5,7 +5,7 @@ import { TAILSCALE_FOLLOWS_MS, type Lab, type Route } from './lab';
 import type { Phone } from './phone';
 
 export type Measures = Record<string, number | null>;
-export type Outcome = { times: Measures; phone: string; roundTrips?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
+export type Outcome = { times: Measures; phone: string; roundTrips?: number; tooLarge?: number; sentBytes: number; receivedBytes: number; packets: number; messages: { sent: number; arrived: number; inOrder: boolean; twice: number; returned?: number } };
 type Case = { title: string; route: Route; run(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> };
 
 /** After this long a person has given up; a run says so with null. */
@@ -163,6 +163,12 @@ function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
   phone.tell('send', { text });
 }
 
+/** Behind most routers with a small packet limit: TCP is made to fit, large UDP packets vanish. */
+function udpLimit(lab: Lab): void {
+  lab.fitTcp(1280);
+  lab.dropAbove(1280);
+}
+
 const cases: Record<string, Case> = {
   '1': { title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart },
   '2': { title: 'Cold start over Easy Connect', route: 'easyConnect', run: coldStart },
@@ -245,10 +251,13 @@ const cases: Record<string, Case> = {
       return { ...(await times), secondList };
     },
   },
-  '15': startWith('Cold start over Easy Connect, UDP packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280, true)),
-  '15d': otherChat('Another chat opened over Easy Connect with a direct path, UDP packets above 1280 bytes vanish', (_, phone) => goneDirect(phone), 'easyConnect', (lab) => lab.dropAbove(1280, true)),
-  '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280, true)),
-  '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280, false)),
+  '15': startWith('Cold start over Easy Connect, UDP packets above 1280 bytes vanish', 'easyConnect', udpLimit),
+  '15d': otherChat('Another chat opened over Easy Connect with a direct path, where from then on UDP packets above 1280 bytes vanish', async (lab, phone) => {
+    await goneDirect(phone);
+    lab.dropAbove(1280);
+  }, 'easyConnect', (lab) => lab.fitTcp(1280)),
+  '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', udpLimit),
+  '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280)),
   '16': otherChat('Another chat opened while connected', () => undefined),
   '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
   '18': breakWith('Network gone and back every 5 s for 30 s', 'tailscale', async (lab, phone, sent) => {
@@ -303,6 +312,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     return {
       times,
       phone: basename(phone.folder),
+      tooLarge: lab.tooLarge(),
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
       messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => phone.reports.some(({ event, text }) => event === 'returned' && String(text).includes(one))).length },
     };
