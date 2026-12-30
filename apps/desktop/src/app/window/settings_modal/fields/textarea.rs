@@ -195,9 +195,12 @@ impl Element for TextRoom {
         _: Bounds<Pixels>,
         _: &mut (),
         _: &mut (),
-        _: &mut Window,
+        window: &mut Window,
         _: &mut App,
     ) {
+        // The box counts its lines while it is painted now, which draws nothing again by itself:
+        // until something else did, the lower lines would be missing.
+        window.request_animation_frame();
     }
 }
 
@@ -314,8 +317,12 @@ mod tests {
                 cx.draw(gpui::Point::default(), window, move |_, _| {
                     page.into_element()
                 });
-                seen.get()
+                let asks_again = cx.update(|window, cx| window.simulate_next_frame(cx));
+                (seen.get(), asks_again)
             });
+            // The first frame asks for the one that shows all lines, and no other does.
+            assert_eq!(frames.map(|(_, asks_again)| asks_again), [1, 0, 0]);
+            let frames = frames.map(|(height, _)| height);
             assert!(
                 frames.iter().all(|height| *height == frames[2]),
                 "{frames:?}"
