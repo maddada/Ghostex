@@ -5,6 +5,7 @@
 //! - `connect.rs`: the chat host's side: reach the sharing program, starting it when none runs.
 //! - `serve.rs`: the sharing program (`ghostex acp-codex-share`), which owns Codex.
 //! - `processes.rs`: which processes below the shared Codex belong to which chat.
+//! - `alive.rs`: whether Codex still answers.
 //! - `router.rs`: whose message is whose, and what happens to a chat whose host is gone.
 //! - `outbox.rs`: what waits for one chat host to read it.
 //!
@@ -14,6 +15,8 @@
 //! WHY it pays: measured with codex-cli 0.180.0, ten chats used 414 MB with a Codex each and 132 MB with one, this program included.
 //! SEE-ALSO: server/src/acp/driver_codex/start.rs (starts or joins it), agent_hooks/ancestor_session.rs (a command below it runs in a session although no `zmx` is above it), memory_guard/processes_linux.rs and resources/ (which chat its commands belong to, through `processes.rs`).
 
+#[cfg(unix)]
+mod alive;
 #[cfg(unix)]
 mod connect;
 mod identity;
@@ -53,6 +56,9 @@ pub(super) enum EndReason {
     /// Linux ended it because memory ran out (acp/out_of_memory.rs). A Codex of its own for each
     /// chat would need more, so this is no crash that makes them stop sharing.
     Kernel,
+    /// It answers no request any more (`alive.rs`). The chats are told nothing, so they take it for
+    /// the crash it is as good as, and stop sharing after a second one.
+    Frozen,
 }
 
 /// [`EndReason::Kernel`] as a chat reads it.

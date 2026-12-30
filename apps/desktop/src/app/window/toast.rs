@@ -182,7 +182,7 @@ impl GpuiChatUndoToast {
     /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
     /// the toast doesn't wait for the pointer.
     pub(crate) fn ends_on_time(&self) -> bool {
-        ["undoPageSend", "undoCaptureSend"]
+        ["undoPageSend", "undoCaptureSend", "undoInboxAnswer"]
             .iter()
             .any(|own| self.command[own].is_string())
             || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
@@ -427,6 +427,10 @@ impl GpuiAppToastAction {
     }
 }
 
+/// The result of a click in Settings. There is one at a time: a newer one takes its place, and it
+/// also shows when it says the same as one that was closed a moment ago.
+pub(crate) const GPUI_SETTINGS_RESULT_TOAST_ID: &str = "settings-result";
+
 /// How long a warning or error toast stays quiet when the same one is raised again after it
 /// closed. Measured from the last time it was raised, so a refusal repeated every few seconds
 /// stays quiet for as long as it keeps repeating.
@@ -473,6 +477,8 @@ fn gpui_app_toast_repeat_key(toast: &GpuiAppToast) -> String {
 /// User: "i see this error appear a lot of times (should appear once, our errors in the app shouldn't keep spamming toasts like this)". A toast that says the same thing as one already on screen (same level, title and description) does not stack a second card: it takes the shown toast's place and restarts its timer. A warning or error raised again within `GPUI_APP_TOAST_REPEAT_QUIET` of the last time it was raised, after it closed or was dismissed, is not shown again. Toasts that update themselves by id (progress, Committing… then Committed) are unaffected. The desktop's toast window and the GPUI web build's toast overlay both pass every toast through here.
 /// CDXC:AppModal 2026-11-11 WHY (PR #569):
 /// A toast may opt into a repeat scope through a `repeat-scope:` id (`GPUI_APP_TOAST_REPEAT_SCOPE_PREFIX`); then only a toast with the same text and the same scope counts as the same toast, so the same Beads hooks warning about two different repositories shows twice while each repository's repeat stays quiet. Toasts without a scope follow the rule above unchanged.
+/// CDXC:AppModal 2026-12-30 DECISION:
+/// User, asked on the page "Settings: two small questions" "Show the notice every time a change in Settings fails?", chose "Yes, every time". So the result of a click in Settings (`GPUI_SETTINGS_RESULT_TOAST_ID`) is never held back, which supersedes the quiet time of 2026-10-24 for it: a save that failed twice within that time said nothing the second time, and the value sprang back without a word. It can't repeat by itself, because each one takes a click, and it takes the last one's place.
 /// SEE-ALSO: apps/desktop/src/app/modals/modal_messages_and_toasts.rs and apps/gpui-web/src/app/web_host/toasts.rs (`upsert_gpui_app_toast`).
 ///
 /// The toast to show, with the id of the shown toast it repeats, or `None` when it stays quiet.
@@ -523,7 +529,7 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
     let quiet_level = matches!(
         toast.level,
         GpuiAppToastLevel::Warning | GpuiAppToastLevel::Error
-    );
+    ) && toast.id != GPUI_SETTINGS_RESULT_TOAST_ID;
     (!(quiet_level && raised_recently)).then_some(toast)
 }
 
@@ -711,6 +717,8 @@ pub(crate) struct GpuiAppToastWindow {
     pub(crate) hovered_switch_button: Option<&'static str>,
     /// The chat the stack sat above in the last frame (window/toast/placement.rs).
     above: std::cell::Cell<Option<gpui::EntityId>>,
+    /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
+    over_settings: bool,
 }
 
 impl GpuiAppToastWindow {
@@ -793,7 +801,7 @@ impl GpuiAppToastWindow {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let app = self.app.clone();
-        let label = undo.label.clone().unwrap_or_else(|| "Undo".to_owned());
+        let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
         let word = toast_word(gpui::SharedString::from(id), label, colors, light)
             .on_mouse_down(
@@ -1186,6 +1194,41 @@ mod repeat_tests {
     }
 
     #[test]
+    fn the_result_of_a_click_in_settings_always_shows_and_there_is_one() {
+        let mut recent = Vec::new();
+        let start = web_time::Instant::now();
+        let mut raise = |shown: &[GpuiAppToast], text: &str, seconds| {
+            gpui_app_toast_without_repeats_at(
+                &mut recent,
+                shown,
+                toast(
+                    GPUI_SETTINGS_RESULT_TOAST_ID,
+                    GpuiAppToastLevel::Error,
+                    TITLE,
+                    text,
+                ),
+                start + std::time::Duration::from_secs(seconds),
+            )
+            .map(|toast| toast.id)
+        };
+        let result = || Some(GPUI_SETTINGS_RESULT_TOAST_ID.to_string());
+        assert_eq!(raise(&[], TEXT, 0), result());
+        // Closed, and the same save fails again.
+        assert_eq!(raise(&[], TEXT, 3), result());
+        // Another result while it stands takes its place.
+        let standing = toast(
+            GPUI_SETTINGS_RESULT_TOAST_ID,
+            GpuiAppToastLevel::Error,
+            TITLE,
+            TEXT,
+        );
+        assert_eq!(raise(&[standing], "Something else.", 4), result());
+        // The app says the same thing already: still one card.
+        let other = toast("app", GpuiAppToastLevel::Error, TITLE, TEXT);
+        assert_eq!(raise(&[other], TEXT, 5), Some("app".to_string()));
+    }
+
+    #[test]
     fn info_and_progress_toasts_are_not_held_back() {
         let mut recent = Vec::new();
         let start = web_time::Instant::now();
@@ -1217,5 +1260,31 @@ mod repeat_tests {
         )
         .expect("progress toasts update by their own id");
         assert_eq!(again.id, "p2");
+    }
+
+    #[cfg(feature = "modal-demo-snapshot")]
+    #[gpui::test]
+    fn a_toast_that_changes_windows_no_longer_waits_for_the_pointer(cx: &mut gpui::TestAppContext) {
+        let stack = cx.update(|cx| {
+            cx.new(|_| GpuiAppToastWindow {
+                app: gpui::WeakEntity::new_invalid(),
+                toasts: vec![toast("a", GpuiAppToastLevel::Error, TITLE, TEXT)],
+                hovered_toast_id: None,
+                hovered_switch_button: None,
+                above: Default::default(),
+                over_settings: true,
+            })
+        });
+        let hovered = |over_settings: bool, cx: &mut gpui::TestAppContext| {
+            stack.update(cx, |stack, cx| {
+                stack.set_hovered_toast("a", true, cx);
+                stack.drawn_by_settings(over_settings, cx);
+                stack.hovered_toast_id.is_some()
+            })
+        };
+        // Another toast came or went: the pointer is still on this one.
+        assert!(hovered(true, cx));
+        assert!(!hovered(false, cx), "Settings closed");
+        assert!(!hovered(true, cx), "Settings opened");
     }
 }

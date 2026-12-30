@@ -1,9 +1,12 @@
-//! What a gallery item's file offers: Copy Path, Show in Folder on the computer it is on, and
-//! Download everywhere else.
+//! What a gallery item's file offers: Download (native_docs/download.rs), Copy Path, and Show in
+//! Folder on the computer it is on.
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use ghostex_i18n::{tr, tr_args};
+use ghostex_i18n::tr;
+#[cfg(ghostex_web)]
+use ghostex_i18n::tr_args;
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement as _, ParentElement as _, Styled as _, px,
 };
@@ -13,6 +16,7 @@ use serde_json::json;
 use super::model::{GalleryItem, MediaGenPage};
 use super::sound::file_bytes;
 use crate::app::gx_store::gx_rpc_with_timeout;
+use crate::app::helpers::download_button::DownloadPress;
 use crate::app::window::native_modal_kit::{ModalButtonTone, ModalPalette};
 
 const FILE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -26,9 +30,9 @@ impl MediaGenPage {
     ) -> Option<AnyElement> {
         let path = item.file_path.clone().filter(|path| !path.is_empty())?;
         let elsewhere = (self.main_state != "here").then(|| self.main_name.clone());
-        let show_or_download = match self.file_here(item) {
-            #[cfg(not(ghostex_web))]
-            Some(file) => self.action_button(
+        #[cfg(not(ghostex_web))]
+        let show = self.file_here(item).map(|file| {
+            self.action_button(
                 p,
                 "mg-show-in-folder",
                 tr("Show in Folder"),
@@ -40,29 +44,30 @@ impl MediaGenPage {
                     }
                 },
                 cx,
-            ),
-            _ => {
-                let item = item.clone();
-                self.action_button(
-                    p,
-                    "mg-download",
-                    if self.downloading {
-                        tr("Downloading...")
-                    } else {
-                        tr("Download")
-                    },
-                    ModalButtonTone::Neutral,
-                    self.downloading,
-                    move |this: &mut Self, _, cx| this.download_item(&item, cx),
-                    cx,
-                )
-            }
-        };
+            )
+        });
+        #[cfg(ghostex_web)]
+        let show: Option<AnyElement> = None;
+        let wanted = item.clone();
+        let download = self.action_button(
+            p,
+            "mg-download",
+            if self.downloading {
+                tr("Downloading...")
+            } else {
+                tr("Download")
+            },
+            ModalButtonTone::Neutral,
+            self.downloading,
+            move |this: &mut Self, _, cx| this.download_item(&wanted, cx),
+            cx,
+        );
         Some(
             h_flex()
                 .gap(px(8.0))
                 .flex_wrap()
-                .child(show_or_download)
+                .child(download)
+                .children(show)
                 .child(self.action_button(
                     p,
                     "mg-copy-path",
@@ -90,11 +95,40 @@ impl MediaGenPage {
         cx.notify();
     }
 
+    /// The Download button on an item's card, for one with a file.
+    pub(super) fn item_download_press(
+        &self,
+        item: &GalleryItem,
+        cx: &Context<Self>,
+    ) -> Option<DownloadPress> {
+        item.file_path.as_ref().filter(|path| !path.is_empty())?;
+        let (page, item) = (cx.weak_entity(), item.clone());
+        Some(DownloadPress {
+            label: Rc::new(|| tr("Download")),
+            press: Rc::new(move |cx| {
+                let _ = page.update(cx, |page, cx| page.download_item(&item, cx));
+            }),
+        })
+    }
+
     fn download_item(&mut self, item: &GalleryItem, cx: &mut Context<Self>) {
-        let (id, name) = (
-            item.id.clone(),
-            item.file_name.clone().unwrap_or_else(|| item.id.clone()),
-        );
+        #[cfg(not(ghostex_web))]
+        if let Some(file) = self.file_here(item) {
+            let key = format!("media-gen\n{}", item.id);
+            let _ = self
+                .app
+                .update(cx, |app, cx| app.start_local_copy(key, file, cx));
+            return;
+        }
+        if self.downloading {
+            return;
+        }
+        let id = item.id.clone();
+        let name = item.file_name.clone().or_else(|| {
+            let path = item.file_path.as_deref()?;
+            path.rsplit(['/', '\\']).next().map(str::to_string)
+        });
+        let name = name.unwrap_or_else(|| item.id.clone());
         self.downloading = true;
         self.copied_note = None;
         cx.notify();
@@ -106,62 +140,47 @@ impl MediaGenPage {
                 FILE_TIMEOUT,
             )
             .await;
-            let saved = match answer {
-                Err(error) => Err(error.message),
-                Ok(answer) => match file_bytes(&answer) {
-                    None => Err(tr("The file couldn't be read.").to_string()),
-                    Some(bytes) => {
-                        let mime = answer["mimeType"].as_str().unwrap_or_default().to_string();
-                        cx.background_executor()
-                            .spawn(async move { save(&name, &mime, &bytes) })
-                            .await
-                    }
-                },
-            };
             let _ = this.update(cx, |page, cx| {
                 page.downloading = false;
-                page.file_note(saved, cx);
+                cx.notify();
+                let bytes = answer.map_err(|error| error.message).and_then(|answer| {
+                    let bytes = file_bytes(&answer)
+                        .ok_or_else(|| tr("The file couldn't be read.").to_string())?;
+                    let mime = answer["mimeType"].as_str().unwrap_or_default().to_string();
+                    Ok((bytes, mime))
+                });
+                page.keep_download(name, bytes, cx);
             });
         })
         .detach();
     }
-}
 
-/// Saves to this computer's Downloads folder, never over a file that is there.
-#[cfg(not(ghostex_web))]
-fn save(name: &str, _mime: &str, bytes: &[u8]) -> Result<String, String> {
-    use std::io::Write as _;
-    use std::path::Path;
-
-    let home = crate::app::helpers::gpui_home_dir();
-    let downloads = home.join("Downloads");
-    let folder = if downloads.is_dir() { downloads } else { home };
-    // Another computer named it: only its last part counts.
-    let name = Path::new(name).file_name().and_then(|name| name.to_str());
-    let name = Path::new(name.unwrap_or("media"));
-    let stem = name.file_stem().unwrap_or_default().to_string_lossy();
-    let ending = name
-        .extension()
-        .map(|ending| format!(".{}", ending.to_string_lossy()))
-        .unwrap_or_default();
-    for copy in 1..100 {
-        let shown = if copy == 1 {
-            format!("{stem}{ending}")
-        } else {
-            format!("{stem} ({copy}){ending}")
-        };
-        let mut file = match std::fs::File::create_new(folder.join(&shown)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.to_string()),
-        };
-        file.write_all(bytes).map_err(|error| error.to_string())?;
-        return Ok(tr_args(
-            "Saved to {folder}",
-            &[("folder", &folder.join(&shown).to_string_lossy())],
-        ));
+    /// Saves what came in Downloads; the app's toast says where, or what went wrong.
+    #[cfg(not(ghostex_web))]
+    fn keep_download(
+        &mut self,
+        name: String,
+        came: Result<(Vec<u8>, String), String>,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.app.update(cx, |app, cx| match came {
+            Ok((bytes, _)) => app.save_to_downloads(name, bytes, cx),
+            Err(error) => app.download_failed_toast(&error, cx),
+        });
     }
-    Err(tr("The Downloads folder already has many copies of this file.").to_string())
+
+    #[cfg(ghostex_web)]
+    fn keep_download(
+        &mut self,
+        name: String,
+        came: Result<(Vec<u8>, String), String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.file_note(
+            came.and_then(|(bytes, mime)| save(&name, &mime, &bytes)),
+            cx,
+        );
+    }
 }
 
 /// Hands the bytes to the browser as a download.

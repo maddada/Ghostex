@@ -17,7 +17,8 @@
 //! link), `extensions-scope-menu` (its picker open), `extensions-arrange` (Arrange views), `extensions-delete-view` (Delete
 //! confirmation over the Configure view deep link),
 //! `extensions-select` (the type filter open), `extensions-offline` (no gxserver),
-//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons);
+//! `extensions-header-buttons` (opened from the header ⋯ menu's Customize header buttons),
+//! `extensions-featured-installed` (the Community extension Staff picks shows first is installed);
 //! `accounts`,
 //! `accounts-editor` (an account's pane), `accounts-advanced` (its Advanced open),
 //! `accounts-fable-reset` (an account's pane with a Fable-only reset; `-confirm` asks to use it),
@@ -40,6 +41,11 @@
 //! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
 //! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
 //! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
+//! `accounts-several-grok` (several Grok Build accounts), `accounts-several-grok-add`,
+//! `accounts-several-grok-account`, `accounts-several-grok-rules`, `accounts-several-grok-ask` (its
+//! choices at a limit offered),
+//! `accounts-bot-page` (the Grok Bot page's logins), `accounts-bot-login` (one's own page),
+//! `accounts-bot-login-remove` (its Remove asked),
 //! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`,
 //! `accounts-token` (a one-year sign-in's page), `accounts-token-row` (its row on the account's
 //! page), `accounts-guide`, `accounts-connect` (a sign-in in progress),
@@ -73,6 +79,29 @@ pub(super) fn fixture_accounts() -> Value {
             })
             .clone()
     })
+}
+
+/// Those of them the sidebar shows, as the app hands them to Settings. None in the first state of
+/// the page, which has no saved account.
+pub(super) fn sidebar_accounts(state: &str) -> Vec<Value> {
+    if !state.starts_with("accounts") || state == "accounts-empty" {
+        return Vec::new();
+    }
+    let mut data = fixture_accounts();
+    if state.starts_with("accounts-several-grok") {
+        add_grok_accounts(state, &mut data);
+    }
+    let all = data["accounts"].as_array().cloned().unwrap_or_default();
+    let count = |provider: &Value| all.iter().filter(|a| a["provider"] == *provider).count();
+    all.iter()
+        .filter(|account| account["showInTitlebar"] == true)
+        .map(|account| {
+            let mut shown = account.clone();
+            shown["titlebarMachine"] = json!("local");
+            shown["providerAccountCount"] = json!(count(&account["provider"]));
+            shown
+        })
+        .collect()
 }
 
 /// The fixture writes reset times as `in:<minutes>` so the page always shows "resets in 2h 14m".
@@ -135,6 +164,13 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             json!({ "activeTab": "accounts", "scrollTopByTab": { "accounts": 420 }, "version": 1 }),
         );
     }
+    if state.starts_with("accounts-bot-") {
+        settings.insert("grokWebHidden".into(), json!(false));
+        settings.insert(
+            "grokWebLogins".into(),
+            json!([{ "id": "default", "name": "Grok" }, { "id": "work", "name": "Work" }]),
+        );
+    }
     // The hub section sits under every provider's accounts, at the bottom of the list.
     if state == "accounts-hub-list" {
         settings.insert(
@@ -191,12 +227,42 @@ pub(super) enum Answer {
     Reply(Result<Value, String>),
 }
 
+/// `GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD=1`, with any `extensions…` state: the app knows the
+/// extensions and reading them again fails, so their cards are locked and the page says why.
+fn unread(state: &str) -> bool {
+    state.starts_with("extensions")
+        && super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_EXTENSIONS_UNREAD") == "1"
+}
+
+/// `extensions-featured-installed`: installs it, and gives the app what it asks at its start
+/// (`read_settings_rail` in app/updates/mod.rs), unless Settings opens before that. The same for
+/// [`unread`].
+pub(super) fn prepare(state: &str, app_asked: bool) {
+    let fixture = extensions();
+    let featured_installed = state == "extensions-featured-installed";
+    if featured_installed {
+        let featured = fixture["catalog"]["extensions"]
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["featured"].is_u64()))
+            .map(|entry| entry["name"].clone());
+        rpc(state, "/api/installExtension", &json!({ "id": featured }));
+    }
+    if (featured_installed && app_asked) || unread(state) {
+        super::super::settings_modal::tabs::extensions::know_extensions(
+            Some(json!({ "extensions": installed() })),
+            Some(json!({ "catalog": fixture["catalog"], "url": fixture["catalogUrl"] })),
+        );
+    }
+}
+
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
     match path {
         "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-loading" => {
             Answer::Never
         }
-        "/api/listExtensions" | "/api/extensionsCatalog" if state == "extensions-error" => {
+        "/api/listExtensions" | "/api/extensionsCatalog"
+            if state == "extensions-error" || unread(state) =>
+        {
             Answer::Reply(Err("The extension registry could not be read.".to_string()))
         }
         "/api/listExtensions" => Answer::Reply(Ok(json!({ "extensions": installed() }))),
@@ -274,18 +340,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
             Answer::Reply(Ok(json!({ "extension": extension })))
         }
         "/api/agentAccounts" => accounts_rpc(state, params),
-        // Themes' AI card: who draws a designed theme's artwork (server/src/chief/theme_design.rs),
-        // `GHOSTEX_NATIVE_MODAL_DEMO_ARTIST` = codex (the default), gemini or code.
-        "/api/chief" if params["op"] == "themeArtist" => {
-            let artist = super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_ARTIST");
-            let artist = match artist.as_str() {
-                "gemini" => "gemini",
-                "code" => "code",
-                _ => "codex",
-            };
-            let note = "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.";
-            Answer::Reply(Ok(json!({ "artist": artist, "note": note })))
-        }
+        "/api/readAccountShape" => account_shape(state),
         _ => Answer::NotMine,
     }
 }
@@ -374,6 +429,69 @@ fn long_tokens(state: &str) -> Value {
     json!({ "longTokens": [token] })
 }
 
+/// Several Grok Build accounts (server/src/accounts/grok_homes.rs): one at its limit, one with room,
+/// one signed out and one paused.
+fn add_grok_accounts(state: &str, data: &mut Value) {
+    let week = |used: f64, hours: i64| {
+        let resets = (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
+        json!([{ "id": "sevenDay", "label": "7d", "usedPercent": used,
+            "limitWindowSeconds": 604800, "resetsAt": resets }])
+    };
+    let account = |number: &str, name: &str, email: &str, usage: Value| {
+        json!({
+            "id": format!("grok_{number}"), "provider": "grok", "selector": number,
+            "indicator": "", "name": name, "email": email, "color": "neutral",
+            "registered": true, "eligible": true, "status": "ready", "showInTitlebar": number != "4",
+            "sharedHistory": true, "sessionCount": 2, "plan": "SuperGrok", "usage": usage,
+        })
+    };
+    let mut accounts = [
+        account(
+            "1",
+            "Personal",
+            "mara.lindqvist@mail.example",
+            week(100.0, 62),
+        ),
+        account("2", "Work", "mara@harbour-shop.example", week(34.0, 98)),
+        account("3", "Client", "mara@fjordbank.example", json!([])),
+        account("4", "Old trial", "trial@mail.example", json!([])),
+    ];
+    accounts[2]["status"] = json!("loginRequired");
+    accounts[3]["status"] = json!("disabled");
+    accounts[3]["userDisabled"] = json!(true);
+    if let Some(all) = data["accounts"].as_array_mut() {
+        all.extend(accounts);
+    }
+    if let Some(usage) = data["usageAccounts"].as_array_mut() {
+        usage.retain(|account| account["provider"] != "grok");
+    }
+    data["newSessionAccounts"]["grok"] = json!({ "rule": "pinned", "id": "grok_2" });
+    data["grokAtLimit"] = json!("wait");
+    data["grokAtLimitChoices"] = match state {
+        "accounts-several-grok-ask" => json!(["wait", "ask"]),
+        _ => json!(["wait"]),
+    };
+}
+
+/// gxserver's small answer about the same accounts, which the app asks for before a first visit.
+fn account_shape(state: &str) -> Answer {
+    let mut answer = accounts_rpc(state, &json!({ "operation": "list" }));
+    if let Answer::Reply(Ok(data)) = &mut answer {
+        let year = state
+            .starts_with("accounts-year")
+            .then(|| super::settings_year::answer(state));
+        let year = year.unwrap_or_default();
+        let accounts = year["accounts"].as_array().into_iter().flatten();
+        let states: Vec<&Value> = accounts.map(|account| &account["state"]).collect();
+        data["yearCard"] = json!({
+            "hidden": year["hidden"],
+            "started": year["current"].is_string(),
+            "states": states,
+        });
+    }
+    answer
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
@@ -396,6 +514,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         return Answer::Reply(Ok(super::settings_year::answer(state)));
     }
     let mut data = fixture_accounts();
+    if state.starts_with("accounts-several-grok") {
+        add_grok_accounts(state, &mut data);
+    }
     if state.starts_with("accounts-token-held")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {

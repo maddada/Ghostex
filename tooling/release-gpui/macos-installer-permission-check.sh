@@ -6,7 +6,7 @@ set -euo pipefail
 # Usage: macos-installer-permission-check.sh <older published .dmg> <installer.dmg> <report folder>
 #
 # For a throwaway Mac only (the installer workflow's runner). The older release comes first, because over the same
-# version the installer would put back the very same app. Settings > System > macOS Permissions has Allow pressed for the
+# version the installer would put back the very same app. Settings > System > Permissions has Allow pressed for the
 # microphone, then Allow in macOS's own question. After the installer replaced Ghostex, the new one has to find the
 # microphone allowed without a question. Taking the permission away at the end has to show too: without that, "allowed"
 # would prove nothing.
@@ -100,6 +100,9 @@ func read(_ level: VNRequestTextRecognitionLevel) throws -> [VNRecognizedText] {
 // GitHub's macOS 27 can't load the accurate reading (seen on 27.0.1, 2026-12-28).
 let texts = try (try? read(.accurate)) ?? read(.fast)
 
+// The fast reading takes i, l, I and 1 for one another ("Mlcrophone" on macOS 27, 2026-12-29).
+func alike(_ word: String) -> String { String(word.map { "lI1".contains($0) ? "i" : $0 }) }
+
 func middle(_ text: VNRecognizedText, _ part: Range<String.Index>) -> CGPoint? {
 	guard let box = try? text.boundingBox(for: part)?.boundingBox else { return nil }
 	return CGPoint(x: box.midX * screen.width, y: (1 - box.midY) * screen.height)
@@ -110,7 +113,7 @@ if arguments.count < 4 {
 		if let at = middle(text, text.string.startIndex..<text.string.endIndex) { print("\(Int(at.x)) \(Int(at.y)) \(text.string)") }
 	}
 } else {
-	let row = texts.lazy.filter { $0.string.hasPrefix(arguments[2]) }
+	let row = texts.lazy.filter { alike($0.string).hasPrefix(alike(arguments[2])) }
 		.compactMap { middle($0, $0.string.startIndex..<$0.string.endIndex) }.first
 	let buttons = texts.compactMap { text in
 		text.string.range(of: arguments[3], options: .backwards).flatMap { middle(text, $0) }
@@ -131,12 +134,17 @@ microphone() {
 	local started=$SECONDS state=""
 	while ((SECONDS - started < 60)); do
 		state="$(words | awk '
-			$3 == "Microphone" { row = $2 }
+			{ name = $3; gsub(/[lI1]/, "i", name) } # as in alike above
+			name == "Microphone" { row = $2 }
 			{ line[NR] = $2; text[NR] = $0 }
 			END {
 				for (i = 1; i <= NR; i++)
-					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowed|Allowed|Needs restart|Out of date|Can.t check)/))
-						print substr(text[i], RSTART, RLENGTH)
+					if (row && line[i] > row - 25 && line[i] < row + 25 && match(text[i], /(Not allowe?d|Allowe?d|Needs restart|Out of date|Can.t check)/)) {
+						said = substr(text[i], RSTART, RLENGTH)
+						sub(/allowd/, "allowed", said) # "Allowd" on macOS 27, 2026-12-29
+						sub(/Allowd/, "Allowed", said)
+						print said
+					}
 			}' | head -1 || true)"
 		[[ "$state" != "$1" ]] || break
 		sleep 1
@@ -156,7 +164,8 @@ click() {
 		}' "$1" "$2" >>"$REPORT/details.txt" 2>&1
 }
 
-# macOS's own permission question: its words, or nothing. With "press", its Allow is pressed.
+# macOS's own permission question: its words, or nothing. "microphone" looks for the one about the microphone only, and
+# "press" presses Allow in that one.
 question() {
 	osascript -l JavaScript - "${1:-}" 2>>"$REPORT/details.txt" <<'JS'
 function run(argv) {
@@ -173,9 +182,10 @@ function run(argv) {
 				if (role === 'AXButton' && ['Allow', 'OK'].includes(part.name() || part.title())) allow = part
 				try { left.push(...part.uiElements()) } catch (err) {}
 			}
-			if (!allow) continue
+			const words = texts.join(' ')
+			if (!allow || (argv[0] && !/microphone/i.test(words))) continue
 			if (argv[0] === 'press') allow.actions.byName('AXPress').perform()
-			return texts.join(' ')
+			return words
 		}
 	}
 	return ''
@@ -183,19 +193,21 @@ function run(argv) {
 JS
 }
 
-# The welcome of a first start keeps the Permissions page's answers to itself while it is open. It can take a while to come.
-close_welcome() {
-	local started=$SECONDS skip=""
-	while [[ -z "$skip" ]] && ((SECONDS - started < 60)); do
-		sleep 1
-		skip="$(words 'Skip for now' 'Skip for now' || true)"
-	done
-	# shellcheck disable=SC2086
-	[[ -z "$skip" ]] || { click $skip; sleep 2; }
+# As on a Mac where Ghostex is in use: the first setup is done. It has no Skip, and while it is open it keeps the
+# Permissions page's answers to itself. Ghostex reads this file at its start (GpuiFirstRunOnboardingState).
+finish_the_setup() {
+	local state="$HOME/Library/Application Support/Ghostex/State"
+	mkdir -p "$state"
+	echo '{"firstLaunchSetupComplete":true}' >"$state/gpui-first-run-onboarding-state.json"
 }
 
 open_permissions_page() {
-	"$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1
+	local started=$SECONDS
+	# Just after its start Ghostex can still be out of the command line's reach.
+	until "$CLI" settings open --tab macPermissions >>"$REPORT/details.txt" 2>&1; do
+		((SECONDS - started < 30)) || return 1
+		sleep 1
+	done
 	sleep 2
 	osascript -e 'tell application id "com.madda.ghostex.host" to activate' -e 'delay 1' \
 		-e 'tell application "System Events" to keystroke "j" using {command down, shift down}' >>"$REPORT/details.txt" 2>&1
@@ -221,12 +233,12 @@ swiftc -O -o "$WORK/words" "$WORK/words.swift" >>"$REPORT/details.txt" 2>&1 || g
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$WORK/older" "$OLDER"
 rm -rf "$APP"
 ditto "$WORK/older/Ghostex.app" "$APP"
+finish_the_setup
 open "$APP"
 wait_for_ghostex "" || give_up "before: the older Ghostex did not open"
 OLD_VERSION="$(version)"
 "$CLI" create-session kept --no-project --start --cwd "$WORK/project" >>"$REPORT/details.txt" 2>&1
-close_welcome
-open_permissions_page
+open_permissions_page || true
 STATE="$(microphone 'Not allowed')"
 [[ "$STATE" == 'Not allowed' ]] || give_up "before: the page says \"$STATE\" about the microphone in Ghostex $OLD_VERSION"
 pass "before: Ghostex $OLD_VERSION may not use the microphone yet"
@@ -246,7 +258,7 @@ STARTED=$SECONDS
 ASKED=""
 while [[ -z "$ASKED" ]] && ((SECONDS - STARTED < 20)); do
 	sleep 1
-	ASKED="$(question || true)"
+	ASKED="$(question microphone || true)"
 done
 picture macos-asks
 [[ -n "$ASKED" ]] || give_up "before: macOS did not ask about the microphone"

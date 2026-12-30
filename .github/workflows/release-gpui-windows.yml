@@ -496,7 +496,7 @@ jobs:
         run: |
           node tooling/release-gpui/await-run-artifacts.mjs \
             --names "release-windows-native-runtime-${{ inputs.arch }}" \
-            --producer-pattern '(^|/ )native runtime \(${{ inputs.arch }}\)$' \
+            --producer-pattern '^(windows[^/]* / )?native runtime \(${{ inputs.arch }}\)$' \
             --timeout-minutes 60
       - uses: actions/download-artifact@v8
         with:

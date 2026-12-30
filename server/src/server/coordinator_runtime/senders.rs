@@ -172,7 +172,9 @@ pub(in crate::server) fn coordinator_is_open(state: &AppState, coordinator: &Ses
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return false;
     };
-    if coordinators::is_session_retired_owner(&db, coordinator) {
+    if coordinators::is_session_retired_owner(&db, coordinator)
+        || crate::coordinator_move::on_its_way(&db, coordinator).is_some()
+    {
         return false;
     }
     DomainRepository::new(&db, state.metadata.server_id.as_str())

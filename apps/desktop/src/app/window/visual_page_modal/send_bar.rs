@@ -1,7 +1,7 @@
 //! A Live page's send bar (its count, or what became of a send), drawn in the window's own row
-//! beside the sender's name (`bar_group.rs`). The page is a native view nothing drawn in this
-//! window can sit above, so the page hands over a copy of its bar (`__ghostexHostBar`,
-//! send_bar.js) and this draws it; a press goes back to the page, which presses its own button.
+//! (`bar_group.rs`). The page is a native view nothing drawn in this window can sit above, so the
+//! page hands over a copy of its bar (`__ghostexHostBar`, send_bar.js) and this draws it; a press
+//! goes back to the page, which presses its own button.
 //!
 //! The user's choice of place, of the order on each side and of Submit floating over the page are
 //! the CDXC:SessionChat 2026-12-23 and 2026-12-24 DECISIONs in
@@ -237,15 +237,14 @@ impl GpuiVisualPageModalWindow {
         });
     }
 
-    /// The bar in at most `room` points and how wide it is, or `None` when the page has nothing to say
-    /// there.
+    /// The bar in at most `room` points, or `None` when the page has nothing to say there.
     pub(super) fn send_bar(
         &mut self,
         room: f32,
         glass: ControlGlass,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, f32)> {
+    ) -> Option<AnyElement> {
         if self.send_bar.items.is_empty() {
             return None;
         }
@@ -278,12 +277,7 @@ impl GpuiVisualPageModalWindow {
         }
         let light = self.glass.light;
         let most = room.max(CONTROL_SIZE);
-        let width = items
-            .iter()
-            .map(|(item, words)| item_width(item, words, window))
-            .sum::<f32>()
-            + GAP * (items.len() - 1) as f32;
-        Some((
+        Some(
             div()
                 .id("visual-page-send-bar")
                 .role(gpui::Role::Group)
@@ -300,8 +294,7 @@ impl GpuiVisualPageModalWindow {
                         .map(|(item, words)| self.send_bar_item(item, words, glass, light, cx)),
                 )
                 .into_any_element(),
-            width.min(most),
-        ))
+        )
     }
 
     fn send_bar_item(

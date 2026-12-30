@@ -27,6 +27,8 @@ const CARD_TICK: Duration = Duration::from_secs(1);
 /// As for local threads: hooks dip between tool calls, so a turn counts as finished only after
 /// the thread stayed out of work this long.
 const FINISH_STABILITY_MS: i64 = 4_000;
+/// How many of a thread's last rows a report is read from.
+const REPORTED_CHAT_ROWS: u64 = 30;
 const REMOTE_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// The longest message id a report's send id carries as it is; a longer one is hashed.
 const MESSAGE_ID_IN_SEND_ID_MAX: usize = 64;
@@ -144,7 +146,12 @@ fn remote_turn_running(computer: &ConnectedComputer, thread: &RemoteThreadRecord
     remote_rpc(
         computer,
         "/api/readSessionChat",
-        json!({ "projectId": thread.project_id, "sessionId": thread.session_id, "limit": 1 }),
+        json!({
+            "projectId": thread.project_id,
+            "sessionId": thread.session_id,
+            "limit": 1,
+            "omitPictures": true,
+        }),
     )
     .is_some_and(|chat| chat.pointer("/lifecycle/state").and_then(Value::as_str) == Some("working"))
 }
@@ -178,6 +185,39 @@ pub(super) fn last_assistant_message(chat: &Value) -> Option<(Option<String>, St
                 )
             })
         })
+}
+
+/// What a computer that watches the thread `key` of this one from elsewhere sees of it: read with
+/// the same calls, so its marks can be compared with what that computer reads itself
+/// (coordinator_move/workers.rs).
+pub(crate) async fn shown_elsewhere(
+    state: &Arc<AppState>,
+    key: &(String, String),
+) -> crate::coordinator_move::Shown {
+    let ids = json!({ "projectId": key.0, "sessionId": key.1 });
+    let snapshot = internal_rpc(
+        state,
+        "/api/readPresentationSnapshot",
+        json!({ "onlySessions": [ids], "sessionsOnly": true }),
+    )
+    .await
+    .unwrap_or_default();
+    let session = snapshot
+        .pointer("/snapshot/sessions/0")
+        .cloned()
+        .unwrap_or_default();
+    let chat = internal_rpc(
+        state,
+        "/api/readSessionChat",
+        json!({ "projectId": key.0, "sessionId": key.1, "limit": REPORTED_CHAT_ROWS }),
+    )
+    .await
+    .unwrap_or_default();
+    crate::coordinator_move::Shown {
+        title: session["title"].as_str().unwrap_or_default().to_string(),
+        reply: last_assistant_message(&chat),
+        activity_ms: activity_marker_ms(&session),
+    }
 }
 
 /// Whether nothing but a compaction followed the chat's last reply: no turn ran, whatever its row
@@ -674,16 +714,7 @@ pub(super) fn recheck_cards(
     else {
         return Vec::new();
     };
-    let changed: Vec<RemoteThreadRecord> = threads
-        .into_iter()
-        .filter(|thread| {
-            let shown = crate::coordinators::remote_thread_card(&thread.key());
-            read_thread_wait(&computer, thread).is_some_and(|read| {
-                let shown = shown.as_ref().map(crate::coordinators::card_state);
-                shown.unwrap_or_default() != crate::coordinators::card_state(&read["card"])
-            })
-        })
-        .collect();
+    let changed = threads_with_changed_cards(&computer, threads);
     if changed.is_empty() {
         return Vec::new();
     }
@@ -691,6 +722,23 @@ pub(super) fn recheck_cards(
         return Vec::new();
     };
     tick_computer(state, memory, server_id, changed, now_ms())
+}
+
+/// Those of `threads` whose card on `computer` is not the one shown here.
+pub(super) fn threads_with_changed_cards(
+    computer: &ConnectedComputer,
+    threads: Vec<RemoteThreadRecord>,
+) -> Vec<RemoteThreadRecord> {
+    threads
+        .into_iter()
+        .filter(|thread| {
+            let shown = crate::coordinators::remote_thread_card(&thread.key());
+            read_thread_wait(computer, thread).is_some_and(|read| {
+                let shown = shown.as_ref().map(crate::coordinators::card_state);
+                shown.unwrap_or_default() != crate::coordinators::card_state(&read["card"])
+            })
+        })
+        .collect()
 }
 
 /// The thread's wait and card as its own computer reads them.
@@ -713,6 +761,7 @@ fn read_thread_wait(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -
         crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
         params,
     )
+    .map(|read| crate::coordinators::with_own_key(&thread.key(), read))
 }
 
 pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
@@ -1255,7 +1304,9 @@ fn tick_computer(
                 observation = RemoteObservation::Waiting;
             }
             match read {
-                Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
+                Some(read) => {
+                    crate::coordinators::remote_thread_read_arrived(state, &key, Some(read));
+                }
                 // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
                 // that never answered is an older computer.
                 None if crate::coordinators::hold_remote_thread_read(&key) => {}
@@ -1267,7 +1318,7 @@ fn tick_computer(
                 RemoteObservation::Waiting | RemoteObservation::Idle
             )
         {
-            crate::coordinators::note_remote_thread_read(&key, None);
+            crate::coordinators::remote_thread_read_arrived(state, &key, None);
         }
         if delivering {
             continue;
@@ -1504,6 +1555,7 @@ fn check_remote_stall(
     let ids = json!({ "projectId": thread.project_id, "sessionId": thread.session_id });
     let mut chat_params = ids.clone();
     chat_params["limit"] = json!(REMOTE_STALL_CHAT_ROWS);
+    chat_params["omitPictures"] = json!(true);
     let chat = remote_rpc(computer, "/api/readSessionChat", chat_params);
     let reading = remote_chat_reading(chat.as_ref());
     let screen = if reading.rows.is_some() && watch.wants_screen(now) {
@@ -1714,10 +1766,11 @@ async fn deliver(
     let chat_params = json!({
         "projectId": report.thread.project_id,
         "sessionId": report.thread.session_id,
+        "omitPictures": true,
         // A round of quiet is checked against the same page its watch hashed.
         "limit": match report.kind {
             RemoteReport::Stalled { .. } | RemoteReport::TurnEnded { .. } => REMOTE_STALL_CHAT_ROWS,
-            _ => 30,
+            _ => REPORTED_CHAT_ROWS,
         },
     });
     let chat = match report.kind {

@@ -89,6 +89,9 @@ pub enum SessionChatSendStep {
     /// type the row's digit only while the panel is still the one the pick was made on
     /// (`antigravity_row_answer_key`); otherwise stop the job and type nothing.
     GuardAntigravityApprovalRow(crate::session_chat_antigravity_permission::AntigravityRowPick),
+    /// The key that answers an approval: read the screen and type it only into the prompt it
+    /// was picked for (approval_prompt_guard.rs); otherwise stop the job and type nothing.
+    GuardApprovalKey(Box<crate::session_chat_send::ApprovalKey>),
     /// Answer a chat card for OMP's tool approval at the front of the send queue: read the screen
     /// and type the Approve row's keys (`allow`) or Escape only while the dialog shows exactly the
     /// card's request (`omp_card_answer_key`), the keys read from that same screen; otherwise stop

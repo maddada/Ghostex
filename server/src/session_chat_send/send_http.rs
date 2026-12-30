@@ -630,6 +630,18 @@ async fn send_message_attempt(
         }
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
+    let rewind_failure_gen_at_entry = crate::session_chat_rewind::native::late_failure_generation(
+        &target.project_id,
+        &target.session_id,
+    );
+    let rewinding_at_entry =
+        crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id);
+    if !rewinding_at_entry {
+        crate::session_chat_rewind::native::clear_late_failure(
+            &target.project_id,
+            &target.session_id,
+        );
+    }
     if (crate::acp::session_is_acp(&target.session)
         || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some())
         && !image_paths.is_empty()
@@ -890,6 +902,19 @@ async fn send_message_attempt(
             );
         }
     }
+    if rewinding_at_entry
+        || crate::session_chat_rewind::rewind_in_flight(&target.project_id, &target.session_id)
+    {
+        return crate::session_chat_send_wake::queue_startup_send_for_rewind(
+            state,
+            endpoint_path,
+            request_id,
+            &params,
+            &target,
+            &text,
+            rewind_failure_gen_at_entry,
+        );
+    }
     match crate::session_chat_queue_runtime::send_session_chat_message_with_draft(
         state,
         &target.project_id,
@@ -923,15 +948,36 @@ async fn send_message_attempt(
                     | crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
             ) =>
         {
-            crate::session_chat_send_wake::queue_startup_send_with_reason(
-                state,
-                endpoint_path,
-                request_id,
-                &params,
-                &target,
-                &text,
-                Some("agentBusy"),
-            )
+            let held_for_rewind = error.code
+                == crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
+                && (crate::session_chat_rewind::rewind_in_flight(
+                    &target.project_id,
+                    &target.session_id,
+                ) || crate::session_chat_rewind::native::late_failure_generation(
+                    &target.project_id,
+                    &target.session_id,
+                ) != rewind_failure_gen_at_entry);
+            if held_for_rewind {
+                crate::session_chat_send_wake::queue_startup_send_for_rewind(
+                    state,
+                    endpoint_path,
+                    request_id,
+                    &params,
+                    &target,
+                    &text,
+                    rewind_failure_gen_at_entry,
+                )
+            } else {
+                crate::session_chat_send_wake::queue_startup_send_with_reason(
+                    state,
+                    endpoint_path,
+                    request_id,
+                    &params,
+                    &target,
+                    &text,
+                    Some("agentBusy"),
+                )
+            }
         }
         Err(error)
             if error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
@@ -956,6 +1002,25 @@ async fn send_message_attempt(
                 &target,
                 &text,
                 reason,
+            )
+        }
+        Err(error)
+            if error.code == crate::accounts::continuation::NOT_READY
+                && crate::session_chat_options::cached_session_chat_terminal_notice(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                )
+                .is_some_and(|notice| notice.sign_in_error()) =>
+        {
+            crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
             )
         }
         Err(error) if crate::session_chat_send_wake::holds_until_agent_takes_input(&error) => {

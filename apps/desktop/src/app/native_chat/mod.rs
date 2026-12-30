@@ -8,7 +8,7 @@ pub(crate) mod transcript;
 
 mod account_switch_card;
 mod account_switch_card_view;
-mod actions;
+pub(crate) mod actions;
 mod agent_fleet;
 mod agent_message_bubble;
 mod agent_reply_bubble;
@@ -220,6 +220,7 @@ pub(crate) mod marked_sections;
 mod math;
 mod math_render;
 mod maximized;
+mod media_files;
 mod mermaid;
 mod mermaid_render;
 mod message_actions;

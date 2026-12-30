@@ -290,7 +290,10 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                 .or_else(|| crate::composer::files_links::settle(state, *request_id, outcome))
                 .or_else(|| crate::composer::sent_history::settle(state, *request_id, outcome))
                 .or_else(|| settle_attachment_import(state, context, *request_id, outcome))
-                .or_else(|| settle_draft_push(state, *request_id, outcome));
+                .or_else(|| settle_draft_push(state, *request_id, outcome))
+                .or_else(|| {
+                    crate::questions::box_answers::rpc_settled(state, context, *request_id, outcome)
+                });
             match claimed {
                 Some(round) => effects.extend(round),
                 None => settle_catalog(state, *request_id, outcome.as_ref()),
@@ -333,6 +336,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     }
     effects.extend(request_catalogs(state));
     effects.extend(crate::composer::draft_sync::settle(state, context));
+    effects.extend(crate::questions::box_answers::settle(state, context));
     effects.extend(crate::composer::files_links::advance_jump(state, context));
     effects.extend(crate::composer::sent_history::advance_jump(state, context));
     effects.extend(crate::questions::resource_modal::advance(state, context));
@@ -379,7 +383,6 @@ fn adopt_boot_read(state: &mut ChatState, read: &ComposerBootRead) {
     state.transcript_view.summary_mode = read.summary_mode;
     state.transcript_view.verbose_override = read.verbose_override.as_bool();
     state.transcript_view.simple_override = read.simple_override.as_bool();
-    state.transcript_view.quiet_view_override = read.quiet_view.as_bool();
     crate::transcript::view_sync::adopt_boot(state, &read.view_sync);
 }
 

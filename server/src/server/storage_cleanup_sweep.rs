@@ -86,6 +86,10 @@ fn run_sweep(state: &AppState) {
             "commandActions",
             crate::storage_cleanup::prune_command_actions(&paths.app_state_dir, now),
         ),
+        (
+            "connectorAnswers",
+            crate::storage_cleanup::prune_connector_answers(&paths.app_data_dir, now),
+        ),
     ];
     settle_gone_pages(state, gone_pages);
     let _ = crate::logging::prune_gxserver_log_lines(paths, crate::logging::LOG_FILE_MAX_LINES);

@@ -94,7 +94,13 @@ pub const PRIVATE_LINK_NOTE: &str = "A lock link to secret-requests is a private
 ///
 /// CDXC:AgentGuide 2026-11-29 DECISION:
 /// Coordinator follow-up to a background command that stayed listed for hours after it ended (a Grok Bot app relaunch): "lasting processes (dev servers, watchers, app relaunches, anything meant to keep running after the turn) go in a Quick terminal with `ghostex terminal -- <cmd>` so the user can see and stop them; short commands stay in the agent's own background tool". One line in the note every session's prompt carries.
-pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool.";
+///
+/// CDXC:AgentGuide 2026-12-30 DECISION:
+/// User (Q3675): only agents on Skip permissions may start a command in a terminal; for the others "they can run in background like they do now but pls we need to adjust instructions so tehyre right". So this line goes only to a chat that may ([`super::own_terminal`]), and [`BACKGROUND_PROCESSES_NOTE`] to the rest. A running chat keeps the note it started with, so this one also says what to do when its level was lowered since.
+pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) in a Quick terminal with `ghostex terminal --title <name> -- <command>`, so the user can see and stop it; keep short commands in your own background tool. If Ghostex refuses the terminal, use your own background tool for it too.";
+
+/// [`LASTING_PROCESSES_NOTE`] for a chat that may not start a command in a terminal.
+pub const BACKGROUND_PROCESSES_NOTE: &str = "Start anything meant to keep running after your turn (a dev server, a watcher, an app you relaunch) with your own background tool, and tell the user in your reply that it keeps running. Don't try a Ghostex terminal for it: in this chat Ghostex refuses a terminal that starts with a command.";
 
 /// The paragraph after the Secrets one that has agents link what they mention and keep the images
 /// they show in Ghostex's image folder, named by its real path.
@@ -150,6 +156,15 @@ pub(crate) fn ghostex_note_enabled(paths: &GxserverPaths) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether "Check delete commands with the supervisor" is on, read fresh like
+/// [`ghostex_note_enabled`]: a terminal's command never passes that check, so no chat gets one.
+fn delete_check_on(paths: &GxserverPaths) -> bool {
+    crate::shared_settings_file::read_shared_settings(paths)
+        .as_ref()
+        .and_then(Value::as_object)
+        .is_some_and(ghostex_settings_catalog::permission_level::delete_check_on)
+}
+
 /// The user's Agents open pages in choice, read fresh like [`ghostex_note_enabled`].
 pub fn agent_preview_browser(paths: &GxserverPaths) -> PreviewBrowser {
     if cfg!(test) {
@@ -170,14 +185,20 @@ pub(crate) fn ghostex_note_text(
     browser: PreviewBrowser,
     images_dir: &Path,
     role: NoteRole,
+    own_terminals: bool,
 ) -> String {
+    let lasting = if own_terminals {
+        LASTING_PROCESSES_NOTE
+    } else {
+        BACKGROUND_PROCESSES_NOTE
+    };
     let links = links_note(images_dir);
     let reports = role.reports_note();
     match browser.note_sentence() {
         Some(sentence) => {
-            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}")
+            format!("{GHOSTEX_NOTE} {sentence}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{lasting}\n\n{links}")
         }
-        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{links}"),
+        None => format!("{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {reports}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{lasting}\n\n{links}"),
     }
 }
 
@@ -200,20 +221,26 @@ pub(crate) fn launch_note_text(
 /// installed extension that may add one (extensions/agent_notes.rs) and, while Grok Bot is
 /// connected, by the line that tells agents about `ghostex grokbot notify` (grokbot/mod.rs),
 /// which coordinators get too.
-pub(crate) fn current_launch_note_text(paths: &GxserverPaths, role: NoteRole) -> Option<String> {
-    current_launch_note_text_for_workspace(paths, role, None)
+pub(crate) fn current_launch_note_text(
+    paths: &GxserverPaths,
+    role: NoteRole,
+    skips_permissions: bool,
+) -> Option<String> {
+    current_launch_note_text_for_workspace(paths, role, skips_permissions, None)
 }
 
 /// [`current_launch_note_text`] with optional per-workspace instructions appended.
 pub(crate) fn current_launch_note_text_for_workspace(
     paths: &GxserverPaths,
     role: NoteRole,
+    skips_permissions: bool,
     workspace_instructions: Option<&str>,
 ) -> Option<String> {
     note_text_with_workspace(
         paths,
         super::marked_handovers_enabled(paths),
         role,
+        skips_permissions,
         workspace_instructions,
     )
 }
@@ -227,17 +254,20 @@ pub(crate) fn note_text_with(
     paths: &GxserverPaths,
     marked_handovers: bool,
     role: NoteRole,
+    skips_permissions: bool,
 ) -> Option<String> {
-    note_text_with_workspace(paths, marked_handovers, role, None)
+    note_text_with_workspace(paths, marked_handovers, role, skips_permissions, None)
 }
 
 /// [`note_text_with`] with optional per-workspace instructions appended at the end so every
 /// session in that workspace (launch-flag agents and SessionStart-hook agents alike) receives them
-/// even when Ghostex note and Marked handovers are off.
+/// even when Ghostex note and Marked handovers are off. `skips_permissions`: the session runs on
+/// Skip permissions (own_terminal.rs), which decides how it is told to run a dev server.
 pub(crate) fn note_text_with_workspace(
     paths: &GxserverPaths,
     marked_handovers: bool,
     role: NoteRole,
+    skips_permissions: bool,
     workspace_instructions: Option<&str>,
 ) -> Option<String> {
     let note = ghostex_note_enabled(paths).then(|| {
@@ -245,6 +275,7 @@ pub(crate) fn note_text_with_workspace(
             agent_preview_browser(paths),
             &paths.app_data_dir.join("i"),
             role,
+            skips_permissions && !delete_check_on(paths),
         )
     });
     let text = launch_note_text(note.as_deref(), marked_handovers);
@@ -286,7 +317,7 @@ mod tests {
 
     #[test]
     fn note_and_marked_handovers_join_into_one_text() {
-        let note = ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat);
+        let note = ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat, true);
         assert_eq!(launch_note_text(None, false), None);
         assert_eq!(
             launch_note_text(Some(&note), false).as_deref(),
@@ -309,7 +340,7 @@ mod tests {
             PreviewBrowser::Ask
         );
         assert_eq!(
-            ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat),
+            ghostex_note_text(PreviewBrowser::Ask, Path::new(IMAGES), NoteRole::Chat, true),
             format!(
                 "{GHOSTEX_NOTE}\n\n{NEEDS_YOU_NOTE} {CHAT_REPORTS_NOTE}\n\n{SECRETS_NOTE} {PRIVATE_LINK_NOTE}\n\n{LASTING_PROCESSES_NOTE}\n\n{}",
                 links_note(Path::new(IMAGES))
@@ -318,13 +349,15 @@ mod tests {
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("internal-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat
+            NoteRole::Chat,
+            true
         )
         .contains("opened in the Ghostex browser.\n\n"));
         assert!(ghostex_note_text(
             PreviewBrowser::from_setting(Some("system-default-browser")),
             Path::new(IMAGES),
-            NoteRole::Chat
+            NoteRole::Chat,
+            true
         )
         .contains("opened in their default browser.\n\n"));
     }

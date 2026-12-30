@@ -3,7 +3,7 @@
 //!
 //! CDXC:CloudBoxes 2026-12-28 DECISION:
 //! User, asked on the page "Settings: a clearer Cloud Boxes page" where the prices should be: "on the service", with the note "show in pop up the full prices table". So each service's row shows what one normal box costs an hour, and the table that took a group of the page on 2026-12-25 opens from All Prices.
-use super::super::super::fields::{ButtonVariant, settings_button, settings_dialog_sheet};
+use super::super::super::fields::{ButtonVariant, Off, settings_button, settings_dialog_sheet};
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use ghostex_gx_protocol::cloud_box::{CloudPrice, CloudPrices};
@@ -31,25 +31,31 @@ pub(super) fn an_hour(usd: f64) -> String {
 /// "25 December 2026".
 fn plain_day(iso: &str) -> String {
     chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d")
-        .map(|day| day.format("%-d %B %Y").to_string())
+        .map(|day| crate::app::window::settings_modal::fields::dates::day(day, "%-d %B %Y"))
         .unwrap_or_else(|_| iso.to_string())
 }
 
 impl CloudBoxesTab {
-    /// The button that opens the pop-up, once there are prices to show.
+    /// The button that opens the pop-up; it waits for the prices.
     pub(super) fn prices_button(
         &self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        (!self.cloud.prices.is_empty()).then(|| {
+        let to_come = self.cloud.prices.is_empty() && self.to_come("sizes", cx);
+        let off = if to_come {
+            self.cloud.off("sizes", cx)
+        } else {
+            Off::No
+        };
+        (to_come || !self.cloud.prices.is_empty()).then(|| {
             settings_button(
                 p,
                 "cloud-boxes-all-prices",
                 "All Prices",
                 None,
                 ButtonVariant::Ghost,
-                false,
+                off,
                 None,
                 |page: &mut Self, window, cx| {
                     page.prices_open = true;
@@ -159,7 +165,12 @@ fn price_table(p: &SettingsPalette, services: &[CloudPrices]) -> AnyElement {
     let head = line()
         .pb(px(6.0))
         .text_color(muted)
-        .child(div().w(px(SIZE_WIDTH)).flex_shrink_0().child("Size"))
+        .child(
+            div()
+                .w(px(SIZE_WIDTH))
+                .flex_shrink_0()
+                .child(ghostex_i18n::tr("Size")),
+        )
         .children(services.iter().map(|service| {
             div()
                 .flex_1()
@@ -204,7 +215,7 @@ fn price_cell(price: Option<&CloudPrice>, ink: Hsla, muted: Hsla) -> AnyElement 
             .into_any_element();
     };
     let more: Vec<String> = (price.heavy_work == Some(1))
-        .then(|| "builds and tests".to_string())
+        .then(|| ghostex_i18n::tr("builds and tests").to_string())
         .into_iter()
         .chain(price.needs.clone())
         .collect();

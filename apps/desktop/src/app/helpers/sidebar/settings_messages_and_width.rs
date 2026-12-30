@@ -55,6 +55,8 @@ pub(crate) struct GpuiAppModalGxserverHydrate {
     recent_projects: Vec<serde_json::Value>,
     pinned_prompts: Vec<serde_json::Value>,
     custom_session_tags: Option<serde_json::Value>,
+    /// gxserver answered: without that the agents are only missing, not none.
+    pub(crate) answered: bool,
 }
 
 impl GpuiAppModalGxserverHydrate {
@@ -65,6 +67,18 @@ impl GpuiAppModalGxserverHydrate {
             commands: serde_json::json!([]),
             global_commands: serde_json::json!([]),
             ..Self::default()
+        }
+    }
+
+    /// The same data while `active_project_id` is in front: only the actions are a project's own.
+    pub(crate) fn for_project(&self, active_project_id: Option<String>) -> Self {
+        if self.active_project_id == active_project_id {
+            return self.clone();
+        }
+        Self {
+            active_project_id,
+            commands: serde_json::json!([]),
+            ..self.clone()
         }
     }
 }
@@ -146,6 +160,7 @@ pub(crate) fn gpui_fetch_app_modal_gxserver_hydrate(
         recent_projects,
         pinned_prompts,
         custom_session_tags,
+        answered: sidebar_hud.is_some(),
     }
 }
 

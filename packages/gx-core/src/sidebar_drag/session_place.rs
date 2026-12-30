@@ -255,6 +255,37 @@ pub fn plan_session_home(
     })
 }
 
+/// Puts a chat under the project it is being moved to. `None` when the list has no such project or
+/// has the chat there already.
+pub fn plan_session_under(
+    core: &Core,
+    inputs: &SidebarInputs,
+    model: &SidebarViewModel,
+    session_id: &str,
+    project: &ProjectKey,
+) -> Option<SessionPlace> {
+    let (list, _, row) = placed_row(core, inputs, model, session_id)?;
+    let document = list.document?;
+    let chat = list.chat_ref(row)?;
+    let group = model.entry_of_project(&project.to_sidebar_group_id())?;
+    let lane = list.lane_of_group(&group)?;
+    let names = FlowNames::from([
+        (chat.clone(), row.display_title.clone()),
+        (lane.clone(), model.built_core(&group)?.title.clone()),
+    ]);
+    let home = (list.home_group_of(row)).and_then(|home| list.lane_of_group(&home));
+    let edits = vec![FlowEdit::PutChats {
+        lane: Some(lane),
+        chats: vec![FlowChatMove { chat, home }],
+    }];
+    changes(document, &edits, &names).then(|| SessionPlace {
+        edits,
+        names,
+        lands: SessionPlaceLands::On(group),
+        row: session_id.to_string(),
+    })
+}
+
 /// Whether anything comes of `edits`: a thread follows its coordinator and a chat its project, so
 /// some drops change nothing.
 fn changes(document: &FlowDocument, edits: &[FlowEdit], names: &FlowNames) -> bool {
@@ -606,6 +637,22 @@ mod tests {
             applied.expect("applies").document.classic_places().count(),
             0
         );
+    }
+
+    #[test]
+    fn a_chat_on_its_way_stands_under_its_new_project() {
+        let core = seeded();
+        let (inputs, model) = listed(&core);
+        let under = |project: &str| {
+            let project = ProjectKey::local(project.to_string());
+            let row = sidebar_id("scratch", "plain");
+            plan_session_under(&core, &inputs, &model, &row, &project)
+        };
+        let place = under("acme").expect("a move");
+        let (_, model) = after(&core, &place);
+        assert_eq!(group_of(&model, "plain"), group("acme"));
+        assert_eq!(under("scratch"), None, "it is there already");
+        assert_eq!(under("gone"), None);
     }
 
     #[test]

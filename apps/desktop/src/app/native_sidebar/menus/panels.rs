@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
                                 .border_1()
                                 .border_color(gpui::Rgba { a: 0.45, ..amber })
                         })
-                        .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
+                        .when(!disabled && !heading && !primary, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled && !says_why, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(primary, |row| {

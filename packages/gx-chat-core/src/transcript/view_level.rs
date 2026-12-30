@@ -12,7 +12,7 @@ pub const SUMMARY: &str = "summary";
 pub const NORMAL: &str = "normal";
 pub const DETAILED: &str = "detailed";
 
-/// The chat's one view level from its saved records and the Default to Detailed view setting.
+/// The chat's one view level from its saved records, else the New chats open in setting.
 pub fn view_level(view: &TranscriptViewState) -> &'static str {
     if view.summary_mode {
         return SUMMARY;
@@ -24,8 +24,22 @@ pub fn view_level(view: &TranscriptViewState) -> &'static str {
     match view.simple_override {
         Some(true) => NORMAL,
         Some(false) => DETAILED,
-        None if view.detailed_default => DETAILED,
-        None => NORMAL,
+        None => view.default_level,
+    }
+}
+
+/// Whether the chat is in Summary, by its own record or as the view new chats open in.
+pub fn is_summary(view: &TranscriptViewState) -> bool {
+    view_level(view) == SUMMARY
+}
+
+/// The New chats open in setting as the host sent it, `None` when it sent none.
+pub fn default_from(settings: &crate::ChatSettings) -> Option<&'static str> {
+    match &settings.default_view {
+        Some(level) => Some(parse(level)),
+        None => settings
+            .detailed_default
+            .map(|detailed| if detailed { DETAILED } else { NORMAL }),
     }
 }
 
@@ -47,7 +61,7 @@ pub fn parse(level: &str) -> &'static str {
 /// Rendered by apps/desktop/src/app/native_chat/page_card.rs (desktop and gpui-web) and
 /// apps/mobile/app/src/chat/native/transcript/PageCard.tsx (phone).
 pub fn collapse_page_cards(view: &TranscriptViewState) -> bool {
-    view_level(view) == SUMMARY
+    is_summary(view)
 }
 
 #[cfg(test)]
@@ -58,48 +72,56 @@ mod tests {
         summary: bool,
         simple: Option<bool>,
         verbose: Option<bool>,
-        detailed: bool,
+        default_level: &'static str,
     ) -> &'static str {
         let mut view = TranscriptViewState::default();
         view.summary_mode = summary;
         view.simple_override = simple;
         view.verbose_override = verbose;
-        view.detailed_default = detailed;
+        view.default_level = default_level;
         view_level(&view)
     }
 
     #[test]
     fn saved_records_migrate_into_one_level() {
         assert_eq!(
-            level(true, Some(false), Some(true), false),
+            level(true, Some(false), Some(true), NORMAL),
             SUMMARY,
             "Summary keeps Summary"
         );
         assert_eq!(
-            level(false, Some(false), Some(true), false),
+            level(false, Some(false), Some(true), NORMAL),
             DETAILED,
             "Verbose becomes Detailed"
         );
         assert_eq!(
-            level(false, Some(false), Some(false), false),
+            level(false, Some(false), Some(false), NORMAL),
             DETAILED,
             "Detailed stays Detailed"
         );
         assert_eq!(
-            level(false, Some(true), Some(false), true),
+            level(false, Some(true), Some(false), DETAILED),
             NORMAL,
             "Simple is Normal"
         );
         assert_eq!(
-            level(false, None, None, false),
+            level(false, None, None, NORMAL),
             NORMAL,
             "a new chat opens Normal"
         );
         assert_eq!(
-            level(false, None, None, true),
+            level(false, None, None, DETAILED),
             DETAILED,
-            "unless Default to Detailed view is on"
+            "unless new chats open in Detailed"
         );
+        assert_eq!(level(false, None, None, SUMMARY), SUMMARY, "or in Summary");
+        for (simple, own) in [(true, NORMAL), (false, DETAILED)] {
+            assert_eq!(
+                level(false, Some(simple), Some(false), SUMMARY),
+                own,
+                "a chat switched by hand keeps its own view"
+            );
+        }
     }
 
     #[test]

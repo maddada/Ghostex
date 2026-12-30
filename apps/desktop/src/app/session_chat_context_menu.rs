@@ -45,6 +45,12 @@ pub(crate) struct GpuiSessionChatFileResolutionContext {
 }
 
 impl GpuiSessionChatFileResolutionContext {
+    pub(crate) fn project_id(&self) -> &str {
+        &self.project_id
+    }
+}
+
+impl GpuiSessionChatFileResolutionContext {
     pub(crate) fn with_near_folders(mut self, near_folders: Vec<PathBuf>) -> Self {
         self.near_folders = near_folders;
         self
@@ -207,7 +213,7 @@ pub(crate) fn resolve_session_chat_file(
     })
 }
 
-fn session_chat_file_resolution_error_message(
+pub(crate) fn session_chat_file_resolution_error_message(
     error: GpuiSessionChatFileResolutionError,
 ) -> &'static str {
     match error {

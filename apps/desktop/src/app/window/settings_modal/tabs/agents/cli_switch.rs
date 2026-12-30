@@ -62,10 +62,7 @@ impl AgentsTab {
                 v_flex()
                     .w_full()
                     .gap(px(8.0))
-                    .child(line(format!(
-                        "The {} copy of {} is still installed beside its own copy. Remove opens a terminal that asks for your password once.",
-                        left.manager, left.name
-                    )))
+                    .child(line(ghostex_i18n::tr_args("The {manager} copy of {name} is still installed beside its own copy. Remove opens a terminal that asks for your password once.", &[("manager", &left.manager), ("name", &left.name)])))
                     .child(h_flex().child(remove))
                     .into_any_element(),
             );
@@ -105,19 +102,12 @@ impl AgentsTab {
                     .into_any_element(),
             );
         }
-        let place = match &computer {
-            Some(computer) => format!("on {computer}"),
-            None => "here".to_string(),
-        };
         let open = agent_id.to_string();
         Some(
             v_flex()
                 .w_full()
                 .gap(px(8.0))
-                .child(line(format!(
-                    "{} installed {} {place}, so every update needs your password. Switch to its own installer in {}, and later updates run with one click.",
-                    fields.manager, fields.name, fields.folder
-                )))
+                .child(line(match &computer { Some(computer) => ghostex_i18n::tr_args("{manager} installed {name} on {computer}, so every update needs your password. Switch to its own installer in {folder}, and later updates run with one click.", &[("manager", &fields.manager), ("name", &fields.name), ("computer", computer), ("folder", &fields.folder)]), None => ghostex_i18n::tr_args("{manager} installed {name} here, so every update needs your password. Switch to its own installer in {folder}, and later updates run with one click.", &[("manager", &fields.manager), ("name", &fields.name), ("folder", &fields.folder)]) }))
                 .child(h_flex().child(switch_button(
                     p,
                     format!("agent-cli-switch-{agent_id}"),

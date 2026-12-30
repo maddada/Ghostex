@@ -62,6 +62,10 @@ pub struct SessionMenuInput<'a> {
     pub below: &'a [&'a SessionRow],
     /// An orchestrator row with at least one thread its Sleep Inactive Threads would sleep.
     pub has_inactive_threads: bool,
+    /// Another computer is on the list, so a coordinator has somewhere to move to.
+    pub has_other_computers: bool,
+    /// The row's computer keeps several Grok Build accounts ([`super::MenuHost::grok_accounts`]).
+    pub grok_accounts: bool,
     pub now_ms: u64,
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
@@ -631,7 +635,12 @@ fn move_to_group_item(
 ///
 /// CDXC:Coordinators 2026-10-13 DECISION:
 /// User: "Mark done / Reopen on threads, Goal & instructions and Memory editing on coordinators on both the phone and the desktop" (2026-10-01), ported onto the Orchestrator menus ("port all of it, rebased onto main"). Goal & Instructions and Memory open editors that save through gxserver; Mark Thread Done does what `ghostex orchestrator resolve` does (marks the thread done and closes its session) and is disabled while the thread works or waits on an answer, which resolve refuses; Reopen Thread shows instead on a done thread still in the list. A machine that is not connected gets none of them. The phone's menus fill the same places (layout.rs).
-fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -> Vec<MenuItem> {
+fn coordinator_rows(
+    row: &SessionRow,
+    stale: bool,
+    has_inactive_threads: bool,
+    has_other_computers: bool,
+) -> Vec<MenuItem> {
     let id = row.sidebar_session_id.as_str();
     let mut rows = Vec::new();
     if row.is_draft {
@@ -692,6 +701,18 @@ fn coordinator_rows(row: &SessionRow, stale: bool, has_inactive_threads: bool) -
                 MenuCommand::coordinator_session(id, "playbookOverrides"),
             ),
         ];
+        // CDXC:Coordinators 2026-12-29 DECISION:
+        // User: "should be just Move Coordinator... then u pick how to move it in the modal (to new
+        // pc or where to move it to, i think we just need move to another pc that's it)". One row,
+        // the computer is picked in its window (window/move_coordinator_modal.rs). Not on Chief of
+        // Staff, which each computer has its own of, nor while no other computer is on the list.
+        if has_other_computers && !row.is_chief {
+            children.push(MenuItem::row(
+                "Move Coordinator…",
+                "arrow-right",
+                MenuCommand::coordinator_session(id, "moveCoordinator"),
+            ));
+        }
         // CDXC:Coordinators 2026-11-10 SEE-ALSO: the user's decision in
         // server/src/coordinators/main_coordinator.rs ("i should be able to give it to another
         // coordinator on that machine by right clicking on it"). Hidden on the main one and on Chief
@@ -915,13 +936,14 @@ fn postpone_rows(
     vec![layout_submenu("postponeBy", children)]
 }
 
-/// Switch Account, for a Claude or Codex session (or a cloud one before it starts on claude.ai).
+/// Switch Account, for a Claude, Codex or (with several accounts) Grok Build session (or a cloud one before it starts on claude.ai).
 fn switch_account_rows(
     id: &str,
     row: &SessionRow,
     group: &MenuGroup<'_>,
     caps: &SessionCapabilities,
     in_box: bool,
+    grok_accounts: bool,
 ) -> Vec<MenuItem> {
     let account_provider = transcript_agent(
         row.menu_facts.agent_name.as_deref(),
@@ -934,7 +956,9 @@ fn switch_account_rows(
     });
     if caps.is_browser_session
         || group.is_stale
-        || !((!in_box && matches!(account_provider, Some("claude") | Some("codex")))
+        || !((!in_box
+            && (matches!(account_provider, Some("claude") | Some("codex"))
+                || (grok_accounts && account_provider == Some("grok"))))
             || cloud_account_open)
     {
         return Vec::new();
@@ -965,6 +989,8 @@ fn make_coordinator_rows(
         && !in_box
         && !row.is_draft
         && !row.is_coordinator
+        // No session list shows a side chat, so its crown and its threads would be nowhere to see.
+        && !row.menu_facts.is_side_chat
         && row.coordinator_parent.is_none()
         && row
             .agent_icon
@@ -1108,7 +1134,8 @@ impl Places<'_, '_> {
                     && !group.is_stale
                     && !row.is_draft
                     && row.activity != "working"
-                    && row.activity != "attention" =>
+                    && row.activity != "attention"
+                    && !row.finished_turn_held =>
             {
                 vec![layout_row(
                     "markUnread",
@@ -1121,7 +1148,12 @@ impl Places<'_, '_> {
             "box" => box_rows(id, row, group),
             "cleanUpWorktree" | "keepWorktree" => worktree_cleanup_rows(id, row, place),
             "claudeAi" => claude_cloud_rows(id, row, group),
-            "coordinator" => coordinator_rows(row, group.is_stale, input.has_inactive_threads),
+            "coordinator" => coordinator_rows(
+                row,
+                group.is_stale,
+                input.has_inactive_threads,
+                input.has_other_computers,
+            ),
             "markThreadDone" => thread_rows(row, group.is_stale),
             "copy" => vec![super::copy::copy_submenu(id, row, group)],
             "tagAs" if !input.settings.session_tags_enabled => favorite_rows(id, row, *caps),
@@ -1149,7 +1181,9 @@ impl Places<'_, '_> {
                 false,
                 MenuCommand::command(message::full_reload_session(id)),
             )],
-            "switchAccount" => switch_account_rows(id, row, group, caps, in_box),
+            "switchAccount" => {
+                switch_account_rows(id, row, group, caps, in_box, input.grok_accounts)
+            }
             "delayedSend" if caps.can_delayed_send && input.settings.delayed_send_enabled => {
                 vec![layout_row(
                     "delayedSend",

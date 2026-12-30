@@ -24,9 +24,7 @@ fn home() -> Option<PathBuf> {
 /// `XDG_PICTURES_DIR` from `user-dirs.dirs`, else ~/Pictures.
 #[cfg(target_os = "linux")]
 fn pictures_dir(home: &Path) -> PathBuf {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
+    let config = ghostex_paths::xdg_dir_for_home(home, "XDG_CONFIG_HOME", ".config");
     std::fs::read_to_string(config.join("user-dirs.dirs"))
         .ok()
         .and_then(|text| {

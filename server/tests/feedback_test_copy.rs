@@ -9,6 +9,8 @@
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
+
+ghostex_paths::isolate_test_process!("gxserver-int-feedback-test-copy");
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;

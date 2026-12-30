@@ -60,7 +60,7 @@ static EXITS: Mutex<VecDeque<GpuiGxserverExit>> = Mutex::new(VecDeque::new());
 /// Waits on the gxserver the app just started, on its own thread, and records how it ended.
 /// `log_offset` is the launch log's length when it was started.
 pub(crate) fn gpui_watch_gxserver_exit(
-    mut child: std::process::Child,
+    mut child: ghostex_paths::lasting_program::LastingChild,
     launch_log: PathBuf,
     log_offset: u64,
 ) {

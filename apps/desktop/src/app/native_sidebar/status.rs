@@ -169,6 +169,60 @@ pub(crate) fn activity_indicator(
     )
 }
 
+/// The colour of a tile status: red, pink, blue, orange or grey ([`TileCounts`]).
+pub(crate) fn tile_status_color(status: ghostex_gx_core::TileStatus) -> Hsla {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval | TileStatus::Failed => rgb(FAILED_COLOR).into(),
+        TileStatus::Question => rgb(QUESTION_COLOR).into(),
+        TileStatus::Attention => rgb(ATTENTION_COLOR).into(),
+        TileStatus::Working => rgb(WORKING_COLOR).into(),
+        TileStatus::BackgroundWork => background_work_color().into(),
+    }
+}
+
+/// What a screen reader says of a computer's Ghostex AI in the where pill's list.
+pub(crate) fn tile_status_words(status: ghostex_gx_core::TileStatus) -> &'static str {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval => "waiting for approval",
+        TileStatus::Failed => "blocked or failed",
+        TileStatus::Question => "needs an answer",
+        TileStatus::Attention => "finished",
+        TileStatus::Working | TileStatus::BackgroundWork => "working",
+    }
+}
+
+/// What a screen reader says of the dot of another computer's Ghostex AI.
+pub(crate) fn elsewhere_words(status: ghostex_gx_core::TileStatus) -> &'static str {
+    use ghostex_gx_core::TileStatus;
+    match status {
+        TileStatus::Approval => "another computer is waiting for approval",
+        TileStatus::Failed => "blocked or failed on another computer",
+        TileStatus::Question => "a question on another computer",
+        _ => "finished on another computer",
+    }
+}
+
+/// The dot of a Ghostex AI on another computer, in the slot of every other indicator (gx-core
+/// `SessionRow::elsewhere_dot`).
+pub(crate) fn elsewhere_indicator(status: ghostex_gx_core::TileStatus, scale: f32) -> AnyElement {
+    div()
+        .w(px(STATUS_SLOT_WIDTH * scale))
+        .h(px(16.0 * scale))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .size(px(STATUS_DOT_SIZE * scale))
+                .rounded_full()
+                .bg(tile_status_color(status)),
+        )
+        .into_any_element()
+}
+
 /// What a tile's status dot sits on, so each dot's ring matches it: the colour at rest, the colour while the pointer is over the owner, and the owner's GPUI group name (the owner calls `.group(..)` with the same name).
 pub(crate) struct DotBackdrop {
     pub(crate) rest: Hsla,

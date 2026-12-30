@@ -26,7 +26,11 @@ fn pi_inline_image_block(record: &Map<String, Value>) -> Option<SessionChatBlock
 fn pi_tool_result_pictures(
     content: Option<&Value>,
     tool_name: Option<&str>,
+    pictures: DecodePictures,
 ) -> Vec<SessionChatBlock> {
+    if pictures == DecodePictures::Skip {
+        return Vec::new();
+    }
     let Some(Value::Array(items)) = content else {
         return Vec::new();
     };
@@ -42,13 +46,25 @@ fn pi_tool_result_pictures(
             if reads_a_file {
                 return None;
             }
-            match crate::session_chat_files::tool_picture_path(data) {
-                Some(path) => Some(SessionChatBlock::ImageRef {
-                    path: Some(path.to_string_lossy().into_owned()),
-                    url: None,
-                    alt: None,
-                }),
-                None => pi_inline_image_block(record),
+            match pictures {
+                DecodePictures::Save => match crate::session_chat_files::tool_picture_path(data) {
+                    Some(path) => Some(SessionChatBlock::ImageRef {
+                        path: Some(path.to_string_lossy().into_owned()),
+                        url: None,
+                        alt: None,
+                    }),
+                    None => pi_inline_image_block(record),
+                },
+                DecodePictures::ExistingOnly => {
+                    crate::session_chat_files::existing_tool_picture_path(data).map(|path| {
+                        SessionChatBlock::ImageRef {
+                            path: Some(path.to_string_lossy().into_owned()),
+                            url: None,
+                            alt: None,
+                        }
+                    })
+                }
+                DecodePictures::Skip => None,
             }
         })
         .collect()
@@ -139,9 +155,33 @@ fn with_omp_hashline_edit_file(input: &mut Value) {
 }
 
 /// The one row the line-local readers (the send watchdog) see: an assistant entry's reply, without
-/// the thinking `decode_pi_transcript_entry` splits out ahead of it.
+/// the thinking `decode_pi_transcript_entry` splits out ahead of it. Skips saving inline pictures.
 pub fn decode_pi_transcript_line(line: &str, fallback_id: &str) -> Option<SessionChatMessage> {
     decode_pi_transcript_entry(line, fallback_id).pop()
+}
+
+/// [`decode_pi_transcript_line`] saving inline tool pictures to `<data>/i/`.
+pub fn decode_pi_transcript_line_saving_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    let record = parse_json_object(line)?;
+    decode_pi_transcript_entry_record_with_pictures(&record, fallback_id, DecodePictures::Save)
+        .pop()
+}
+
+/// [`decode_pi_transcript_line`] resolving only already-saved `<data>/i/` pictures.
+pub fn decode_pi_transcript_line_existing_pictures(
+    line: &str,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    let record = parse_json_object(line)?;
+    decode_pi_transcript_entry_record_with_pictures(
+        &record,
+        fallback_id,
+        DecodePictures::ExistingOnly,
+    )
+    .pop()
 }
 
 /// Every chat row one Pi session entry holds, in display order.
@@ -160,12 +200,21 @@ pub(crate) fn decode_pi_transcript_entry_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Vec<SessionChatMessage> {
+    decode_pi_transcript_entry_record_with_pictures(record, fallback_id, DecodePictures::Skip)
+}
+
+/// Same as [`decode_pi_transcript_entry_record`] with explicit picture handling.
+pub(crate) fn decode_pi_transcript_entry_record_with_pictures(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Vec<SessionChatMessage> {
     let is_assistant = record.get("type").and_then(Value::as_str) == Some("message")
         && as_record(record.get("message"))
             .and_then(|message| message.get("role"))
             .and_then(Value::as_str)
             == Some("assistant");
-    let Some(message) = decode_pi_record(record, fallback_id) else {
+    let Some(message) = decode_pi_record(record, fallback_id, pictures) else {
         return Vec::new();
     };
     if !is_assistant || message.role != SessionChatRole::Assistant {
@@ -289,7 +338,11 @@ fn pi_compaction_info(record: &Map<String, Value>) -> Option<SessionChatCompacti
     SessionChatCompaction::from_counts(tokens_before, tokens_after)
 }
 
-fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<SessionChatMessage> {
+fn decode_pi_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    pictures: DecodePictures,
+) -> Option<SessionChatMessage> {
     let record_type = record.get("type").and_then(Value::as_str)?;
     let id = extract_string(record.get("id")).unwrap_or_else(|| fallback_id.to_string());
     let record_timestamp = parse_timestamp(record.get("timestamp"));
@@ -406,6 +459,7 @@ fn decode_pi_record(record: &Map<String, Value>, fallback_id: &str) -> Option<Se
             tool_blocks.extend(pi_tool_result_pictures(
                 message.get("content"),
                 extract_string(message.get("toolName")).as_deref(),
+                pictures,
             ));
             tool_blocks.extend(crate::session_chat_sounds::tool_result_sounds(
                 message.get("content"),

@@ -45,8 +45,8 @@ pub(crate) use glass::{
 };
 pub(crate) use more_menu_panel::page_theme_row;
 pub(crate) use page::{
-    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme,
-    to_new_answers, with_theme_menu_query,
+    NEW_ANSWERS_FRAGMENT, READ_PAGE_THEME, page_id, page_shown, set_page_theme_script,
+    switchable_theme, to_new_answers, with_theme_menu_query,
 };
 pub(crate) use page_submit::PAGE_SUBMIT_SCRIPT;
 #[cfg(not(ghostex_web))]
@@ -128,9 +128,9 @@ const SAME_CLICK: Duration = Duration::from_millis(400);
 /// Its own browser profile, so a page's storage never mixes with the Browser's or an
 /// extension's.
 pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
-/// Saves what the reader typed that the page has not saved yet, synchronously (the page API's
-/// `__flush`, server/src/visual_pages/theme.rs).
-const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
+/// Saves what the reader typed and where they scrolled synchronously before quit or reload
+/// (`__flush` in server/src/visual_pages/theme.rs, `__ghostexPageScroll.flush` in page_script.js).
+pub(crate) const FLUSH_DRAFT: &str = "try{window.ghostex&&ghostex.__flush&&ghostex.__flush();}finally{window.__ghostexPageScroll&&__ghostexPageScroll.flush&&__ghostexPageScroll.flush();}";
 /// Asks the page to read its draft from its computer again (server/src/visual_pages/theme.rs
 /// `__refresh`): typing done on the phone or another computer while this window was put aside
 /// shows when it comes back, and a page replaced meanwhile shows its Replaced banner.
@@ -246,7 +246,7 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// Who sent the page: the agent, the chat's name and when (`sender` and `createdAtMs` of
     /// `readVisualPageSource`; an older gxserver leaves them out).
     sender: Option<PageSender>,
-    /// When the sender's name and the page's count came in (`bar_group.rs`).
+    /// When the page's count came in (`bar_group.rs`).
     bar_group: bar_group::BarGroup,
     /// gxserver says the user can ask the agent for changes to this page (`source.rs`).
     can_ask_for_changes: bool,
@@ -872,7 +872,7 @@ impl GpuiVisualPageModalWindow {
                 surface.read(cx).add_page_script(page::PAGE_SCRIPT);
                 surface
                     .read(cx)
-                    .add_page_script(&page::page_scrollbars_script());
+                    .add_page_script(page::PAGE_SCROLLBARS_SCRIPT);
                 report_page_presses(&surface, window, cx);
                 // Dictate starts only while this window is shown and the active one.
                 let shown: crate::app::page_dictation::PageShown = {
@@ -1100,6 +1100,23 @@ impl GpuiVisualPageModalWindow {
         &self.title
     }
 
+    pub(crate) fn page_id(&self) -> Option<&str> {
+        self.page_id.as_deref()
+    }
+
+    pub(crate) fn remote_machine_id(&self) -> Option<&str> {
+        self.remote
+            .as_ref()
+            .map(|remote| remote.machine_id.as_str())
+    }
+
+    pub(crate) fn display_title(&self) -> &str {
+        self.page_title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or(&self.title)
+    }
+
     pub(crate) fn questions_left(&self) -> bool {
         self.questions_left
     }
@@ -1159,7 +1176,7 @@ impl GpuiVisualPageModalWindow {
             if self.dismiss_page_context_menu(cx) || self.close_window_over(cx) {
                 return;
             }
-            (self.host)(VisualPageModalCommand::Close, cx);
+            self.close_past_preview(cx);
         }
     }
 
@@ -1181,8 +1198,18 @@ impl GpuiVisualPageModalWindow {
             }
             self.focus_handle.focus(window, cx);
         } else {
-            (self.host)(VisualPageModalCommand::Close, cx);
+            self.close_past_preview(cx);
         }
+    }
+
+    /// The X or Escape: what the page shows large closes first, then the page.
+    fn close_past_preview(&mut self, cx: &mut Context<Self>) {
+        crate::app::page_preview::close_preview_or(self.surface.clone(), cx, |this, cx| {
+            // Put aside meanwhile, it stays as it is.
+            if !this.hidden {
+                (this.host)(VisualPageModalCommand::Close, cx)
+            }
+        });
     }
 
     /// Cmd+F: the find bar over the page, its field given the keyboard on the next draw.
@@ -1290,8 +1317,8 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// The band over the page's top edge: nothing but the page's own backdrop, the round glass
-    /// controls in one corner, the sender's name and the page's send bar across from them
-    /// (`bar_group.rs`), and the loading spinner beside them. The rest of the band moves the window.
+    /// controls in one corner, the page's send bar across from them (`bar_group.rs`), and the
+    /// loading spinner beside them. The rest of the band moves the window.
     fn top_band(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let glass = ControlGlass::for_theme(self.glass.light);
         let light = self.glass.light;
@@ -1304,7 +1331,7 @@ impl GpuiVisualPageModalWindow {
             + buttons * CONTROL_SIZE
             + (buttons - 1.0) * 6.0
             + if refresh { REFRESH_ROOM } else { 0.0 };
-        let group = self.bar_group(taken, on_left, glass, window, cx);
+        let group = self.bar_group(taken, glass, window, cx);
         let focused = self.send_bar.focused_button.clone();
         let ringed = |name: &str, button: gpui::Stateful<gpui::Div>| {
             let ring = gpui::rgba(if light { 0x71717bff } else { 0x8b919aff });
@@ -1347,7 +1374,7 @@ impl GpuiVisualPageModalWindow {
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
-                (this.host)(VisualPageModalCommand::Close, cx)
+                this.close_past_preview(cx)
             }),
         );
         // Hide sits beside the X (CDXC:SessionChat 2026-11-11 DECISION above): after it in the
@@ -1927,7 +1954,7 @@ fn dismiss_page_context_menu_on_click_away(
 
 impl ModalCornerClose for GpuiVisualPageModalWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        (self.host)(VisualPageModalCommand::Close, cx);
+        self.close_past_preview(cx);
     }
 
     /// Only a click outside the window needs the same-click guard and two-step dismissal.

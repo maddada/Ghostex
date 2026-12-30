@@ -265,6 +265,27 @@ pub(crate) fn is_running_missing_zmx_agent(session: &Value) -> bool {
             == Some("missing")
 }
 
+/// The conversation a Freebuff or DeepSeek Harness session without one started, if any.
+///
+/// CDXC:SessionIdentity 2026-12-29 WHY:
+/// Both discoveries leave a conversation alone when another live session owns it or could have
+/// started it, so they need every live session. They got the rows of the read that ran the repair:
+/// a read of one session saw no other and took the conversation of another chat in the same folder.
+/// SEE-ALSO: session_chat_dsh.rs `discover_dsh_session_for_session`, session_chat_freebuff.rs.
+pub(crate) fn discover_unbound_conversation(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    agent_id: Option<&str>,
+) -> std::result::Result<Option<(String, std::path::PathBuf)>, DomainStateError> {
+    let discover = match agent_id {
+        Some("freebuff") => crate::session_chat_freebuff::discover_freebuff_chat_for_session,
+        Some("dsh") => crate::session_chat_dsh::discover_dsh_session_for_session,
+        _ => return Ok(None),
+    };
+    let live = repository.list_sessions_excluding_stopped(None)?;
+    Ok(discover(repository, session, &live))
+}
+
 pub(crate) fn sync_live_zmx_process_identities(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -428,28 +449,10 @@ pub(crate) fn sync_live_zmx_process_identities(
         if launch_argv_identity.is_some() && !launch_argv_identity_is_new {
             agent_session_id = None;
         }
-        if identity.agent_id.as_deref() == Some("freebuff")
-            && agent_session_id.is_none()
-            && read_runtime_text(&current, "agentSessionId").is_none()
-        {
-            // See CDXC:SessionIdentity in session_chat_freebuff.rs.
+        if agent_session_id.is_none() && read_runtime_text(&current, "agentSessionId").is_none() {
             if let Some((id, path)) =
-                crate::session_chat_freebuff::discover_freebuff_chat_for_session(
-                    repository, &current, sessions,
-                )
+                discover_unbound_conversation(repository, &current, identity.agent_id.as_deref())?
             {
-                agent_session_id = Some(id);
-                agent_session_path = Some(path.to_string_lossy().into_owned());
-            }
-        }
-        if identity.agent_id.as_deref() == Some("dsh")
-            && agent_session_id.is_none()
-            && read_runtime_text(&current, "agentSessionId").is_none()
-        {
-            // See CDXC:SessionIdentity in session_chat_dsh.rs.
-            if let Some((id, path)) = crate::session_chat_dsh::discover_dsh_session_for_session(
-                repository, &current, sessions,
-            ) {
                 agent_session_id = Some(id);
                 agent_session_path = Some(path.to_string_lossy().into_owned());
             }

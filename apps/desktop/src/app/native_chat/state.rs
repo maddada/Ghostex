@@ -876,6 +876,12 @@ impl NativeChatView {
             }
             crate::app::pending_actions::register_chat_view(cx.weak_entity(), cx);
         }
+        if config.page_box.is_none() {
+            let chat = cx.weak_entity();
+            for action in crate::app::gx_store::inbox_chat_opened(config, chat, cx) {
+                runtime.call("action", vec![action]);
+            }
+        }
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
                 wake_pending.store(false, std::sync::atomic::Ordering::Release);
@@ -2421,6 +2427,16 @@ impl NativeChatView {
                 Some("composerClearExpected") => {
                     if request["params"]["text"].as_str() == Some(self.draft.as_str()) { self.replace_draft("",false,false,cx); }
                 }
+                // A tapped answer goes into the chat box, or what stood there comes back
+                // (gx-chat-core `questions/box_answers.rs`).
+                Some("composerSwapExpected") => {
+                    let placed = request["params"]["expected"].as_str() == Some(self.draft.as_str());
+                    if placed {
+                        let content = request["params"]["content"].as_str().unwrap_or_default();
+                        self.replace_draft(content,false,false,cx);
+                    }
+                    self.invoke(json!({"type":"boxAnswersPlaced","placed":placed,"text":self.draft}),cx);
+                }
                 Some("returnedPrompt") => self.invoke(json!({"type":"applyReturned","text":request["params"]["text"],"current":self.draft}),cx),
                 Some("composerInit") => {
                     let live_input = self
@@ -2672,13 +2688,17 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
         // the send log (send_watch.rs).
         let delivery_call = matches!(method, "sendSessionChatMessage" | "queueSessionChatPrompt")
             .then(|| (self.since_last_send_ms(), web_time::Instant::now()));
-        let task = cx.background_executor().spawn(async move {
+        let started_as = endpoint.clone();
+        let call = async move {
             let remote_unconnected = config.machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID
                 && config.remote.is_none();
             if import_attachments {
@@ -2725,7 +2745,8 @@ impl NativeChatView {
                 }
             };
             super::rpc::request(remote, &endpoint, &params).await
-        });
+        };
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

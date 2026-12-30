@@ -12,7 +12,7 @@ use super::text;
 const NUMBERED: usize = 4;
 
 pub(super) struct Answers {
-    /// `[{label, tooltip, description, recommended, tone, number, command, signIn?, staysOpen?}]`, or `null`.
+    /// `[{label, tooltip, description, recommended, tone, number, command, signIn?, staysOpen?, takesNote?}]`, or `null`.
     pub list: Value,
     /// The thread's approval as `relayed_approvals::project` draws it, or `null`.
     pub approval: Value,
@@ -74,6 +74,9 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
             if answer["command"].is_object() {
                 answer["command"]["undoLabel"] = button["label"].clone();
             }
+            if row["reply"].is_object() && takes_note(&answer["command"]) {
+                answer["takesNote"] = json!(true);
+            }
             answer
         }))
     };
@@ -81,6 +84,15 @@ pub(super) fn of(state: &ChatState, context: &ChatContext, row: &Value) -> Answe
         list,
         approval: Value::Null,
     }
+}
+
+/// Whether an answer's command carries what the reader wrote beside it (`note`): a client adds the
+/// words that stand in the Reply box when the answer is pressed.
+fn takes_note(command: &Value) -> bool {
+    matches!(
+        text(command, "type"),
+        "coordinatorBoardAnswer" | "inlineAnswer"
+    )
 }
 
 pub(super) fn numbered(answers: impl Iterator<Item = Value>) -> Value {

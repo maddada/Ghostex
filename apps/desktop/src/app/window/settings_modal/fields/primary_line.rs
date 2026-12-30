@@ -52,6 +52,14 @@ pub(crate) fn main_computer(cx: &App) -> Option<MainComputer> {
         .cloned()
 }
 
+/// [`remember_followed_settings`] with the answer from the app's start, unless Settings has read a
+/// newer one: the first page then opens with these lines, not with everything moving down for them.
+pub(crate) fn know_main_computer(status: &Value, cx: &mut App) {
+    if !cx.has_global::<MainComputer>() {
+        remember_followed_settings(status, cx);
+    }
+}
+
 /// Keeps what a `/api/readSettingsSync` answer says follows the primary.
 pub(crate) fn remember_followed_settings(status: &Value, cx: &mut App) {
     let main = status
@@ -161,7 +169,7 @@ pub(crate) fn followed_marker(setting: &str, cx: &mut App) -> Option<FollowedMar
         return None;
     }
     let marker = FollowedMarker {
-        tooltip: format!("From {}", followed.name).into(),
+        tooltip: ghostex_i18n::tr_args("From {name}", &[("name", &followed.name)]).into(),
         offline: followed.offline_since.is_some(),
     };
     note_followed_shown(cx);
@@ -188,14 +196,16 @@ pub(crate) fn take_followed_banner(cx: &mut App) -> Option<(String, bool)> {
     let name = &followed.name;
     Some(match main_offline_words(followed) {
         Some(offline) => (
-            format!(
-                "{name}, your main computer, is {offline}. Settings marked with the computer icon are read-only until it is back."
+            ghostex_i18n::tr_args(
+                "{name}, your main computer, is {offline}. Settings marked with the computer icon are read-only until it is back.",
+                &[("name", &name), ("offline", &offline)],
             ),
             true,
         ),
         None => (
-            format!(
-                "Settings marked with the computer icon follow {name}, your main computer. Changing one here changes it on {name} too."
+            ghostex_i18n::tr_args(
+                "Settings marked with the computer icon follow {name}, your main computer. Changing one here changes it on {name} too.",
+                &[("name", &name)],
             ),
             false,
         ),
@@ -208,14 +218,22 @@ fn main_offline_words(followed: &FollowedByPrimary) -> Option<String> {
         Some(at) => {
             let minutes = followed.now_ms.saturating_sub(at) / 60_000;
             let ago = match minutes {
-                0 => "just now".to_string(),
-                1..=59 => format!("{minutes} min ago"),
-                60..=1439 => format!("{} h ago", minutes / 60),
-                _ => format!("{} d ago", minutes / 1440),
+                0 => ghostex_i18n::tr("just now").to_string(),
+                1..=59 => {
+                    ghostex_i18n::tr_args("{count} min ago", &[("count", &minutes.to_string())])
+                }
+                60..=1439 => ghostex_i18n::tr_args(
+                    "{count} h ago",
+                    &[("count", &(minutes / 60).to_string())],
+                ),
+                _ => ghostex_i18n::tr_args(
+                    "{count} d ago",
+                    &[("count", &(minutes / 1440).to_string())],
+                ),
             };
-            format!("offline (last seen {ago})")
+            ghostex_i18n::tr_args("offline (last seen {ago})", &[("ago", &ago)])
         }
-        None => "offline".to_string(),
+        None => ghostex_i18n::tr("offline").to_string(),
     })
 }
 
@@ -230,9 +248,9 @@ pub(crate) fn followed_while_main_offline(settings: &[&str], cx: &App) -> Option
         return None;
     }
     let offline = main_offline_words(followed)?;
-    Some(format!(
-        "{} is {offline}. Settings that follow it change again once it is back, or on {} itself.",
-        followed.name, followed.name
+    Some(ghostex_i18n::tr_args(
+        "{name} is {offline}. Settings that follow it change again once it is back, or on {name} itself.",
+        &[("name", &followed.name), ("offline", &offline)],
     ))
 }
 
@@ -243,4 +261,39 @@ pub(crate) fn no_main_with_others(cx: &App) -> bool {
         && cx
             .try_global::<SyncGroupSize>()
             .is_some_and(|group| group.other_computers > 0)
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::{
+        followed_marker, know_main_computer, main_computer, remember_followed_settings,
+        take_followed_banner,
+    };
+    use serde_json::json;
+
+    #[gpui::test]
+    fn the_answer_from_the_start_never_replaces_a_newer_one(cx: &mut gpui::TestAppContext) {
+        let main = |name: &str| json!({ "primary": { "name": name } });
+        cx.update(|cx| {
+            know_main_computer(&main("Atlas"), cx);
+            assert_eq!(main_computer(cx).unwrap().name, "Atlas");
+            remember_followed_settings(&main("Borea"), cx);
+            know_main_computer(&main("Atlas"), cx);
+            assert_eq!(main_computer(cx).unwrap().name, "Borea");
+        });
+    }
+
+    #[gpui::test]
+    fn rows_that_still_wait_bring_the_banner_already(cx: &mut gpui::TestAppContext) {
+        let main = json!({ "primary": {
+            "name": "Atlas", "connected": true, "followedSettings": ["dictateHotkeyMode"],
+        } });
+        cx.update(|cx| {
+            remember_followed_settings(&main, cx);
+            let _ = followed_marker("dictateMicrophone", cx);
+            assert!(take_followed_banner(cx).is_none());
+            let _ = followed_marker("dictateHotkeyMode", cx);
+            assert!(take_followed_banner(cx).is_some());
+        });
+    }
 }

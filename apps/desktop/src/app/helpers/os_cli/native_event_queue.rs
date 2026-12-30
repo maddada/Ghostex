@@ -226,6 +226,8 @@ unsafe extern "C" {
     pub(crate) fn GhostexGpuiSparkleProbeForUpdateInformation();
     pub(crate) fn GhostexGpuiSparkleSetAutomaticChecks(enabled: i32, interval_seconds: f64);
     pub(crate) fn GhostexGpuiSparkleInstallUnattended() -> i32;
+    pub(crate) fn GhostexGpuiSparkleCancelPendingInstall();
+    pub(crate) fn GhostexGpuiSparkleResetDowngradeInProgress();
     pub(crate) fn GhostexGpuiShowStandardAboutPanel();
     pub(crate) fn GhostexGpuiSetLidSleepPreventionEnabled(
         enabled: i32,

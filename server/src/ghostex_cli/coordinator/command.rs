@@ -167,6 +167,9 @@ pub(super) fn text_or_file(
 /// The session a `--coordinator <ref>` (or `--thread` style positional) names, from the list.
 pub(super) fn resolve_session(reference: &str, flags: &Flags) -> CliResult<(Value, Flags)> {
     let flags = agents::inventory_flags(flags, reference)?;
+    if let Some(row) = selector::find_open_by_global_ref(reference, &flags) {
+        return Ok((row, flags));
+    }
     let rows = sessions::fetch_session_list(&flags, false)?;
     let row = selector::resolve_one_listed_session(reference, &rows, &flags)?;
     Ok((row, flags))
@@ -1590,6 +1593,7 @@ fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
         &json!({
             "projectId": coordinator["projectId"],
             "sessionId": coordinator["sessionId"],
+            "omitPictures": true,
         }),
         &flags,
     )?;

@@ -1,7 +1,13 @@
 {
+  "workspaces": [
+    { "id": "personal", "name": "Personal", "kind": "personal" },
+    { "id": "ws-work", "name": "Work", "kind": "work" }
+  ],
   "accounts": [
     {
       "id": "claude-1",
+      "workspaceIds": ["ws-work"],
+      "keepApart": false,
       "provider": "claude",
       "selector": "1",
       "name": "Work",

@@ -9,9 +9,9 @@
 use super::super::super::super::native_modal_kit::tr_text;
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::fields::{
-    ButtonVariant, PageAction, RowSpec, SELECT_WIDTH, home_secret_folders_field, reset_key,
-    select_field, setting_row, settings_icon_button, settings_section, settings_select,
-    static_note, toggle_field, toggle_field_with,
+    ButtonVariant, Options, PageAction, RowSpec, SELECT_WIDTH, fitted_select_width,
+    home_secret_folders_field, reset_key, select_field, setting_row, settings_icon_button,
+    settings_section, settings_select, static_note, toggle_field, toggle_field_with,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{RowTier, TabSearch, should_show_setting};
@@ -70,6 +70,8 @@ const COMPACT_CHATS_ABOVE: &str = super::idle_compaction::SHARED_COMPACT_ABOVE;
 const COMPACT_BEFORE_SENDING_ABOVE: &str = "compactBeforeSendingAbove";
 const OFFER_COMPACT_BEFORE_SENDING: &str = "offerCompactBeforeSending";
 const NEVER: &str = "never";
+/// "Factory Droid (terminal only)" in the longest language fits.
+const PROMPT_AGENT_WIDTH_MAX: f32 = 300.0;
 /// A shadcn `Select` with this many items becomes the searchable dropdown.
 const SEARCHABLE_SELECT_ITEMS: usize = 8;
 
@@ -158,14 +160,15 @@ impl AgentsTab {
                     DropdownOption::plain(
                         agent.agent_id.clone(),
                         if agent.agent_id == default_agent {
-                            format!("Default ({name})")
+                            ghostex_i18n::tr_args("Default ({name})", &[("name", &name)])
                         } else {
                             name
                         },
                     )
                 })
                 .collect();
-            if prompt_options.is_empty() {
+            let unknown = self.agents_unknown(cx);
+            if prompt_options.is_empty() && !unknown {
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
@@ -185,16 +188,22 @@ impl AgentsTab {
                     raw.trim().to_string()
                 };
                 let mut options = prompt_options;
-                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex.
+                // CDXC:AgentProviders 2026-06-19-08:58 (agents.tsx): a saved default the launcher registry does not know yet shows as unavailable instead of silently reading as Codex. One that is off or hidden says so by its name.
                 if !options.iter().any(|option| option.value == selected) {
                     options.insert(
                         0,
                         DropdownOption::plain(
                             selected.clone(),
-                            format!("Unavailable ({selected})"),
+                            self.unlisted_agent_label(&selected, cx),
                         ),
                     );
                 }
+                let width = fitted_select_width(
+                    options.iter().map(|option| option.label.as_str()),
+                    SELECT_WIDTH,
+                    PROMPT_AGENT_WIDTH_MAX,
+                    window,
+                );
                 let control = if options.len() >= SEARCHABLE_SELECT_ITEMS {
                     self.dropdown(
                         p,
@@ -203,7 +212,7 @@ impl AgentsTab {
                         Some(&selected),
                         "",
                         true,
-                        Some(SELECT_WIDTH),
+                        Some(width),
                         false,
                         None,
                         |page, value, _window, cx| {
@@ -224,9 +233,9 @@ impl AgentsTab {
                         self,
                         p,
                         "defaultPromptAgent",
-                        &options,
+                        Options::said(&options),
                         &selected,
-                        Some(SELECT_WIDTH),
+                        Some(width),
                         false,
                         None,
                         |page: &mut Self, value, _window, cx| {
@@ -236,16 +245,21 @@ impl AgentsTab {
                         cx,
                     )
                 };
+                let mut spec = RowSpec::new(PROMPT_AGENT_LABEL)
+                    .description(description)
+                    .coming(unknown)
+                    .modified(if default_agent.is_empty() {
+                        raw != default
+                    } else {
+                        raw != default_agent
+                    });
+                if self.terminal_agent_hidden(&selected, cx) {
+                    spec = spec.hint("Runs only in a terminal, and Settings > General hides those");
+                }
                 rows.push(setting_row(
                     p,
                     "defaultPromptAgent",
-                    RowSpec::new(PROMPT_AGENT_LABEL)
-                        .description(description)
-                        .modified(if default_agent.is_empty() {
-                            raw != default
-                        } else {
-                            raw != default_agent
-                        }),
+                    spec,
                     Some(Rc::new(move |page: &mut Self, _window, cx| {
                         let reset = if default_agent.is_empty() {
                             default_text(DEFAULT_PROMPT_AGENT)

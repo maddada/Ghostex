@@ -36,7 +36,8 @@ pub(super) fn quiet_alert(state: &AppState, db: &Connection, saved: &Saved, id: 
 }
 
 /// Records an answered or put-away question. `words` is empty for Not needed. `button` says the
-/// user gave it as an answer, not inside a message to Ghostex AI, which never spends a reset.
+/// user gave it as an answer, not inside a message to Ghostex AI, which never spends a reset. A
+/// `note` beside a yes that is no yes itself makes the answer their own words, so the answer uses no reset.
 /// `None` when the to-do is no such question.
 pub(crate) fn note_answered(
     state: &AppState,
@@ -45,6 +46,7 @@ pub(crate) fn note_answered(
     session_id: &str,
     tag: &str,
     words: &str,
+    note: &str,
     button: bool,
 ) -> Option<Answered> {
     let (ask, answer) = {
@@ -60,6 +62,7 @@ pub(crate) fn note_answered(
             button
                 .then(|| words::answer_of(words, ask.auto_redeem))
                 .flatten()
+                .filter(|answer| !answer.uses() || crate::coordinators::note_agrees(note))
                 .unwrap_or(Answer::Words)
         };
         ask.answer = Some(answer);

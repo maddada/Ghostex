@@ -12,10 +12,12 @@
 //!   - Warning or error card beneath the row if Core Audio still needs a reload or an action fails.
 
 use super::super::super::fields::{
-    RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
+    Off, RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
 };
+use super::super::super::store::SettingsStore;
 use super::RemoteTab;
 use super::style::*;
+use super::your_devices::Answer;
 use ghostex_gx_protocol::remote_screen::RemoteScreenMicDriver;
 use gpui::{
     AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, px,
@@ -27,11 +29,15 @@ use std::time::Duration;
 
 pub(super) const MIC_SETTING: &str = "remoteScreenMic";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// The row of a driver that is still installed while its switch is off, for its skeleton.
+pub(super) const LEFT_INSTALLED: &str = "remote screen/microphone left installed";
 /// Install/reload/uninstall waits on the user's macOS administrator password dialog.
 const DRIVER_ACTION_TIMEOUT: Duration = Duration::from_secs(180);
 
 const INSTALLED_NEEDS_RELOAD_LINE: &str =
     "Restart sound to finish. Calls and music stop for a moment.";
+const STILL_INSTALLED_LINE: &str =
+    "Still installed on this computer. Remove it if you don't need it.";
 const ACTION_FAILED_LINE: &str = "Ghostex couldn't finish changing the microphone. Try again.";
 /// gxserver's answer while an earlier action still waits for the administrator password
 /// (server/src/remote_screen/endpoint/microphone.rs), also shown when this page stops waiting.
@@ -67,15 +73,22 @@ pub(crate) struct RemoteScreenMicView {
     pub(super) busy: Option<MicDriverBusy>,
     /// Inline warning or error card beneath the driver row.
     pub(super) notice: Option<MicDriverNotice>,
+    /// It was asked for since the page opened.
+    asked: bool,
+    /// Why it couldn't be read the last time.
+    pub(super) unread: Option<String>,
+}
+
+impl RemoteScreenMicView {
+    /// Whether the page can open with its row the next time: it is known, or there is none.
+    pub(super) fn is_known(&self) -> bool {
+        self.driver.is_some() || !self.asked
+    }
 }
 
 impl RemoteTab {
     fn remote_screen_mic_switch(&self, cx: &gpui::App) -> bool {
-        self.store
-            .read(cx)
-            .value(MIC_SETTING)
-            .as_bool()
-            .unwrap_or(false)
+        is_on(self.store.read(cx), MIC_SETTING)
     }
 
     fn set_remote_screen_mic_switch(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -89,23 +102,22 @@ impl RemoteTab {
         }
     }
 
+    /// Whether Remote screen and Phone microphone are both on.
+    fn microphone_is_used(&self, cx: &gpui::App) -> bool {
+        microphone_is_used(self.store.read(cx))
+    }
+
     /// The page's slow refresh of the microphone row: only while the row shows. Reading it starts
     /// other programs (PowerShell on Windows, pactl on Linux). A Mac is read once with the switches
     /// off, to know whether the driver is still installed.
     pub(super) fn refresh_remote_screen_mic_if_shown(&mut self, cx: &mut Context<Self>) {
-        let shown = self
-            .store
-            .read(cx)
-            .value(super::remote_screen::ENABLED)
-            .as_bool()
-            .unwrap_or(false)
-            && self.remote_screen_mic_switch(cx);
+        let shown = self.microphone_is_used(cx);
         let mac = self
             .remote_screen
             .status
             .as_ref()
             .is_some_and(|status| status.platform == "macos");
-        if shown || (mac && self.remote_screen_mic.driver.is_none()) {
+        if shown || (mac && !self.is_fresh(Answer::Microphone)) {
             self.refresh_remote_screen_mic(cx);
         }
     }
@@ -115,16 +127,25 @@ impl RemoteTab {
         if !self.rpc_available(cx) {
             return;
         }
+        self.remote_screen_mic.asked = true;
         self.rpc(
             "/api/remoteScreenMicStatus",
             json!({}),
             STATUS_TIMEOUT,
             cx,
             |this, answer, cx| {
-                if let Ok(driver) = answer.and_then(|value| {
+                let driver = answer.and_then(|value| {
                     serde_json::from_value::<RemoteScreenMicDriver>(value)
                         .map_err(|e| e.to_string())
-                }) {
+                });
+                this.remote_screen_mic.unread = driver.as_ref().err().cloned();
+                if driver.is_err() {
+                    this.unread.insert(Answer::Microphone);
+                }
+                if let Ok(driver) = driver {
+                    this.answered(Answer::Microphone);
+                    let left = !this.microphone_is_used(cx) && still_installed(&driver);
+                    this.remember_rows(LEFT_INSTALLED, usize::from(left), cx);
                     // Only clear an existing warning/error notice when the driver transitions from
                     // not-loaded to loaded; otherwise a failed Update/Remove over an already-loaded
                     // driver would have its error card immediately wiped by the post-action refresh.
@@ -138,18 +159,8 @@ impl RemoteTab {
                         this.remote_screen_mic.notice = None;
                     }
                     this.remote_screen_mic.driver = Some(driver);
-                    if this
-                        .store
-                        .read(cx)
-                        .request()
-                        .preview_state
-                        .as_deref()
-                        .is_some_and(|state| state.starts_with("remote-screen"))
-                    {
-                        this.scroll_to_folds_after_layout();
-                    }
-                    cx.notify();
                 }
+                cx.notify();
             },
         );
     }
@@ -291,11 +302,27 @@ pub(super) fn installed_microphone_row(
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
     let view = &tab.remote_screen_mic;
-    let installed = view.driver.as_ref().is_some_and(|driver| {
-        driver.platform == "macos" && (driver.driver_installed || driver.driver_loaded)
-    });
+    if view.driver.is_none() {
+        let left = tab.store.read(cx).skeleton_rows(LEFT_INSTALLED, 0) > 0;
+        return left.then(|| two_lines_coming(t, driver_sub_row(tab, t, true, cx)));
+    }
+    let installed = view.driver.as_ref().is_some_and(still_installed);
     (installed || view.busy.is_some() || view.notice.is_some())
         .then(|| driver_row_with_notice(tab, t, true, cx))
+}
+
+fn is_on(store: &SettingsStore, setting: &str) -> bool {
+    store.value(setting).as_bool().unwrap_or(false)
+}
+
+/// Remote screen is on, and Phone microphone.
+pub(super) fn microphone_is_used(store: &SettingsStore) -> bool {
+    is_on(store, super::remote_screen::ENABLED) && is_on(store, MIC_SETTING)
+}
+
+/// Whether the driver is on this Mac.
+fn still_installed(driver: &RemoteScreenMicDriver) -> bool {
+    driver.platform == "macos" && (driver.driver_installed || driver.driver_loaded)
 }
 
 fn driver_row_with_notice(
@@ -347,7 +374,7 @@ fn driver_button(
     id: &'static str,
     label: &'static str,
     running: bool,
-    disabled: bool,
+    disabled: Off,
     reason: Option<SharedString>,
     press: fn(&mut RemoteTab, &mut Context<RemoteTab>),
     cx: &mut Context<RemoteTab>,
@@ -371,12 +398,17 @@ fn driver_sub_row(
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let busy = tab.remote_screen_mic.busy;
-    let is_busy = busy.is_some();
+    // Nothing is changed from what was remembered of the last time.
+    let off = tab.waits_for(Answer::Microphone, cx).or(busy.is_some());
     let driver = tab.remote_screen_mic.driver.as_ref();
     let platform = driver
         .map(|driver| driver.platform.as_str())
         .filter(|platform| !platform.is_empty())
-        .unwrap_or(std::env::consts::OS);
+        .unwrap_or(if super::remote_screen::on_a_mac(tab, cx) {
+            "macos"
+        } else {
+            std::env::consts::OS
+        });
     let mut value: Option<&'static str> = None;
     let mut buttons: Vec<AnyElement> = Vec::new();
     let remove = |cx: &mut Context<RemoteTab>| {
@@ -385,7 +417,7 @@ fn driver_sub_row(
             "remote-screen-mic-remove",
             "Remove",
             busy == Some(MicDriverBusy::Removing),
-            is_busy,
+            off,
             None,
             RemoteTab::uninstall_remote_screen_mic,
             cx,
@@ -397,15 +429,23 @@ fn driver_sub_row(
             "remote-screen-mic-update",
             "Update",
             busy == Some(MicDriverBusy::Installing),
-            is_busy,
+            off,
             None,
             RemoteTab::install_remote_screen_mic,
             cx,
         )
     };
     let line = match driver {
+        // Still to come: the likely one, for the size of its skeleton.
+        None if only_remove => {
+            buttons.push(remove(cx));
+            Some(DriverLine::ToDo(STILL_INSTALLED_LINE.into()))
+        }
         None => {
-            value = Some("Checking\u{2026}");
+            value = Some("Ready");
+            if platform == "macos" {
+                buttons.push(remove(cx));
+            }
             None
         }
         Some(driver) if platform == "linux" => Some(if driver.ready {
@@ -422,9 +462,10 @@ fn driver_sub_row(
             let device = driver
                 .device_name
                 .as_deref()
-                .unwrap_or("virtual microphone");
-            DriverLine::Help(format!(
-                "Using {device}. Pick its microphone input in your apps."
+                .unwrap_or(ghostex_i18n::tr("virtual microphone"));
+            DriverLine::Help(ghostex_i18n::tr_args(
+                "Using {device}. Pick its microphone input in your apps.",
+                &[("device", &device)],
             ))
         } else {
             let setup_url = driver
@@ -446,9 +487,7 @@ fn driver_sub_row(
         // macOS (GhostexMicrophone.driver)
         Some(_) if only_remove => {
             buttons.push(remove(cx));
-            Some(DriverLine::ToDo(
-                "Still installed on this computer. Remove it if you don't need it.".into(),
-            ))
+            Some(DriverLine::ToDo(STILL_INSTALLED_LINE.into()))
         }
         Some(driver) => {
             let updatable = driver.update_available && driver.driver_bundled;
@@ -470,7 +509,7 @@ fn driver_sub_row(
                     "remote-screen-mic-reload",
                     "Restart sound",
                     busy == Some(MicDriverBusy::Reloading),
-                    is_busy,
+                    off,
                     None,
                     RemoteTab::reload_remote_screen_mic,
                     cx,
@@ -481,7 +520,14 @@ fn driver_sub_row(
                 buttons.push(remove(cx));
                 DriverLine::ToDo(match fallback {
                     Some(device) => {
-                        format!("Using {device} for now. {INSTALLED_NEEDS_RELOAD_LINE}")
+                        format!(
+                            "{} {}",
+                            ghostex_i18n::tr_args(
+                                "Using {device} for now.",
+                                &[("device", &device)]
+                            ),
+                            ghostex_i18n::tr(INSTALLED_NEEDS_RELOAD_LINE)
+                        )
                     }
                     None => INSTALLED_NEEDS_RELOAD_LINE.to_string(),
                 })
@@ -491,22 +537,20 @@ fn driver_sub_row(
                     "remote-screen-mic-install",
                     "Install",
                     busy == Some(MicDriverBusy::Installing),
-                    is_busy || !driver.driver_bundled,
+                    off.or(!driver.driver_bundled),
                     (!driver.driver_bundled)
                         .then(|| "This version of Ghostex doesn't include it.".into()),
                     RemoteTab::install_remote_screen_mic,
                     cx,
                 ));
                 DriverLine::ToDo(match fallback {
-                    Some(device) => format!(
-                        "Using {device} for now. Install Ghostex Microphone to use its own."
-                    ),
+                    Some(device) => ghostex_i18n::tr_args("Using {device} for now. Install Ghostex Microphone to use its own.", &[("device", &device)]),
                     None => "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string(),
                 })
             })
         }
     };
-    let mut spec = RowSpec::new("Ghostex Microphone");
+    let mut spec = RowSpec::new("Ghostex Microphone").coming(driver.is_none());
     if !only_remove {
         spec = spec.dependent();
     }

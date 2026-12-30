@@ -413,7 +413,7 @@ impl AgentsTab {
                 "agent-editor-command-row",
                 command_spec,
                 None,
-                settings_textarea(p, command_state, 64.0, false, false, window, cx),
+                settings_textarea(p, command_state, 64.0, 12, false, false, window, cx),
                 cx,
             ));
         }
@@ -483,7 +483,9 @@ impl AgentsTab {
                 None,
             ),
         };
-        let mut text = div().text_size(px(12.5)).child(description);
+        let mut text = div()
+            .text_size(px(12.5))
+            .child(crate::app::window::native_modal_kit::tr_text(description));
         text = match ok {
             Some(true) => text.text_color(p.foreground),
             Some(false) => text.text_color(p.destructive),

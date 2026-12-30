@@ -6,6 +6,7 @@ use crate::{
     server::AppState,
 };
 use chrono::{SecondsFormat, Utc};
+use ghostex_pair_route::computer_key::{self, ComputerKey};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -525,7 +526,23 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
         }
     }
     remember_contact(&state.metadata.server_id, snapshot_at, &mut devices);
+    let source = state.clone();
+    let key = tokio::task::spawn_blocking(move || own_key(&source))
+        .await
+        .ok()
+        .flatten();
     Ok(
-        json!({"pairVersion":1,"meshVersion":1,"schemaVersion":1,"origin":state.metadata.server_id,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
+        json!({"pairVersion":1,"meshVersion":1,"schemaVersion":1,"origin":state.metadata.server_id,"computerKey":key,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
     )
+}
+
+/// The key this computer pairs with, signed as its own, so an app that is connected here can tell
+/// which pairing on its computer is this one's (packages/pair-route/src/computer_key.rs).
+fn own_key(state: &AppState) -> Option<ComputerKey> {
+    let key = remote::computer_pairing::load_or_create_device_key(&state.paths).ok()?;
+    let payload = computer_key::payload(&state.metadata.server_id);
+    Some(ComputerKey {
+        public_key: remote::computer_pairing::device_public_key(&key).ok()?,
+        signature: remote::computer_pairing::device_sign(&key, &payload).ok()?,
+    })
 }
