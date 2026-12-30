@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "La ilustración se dibuja con lo que ya tienes: una cuenta de Codex, Gemini a través de Antigravity o código.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Mantiene juntos los archivos que crean estos chats. La carpeta se crea si aún no existe. Si no hay ninguna, empiezan en tu carpeta de inicio. Los chats que ya tienes conservan su carpeta.",
  "installer": "instalador",
  "it stopped": "se detuvo",
@@ -8123,6 +8124,7 @@
  "{name} can’t use this computer yet": "{name} aún no puede usar este equipo",
  "{name} comes in when it’s back.": "{name} entra cuando vuelva.",
  "{name} connects this computer to its others.": "{name} conecta este equipo con los demás suyos.",
+ "{name} deleted": "{name} eliminado",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} no respondió {count} veces. Vuelve a conectarlo en Ajustes › Dispositivos.",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} no respondió. Entra solo cuando vuelva.",
  "{name} failed: {error}": "{name} falló: {error}",

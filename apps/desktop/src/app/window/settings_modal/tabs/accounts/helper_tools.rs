@@ -13,6 +13,7 @@ use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::AccountsTab;
 use super::data::{HelperTool, action_words, helper_label, provider_label};
+use super::settled::Notice;
 use super::widgets::account_logo;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -339,6 +340,21 @@ impl AccountsTab {
         );
     }
 
+    /// The provider's helper as last read. Until then, what the accounts' answer says: whether it
+    /// is installed.
+    pub(super) fn helper_tool(&self, provider: &str, cx: &gpui::App) -> Option<HelperTool> {
+        if self.helpers_were_read() {
+            let mut tools = self.helpers.tools.iter();
+            return tools.find(|tool| tool.provider() == provider).cloned();
+        }
+        let helper = self.client.read(cx).data.as_ref()?.helper(provider)?;
+        let installed = helper["installed"].as_bool()?;
+        let actions = if installed { vec![] } else { vec!["install"] };
+        Some(HelperTool {
+            raw: json!({ "provider": provider, "installed": installed, "actions": actions }),
+        })
+    }
+
     /// `accountHelperOffersInstall`.
     pub(crate) fn helper_offers_install(&self, provider: &str) -> bool {
         self.helpers
@@ -363,11 +379,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tool = self
-            .helpers
-            .tools
-            .iter()
-            .find(|tool| tool.provider() == provider)
-            .cloned()
+            .helper_tool(provider, cx)
             .filter(HelperTool::offers_install)?;
         let name = helper_label(provider);
         let running = tool.running_action();
@@ -427,11 +439,8 @@ impl AccountsTab {
         cx: &gpui::App,
     ) -> Option<(HelperTool, usize)> {
         let tool = self
-            .helpers
-            .tools
-            .iter()
-            .find(|tool| tool.provider() == provider && tool.offers_install())
-            .cloned()?;
+            .helper_tool(provider, cx)
+            .filter(HelperTool::offers_install)?;
         let waiting = self
             .client
             .read(cx)
@@ -482,18 +491,22 @@ impl AccountsTab {
     }
 
     /// The Accounts section's first rows: one per missing Claude Swap or Codex Swap that saved
-    /// accounts wait for.
+    /// accounts wait for, `top` as in `render_accounts_section`.
     ///
     /// CDXC:AgentProviders 2026-11-17 DECISION:
     /// User, of a synced Claude account's sign-in failing with "Install Claude Swap in Settings > Accounts first." while on that page, Install only in the ⋯ menu: "how do u expect people to find this install button????? and why does this warning/error refer to the same page i'm already in". They picked a setup row at the top of Accounts (Q3724 C) that says the helper is missing, how many accounts wait for it and what it is (that sentence is the consent, Q3725 A), installs in place and shows the install running; a failed install says why in plain words with Try again and Copy details (Q3726), or the fix Ghostex can run itself (curl and certificates for Codex Swap's installer). "We need exact same ux for codex swap also". The row owns Install on the page: the account's box, its failed sign-in, Add account and the account list name the row instead of a Settings page.
     /// SEE-ALSO: `needsSystemTools` in server/src/accounts/helper_tools.rs `tool_view`; editor.rs, connect.rs, list.rs and manager.rs read `helper_setup_needed`.
-    pub(crate) fn render_helper_setup_rows(
+    pub(super) fn render_helper_setup_rows(
         &mut self,
         p: &SettingsPalette,
+        top: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
         for provider in super::data::PROVIDERS {
+            if self.settled.on_top(Notice::Setup(provider)) != top {
+                continue;
+            }
             if let Some((tool, waiting)) = self.helper_setup_needed(provider, cx) {
                 rows.push(self.render_helper_setup_row(p, provider, &tool, waiting, cx));
             }

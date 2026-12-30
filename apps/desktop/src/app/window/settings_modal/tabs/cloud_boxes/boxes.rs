@@ -1,12 +1,14 @@
 //! "Your boxes": every agentbox box on this computer's account (`/api/agentbox list`), with Open
 //! Web App, Stop and Destroy (after a confirmation row, since it deletes the box's work).
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_icon, settings_list_item,
+    ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_note_row,
     settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::cloud_state::AGENTBOX_BOXES;
 use super::model::{BoxRow, agent_label, provider_label, state_label};
+use super::rows::stale_note;
 use super::{CloudBoxesTab, info_row};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -85,7 +87,12 @@ impl CloudBoxesTab {
     }
 
     /// `stop` keeps the box's work; `destroy` removes the box.
-    fn change_box(&mut self, name: String, action: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn change_box(
+        &mut self,
+        name: String,
+        action: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         self.busy_boxes.insert(name.clone());
         self.confirm_destroy = None;
         cx.notify();
@@ -105,6 +112,7 @@ impl CloudBoxesTab {
                     };
                     match result {
                         Ok(answer) if answer["ok"] != false => {
+                            page.show_changed_box(&name, action);
                             page.toast("success", &format!("{name} {done}"), "", cx)
                         }
                         Ok(answer) => page.toast(
@@ -117,12 +125,27 @@ impl CloudBoxesTab {
                         ),
                         Err(error) => page.toast("error", &format!("{failed} {name}"), &error, cx),
                     }
+                    page.boxes_overtaken = page.boxes_loading;
                     page.load_boxes(cx);
                     cx.notify();
                 });
             },
             cx,
         );
+    }
+
+    /// What a `stop` or `destroy` that worked did shows at once: the list that says so too can take
+    /// AgentBox many seconds.
+    fn show_changed_box(&mut self, name: &str, action: &str) {
+        let Some(boxes) = self.boxes.as_mut() else {
+            return;
+        };
+        if action == "destroy" {
+            boxes.retain(|row| row.name != name);
+        } else if let Some(row) = boxes.iter_mut().find(|row| row.name == name) {
+            row.state = Some("stopped".to_string());
+        }
+        self.remember_answers();
     }
 
     pub(super) fn boxes_section(
@@ -140,14 +163,21 @@ impl CloudBoxesTab {
             "Refresh",
             Some(ICON_REFRESH),
             ButtonVariant::Ghost,
-            self.boxes_loading,
+            self.boxes_wait.off(!self.boxes_loading, false, cx),
             Some("Reading your boxes…".into()),
             |page: &mut Self, _window, cx| page.load_boxes(cx),
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
+        // Rows from before stay, with why they are old beside the heading.
+        let stale = (self.boxes_error.as_ref())
+            .filter(|_| self.boxes.is_some())
+            .map(|error| {
+                let why = format!("Ghostex could not read your boxes: {error}");
+                stale_note(p, "cloud-boxes-list-stale", why)
+            });
         match (&self.boxes, &self.boxes_error) {
-            (_, Some(error)) => rows.push(info_row(
+            (None, Some(error)) => rows.push(info_row(
                 p,
                 "boxes-error",
                 Some(ListItemStatus::Warning),
@@ -157,15 +187,9 @@ impl CloudBoxesTab {
                 Some(format!("Ghostex could not read your boxes: {error}")),
                 Vec::new(),
             )),
-            (None, None) => rows.push(settings_list_item(
-                p,
-                None,
-                Some(settings_icon(ICON_BOX, 17.0, p.muted).into_any_element()),
-                "Boxes",
-                Some(div().child(ghostex_i18n::tr("Reading your boxes…")).into_any_element()),
-                None,
-            )),
-            (Some(boxes), None) if boxes.is_empty() => rows.push(info_row(
+            // Without a title and an icon: those of the boxes stand elsewhere, after their dot.
+            (None, None) => rows.push(settings_note_row(p, "Reading your boxes…")),
+            (Some(boxes), _) if boxes.is_empty() => rows.push(info_row(
                 p,
                 "boxes-empty",
                 None,
@@ -175,7 +199,7 @@ impl CloudBoxesTab {
                 None,
                 Vec::new(),
             )),
-            (Some(boxes), None) => {
+            (Some(boxes), _) => {
                 for row in boxes.clone() {
                     let confirming = self.confirm_destroy.as_deref() == Some(row.name.as_str());
                     rows.push(self.box_row(p, &row, cx));
@@ -185,12 +209,25 @@ impl CloudBoxesTab {
                 }
             }
         }
-        settings_section(p, "Your agentbox boxes", None, Some(refresh), rows)
+        let actions = h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .children(stale)
+            .child(refresh);
+        let actions = Some(actions.into_any_element());
+        settings_section(p, "Your agentbox boxes", None, actions, rows)
             .map(IntoElement::into_any_element)
     }
 
     fn box_row(&mut self, p: &SettingsPalette, row: &BoxRow, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.busy_boxes.contains(&row.name);
+        // Why nothing can be pressed.
+        let wait: Option<SharedString> = if self.busy_boxes.contains(&row.name) {
+            Some("Working…".into())
+        } else {
+            self.cloud.held(AGENTBOX_BOXES).map(SharedString::from)
+        };
+        let working = self.busy_boxes.contains(&row.name);
+        let off = self.cloud.off(AGENTBOX_BOXES, cx).or(working);
         let running = is_running(row);
         let mut facts: Vec<String> = Vec::new();
         if let Some(agent) = &row.agent {
@@ -217,12 +254,8 @@ impl CloudBoxesTab {
             "Open Web App",
             Some(ICON_EXTERNAL),
             ButtonVariant::Outline,
-            busy || !has_web_app,
-            Some(if busy {
-                "Working…".into()
-            } else {
-                "This box has no web app.".into()
-            }),
+            off.or(!has_web_app),
+            Some((wait.clone()).unwrap_or_else(|| "This box has no web app.".into())),
             move |page: &mut Self, _window, cx| page.open_box_web_app(open_row.clone(), cx),
             cx,
         )];
@@ -234,8 +267,8 @@ impl CloudBoxesTab {
                 "Stop",
                 Some(ICON_STOP),
                 ButtonVariant::Ghost,
-                busy,
-                Some("Working…".into()),
+                off,
+                wait.clone(),
                 move |page: &mut Self, _window, cx| page.change_box(stop_name.clone(), "stop", cx),
                 cx,
             ));
@@ -247,8 +280,8 @@ impl CloudBoxesTab {
             "Destroy",
             Some(ICON_TRASH),
             ButtonVariant::Ghost,
-            busy,
-            Some("Working…".into()),
+            off,
+            wait,
             move |page: &mut Self, _window, cx| {
                 page.confirm_destroy = if page.confirm_destroy.as_deref() == Some(&destroy_name) {
                     None

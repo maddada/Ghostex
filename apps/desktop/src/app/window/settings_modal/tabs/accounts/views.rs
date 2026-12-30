@@ -52,12 +52,8 @@ impl AccountsTab {
         let mut sections = Vec::new();
         let place = self.helper_place(cx);
         for provider in super::data::PROVIDERS {
-            let tool = self
-                .helpers
-                .tools
-                .iter()
-                .find(|tool| tool.provider() == provider)
-                .cloned();
+            let tool = self.helper_tool(provider, cx);
+            let reading = !self.helpers_were_read();
             let name = helper_label(provider);
             let mut rows: Vec<AnyElement> = Vec::new();
             match tool {
@@ -93,8 +89,9 @@ impl AccountsTab {
                 }
                 Some(tool) => {
                     let running = tool.running_action();
-                    let idle = running.is_none() && !self.helpers.checking;
+                    let idle = running.is_none() && !self.helpers.checking && !reading;
                     let state = match (&running, tool.update_available()) {
+                        _ if reading => "Checking…".to_string(),
                         (Some(action), _) => {
                             format!("{} {name}…", super::data::action_words(action).0)
                         }

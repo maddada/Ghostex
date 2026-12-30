@@ -42,20 +42,27 @@ impl AccountsTab {
             .into_iter()
             .filter(|w| !main.iter().any(|a| a.id == w.id && a.model == w.model));
         let windows: Vec<UsageWindow> = main.iter().cloned().chain(extra).collect();
-        let busy = self.client.read(cx).busy || self.client.read(cx).refreshing;
+        let client = self.client.read(cx);
+        let busy = client.off(cx).or(client.refreshing);
         let mut rows = usage_rows(p, &windows, window);
         // A one-year sign-in can't read its own usage: a refresh finds nothing newer.
         let own_reading = account.raw["longToken"].is_null();
         let note = if let Some(error) = account.usage_error() {
             Some(account_text(&error, self.hide_emails(cx)))
-        } else if rows.is_empty() {
-            Some("No usage reading yet".to_string())
         } else {
-            (own_reading && account.raw["usageStale"] == true)
-                .then(|| "Last known usage. Refresh for a new reading.".to_string())
+            // An older reading says so by its age beside Refresh.
+            rows.is_empty().then(|| "No usage reading yet".to_string())
         };
-        rows.extend(note.map(|note| settings_note_row(p, note)));
-        let refresh = own_reading.then(|| self.render_refresh(p, "accounts-detail-refresh", cx));
+        // Without a reading, the room of the two rows that come with one.
+        let room = if rows.is_empty() { 81.0 } else { 0.0 };
+        rows.extend(note.map(|note| {
+            div()
+                .min_h(px(room))
+                .child(settings_note_row(p, note))
+                .into_any_element()
+        }));
+        let refresh = own_reading
+            .then(|| self.render_refresh(p, "accounts-detail-refresh", Some(account), cx));
         let draft = self.editor_draft(account);
         if let Some(count) = account.reset_credits() {
             let id = account.id();
@@ -128,7 +135,7 @@ impl AccountsTab {
                     ));
                 }
                 buttons=buttons.child(settings_sized_button(p,"use-account-reset",if draft.reset_busy {"Applying…"}else if confirm {"Use one reset"}else{"Use a reset…"},None,None,
-                    if confirm{SizedButtonVariant::Primary}else{SizedButtonVariant::Outline},SizedButtonSize::Sm,busy || draft.reset_busy,None,
+                    if confirm{SizedButtonVariant::Primary}else{SizedButtonVariant::Outline},SizedButtonSize::Sm,busy.or(draft.reset_busy),None,
                     move |page:&mut Self,_,cx|{
                         if !confirm {
                             page.update_editor(&id,cx,|d|{d.confirm_reset=Some(key.clone());d.reset_notice=None;});

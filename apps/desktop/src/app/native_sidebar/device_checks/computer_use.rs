@@ -28,6 +28,14 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    /// What a page opened again starts with.
+    pub(super) fn known(self) -> Self {
+        Self {
+            states: self.states,
+            ..Default::default()
+        }
+    }
+
     /// The newest reading of a computer, when it is less than a minute old.
     fn current(&self, server: &str) -> Option<&Value> {
         self.states

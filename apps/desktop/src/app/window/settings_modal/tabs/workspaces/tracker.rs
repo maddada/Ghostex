@@ -18,13 +18,26 @@ use super::*;
 const TRACKER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What Settings knows about one workspace's tracker.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TrackerState {
     loading: bool,
     /// The last `/api/readWorkTracker` answer.
     answer: Option<Value>,
     error: Option<String>,
     saving: bool,
+}
+
+impl TrackerState {
+    pub(super) fn to_keep(&self) -> Self {
+        Self {
+            answer: self.answer.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.answer = None;
+    }
 }
 
 impl WorkspacesTab {
@@ -36,7 +49,7 @@ impl WorkspacesTab {
         self.load_tracker(workspace_id.to_string(), cx);
     }
 
-    fn load_tracker(&mut self, workspace_id: String, cx: &mut Context<Self>) {
+    pub(super) fn load_tracker(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
         }
@@ -52,8 +65,9 @@ impl WorkspacesTab {
             TRACKER_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    let state = page.trackers.entry(workspace_id).or_default();
+                    let state = page.trackers.entry(workspace_id.clone()).or_default();
                     state.loading = false;
+                    let worked = result.is_ok();
                     match result {
                         Ok(answer) => {
                             state.answer = Some(answer);
@@ -61,6 +75,7 @@ impl WorkspacesTab {
                         }
                         Err(error) => state.error = Some(error),
                     }
+                    page.read_ended(Read::Tracker, &workspace_id, worked);
                     cx.notify();
                 });
             },

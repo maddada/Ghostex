@@ -6,6 +6,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button, settings_icon_button};
 use super::row::{CONTROL_LANE_WIDTH, PageAction, RowSpec, setting_row};
+use super::steady::{Off, locked_cover};
 use super::{FieldStates, SettingsPage, icon};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -120,7 +121,7 @@ pub(crate) fn settings_text_input_with_disabled(
     state: &Entity<InputState>,
     width: Option<f32>,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
@@ -135,12 +136,13 @@ pub(crate) fn settings_text_input_with_trailing(
     state: &Entity<InputState>,
     width: Option<f32>,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     trailing: Option<AnyElement>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
-    let focused = !disabled && state.read(cx).focus_handle(cx).is_focused(window);
+    let off = disabled.into();
+    let focused = !off.dimmed() && state.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |this, width| this.w(px(width)).flex_shrink_0())
         .when(width.is_none(), |this| this.flex_1().w_full())
@@ -158,7 +160,8 @@ pub(crate) fn settings_text_input_with_trailing(
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(state)
-                    .disabled(disabled)
+                    .disabled(off.dimmed())
+                    .readonly(off.waits())
                     .with_size(ComponentSize::Small)
                     .appearance(false)
                     .bordered(false)
@@ -174,6 +177,7 @@ pub(crate) fn settings_text_input_with_trailing(
             this.gap(px(8.0))
                 .child(div().flex_shrink_0().child(trailing))
         })
+        .when(off.waits(), |this| this.relative().child(locked_cover()))
         .into_any_element()
 }
 

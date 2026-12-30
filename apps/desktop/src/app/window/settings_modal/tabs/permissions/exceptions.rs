@@ -100,6 +100,23 @@ fn gbot_rank(approval: &str) -> usize {
     }
 }
 
+/// What this page draws of a GBot.
+fn gbot_to_keep(bot: &Value) -> Value {
+    const DRAWN: [&str; 9] = [
+        "botId",
+        "name",
+        "agentId",
+        "projectId",
+        "computer",
+        "approval",
+        "followsLevel",
+        "followedLevel",
+        "followedLevelLabel",
+    ];
+    let drawn = |key: &str| Some((key.to_string(), bot.get(key)?.clone()));
+    Value::Object(DRAWN.into_iter().filter_map(drawn).collect())
+}
+
 fn add_exception_state(page: &mut PermissionsTab) -> &mut DropdownState {
     &mut page.add_exception
 }
@@ -117,6 +134,9 @@ impl PermissionsTab {
                 Ok(answer) => {
                     page.gbots = answer["bots"].as_array().cloned().unwrap_or_default();
                     page.gbots_level = Some(level);
+                    page.gbots_answered = true;
+                    let kept: Vec<Value> = page.gbots.iter().map(gbot_to_keep).collect();
+                    keep_answer(PAGE, None, "gbots", (kept, page.gbots_level));
                 }
                 // The list from before the save stays: it still names every level of a GBot's own.
                 Err(error) if after_save => {
@@ -126,6 +146,7 @@ impl PermissionsTab {
                 Err(_) => {
                     page.gbots.clear();
                     page.gbots_level = None;
+                    page.gbots_answered = true;
                 }
             },
             cx,

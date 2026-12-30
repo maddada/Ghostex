@@ -39,6 +39,7 @@ impl AgentsTab {
                 note: None,
                 controls: Vec::new(),
             };
+            self.hold_own_page(false);
             (
                 header,
                 self.remote_agent_groups(p, &agent, window, cx),
@@ -65,6 +66,7 @@ impl AgentsTab {
             let hook_status = hook_agent
                 .as_deref()
                 .and_then(|hook| status.as_ref().and_then(|status| status.item(hook)));
+            self.hold_own_page(status.is_some());
             let cli_agent = self.cli_agent_id(&agent);
             let groups = self.agent_groups(
                 p,

@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Иллюстрация рисуется тем, что у вас уже есть: аккаунтом Codex, Gemini через Antigravity или кодом.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Хранит вместе файлы, которые создают эти чаты. Папка создаётся, если её ещё нет. Если папка не задана, чаты начинаются в вашей домашней папке. Существующие чаты сохраняют свою папку.",
  "installer": "установщик",
  "it stopped": "процесс остановился",
@@ -8124,6 +8125,7 @@
  "{name} can’t use this computer yet": "{name} пока не может использовать этот компьютер",
  "{name} comes in when it’s back.": "{name} присоединится, когда вернётся.",
  "{name} connects this computer to its others.": "{name} подключает этот компьютер к своим остальным.",
+ "{name} deleted": "{name} удалён",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} не ответил, попыток: {count}. Подключите его снова в «Настройки › Устройства».",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} не ответил. Он присоединится сам, когда вернётся.",
  "{name} failed: {error}": "{name}: ошибка: {error}",

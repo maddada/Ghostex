@@ -4,9 +4,9 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::word_width::settings_text_width;
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, MenuRow, MoreMenu, ServiceRow, card_inset, dollars, info_button,
-    open_page, service_link, service_mark, settings_button, settings_icon, settings_more_menu,
-    settings_section, settings_text_input, spent_dollars, switch_control,
+    ButtonVariant, ListItemStatus, MenuRow, MoreMenu, RoomSide, ServiceRow, card_inset, dollars,
+    info_button, open_page, room_for, service_link, service_mark, settings_button, settings_icon,
+    settings_more_menu, settings_section, settings_text_input, spent_dollars, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -126,16 +126,42 @@ impl MediaGenTab {
             .iter()
             .filter_map(|plan| Some(self.plan_row(p, media, plan, media.service(plan.id)?, cx)))
             .collect();
-        settings_section(
+        self.card(
             p,
             "In your plans",
             Some("Costs nothing extra, but counts toward your plan's own limits.".into()),
-            None,
             rows,
         )
     }
 
+    /// The row of a plan. Whether an installed one is signed in is said seconds later, so the row
+    /// has the room for either from the start: a button goes under the text in a narrow window.
     fn plan_row(
+        &mut self,
+        p: &SettingsPalette,
+        media: &Snapshot,
+        plan: &'static Plan,
+        service: &Service,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row = self.plan_row_as_said(p, media, plan, service, cx);
+        if !service.configured {
+            return row;
+        }
+        let signed_out = service.enabled && service.signed_in == Some(false);
+        let other = Service {
+            enabled: true,
+            signed_in: Some(signed_out),
+            ..service.clone()
+        };
+        let other = self.plan_row_as_said(p, media, plan, &other, cx);
+        // From the top, so the name stays when one of the two needs a line less.
+        room_for(RoomSide::Start, Some(row), vec![other])
+            .w_full()
+            .into_any_element()
+    }
+
+    fn plan_row_as_said(
         &mut self,
         p: &SettingsPalette,
         media: &Snapshot,
@@ -185,6 +211,13 @@ impl MediaGenTab {
                 },
                 cx,
             );
+            // In the room of "Sign In…", so the name and its line stand in the same place with both.
+            let sign_in = self.set_up_button(p, media, plan, service, cx);
+            let control = room_for(
+                RoomSide::End,
+                Some(control.into_row_parts().0),
+                vec![sign_in],
+            );
             (
                 Some(if on {
                     ListItemStatus::Success
@@ -192,7 +225,7 @@ impl MediaGenTab {
                     ListItemStatus::Neutral
                 }),
                 line(if on { "Ready" } else { "Off" }),
-                control.into_row_parts().0,
+                control.into_any_element(),
             )
         };
         ServiceRow::new(
@@ -240,13 +273,7 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let rows = self.key_rows(p, media, window, cx);
-        settings_section(
-            p,
-            "Pay per picture, video or sound",
-            Some(PAY.into()),
-            None,
-            rows,
-        )
+        self.card(p, "Pay per picture, video or sound", Some(PAY.into()), rows)
     }
 
     /// What someone starts with who has set nothing up: a plan they may already have, then the
@@ -263,11 +290,13 @@ impl MediaGenTab {
             .rev()
             .filter_map(|plan| {
                 let service = media.service(plan.id)?;
-                if self
+                let signing_in = self
                     .sign_in
                     .as_ref()
-                    .is_some_and(|step| step.agent == plan.id)
-                {
+                    .is_some_and(|step| step.agent == plan.id);
+                // Set up somewhere else while the page is open: the row says so in its place.
+                let set_up = service.configured && service.signed_in != Some(false);
+                if signing_in || set_up {
                     return Some(self.plan_row(p, media, plan, service, cx));
                 }
                 Some(
@@ -572,6 +601,10 @@ impl MediaGenTab {
                         (Ok(_), form) => {
                             if form.is_some() {
                                 page.form = None;
+                            }
+                            page.acted = true;
+                            if let Some(opened) = &mut page.opened {
+                                opened.key_notices.retain(|id| *id != service.id);
                             }
                             page.reload(cx);
                         }

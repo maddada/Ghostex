@@ -7,7 +7,7 @@
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::icon;
 use super::super::super::store::SettingsValues;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 
 // ---- the built-in descriptors ------------------------------------------------------------
@@ -531,6 +531,34 @@ impl InstalledExtension {
             .as_object()
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// The required preferences without a value, also on a [`Self::without_private`] copy.
+    pub(crate) fn missing_preferences(&self) -> Vec<String> {
+        if let Some(names) = self.state()["missingPreferences"].as_array() {
+            return (names.iter())
+                .filter_map(|name| name.as_str().map(str::to_string))
+                .collect();
+        }
+        let definitions = self.preferences();
+        let values = preference_values(&definitions, &self.stored_preferences());
+        missing_required_preferences(&definitions, &values)
+    }
+
+    /// What the app may remember after Settings closed: what the cards draw. Preferences can be
+    /// passwords and an extension's storage can hold anything, so of those only the names of the
+    /// required preferences without a value stay, for the form's height.
+    pub(crate) fn without_private(&self) -> Self {
+        let missing = self.missing_preferences();
+        let mut state = self.state().clone();
+        if let Some(state) = state.as_object_mut() {
+            state.remove("preferences");
+            state.remove("storage");
+            state.insert("missingPreferences".to_string(), json!(missing));
+        }
+        Self {
+            raw: json!({ "id": self.id(), "manifest": self.manifest(), "state": state }),
+        }
     }
 
     /// `placementLabel`: the card footer's placement.

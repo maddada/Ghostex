@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "艺术图用你已有的方式绘制：Codex 账户、通过 Antigravity 使用的 Gemini，或代码。",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "将这些聊天创建的文件放在一起。文件夹不存在时会自动创建。未设置时，聊天从您的主文件夹开始。已有的聊天保留原来的文件夹。",
  "installer": "安装程序",
  "it stopped": "已停止",
@@ -8127,6 +8128,7 @@
  "{name} can’t use this computer yet": "{name} 尚不能使用这台电脑",
  "{name} comes in when it’s back.": "{name} 恢复后加入。",
  "{name} connects this computer to its others.": "{name} 会将这台电脑与它的其他电脑连接。",
+ "{name} deleted": "{name} 已删除",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} 已 {count} 次没有应答。请在“设置 › 设备”中重新连接。",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} 没有应答。它恢复后会自动加入。",
  "{name} failed: {error}": "{name} 失败：{error}",

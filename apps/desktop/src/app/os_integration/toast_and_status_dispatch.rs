@@ -106,6 +106,7 @@ impl GhostexGpuiApp {
             .partition(|toast| self.app_toast_rows.contains_key(&toast.id));
         GpuiAppToastWindow::sync_view(&mut self.row_toast_view, beside, cx);
         GpuiAppToastWindow::sync_view(&mut self.app_toast_view, main, cx);
+        self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
     }
 
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
@@ -161,7 +162,7 @@ impl GhostexGpuiApp {
             chats.extend(self.native_chat_views.values().cloned());
         }
         ToastPlacement {
-            main: self.app_toast_view.clone(),
+            main: self.toasts_for_main_window(&self.app_toast_view),
             beside,
             chats,
         }

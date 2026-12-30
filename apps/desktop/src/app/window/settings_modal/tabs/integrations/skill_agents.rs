@@ -80,7 +80,7 @@ impl IntegrationsTab {
         if agents.is_empty() {
             return None;
         }
-        let busy = self.remote.loading || self.remote.busy_skill.is_some();
+        let busy = self.remote.off(cx);
         let lines = agents.into_iter().map(|agent| {
             let fix = (!agent.can_see).then(|| {
                 let skill_name = skill.skill_name.clone();

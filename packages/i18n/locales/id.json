@@ -1,4 +1,5 @@
 {
+ "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Karya seni digambar dengan yang sudah Anda miliki: akun Codex, Gemini lewat Antigravity, atau kode.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Menyatukan file yang dibuat chat ini. Folder dibuat jika belum ada. Jika kosong, chat dimulai di folder beranda Anda. Chat yang sudah ada tetap memakai foldernya.",
  "installer": "penginstal",
  "it stopped": "berhenti",
@@ -8122,6 +8123,7 @@
  "{name} can’t use this computer yet": "{name} belum dapat memakai komputer ini",
  "{name} comes in when it’s back.": "{name} masuk saat kembali aktif.",
  "{name} connects this computer to its others.": "{name} menghubungkan komputer ini ke komputer lainnya.",
+ "{name} deleted": "{name} dihapus",
  "{name} didn’t answer {count} times. Connect it again in Settings › Devices.": "{name} tidak menjawab {count} kali. Hubungkan lagi di Pengaturan › Perangkat.",
  "{name} didn’t answer. It comes in by itself when it’s back.": "{name} tidak menjawab. Komputer itu masuk sendiri saat kembali aktif.",
  "{name} failed: {error}": "{name} gagal: {error}",

@@ -52,8 +52,9 @@ fn remote_subtitle(state: &CliState) -> String {
 }
 
 impl AgentsTab {
-    /// The machine's agent CLIs: installed ones first, each group in the catalog's order.
-    pub(super) fn remote_agents(&self) -> Vec<RemoteAgent> {
+    /// The machine's agent CLIs: installed ones first, each group in the catalog's order (as this
+    /// visit found them: one that gets installed keeps its place until the next).
+    pub(super) fn remote_agents(&mut self) -> Vec<RemoteAgent> {
         let mut agents: Vec<RemoteAgent> = cli_catalog()
             .iter()
             .filter_map(|entry| {
@@ -73,6 +74,7 @@ impl AgentsTab {
             })
             .collect();
         agents.sort_by_key(|agent| agent.state.executable_path.is_none());
+        self.hold_order(&mut agents, |agent| &agent.agent_id);
         agents
     }
 

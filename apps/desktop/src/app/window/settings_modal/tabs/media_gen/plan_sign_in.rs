@@ -123,7 +123,7 @@ impl MediaGenTab {
         }
         self.sign_in = None;
         match result {
-            Ok(answer) if answer["signedIn"] == true => {}
+            Ok(answer) if answer["signedIn"] == true => self.acted = true,
             Ok(_) => self.toast_error(
                 "The sign-in didn't finish",
                 "Press Sign In to try again.",
