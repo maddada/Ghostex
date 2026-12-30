@@ -8,7 +8,7 @@
 //! opening or closing a session does), `chats`, `terminals` and `pages` (the live ones), `body`,
 //! `terminal_pane` and `page_pane` (what an island shows of them), `from_sidebar` (a session dragged there from the sidebar), `empty_project` (a strip with nothing open), `flow` (the sidebar's projects, which the
 //! strips are: the window only knows what of each is open and where), `lanes` (what happens to whole strips),
-//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `menu` and `overview` (what is on screen),
+//! `stage` with `driver`, `pointer`, `element`, `bar`, `bar_buttons`, `bar_signs`, `menu` and `overview` (what is on screen),
 //! `picture` and `bar_picture` (how a chat and its bar are drawn while they move or are small),
 //! `popouts` (the chats and terminals in windows of their own), `project` (whose files and changes its views show), `view_pages` with `code_runtimes` (the web pages of its views, and VS Code's servers), `finishing` (chats that left the strip and are kept out of sight), `doorstep` (typing into a chat that is not drawn yet), `inbox` (the Inbox in the strip's place), `keys`, and `control` (tests).
 //!
@@ -29,6 +29,7 @@ mod bar;
 mod bar_buttons;
 #[cfg(target_os = "macos")]
 mod bar_picture;
+mod bar_signs;
 mod body;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod caption;
