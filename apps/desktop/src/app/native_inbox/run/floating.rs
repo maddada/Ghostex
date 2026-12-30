@@ -132,28 +132,24 @@ impl InboxPage {
                 (buttons, widths) = self.card_answers(run, entry, &colors, cx);
             }
             if super::secret::takes_reply(row) {
+                if !buttons.is_empty() {
+                    buttons.push(card_divider(&colors));
+                }
                 let on = step.id.clone();
                 widths.push(40.0);
-                let reply = card_icon_button(
-                    "inbox-run-reply",
-                    "titlebar/arrow-back-up.svg",
-                    "Reply",
-                    key_of("catchUpReply"),
-                    &colors,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_run_reply(&on, InboxWrite::Reply, window, cx)
-                }))
-                .into_any_element();
-                if text(row, "kind") == "suggestion" {
-                    // First, as on its card in the chat: Queue it keeps the right end.
-                    buttons.insert(0, reply);
-                } else {
-                    if !buttons.is_empty() {
-                        buttons.push(card_divider(&colors));
-                    }
-                    buttons.push(reply);
-                }
+                buttons.push(
+                    card_icon_button(
+                        "inbox-run-reply",
+                        "titlebar/arrow-back-up.svg",
+                        "Reply",
+                        key_of("catchUpReply"),
+                        &colors,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_run_reply(&on, InboxWrite::Reply, window, cx)
+                    }))
+                    .into_any_element(),
+                );
             }
             wraps = buttons.len() > 5 || foot_wraps(&widths, 0.0, f32::from(width) / chat_scale());
         }
