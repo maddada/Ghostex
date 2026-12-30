@@ -181,8 +181,14 @@ pub(crate) fn presentation_activity(session: &Value, generated_at: &str) -> Stri
         .and_then(Value::as_str);
     // CDXC:SessionStatus 2026-09-22 DECISION:
     // User: a background shell or monitor still running after the turn is NOT working. It is published separately as `backgroundWorkDetectedAt` and the sidebar draws it as a grey dot; the hook status (attention, working, idle) is untouched by it. This supersedes the 2026-09-06 rule that a running monitor meant working; subagents (the fleet marker above) still do.
+    // CDXC:SessionStatus 2026-12-29 WHY:
+    // A sleeping or stopped session has no running daemon or agent, so a stale stored `"working"`
+    // claim (e.g. left behind when an update or crash ended the daemon mid-turn before a Stop hook
+    // could run) must never present as working in the sidebar or chat ("Thinking..." + Stop button).
+    // Unread `"attention"` still stays visible on sleeping and stopped sessions.
     match activity {
-        Some("attention" | "working") => activity.unwrap().to_string(),
+        Some("attention") => "attention".to_string(),
+        Some("working") if running => "working".to_string(),
         _ => "idle".to_string(),
     }
 }
