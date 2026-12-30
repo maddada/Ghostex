@@ -564,6 +564,7 @@
  "Always ask before posting release notes.": "リリースノートを公開する前に必ず確認して。",
  "Always protected: Ghostex wire framing (<ghostex-system>, <ghostex-page-answers>, sender headers) and phone compatibility (11.2.1+) stay active in every mode.": "常に保護されるもの: Ghostex の通信用の枠組み(<ghostex-system>、<ghostex-page-answers>、送信者ヘッダー)とスマートフォンとの互換性(11.2.1+)は、どのモードでも有効です。",
  "Always show new session on headers": "ヘッダーに新規セッションを常に表示",
+ "Always use this view": "常にこの表示を使う",
  "Always, Only when I'm away or Never, for this computer and every connected one whose agents are shared. While you use a computer set to Only when I'm away, only reading and writing may start there, and work already running slows down.": "「常に」、「不在のときのみ」、「しない」を、このコンピューターと、エージェントを共有している接続済みの各コンピューターに設定します。「不在のときのみ」のコンピューターを使用している間、そこで開始できるのは読み取りと文章作成だけで、すでに実行中の作業は遅くなります。",
  "Always: docs, artifacts, ai, tmp": "常に対象: docs、artifacts、ai、tmp",
  "Amp CLI": "Amp CLI",
