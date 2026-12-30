@@ -473,7 +473,8 @@ fn headings_and_sub_headings_come_with_their_numbers() {
             { "subheading": { "text": "On the phone", "what": "One row lower." } },
             { "cards": [{ "title": "A card" }] },
             { "heading": { "text": "Aside", "number": false } },
-            { "heading": "What stays" }
+            { "heading": "What stays" },
+            { "cards": [{ "title": "Another card" }] }
         ])),
         folder.path(),
     );
@@ -487,8 +488,9 @@ fn headings_and_sub_headings_come_with_their_numbers() {
         [
             named("1", "What changes"),
             named("1.1", "On the phone"),
-            named("1.2", "A card"),
-            named("2", "What stays")
+            // A card under a sub heading is a part of it.
+            named("2", "What stays"),
+            named("2.1", "Another card")
         ]
     );
 }

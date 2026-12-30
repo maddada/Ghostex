@@ -486,7 +486,10 @@ impl ShareManager {
         let mut films_left_out = 0;
         if let Some(page) = to_copy {
             films_left_out = page.films_left_out;
-            match self.add_copy(&saved, page.html, page.pictures, answerable).await {
+            match self
+                .add_copy(&saved, page.html, page.pictures, answerable)
+                .await
+            {
                 Ok(copy) => saved.copy = Some(copy),
                 Err(error) => {
                     self.answer_boxes.end(std::slice::from_ref(&saved.share_id));

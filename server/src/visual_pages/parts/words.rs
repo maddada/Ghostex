@@ -36,7 +36,7 @@ pub(super) const PARTS: &[Part] = &[
         what: "A paragraph, or a list of paragraphs. Markdown for bold, links and code.",
         fields: "One text, or a list of texts, one for each paragraph. Or {\"text\", \"size\": \"large\" or \"small\"}.",
         example: r#"["The page came back empty after you turned the phone.", "It happens **only on Android**."]"#,
-        css: &[include_str!("look/text.css")],
+        css: &[],
         js: &[],
         draw: text,
     },
@@ -114,14 +114,17 @@ fn heading(tag: &str, value: &Value) -> Drawn {
     Ok(format!("<{tag}{number}>{}</{tag}>{what}", esc(&words)))
 }
 
-fn text(_: &mut Draw, value: &Value) -> Drawn {
+fn text(draw: &mut Draw, value: &Value) -> Drawn {
     let paragraphs = lines(value.get("text").unwrap_or(value));
     if paragraphs.is_empty() {
         return Err("\"text\" needs a text, or a list of texts.".to_string());
     }
     let size = match field(value, "size").as_deref() {
         None => String::new(),
-        Some(size @ ("large" | "small")) => format!(" class=\"gx-p-{size}\""),
+        Some(size @ ("large" | "small")) => {
+            draw.style(include_str!("look/text.css"));
+            format!(" class=\"gx-p-{size}\"")
+        }
         Some(_) => return Err("\"size\" is \"large\" or \"small\".".to_string()),
     };
     Ok(paragraphs
