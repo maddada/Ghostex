@@ -163,6 +163,8 @@ pub(crate) struct DowngradeModalWindow {
     pub(super) working: usize,
     /// An account here keeps its chats apart.
     pub(super) account_apart: bool,
+    /// A database here was damaged before the copy, so its copy is too.
+    pub(super) damaged_copy: bool,
     pub(super) fit: ModalFit,
     pub(super) focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -247,6 +249,7 @@ impl DowngradeModalWindow {
             picked: None,
             working: 0,
             account_apart: false,
+            damaged_copy: false,
             fit: ModalFit::any_blocks(),
             focus_handle,
             _subscriptions: subscriptions,
@@ -316,6 +319,12 @@ impl DowngradeModalWindow {
             self.fit.refit();
             cx.notify();
         }
+    }
+
+    pub(crate) fn set_damaged_copy(&mut self, damaged: bool, cx: &mut Context<Self>) {
+        self.damaged_copy = damaged;
+        self.fit.refit();
+        cx.notify();
     }
 
     pub(crate) fn set_account_apart(&mut self, cx: &mut Context<Self>) {

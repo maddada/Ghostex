@@ -377,6 +377,7 @@ impl GhostexGpuiApp {
         let kept_here = picked.is_kept_local;
         let cancel = Arc::new(AtomicBool::new(false));
         self.downgrade.cancel = Some(cancel.clone());
+        self.say_damaged_copy(false, cx);
         self.show_downgrade_step(
             going(&version, &DowngradeStage::CheckingSpace, kept_here),
             cx,
@@ -452,6 +453,10 @@ impl GhostexGpuiApp {
         }
         let step = match event {
             DowngradeEvent::Stage(stage) => {
+                if stage == (DowngradeStage::DataCopied { damaged: true }) {
+                    note("damagedDataCopied", json!({ "to": to }));
+                    self.say_damaged_copy(true, cx);
+                }
                 let step = going(&to, &stage, kept_here);
                 if quits {
                     self.downgrade.cancel = None;
@@ -478,6 +483,14 @@ impl GhostexGpuiApp {
         };
         self.downgrade.cancel = None;
         self.show_downgrade_step(step, cx);
+    }
+
+    fn say_damaged_copy(&mut self, damaged: bool, cx: &mut Context<Self>) {
+        self.update_native_app_modal(
+            GpuiAppModalKind::Downgrade,
+            cx,
+            |view: &mut DowngradeModalWindow, _, cx| view.set_damaged_copy(damaged, cx),
+        );
     }
 
     fn update_downgrade_progress(&mut self, step: DowngradeStep, cx: &mut Context<Self>) {

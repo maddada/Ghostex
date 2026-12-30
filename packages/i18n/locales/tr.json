@@ -15,6 +15,7 @@
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "Bu bilgisayardaki oturumu, Grok Bot sayfası bir sonraki açılışında silinir.",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Görsel, elinizde zaten olanla çizilir: bir Codex hesabı, Antigravity üzerinden Gemini veya kod.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Bu sohbetlerin oluşturduğu dosyaları bir arada tutar. Klasör henüz yoksa oluşturulur. Klasör seçilmediyse ana klasörünüzde başlarlar. Var olan sohbetler klasörlerini korur.",
+ "Part of your data was already damaged. It is copied as it is.": "Verilerinizin bir kısmı zaten hasarlıydı. Olduğu gibi kopyalandı.",
  "installer": "yükleyici",
  "it stopped": "durdu",
  "its own updater": "kendi güncelleyicisi",

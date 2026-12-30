@@ -15,6 +15,7 @@
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "A sessão dele neste computador é apagada na próxima vez que a página do Grok Bot abrir.",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "A arte é desenhada com o que você já tem: uma conta do Codex, o Gemini pelo Antigravity ou código.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Mantém juntos os arquivos que esses chats criam. A pasta é criada se ainda não existir. Sem nenhuma, eles começam na sua pasta pessoal. Os chats que você já tem mantêm a pasta deles.",
+ "Part of your data was already damaged. It is copied as it is.": "Uma parte dos seus dados já estava danificada. Ela foi copiada como está.",
  "installer": "instalador",
  "it stopped": "parou",
  "its own updater": "atualizador próprio",

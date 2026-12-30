@@ -15,6 +15,7 @@
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "このコンピューターでのサインインは、次に Grok Bot ページを開いたときに消去されます。",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "アートワークは、すでにお持ちのもので描かれます。Codex アカウント、Antigravity 経由の Gemini、またはコードです。",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "これらのチャットが作るファイルをまとめておきます。フォルダがまだなければ作られます。未設定の場合はホームフォルダで始まります。既存のチャットは今のフォルダのままです。",
+ "Part of your data was already damaged. It is copied as it is.": "データの一部はすでに壊れていました。そのままの状態でコピーしました。",
  "installer": "インストーラー",
  "it stopped": "途中で止まりました",
  "its own updater": "独自のアップデーター",

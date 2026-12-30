@@ -91,6 +91,7 @@ fn first_step(state: &str) -> DowngradeStep {
         "agent" | "loading" => DowngradeStep::Version(Some(ReportNote::AgentAdds)),
         "kept" | "offline" => DowngradeStep::Version(Some(ReportNote::Kept)),
         "copying" => going(1, None),
+        "damaged" => going(2, None),
         "downloading" => going(0, Some(0.42)),
         "restarting" => going(2, None),
         "command" => DowngradeStep::Command {
@@ -208,6 +209,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 if state == "written" {
                     view.fill_in(WORDS, window, cx);
                 }
+                view.set_damaged_copy(state == "damaged", cx);
                 view
             });
             *shown.borrow_mut() = Some(view.clone());
