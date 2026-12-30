@@ -180,7 +180,7 @@ fn hover_only(content: gpui::Div, look: Look, on_hover: bool, group: &SharedStri
 /// CDXC:Settings 2026-12-10 DECISION:
 /// User, of this preview: "please make it not bluish make it match the current theme more pleease". The preview takes the real sidebar's fill (helpers/window_glass.rs `sidebar_chrome_fill`) and, on an art theme, the artwork behind it (helpers/space_tint.rs `sidebar_preview_chrome`), instead of the Settings window's colours with a fixed blue Space tint; the Space tint row fades in the selected Space's own colour, none when it has none.
 ///
-/// `height` up to [`FULL_HEIGHT`]: less shows the top of the sidebar.
+/// `height` up to [`FULL_HEIGHT`]: less, or a lower room for it, shows the top of the sidebar.
 pub(super) fn preview(
     p: &SettingsPalette,
     state: &PreviewState,
@@ -201,7 +201,7 @@ pub(super) fn preview(
         .w(px(WIDTH))
         .max_w_full()
         .h(px(height))
-        .flex_shrink_0()
+        .min_h_0()
         .items_stretch()
         .rounded(z(14.0))
         .border_1()

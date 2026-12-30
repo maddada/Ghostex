@@ -502,40 +502,68 @@ fn settings_page_with(
     let (Some(pinned), Some(header)) = (pinned, header) else {
         return scroll.into_any_element();
     };
+    pinned_page(
+        pinned,
+        header,
+        header_top(titled),
+        scroll.into_any_element(),
+    )
+}
+
+/// The least the rows keep under a preview that is above them.
+const ROWS_UNDER_PREVIEW: f32 = 160.0;
+
+/// The title, the preview and the rows that scroll, in the height the window has left for them.
+///
+/// CDXC:Settings 2026-12-30 DECISION:
+/// User: "fix pls", about the line under the Sidebar preview lying on "1 match in extensions" at the foot of a search. The matches take their height from the page, so the preview gets lower with it and the line under it keeps its place; nothing here reaches past the page's end.
+fn pinned_page(
+    pinned: PinnedPreview,
+    header: AnyElement,
+    top: f32,
+    scroll: AnyElement,
+) -> AnyElement {
     // The page's centered column, as the scrolled blocks have it.
-    let centered = |child: AnyElement| {
-        h_flex()
+    let centered = |column: gpui::Div| {
+        v_flex()
             .w_full()
-            .flex_shrink_0()
-            .justify_center()
+            .min_h_0()
+            .items_center()
             .pl(px(CONTENT_GUTTER))
             .pr(px(CONTENT_GUTTER + BODY_PADDING))
-            .child(div().w_full().max_w(px(CONTENT_MAX_WIDTH)).child(child))
+            .child(
+                column
+                    .w_full()
+                    .min_h_0()
+                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .pt(px(top)),
+            )
     };
+    let header = div().w_full().flex_shrink_0().child(header);
     match pinned {
         PinnedPreview::Top(preview) => v_flex()
             .size_full()
+            .overflow_hidden()
             .child(centered(
                 v_flex()
-                    .w_full()
-                    .pt(px(header_top(titled)))
                     .gap(px(PINNED_GAP))
                     .child(header)
-                    .child(preview)
-                    .into_any_element(),
+                    .child(v_flex().w_full().min_h_0().child(preview)),
             ))
             // 12px here and the first section's own 12px: 24px under the preview.
-            .child(div().w_full().flex_1().min_h_0().pt(px(12.0)).child(scroll))
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h(px(ROWS_UNDER_PREVIEW))
+                    .pt(px(12.0))
+                    .child(scroll),
+            )
             .into_any_element(),
         PinnedPreview::Left(preview) => v_flex()
             .size_full()
-            .child(centered(
-                div()
-                    .w_full()
-                    .pt(px(header_top(titled)))
-                    .child(header)
-                    .into_any_element(),
-            ))
+            .overflow_hidden()
+            .child(centered(v_flex().child(header)).flex_shrink_0())
             .child(
                 h_flex()
                     .w_full()
@@ -550,13 +578,28 @@ fn settings_page_with(
                             .max_w(px(CONTENT_MAX_WIDTH + 2.0 * CONTENT_GUTTER + BODY_PADDING))
                             .items_start()
                             .pl(px(CONTENT_GUTTER))
-                            // The preview's top lines up with the first section's (12px).
-                            .child(div().flex_shrink_0().pt(px(12.0)).child(preview))
+                            .child(
+                                v_flex()
+                                    .flex_shrink_0()
+                                    .h_full()
+                                    // The preview's top lines up with the first section's (12px).
+                                    .py(px(12.0))
+                                    .child(preview),
+                            )
                             .child(div().flex_1().min_w_0().h_full().child(scroll)),
                     ),
             )
             .into_any_element(),
     }
+}
+
+/// A preview and the line under it. In a lower room the preview gets lower, never the line.
+pub(crate) fn preview_with_caption(preview: AnyElement, caption: AnyElement) -> gpui::Div {
+    v_flex()
+        .min_h_0()
+        .gap(px(10.0))
+        .child(preview)
+        .child(div().flex_shrink_0().px(px(4.0)).child(caption))
 }
 
 /// The page's own hairline (`<Separator className='bg-border' />`).
@@ -595,4 +638,54 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
                 .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the preview, the line under it and the rows end in a page `height` high.
+    fn ends(cx: &mut gpui::VisualTestContext, left: bool, height: f32) -> [f32; 3] {
+        let size = gpui::size(px(900.0), px(height));
+        cx.draw(gpui::Point::default(), size, move |_, _| {
+            let part = |name: &'static str| div().w_full().debug_selector(move || name.into());
+            let column = preview_with_caption(
+                part("preview")
+                    .h(px(400.0))
+                    .min_h_0()
+                    .overflow_hidden()
+                    .into_any_element(),
+                part("line").h(px(17.0)).into_any_element(),
+            )
+            .w(px(340.0))
+            .into_any_element();
+            div().size_full().child(pinned_page(
+                if left {
+                    PinnedPreview::Left(column)
+                } else {
+                    PinnedPreview::Top(column)
+                },
+                div().h(px(60.0)).into_any_element(),
+                16.0,
+                part("rows").h_full().into_any_element(),
+            ))
+        });
+        ["preview", "line", "rows"]
+            .map(|name| f32::from(cx.debug_bounds(name).expect("drawn").bottom()))
+    }
+
+    #[gpui::test]
+    fn the_line_under_a_preview_stays_inside_the_page(cx: &mut gpui::TestAppContext) {
+        let cx = cx.add_empty_window();
+        for left in [true, false] {
+            for height in [900.0, 560.0, 480.0, 380.0] {
+                let [preview, line, rows] = ends(cx, left, height);
+                assert_eq!(line - preview, 27.0, "left {left}, {height}px");
+                assert!(line <= height && rows <= height, "left {left}, {height}px");
+            }
+        }
+        // With room enough the preview has its full height.
+        let [preview, ..] = ends(cx, true, 900.0);
+        assert_eq!(preview, 16.0 + 60.0 + 24.0 + 12.0 + 400.0);
+    }
 }
