@@ -363,6 +363,34 @@ pub(super) fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> b
     super::is_internal_coordinator_wake_text(&text)
 }
 
+/// Whether the turn that `messages` end with was an internal wake's alone, with no message of the
+/// user in it.
+///
+/// CDXC:Coordinators 2026-12-30 WHY: the newest prompt alone decided this, so a thread's report that landed while the coordinator worked on the user's message took the turn over, and the coordinator was told off for answering the user: 172 of 301 "reply only `ok`" reminders in a week of real chats. That taught it to leave the next question unanswered. A turn that began before `messages` counts as the user's, since a false reminder is worse than a missed one.
+fn turn_was_an_internal_wake(messages: &[SessionChatMessage], session: &Value) -> bool {
+    if !turn_prompt_is_internal_wake(messages) {
+        return false;
+    }
+    let reply = messages.iter().rposition(|message| {
+        message.role == SessionChatRole::Assistant
+            && !message.queued
+            && !text_of(message).is_empty()
+    });
+    reply.is_some_and(|at| {
+        let since = crate::session_status::working_started_ms(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
+        !crate::session_chat_joined_report::turn_before_ack(
+            messages,
+            at,
+            since,
+            true,
+            super::is_internal_coordinator_wake_text,
+        )
+        .users
+    })
+}
+
 /// Whether the newest turn invoked `start-thread`.
 fn turn_ran_start_thread(messages: &[SessionChatMessage]) -> bool {
     turn_tool_calls(messages).is_some_and(|calls| {
@@ -1403,7 +1431,7 @@ pub fn coordinator_drift_delivery(
                 let repo = crate::domain::DomainRepository::new(db, server_id);
                 let checks = super::control::checks(paths, &repo, &key.0, &key.1);
                 if checks.reply_length_check {
-                    let internal_wake = turn_prompt_is_internal_wake(&messages);
+                    let internal_wake = turn_was_an_internal_wake(&messages, session);
                     if internal_wake && !super::is_quiet_ack_text(&reply) {
                         notes.push(
                             "Reminder: your last turn replied in chat to an internal wake/report instead of replying `ok`. Never narrate merges, releases, or thread updates in chat; put user-facing results into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok`.".to_string(),

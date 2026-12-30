@@ -30,7 +30,7 @@ pub(crate) struct AckedTurn {
     pub(crate) internal: bool,
 }
 
-/// The turn that the bare acknowledgement at `at` closes. It runs back past every message
+/// The turn that the bare acknowledgement (or another last reply) at `at` closes. It runs back past every message
 /// `is_internal` accepts that reached the agent while it worked, up to the one that opened it.
 ///
 /// `since_ms` is when the agent started to work, where that is known: a reply written after it
