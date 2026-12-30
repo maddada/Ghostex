@@ -344,7 +344,6 @@ fn a_running_agent_keeps_the_key_here() {
     assert_eq!(row.state, State::Packed);
 }
 
-/// Its late failure pauses what waits here, and not what was packed already.
 #[tokio::test]
 async fn it_stays_while_it_goes_back_to_an_earlier_message() {
     let old = Computer::new("S1a");

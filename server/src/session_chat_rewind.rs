@@ -789,7 +789,7 @@ struct RewindInFlightGuard {
 
 impl RewindInFlightGuard {
     fn claim(project_id: &str, session_id: &str) -> Result<Self, DomainStateError> {
-        let runs = || agent_busy("A rewind is already running for this session.");
+        let runs = || agent_busy("This chat is already going back.");
         let key = format!("{project_id}|{session_id}");
         let mut in_flight = REWINDS_IN_FLIGHT
             .get_or_init(|| Mutex::new(Vec::new()))
