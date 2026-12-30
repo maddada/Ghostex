@@ -859,6 +859,7 @@ pub async fn run_gxserver_foreground(
     // Projects whose folder went missing, came back or changed cause: republished with their mark's
     // words (project_folder_problem.rs).
     crate::project_folder_problem::start_project_folder_watch(state.clone());
+    crate::feedback::start_feedback_outbox(state.clone());
     crate::voice_agent::recover_voice_agent_memory(&state);
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);

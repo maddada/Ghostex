@@ -102,6 +102,11 @@ pub(crate) const STORAGE_NOTIFICATION_PROJECT_ID: &str = "storage";
 pub(crate) const SHARE_LINKS_NOTIFICATION_SESSION_PREFIX: &str = "account:share-links:";
 /// The `projectId` share link rows are stored under.
 pub(crate) const SHARE_LINKS_NOTIFICATION_PROJECT_ID: &str = "sharing";
+/// A feedback report that waited and is out now (feedback/outbox.rs): the account prefix as above,
+/// and `openView: "feedback"`, which opens Send Bug / Feedback, where its link is.
+pub(crate) const FEEDBACK_NOTIFICATION_SESSION_PREFIX: &str = "account:feedback:";
+/// The `projectId` feedback rows are stored under.
+pub(crate) const FEEDBACK_NOTIFICATION_PROJECT_ID: &str = "feedback";
 /// Rows about an account that runs low (accounts/usage_warning.rs) or a pool of accounts at its limit
 /// (accounts/limit_wait.rs): clients head them "Limit".
 fn is_limit_row(session_id: &str) -> bool {
@@ -919,6 +924,11 @@ fn item_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         .is_some_and(|id| id.starts_with(SHARE_LINKS_NOTIFICATION_SESSION_PREFIX))
     {
         item["openView"] = Value::String("shareLinks".to_string());
+    } else if item["sessionId"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(FEEDBACK_NOTIFICATION_SESSION_PREFIX))
+    {
+        item["openView"] = Value::String("feedback".to_string());
     } else if item["sessionId"]
         .as_str()
         .is_some_and(|id| id.starts_with(UPDATE_NOTIFICATION_SESSION_PREFIX))

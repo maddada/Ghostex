@@ -45,6 +45,7 @@
 - **The SSH reuse message says you can turn the switch off.** When a computer can't connect because **Reuse an existing SSH connection** is on without ControlPath and ControlMaster in your SSH config, the message now says where to turn it off (Settings > Devices, open the computer, then Power User Flags), thanks to @mochadwi for reporting it ([#3514](https://github.com/maddada/Ghostex/issues/3514)).
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
 - **Esc takes a waiting message back after a click in the chat too.** It only worked while you were in the chat box.
+- **Feedback that can't go out now waits and sends itself.** Ghostex keeps the report, says when it goes out, and shows you the link in the bell. **Send Bug / Feedback** lists what waits, and you can cancel it there. An agent that sends feedback for you gets the same answer, so it needs no timer.
 
 ## 15.0.2 - 2026-12-29
 

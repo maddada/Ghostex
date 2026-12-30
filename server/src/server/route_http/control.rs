@@ -182,7 +182,10 @@ pub(super) async fn route_control_http(
             })
             .await
         }
-        "/api/draftFeedback" | "/api/sendFeedback" | FEEDBACK_COMMENT_ENDPOINT => {
+        "/api/draftFeedback"
+        | "/api/sendFeedback"
+        | FEEDBACK_COMMENT_ENDPOINT
+        | crate::feedback::FEEDBACK_WAITING_ENDPOINT => {
             handle_feedback_http(
                 state.paths.app_state_dir.clone(),
                 endpoint.path,

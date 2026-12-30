@@ -1624,6 +1624,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/draftFeedback" | "/api/sendFeedback" | "/api/startFeedbackAgent" => full_local(path),
         // CDXC:Feedback 2026-12-11 WHY: a follow-up posts a public comment in this user's name with the follow-up keys saved on this computer, so like sending feedback only this computer's own clients reach it.
         crate::feedback::FEEDBACK_COMMENT_ENDPOINT => full_local(path),
+        // CDXC:Feedback 2026-12-31 WHY: it lists and cancels the reports this computer still has to send, their text included.
+        crate::feedback::FEEDBACK_WAITING_ENDPOINT => full_local(path),
         // CDXC:Feedback 2026-11-21 WHY: `ghostex feedback brief` writes a report folder on this computer for an agent here (Ask Ghostex AI) to file an issue from; like the feedback calls above, only this computer's own clients reach it.
         crate::feedback::FEEDBACK_BRIEF_ENDPOINT => full_local(path),
         // CDXC:Feedback 2026-12-16 WHY: the agent list Start Agent offers; it reaches only the clients that may start the feedback agent.
