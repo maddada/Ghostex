@@ -386,7 +386,10 @@ fn session_tooltips_row(
         options.insert(
             2,
             SettingOption {
-                label: format!("After {delay} ms"),
+                label: ghostex_i18n::tr_args(
+                    "After {milliseconds} ms",
+                    &[("milliseconds", &delay.to_string())],
+                ),
                 value: delay.to_string(),
             },
         );

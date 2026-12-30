@@ -1125,20 +1125,8 @@
       "agentWritable": true
     },
     {
-      "key": "chatQuietViewChats",
-      "title": "Other chats open in Quiet View",
-      "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
       "key": "chatQuietViewExpandLast",
-      "title": "Expand the last turn in Quiet View",
+      "title": "Expand the last turn",
       "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
@@ -1146,19 +1134,6 @@
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
       "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCalm",
-      "title": "Calm Quiet View",
-      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -10611,6 +10586,28 @@
       "agentWritable": false
     },
     {
+      "key": "updatesWhatsNew",
+      "title": "What's New",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog. The same window opens from the blue What's New button that is right of the Update button after an update, until you click it once.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "thisVersion",
+      "sectionTitle": "This version",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "updatesDowngrade",
+      "title": "Downgrade",
+      "subtitle": "Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "thisVersion",
+      "sectionTitle": "This version",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "updatesReleaseNotes",
       "title": "Release notes on GitHub",
       "subtitle": "Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).",
@@ -12153,18 +12150,6 @@
       "sectionTitle": "Playbook",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
     },
     {
       "key": "agentPermissionLevel",
@@ -15386,8 +15371,8 @@
     },
     {
       "key": "gxAir",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15720,8 +15705,8 @@
     },
     {
       "key": "gxAirEnabled",
-      "title": "Gx Air",
-      "subtitle": "A second, much simpler way to use Ghostex: your projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Gx Air to the sidebar's menu. Beta, off by default.",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15732,8 +15717,8 @@
     },
     {
       "key": "gxAirShowBig",
-      "title": "Gx Air: big picture",
-      "subtitle": "Each project in Gx Air has a ghost and an icon. This picks the big one, for all projects.",
+      "title": "Bots mode: big picture",
+      "subtitle": "Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15754,8 +15739,8 @@
     },
     {
       "key": "gxAirOpenPages",
-      "title": "Gx Air: open Live pages",
-      "subtitle": "Where a Live page opens in Gx Air: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
+      "title": "Bots mode: open Live pages",
+      "subtitle": "Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15776,8 +15761,8 @@
     },
     {
       "key": "gxAirArchiveAfter",
-      "title": "Gx Air: archive quiet projects",
-      "subtitle": "How long after your last message a project goes under Archived in Gx Air. It comes back when you write to it.",
+      "title": "Bots mode: archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

@@ -14,7 +14,7 @@ impl PartMark {
     /// What stands where a diagram goes from the moment its part is here until it is drawn.
     pub(crate) fn drawing() -> Self {
         Self {
-            says: "Drawing the diagram".to_string(),
+            says: ghostex_i18n::tr("Drawing the diagram").to_string(),
             failed: false,
         }
     }
@@ -46,8 +46,9 @@ pub(crate) fn part_mark(
     let id: SharedString = id.into();
     let says = SharedString::from(match mark.says.strip_suffix("try again.") {
         _ if !mark.failed => mark.says.clone(),
+        // Only an English sentence ends so; a translated one gets its own second sentence below.
         Some(sentence) => format!("{sentence}click to try again."),
-        None => format!("{} Click to try again.", mark.says),
+        None => format!("{} {}", mark.says, ghostex_i18n::tr("Click to try again.")),
     });
     let tip = says.clone();
     let ring = if mark.failed { red } else { ink };

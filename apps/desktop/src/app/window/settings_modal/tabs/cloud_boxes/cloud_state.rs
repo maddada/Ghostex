@@ -211,12 +211,17 @@ impl CloudState {
 fn parse<T: DeserializeOwned>(result: Result<Value, String>) -> Result<T, String> {
     let value = result.map_err(|error| {
         if error.trim().is_empty() {
-            "gxserver did not answer.".to_string()
+            ghostex_i18n::tr("gxserver did not answer.").to_string()
         } else {
             error
         }
     })?;
-    serde_json::from_value(value).map_err(|error| format!("Unexpected answer: {error}"))
+    serde_json::from_value(value).map_err(|error| {
+        ghostex_i18n::tr_args(
+            "Unexpected answer: {error}",
+            &[("error", &error.to_string())],
+        )
+    })
 }
 
 impl CloudBoxesTab {

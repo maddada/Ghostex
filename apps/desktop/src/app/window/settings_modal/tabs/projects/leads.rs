@@ -106,7 +106,8 @@ impl ProjectsTab {
                         return;
                     }
                     let on = result.and_then(|answer| {
-                        project_ids(&answer).ok_or_else(|| "gxserver did not answer.".to_string())
+                        project_ids(&answer)
+                            .ok_or_else(|| ghostex_i18n::tr("gxserver did not answer.").to_string())
                     });
                     match on {
                         Ok(on) => {

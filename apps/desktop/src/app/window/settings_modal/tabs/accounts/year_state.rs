@@ -5,6 +5,7 @@ use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AccountsTab;
 use super::client::PAGE;
+use super::to_come::{NO_CARD, OFFER, STANDS};
 use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
@@ -189,6 +190,22 @@ pub(super) fn year_use<'a>(account: &'a YearAccount, server_id: &str) -> Option<
 /// Whether the account is set for a year now.
 pub(super) fn is_ready(state: &YearAccountState) -> bool {
     *state == YearAccountState::Ready
+}
+
+/// Which card stands above the Claude accounts: [`NO_CARD`], the [`OFFER`], or how they stand
+/// ([`STANDS`]). `started` while the user is on the way through them, `hidden` when they closed the
+/// offer; `states` of every account that can have one.
+pub(super) fn year_card(started: bool, hidden: bool, states: &[YearAccountState]) -> usize {
+    let has_one = |state: &YearAccountState| is_ready(state) || *state == YearAccountState::Ended;
+    if states.is_empty() {
+        NO_CARD
+    } else if started || states.iter().any(has_one) {
+        STANDS
+    } else if hidden {
+        NO_CARD
+    } else {
+        OFFER
+    }
 }
 
 impl AccountsTab {

@@ -4,7 +4,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    Off, OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
+    Off, OpenRow, Options, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
     settings_open_row, settings_section, settings_select, skeleton, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -120,14 +120,7 @@ impl AccountsTab {
             p,
             SharedString::from(format!("accounts-{provider}-default-account-row")),
             RowSpec::new("New chats start on")
-                .description(format!(
-                    "Quick launch starts new {label} chats with this account. The automatic rules only consider accounts set to Automatically: Auto weighs remaining limit against time to reset and picks the account that can absorb the most usage before any of its limits resets, Most limit remaining picks the account with the most limit left, Soonest reset the one whose limit resets first, Most used first keeps draining the account already in use, and Same as last session reuses the account of the last chat.{}",
-                    if has_hubs {
-                        " On the hub starts them on that CLIProxyAPI hub, which picks among its own accounts."
-                    } else {
-                        ""
-                    }
-                ))
+                .description(format!("{}{}", ghostex_i18n::tr_args("Quick launch starts new {label} chats with this account. The automatic rules only consider accounts set to Automatically: Auto weighs remaining limit against time to reset and picks the account that can absorb the most usage before any of its limits resets, Most limit remaining picks the account with the most limit left, Soonest reset the one whose limit resets first, Most used first keeps draining the account already in use, and Same as last session reuses the account of the last chat.", &[("label", &label)]), if has_hubs { format!(" {}", ghostex_i18n::tr("On the hub starts them on that CLIProxyAPI hub, which picks among its own accounts.")) } else { String::new() }))
                 .coming(self.never_read(cx)),
             None,
             control,
@@ -161,7 +154,7 @@ impl AccountsTab {
         let mut options: Vec<SettingOption> = new_session_rules()
             .iter()
             .map(|(rule, label)| SettingOption {
-                label: label.clone(),
+                label: ghostex_i18n::tr(label).to_string(),
                 value: rule.clone(),
             })
             .collect();
@@ -171,9 +164,9 @@ impl AccountsTab {
                 .filter(|account| !account.user_disabled() || account.id() == value)
                 .map(|account| SettingOption {
                     label: if account.user_disabled() {
-                        format!(
-                            "{} · Paused (using Auto)",
-                            account_text(&account.shown_name(), hide)
+                        ghostex_i18n::tr_args(
+                            "{account} · Paused (using Auto)",
+                            &[("account", &account_text(&account.shown_name(), hide))],
                         )
                     } else {
                         account_text(&account.shown_name(), hide)
@@ -186,9 +179,12 @@ impl AccountsTab {
         if value.starts_with("cliproxy:") && data.hubs().is_none() {
             let label = data.raw["newSessionHubLabels"][provider]
                 .as_str()
-                .unwrap_or("removed hub");
+                .unwrap_or(ghostex_i18n::tr("removed hub"));
             options.push(SettingOption {
-                label: format!("On the hub · {label} (CLIProxyAPI is off: Auto is used)"),
+                label: ghostex_i18n::tr_args(
+                    "On the hub · {hub} (CLIProxyAPI is off: Auto is used)",
+                    &[("hub", &label)],
+                ),
                 value: value.clone(),
             });
         }
@@ -199,7 +195,7 @@ impl AccountsTab {
                 .unwrap_or_default()
                 .into_iter()
                 .map(|hub| SettingOption {
-                    label: format!("On the hub · {}", hub.label()),
+                    label: ghostex_i18n::tr_args("On the hub · {hub}", &[("hub", &hub.label())]),
                     value: format!("cliproxy:{}", hub.id()),
                 }),
         );
@@ -207,7 +203,7 @@ impl AccountsTab {
             self,
             p,
             SharedString::from(format!("accounts-{provider}-default-account")),
-            &options,
+            Options::said(&options),
             &value,
             Some(width),
             busy,

@@ -94,6 +94,10 @@ pub mod no_project;
 pub(crate) mod page_search;
 pub mod project_chat;
 pub(crate) mod search_names;
+/// `gxserver __quick-compact-wait`, which a compaction runs while its summary is still being written.
+pub use acp::claude_in_place_compaction::{
+    run_wait_child as run_quick_compact_wait_child, WAIT_COMMAND as QUICK_COMPACT_WAIT_COMMAND,
+};
 /// `gxserver __draw-ghostex-app-icon`, the child that draws an agent's SVG icon (ghostex_apps/icon.rs).
 pub use ghostex_apps::icon::{run_draw_icon_child, DRAW_ICON_COMMAND};
 #[cfg(windows)]
@@ -336,6 +340,7 @@ pub mod session_chat_question_resend;
 pub mod session_chat_question_row_align;
 pub mod session_chat_queue;
 pub mod session_chat_queue_attachments;
+pub(crate) mod session_chat_queue_hold;
 pub mod session_chat_queue_runtime;
 pub(crate) mod session_chat_queue_stored;
 pub(crate) mod session_chat_queue_stranded;
@@ -380,6 +385,7 @@ pub(crate) mod session_chat_tool_outputs;
 pub mod session_chat_trust_memory;
 pub(crate) mod session_chat_update_hint;
 pub(crate) mod session_chat_view;
+pub(crate) mod session_chat_wake_recovery;
 pub mod session_chat_watchdog;
 pub mod session_chat_workspace_trust;
 pub mod session_chat_zcode;

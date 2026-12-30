@@ -156,11 +156,13 @@ impl IntegrationsTab {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
-                        .child(if agent.can_see {
-                            "Installed"
-                        } else {
-                            "Can't see it"
-                        }),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            if agent.can_see {
+                                "Installed"
+                            } else {
+                                "Can't see it"
+                            },
+                        )),
                 )
                 .children(fix)
                 .into_any_element()
@@ -179,16 +181,18 @@ impl IntegrationsTab {
         cx: &mut Context<Self>,
     ) {
         self.remote.busy_skill = Some(format!("{skill_name}:{agent_id}"));
+        let failed = ghostex_i18n::tr_args("{name} not fixed", &[("name", &skill_label)]);
         self.remote_request(
             json!({ "action": "linkSkill", "skillName": skill_name, "agentId": agent_id }),
+            Some(failed.clone()),
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match page.remote.error.take() {
-                    Some(error) => ("warning", format!("{skill_label} not fixed"), error),
+                    Some(error) => ("warning", failed, error),
                     None => (
                         "success",
-                        format!("{skill_label} fixed"),
-                        format!("{agent_name} can see it now."),
+                        ghostex_i18n::tr_args("{name} fixed", &[("name", &skill_label)]),
+                        ghostex_i18n::tr_args("{agent} can see it now.", &[("agent", &agent_name)]),
                     ),
                 };
                 page.store

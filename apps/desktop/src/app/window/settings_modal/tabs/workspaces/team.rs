@@ -36,6 +36,11 @@ pub(crate) struct TeamConnectionState {
     confirm_leave: bool,
 }
 
+fn connection_in(answer: &Value) -> Option<Value> {
+    let connections = answer.get("connections")?.as_array()?;
+    connections.first().cloned()
+}
+
 impl TeamConnectionState {
     /// Its rows stand in for the ones still to come.
     pub(super) fn likely(connected: bool, owner: bool) -> Self {
@@ -46,6 +51,15 @@ impl TeamConnectionState {
         Self {
             loaded: true,
             connection: connected.then_some(connection),
+            ..Self::default()
+        }
+    }
+
+    /// By an answer of `/api/readTeamSyncStatus`.
+    pub(super) fn of(answer: &Value) -> Self {
+        Self {
+            loaded: true,
+            connection: connection_in(answer),
             ..Self::default()
         }
     }
@@ -88,6 +102,12 @@ impl TeamConnectionState {
         self.connection
             .as_ref()?
             .pointer(&format!("/team/me/{key}"))
+    }
+
+    /// The workspace is connected, but its team's server didn't answer: whose it is isn't known.
+    pub(super) fn unreachable(&self) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(|connection| !connection["teamError"].is_null())
     }
 
     pub(super) fn is_owner(&self) -> bool {
@@ -140,11 +160,7 @@ impl WorkspacesTab {
                     match result {
                         Ok(result) => {
                             state.error = None;
-                            state.connection = result
-                                .get("connections")
-                                .and_then(Value::as_array)
-                                .and_then(|connections| connections.first())
-                                .cloned();
+                            state.connection = connection_in(&result);
                             if state.connection.is_some() {
                                 page.load_slack_flow(workspace_id.clone(), cx);
                             }
@@ -217,7 +233,10 @@ impl WorkspacesTab {
                     &if team.is_empty() {
                         "This workspace is connected to your team.".to_string()
                     } else {
-                        format!("This workspace is connected to {team}.")
+                        ghostex_i18n::tr_args(
+                            "This workspace is connected to {team}.",
+                            &[("team", &team)],
+                        )
                     },
                     cx,
                 );
@@ -268,7 +287,10 @@ impl WorkspacesTab {
                     page.toast(
                         "warning",
                         "Left the team on this computer",
-                        &format!("The team could not be told: {error}"),
+                        &ghostex_i18n::tr_args(
+                            "The team could not be told: {error}",
+                            &[("error", &error)],
+                        ),
                         cx,
                     );
                 }
@@ -433,9 +455,7 @@ impl WorkspacesTab {
             rows.push(setting_row(
                 p,
                 format!("team-setup-{workspace_id}"),
-                RowSpec::new("Set up a new team").description(format!(
-                    "One person creates the team's own Convex project and deploys Ghostex's functions to it. That needs your Convex CLI login, so run this in a terminal: {command}. It connects this workspace as the team's owner."
-                )),
+                RowSpec::new("Set up a new team").description(ghostex_i18n::tr_args("One person creates the team's own Convex project and deploys Ghostex's functions to it. That needs your Convex CLI login, so run this in a terminal: {command}. It connects this workspace as the team's owner.", &[("command", &command)])),
                 None,
                 control.into_any_element(),
                 cx,
@@ -453,9 +473,7 @@ impl WorkspacesTab {
             rows.push(setting_row(
                 p,
                 format!("team-setup-{workspace_id}"),
-                RowSpec::new("Update the team's functions").description(format!(
-                    "After a Ghostex update, deploy its functions to your team's Convex project again from a terminal: {command}"
-                )),
+                RowSpec::new("Update the team's functions").description(ghostex_i18n::tr_args("After a Ghostex update, deploy its functions to your team's Convex project again from a terminal: {command}", &[("command", &command)])),
                 None,
                 h_flex()
                     .gap(px(8.0))
@@ -590,26 +608,38 @@ impl WorkspacesTab {
         let mut status = format!(
             "{} · {} ({})",
             if team_name.is_empty() {
-                "Connected"
+                ghostex_i18n::tr("Connected")
             } else {
                 &team_name
             },
-            if member.is_empty() { "you" } else { &member },
-            if owner { "owner" } else { "member" },
+            if member.is_empty() {
+                ghostex_i18n::tr("you")
+            } else {
+                &member
+            },
+            if owner {
+                ghostex_i18n::tr("owner")
+            } else {
+                ghostex_i18n::tr("member")
+            },
         );
         if let Some(members) = members {
-            status.push_str(&format!(
-                " · {members} {}",
-                if members == 1 { "member" } else { "members" }
-            ));
+            status.push_str(" · ");
+            status.push_str(&if members == 1 {
+                ghostex_i18n::tr("1 member").to_string()
+            } else {
+                ghostex_i18n::tr_args("{count} members", &[("count", &members.to_string())])
+            });
         }
         let mut description = "Your team's own Convex project keeps tickets, Slack threads and commands in sync for the whole team. Copy invite link makes a one-time link for one teammate.".to_string();
         if let Some(error) = connection.get("teamError").and_then(Value::as_str) {
             status = "The team did not answer".to_string();
             // The error can name the team's Convex host: masked in Broadcast mode.
             let error = crate::app::screenshot_mode::masked_string(error);
-            description =
-                format!("Connected, but the team's Convex project did not answer: {error}");
+            description = ghostex_i18n::tr_args(
+                "Connected, but the team's Convex project did not answer: {error}",
+                &[("error", &error)],
+            );
         }
         if confirm_leave {
             status = "Click Leave again to leave".to_string();
@@ -679,7 +709,7 @@ impl WorkspacesTab {
                 if crate::app::screenshot_mode::screenshot_mode_on() {
                     "Connected to your Slack team.".to_string()
                 } else {
-                    format!("Connected to Slack team {team}.")
+                    ghostex_i18n::tr_args("Connected to Slack team {team}.", &[("team", &team)])
                 },
             ),
             (Some(true), Some(true), None) => (
@@ -699,9 +729,7 @@ impl WorkspacesTab {
         setting_row(
             p,
             format!("team-slack-{workspace_id}"),
-            RowSpec::new("Slack").readout(readout).description(format!(
-                "{status} One Slack app for the whole team; it sends its events to your team's Convex project."
-            )),
+            RowSpec::new("Slack").readout(readout).description(format!("{} {}", ghostex_i18n::tr(&status), ghostex_i18n::tr("One Slack app for the whole team; it sends its events to your team's Convex project."))),
             None,
             settings_button(
                 p,
@@ -732,8 +760,8 @@ impl WorkspacesTab {
         let secret = state.and_then(|state| state.secret("slackSigningSecret"));
         let shown = |stored: Option<bool>, prefix: &str| match stored {
             Some(true) => format!("{prefix}••••••••••••"),
-            Some(false) => "not set".to_string(),
-            None => "unknown".to_string(),
+            Some(false) => ghostex_i18n::tr("not set").to_string(),
+            None => ghostex_i18n::tr("unknown").to_string(),
         };
         let command = team_command("slack-connect", workspace_name);
         // It runs where the team was deployed, so only an owner gets Run in terminal here.
@@ -768,11 +796,7 @@ impl WorkspacesTab {
                     (Some(false), _) | (_, Some(false)) => "Missing",
                     _ => "Unknown",
                 })
-                .description(format!(
-                "Bot token {} · Signing secret {}. They are kept in your team's Convex project, never on this computer. Storing them needs the Convex CLI login of the person who deployed the team: run {command} in a terminal there and paste both when asked.",
-                shown(token, "xoxb-"),
-                shown(secret, ""),
-            )),
+                .description(ghostex_i18n::tr_args("Bot token {token} · Signing secret {secret}. They are kept in your team's Convex project, never on this computer. Storing them needs the Convex CLI login of the person who deployed the team: run {command} in a terminal there and paste both when asked.", &[("token", &shown(token, "xoxb-")), ("secret", &shown(secret, "")), ("command", &command)])),
             None,
             control,
             cx,
@@ -924,21 +948,22 @@ impl WorkspacesTab {
         let creator = account
             .clone()
             .or_else(|| named("setByName"))
-            .unwrap_or_else(|| "the key's owner".to_string());
-        let set_by = named("setByName")
-            .map(|name| format!("Set by {name}"))
-            .unwrap_or_else(|| "Set".to_string());
-        let on_account = account
-            .map(|account| format!(" with {account}'s Linear account"))
-            .unwrap_or_default();
+            .unwrap_or_else(|| ghostex_i18n::tr("the key's owner").to_string());
+        let set_by = match (named("setByName"), account) {
+            (Some(name), Some(account)) => ghostex_i18n::tr_args(
+                "Set by {name} with {account}'s Linear account.",
+                &[("name", &name), ("account", &account)],
+            ),
+            (Some(name), None) => ghostex_i18n::tr_args("Set by {name}.", &[("name", &name)]),
+            (None, Some(account)) => ghostex_i18n::tr_args(
+                "Set with {account}'s Linear account.",
+                &[("account", &account)],
+            ),
+            (None, None) => ghostex_i18n::tr("Set.").to_string(),
+        };
         let description = match (stored, owner) {
-            (Some(true), true) => format!(
-                "{set_by}{on_account}. Slack commands find and create tickets with it, so tickets created with it show {creator} as the creator in Linear. Paste a new key to replace it, or run {} in a terminal.",
-                team_command("linear-connect", workspace_name)
-            ),
-            (Some(true), false) => format!(
-                "{set_by}{on_account}. Tickets created from Slack use it and show {creator} as the creator in Linear, unless you create yours with your own key below. Only the team's owners can change it."
-            ),
+            (Some(true), true) => format!("{set_by} {}", ghostex_i18n::tr_args("Slack commands find and create tickets with it, so tickets created with it show {creator} as the creator in Linear. Paste a new key to replace it, or run {command} in a terminal.", &[("creator", &creator), ("command", &team_command("linear-connect", workspace_name))])),
+            (Some(true), false) => format!("{set_by} {}", ghostex_i18n::tr_args("Tickets created from Slack use it and show {creator} as the creator in Linear, unless you create yours with your own key below. Only the team's owners can change it.", &[("creator", &creator)])),
             (Some(false), true) => "Not set: Slack commands can't find or create tickets while your computer is off. Paste a Linear API key (Linear → Settings → Security & access → Personal API keys); tickets created with it show the key's owner as the creator in Linear.".to_string(),
             (Some(false), false) => "Not set: Slack commands can't find or create tickets while your computer is off. Ask one of the team's owners to set it.".to_string(),
             (None, _) => "Deploy the team's functions again to see whether it is set.".to_string(),
@@ -1049,14 +1074,10 @@ impl WorkspacesTab {
             self.has_linear_key(workspace_id) || self.has_linear_key(DEFAULT_WORKSPACE_ID);
         let admins = "The key is stored in your team's Convex project for you only; the team's Convex admins can technically read it.";
         let description = match (enabled, stored, has_key) {
-            (true, true, _) => format!(
-                "On: tickets you request from Slack are created with this workspace's Linear key, so Linear shows you as their creator; everything else uses the team's key. Ghostex updates it when you change the key above and removes it when you turn this off or leave the team. {admins}"
-            ),
+            (true, true, _) => format!("{} {}", ghostex_i18n::tr("On: tickets you request from Slack are created with this workspace's Linear key, so Linear shows you as their creator; everything else uses the team's key. Ghostex updates it when you change the key above and removes it when you turn this off or leave the team."), ghostex_i18n::tr(admins)),
             (true, false, false) => "On, but this workspace has no Linear key, so your tickets use the team's key. Save your Linear API key above.".to_string(),
             (true, false, true) => "On, but your key isn't stored in the team yet. Turn it off and on again to retry.".to_string(),
-            (false, _, _) => format!(
-                "Off: tickets you request from Slack are created with the team's key. Turn on to have Linear show you as their creator: Ghostex stores this workspace's Linear key in the team and keeps it up to date. {admins}"
-            ),
+            (false, _, _) => format!("{} {}", ghostex_i18n::tr("Off: tickets you request from Slack are created with the team's key. Turn on to have Linear show you as their creator: Ghostex stores this workspace's Linear key in the team and keeps it up to date."), ghostex_i18n::tr(admins)),
         };
         let disabled_reason = (!enabled && !has_key)
             .then(|| SharedString::from("Save this workspace's Linear API key first."));

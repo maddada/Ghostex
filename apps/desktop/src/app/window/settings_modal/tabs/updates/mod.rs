@@ -29,10 +29,10 @@
 mod card;
 mod checks;
 mod downloads;
-mod go_back;
 mod release_notes;
 mod still;
 pub(super) mod switch;
+mod this_version;
 
 pub(super) use card::spinner;
 
@@ -77,10 +77,6 @@ pub(crate) struct UpdatesTab {
     /// The last "Update all machines": each computer's id and name with the ids it was sent, so
     /// the lines under the picker can say how each went. Kept until the page closes.
     all_run: Vec<(String, String, Vec<String>)>,
-    /// Go back was pressed and its confirm shows (go_back.rs).
-    confirm_go_back: bool,
-    /// Copy command was pressed on a deb or rpm install's Go back row.
-    go_back_copied: bool,
     /// The Linux Ghostex card whose update command was just copied (its id).
     linux_command_copied: Option<String>,
     /// Checking for updates is open (closed by default, checks.rs).
@@ -189,8 +185,6 @@ impl UpdatesTab {
             filter: "all".to_string(),
             pending_auto: HashMap::new(),
             all_run,
-            confirm_go_back: false,
-            go_back_copied: false,
             linux_command_copied: None,
             confirm_switch: None,
             trying_again: false,
@@ -280,7 +274,10 @@ impl UpdatesTab {
                 unread_line(
                     p,
                     "updates-unread",
-                    &ghostex_i18n::tr_args("Couldn't check: {error}", &[("error", error)]),
+                    &ghostex_i18n::tr_args(
+                        "Couldn't check: {error}",
+                        &[("error", &ghostex_i18n::tr_sent(error))],
+                    ),
                     self.trying_again,
                     |tab: &mut Self, _, cx| {
                         tab.trying_again = true;
@@ -312,7 +309,7 @@ impl UpdatesTab {
         }];
         for (index, (group, label)) in GROUPS.into_iter().enumerate() {
             let count = match coming {
-                Some(coming) => usize::from(index + 1 < coming.filter),
+                Some(coming) => coming.groups[index],
                 None => items
                     .iter()
                     .filter(|item| on_card(item) && item["group"] == group)
@@ -364,7 +361,7 @@ impl UpdatesTab {
                             .text_size(px(13.0))
                             .line_height(px(18.85))
                             .text_color(hsla(p.muted))
-                            .child(checked)
+                            .child(crate::app::window::native_modal_kit::tr_text(checked))
                             .when(!running, |this| {
                                 let hover = p.foreground;
                                 this.child("·").child(
@@ -469,11 +466,11 @@ impl UpdatesTab {
             let id = item["id"].as_str().unwrap_or_default().to_string();
             let detail = if item["state"] == "checking" {
                 let note = item["note"].as_str();
-                ghostex_i18n::tr(note.unwrap_or("Checking for an update…")).to_string()
+                ghostex_i18n::tr_sent(note.unwrap_or("Checking for an update…"))
             } else {
                 let why = item["error"].as_str().or(item["note"].as_str());
                 let why = why.unwrap_or("Ghostex can't tell its version from outside.");
-                ghostex_i18n::tr(why).to_string()
+                ghostex_i18n::tr_sent(why)
             };
             let control = (item["state"] == "unknown"
                 && item["kind"] == "agent"
@@ -530,7 +527,7 @@ impl UpdatesTab {
             let error = item["error"].as_str().unwrap_or_default();
             let detail = ghostex_i18n::tr_args(
                 "Install failed: {error}",
-                &[("error", ghostex_i18n::tr(error))],
+                &[("error", &ghostex_i18n::tr_sent(error))],
             );
             let retry = settings_button_sized(
                 p,
@@ -671,7 +668,7 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
         Some("failed") => computer
             .and_then(|computer| computer["line"].as_str())
             .map(|line| {
-                ghostex_i18n::tr_args("Skipped. {line}", &[("line", ghostex_i18n::tr(line))])
+                ghostex_i18n::tr_args("Skipped. {line}", &[("line", &ghostex_i18n::tr_sent(line))])
             }),
         _ => None,
     };
@@ -738,9 +735,10 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
                 ),
                 (
                     "error",
-                    only["error"]
-                        .as_str()
-                        .map_or(ghostex_i18n::tr("it stopped"), ghostex_i18n::tr),
+                    &only["error"].as_str().map_or_else(
+                        || ghostex_i18n::tr("it stopped").to_string(),
+                        ghostex_i18n::tr_sent,
+                    ),
                 ),
             ],
         ),
@@ -798,7 +796,7 @@ fn run_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_color(hsla(p.muted))
-                .child(line),
+                .child(crate::app::window::native_modal_kit::tr_text(line)),
         )
         .into_any_element()
 }
@@ -910,7 +908,7 @@ impl Render for UpdatesTab {
         // A machine that can't be read shows its one line, never items from before.
         let line: Option<String> = match computer {
             _ if shown_id == THIS_COMPUTER || reading => None,
-            Some(computer) => computer["line"].as_str().map(str::to_string),
+            Some(computer) => computer["line"].as_str().map(ghostex_i18n::tr_sent),
             None => picked
                 .as_ref()
                 .and_then(|choice| choice.unavailable.clone())
@@ -1004,9 +1002,9 @@ impl Render for UpdatesTab {
             blocks.push(PageBlock::section(downloads::DOWNLOADS_SECTION, section));
         }
         if shown_id == THIS_COMPUTER
-            && let Some(section) = self.go_back_section(&p, payload.as_ref(), cx)
+            && let Some(section) = self.this_version_section(&p, payload.as_ref(), cx)
         {
-            blocks.push(PageBlock::section("goBack", section));
+            blocks.push(PageBlock::section("thisVersion", section));
         }
         blocks.push(PageBlock::plain(
             div()

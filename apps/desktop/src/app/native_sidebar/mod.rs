@@ -21,7 +21,7 @@ pub(crate) mod commit_lines;
 pub(crate) mod computer_mark;
 mod decorations;
 pub(crate) mod device_checks;
-mod disclosure;
+pub(crate) mod disclosure;
 pub(crate) mod drag;
 mod drag_source;
 mod drop_lines;

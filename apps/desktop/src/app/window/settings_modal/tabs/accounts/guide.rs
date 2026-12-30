@@ -47,7 +47,9 @@ impl AccountsTab {
                 .line_height(px(18.57))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(p.foreground))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let paragraph = |text: &str| {
@@ -55,7 +57,9 @@ impl AccountsTab {
                 .text_size(px(12.0))
                 .line_height(px(19.2))
                 .text_color(hsla(p.muted))
-                .child(text.to_string())
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    text.to_string(),
+                ))
                 .into_any_element()
         };
         let section = |children: Vec<AnyElement>| {

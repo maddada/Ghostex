@@ -5,6 +5,7 @@
 //!
 //! CDXC:RemotePairing 2026-09-03:
 //! Everything the daemon returns passes through a reader here so a malformed reply surfaces as one error line on the page instead of a card rendering nothing. Identifiers still say "tailcat" where they name the gxserver endpoint or its payload; user-facing copy says "Easy Connect".
+pub(super) use ghostex_gx_protocol::pairing::is_phone_platform;
 use serde_json::{Value, json};
 
 /// Easy Connect status + pairing code poll (the code rotates after a device pairs).
@@ -101,7 +102,9 @@ pub(super) fn read_tailcat_status_result(value: &Value) -> Result<TailcatStatus,
     let status = value.get("status").filter(|status| status.is_object());
     let Some(status) = status.filter(|status| status.get("enabled").is_some_and(Value::is_boolean))
     else {
-        return Err("gxserver returned an unreadable Easy Connect status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable Easy Connect status.").to_string(),
+        );
     };
     Ok(TailcatStatus {
         installing: status.get("installing").and_then(Value::as_bool) == Some(true),
@@ -196,7 +199,9 @@ pub(super) fn read_remote_access_status_result(value: &Value) -> Result<AccessSt
             .get("tailscale")
             .is_some_and(|tailscale| !tailscale.is_null());
     if !readable {
-        return Err("gxserver returned an unreadable remote access status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable remote access status.").to_string(),
+        );
     }
     let tailscale = &value["tailscale"];
     Ok(AccessStatus {
@@ -245,7 +250,7 @@ pub(crate) struct PairingCodes {
 /// `readRemotePairingCodeResult`.
 pub(super) fn read_remote_pairing_code_result(value: &Value) -> Result<PairingCodes, String> {
     if !value.is_object() {
-        return Err("gxserver returned an unreadable pairing code.".to_string());
+        return Err(ghostex_i18n::tr("gxserver returned an unreadable pairing code.").to_string());
     }
     let easy_connect = value
         .get("easyConnect")
@@ -422,7 +427,9 @@ fn still_open_line(phone: &Value) -> Option<String> {
 /// `readPairedDevicesResult`.
 pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevice>, String> {
     let Some(devices) = value.get("devices").and_then(Value::as_array) else {
-        return Err("gxserver returned an unreadable paired device list.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable paired device list.").to_string(),
+        );
     };
     Ok(devices
         .iter()
@@ -537,12 +544,12 @@ pub(super) fn format_paired_device_day(iso: &str, now: i64) -> String {
     if day_delta == 1 {
         return "yesterday".to_string();
     }
-    let month = time.format("%b");
-    if time.year() == now.year() {
-        format!("{month} {}", time.day())
+    let english = if time.year() == now.year() {
+        "%b %-d"
     } else {
-        format!("{month} {}, {}", time.day(), time.year())
-    }
+        "%b %-d, %Y"
+    };
+    crate::app::window::settings_modal::fields::dates::date(time, english)
 }
 
 /// `formatPairedDeviceDetail`.
@@ -574,14 +581,6 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
         return ghostex_i18n::tr_args("{paired} · last seen {day}", &[paired, ("day", &day(seen))]);
     }
     ghostex_i18n::tr_args("{paired} · not connected yet", &[paired])
-}
-
-/// `isPhonePlatform`.
-pub(super) fn is_phone_platform(platform: &str) -> bool {
-    matches!(
-        platform.trim().to_lowercase().as_str(),
-        "android" | "ios" | "iphone" | "ipad" | "mobile" | "phone"
-    )
 }
 
 /// One OS's "turn on SSH access by hand" steps (`SSH_ACCESS_INSTRUCTIONS`).
@@ -941,10 +940,7 @@ pub(super) fn read_easy_connect_code_input(input: &str) -> CodeReading {
             summary: "Looks like a pairing address. Enter the name and user of that computer below. You still need that computer's SSH login.".to_string(),
         },
         Some(PairingCode::EasyConnect(code)) => CodeReading::Accepted {
-            summary: format!(
-                "Looks like a pairing code for {} on {}. You still need that computer's SSH login.",
-                code.user, code.name
-            ),
+            summary: ghostex_i18n::tr_args("Looks like a pairing code for {user} on {name}. You still need that computer's SSH login.", &[("user", &code.user), ("name", &code.name)]),
             address: code.address,
             name: Some(code.name),
             user: Some(code.user),
@@ -1135,7 +1131,7 @@ pub(super) fn format_remote_machine_ssh_target(machine: &Value) -> String {
     let user = text(machine, "sshUser").filter(|user| !user.is_empty());
     if machine.get("transport").and_then(Value::as_str) == Some("easyConnect") {
         return match user {
-            Some(user) => format!("Easy Connect · {user}"),
+            Some(user) => ghostex_i18n::tr_args("Easy Connect · {user}", &[("user", &user)]),
             None => "Easy Connect".to_string(),
         };
     }

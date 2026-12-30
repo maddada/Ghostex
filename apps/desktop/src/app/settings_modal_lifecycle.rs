@@ -16,6 +16,7 @@ use crate::app::model::app_modal_kind::*;
 use crate::app::window::settings_modal::catalog::settings_catalog;
 use crate::app::window::settings_modal::model::SettingsTabId;
 use crate::app::window::settings_modal::restore::OPEN_FORMS_STORAGE_KEY;
+use crate::app::window::settings_modal::store::with_list_rows;
 use crate::app::window::settings_modal::{
     GpuiSettingsModalWindow, GpuiThemeEditorWindow, SETTINGS_MODAL_HEIGHT, SETTINGS_MODAL_WIDTH,
     SettingsModalCommand, SettingsModalConfig, SettingsOpenRequest, THEME_EDITOR_HEIGHT,
@@ -362,6 +363,19 @@ impl GhostexGpuiApp {
             | SettingsModalCommand::SaveSettings { .. }) => {
                 self.save_gpui_settings_modal_command(command, cx);
             }
+            SettingsModalCommand::SaveListRows(rows) => {
+                let settings = shared_settings::shared_sidebar_settings_snapshot();
+                let saved = settings.object().get("settingsModalNavigation");
+                let memory = with_list_rows(saved.unwrap_or(&serde_json::Value::Null), &rows);
+                self.handle_gpui_app_modal_update_settings_patch_message(
+                    &serde_json::json!({
+                        "patch": { "settingsModalNavigation": memory },
+                        "source": "settings:navigation",
+                        "type": "updateSettingsPatch",
+                    }),
+                    cx,
+                );
+            }
             SettingsModalCommand::PostMessage(message) => {
                 bridge(AppModalHostBridgeEvent::Message(
                     serde_json::json!({ "message": message, "type": "sidebarCommand" }).to_string(),
@@ -394,6 +408,8 @@ impl GhostexGpuiApp {
                 // A Cloud Boxes status read also refreshes the app's own agentbox cache, so a
                 // provider set up there shows in the next launcher and picker (gx_store/agentbox.rs).
                 let agentbox_status = path == "/api/agentbox" && params["action"] == "status";
+                // The GBots list shows the main computer too.
+                let picks_main = path == "/api/setSettingsSyncPrimary";
                 if path == "/api/updateInbox" && params["op"] == "mute" {
                     self.gx_store_mute_follows_settings(&params, cx);
                 }
@@ -406,6 +422,10 @@ impl GhostexGpuiApp {
                         let _ = this.update(cx, |this, cx| {
                             this.note_agentbox_status_answer(status, cx);
                         });
+                    }
+                    if picks_main {
+                        crate::app::native_sidebar::gbots_space::forget_main_computer();
+                        let _ = this.update(cx, |_, cx| cx.notify());
                     }
                     cx.update(|cx| reply(result, cx));
                 })

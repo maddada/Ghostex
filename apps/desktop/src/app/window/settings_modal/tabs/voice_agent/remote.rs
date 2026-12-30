@@ -64,14 +64,17 @@ impl VoiceAgentTab {
             || search.row_visible("provider", PROVIDER)
         {
             let description = match key_provider {
-                Provider::Xai => format!(
-                    "Get one at console.x.ai under API Keys. It is kept on {name}, and its Dictation uses it too when that engine is xAI."
+                Provider::Xai => ghostex_i18n::tr_args(
+                    "Get one at console.x.ai under API Keys. It is kept on {name}, and its Dictation uses it too when that engine is xAI.",
+                    &[("name", &name)],
                 ),
-                Provider::OpenAi if self.chatgpt_signin_available => format!(
-                    "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on {name}. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI."
+                Provider::OpenAi if self.chatgpt_signin_available => ghostex_i18n::tr_args(
+                    "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on {name}. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI.",
+                    &[("name", &name)],
                 ),
-                Provider::OpenAi => format!(
-                    "Get one at platform.openai.com under API keys. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI."
+                Provider::OpenAi => ghostex_i18n::tr_args(
+                    "Get one at platform.openai.com under API keys. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI.",
+                    &[("name", &name)],
                 ),
             };
             let hint = KeyHint {
@@ -214,8 +217,9 @@ impl VoiceAgentTab {
                     RowCardTone::Error,
                     "Couldn't change the setting",
                 )
-                .body(format!(
-                    "{name} didn't save it. Change it again to try once more."
+                .body(ghostex_i18n::tr_args(
+                    "{name} didn't save it. Change it again to try once more.",
+                    &[("name", &name)],
                 ))
                 .detail(Some(error))
                 .render(p),
@@ -225,7 +229,13 @@ impl VoiceAgentTab {
         if let Some(section) = settings_section(
             p,
             "Provider and voice",
-            Some(format!("Calls to the voice agent on {name} use these settings.").into()),
+            Some(
+                ghostex_i18n::tr_args(
+                    "Calls to the voice agent on {name} use these settings.",
+                    &[("name", &name)],
+                )
+                .into(),
+            ),
             None,
             rows,
         ) {
@@ -342,9 +352,7 @@ impl VoiceAgentTab {
             return Some(setting_row(
                 p,
                 PROVIDER,
-                RowSpec::new(title).description(format!(
-                    "Update Ghostex on {name} (Settings > Devices) to change its provider from here."
-                )),
+                RowSpec::new(title).description(ghostex_i18n::tr_args("Update Ghostex on {name} (Settings > Devices) to change its provider from here.", &[("name", &name)])),
                 None,
                 control,
                 cx,
@@ -375,29 +383,19 @@ impl VoiceAgentTab {
         if self.remote_busy {
             return;
         }
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
         self.remote_busy = true;
         self.remote_note = None;
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
-                    }
-                    page.remote_busy = false;
-                    if let Err(error) = result {
-                        page.remote_note = Some(error);
-                    }
-                    page.read_status(cx);
-                    cx.notify();
-                });
+            None,
+            |page, result, cx| {
+                page.remote_busy = false;
+                if let Err(error) = result {
+                    page.remote_note = Some(error);
+                }
+                page.read_status(cx);
             },
             cx,
         );

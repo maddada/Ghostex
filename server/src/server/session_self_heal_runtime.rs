@@ -1099,6 +1099,12 @@ async fn run_heal(state: &Arc<AppState>, due: &HealDue) -> HealOutcome {
             return HealOutcome::Cancelled;
         }
     }
+    // Read before the host was stopped, so it still says whether the user had pressed Stop.
+    let held = (state.clone(), session.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_chat_native_watch::host_died(&held.0, &held.1)
+    })
+    .await;
     let routed = super::zmx_http::handle_zmx_lifecycle_http(
         state,
         "/api/wakeSession".to_string(),

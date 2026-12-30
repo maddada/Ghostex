@@ -486,7 +486,10 @@ impl ShareManager {
         let mut films_left_out = 0;
         if let Some(page) = to_copy {
             films_left_out = page.films_left_out;
-            match self.add_copy(&saved, page.html, answerable).await {
+            match self
+                .add_copy(&saved, page.html, page.pictures, answerable)
+                .await
+            {
                 Ok(copy) => saved.copy = Some(copy),
                 Err(error) => {
                     self.answer_boxes.end(std::slice::from_ref(&saved.share_id));
@@ -515,6 +518,7 @@ impl ShareManager {
         &self,
         share: &SavedShare,
         html: String,
+        pictures: Vec<Vec<u8>>,
         answerable: bool,
     ) -> Result<SavedCopy, String> {
         let online = self.online.clone();
@@ -536,6 +540,7 @@ impl ShareManager {
                 share_id: &share.share_id,
                 title: &share.title,
                 html: &html,
+                pictures: &pictures,
                 until_ms: share.expires_at_ms,
                 passcode: share.passcode.as_deref(),
                 answer_key: &answer_key,

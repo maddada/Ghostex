@@ -179,7 +179,12 @@ impl ExtensionsTab {
             groups.push(card_group_with_note(
                 p,
                 tab.label(),
-                (!coming).then(|| SharedString::from(format!("{on} on"))),
+                (!coming).then(|| {
+                    SharedString::from(ghostex_i18n::tr_args(
+                        "{count} on",
+                        &[("count", &on.to_string())],
+                    ))
+                }),
                 first,
                 card_grid(cells, None, EXTENSION_LIST_COLUMNS),
             ));

@@ -25,8 +25,10 @@ use super::super::mac_permissions::{mac_permissions_listed, open_mac_permission}
 use super::RemoteTab;
 use super::style::*;
 use super::your_devices::Answer;
+#[cfg(not(ghostex_web))]
+use crate::app::helpers::gpui_macos_version;
 use ghostex_gx_protocol::mac_permissions::MacPermissionId;
-use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
+use ghostex_gx_protocol::remote_screen::{MacosVersion, RemoteScreenStatus, macos_privacy_names};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
@@ -50,7 +52,9 @@ const SHARE_CLIPBOARD: &str = "remoteScreenShareClipboard";
 const REVERSE_MOUSE: &str = "remoteScreenReverseMouseScroll";
 const REVERSE_TRACKPAD: &str = "remoteScreenReverseTrackpadScroll";
 /// The always allowed devices, for their skeletons (`SettingsStore::skeleton_rows`).
-const ALLOWED: &str = "remote screen/allowed";
+pub(super) const ALLOWED: &str = "remote screen/allowed";
+/// How many permissions macOS didn't give, for the lines under Permissions while they are to come.
+pub(super) const NOT_GIVEN: &str = "remote screen/permissions not given";
 
 /// What opening a window-linked to-do notification shows on the phone (`remoteScreenNotificationTarget`).
 const NOTIFICATION_TARGETS: [(&str, &str); 2] = [
@@ -151,21 +155,14 @@ impl RemoteTab {
                 }
                 if let Ok(status) = status {
                     this.remember_rows(ALLOWED, status.approved_devices.len(), cx);
+                    if let Some(given) = status.permissions {
+                        let given = [given.screen_recording, given.accessibility];
+                        let missing = given.iter().filter(|given| !**given).count();
+                        this.remember_rows(NOT_GIVEN, missing, cx);
+                    }
                     this.remote_screen.status = Some(status);
                     this.answered(Answer::Screen);
                     this.refresh_remote_screen_mic_if_shown(cx);
-                    // The preview binary's Remote screen states scroll to the row once its rows
-                    // are laid out (mod.rs `apply_preview_state`).
-                    if this
-                        .store
-                        .read(cx)
-                        .request()
-                        .preview_state
-                        .as_deref()
-                        .is_some_and(|state| state.starts_with("remote-screen"))
-                    {
-                        this.scroll_to("remoteScreen", cx);
-                    }
                 }
                 cx.notify();
             },
@@ -251,6 +248,7 @@ pub(super) fn status_to_keep(status: &RemoteScreenStatus) -> Option<RemoteScreen
         platform: status.platform.clone(),
         portal_token_saved: status.portal_token_saved,
         permissions: status.permissions,
+        macos_version: status.macos_version.clone(),
         approved_devices: status.approved_devices.clone(),
         ..Default::default()
     })
@@ -264,12 +262,15 @@ fn in_use_line(tab: &RemoteTab) -> Option<String> {
             .viewer_name
             .clone()
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "another device".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("another device").to_string());
         let others = (status.viewer_count as usize).saturating_sub(1);
         return Some(match others {
-            0 => format!("Shared with {primary}"),
-            1 => format!("Shared with {primary} and 1 other"),
-            n => format!("Shared with {primary} and {n} others"),
+            0 => ghostex_i18n::tr_args("Shared with {name}", &[("name", &primary)]),
+            1 => ghostex_i18n::tr_args("Shared with {name} and 1 other", &[("name", &primary)]),
+            n => ghostex_i18n::tr_args(
+                "Shared with {name} and {count} others",
+                &[("name", &primary), ("count", &n.to_string())],
+            ),
         });
     }
     status
@@ -587,7 +588,7 @@ fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(t.foreground))
-                .child(title),
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
         )
         .child(detail(t, line, true))
         .into_any_element()
@@ -647,17 +648,20 @@ fn capture_row(
             false,
         ),
         "linux-x11" => ("X11: the screen is captured directly.", "Ready", false),
-        "macos" => match status.permissions {
-            Some(permissions) => {
+        "macos" => {
+            if let Some(permissions) = status.permissions {
                 return Some(mac_permissions_row(tab, t, Some(permissions), cx));
             }
             // An older gxserver can't check.
-            None => (
-                "macOS asks for Screen & System Audio Recording and Accessibility (Device Control and Data Access on macOS 27), under System Settings > Privacy & Security.",
-                "Needs permission",
-                false,
-            ),
-        },
+            let names = macos_privacy_names(macos_here(tab));
+            let both = rows_in_words(&[names.screen_recording, names.accessibility])?;
+            let help = ghostex_i18n::tr_args(
+                "macOS asks for {permission}, under System Settings > Privacy & Security.",
+                &[("permission", &both)],
+            );
+            let value = value_text(t, "Needs permission").into_any_element();
+            return Some(info_row(t, ID, TITLE, help, value));
+        }
         "windows" => (DIRECTLY, "Ready", false),
         _ => ("This computer can share its screen.", "Ready", false),
     };
@@ -682,6 +686,84 @@ fn capture_row(
     Some(info_row(t, ID, TITLE, help, value))
 }
 
+/// The macOS of the computer whose page this is. Before its first answer the app knows its own.
+fn macos_here(tab: &RemoteTab) -> Option<MacosVersion> {
+    let status = tab.remote_screen.status.as_ref();
+    status
+        .and_then(|status| MacosVersion::parse(status.macos_version.as_deref()?))
+        .or_else(gpui_macos_version)
+}
+
+/// A browser can't read it.
+#[cfg(ghostex_web)]
+fn gpui_macos_version() -> Option<MacosVersion> {
+    None
+}
+
+/// Rows of Privacy & Security in the app's language; `None` without any.
+fn rows_in_words(rows: &[&str]) -> Option<String> {
+    let (last, first) = rows.split_last()?;
+    let last = ghostex_i18n::tr(last);
+    Some(match first {
+        [] => last.to_string(),
+        [first, ..] => {
+            let first = ghostex_i18n::tr(first);
+            ghostex_i18n::tr_args("{a} and {b}", &[("a", first), ("b", last)])
+        }
+    })
+}
+
+/// The line beside another computer's Open screen while its macOS doesn't let GhostexScreen do
+/// everything, in the app's language.
+#[cfg(not(ghostex_web))]
+pub(crate) fn still_needs(
+    permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    macos: Option<MacosVersion>,
+    name: &str,
+) -> Option<String> {
+    let permission = rows_in_words(&permissions.missing_rows(macos))?;
+    let named = [("name", name), ("permission", permission.as_str())];
+    Some(if permissions.screen_recording {
+        ghostex_i18n::tr_args(
+            "{name} still needs {permission} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then you can see it but not control it.",
+            &named,
+        )
+    } else {
+        ghostex_i18n::tr_args(
+            "{name} still needs {permission} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then you can't see its screen.",
+            &named,
+        )
+    })
+}
+
+/// How the screen sharing part of this computer is doing, in the app's language.
+fn part_says(download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload) -> String {
+    use ghostex_gx_protocol::download_failure::DownloadFailureReason;
+    match download.phase.as_str() {
+        "downloading" => ghostex_i18n::tr_args(
+            "The screen sharing part is loading on this computer ({percent}%).",
+            &[("percent", &download.percent.unwrap_or(0).to_string())],
+        ),
+        "installing" => {
+            ghostex_i18n::tr("The screen sharing part is loading on this computer.").to_string()
+        }
+        "failed" => ghostex_i18n::tr_args(
+            "The screen sharing part didn't download on this computer. {reason}",
+            &[(
+                "reason",
+                ghostex_i18n::tr(
+                    DownloadFailureReason::from_code(download.reason.as_deref())
+                        .sentence_without_details(),
+                ),
+            )],
+        ),
+        _ => ghostex_i18n::tr(
+            "The screen sharing part loads on this computer the first time its screen is opened.",
+        )
+        .to_string(),
+    }
+}
+
 /// The part of Ghostex that shares the screen, while it is on its way or didn't come (it loads on
 /// first use: CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
 fn helper_part_row(
@@ -693,7 +775,7 @@ fn helper_part_row(
     let mark = part_mark(
         "remote-screen-helper-part",
         &PartMark {
-            says: download.line("this computer"),
+            says: part_says(download),
             failed: download.phase == "failed",
         },
         16.0,
@@ -720,16 +802,30 @@ fn mac_permissions_row(
     permissions: Option<ghostex_gx_protocol::remote_screen::RemoteScreenPermissions>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    let missing = permissions.and_then(|permissions| permissions.missing_words());
+    let comes = permissions.is_none();
+    let likely = permissions.unwrap_or_else(|| {
+        let missing = tab.store.read(cx).skeleton_rows(NOT_GIVEN, 0);
+        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+            screen_recording: missing < 2,
+            accessibility: missing < 1,
+        }
+    });
+    let missing = rows_in_words(&likely.missing_rows(macos_here(tab)));
     let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
-        Some(missing) => (
-            spec.hint(format!(
-                "macOS doesn't allow {missing} for GhostexScreen yet."
-            )),
-            value_text(t, "Not allowed"),
-        ),
-        None if permissions.is_none() => (spec, skeleton(&t.p, value_text(t, "Allowed"))),
+        Some(missing) => {
+            let hint = ghostex_i18n::tr_args(
+                "macOS doesn't allow {permission} for GhostexScreen yet.",
+                &[("permission", missing)],
+            );
+            let value = value_text(t, "Not allowed");
+            if comes {
+                (spec.hint_coming(hint), skeleton(&t.p, value))
+            } else {
+                (spec.hint(hint), value)
+            }
+        }
+        None if comes => (spec, skeleton(&t.p, value_text(t, "Allowed"))),
         None => (
             spec.description(
                 "macOS lets GhostexScreen record the screen and use the mouse and keyboard.",
@@ -753,7 +849,7 @@ fn mac_permissions_row(
     } else {
         // A web page of this Mac has no Permissions page; the steps open on the Mac itself.
         missing.is_some().then(|| {
-            row_button(
+            let button = row_button(
                 t,
                 "remote-screen-setup",
                 "Set up permissions",
@@ -762,7 +858,12 @@ fn mac_permissions_row(
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.ask_remote_screen_permission(cx),
                 cx,
-            )
+            );
+            if comes {
+                skeleton(&t.p, button).into_any_element()
+            } else {
+                button
+            }
         })
     };
     let end = h_flex()
@@ -849,7 +950,7 @@ fn approved_device_rows(
         rows.push(editor_row(
             &t.p,
             format!("remote-screen-device-{}", device.device_id),
-            RowSpec::new(on_screen(name)).dependent(),
+            RowSpec::named(on_screen(name)).dependent(),
             row_button(
                 t,
                 format!("remote-screen-remove-{}", device.device_id),

@@ -215,7 +215,10 @@ impl AgentsTab {
         let turn_off = settings_button_sized(
             p,
             "agents-tidy-turn-off",
-            format!("Turn off {count} unused agents"),
+            ghostex_i18n::tr_args(
+                "Turn off {count} unused agents",
+                &[("count", &count.to_string())],
+            ),
             None,
             ButtonVariant::Default,
             ButtonSize::Sm,
@@ -260,9 +263,7 @@ impl AgentsTab {
                             div()
                                 .text_size(px(13.5))
                                 .text_color(hsla(p.foreground))
-                                .child(format!(
-                                    "You have {on} agents turned on, and {count} of them were never used here"
-                                )),
+                                .child(ghostex_i18n::tr_args("You have {on} agents turned on, and {count} of them were never used here", &[("on", &on.to_string()), ("count", &count.to_string())])),
                         )
                         .child(
                             div()

@@ -244,10 +244,13 @@ impl NativeChatView {
                         .and_then(|v| v.as_string())
                         .unwrap_or_default()
                 };
-                let seen_only = js_sys::Reflect::get(&data, &JsValue::from_str("seenOnly"))
-                    .ok()
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
+                let get_flag = |key: &str| {
+                    js_sys::Reflect::get(&data, &JsValue::from_str(key))
+                        .ok()
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                };
+                let seen_only = get_flag("seenOnly");
                 let phase = get_str("phase");
                 let page_id = get_str("pageId");
                 let error = get_str("error");
@@ -282,6 +285,7 @@ impl NativeChatView {
                         "type": "pageSubmitSettled",
                         "pageId": page_id,
                         "seenOnly": seen_only,
+                        "leftOpen": get_flag("leftOpen"),
                     }),
                     "failed" => json!({
                         "type": "pageSubmitFailed",
@@ -296,7 +300,19 @@ impl NativeChatView {
             self.board.catch_up_page._submit_closure = Some(closure);
             self.board.catch_up_page._submit_task = Some(cx.spawn(async move |this, cx| {
                 while let Some(action) = rx.next().await {
-                    if this.update(cx, |chat, cx| chat.invoke(action, cx)).is_err() {
+                    let sent = matches!(
+                        action["type"].as_str(),
+                        Some("pageSubmitPending" | "pageChangePending")
+                    );
+                    let told = this.update(cx, |chat, cx| {
+                        // As on the desktop (`catch_up_page_answered`): the card goes on, also when
+                        // the page in it had moved on to a newer version than the card is for.
+                        if sent {
+                            chat.invoke(json!({ "type": "inboxCatchUp", "op": "sent" }), cx);
+                        }
+                        chat.invoke(action, cx)
+                    });
+                    if told.is_err() {
                         break;
                     }
                 }

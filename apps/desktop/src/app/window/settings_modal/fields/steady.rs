@@ -43,11 +43,13 @@ pub(crate) enum RoomSide {
 /// because the others are laid out for real and only never drawn. With `shown` empty the place
 /// stays empty.
 pub(crate) fn room_for(side: RoomSide, shown: Option<AnyElement>, others: Vec<AnyElement>) -> Div {
-    let cell = || {
+    let cell = |content: AnyElement| {
         let cell = div().col_start(1).row_start(1).min_w_0().flex();
         match side {
-            RoomSide::Start => cell.items_start(),
-            RoomSide::End => cell.items_center().justify_end(),
+            // In a flex cell a text is never narrower than its one line, unless what holds it may be:
+            // without that a text of two lines got the room of one.
+            RoomSide::Start => (cell.items_start()).child(div().w_full().min_w_0().child(content)),
+            RoomSide::End => cell.items_center().justify_end().child(content),
         }
     };
     div()
@@ -59,9 +61,9 @@ pub(crate) fn room_for(side: RoomSide, shown: Option<AnyElement>, others: Vec<An
             others
                 .into_iter()
                 .enumerate()
-                .map(|(index, other)| cell().child(Unseen { index, of: other })),
+                .map(|(index, other)| cell(Unseen { index, of: other }.into_any_element())),
         )
-        .children(shown.map(|shown| cell().child(shown)))
+        .children(shown.map(cell))
 }
 
 /// Takes the room of `element` and draws nothing: no click, no Tab stop, nothing for a screen

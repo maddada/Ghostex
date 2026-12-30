@@ -532,9 +532,9 @@ impl MediaGenTab {
             return;
         };
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder(service.placeholder)
+            InputState::new(window, cx).masked(true).placeholder(
+                crate::app::window::native_modal_kit::tr_text(service.placeholder),
+            )
         });
         let enter = cx.subscribe_in(
             &input,
@@ -756,7 +756,7 @@ pub(super) fn quiet(p: &SettingsPalette, text: String) -> Div {
         .text_size(px(13.0))
         .line_height(px(18.2))
         .text_color(hsla(p.muted))
-        .child(text)
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 pub(super) fn problem(p: &SettingsPalette, text: String) -> Div {

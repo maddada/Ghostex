@@ -216,7 +216,7 @@ fn a_command_of_an_ended_session_never_speaks_as_the_user() {
     );
     fs::write(&empty, "").unwrap();
     fs::write(&closed, SESSION).unwrap();
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o0)).unwrap();
     symlink(computer.home().join("state/gxserver/auth/token"), &owners).unwrap();
     fs::write(&marker, IN_FILE).unwrap();
     // SAFETY: only reads this process's user id; root opens every file.

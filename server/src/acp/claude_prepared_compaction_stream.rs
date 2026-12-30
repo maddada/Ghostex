@@ -824,6 +824,10 @@ fn cut_index_meta(entries: &[RowMeta], chain: &[usize]) -> Option<usize> {
     let mut open: HashSet<&str> = HashSet::new();
     let mut read = 0usize;
     let mut cut: Option<usize> = None;
+    // The last result of a message with several calls, and that message, until the next message
+    // shows that no more of its calls follow.
+    let mut group_end: Option<(usize, Option<&str>)> = None;
+    let mut calls_message: Option<&str> = None;
     for &at in chain {
         while read <= at {
             let seen = &entries[read];
@@ -846,6 +850,20 @@ fn cut_index_meta(entries: &[RowMeta], chain: &[usize]) -> Option<usize> {
             }
         }
         let entry = &entries[at];
+        if let Some(id) = entry.assistant_message_id() {
+            if let Some((end, _)) = group_end.take_if(|(_, message)| *message != Some(id)) {
+                // `open` has this entry's own calls already; one of an earlier message left
+                // without its result means that message is not whole at `end`.
+                let own = calls_of.get(id);
+                let left = |call: &&str| {
+                    !answered.contains(call) && own.is_none_or(|own| !own.contains(call))
+                };
+                if !open.iter().any(left) {
+                    cut = Some(end);
+                }
+            }
+            calls_message = Some(id);
+        }
         open.extend(
             entry
                 .message
@@ -855,14 +873,22 @@ fn cut_index_meta(entries: &[RowMeta], chain: &[usize]) -> Option<usize> {
                 .map(String::as_str),
         );
         open.retain(|id| !answered.contains(id));
+        if !open.is_empty() {
+            group_end = None;
+        }
         let parallel_result = entry
             .message
             .content
             .tool_result_ids
             .iter()
             .any(|id| parallel_calls.contains(id.as_str()));
-        if open.is_empty() && entry.is_completed_entry() && !parallel_result {
-            cut = Some(at);
+        if open.is_empty() && entry.is_completed_entry() {
+            if parallel_result {
+                group_end = Some((at, calls_message));
+            } else {
+                cut = Some(at);
+                group_end = None;
+            }
         }
     }
     let cut_index = cut?;

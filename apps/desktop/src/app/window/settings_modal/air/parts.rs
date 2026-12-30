@@ -127,7 +127,7 @@ pub(crate) fn air_small(p: &SettingsPalette, text: impl Into<SharedString>) -> D
         .text_size(px(12.5))
         .line_height(px(18.0))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
 }
 
 /// The sentence at the top of a page.

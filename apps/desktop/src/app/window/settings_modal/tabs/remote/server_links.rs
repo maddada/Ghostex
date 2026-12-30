@@ -127,15 +127,23 @@ fn row_detail(row: &LinkRow) -> String {
                 )
             } else {
                 format!(
-                    "Press Approve on {} if it shows these words. {}",
-                    row.name,
+                    "{} {}",
+                    ghostex_i18n::tr_args(
+                        "Press Approve on {name} if it shows these words.",
+                        &[("name", &row.name)]
+                    ),
                     older_there(&row.name)
                 )
             }
         }
-        "ended" => format!(
-            "Not linked: {}",
-            row.error.clone().unwrap_or_else(|| "it ended.".to_string())
+        "ended" => ghostex_i18n::tr_args(
+            "Not linked: {reason}",
+            &[(
+                "reason",
+                row.error
+                    .as_deref()
+                    .unwrap_or(ghostex_i18n::tr("it ended.")),
+            )],
         ),
         _ if !row.agent_access => "Agents off".to_string(),
         _ => match (row.outgoing, row.incoming) {
@@ -277,8 +285,9 @@ fn link_rows(
 }
 
 fn links_help(computer_name: &str) -> String {
-    format!(
-        "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers."
+    ghostex_i18n::tr_args(
+        "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers.",
+        &[("computer_name", &computer_name)],
     )
 }
 
@@ -301,7 +310,15 @@ pub(super) fn server_links_section(
     } else {
         // Nothing where there was none the last time.
         let count = tab.store.read(cx).skeleton_rows(LINKED, 0);
-        let likely = read_rows(&json!({ "links": [{ "state": "linked" }] }));
+        let likely = read_rows(&json!({
+            "links": [{
+                "serverId": "waiting",
+                "name": "Computer",
+                "state": "linked",
+                "outgoing": true,
+                "incoming": true
+            }]
+        }));
         likely
             .iter()
             .cycle()
@@ -320,7 +337,7 @@ pub(super) fn server_links_section(
     devices_section(
         t,
         "Paired computers",
-        Some(links_help("this computer").into()),
+        Some(links_help(ghostex_i18n::tr("this computer")).into()),
         None,
         rows,
     )

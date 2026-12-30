@@ -45,7 +45,8 @@ fn remote_subtitle(state: &CliState) -> String {
             ghostex_i18n::tr_args("{version} is out", &[("version", latest)])
         ));
     } else if state.update_checking {
-        text.push_str(" · checking for updates…");
+        text.push_str(" · ");
+        text.push_str(ghostex_i18n::tr("checking for updates…"));
     }
     text
 }
@@ -132,7 +133,8 @@ impl AgentsTab {
         {
             self.ensure_memory_status(cx);
             if self.memory_warning(memory_agent) {
-                note.push_str(" · Memory is on");
+                note.push_str(" · ");
+                note.push_str(ghostex_i18n::tr("Memory is on"));
             }
         }
         let main = self.agent_row_name(

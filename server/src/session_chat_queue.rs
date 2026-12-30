@@ -766,12 +766,7 @@ pub fn handle_session_chat_queue_endpoint(
                 set_prompt_paused(&transaction, &project_id, &session_id, &prompt.id, true)?;
             }
             if kept_for_later {
-                transaction
-                    .execute(
-                        "UPDATE session_chat_queued_prompts SET comesBack = 1 WHERE promptId = ?1",
-                        params![prompt.id],
-                    )
-                    .map_err(sql_error)?;
+                set_prompt_comes_back(&transaction, &prompt.id)?;
             }
             let edited_suggestion = suggestions.is_some()
                 && !startup_send
@@ -890,6 +885,7 @@ pub fn handle_session_chat_queue_endpoint(
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
             crate::session_chat_queue_attachments::remove(paths, &prompt_id);
+            crate::visual_pages::note_card_request_removed(paths, &prompt.text);
             let mut value = snapshot_value(&snapshot);
             insert_prompt(&mut value, &prompt);
             (value, true)
@@ -2532,6 +2528,20 @@ pub(crate) fn set_prompt_paused(
     })
 }
 
+/// Marks a paused row as words kept aside while tapping answers, so it returns to the chat box
+/// once the answers are sent. Call after `set_prompt_paused(..., true)` in the same transaction.
+pub(crate) fn set_prompt_comes_back(
+    db: &Connection,
+    prompt_id: &str,
+) -> Result<(), DomainStateError> {
+    db.execute(
+        "UPDATE session_chat_queued_prompts SET comesBack = 1 WHERE promptId = ?1",
+        params![prompt_id],
+    )
+    .map(|_| ())
+    .map_err(sql_error)
+}
+
 /// Pauses every unpaused `queued` prompt for `(project_id, session_id)` (used when a detached
 /// rewind fails after returning in-progress). Deliberately leaves `sending` rows untouched so a
 /// message already being handed over is never shown as paused while still going out; any `sending`
@@ -3064,10 +3074,30 @@ pub(crate) fn drop_queued_prompt(
     session_id: &str,
     prompt_id: &str,
 ) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "queued")
+}
+
+/// Deletes a row the chat did not take ("Not sent"), because what it said is sent anew.
+pub(crate) fn drop_failed_prompt(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "failed")
+}
+
+fn drop_prompt_in(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+    state: &str,
+) -> bool {
     let dropped = open_gxserver_database(paths).is_ok_and(|db| {
         with_write_tx(&db, |db| {
             let ok = read_prompt(db, project_id, session_id, prompt_id)
-                .is_ok_and(|prompt| prompt.state == "queued")
+                .is_ok_and(|prompt| prompt.state == state)
                 && remove_prompt(db, project_id, session_id, prompt_id).is_ok();
             Ok(ok)
         })
@@ -3218,6 +3248,83 @@ pub(crate) fn hold_queued_prompt_for_wake(
             Ok(changed > 0)
         })
         .unwrap_or(false)
+    })
+}
+
+/// Fast check for whether a session currently has any `failed` row in its prompt queue.
+pub(crate) fn has_failed_prompts_in(db: &Connection, project_id: &str, session_id: &str) -> bool {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND state = 'failed')",
+        params![project_id, session_id],
+        |row| row.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
+/// Moves a `failed` prompt back to `queued` with `errorMessage = NULL` (used when a session wakes
+/// or recovers after a wake failure). Returns `true` only if the row was still `failed`.
+pub(crate) fn requeue_failed_prompt_in(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<bool, DomainStateError> {
+    with_write_tx(db, |db| {
+        let is_failed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed')",
+                params![prompt_id, project_id, session_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !is_failed {
+            return Ok(false);
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)? as i64;
+        let changed = db
+            .execute(
+                r#"
+                UPDATE session_chat_queued_prompts
+                SET state = 'queued',
+                    errorMessage = NULL,
+                    updatedAt = ?4,
+                    version = ?5
+                WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed'
+                "#,
+                params![prompt_id, project_id, session_id, now_iso(), next_version],
+            )
+            .map_err(sql_error)?;
+        Ok(changed > 0)
+    })
+}
+
+/// Deletes a `failed` prompt (used when a session recovers and drops a stale automatic report or
+/// obsolete delivery notice). Returns `true` only if the row was still `failed`.
+pub(crate) fn delete_failed_prompt_in(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<bool, DomainStateError> {
+    with_write_tx(db, |db| {
+        let is_failed: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed')",
+                params![prompt_id, project_id, session_id],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if !is_failed {
+            return Ok(false);
+        }
+        bump_queue_version(db, project_id, session_id)?;
+        let changed = db
+            .execute(
+                "DELETE FROM session_chat_queued_prompts WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'failed'",
+                params![prompt_id, project_id, session_id],
+            )
+            .map_err(sql_error)?;
+        Ok(changed > 0)
     })
 }
 

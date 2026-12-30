@@ -23,7 +23,7 @@ use super::data::{Account, AccountsState};
 use super::hub_wizard::step_label;
 use super::long_token::day;
 use super::widgets::{account_badge, account_text};
-use super::year_state::{KEEP_NONE, Step, is_ready, year_use};
+use super::year_state::{KEEP_NONE, Step, is_ready, year_card, year_use};
 use super::{AccountsTab, Pane};
 use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
@@ -339,14 +339,16 @@ impl AccountsTab {
         settings_section(p, "", None, None, vec![row]).map(IntoElement::into_any_element)
     }
 
-    /// The card that stands now offers one-year sign-ins; else it says how they stand.
-    pub(super) fn year_is_offered(&self, data: &AccountsState) -> bool {
-        let running = (self.year.answer.as_ref()).is_none_or(|answer| answer.current.is_some());
-        let new = |account: Account| {
-            let state = self.year.state(&account.id());
-            state != YearAccountState::Ended && !is_ready(&state)
-        };
-        !running && self.year_accounts(data).into_iter().all(new)
+    /// Which card [`Self::render_year_card`] draws by the last answer; `None` without one.
+    pub(super) fn year_card_now(&self, data: &AccountsState) -> Option<usize> {
+        let answer = self.year.answer.as_ref()?;
+        let accounts = self.year_accounts(data);
+        let states = accounts
+            .iter()
+            .map(|account| self.year.state(&account.id()));
+        let states: Vec<YearAccountState> = states.collect();
+        let started = answer.current.is_some();
+        Some(year_card(started, answer.hidden, &states))
     }
 
     /// The card above the Claude accounts before its answer, in the size of the one it was the last
