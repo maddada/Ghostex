@@ -30,6 +30,7 @@ pub(crate) mod extension_panel;
 #[cfg(not(ghostex_web))]
 pub(crate) mod flow;
 pub(crate) mod focus_order;
+mod fold_all;
 pub(crate) mod folder_mark;
 mod gbots_departments;
 mod gbots_main_card;

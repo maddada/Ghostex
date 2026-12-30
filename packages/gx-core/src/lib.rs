@@ -280,7 +280,7 @@ pub use crate::sidebar_menu::{
     COMMANDS_ACTION, EXPAND_ALL_ICON, GX_AIR_MESSAGE_TYPE, MENU_PANEL_DEV_SERVERS,
     MENU_PANEL_EXTENSIONS, MENU_PANEL_HELP, MENU_PANEL_MESSAGE_TYPE, MENU_PANEL_RESOURCES,
     NEW_COORDINATOR_ACTION, NEW_ORCHESTRATOR_BENEFITS, SHOW_ONLY_TAGGED_LABEL,
-    UNIFIED_TOGGLE_GROUPS_ACTION,
+    TOGGLE_PROJECTS_ACTION, UNIFIED_TOGGLE_GROUPS_ACTION,
 };
 /// The one session menu the sidebar row, the chat box ⋯ and the phone's menus all show, and the
 /// project menu built by the same rules (sidebar_menu/layout.rs).
