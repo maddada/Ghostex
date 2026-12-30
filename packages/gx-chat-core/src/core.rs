@@ -136,13 +136,16 @@ impl TickSnapshot {
         }
     }
 
-    /// True only when this tick fired at most an idle `TIMER_STALL`, emitted zero effects,
-    /// requested neither publish nor render, and left every clock-driven state field untouched.
+    /// True only when this tick fired at most an idle `TIMER_STALL`, emitted no effect but the
+    /// saved copy's write, requested neither publish nor render, and left every clock-driven state
+    /// field untouched.
     fn is_noop(&self, core: &ChatCore, effects: &[Effect]) -> bool {
         let state = &core.state;
         let published_now_ms = core.published_context.now_millis();
         !self.hidden_rebuild_owed
-            && effects.is_empty()
+            && effects
+                .iter()
+                .all(|effect| matches!(effect, Effect::WriteRetainedSnapshot { .. }))
             && state.read_aloud.outbox.is_empty()
             && !state.core.publish_requested
             && !state.core.render_requested
@@ -280,7 +283,8 @@ impl ChatCore {
         self.next_wake_ms_at(self.context.now_ms)
     }
 
-    /// The earliest of the timers and a hidden chat's held-back rebuild, measured at `now_ms`.
+    /// The earliest of the timers, a hidden chat's held-back rebuild and the saved copy's write,
+    /// measured at `now_ms`.
     fn next_wake_ms_at(&self, now_ms: f64) -> Option<u64> {
         let timers = self.state.core.next_wake_ms(now_ms);
         // Rounded up, so the wake never lands before the rebuild is due and re-arms for nothing.
@@ -288,10 +292,14 @@ impl ChatCore {
             .hidden_rebuild
             .owed_at_ms
             .map(|due| (due - now_ms).max(0.0).ceil() as u64);
-        match (timers, rebuild) {
-            (Some(timers), Some(rebuild)) => Some(timers.min(rebuild)),
-            (timers, rebuild) => timers.or(rebuild),
-        }
+        // The saved copy's debounce. Without a wake it was written by whatever event came next, and
+        // a chat that went quiet after loading has none.
+        let save = self
+            .state
+            .messages
+            .persist_due_ms
+            .map(|due| (due - now_ms).max(0.0).ceil() as u64);
+        [timers, rebuild, save].into_iter().flatten().min()
     }
 
     /// Whether this turn's rebuild waits: the chat is hidden, it has published before, and its
