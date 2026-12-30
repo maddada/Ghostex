@@ -282,6 +282,11 @@ export type GxserverSleepTrigger = 'automatic' | 'user';
 
 export interface GxserverSleepSessionParams extends GxserverSessionLifecycleParams {
   sleepTrigger?: GxserverSleepTrigger;
+  /*
+  For this many seconds (at most 600) a message waiting in the chat does not wake
+  it. A downgrade asks for it; see server/src/session_chat_queue_hold.rs.
+  */
+  holdQueueSeconds?: number;
 }
 
 export interface GxserverSleepSessionResult {

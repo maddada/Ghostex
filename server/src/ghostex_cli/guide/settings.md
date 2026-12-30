@@ -423,6 +423,10 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 ### Up to date
 
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.
+### This version
+
+- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog. The same window opens from the blue What's New button that is right of the Update button after an update, until you click it once.
+- **Downgrade** `updatesDowngrade` (Settings UI row without a settings key; use `ghostex settings open`): Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.
 ### Release notes
 
 - **Release notes on GitHub** `updatesReleaseNotes` (Settings UI row without a settings key; use `ghostex settings open`): Opens the GitHub page where every version of Ghostex lists what changed (Open GitHub).

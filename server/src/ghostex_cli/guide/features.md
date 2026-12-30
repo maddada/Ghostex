@@ -729,16 +729,25 @@ A much simpler outside for the same Ghostex window: your projects with their coo
 
 Unified updater for Ghostex, remote computers' Ghostex, enabled agent CLIs, Claude/Codex Swap, Cua Driver, SpaceO, installed tools, Hex, extensions, `code-server`, CEF runtime, and the Easy Connect helper.
 
-- **Open / enable**: **Settings > Updates** (`ghostex settings open --tab updates`) or the header down-arrow update button.
+- **Open / enable**: **Settings > Updates** (`ghostex settings open --tab updates`) or the down-arrow update button that shows while an update is waiting: in the header in Classic; in Flow at the top right of the pane you are in, left of its three dots (no pane shows it while a full page such as the Inbox is open).
 - **Key capabilities**: Per-category check intervals (`updatesCheckGhostex|Agents|Tools|Extensions`), **Download proxy** (`downloadProxy`, `downloadProxyUrl`), **Machine picker** + **Update all machines**, **Not installed** one-click installer list, **Update all** (restarts updated agents into the same chat once idle; Ghostex updates last without stopping agents), per-card **Auto-update** (off by default), and Linux package-manager agent updates (`pacman`/`apt`/`dnf`, plus **Switch, no more passwords** / `ghostex agent-cli switch-install <agent>`).
 - **CLI & settings**: `ghostex app-update status|check|install|auto|restart`, `ghostex agent-cli update|switch-install <agent>`. Settings: `updatesCheck*`, `downloadProxy`, `downloadProxyUrl`.
 - **Gotchas**:
   - Disabled agents and Hex are never auto-updated or installed by **Update all**.
   - On Linux, system-package agents have no Auto-update switch until switched to the home-folder installer.
 
-### Go back to the version you had
+### What's New
 
-Ghostex keeps the previous version on self-updates so **Settings > Updates > Go back** reverts cleanly without losing chats, projects, or settings (also offered automatically if a new version crashes twice on day one). Releases with irreversible data changes do not offer Go back; deb/rpm installs show the exact downgrade command.
+After an update of Ghostex, a blue **What's New** button is right of the Update button's place in the bar of the pane you are in (only its icon in a narrow one) until you click it once. It opens a window with pictures (arrow keys go left and right, a click makes one bigger), a short summary, and **Full changelog**. A release with only fixes shows its changelog. **Settings > Updates > What's New** opens it any time. The pictures need internet; the text doesn't.
+
+### Downgrade: go back to an older version
+
+**Downgrade…** is the last line of What's New, and in **Settings > Updates**. First say what went wrong (required; screenshots and a GitHub username are optional): it goes out at once and becomes a public issue on Ghostex's GitHub, without folders, chats or the computer's name. **Collect details with AI to help the developer** starts an agent that looks for the cause and asks in its chat before it adds what it found. Without a connection the report is kept and goes out later, and **Downgrade anyway** goes on. Then pick one of the five versions before this one. Ghostex downloads and checks it, copies your data, and restarts by itself; chats and projects stay. Terminals keep running. Going from 15.1 or newer to a version before 15.1, running Native chats go to sleep and wake when you write in them. The version you left doesn't come back by itself; the next newer one comes as usual.
+
+- Older versions don't have the fixes that came later, including safety fixes.
+- A version that can't be used says why (**Needs internet**, **Not enough free space**, or that it could start a moved chat twice: 14.2.0 and older).
+- deb, rpm and Arch installs show the command to run; other Linux installs open the version's download page.
+- If a new version crashes twice on its first day, Ghostex offers the version before by itself.
 
 ---
 

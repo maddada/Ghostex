@@ -14,6 +14,7 @@ use crate::app::helpers::titlebar::chrome_colors::*;
 pub(crate) fn paint_titlebar_update_progress_ring(
     bounds: Bounds<Pixels>,
     progress: Option<f64>,
+    scale: f32,
     window: &mut Window,
 ) {
     let share = match progress {
@@ -38,8 +39,8 @@ pub(crate) fn paint_titlebar_update_progress_ring(
     };
     paint_progress_ring(
         bounds,
-        TITLEBAR_UPDATE_PROGRESS_RING_RADIUS,
-        TITLEBAR_UPDATE_PROGRESS_RING_STROKE,
+        TITLEBAR_UPDATE_PROGRESS_RING_RADIUS * scale,
+        TITLEBAR_UPDATE_PROGRESS_RING_STROKE * scale,
         share,
         titlebar_update_progress_track_color(),
         titlebar_active_text_color(),

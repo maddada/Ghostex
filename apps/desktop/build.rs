@@ -1,3 +1,4 @@
+use sha2::{Digest as _, Sha256};
 use std::{
     env,
     fmt::Write as _,
@@ -1054,6 +1055,100 @@ fn marketing_version() -> (String, bool) {
     (version, false)
 }
 
+/// How many versions' changelogs a build carries, for whoever skipped some.
+const WHATS_NEW_CHANGELOGS: usize = 12;
+/// How many releases with pictures of their own it knows.
+const WHATS_NEW_RELEASES: usize = 4;
+
+/// Writes `whats_new_changelog.md` and `whats_new_releases.json` for src/whats_new/: the newest
+/// versions' parts of CHANGELOG.md, and the newest `whats-new/<version>/whats-new.json` files with
+/// the checksum of each picture beside them.
+fn embed_whats_new(version: &str, stamped: bool) {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let changelog_path = manifest_dir.join("../../CHANGELOG.md");
+    let releases_dir = manifest_dir.join("../../whats-new");
+    println!("cargo:rerun-if-changed={}", releases_dir.display());
+    // Nearly every change adds a line to the changelog, and a new one here recompiles the whole
+    // crate: a build that is no release keeps the text it has until something else runs this.
+    if stamped {
+        println!("cargo:rerun-if-changed={}", changelog_path.display());
+    }
+    let changelog = fs::read_to_string(&changelog_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", changelog_path.display()))
+        .replace("\r\n", "\n");
+    let own = format!("\n## {version}");
+    let named = changelog
+        .match_indices(&own)
+        .any(|(at, _)| !changelog[at + own.len()..].starts_with(|c: char| c.is_ascii_digit()));
+    // Until its release names it, this version's part is still called Unreleased.
+    let changelog = if named {
+        changelog
+    } else {
+        changelog.replacen("\n## Unreleased", &own, 1)
+    };
+    let mut newest = String::new();
+    for part in changelog
+        .split("\n## ")
+        .skip(1)
+        .filter(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+        .take(WHATS_NEW_CHANGELOGS)
+    {
+        writeln!(newest, "## {}\n", part.trim()).expect("write to String");
+    }
+    write_if_changed(&out_dir.join("whats_new_changelog.md"), newest.as_bytes());
+
+    let mut releases: Vec<(Vec<u64>, serde_json::Value)> = Vec::new();
+    for folder in fs::read_dir(&releases_dir).into_iter().flatten().flatten() {
+        let path = folder.path().join("whats-new.json");
+        let name = folder.file_name().to_string_lossy().into_owned();
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        println!("cargo:rerun-if-changed={}", path.display());
+        let number: Vec<u64> = name
+            .split('.')
+            .map_while(|part| part.parse().ok())
+            .collect();
+        assert!(
+            number.len() == 3,
+            "whats-new/{name} is not named after a version"
+        );
+        let mut release: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        release["version"] = name.into();
+        for picture in release["pictures"].as_array_mut().into_iter().flatten() {
+            let file = folder
+                .path()
+                .join(picture["file"].as_str().expect("a picture has a file"));
+            println!("cargo:rerun-if-changed={}", file.display());
+            let bytes =
+                fs::read(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            picture["sha256"] = Sha256::digest(&bytes)
+                .iter()
+                .fold(String::new(), |hex, byte| format!("{hex}{byte:02x}"))
+                .into();
+        }
+        releases.push((number, release));
+    }
+    releases.sort_by(|a, b| b.0.cmp(&a.0));
+    let releases: Vec<_> = releases
+        .into_iter()
+        .take(WHATS_NEW_RELEASES)
+        .map(|(_, release)| release)
+        .collect();
+    write_if_changed(
+        &out_dir.join("whats_new_releases.json"),
+        &serde_json::to_vec(&releases).expect("JSON"),
+    );
+}
+
+fn write_if_changed(path: &Path, bytes: &[u8]) {
+    if fs::read(path).ok().as_deref() != Some(bytes) {
+        fs::write(path, bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    }
+}
+
 /// The terminal font faces, in the order `register_gpui_terminal_engine_fonts`
 /// (src/terminal_gpui_engine.rs) registers them.
 const TERMINAL_FONT_FACES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
@@ -1171,6 +1266,7 @@ fn main() {
     println!("cargo:rustc-env=GHOSTEX_BUILD_COMMIT={commit}");
     emit_cef_component_version();
     compress_terminal_font_faces();
+    embed_whats_new(&version, stamped);
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let manifest_dir =

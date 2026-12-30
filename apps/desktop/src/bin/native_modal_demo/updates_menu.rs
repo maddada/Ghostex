@@ -190,7 +190,12 @@ impl Render for UpdatesMenuDemo {
                             .when(failed, |this| {
                                 this.bg(rows::update_button_failed_background())
                             })
-                            .child(rows::update_button_face(busy, failed, self.items.len())),
+                            .child(rows::update_button_face(
+                                busy,
+                                failed,
+                                self.items.len(),
+                                1.0,
+                            )),
                     )
                     .child(
                         div()

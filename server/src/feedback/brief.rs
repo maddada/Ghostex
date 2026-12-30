@@ -84,6 +84,7 @@ pub(super) fn save_screenshots(
 /// CDXC:Feedback 2026-12-11 DECISION:
 /// User (GitHub #1572, from a reporter whose agent stopped on an outdated build): "Remove the version gate that blocks some reporters". The agent's first step only mentions a newer version and carries on; it no longer stops and waits for the user to update or say go on. Supersedes, for the agent's steps only, the 2026-11-20 "update first" rule; the Send Bug / Feedback pop-up keeps its "Please update first" line, which never blocked Review or Start Agent (apps/desktop/src/app/window/feedback_modal/state.rs).
 pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathBuf]) -> String {
+    let gathering = gathering_steps(Some(username), report_folder);
     let report_folder = report_folder.display();
     let image_flags = images
         .iter()
@@ -97,16 +98,67 @@ pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathB
     format!(
         r#"What to do:
 1. Check the version. Run `ghostex app-update check`; its JSON says `updateAvailable` and `availableVersion` when a newer Ghostex than the installed `appVersion` is out. If one is, tell the user once "You're on <appVersion>; <availableVersion> is out, and updating may already fix this.", say they can update from Settings > Updates (or the Update button in the top bar), and carry on with the report without waiting: a bug in the version they run is worth reporting, so the version never holds the report back. Do not install it yourself. When the check says nothing is available, or cannot tell (an error, no network, `updateAvailable` missing), say nothing about it and go on.
-2. Read `ghostex guide` (the overview) and `ghostex guide features` for how the part of Ghostex they describe is meant to work, so the issue says what was expected.
-3. Gather what helps us fix it from this computer: the Ghostex version (`ghostex server status --json`), the operating system, the settings that touch this feature (`ghostex settings list`, `ghostex settings get <key>`), the recent gxserver and app logs around it (`ghostex logs --lines 200`, `ghostex logs --grep <text>`; for a chat message that did not send or a model change that failed, also `ghostex logs --file session-chat-send-failures.jsonl`, which holds the terminal screen Ghostex saw; for a remote screen that would not connect or could not be controlled, `ghostex logs --file remote-screen-connect.jsonl` and `ghostex logs --file remote-screen-helper.log` on the computer whose screen was opened), and the sessions involved (`ghostex sessions`).
-4. Debug it, and reproduce it where you can do that safely, to find what goes wrong and, if you can, why.
-5. Change nothing on this computer: do not change settings, files, projects or sessions, do not restart Ghostex or its background service, and do not install anything. The only files you write are your notes and the draft, in this report's folder: {report_folder}
-6. Keep private things out of the issue: no tokens, keys, passwords, cookies, email addresses or account names other than @{username}, and no contents of the user's own files. Shorten paths in their home folder to ~, and quote only the log lines that matter.
+{gathering}
 7. Draft the issue: a short title, and a body with What happened, What was expected, Steps to reproduce, What you found (Ghostex version, operating system, relevant settings, log excerpts) and the likely cause if you found one.
 {posting}
 9. Post it: write the body to a file in {report_folder}, then run
    ghostex feedback send --title "<title>" --body-file <file> --github-user {username}{image_flags}
    It adds "Reported by @{username}" at the top so GitHub tells them about the issue, and Ghostex adds a line with its version and the operating system. Run it with --dry-run first if you want to see exactly what will be sent. Then give the user the issue link it prints."#
+    )
+}
+
+/// Steps 2 to 6 of a report: reading, gathering, changing nothing and keeping private things out.
+fn gathering_steps(username: Option<&str>, report_folder: &Path) -> String {
+    let report_folder = report_folder.display();
+    let account = username.map_or(String::new(), |name| format!(" other than @{name}"));
+    format!(
+        r#"2. Read `ghostex guide` (the overview) and `ghostex guide features` for how the part of Ghostex they describe is meant to work, so the issue says what was expected.
+3. Gather what helps us fix it from this computer: the Ghostex version (`ghostex server status --json`), the operating system, the settings that touch this feature (`ghostex settings list`, `ghostex settings get <key>`), the recent gxserver and app logs around it (`ghostex logs --lines 200`, `ghostex logs --grep <text>`; for a chat message that did not send or a model change that failed, also `ghostex logs --file session-chat-send-failures.jsonl`, which holds the terminal screen Ghostex saw; for a remote screen that would not connect or could not be controlled, `ghostex logs --file remote-screen-connect.jsonl` and `ghostex logs --file remote-screen-helper.log` on the computer whose screen was opened), and the sessions involved (`ghostex sessions`).
+4. Debug it, and reproduce it where you can do that safely, to find what goes wrong and, if you can, why.
+5. Change nothing on this computer: do not change settings, files, projects or sessions, do not restart Ghostex or its background service, and do not install anything. The only files you write are your notes and the draft, in this report's folder: {report_folder}
+6. Keep private things out of the issue: no tokens, keys, passwords, cookies, email addresses or account names{account}, and no contents of the user's own files. Shorten paths in their home folder to ~, and quote only the log lines that matter."#
+    )
+}
+
+/// An issue that is on GitHub already.
+pub(super) struct FiledReport {
+    pub(super) number: u64,
+    pub(super) url: String,
+    /// The version the user goes back from because of it.
+    pub(super) version: String,
+}
+
+/// "What to do" for a report that is on GitHub already: what the agent finds goes under it.
+///
+/// CDXC:Feedback 2026-12-30 DECISION:
+/// User, of the report that comes before a downgrade, picked: "Nobody waits: the report goes out at once and the downgrade begins. What the agent finds is added to the report later. The agent must then live on through the restart". So the agent never files an issue here, and it is told that Ghostex restarts under it and that the version it finds may be the older one. It still shows what it wants to add and waits for a yes ([`ASKS_BEFORE_POSTING`]).
+pub(super) fn addition_steps(
+    filed: &FiledReport,
+    username: Option<&str>,
+    report_folder: &Path,
+) -> String {
+    let gathering = gathering_steps(username, report_folder);
+    let report_folder = report_folder.display();
+    let FiledReport {
+        number,
+        url,
+        version,
+    } = filed;
+    let user_flag = username.map_or(String::new(), |name| format!(" --github-user {name}"));
+    let posting = if ASKS_BEFORE_POSTING {
+        "8. Show the user here exactly what you want to add. Ask whether to add it, apply any changes they ask for, and add it only after they say yes."
+    } else {
+        "8. Add it when it is complete."
+    };
+    format!(
+        r#"What to do:
+1. Their report is on GitHub already, as issue #{number}: {url}. Do not file another one. The problem is in Ghostex {version}. Because of it they may go back to an older version right now, so Ghostex can restart while you work, and `ghostex server status` can then name the older version. Do not install any version yourself, and do not ask them to update.
+{gathering}
+7. Write down what you found, short: how to reproduce it, the likely cause if you found one, and the settings and log lines that show it. Leave out what they wrote themselves; the issue has it.
+{posting}
+9. Add it: write it to a file in {report_folder}, then run
+   ghostex feedback comment --issue {number} --body-file <file>{user_flag}
+   Then give the user the link it prints. When you found nothing that helps, say so here and add nothing."#
     )
 }
 
