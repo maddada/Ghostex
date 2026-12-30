@@ -21,6 +21,115 @@ const COMPACTION_MENU_TRIGGER: &str = "compaction-row-menu";
 const MENU_WIDTH: f32 = 230.0;
 
 impl NativeChatView {
+    /// The newest compaction, a thin line across the chat with its words and time in the middle;
+    /// how much smaller the chat got and why are its tooltip, and its ⋯ shows on hover. A change
+    /// made from the menu says what it did under the line, with Undo.
+    ///
+    /// CDXC:SessionChat 2026-12-30 DECISION:
+    /// User, of a coordinator's chat that showed nothing but "Compacted" cards, picking `center`: a compaction is a thin line, not a card. The words, the reason and the menu of 2026-12-23 (gx-chat-core `transcript/compaction.rs`) stay; the reason moves from under the row into the tooltip. The older ones fold (gx-chat-core `transcript/quiet_view.rs`).
+    pub(super) fn compaction_line(
+        &self,
+        id: &str,
+        suppressed: &Value,
+        time: &str,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let compaction = &suppressed["compaction"];
+        let label = ghostex_i18n::tr_sent(&text(suppressed, "label"));
+        let changed = compaction["undo"].is_object() || compaction["failed"] == true;
+        let statuses = suppressed["statuses"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let mut facts: Vec<String> = statuses
+            .iter()
+            .map(|status| text(status, "detail"))
+            .collect();
+        // Claude's own idle notice says how to turn it off in a second status.
+        facts.extend(statuses.iter().skip(1).map(|status| text(status, "label")));
+        if !changed {
+            facts.push(text(compaction, "note"));
+        }
+        let facts = facts
+            .into_iter()
+            .filter(|fact| !fact.is_empty())
+            .map(|fact| ghostex_i18n::tr_sent(&fact))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let rule = || div().h(px(1.0)).flex_1().min_w(px(12.0 * s)).bg(p.border);
+        let group = SharedString::from(format!("compaction-line:{id}"));
+        let line = div()
+            .id(group.clone())
+            .group(group.clone())
+            .role(gpui::Role::Status)
+            .aria_label(SharedString::from(format!("{label} {time}")))
+            .flex()
+            .items_center()
+            .w_full()
+            .min_w_0()
+            .gap(px(10.0 * s))
+            .text_size(px(12.5 * s))
+            .line_height(px(18.0 * s))
+            .text_color(p.muted)
+            .child(rule())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.find_label(&format!("compaction:{id}"), label)),
+            )
+            .when(!time.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_shrink_0()
+                        .ml(px(-6.0 * s))
+                        .child(time.to_string()),
+                )
+            })
+            .children(
+                self.compaction_menu_button(id, compaction, p, cx)
+                    .map(|menu| {
+                        div()
+                            .flex_shrink_0()
+                            .my(px(-3.0 * s))
+                            .opacity(0.0)
+                            .group_hover(group, |style| style.opacity(1.0))
+                            .child(menu)
+                    }),
+            )
+            .child(rule())
+            .when(!facts.is_empty(), |line| {
+                let facts = SharedString::from(facts);
+                line.tooltip(move |window, cx| {
+                    crate::app::screenshot_mode::tooltip(facts.clone()).build(window, cx)
+                })
+            });
+        let rows = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .child(line)
+            .children(
+                changed
+                    .then(|| self.compaction_note(id, compaction, p, cx))
+                    .flatten(),
+            );
+        if suppressed["expandable"] != true {
+            return rows.into_any_element();
+        }
+        self.expandable_status(
+            id,
+            "compaction",
+            rows,
+            text(suppressed, "text"),
+            suppressed["realText"].as_str(),
+            p,
+            cx,
+        )
+    }
+
     /// The ⋯ at the row's end, or nothing when there is nothing to turn off or open.
     pub(super) fn compaction_menu_button(
         &self,

@@ -304,6 +304,9 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
+    /// True while a row a thread sent renders under its "From" line (inbox_delivery_card.rs): the
+    /// line has the time, and an answered page takes one small row.
+    pub(super) delivered_row: bool,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -1076,6 +1079,7 @@ impl NativeChatView {
             hide_file_changes: false,
             quiet_steps: false,
             quiet_boxed: false,
+            delivered_row: false,
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,

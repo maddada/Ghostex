@@ -205,6 +205,34 @@ pub fn agent_cli_received_card(agent_id: &str, sender: &str) -> Value {
     crowned(card, false)
 }
 
+/// The parts of the "From <thread>" line over what a thread sent to the Inbox
+/// (`inbox_deliveries.rs`), which draws as the line over a message from it does. `gone`: the host's
+/// list no longer has the thread.
+pub(crate) fn sender_card(
+    title: &str,
+    session: Option<&crate::event::KnownSession>,
+    gone: bool,
+) -> Value {
+    let (agent_id, agent_name) = session.map_or(("", ""), |session| {
+        (session.agent_id.as_str(), session.agent_name.as_str())
+    });
+    let agent = agent_display_name(agent_id, agent_name);
+    let icon = agent_icon(agent_id, &agent);
+    let coordinator = session.is_some_and(|session| session.coordinator);
+    let target = session.map_or(Value::Null, |session| session_target(&session.global_ref));
+    let title = match js_trim(title) {
+        "" if agent.is_empty() => "another thread",
+        "" => &agent,
+        title => title,
+    };
+    json!({
+        "name": title,
+        "agentIcon": icon,
+        "coordinator": coordinator,
+        "pill": titled_pill("From", title, &icon, coordinator, &target, gone),
+    })
+}
+
 /// Writes `interAgentMessage.card` for a projected message from another agent. Run again whenever
 /// the transcript or the host's session list names the sender (`sent_message::resolve_recipients`).
 pub fn dress_received(message: &mut Value) {

@@ -1177,6 +1177,22 @@ fn dress_session_references(
     }
 }
 
+/// Names the thread of a row it sent to the Inbox (`inbox_deliveries.rs`).
+fn name_delivered(directory: &Names, hosts: &HostDirectory, message: &mut ProjectedMessage) {
+    use crate::transcript::inbox_deliveries::{name_sender, DELIVERED};
+    let Some(line) = message.get(DELIVERED).filter(|line| line.is_object()) else {
+        return;
+    };
+    let mut named = line.clone();
+    let found = directory.host(hosts, text(line, "reference"));
+    name_sender(&mut named, found, directory.hosts_loaded(hosts));
+    if named != *line {
+        if let Value::Object(fields) = Arc::make_mut(message) {
+            fields.insert(DELIVERED.to_string(), named);
+        }
+    }
+}
+
 /// Names one recipient: the session's title (the host's session list first, then its send's
 /// result, then the transcript), else its agent's name; a background agent is "<type> subagent".
 /// Empty when nothing names it, which the card reads as "another agent".
@@ -1436,6 +1452,7 @@ fn resolve_message(
         Some(false) => {}
     }
     dress_session_references(directory, hosts, message);
+    name_delivered(directory, hosts, message);
     let cards = message
         .get("sentMessages")
         .and_then(Value::as_array)

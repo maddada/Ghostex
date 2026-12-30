@@ -76,6 +76,12 @@ const TABLES: [Table; 7] = [
         left: &[],
         clocks: &[],
     },
+    Table {
+        name: "session_inbox_deliveries",
+        owner: ["projectId", "sessionId"],
+        left: &[],
+        clocks: &[],
+    },
 ];
 
 /// Tables that name a coordinator and don't go along as they are.
