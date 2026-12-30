@@ -24,7 +24,17 @@ async function send(lab: Lab, phone: Phone, sent: string[]): Promise<number | nu
   const from = Date.now();
   phone.tell('send', { text });
   const { at } = await phone.event('send', 10, from);
-  return after(phone, `inChat:${text}`, at);
+  let until = Date.now() + LIMIT * 1000;
+  let returned = false;
+  while (Date.now() < until) {
+    const report = await phone.maybe(`inChat:${text}`, 1, at);
+    if (report !== null) return report.at - at;
+    if (returned || !phone.reports.some((one) => one.event === 'returned' && String(one.text).includes(text))) continue;
+    // Back in the chat box nobody sends it again; ten more seconds show whether it went out all the same.
+    returned = true;
+    until = Math.min(until, Date.now() + 10_000);
+  }
+  return null;
 }
 
 /** The app starts from nothing: the list, then a tap on the chat as soon as the list is there, then a message. */
@@ -49,6 +59,15 @@ async function chatOpen(lab: Lab, phone: Phone): Promise<void> {
   phone.tell('open', { chat: lab.chat, marker: answer });
   await phone.event('chat.live', LIMIT);
   // The first burst after a connect is over.
+  await Bun.sleep(1500);
+}
+
+/** The Easy Connect tunnel has left the relay for a direct path, some seconds after its start, and the chat's data takes it. */
+async function goneDirect(phone: Phone): Promise<void> {
+  for (let tries = 0; !phone.tunnelIsDirect(); tries++) {
+    if (tries === 60) throw new Error(`Easy Connect found no direct path within 30 s; see ${phone.folder}/phone.bridge`);
+    await Bun.sleep(500);
+  }
   await Bun.sleep(1500);
 }
 
@@ -83,12 +102,13 @@ const away = (ms: number, dead: boolean, route: Route): Case => ({
 });
 
 /** Connected with one chat open; then a tap on the other, which this phone never showed before. */
-const otherChat = (title: string, spoil: (lab: Lab) => void): Case => ({
+const otherChat = (title: string, spoil: (lab: Lab, phone: Phone) => unknown, route: Route = 'tailscale', first: (lab: Lab) => void = () => undefined): Case => ({
   title,
-  route: 'tailscale',
+  route,
   async run(lab, phone, sent) {
+    first(lab);
     await chatOpen(lab, phone);
-    spoil(lab);
+    await spoil(lab, phone);
     const other = lab.computer.sessions[1]!;
     const answer = lab.marker('answer');
     lab.computer.appendAnswer(other, `Something new: ${answer}`);
@@ -177,9 +197,11 @@ const cases: Record<string, Case> = {
     route: 'tailscale',
     run: moveToCellular,
   },
-  '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect', route: 'easyConnect', run: moveToCellular },
+  '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect, still on the relay', route: 'easyConnect', run: moveToCellular },
+  '5d': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect with a direct path', route: 'easyConnect', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
   '5m': { title: 'Wi-Fi to mobile data with a chat open, four computers on the phone', route: 'fourComputers', run: moveToCellular },
-  '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only', route: 'easyConnectOnly', run: moveToCellular },
+  '5o': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, still on the relay', route: 'easyConnectOnly', run: moveToCellular },
+  '5od': { title: 'Wi-Fi to mobile data with a chat open, paired through Easy Connect only, with a direct path', route: 'easyConnectOnly', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, undefined, true) },
   '5s': { title: 'Wi-Fi to mobile data with a chat open, over Tailscale, which follows after 2 s', route: 'tailscale', run: (lab, phone, sent) => moveToCellular(lab, phone, sent, 2 * TAILSCALE_FOLLOWS_MS) },
   '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
     lab.wifi(phone, false);
@@ -224,6 +246,7 @@ const cases: Record<string, Case> = {
     },
   },
   '15': startWith('Cold start over Easy Connect, UDP packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280, true)),
+  '15d': otherChat('Another chat opened over Easy Connect with a direct path, UDP packets above 1280 bytes vanish', (_, phone) => goneDirect(phone), 'easyConnect', (lab) => lab.dropAbove(1280, true)),
   '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280, true)),
   '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280, false)),
   '16': otherChat('Another chat opened while connected', () => undefined),
@@ -243,8 +266,9 @@ const cases: Record<string, Case> = {
   '20': startWith("Cold start, the server's database locked by another program", 'tailscale', (lab) => lab.computer.databaseLocked(true)),
 };
 
-async function moveToCellular(lab: Lab, phone: Phone, sent: string[], tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS): Promise<Measures> {
+async function moveToCellular(lab: Lab, phone: Phone, sent: string[], tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS, direct = false): Promise<Measures> {
   await chatOpen(lab, phone);
+  if (direct) await goneDirect(phone);
   const from = Date.now();
   lab.toCellular(phone, tailscaleFollowsMs);
   const { title, answer } = lab.change();

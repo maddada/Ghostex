@@ -1,5 +1,5 @@
 /** One phone in the lab, from the outside: its processes, its data folder, and what it reported. */
-import { appendFileSync, cpSync, mkdirSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { LAB, type Built } from './build';
@@ -89,6 +89,11 @@ export class Phone {
     this.tell('state');
     await this.maybe('state', 3, asked);
     throw new Error(`No ${name} within ${seconds} s; see ${this.folder}/reports.jsonl`);
+  }
+
+  /** The bridge's own word (Tailscale's magicsock) that the tunnel left the relay. */
+  tunnelIsDirect(): boolean {
+    return readFileSync(join(this.folder, 'phone.bridge'), 'utf8').includes('now using');
   }
 
   /** Android stops an app in the background; a phone that is asleep runs nothing at all. */
