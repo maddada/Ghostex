@@ -22,6 +22,7 @@ pub(crate) mod current_chat;
 pub(crate) mod data;
 mod details_usage;
 mod editor;
+mod grok_page;
 mod guide;
 mod helper_tools;
 mod hub_setup;
@@ -126,6 +127,8 @@ pub(crate) struct AccountsTab {
     pending_reconnect: Option<String>,
     /// The ⋯ menu that is open (`menus.rs`).
     pub(crate) open_menu: Option<OpenMenu>,
+    /// Remove was pressed on a Grok Bot page login's own page and waits for the answer.
+    grok_login_remove: bool,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
     /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).
@@ -228,6 +231,8 @@ pub(crate) enum Pane {
     Hub(String),
     /// One account a hub pools (its row id), read only.
     HubAccount(String),
+    /// One login of the Grok Bot page (its id, `grok_page.rs`).
+    GrokLogin(String),
 }
 
 impl super::HoldsUnsavedInput for AccountsTab {
@@ -237,6 +242,7 @@ impl super::HoldsUnsavedInput for AccountsTab {
         self.editors.values().any(|draft| draft.remove)
             || self.long_tokens.holds_unsaved_input(cx)
             || self.helpers.confirm_uninstall.is_some()
+            || self.grok_login_remove
             || self.hub_drafts.values().any(|draft| draft.remove)
             || self.hub_drafts.get("new").is_some_and(|draft| {
                 !draft.client_key.is_empty() || !draft.management_key.is_empty()
@@ -323,6 +329,7 @@ impl AccountsTab {
             claude_ai_polling: false,
             pending_reconnect: None,
             open_menu: None,
+            grok_login_remove: false,
             usage_sign_in: None,
             antigravity_sign_in: None,
             antigravity_looked: None,
@@ -853,6 +860,7 @@ impl AccountsTab {
         &self,
         data: &data::AccountsState,
         providers: &[&str],
+        cx: &App,
     ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) | Pane::Token(id) => data.accounts().iter().any(|account| {
@@ -870,6 +878,7 @@ impl AccountsTab {
             Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
+            Pane::GrokLogin(id) => self.grok_login_exists(id, cx),
         };
         self.pane.clone().filter(exists)
     }
@@ -1159,7 +1168,7 @@ impl Render for AccountsTab {
         }
         let focused = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers))
+            .and_then(|data| self.effective_pane(data, providers, cx))
             .filter(|pane| !unread || to_come::stands_unread(pane));
         let view = self.view;
         // Opened on an account the sidebar doesn't show: its page's frame stands while it is read.

@@ -41,6 +41,8 @@
 //! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
 //! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
 //! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
+//! `accounts-bot-page` (the Grok Bot page's logins), `accounts-bot-login` (one's own page),
+//! `accounts-bot-login-remove` (its Remove asked),
 //! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`,
 //! `accounts-token` (a one-year sign-in's page), `accounts-token-row` (its row on the account's
 //! page), `accounts-guide`, `accounts-connect` (a sign-in in progress),
@@ -154,6 +156,13 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
         settings.insert(
             "settingsModalNavigation".into(),
             json!({ "activeTab": "accounts", "scrollTopByTab": { "accounts": 420 }, "version": 1 }),
+        );
+    }
+    if state.starts_with("accounts-bot-") {
+        settings.insert("grokWebHidden".into(), json!(false));
+        settings.insert(
+            "grokWebLogins".into(),
+            json!([{ "id": "default", "name": "Grok" }, { "id": "work", "name": "Work" }]),
         );
     }
     // The hub section sits under every provider's accounts, at the bottom of the list.

@@ -131,6 +131,10 @@ impl AccountsTab {
                         failed,
                     ));
             }
+            "accounts-bot-login" | "accounts-bot-login-remove" => {
+                self.pane = Some(Pane::GrokLogin("work".into()));
+                self.grok_login_remove = state == "accounts-bot-login-remove";
+            }
             "accounts-hubs" => self.pane = Some(Pane::Hub("hub-preview".into())),
             "accounts-hub-add-account" => {
                 self.pane = Some(Pane::Hub("hub-preview".into()));

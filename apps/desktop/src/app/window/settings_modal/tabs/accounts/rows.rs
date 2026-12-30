@@ -821,7 +821,7 @@ pub(super) fn overview_windows(account: &Account) -> Vec<UsageWindow> {
     }
 }
 
-fn row_frame(id: String) -> gpui::Stateful<Div> {
+pub(super) fn row_frame(id: String) -> gpui::Stateful<Div> {
     h_flex()
         .id(SharedString::from(id))
         .w_full()
@@ -905,7 +905,7 @@ fn lines_to_come(p: &SettingsPalette, index: usize) -> Div {
         .child(waiting_bar(p, 176.0, 16.0))
 }
 
-fn mark_box(mark: AnyElement) -> Div {
+pub(super) fn mark_box(mark: AnyElement) -> Div {
     div()
         .size(px(MARK))
         .flex_shrink_0()
@@ -925,13 +925,13 @@ fn account_icon(p: &SettingsPalette, account: &Account) -> AnyElement {
     }
 }
 
-fn actions(buttons: Vec<AnyElement>) -> Div {
+pub(super) fn actions(buttons: Vec<AnyElement>) -> Div {
     h_flex().flex_shrink_0().gap(px(8.0)).children(buttons)
 }
 
 /// A name over its quiet lines, each cut where the room ends. `ends` is the sign-in's end, drawn
 /// in the text colour when it is near.
-fn identity(
+pub(super) fn identity(
     p: &SettingsPalette,
     title: String,
     quiet: Option<String>,
