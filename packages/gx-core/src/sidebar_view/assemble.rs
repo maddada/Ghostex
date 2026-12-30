@@ -918,6 +918,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
         project_copies: Default::default(),
         merged_project_rows: Vec::new(),
         active_facts: Default::default(),
+        rows_wait_until_ms: None,
         show_all_projects_row: (empty_projects > 0).then_some(ShowAllProjectsRow {
             empty_projects,
             showing: input.ui.show_all_projects,

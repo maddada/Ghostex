@@ -882,6 +882,208 @@ mod tests {
         );
     }
 
+    /// Every row of the list, nested ones too, with the coordinator or opener it is under.
+    fn listed(
+        model: &mut SidebarViewModel,
+        core: &Core,
+        changes: &crate::ChangeSummary,
+        now_ms: u64,
+    ) -> Vec<(String, String)> {
+        model.update(core, &crate::SidebarInputs::default(), changes, now_ms);
+        let mut rows: Vec<(String, String)> = (model.view().groups.iter())
+            .flat_map(|group| &group.core.sessions)
+            .filter_map(|session| {
+                let parent = (session.row.coordinator_parent.as_ref())
+                    .map_or(String::new(), |parent| parent.session_id.clone());
+                Some((session.row.key.as_ref()?.session_id.clone(), parent))
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(row, parent)| (row.to_string(), parent.to_string()))
+            .collect()
+    }
+
+    fn delta(revision: u64, upsert: Option<Value>, remove: Option<&str>) -> String {
+        let mut delta = json!({ "projectId": "P1", "revision": revision });
+        if let Some(session) = upsert {
+            delta["type"] = json!("sessionUpdated");
+            delta["session"] = session;
+        }
+        if let Some(session_id) = remove {
+            delta["type"] = json!("sessionRemoved");
+            delta["sessionId"] = json!(session_id);
+        }
+        json!({
+            "type": "presentationDelta",
+            "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
+            "serverId": "local",
+            "revision": revision,
+            "delta": delta,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_worker_a_closing_coordinator_stood_in_for_waits_for_its_next_place() {
+        let subworker = session(
+            "subworker",
+            json!({ "isSubworker": true, "leadProjectId": "P1", "leadSessionId": "worker" }),
+        );
+        let start = || {
+            seed(vec![
+                session("coord", json!({ "coordinatorRole": "coordinator" })),
+                session("next", json!({ "coordinatorRole": "coordinator" })),
+                stand_in(json!({ "isLead": true })),
+                subworker.clone(),
+            ])
+        };
+        let coord = SessionKey::local("P1", "coord");
+        let worker = SessionKey::local("P1", "worker");
+        let before = pairs(&[
+            ("coord", ""),
+            ("next", ""),
+            ("subworker", "worker"),
+            ("worker", "coord"),
+        ]);
+
+        let mut core = start();
+        let mut model = SidebarViewModel::default();
+        let all = crate::ChangeSummary::default();
+        assert_eq!(listed(&mut model, &core, &all, 0), before);
+        core.handle(
+            Event::Intent(Intent::FocusSession {
+                session: worker.clone(),
+                visible: None,
+            }),
+            0,
+        );
+        let hide = Event::Intent(Intent::HideSession {
+            session: coord.clone(),
+        });
+        let output = core.handle(hide.clone(), 1_000);
+        assert_eq!(
+            listed(&mut model, &core, &output.changes, 1_200),
+            pairs(&[("next", "")])
+        );
+        // Only the list waits: the worker is still there and focused.
+        assert!(core.presentation().session(&worker).is_some());
+        assert_eq!(core.focus().focused_session.as_ref(), Some(&worker));
+
+        // The removal comes first, its next place right after.
+        let output = core
+            .handle_raw_frame(MachineId::Local, &delta(2, None, Some("coord")), 1_100)
+            .expect("delta parses");
+        assert_eq!(
+            listed(&mut model, &core, &output.changes, 1_200),
+            pairs(&[("next", "")])
+        );
+        let moved = stand_in(json!({ "isLead": true, "coordinatorSessionId": "next" }));
+        let output = core
+            .handle_raw_frame(MachineId::Local, &delta(3, Some(moved), None), 1_100)
+            .expect("delta parses");
+        assert_eq!(
+            listed(&mut model, &core, &output.changes, 1_200),
+            pairs(&[("next", ""), ("subworker", "worker"), ("worker", "next")])
+        );
+
+        // A refused close brings everything back.
+        let mut core = start();
+        let mut model = SidebarViewModel::default();
+        listed(&mut model, &core, &all, 0);
+        let output = core.handle(hide, 1_000);
+        listed(&mut model, &core, &output.changes, 1_200);
+        let output = core.handle(
+            Event::Intent(Intent::UnhideSession { session: coord }),
+            2_000,
+        );
+        assert_eq!(listed(&mut model, &core, &output.changes, 1_200), before);
+    }
+
+    /// `worker`, in another project than the coordinator that stands in for its own one.
+    fn stand_in_elsewhere() -> Core {
+        let mut start = snapshot(
+            "local",
+            vec![
+                session("coord", json!({ "coordinatorRole": "coordinator" })),
+                session("other", json!({})),
+            ],
+        );
+        let rows = &mut start["snapshot"];
+        let mut project = rows["projects"][0].clone();
+        project["projectId"] = json!("P2");
+        project["title"] = json!("P2");
+        project["groupIds"] = json!(["P2:active"]);
+        rows["projects"].as_array_mut().unwrap().push(project);
+        let mut group = rows["groups"][0].clone();
+        group["projectId"] = json!("P2");
+        group["groupId"] = json!("P2:active");
+        group["sessionIds"] = json!(["worker", "subworker"]);
+        rows["groups"].as_array_mut().unwrap().push(group);
+        let subworker =
+            json!({ "isSubworker": true, "leadProjectId": "P2", "leadSessionId": "worker" });
+        for mut row in [
+            stand_in(json!({ "isLead": true })),
+            session("subworker", subworker),
+        ] {
+            row["projectId"] = json!("P2");
+            row["groupId"] = json!("P2:active");
+            rows["sessions"].as_array_mut().unwrap().push(row);
+        }
+        let mut core = Core::new();
+        core.handle_raw_frame(MachineId::Local, &start.to_string(), 0)
+            .expect("snapshot parses");
+        core
+    }
+
+    #[test]
+    fn a_worker_is_listed_when_only_the_project_of_its_stand_in_was_closed() {
+        let mut core = stand_in_elsewhere();
+        let mut model = SidebarViewModel::default();
+        listed(&mut model, &core, &crate::ChangeSummary::default(), 0);
+        let closed = json!({
+            "type": "presentationDelta",
+            "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
+            "serverId": "local",
+            "revision": 2,
+            "delta": { "type": "projectRemoved", "projectId": "P1", "revision": 2 },
+        });
+        let output = core
+            .handle_raw_frame(MachineId::Local, &closed.to_string(), 1_000)
+            .expect("delta parses");
+        assert_eq!(
+            listed(&mut model, &core, &output.changes, 1_000),
+            pairs(&[("subworker", "worker"), ("worker", "coord")])
+        );
+    }
+
+    #[test]
+    fn a_worker_whose_next_place_never_comes_is_listed_again() {
+        let mut core = stand_in_elsewhere();
+        let mut model = SidebarViewModel::default();
+        let none = crate::ChangeSummary::default();
+        listed(&mut model, &core, &none, 0);
+        let output = core
+            .handle_raw_frame(MachineId::Local, &delta(2, None, Some("coord")), 1_000)
+            .expect("delta parses");
+        assert_eq!(
+            listed(&mut model, &core, &output.changes, 1_000),
+            pairs(&[("other", "")])
+        );
+        // The list draws itself again then, with nothing new from the server.
+        let back_at = model.next_deadline_ms().expect("a time to draw again");
+        assert!(back_at <= 4_000);
+        assert_eq!(model.view().rows_wait_until_ms, Some(4_000));
+        assert_eq!(
+            listed(&mut model, &core, &none, 4_000),
+            pairs(&[("other", ""), ("subworker", "worker"), ("worker", "coord")])
+        );
+    }
+
     #[test]
     fn closing_worker_under_open_coordinator_reparents_subworker_without_popout() {
         let mut core = seed(vec![
