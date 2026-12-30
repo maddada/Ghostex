@@ -192,7 +192,11 @@ function setup(root){
   function showAsked(){asked=true;hideChangeDrawer();button.disabled=askChanges.disabled=true;say("Changes requested","Changes requested");}
   function showUnsent(note,why){
     asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=false;syncAnswerButton();say("");
-    if(note&&!changeInput.value.trim())changeInput.value=note;
+    if(note){
+      var cur=changeInput.value.trim();
+      if(!cur)changeInput.value=note;
+      else if(document.activeElement!==changeInput&&cur.indexOf(note)<0)changeInput.value=note.indexOf(cur)>=0?note:cur+"\n\n"+note;
+    }
     if(openChangeBox(false,true)&&why){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
   }
   function submitChangeRequest(){
