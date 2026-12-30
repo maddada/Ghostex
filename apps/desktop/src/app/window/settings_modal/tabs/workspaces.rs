@@ -648,7 +648,10 @@ impl WorkspacesTab {
         // A Work workspace's team rows: Convex, Slack and the team's Linear key.
         if kind == "work" && self.team_answered(&workspace_id) {
             let team = self.team_rows(p, &workspace_id, &name, window, cx);
-            self.remember(at, "team", team.len(), cx);
+            let count = self.team.get(&workspace_id).and_then(coming::team_rows_of);
+            if let Some(count) = count {
+                self.remember(at, "team", count, cx);
+            }
             rows.extend(self.hold(&[Read::Workspaces, Read::Team], &workspace_id, team, cx));
         } else if kind == "work" {
             rows.extend(self.coming_team_rows(p, at, &name, window, cx));
@@ -830,6 +833,7 @@ impl WorkspacesTab {
                 blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
             }
             let steps = self.flow_steps.get(&id).filter(|steps| steps.answered());
+            // Steps that only stand in for the team's own don't count.
             let steps = match steps.map(flow_steps::FlowStepsState::saved_steps) {
                 Some(count) => {
                     if let Some(count) = count {

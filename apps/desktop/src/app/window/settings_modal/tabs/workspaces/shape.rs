@@ -95,13 +95,16 @@ pub(crate) fn shape(answered: &[Answered]) -> Vec<(String, usize)> {
         if !work {
             continue;
         }
-        if let Some(steps) = answer(answered, STEPS, &id) {
+        let steps = answer(answered, STEPS, &id);
+        if let Some(steps) = steps.filter(|steps| !flow_steps::stand_in_for_the_teams(steps)) {
             has("steps", steps["steps"].as_array().map_or(0, Vec::len));
         }
         let Some(team) = answer(answered, TEAM, &id).map(team::TeamConnectionState::of) else {
             continue;
         };
-        has("team", coming::team_rows_of(&team));
+        if let Some(count) = coming::team_rows_of(&team) {
+            has("team", count);
+        }
         if let Some(flow) = answer(answered, SLACK_FLOW, &id).filter(|_| team.connected()) {
             has(
                 "channels",

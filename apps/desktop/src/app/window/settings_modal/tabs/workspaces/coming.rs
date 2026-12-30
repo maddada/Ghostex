@@ -46,11 +46,13 @@ pub(super) fn unseen_among(accounts: &[WorkspaceAccountInfo], pinned: &[String])
     shown.filter(|account| !account.connectors.detected).count()
 }
 
-/// How many rows a workspace's team has.
-pub(super) fn team_rows_of(team: &TeamConnectionState) -> usize {
+/// How many rows a workspace's team has; `None` while its server didn't say whether the user owns
+/// it.
+pub(super) fn team_rows_of(team: &TeamConnectionState) -> Option<usize> {
     match (team.connected(), team.is_owner()) {
-        (false, _) => NO_TEAM_ROWS,
-        (true, owner) => MEMBER_ROWS + usize::from(owner),
+        (false, _) => Some(NO_TEAM_ROWS),
+        (true, _) if team.unreachable() => None,
+        (true, owner) => Some(MEMBER_ROWS + usize::from(owner)),
     }
 }
 

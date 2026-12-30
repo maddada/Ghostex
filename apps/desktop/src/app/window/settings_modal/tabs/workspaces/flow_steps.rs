@@ -24,6 +24,15 @@ use super::*;
 const MAX_STEPS: usize = 20;
 const MAX_LABEL_CHARS: usize = 40;
 
+/// `source` when the team's server didn't answer and the default steps stand in for its own.
+const UNREACHABLE: &str = "teamError";
+
+/// Whether an answer of `/api/readTeamFlow` has the default steps because the team's server didn't
+/// answer.
+pub(super) fn stand_in_for_the_teams(answer: &Value) -> bool {
+    answer["source"] == UNREACHABLE
+}
+
 /// One workspace's steps as edited here.
 #[derive(Clone, Default)]
 pub(crate) struct FlowStepsState {
@@ -65,9 +74,9 @@ impl FlowStepsState {
         self.loaded
     }
 
-    /// How many there are, unless they are being edited here.
+    /// How many there are, unless they are being edited here or aren't the team's own.
     pub(super) fn saved_steps(&self) -> Option<usize> {
-        (!self.dirty).then_some(self.steps.len())
+        (!self.dirty && self.source != UNREACHABLE).then_some(self.steps.len())
     }
 
     /// As it was read: the steps being edited here are not saved yet.

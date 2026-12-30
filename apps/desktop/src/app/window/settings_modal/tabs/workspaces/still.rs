@@ -697,6 +697,44 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn a_team_that_cannot_be_reached_changes_nothing_that_is_remembered(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer_a_full_page(&host, cx);
+        let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+        heights(&page, window);
+        let known = |store: &SettingsStore| {
+            let rows = |list: &str| store.skeleton_rows(&format!("workspaces/1/{list}"), 99);
+            (rows("team"), rows("steps"))
+        };
+        assert_eq!(store.read_with(window, |store, _| known(store)), (7, 3));
+
+        let unreachable = |path: &str, id: &str| match path {
+            "/api/readTeamSyncStatus" => {
+                json!({ "connections": [{ "teamName": "Shop", "teamError": "No answer" }] })
+            }
+            "/api/readTeamFlow" => json!({ "steps": [{ "id": "a" }], "source": "teamError" }),
+            _ => full_page(path, id),
+        };
+        page.update(window, |page, cx| {
+            page.load_team("shop".to_string(), cx);
+            page.load_flow_steps("shop".to_string(), cx);
+        });
+        for path in ["/api/readTeamSyncStatus", "/api/readTeamFlow"] {
+            answer(&host, path, Ok(unreachable(path, "shop")), window);
+        }
+        heights(&page, window);
+        page.read_with(window, |page, _| assert!(page.team["shop"].unreachable()));
+        assert_eq!(store.read_with(window, |store, _| known(store)), (7, 3));
+
+        let answered = read_for_the_shape(|path, id| Some(unreachable(path, id)));
+        let shape = shape::shape(&answered);
+        let of_the_team = |list: &str| list.ends_with("/team") || list.ends_with("/steps");
+        assert!(shape.iter().all(|(list, _)| !of_the_team(list)));
+    }
+
     #[test]
     fn a_read_that_failed_gives_no_rows_and_no_further_reads() {
         assert!(shape::shape(&read_for_the_shape(|_, _| None)).is_empty());

@@ -104,6 +104,12 @@ impl TeamConnectionState {
             .pointer(&format!("/team/me/{key}"))
     }
 
+    /// The workspace is connected, but its team's server didn't answer: whose it is isn't known.
+    pub(super) fn unreachable(&self) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(|connection| !connection["teamError"].is_null())
+    }
+
     pub(super) fn is_owner(&self) -> bool {
         self.me("role").and_then(Value::as_str) == Some("owner")
     }
