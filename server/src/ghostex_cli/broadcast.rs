@@ -17,6 +17,7 @@ const KEY: &str = "screenshotMode";
 const AUTO_KEY: &str = "screenshotModeAuto";
 
 pub fn broadcast_command(args: &[String]) -> CliResult<()> {
+    super::computers::refuse_other_computer_or_server(args, "ghostex broadcast")?;
     let parsed = parse_args(args);
     match parsed.rest.first().map(String::as_str) {
         Some("on") => apply_setting(find_entry(KEY)?, json!(true), &parsed.flags, "change"),
