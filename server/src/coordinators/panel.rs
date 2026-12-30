@@ -1270,6 +1270,7 @@ fn open_subworker_rows(
                 row
             };
             row["isSubworker"] = json!(true);
+            leave_cloud_question_to_worker(&mut row);
             SubworkerRow {
                 opener,
                 coordinator,
@@ -1277,6 +1278,19 @@ fn open_subworker_rows(
             }
         })
         .collect()
+}
+
+/// A Claude cloud subworker's question goes to its worker with its words
+/// (claude_cloud/subworker.rs), and the worker asks the user when it can't answer: no ping of its own.
+fn leave_cloud_question_to_worker(row: &mut Value) {
+    if row["agent"] == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID
+        && row["state"] == "waiting"
+        && row["needsApproval"] != true
+        && matches!(row["waitKind"].as_str(), None | Some("other"))
+    {
+        row["waitKind"] = json!("question");
+        row["waitNeedsUser"] = json!(false);
+    }
 }
 
 /// The rows of the subworkers `key`'s threads opened, and of its own.
@@ -2498,5 +2512,27 @@ mod tests {
         assert!(row.get("preview").is_none());
         let working = build_remote_row(&remote_thread(Some("working")), now);
         assert!(working.get("preview").is_none());
+    }
+
+    /// Otherwise a question the worker is already answering also pings the user, and a sign-in or
+    /// approval only the user can give must still reach them.
+    #[test]
+    fn a_cloud_subworkers_question_is_no_ping() {
+        let needs_user = |mut row: Value| {
+            leave_cloud_question_to_worker(&mut row);
+            super::super::work::thread_wait_needs_user(&row)
+        };
+        let cloud = crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID;
+        assert!(!needs_user(json!({ "agent": cloud, "state": "waiting" })));
+        assert!(!needs_user(
+            json!({ "agent": cloud, "state": "waiting", "waitKind": "other", "waitNeedsUser": true })
+        ));
+        assert!(needs_user(
+            json!({ "agent": cloud, "state": "waiting", "waitKind": "signIn", "waitNeedsUser": true })
+        ));
+        assert!(needs_user(
+            json!({ "agent": cloud, "state": "waiting", "needsApproval": true })
+        ));
+        assert!(needs_user(json!({ "agent": "claude", "state": "waiting" })));
     }
 }
