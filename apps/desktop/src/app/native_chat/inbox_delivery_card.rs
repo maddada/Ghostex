@@ -61,7 +61,7 @@ pub(super) fn under_sender_line(line: AnyElement, row: AnyElement) -> AnyElement
 }
 
 impl NativeChatView {
-    pub(super) fn delivery_card(
+    pub(super) fn inbox_card(
         &self,
         delivery: Delivery,
         open: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -174,7 +174,7 @@ impl NativeChatView {
             "command": {"type": "copyText", "text": title},
         }));
         let (item, page) = (text(card, "itemId"), card["page"].clone());
-        self.delivery_card(
+        self.inbox_card(
             Delivery {
                 key: id.to_string(),
                 icon: icon_path(&text(card, "icon")),

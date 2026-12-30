@@ -625,7 +625,7 @@ impl NativeChatView {
                 .to_string(),
                 menu,
             };
-            return self.delivery_card(
+            return self.inbox_card(
                 delivery,
                 move |chat, _, cx| {
                     chat.open_page_card(
