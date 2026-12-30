@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn an_undo_that_ends_on_time_stays_grey_under_the_pointer() {
-        let sent = serde_json::json!({"type": "undoPageSend"});
+        let sent = serde_json::json!({"undoPageSend": "1"});
         let mut toasts = vec![undo("sent", 1, sent), toast("b", 2)];
         let mut times = started(&toasts, 1);
         times.hold(stack());
