@@ -460,18 +460,24 @@ fn count_working_native_chats(list_result: &serde_json::Value) -> usize {
         .count()
 }
 
+/// Matches `server/src/acp/mod.rs::session_is_non_cli`: `nonCliMode` is authoritative when
+/// present, falling back to `acpMode` only when `nonCliMode` is absent so a session switched to
+/// Terminal CLI (`nonCliMode: false, acpMode: true`) is never misclassified as Native.
 fn is_running_native(session: &serde_json::Value) -> bool {
-    let setting = |key: &str| {
-        session
-            .pointer(key)
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    };
+    let is_native = session
+        .pointer("/runtimeSettings/nonCliMode")
+        .and_then(serde_json::Value::as_bool)
+        .or_else(|| {
+            session
+                .pointer("/runtimeSettings/acpMode")
+                .and_then(serde_json::Value::as_bool)
+        })
+        == Some(true);
     session
         .get("lifecycleState")
         .and_then(serde_json::Value::as_str)
         == Some("running")
-        && (setting("/runtimeSettings/nonCliMode") || setting("/runtimeSettings/acpMode"))
+        && is_native
 }
 
 fn collect_running_native_sessions(list_result: &serde_json::Value) -> Vec<(String, String)> {
@@ -959,6 +965,12 @@ mod tests {
                     "sessionId": "native_sleeping",
                     "lifecycleState": "sleeping",
                     "runtimeSettings": { "nonCliMode": true, "acpMode": true }
+                },
+                {
+                    "projectId": "p1",
+                    "sessionId": "switched_to_cli",
+                    "lifecycleState": "running",
+                    "runtimeSettings": { "nonCliMode": false, "acpMode": true }
                 },
                 {
                     "projectId": "p1",
