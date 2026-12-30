@@ -64,7 +64,7 @@ pub(crate) enum FollowedTable {
     ChatQueues,
 }
 
-const TABLES: [(&str, FollowedTable); 15] = [
+const TABLES: [(&str, FollowedTable); 16] = [
     ("coordinator_threads", FollowedTable::CoordinatorThreads),
     (
         "coordinator_work_items",

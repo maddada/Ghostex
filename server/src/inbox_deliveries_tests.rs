@@ -82,9 +82,40 @@ fn they_follow_the_chat_they_belong_to() {
 fn only_the_newest_are_kept() {
     let db = database();
     for at in 0..KEPT + 5 {
-        note_approval(&db, KEY, ("P1", "G5"), "Allow it?", "Allow", at).unwrap();
+        note_approval(&db, KEY, &thread(""), "k1", "Allow it?", "Allow", at).unwrap();
     }
     let stored = read_stored(&db, KEY.0, KEY.1).unwrap();
     assert_eq!(stored.len() as i64, KEPT);
     assert_eq!(stored.first().map(|it| it.at_ms), Some(5));
+}
+
+fn thread(server: &str) -> WorkThread {
+    WorkThread {
+        server_id: server.into(),
+        project_id: "P1".into(),
+        session_id: "G5".into(),
+    }
+}
+
+/// Threads of two computers can have the same project and session ids.
+#[test]
+fn a_thread_on_another_computer_keeps_its_own_name() {
+    let db = database();
+    db.execute(
+        "INSERT INTO coordinator_remote_threads (serverId, projectId, sessionId, \
+         coordinatorProjectId, coordinatorSessionId, title, createdAt, updatedAt) \
+         VALUES ('S2', 'P1', 'G5', 'P1', 'G1', 'The other one', '', '')",
+        [],
+    )
+    .unwrap();
+    note_approval(&db, KEY, &thread(""), "k1", "Allow it?", "Allow", 1).unwrap();
+    note_approval(&db, KEY, &thread("S2"), "k1", "Allow it?", "Allow", 1).unwrap();
+    let sent: Vec<_> = read_stored(&db, KEY.0, KEY.1)
+        .unwrap()
+        .into_iter()
+        .map(|it| (it.thread_ref, it.thread))
+        .collect();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.contains(&("P1:G5".into(), String::new())));
+    assert!(sent.contains(&("S2:P1:G5".into(), "The other one".into())));
 }

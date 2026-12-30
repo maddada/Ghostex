@@ -19,4 +19,7 @@ CREATE TABLE IF NOT EXISTS session_inbox_deliveries (
   PRIMARY KEY (projectId, sessionId, deliveryId)
 );
 
+CREATE INDEX IF NOT EXISTS idx_session_inbox_deliveries_session
+  ON session_inbox_deliveries (projectId, sessionId, atMs);
+
 PRAGMA user_version = 123;

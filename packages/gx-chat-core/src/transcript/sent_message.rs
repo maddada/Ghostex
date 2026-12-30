@@ -1184,7 +1184,12 @@ fn name_delivered(directory: &Names, hosts: &HostDirectory, message: &mut Projec
         return;
     };
     let mut named = line.clone();
-    let found = directory.host(hosts, text(line, "reference"));
+    let reference = text(line, "reference");
+    // A thread on a computer that isn't in the list must not take the name of a chat here with the
+    // same ids, which the lookup falls back to.
+    let found = directory.host(hosts, reference).filter(|session| {
+        reference.split(':').count() < 3 || session.global_ref.eq_ignore_ascii_case(reference)
+    });
     name_sender(&mut named, found, directory.hosts_loaded(hosts));
     if named != *line {
         if let Value::Object(fields) = Arc::make_mut(message) {

@@ -1348,7 +1348,12 @@ fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
         let noted = crate::inbox_deliveries::note_approval(
             &db,
             (project_id, session_id),
-            (&answer.thread.0, &answer.thread.1),
+            &super::WorkThread {
+                server_id: answer.server_id.clone().unwrap_or_default(),
+                project_id: answer.thread.0.clone(),
+                session_id: answer.thread.1.clone(),
+            },
+            &answer.key,
             &answer.question,
             &answer.label,
             now_ms(),

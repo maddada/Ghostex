@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 use ghostex_gx_protocol::InboxDelivery;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::coordinators::{WorkAsk, WorkItem};
+use crate::coordinators::{WorkAsk, WorkItem, WorkThread};
 use crate::session_needs_you::StatusNote;
 
 /// The newest a chat keeps and shows.
@@ -78,7 +78,9 @@ pub(crate) fn digest(deliveries: &[InboxDelivery]) -> u64 {
     hasher.finish()
 }
 
-/// Stores `delivery`, touching its row only when something about it changed.
+/// Stores `delivery`, touching its row only when something about it changed. Who sent it is written
+/// once: after a coordinator moved to another computer only the stored reference still names the
+/// thread's own (coordinator_move/records.rs `name_computers`).
 fn put(db: &Connection, key: (&str, &str), delivery: &InboxDelivery) -> rusqlite::Result<bool> {
     let changed = db
         .prepare_cached(
@@ -86,12 +88,12 @@ fn put(db: &Connection, key: (&str, &str), delivery: &InboxDelivery) -> rusqlite
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
              ON CONFLICT (projectId, sessionId, deliveryId) DO UPDATE SET \
                place = excluded.place, kind = excluded.kind, title = excluded.title, \
-               thread = excluded.thread, threadRef = excluded.threadRef, pageId = excluded.pageId, \
+               pageId = excluded.pageId, \
                outcome = excluded.outcome, answer = excluded.answer, atMs = excluded.atMs, \
                settledAtMs = excluded.settledAtMs \
-             WHERE (place, kind, title, thread, threadRef, pageId, outcome, answer, atMs, IFNULL(settledAtMs, 0)) \
-               IS NOT (excluded.place, excluded.kind, excluded.title, excluded.thread, excluded.threadRef, \
-                       excluded.pageId, excluded.outcome, excluded.answer, excluded.atMs, IFNULL(excluded.settledAtMs, 0))",
+             WHERE (place, kind, title, pageId, outcome, answer, atMs, settledAtMs) \
+               IS NOT (excluded.place, excluded.kind, excluded.title, excluded.pageId, \
+                       excluded.outcome, excluded.answer, excluded.atMs, excluded.settledAtMs)",
         )?
         .execute(params![
             key.0,
@@ -252,6 +254,38 @@ fn of_ask(ask: &WorkAsk, thread: String, thread_ref: String) -> Option<InboxDeli
     })
 }
 
+/// A thread's title as this computer knows it, and its reference: `<project>:<session>`, with its
+/// computer before it when it runs on another one.
+fn sender(db: &Connection, thread: &WorkThread) -> rusqlite::Result<(String, String)> {
+    let (server, project, session) = (&thread.server_id, &thread.project_id, &thread.session_id);
+    let title = |sql: &str, keys: &[&String]| {
+        db.prepare_cached(sql)?
+            .query_row(rusqlite::params_from_iter(keys), |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()
+    };
+    let (title, reference) = if server.is_empty() {
+        (
+            title(
+                "SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                &[project, session],
+            )?,
+            format!("{project}:{session}"),
+        )
+    } else {
+        (
+            title(
+                "SELECT title FROM coordinator_remote_threads \
+                 WHERE serverId = ?1 AND projectId = ?2 AND sessionId = ?3",
+                &[server, project, session],
+            )?,
+            crate::ids::create_global_session_ref(server, project, session),
+        )
+    };
+    Ok((title.unwrap_or_default(), reference))
+}
+
 /// Keeps what threads asked through a coordinator's work item, as the item is saved.
 pub(crate) fn note_asks(
     db: &Connection,
@@ -263,12 +297,8 @@ pub(crate) fn note_asks(
         let Some(from) = ask.from_thread.as_ref().filter(|_| !ask.tag.is_empty()) else {
             continue;
         };
-        let thread: Option<String> = db
-            .prepare_cached("SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2")?
-            .query_row(params![from.project_id, from.session_id], |row| row.get(0))
-            .optional()?;
-        let thread_ref = format!("{}:{}", from.project_id, from.session_id);
-        if let Some(delivery) = of_ask(ask, thread.unwrap_or_default(), thread_ref) {
+        let (thread, thread_ref) = sender(db, from)?;
+        if let Some(delivery) = of_ask(ask, thread, thread_ref) {
             added |= put(db, (project_id, session_id), &delivery)?;
         }
     }
@@ -279,26 +309,25 @@ pub(crate) fn note_asks(
 }
 
 /// Keeps an approval the user answered in a coordinator's chat. An open one has its own card there,
-/// and one that ended elsewhere leaves nothing.
+/// and one that ended elsewhere leaves nothing. The same command asked again has the same `card`
+/// key, so when it was answered is part of its id.
 pub(crate) fn note_approval(
     db: &Connection,
     (project_id, session_id): (&str, &str),
-    thread: (&str, &str),
+    thread: &WorkThread,
+    card: &str,
     question: &str,
     label: &str,
     at_ms: i64,
 ) -> rusqlite::Result<()> {
-    let title: Option<String> = db
-        .prepare_cached("SELECT title FROM sessions WHERE projectId = ?1 AND sessionId = ?2")?
-        .query_row(params![thread.0, thread.1], |row| row.get(0))
-        .optional()?;
+    let (thread, thread_ref) = sender(db, thread)?;
     let delivery = InboxDelivery {
-        id: format!("approval:{}:{at_ms}", thread.1),
+        id: format!("approval:{thread_ref}:{card}:{at_ms}"),
         place: "pings".to_string(),
         kind: "approval".to_string(),
         title: clipped(question),
-        thread: title.unwrap_or_default(),
-        thread_ref: format!("{}:{}", thread.0, thread.1),
+        thread,
+        thread_ref,
         page_id: String::new(),
         outcome: "answered".to_string(),
         answer: clipped(label),
@@ -309,17 +338,26 @@ pub(crate) fn note_approval(
     prune(db, (project_id, session_id))
 }
 
-/// Moves a closed session's deliveries onto the session that restored it.
+/// Moves a closed session's deliveries onto the session that restored it. One the new chat has
+/// already is the same delivery, so the old copy goes.
 pub(crate) fn carry_to_restored_session(
     db: &Connection,
     from: &(String, String),
     to: &(String, String),
-) -> rusqlite::Result<usize> {
+) -> rusqlite::Result<()> {
+    if from == to {
+        return Ok(());
+    }
     db.execute(
         "UPDATE OR IGNORE session_inbox_deliveries SET projectId = ?3, sessionId = ?4 \
          WHERE projectId = ?1 AND sessionId = ?2",
         params![from.0, from.1, to.0, to.1],
-    )
+    )?;
+    db.execute(
+        "DELETE FROM session_inbox_deliveries WHERE projectId = ?1 AND sessionId = ?2",
+        params![from.0, from.1],
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
