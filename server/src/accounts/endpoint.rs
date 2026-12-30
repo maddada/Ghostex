@@ -217,10 +217,10 @@ pub(super) fn dispatch_checked(
         true
     };
     let usage_history = (operation == "titlebar" && titlebar_has_accounts).then(|| {
-        state
-            .accounts
-            .history
-            .snapshot(crate::agent_data_access::session_scope(&state.paths))
+        state.accounts.history.snapshot(
+            crate::agent_data_access::session_scope(&state.paths),
+            super::history_kept::path(&state.paths),
+        )
     });
     // CDXC:AgentProviders 2026-09-07 WHY:
     // A manual switch already has a selected saved login and validates its identity locally in launch::command. Polling both providers' usage first could delay the restart by an unrelated network timeout.
@@ -1215,10 +1215,10 @@ pub(super) fn dispatch_checked(
         value["apart"] = apart_answer;
     }
     if usage_history.is_some() {
-        value["usageHistory"] = state
-            .accounts
-            .history
-            .snapshot(crate::agent_data_access::session_scope(&state.paths));
+        value["usageHistory"] = state.accounts.history.snapshot(
+            crate::agent_data_access::session_scope(&state.paths),
+            super::history_kept::path(&state.paths),
+        );
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),
@@ -1297,6 +1297,35 @@ fn register_discovered(
     Ok(())
 }
 
+/// `session`'s runtime and launch settings with `command` as its account's, so its next start uses
+/// that and no plan made before.
+pub(super) fn relaunched(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+    account: &SavedAccount,
+    command: String,
+) -> Result<(Map<String, Value>, Map<String, Value>), DomainStateError> {
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    launch::assign(&mut runtime, account, command)?;
+    let mut settings = session["launchSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
+        settings.remove(key);
+    }
+    if super::drafts::needs_fresh_launch(session) {
+        let project = repository
+            .get_project(session["projectId"].as_str().unwrap_or(""))?
+            .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
+        super::drafts::rebuild_launch(repository, &project, session, &mut runtime, &mut settings)?;
+    }
+    Ok((runtime, settings))
+}
+
 /// Gives every session on `account` its launch command again, after its slot or flags changed.
 /// Returns the sessions it changed.
 fn reassign_sessions(
@@ -1310,30 +1339,7 @@ fn reassign_sessions(
         if session["runtimeSettings"]["accountId"].as_str() != Some(account.id.as_str()) {
             continue;
         }
-        let mut runtime = session["runtimeSettings"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        launch::assign(&mut runtime, account, command.clone())?;
-        let mut settings = session["launchSettings"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        for key in ["agentLaunchPlan", "agentResumePlan", "agentCommand"] {
-            settings.remove(key);
-        }
-        if super::drafts::needs_fresh_launch(&session) {
-            let project = repository
-                .get_project(session["projectId"].as_str().unwrap_or(""))?
-                .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-            super::drafts::rebuild_launch(
-                repository,
-                &project,
-                &session,
-                &mut runtime,
-                &mut settings,
-            )?;
-        }
+        let (runtime, settings) = relaunched(repository, &session, account, command.clone())?;
         repository.update_session(json!({"projectId":session["projectId"],"sessionId":session["sessionId"],"runtimeSettings":runtime,"launchSettings":settings}).as_object().unwrap())?;
         changed.push(session);
     }
@@ -1842,7 +1848,8 @@ pub(crate) fn cycle(
         ),
     };
     let params = json!({"projectId":session["projectId"],"sessionId":session["sessionId"]});
-    crate::zmx::dispatch_zmx_lifecycle_endpoint(
+    crate::session_chat_native_watch::before_start(state, path, params.as_object().unwrap());
+    let output = crate::zmx::dispatch_zmx_lifecycle_endpoint(
         repository,
         path,
         params.as_object().unwrap(),
@@ -1853,6 +1860,24 @@ pub(crate) fn cycle(
         crate::zmx::ZmxEndpointError::Domain(e) => e,
         crate::zmx::ZmxEndpointError::DependencyUnavailable(s) => store::error(s),
     })?;
+    if matches!(path, "/api/wakeSession" | "/api/startSessionProvider") {
+        if let (Some(project_id), Some(session_id)) =
+            (session["projectId"].as_str(), session["sessionId"].as_str())
+        {
+            if crate::session_chat_wake_recovery::wake_result_succeeded_cleanly(
+                &output.result,
+                project_id,
+                session_id,
+            ) {
+                crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready_with_db(
+                    state,
+                    repository.db,
+                    project_id,
+                    session_id,
+                );
+            }
+        }
+    }
     Ok(())
 }
 #[cfg(test)]

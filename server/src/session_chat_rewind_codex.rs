@@ -139,8 +139,7 @@ pub(super) async fn rewind(
             "This prompt has no text to verify in Codex's rewind picker.",
         ));
     }
-    let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)
-        .ok_or_else(|| agent_busy("A rewind is already running for this session."))?;
+    let _guard = RewindInFlightGuard::claim(&target.project_id, &target.session_id)?;
     let prior_input_rejected = crate::session_chat_notice_progress::current_input_rejected_identity(
         state,
         &target.project_id,

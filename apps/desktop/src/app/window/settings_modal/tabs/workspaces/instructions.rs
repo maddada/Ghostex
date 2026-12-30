@@ -13,7 +13,7 @@ use gpui_component::v_flex;
 /// Matches `server/src/workspaces/instructions.rs::MAX_WORKSPACE_INSTRUCTIONS_BYTES`.
 const MAX_WORKSPACE_INSTRUCTIONS_BYTES: usize = 32_768;
 /// The least and the most lines the box shows.
-const LINES: (usize, usize) = (5, 20);
+pub(super) const LINES: (usize, usize) = (5, 20);
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceInstructionsState {
@@ -285,20 +285,19 @@ impl WorkspacesTab {
             } else {
                 p.muted
             }))
-            .child(status_label);
+            .child(crate::app::window::native_modal_kit::tr_text(status_label));
         let display_path = if unread {
             // Only for the size.
             "~/.config/ghostex/workspace-instructions/personal.md".to_string()
         } else {
             shorten_home_path(&state.path)
         };
-        let input = if unread {
-            let likely = self.likely_box(at, "lines", LINES, window, cx);
-            let likely = settings_textarea(p, &likely, 126.0, true, true, window, cx);
-            skeleton(p, likely).w_full().into_any_element()
-        } else {
-            settings_textarea(p, &input, 126.0, true, state.saving || locked, window, cx)
-        };
+        let height = self.box_height(at, "lines", &input, LINES, cx);
+        let off = state.saving || locked;
+        let mut input = settings_textarea(p, &input, height, LINES.1, true, off, window, cx);
+        if unread {
+            input = skeleton(p, input).w_full().into_any_element();
+        }
         let full_path = state.path.clone();
 
         let control = v_flex()

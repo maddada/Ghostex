@@ -33,7 +33,8 @@ use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette:
 #[cfg(not(ghostex_web))]
 use ghostex_pair_route::mesh::Listed;
 #[cfg(not(ghostex_web))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) struct Remove {
     /// The saved entry, until it is forgotten.
@@ -677,9 +678,7 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 let checks = &app.native_sidebar.checks;
                 if !checks.open || checks.drawn == drawn {
-                    app.dispatch_gpui_workspace_action_toast_with_details(
-                        level, &title, line, &details, cx,
-                    );
+                    app.dispatch_gpui_sidebar_toast_with_details(level, &title, line, &details, cx);
                 }
             });
         })

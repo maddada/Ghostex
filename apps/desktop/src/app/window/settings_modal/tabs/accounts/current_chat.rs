@@ -75,9 +75,9 @@ impl AccountsTab {
     pub(super) fn chat_caption(&self, account: &Account, cx: &App) -> Option<String> {
         let chat = self.current_chat(cx)?;
         (chat.account.as_deref() == Some(account.id().as_str())).then(|| {
-            format!(
-                "{} · Current chat",
-                account_text(&chat.title, self.hide_emails(cx))
+            ghostex_i18n::tr_args(
+                "{account} · Current chat",
+                &[("account", &account_text(&chat.title, self.hide_emails(cx)))],
             )
         })
     }
@@ -113,9 +113,12 @@ impl AccountsTab {
                 None => self.sidebar_accounts(cx).accounts(),
             };
             let note = match list.iter().find(|account| account.id() == used) {
-                Some(account) => format!(
-                    "{} · Current chat",
-                    account_text(&account.shown_name(), self.hide_emails(cx))
+                Some(account) => ghostex_i18n::tr_args(
+                    "{account} · Current chat",
+                    &[(
+                        "account",
+                        &account_text(&account.shown_name(), self.hide_emails(cx)),
+                    )],
                 ),
                 // Its account's name is still to come.
                 None if self.never_read(cx) => String::new(),

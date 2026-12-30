@@ -403,14 +403,14 @@ impl GpuiSettingsModalWindow {
         let label = format!(
             "{count} {}{}",
             if count == 1 {
-                "match in extensions"
+                ghostex_i18n::tr("match in extensions")
             } else {
-                "matches in extensions"
+                ghostex_i18n::tr("matches in extensions")
             },
             if hidden_actions.len() == count {
-                " · off"
+                format!(" · {}", ghostex_i18n::tr("off"))
             } else {
-                ""
+                String::new()
             }
         );
         let fold = h_flex()
@@ -515,17 +515,21 @@ impl GpuiSettingsModalWindow {
                 let line = if enabled {
                     format!(
                         "{} · {}",
-                        hit.title,
-                        if action == HitAction::InstallCollab {
+                        ghostex_i18n::tr(&hit.title),
+                        ghostex_i18n::tr(if action == HitAction::InstallCollab {
                             "Installed"
                         } else {
                             "On"
-                        }
+                        })
                     )
                 } else if hit.detail.title == hit.title {
                     line
                 } else {
-                    format!("{} · {}", hit.detail.title, line)
+                    format!(
+                        "{} · {}",
+                        ghostex_i18n::tr(&hit.detail.title),
+                        ghostex_i18n::tr(&line)
+                    )
                 };
                 let label = if enabled { "Undo" } else { label };
                 let button = settings_sized_button(
@@ -748,7 +752,7 @@ impl GpuiSettingsModalWindow {
             let text = if show_all {
                 "Show fewer".to_string()
             } else {
-                format!("Show {extra_count} more")
+                ghostex_i18n::tr_args("Show {count} more", &[("count", &extra_count.to_string())])
             };
             settings_sized_button(
                 p,

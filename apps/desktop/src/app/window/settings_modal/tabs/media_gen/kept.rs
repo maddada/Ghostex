@@ -131,7 +131,9 @@ impl MediaGenTab {
         let own = media.config.output_dir.clone().unwrap_or_default();
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Leave empty for the usual folder")
+                .placeholder(crate::app::window::native_modal_kit::tr_text(
+                    "Leave empty for the usual folder",
+                ))
                 .default_value(own)
         });
         let enter = cx.subscribe_in(

@@ -412,7 +412,7 @@ impl ProjectsTab {
                         input.set_selected_range(end..end, cx);
                     });
                 }
-                settings_textarea(p, &state, 64.0, false, false, window, cx)
+                settings_textarea(p, &state, 64.0, 20, false, false, window, cx)
             }
             TextKind::Line { width, secret } => {
                 let state =

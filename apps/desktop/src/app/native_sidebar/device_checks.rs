@@ -126,6 +126,14 @@ pub(crate) struct Checks {
     list_stands: std::cell::Cell<bool>,
 }
 
+impl Checks {
+    /// Whether the computer-removal confirmation question is currently open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_removal(&self) -> bool {
+        self.open && self.removal.is_some()
+    }
+}
+
 /// What of the page is still to come.
 #[derive(Clone, Copy)]
 #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -423,7 +431,8 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 for line in lines {
                     let line = ghostex_i18n::tr(&line).to_string();
-                    app.dispatch_gpui_workspace_action_toast("info", &line, "", cx);
+                    // A computer that was just added says the same in its own notice.
+                    app.dispatch_gpui_workspace_action_toast_once(&line, "info", &line, "", cx);
                 }
             });
         });
@@ -898,10 +907,10 @@ impl GhostexGpuiApp {
                     && !checks.outcomes.contains_key(&i)
                 {
                     if checks.running == Some(i) {
-                        card = card.child("Testing Codex…");
+                        card = card.child(ghostex_i18n::tr("Testing Codex…"));
                     } else if checks.confirm == Some(i) {
                         card = card
-                            .child("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used.")
+                            .child(ghostex_i18n::tr("Run one temporary, read-only Codex turn on this computer? It may use account quota and leave logs. No existing chat is used."))
                             .child(
                                 h_flex()
                                     .flex_wrap()
@@ -1401,6 +1410,18 @@ fn connected_for_pairing(app: &GhostexGpuiApp, id: &str) -> bool {
 fn connected_for_pairing(_: &GhostexGpuiApp, _: &str) -> bool {
     false
 }
+
+/// How this app's own connection to a saved computer stands. The web app has none of its own.
+#[cfg(not(ghostex_web))]
+fn own_connection<'a>(app: &'a GhostexGpuiApp, id: &str) -> Option<&'a str> {
+    app.remote_machine_connect_states
+        .get(id)
+        .map(String::as_str)
+}
+#[cfg(ghostex_web)]
+fn own_connection<'a>(_: &'a GhostexGpuiApp, _: &str) -> Option<&'a str> {
+    None
+}
 const MESH_KEY: &str = "Arrows show which computer can open which. Green is connected, red can’t be reached, dashed isn’t checked yet.";
 fn card_fill() -> gpui::Hsla {
     // Remote lives in the workspace. Use the same glass and Chat box role as
@@ -1619,8 +1640,8 @@ impl GhostexGpuiApp {
     /// How the computer of row `r` stands, in the report `from`: 0 is this computer's own.
     fn state_of<'a>(&self, from: usize, r: &'a Value, stale: bool) -> (&'a str, gpui::Hsla) {
         let machine = r["machineId"].as_str().filter(|_| from == 0);
-        let connection = machine.and_then(|id| self.remote_machine_connect_states.get(id));
-        state_here(r, stale, connection.map(String::as_str))
+        let connection = machine.and_then(|id| own_connection(self, id));
+        state_here(r, stale, connection)
     }
 }
 

@@ -24,7 +24,6 @@ use super::data::{
     official_switch_value, official_view_scope_key, scope_projects_and_spaces, titlebar_view_order,
     view_order_items, view_scope, view_scope_description,
 };
-use super::gx_air_card::gx_air_choices;
 use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
 use super::still::CardList;
 use gpui::prelude::FluentBuilder as _;
@@ -52,7 +51,7 @@ pub(crate) fn plain_section(
     actions: Option<AnyElement>,
     body: AnyElement,
 ) -> AnyElement {
-    let title: SharedString = title.into();
+    let title = crate::app::window::native_modal_kit::tr_text(title);
     v_flex()
         .w_full()
         .gap(px(12.0))
@@ -408,7 +407,9 @@ impl ExtensionsTab {
             title.clone(),
             enabled,
             blocked.is_some(),
-            blocked.map(|blocked| format!("Turn on {} first", blocked.title).into()),
+            blocked.map(|blocked| {
+                ghostex_i18n::tr_args("Turn on {title} first", &[("title", &blocked.title)]).into()
+            }),
             move |page: &mut Self, next, _window, cx| {
                 let store = page.store.clone();
                 let key = settings_key.clone();
@@ -451,8 +452,13 @@ impl ExtensionsTab {
             .and_then(|runtime| runtime["version"].as_str())
             .filter(|version| is_long_value(version))
         {
-            Some(version) if meta.is_empty() => format!("Version {version}"),
-            Some(version) => format!("{meta} · Version {version}"),
+            Some(version) if meta.is_empty() => {
+                ghostex_i18n::tr_args("Version {version}", &[("version", &version)])
+            }
+            Some(version) => format!(
+                "{meta} · {}",
+                ghostex_i18n::tr_args("Version {version}", &[("version", version)])
+            ),
             None => meta,
         };
         // While it is off, a card others need names them first (their cards hide until it is on).
@@ -463,9 +469,15 @@ impl ExtensionsTab {
             .collect();
         let description = if !enabled && !unlocks.is_empty() {
             format!(
-                "Needed for {}. {}",
-                unlocks.join(" and "),
-                extension.description
+                "{} {}",
+                ghostex_i18n::tr_args(
+                    "Needed for {names}.",
+                    &[(
+                        "names",
+                        &crate::app::window::settings_modal::fields::and_list(&unlocks)
+                    )]
+                ),
+                ghostex_i18n::tr(&extension.description)
             )
         } else {
             extension.description.clone()
@@ -509,14 +521,9 @@ impl ExtensionsTab {
                 toggle,
             },
         );
-        let wide = if scoped {
-            self.render_scope_editor_for(p, &scope_key, window, cx)
-        } else {
-            let gx_air = ghostex_settings_catalog::built_in_extensions::GX_AIR;
-            (enabled && extension.id == gx_air)
-                .then(|| gx_air_choices(self, p, values, window, cx))
-                .flatten()
-        };
+        let wide = scoped
+            .then(|| self.render_scope_editor_for(p, &scope_key, window, cx))
+            .flatten();
         GridCell { card, wide }
     }
 
@@ -540,7 +547,7 @@ impl ExtensionsTab {
             "Reinstall"
         };
         let reason: SharedString = if busy {
-            format!("{title} is being installed.").into()
+            ghostex_i18n::tr_args("{title} is being installed.", &[("title", &title)]).into()
         } else {
             "This build does not provide a reinstallable remote component.".into()
         };
@@ -608,9 +615,11 @@ impl ExtensionsTab {
         let description = h_flex()
             .flex_wrap()
             .items_center()
-            .child("Extensions published to the\u{a0}")
+            .child(ghostex_i18n::tr("Extensions published to the\u{a0}"))
             .child(link)
-            .child("\u{a0}repo. Reviewed and tested by @maddada.")
+            .child(ghostex_i18n::tr(
+                "\u{a0}repo. Reviewed and tested by @maddada.",
+            ))
             .into_any_element();
         let body = self.render_store_list(p, window, cx);
         let from_folder = self.install_from_folder_button(p, cx);
@@ -898,7 +907,12 @@ impl ExtensionsTab {
             p,
             GridCardSpec {
                 badge: update_to
-                    .map(|version| SharedString::from(format!("Update to v{version}")))
+                    .map(|version| {
+                        SharedString::from(ghostex_i18n::tr_args(
+                            "Update to v{version}",
+                            &[("version", &version)],
+                        ))
+                    })
                     .or_else(|| is_new.then(|| SharedString::from("New"))),
                 id: SharedString::from(format!("installed-{id}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
@@ -911,7 +925,7 @@ impl ExtensionsTab {
                 meta: [
                     extension.author(),
                     format!("v{}", extension.version()),
-                    extension.placement_label(),
+                    ghostex_i18n::tr(&extension.placement_label()).to_string(),
                 ]
                 .join(" · ")
                 .into(),
@@ -965,7 +979,7 @@ impl ExtensionsTab {
                 if *version == entry.version() {
                     "Up to date".to_string()
                 } else {
-                    format!("Installed v{version}")
+                    ghostex_i18n::tr_args("Installed v{version}", &[("version", &version)])
                 },
             ),
             None => {
@@ -996,7 +1010,10 @@ impl ExtensionsTab {
             }
         };
         let mut meta = vec![entry.author(), format!("v{}", entry.version())];
-        meta.extend(entry.categories().into_iter().take(1));
+        meta.extend(
+            (entry.categories().into_iter().take(1))
+                .map(|category| ghostex_i18n::tr(&category).to_string()),
+        );
         let open_name = name.clone();
         grid_card(
             p,
@@ -1152,7 +1169,10 @@ impl ExtensionsTab {
                 None,
                 SizedButtonVariant::Ghost,
                 24.0,
-                Some(SharedString::from(format!("Delete {name}"))),
+                Some(SharedString::from(ghostex_i18n::tr_args(
+                    "Delete {name}",
+                    &[("name", &name)],
+                ))),
                 false,
                 None,
                 move |page: &mut Self, window, cx| {
@@ -1245,7 +1265,10 @@ impl ExtensionsTab {
                 .justify_center()
                 .rounded(px(MODAL_RADIUS_CONTROL))
                 .hover(move |this| this.bg(hsla(hover)))
-                .tooltip(tooltip_text(format!("Reorder {name}")))
+                .tooltip(tooltip_text(ghostex_i18n::tr_args(
+                    "Reorder {name}",
+                    &[("name", &name)],
+                )))
                 .child(super::super::super::fields::settings_icon(
                     icon::GRIP_VERTICAL,
                     12.0,
@@ -1317,7 +1340,7 @@ fn runtime_meta(runtime: &Value) -> String {
         .as_str()
         .filter(|label| !label.is_empty())
     {
-        parts.push(label.to_string());
+        parts.push(super::super::general::web_runtime::component_status(label).to_string());
     }
     // A build id (the VS Code view's code-server) shows as its version number or not at all; the
     // card's info tooltip has it whole (long_value.rs).

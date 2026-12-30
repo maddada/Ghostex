@@ -130,7 +130,9 @@ pub(super) fn detail(t: &RemoteTokens, text: impl Into<SharedString>, wrap: bool
         .when(!wrap, |this| {
             this.overflow_hidden().whitespace_nowrap().text_ellipsis()
         })
-        .child(on_screen(text))
+        .child(on_screen(crate::app::window::native_modal_kit::tr_text(
+            text,
+        )))
 }
 
 /// `animate-spin` / `.settings-remote-spinner` on the Tabler loader.
@@ -490,41 +492,31 @@ pub(super) fn chevron(open: bool, size: f32, color: Rgba) -> AnyElement {
     .into_any_element()
 }
 
-/// How a run of copy is emphasised (`<strong>`, `<em>`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Emph {
-    Plain,
-    /// `<strong>`: the foreground colour (Settings draws its medium weight in the regular face).
-    Strong,
-    Em,
-}
-
-/// A paragraph of runs that wraps as one text (`<span>` copy with `<strong>` and `<em>` inside).
-pub(super) fn rich_text(strong_color: Rgba, parts: &[(&str, Emph)]) -> gpui::StyledText {
+/// A translated sentence that wraps as one text, with the words for its `{places}` in italics: the
+/// names of what to press, in the app's language.
+pub(super) fn rich_text(sentence: &str, places: &[(&str, &str)]) -> gpui::StyledText {
     let mut text = String::new();
     let mut highlights = Vec::new();
-    for (part, emph) in parts {
+    let mut rest = sentence;
+    while let Some((before, name, after)) = rest.split_once('{').and_then(|(before, after)| {
+        let (name, after) = after.split_once('}')?;
+        Some((before, name, after))
+    }) {
+        text.push_str(before);
         let start = text.len();
-        text.push_str(part);
-        let range = start..text.len();
-        match emph {
-            Emph::Plain => {}
-            Emph::Strong => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    color: Some(hsla(strong_color)),
-                    ..Default::default()
-                },
-            )),
-            Emph::Em => highlights.push((
-                range,
-                gpui::HighlightStyle {
-                    font_style: Some(gpui::FontStyle::Italic),
-                    ..Default::default()
-                },
-            )),
+        if let Some((_, words)) = places.iter().find(|(place, _)| *place == name) {
+            text.push_str(ghostex_i18n::tr(words));
         }
+        highlights.push((
+            start..text.len(),
+            gpui::HighlightStyle {
+                font_style: Some(gpui::FontStyle::Italic),
+                ..Default::default()
+            },
+        ));
+        rest = after;
     }
+    text.push_str(rest);
     gpui::StyledText::new(text).with_highlights(highlights)
 }
 
@@ -607,7 +599,7 @@ pub(super) fn dialog_label(
                 .text_size(px(14.0))
                 .line_height(px(19.25))
                 .text_color(hsla(t.muted))
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .children(info.map(|text| info_hint(t, format!("remote-dialog-info-{label}"), group, text)))
         .into_any_element()

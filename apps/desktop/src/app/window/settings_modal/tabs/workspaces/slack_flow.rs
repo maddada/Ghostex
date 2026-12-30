@@ -10,7 +10,7 @@
 //! `canEdit`); members see the rows read-only with one line saying only owners can change them.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, row_part, rows_are_coming, setting_row, settings_button,
+    ButtonVariant, Options, RowSpec, row_part, rows_are_coming, setting_row, settings_button,
     settings_icon_button, settings_segmented, settings_text_input_with_disabled, settings_textarea,
     skeleton, switch_control,
 };
@@ -35,9 +35,8 @@ pub(crate) struct SlackFlowState {
 }
 
 impl SlackFlowState {
-    /// Its rows stand in for the ones still to come, with so many mapped `channels` and `lines` of
-    /// instructions.
-    pub(super) fn likely(can_edit: bool, channels: usize, lines: usize) -> Self {
+    /// Its rows stand in for the ones still to come, with so many mapped `channels`.
+    pub(super) fn likely(can_edit: bool, channels: usize) -> Self {
         let channels: Vec<Value> = (0..channels)
             .map(|at| json!({ "channelId": format!("coming-{at}") }))
             .collect();
@@ -45,7 +44,6 @@ impl SlackFlowState {
             settings: Some(json!({
                 "canEdit": can_edit,
                 "channelRepos": channels,
-                "instructions": "\n".repeat(lines.saturating_sub(1)),
             })),
             ..Self::default()
         }
@@ -276,7 +274,7 @@ impl WorkspacesTab {
             if workspace_name.is_empty() || crate::app::screenshot_mode::screenshot_mode_on() {
                 "Team flow".to_string()
             } else {
-                format!("{workspace_name} · Team flow")
+                ghostex_i18n::tr_args("{name} · Team flow", &[("name", &workspace_name)])
             };
         settings_section(
             p,
@@ -412,13 +410,23 @@ impl WorkspacesTab {
                     RowSpec::new(format!("#{channel}"))
                         .dependent()
                         .readout(format!(
-                            "{} · Linear team {}",
+                            "{} · {}",
                             if repo.is_empty() {
-                                "ask each time"
+                                ghostex_i18n::tr("ask each time")
                             } else {
                                 &repo
                             },
-                            if team.is_empty() { "default" } else { &team },
+                            ghostex_i18n::tr_args(
+                                "Linear team {team}",
+                                &[(
+                                    "team",
+                                    if team.is_empty() {
+                                        ghostex_i18n::tr("default")
+                                    } else {
+                                        &team
+                                    }
+                                )]
+                            )
                         ))
                 },
                 None,
@@ -554,16 +562,16 @@ impl WorkspacesTab {
         let control = settings_segmented(
             p,
             &format!("team-flow-run-place-{workspace_id}"),
-            &[
+            Options::said(&[
                 SettingOption {
-                    label: "Cloud".into(),
+                    label: ghostex_i18n::tr("Cloud").into(),
                     value: "cloud".into(),
                 },
                 SettingOption {
                     label: crate::host_name::local_computer_name().into(),
                     value: "local".into(),
                 },
-            ],
+            ]),
             Some(place.as_str()),
             move |page: &mut Self, value, _window, cx| {
                 if locked {
@@ -633,6 +641,7 @@ impl WorkspacesTab {
         if !changed && !rows_are_coming() {
             self.remember_lines(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
         }
+        let height = self.box_height(at, "team-lines", &input, TEAM_INSTRUCTIONS_LINES, cx);
         let too_long = shown.chars().count() > MAX_INSTRUCTIONS_CHARS;
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
@@ -641,7 +650,16 @@ impl WorkspacesTab {
             .w_full()
             .gap(px(8.0))
             .child(
-                match settings_textarea(p, &input, 140.0, true, locked, window, cx) {
+                match settings_textarea(
+                    p,
+                    &input,
+                    height,
+                    TEAM_INSTRUCTIONS_LINES.1,
+                    true,
+                    locked,
+                    window,
+                    cx,
+                ) {
                     input if rows_are_coming() => skeleton(p, input).w_full().into_any_element(),
                     input => input,
                 },
@@ -657,8 +675,9 @@ impl WorkspacesTab {
                         ButtonVariant::Outline,
                         locked || !changed || too_long,
                         too_long.then(|| {
-                            SharedString::from(format!(
-                                "At most {MAX_INSTRUCTIONS_CHARS} characters."
+                            SharedString::from(ghostex_i18n::tr_args(
+                                "At most {count} characters.",
+                                &[("count", &MAX_INSTRUCTIONS_CHARS.to_string())],
                             ))
                         }),
                         move |page: &mut Self, _window, cx| {

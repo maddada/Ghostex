@@ -132,6 +132,24 @@ fn chat_section(
             cx,
         ));
     }
+    // CDXC:SessionChat 2026-12-29 SEE-ALSO: the user's decision on this row is in
+    // packages/gx-chat-core/src/questions/box_answers.rs.
+    if g.visible(s, "chatAnswerTap") {
+        let spec = g.spec(
+            "chatAnswerTap",
+            "Tapping an answer",
+            "What tapping an answer in a chat or its Inbox does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals, and answers in Catch up and the sidebar's Inbox, are always sent right away. The phone follows this too.",
+        );
+        rows.extend(page.segmented(
+            g,
+            s,
+            "chatAnswerTap",
+            spec,
+            Some(reset_key::<GeneralTab>("chatAnswerTap")),
+            g.options("CHAT_ANSWER_TAP_OPTIONS"),
+            cx,
+        ));
+    }
     rows.extend(read_aloud_rows(page, g, s, window, cx));
     // No heading, here or in the Advanced fold: it would repeat the page title (CDXC:Settings
     // 2026-11-11 at fields/row.rs `settings_section`).
@@ -340,12 +358,23 @@ fn vscode_link_hint(insiders: bool) -> Option<(String, bool)> {
     }
     let words = linked_vscode_user_config_entries(&vscode_user_config_dir(insiders));
     let list = match words.as_slice() {
-        [] => return Some((format!("{app} not found on this computer."), true)),
+        [] => {
+            return Some((
+                ghostex_i18n::tr_args("{app} not found on this computer.", &[("app", &app)]),
+                true,
+            ));
+        }
         [only] => (*only).to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
     };
     Some((
-        format!("Linked: {list} from {app}. No sign-in needed."),
+        ghostex_i18n::tr_args(
+            "Linked: {list} from {app}. No sign-in needed.",
+            &[("list", &list), ("app", &app)],
+        ),
         false,
     ))
 }
@@ -441,19 +470,23 @@ fn document_file_open_as_before(g: &GeneralCx) -> Option<String> {
     }
     let place = |kind| match legacy_document_file_open_target(g.values.map(), kind) {
         "code" => "VS Code",
-        "system-app" => "the system app",
-        _ => "Files",
+        "system-app" => ghostex_i18n::tr("the system app"),
+        _ => ghostex_i18n::tr("Files"),
     };
     // HTML has its own row since 2026-12-05 (`browserFileOpenTarget`), so only these two remain.
     let (markdown, images) = (
         place(DocumentFileKind::Markdown),
         place(DocumentFileKind::Image),
     );
-    if [markdown, images].iter().all(|place| *place == "Files") {
+    if [markdown, images]
+        .iter()
+        .all(|place| *place == ghostex_i18n::tr("Files"))
+    {
         return None;
     }
-    Some(format!(
-        "As before: Markdown in {markdown}, images in {images}"
+    Some(ghostex_i18n::tr_args(
+        "As before: Markdown in {markdown}, images in {images}",
+        &[("markdown", &markdown), ("images", &images)],
     ))
 }
 
@@ -498,7 +531,8 @@ fn file_opening_section(
         .collect();
     for option in &mut targets {
         if unavailable.contains(&option.value) {
-            option.label = format!("{} (not installed)", option.label);
+            option.label =
+                ghostex_i18n::tr_args("{label} (not installed)", &[("label", &option.label)]);
         }
     }
     // HTML, SVG and PDF also offer Browser, first (CDXC:SessionChat 2026-12-05 in

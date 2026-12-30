@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 use super::{SETUP_NOTE_PREFIX, SETUP_VERSION};
 
+/// When usage runs low, before the user picks: one of `LOW_USAGE_CHOICES` (settings.rs).
+pub(crate) const LOW_USAGE_AT_FIRST: &str = "switch";
+
 /// The three kinds of work: key, title, what it covers, and the effort the fallback agent matches
 /// it with.
 pub(crate) const KINDS: [(&str, &str, &str, &str); 3] = [
@@ -573,7 +576,7 @@ pub(crate) fn playbook_setup(agents: &[Agent], own: &Own) -> Setup {
     let other_work = other.as_ref().map(matched_work).unwrap_or_default();
     let mut setup = Setup {
         work,
-        low: "switch".to_string(),
+        low: LOW_USAGE_AT_FIRST.to_string(),
         other,
         other_work,
         rule: String::new(),

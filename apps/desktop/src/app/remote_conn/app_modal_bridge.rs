@@ -102,16 +102,6 @@ impl GhostexGpuiApp {
                     self.close_gpui_app_modal_window_and_restore_command_focus(cx);
                 }
             }
-            #[cfg(target_os = "windows")]
-            "downloadGhostexUpdate" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.download_windows_update(cx);
-            }
-            #[cfg(target_os = "windows")]
-            "restartAndUpdateGhostex" => {
-                self.close_gpui_app_modal_window_and_restore_command_focus(cx);
-                self.restart_and_apply_windows_update(cx);
-            }
             "open" => {
                 self.open_app_modal_from_bridge(message, cx);
             }
@@ -433,6 +423,8 @@ impl GhostexGpuiApp {
         else {
             return;
         };
+        #[cfg(not(ghostex_web))]
+        self.cancel_pending_open_reading_restore();
         // CDXC:FocusRouting 2026-11-28 DECISION (issue #792): a dialog asked for while another app
         // is frontmost (an agent's first reply opening Connect a Device, an agent running
         // `ghostex settings open`) opens when the user comes back to Ghostex, never over the app

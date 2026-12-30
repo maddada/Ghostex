@@ -233,6 +233,7 @@ pub(crate) fn prepare_non_cli_in_place_launch_command(
         crate::acp::channel::write_one_shot_channel_secret_file(
             &paths.auth_dir,
             auth_token,
+            crate::security::token_of_session(project_id, session_id).as_deref(),
             project_id,
             session_id,
         )
@@ -315,7 +316,7 @@ fn typed_resume_command(
             command,
         );
     }
-    if command.len() <= TYPED_COMMAND_LIMIT {
+    if command.len() <= TYPED_COMMAND_LIMIT && !command.contains('\n') {
         return Ok((command, TempFilesGuard(Vec::new())));
     }
     let dir = state.paths.root_dir.join("account-switch");

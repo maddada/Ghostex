@@ -15,14 +15,18 @@ use gpui_component::v_flex;
 /// Saving waits for Jira's answer to the sign-in check.
 const JIRA_SAVE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// A workspace's saved sign-in, by `jira` of `/api/readWorkModeStatus`.
+pub(super) fn sign_in_of<'a>(jira: Option<&'a Value>, workspace_id: &str) -> Option<&'a Value> {
+    jira?
+        .get("workspaces")?
+        .get(workspace_id)
+        .filter(|entry| entry.is_object())
+}
+
 impl WorkspacesTab {
     /// What `/api/readWorkModeStatus` says the workspace saved: site, email and account.
     fn saved_jira(&self, workspace_id: &str) -> Option<&Value> {
-        self.jira
-            .as_ref()?
-            .get("workspaces")?
-            .get(workspace_id)
-            .filter(|entry| entry.is_object())
+        sign_in_of(self.jira.as_ref(), workspace_id)
     }
 
     fn jira_field_id(workspace_id: &str, field: &str) -> SharedString {
@@ -131,7 +135,7 @@ impl WorkspacesTab {
                     .w(px(92.0))
                     .text_size(px(12.0))
                     .text_color(p.muted)
-                    .child(label),
+                    .child(crate::app::window::native_modal_kit::tr_text(label)),
             )
             .child(if known {
                 input
@@ -188,10 +192,19 @@ impl WorkspacesTab {
                 account
             };
             crate::app::screenshot_mode::masked_string(format!(
-                "Saved · {who} @ {saved_site}. Paste a new token to change it."
+                "{} {}",
+                ghostex_i18n::tr_args(
+                    "Saved · {who} @ {site}.",
+                    &[("who", &who), ("site", &saved_site)]
+                ),
+                ghostex_i18n::tr("Paste a new token to change it.")
             ))
         } else {
-            format!("Not set. Jira Cloud only. {TOKEN_HELP}")
+            format!(
+                "{} {}",
+                ghostex_i18n::tr("Not set. Jira Cloud only."),
+                ghostex_i18n::tr(TOKEN_HELP)
+            )
         };
         // Fields of their own until then: what is saved comes into the real ones as they are made.
         let stand_in = stand_in(at);

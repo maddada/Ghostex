@@ -14,6 +14,8 @@ use gpui_component::{h_flex, v_flex};
 pub(crate) struct OpenRow {
     pub(crate) icon: Option<AnyElement>,
     pub(crate) title: String,
+    /// The title is an app's or an agent's own name, or translated already: it stays as it is.
+    pub(crate) named: bool,
     pub(crate) detail: Option<String>,
     /// How it stands, in one or two words.
     pub(crate) value: Option<String>,
@@ -41,6 +43,10 @@ fn open_row_bound(
     let hover = hsla(p.raised_hover);
     let shown =
         |text: String| crate::app::screenshot_mode::masked_string(tr_text(text).to_string());
+    let title = match row.named {
+        true => row.title,
+        false => tr_text(row.title).to_string(),
+    };
     h_flex()
         .id(id)
         .w_full()
@@ -52,7 +58,7 @@ fn open_row_bound(
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
         .role(gpui::Role::Button)
-        .aria_label(tr_text(row.title.clone()))
+        .aria_label(title.clone())
         .on_bound_press(open)
         .children(row.icon.map(|icon| {
             div()
@@ -73,7 +79,7 @@ fn open_row_bound(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(shown(row.title)),
+                        .child(crate::app::screenshot_mode::masked_string(title)),
                 )
                 .children(
                     row.detail

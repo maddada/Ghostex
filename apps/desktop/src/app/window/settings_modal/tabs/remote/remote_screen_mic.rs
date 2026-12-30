@@ -14,6 +14,7 @@
 use super::super::super::fields::{
     Off, RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
 };
+use super::super::super::store::SettingsStore;
 use super::RemoteTab;
 use super::style::*;
 use super::your_devices::Answer;
@@ -29,7 +30,7 @@ use std::time::Duration;
 pub(super) const MIC_SETTING: &str = "remoteScreenMic";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 /// The row of a driver that is still installed while its switch is off, for its skeleton.
-const LEFT_INSTALLED: &str = "remote screen/microphone left installed";
+pub(super) const LEFT_INSTALLED: &str = "remote screen/microphone left installed";
 /// Install/reload/uninstall waits on the user's macOS administrator password dialog.
 const DRIVER_ACTION_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -87,11 +88,7 @@ impl RemoteScreenMicView {
 
 impl RemoteTab {
     fn remote_screen_mic_switch(&self, cx: &gpui::App) -> bool {
-        self.store
-            .read(cx)
-            .value(MIC_SETTING)
-            .as_bool()
-            .unwrap_or(false)
+        is_on(self.store.read(cx), MIC_SETTING)
     }
 
     fn set_remote_screen_mic_switch(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -107,8 +104,7 @@ impl RemoteTab {
 
     /// Whether Remote screen and Phone microphone are both on.
     fn microphone_is_used(&self, cx: &gpui::App) -> bool {
-        let screen = self.store.read(cx).value(super::remote_screen::ENABLED);
-        screen.as_bool().unwrap_or(false) && self.remote_screen_mic_switch(cx)
+        microphone_is_used(self.store.read(cx))
     }
 
     /// The page's slow refresh of the microphone row: only while the row shows. Reading it starts
@@ -163,16 +159,6 @@ impl RemoteTab {
                         this.remote_screen_mic.notice = None;
                     }
                     this.remote_screen_mic.driver = Some(driver);
-                    if this
-                        .store
-                        .read(cx)
-                        .request()
-                        .preview_state
-                        .as_deref()
-                        .is_some_and(|state| state.starts_with("remote-screen"))
-                    {
-                        this.scroll_to("remoteScreen", cx);
-                    }
                 }
                 cx.notify();
             },
@@ -325,6 +311,15 @@ pub(super) fn installed_microphone_row(
         .then(|| driver_row_with_notice(tab, t, true, cx))
 }
 
+fn is_on(store: &SettingsStore, setting: &str) -> bool {
+    store.value(setting).as_bool().unwrap_or(false)
+}
+
+/// Remote screen is on, and Phone microphone.
+pub(super) fn microphone_is_used(store: &SettingsStore) -> bool {
+    is_on(store, super::remote_screen::ENABLED) && is_on(store, MIC_SETTING)
+}
+
 /// Whether the driver is on this Mac.
 fn still_installed(driver: &RemoteScreenMicDriver) -> bool {
     driver.platform == "macos" && (driver.driver_installed || driver.driver_loaded)
@@ -467,9 +462,10 @@ fn driver_sub_row(
             let device = driver
                 .device_name
                 .as_deref()
-                .unwrap_or("virtual microphone");
-            DriverLine::Help(format!(
-                "Using {device}. Pick its microphone input in your apps."
+                .unwrap_or(ghostex_i18n::tr("virtual microphone"));
+            DriverLine::Help(ghostex_i18n::tr_args(
+                "Using {device}. Pick its microphone input in your apps.",
+                &[("device", &device)],
             ))
         } else {
             let setup_url = driver
@@ -524,7 +520,14 @@ fn driver_sub_row(
                 buttons.push(remove(cx));
                 DriverLine::ToDo(match fallback {
                     Some(device) => {
-                        format!("Using {device} for now. {INSTALLED_NEEDS_RELOAD_LINE}")
+                        format!(
+                            "{} {}",
+                            ghostex_i18n::tr_args(
+                                "Using {device} for now.",
+                                &[("device", &device)]
+                            ),
+                            ghostex_i18n::tr(INSTALLED_NEEDS_RELOAD_LINE)
+                        )
                     }
                     None => INSTALLED_NEEDS_RELOAD_LINE.to_string(),
                 })
@@ -541,9 +544,7 @@ fn driver_sub_row(
                     cx,
                 ));
                 DriverLine::ToDo(match fallback {
-                    Some(device) => format!(
-                        "Using {device} for now. Install Ghostex Microphone to use its own."
-                    ),
+                    Some(device) => ghostex_i18n::tr_args("Using {device} for now. Install Ghostex Microphone to use its own.", &[("device", &device)]),
                     None => "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string(),
                 })
             })

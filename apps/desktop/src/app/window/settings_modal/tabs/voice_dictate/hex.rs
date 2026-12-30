@@ -18,6 +18,7 @@ use super::super::super::fields::row::CONTROL_HEIGHT;
 use super::super::super::fields::{
     SettingsDialogSpec, dialog_footer, settings_dialog, skeleton, tooltip_text, waiting_bar,
 };
+use super::super::super::saves::{JobEnd, Notice, TOOLS_ENDPOINT, ask_tools, job_end};
 use super::super::super::store::store_host_message;
 use super::*;
 use gpui::{ClickEvent, FocusHandle};
@@ -25,14 +26,9 @@ use gpui::{ClickEvent, FocusHandle};
 /// The Hex model picker's width: room for the longest model names Hex lists ("SenseVoice Small").
 const HEX_MODEL_PICKER_WIDTH: f32 = 240.0;
 
-/// How often the row re-reads the job while Hex is removed.
-const REMOVE_POLL: Duration = Duration::from_secs(1);
-
 /// How often, and how many times, the row checks for Hex after Open Hex.
 const OPEN_POLL: Duration = Duration::from_millis(1500);
 const OPEN_POLLS: usize = 14;
-
-const HEX_ENDPOINT: &str = "/api/managedTools";
 
 /// What `DictateState::action_error` starts with when Hex couldn't be removed
 /// (`dictate_action_card`).
@@ -50,9 +46,15 @@ struct HexStatus {
 /// A size as Remove Hex names it: "1.2 GB", "480 MB".
 fn freed(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
-        format!("{:.1} GB", bytes as f64 / 1e9)
+        ghostex_i18n::tr_args(
+            "{size} GB",
+            &[("size", &format!("{:.1}", bytes as f64 / 1e9))],
+        )
     } else {
-        format!("{} MB", (bytes / 1_000_000).max(1))
+        ghostex_i18n::tr_args(
+            "{size} MB",
+            &[("size", &(bytes / 1_000_000).max(1).to_string())],
+        )
     }
 }
 
@@ -69,7 +71,7 @@ impl VoiceAgentTab {
         };
         if kind == "hexOpenFailed" {
             self.dictate.hex_opening = None;
-            self.dictate.action_error = message["message"].as_str().map(str::to_string);
+            self.dictate.action_error = message["message"].as_str().map(ghostex_i18n::tr_sent);
         } else if message["machineId"].as_str() == self.dictate.machine.as_deref()
             && message["percent"].is_null()
         {
@@ -110,23 +112,23 @@ impl VoiceAgentTab {
         if let Some(percent) = setup {
             return says(
                 "Setting up Hex",
-                Some(format!(
-                    "{percent}% done. It carries on if you close Settings."
+                Some(ghostex_i18n::tr_args(
+                    "{percent}% done. It carries on if you close Settings.",
+                    &[("percent", &percent.to_string())],
                 )),
             );
         }
-        if self.dictate.hex_removing.is_some() {
+        if self.hex_is_going() {
             return says("Removing Hex…", None);
         }
-        let problem = hex["problem"]["message"].as_str().map(str::to_string);
+        let problem = hex["problem"]["message"]
+            .as_str()
+            .map(ghostex_i18n::tr_sent);
         match state {
             "notInstalled" => match hex["olderVersion"].as_str() {
                 Some(version) => says(
                     "Hex 3 isn't installed",
-                    Some(format!(
-                        "{} has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.",
-                        if self.dictate.machine.is_none() { crate::host_name::local_computer_name() } else { "That computer".to_string() }
-                    )),
+                    Some(if self.dictate.machine.is_none() { ghostex_i18n::tr_args("{computer} has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.", &[("computer", &crate::host_name::local_computer_name()), ("version", version)]) } else { ghostex_i18n::tr_args("That computer has Hex {version}, which Ghostex can't dictate with. Hex 3 is a free app that turns your speech into text on your computer.", &[("version", version)]) }),
                 ),
                 None => says(
                     "Hex isn't installed",
@@ -241,7 +243,7 @@ impl VoiceAgentTab {
         let state = hex["state"].as_str().unwrap_or("notRunning");
         let local = self.dictate.machine.is_none();
         let setup = self.hex_setup_percent(hex, cx);
-        let removing = self.dictate.hex_removing.is_some();
+        let removing = self.hex_is_going();
         let status = self.hex_status(hex, state, setup);
         let check_again = self.check_again(p, cx);
         let hex_link = self.hex_link(p, HEX_SITE, "anoma.ly/hex", "dictate-hex-site", cx);
@@ -334,9 +336,12 @@ impl VoiceAgentTab {
             let place = if local {
                 crate::host_name::local_computer_name()
             } else {
-                "that computer".to_string()
+                ghostex_i18n::tr("that computer").to_string()
             };
-            format!("Hex {version}. Recordings stay on {place}.")
+            ghostex_i18n::tr_args(
+                "Hex {version}. Recordings stay on {place}.",
+                &[("version", version), ("place", &place)],
+            )
         });
         let body = hex_body(p, &status, controls, compact);
         let mut spec = RowSpec::new(status.title.clone());
@@ -413,18 +418,16 @@ impl VoiceAgentTab {
     ) -> Option<AnyElement> {
         let bytes = self.dictate.hex_removable?;
         let answer = self.dictate.answer.as_ref()?;
-        if self.dictate.hex_removing.is_some()
-            || self.hex_setup_percent(&answer["hex"], cx).is_some()
-        {
+        if self.hex_is_going() || self.hex_setup_percent(&answer["hex"], cx).is_some() {
             return None;
         }
         let button = self.remove_button(p, cx);
         Some(setting_row(
             p,
             "dictateHexRemove",
-            RowSpec::new("Remove Hex").description(format!(
-                "Deletes the Hex that Ghostex installed and its speech models. Frees {}.",
-                freed(bytes)
+            RowSpec::new("Remove Hex").description(ghostex_i18n::tr_args(
+                "Deletes the Hex that Ghostex installed and its speech models. Frees {size}.",
+                &[("size", &freed(bytes))],
             )),
             None,
             button,
@@ -443,7 +446,7 @@ impl VoiceAgentTab {
         store_machine_gxserver_rpc(
             &self.store,
             machine.clone().as_deref(),
-            HEX_ENDPOINT,
+            TOOLS_ENDPOINT,
             json!({ "action": "setupState", "tool": "hex", "includeRemovable": true }),
             READ_TIMEOUT,
             move |result, cx| {
@@ -549,10 +552,7 @@ impl VoiceAgentTab {
             )
                 .width(440.0)
                 .spacing(20.0, 14.0)
-                .description(format!(
-                    "This frees {}. Dictating with Hex stops working until you install it again; Past recordings stay.",
-                    freed(bytes)
-                )),
+                .description(ghostex_i18n::tr_args("This frees {size}. Dictating with Hex stops working until you install it again; Past recordings stay.", &[("size", &freed(bytes))])),
             Vec::new(),
             Some(dialog_footer(vec![cancel, confirm])),
             Some(&focus),
@@ -565,65 +565,48 @@ impl VoiceAgentTab {
         ))
     }
 
-    /// Removes the shown computer's Hex and follows it until it ends.
+    /// The shown computer's Hex is being removed.
+    fn hex_is_going(&self) -> bool {
+        self.dictate.hex_removing.contains(&self.dictate.machine)
+    }
+
+    /// Removes the shown computer's Hex and follows it until it ends, also when the page shows
+    /// another computer or Settings is closed: a removal that failed is said in any case.
     fn remove_hex(&mut self, cx: &mut Context<Self>) {
-        if self.dictate.hex_removing.is_some() {
+        let machine = self.dictate.machine.clone();
+        if !self.dictate.hex_removing.insert(machine.clone()) {
             return;
         }
         self.dictate.action_error = None;
-        let machine = self.dictate.machine.clone();
-        self.dictate.hex_removing = Some(cx.spawn(async move |page, cx| {
-            let mut params = json!({ "action": "start", "tool": "hex", "operation": "uninstall" });
-            let mut started = false;
-            let failure = loop {
-                let asked = page.update(cx, |page, cx| {
-                    let (sender, receiver) = futures::channel::oneshot::channel();
-                    store_machine_gxserver_rpc(
-                        &page.store,
-                        machine.as_deref(),
-                        HEX_ENDPOINT,
-                        params.clone(),
-                        READ_TIMEOUT,
-                        move |result, _| {
-                            let _ = sender.send(result);
-                        },
-                        cx,
-                    );
-                    receiver
-                });
-                let Ok(receiver) = asked else {
-                    return;
-                };
-                match receiver.await {
-                    Ok(Ok(tool)) => match tool["job"]["status"].as_str() {
-                        Some("queued" | "running") => {}
-                        Some("failed") => {
-                            break Some(
-                                tool["job"]["error"]
-                                    .as_str()
-                                    .unwrap_or("It didn't finish.")
-                                    .to_string(),
-                            );
-                        }
-                        _ => break None,
-                    },
-                    Ok(Err(error)) if !started => break Some(error),
-                    // A dropped answer is asked again on the next tick.
-                    _ => {}
-                }
-                started = true;
-                params = json!({ "action": "read", "tool": "hex" });
-                cx.background_executor().timer(REMOVE_POLL).await;
+        let notice = Notice::new(&self.store, machine.as_deref(), cx).titled("Hex wasn't removed");
+        let store = self.store.clone();
+        cx.spawn(async move |page, cx| {
+            let start = json!({ "action": "start", "tool": "hex", "operation": "uninstall" });
+            let end = match ask_tools(&store, machine.as_deref(), start, cx).await {
+                Ok(hex) => job_end(&store, machine.as_deref(), "hex", hex, cx).await,
+                Err(error) => JobEnd::Failed(error),
             };
-            let _ = page.update(cx, |page, cx| {
-                page.dictate.hex_removing = None;
-                if let Some(error) = failure {
-                    page.dictate.action_error = Some(format!("{REMOVE_FAILED}{error}"));
+            let on_page = page.update(cx, |page, cx| {
+                page.dictate.hex_removing.remove(&machine);
+                let shown = page.dictate.machine == machine;
+                if shown {
+                    if let JobEnd::Failed(error) = &end {
+                        page.dictate.action_error = Some(format!("{REMOVE_FAILED}{error}"));
+                    }
+                    page.refresh_dictate_quietly(cx);
                 }
-                page.refresh_dictate_quietly(cx);
                 cx.notify();
+                shown
             });
-        }));
+            cx.update(|cx| match end {
+                JobEnd::Worked => {}
+                JobEnd::Failed(error) => {
+                    notice.say_unless_seen(on_page.unwrap_or(false), &error, cx)
+                }
+                JobEnd::Unknown(error) => notice.say_unknown("Hex", &error, cx),
+            });
+        })
+        .detach();
         cx.notify();
     }
 }
@@ -650,7 +633,7 @@ fn hex_body(
             .text_size(px(13.0))
             .line_height(px(18.5))
             .text_color(hsla(p.muted))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     v_flex()
         .w_full()

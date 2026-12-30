@@ -247,7 +247,7 @@ impl MediaGenPage {
         Self {
             app,
             focus: cx.focus_handle(),
-            main_name: "This computer".to_string(),
+            main_name: tr("this computer").to_string(),
             main_state: "here".to_string(),
             pause_message: None,
             today_spend_usd: 0.0,
@@ -536,8 +536,8 @@ impl MediaGenPage {
                                 page.bar.count = count - made;
                             }
                         }
-                        // The ones already made stay, also when a later one fails.
-                        if !last || (failed && made > 0) {
+                        // After the last one generation_finished reads the list again.
+                        if !last {
                             page.reload(cx);
                         }
                     })
@@ -581,13 +581,12 @@ impl MediaGenPage {
                 if let Some(id) = new_id.filter(|_| !page.narrow()) {
                     page.selected_id = Some(id);
                 }
-                page.reload(cx);
             }
-            Err(err) => {
-                page.banner = Some((false, err.to_string()));
-                cx.notify();
-            }
+            Err(err) => page.banner = Some((false, err.to_string())),
         }
+        // Also after a failure: the gallery keeps a card for it, and the ones made before stay.
+        cx.notify();
+        page.reload(cx);
     }
 
     /// The pictures an edit or a video can start from, whatever the gallery shows now.

@@ -404,6 +404,7 @@ fn settings_page_with(
                 let offset = prepaint_handle.offset();
                 let restore =
                     store_for_prepaint.update(cx, |store, _| store.take_scroll_restore(tab));
+                let opens = restore.is_some();
                 if let Some(top) = restore.filter(|top| *top > 0.0) {
                     tracker.borrow_mut().restoring = Some(ScrollRestore::new(top));
                 }
@@ -428,7 +429,8 @@ fn settings_page_with(
                         drop(tracker);
                         if (current - target).abs() > 0.5 {
                             prepaint_handle.set_offset(point(offset.x, px(-target)));
-                            window.refresh();
+                            // `refresh` does nothing while the window draws.
+                            window.request_animation_frame();
                         }
                         return;
                     }
@@ -440,11 +442,17 @@ fn settings_page_with(
                         .position(|anchor| anchor.as_deref() == Some(section.as_str()))
                         .and_then(|index| bounds.get(index))
                 {
-                    // Rail clicks, search results and deep links all `scrollIntoView` smoothly.
+                    // Rail clicks, search results and deep links all `scrollIntoView` smoothly. A
+                    // page that opens at a link stands there at once.
                     let from = -f32::from(offset.y);
                     let to = scroll_top_for_child(&prepaint_handle, *child);
-                    tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
-                    window.request_animation_frame();
+                    if opens {
+                        prepaint_handle.set_offset(point(offset.x, px(-to)));
+                        window.request_animation_frame();
+                    } else {
+                        tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
+                        window.request_animation_frame();
+                    }
                 }
                 let smooth = tracker.borrow().smooth;
                 if let Some(mut smooth) = smooth {
@@ -635,7 +643,7 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
-                .child(SharedString::from(text)),
+                .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .into_any_element()
 }
@@ -643,6 +651,48 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
 #[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::*;
+
+    /// Why something couldn't be read, on one line, where a text of two or more lines stood: under the
+    /// page's title and under a section's.
+    #[gpui::test]
+    fn an_error_keeps_the_room_of_the_text_it_replaces(cx: &mut gpui::TestAppContext) {
+        use super::super::fields::settings_section_unread;
+        let (store, _host) = super::super::tabs::sync::tests::settings(cx);
+        let p = store.read_with(cx, |store, _| store.palette());
+        let cx = cx.add_empty_window();
+        let text =
+            "Words that need more than one line in a window as small as this one is. ".repeat(3);
+        let mut ends = |unread: bool| {
+            let text = text.clone();
+            cx.draw(
+                gpui::Point::default(),
+                gpui::size(px(500.0), px(600.0)),
+                move |_, _| {
+                    let error = || unread.then(|| div().h(px(19.0)).w_full().into_any_element());
+                    let part = |name: &'static str| div().debug_selector(move || name.into());
+                    let section = settings_section_unread(
+                        &p,
+                        "Tools",
+                        Some(text.clone().into()),
+                        error(),
+                        None,
+                        vec![div().h(px(40.0)).into_any_element()],
+                    );
+                    v_flex()
+                        .w_full()
+                        .child(part("head").children(head_line(&p, Some(text), error())))
+                        .child(part("section").children(section))
+                },
+            );
+            ["head", "section"].map(|name| cx.debug_bounds(name).expect("drawn").size.height)
+        };
+        let words = ends(false);
+        assert!(
+            words[0] >= px(2.0 * 19.0),
+            "the text has more than one line"
+        );
+        assert_eq!(ends(true), words);
+    }
 
     /// Where the preview, the line under it and the rows end in a page `height` high.
     fn ends(cx: &mut gpui::VisualTestContext, left: bool, height: f32) -> [f32; 3] {

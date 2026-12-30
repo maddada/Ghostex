@@ -138,8 +138,18 @@ pub(crate) async fn handle_remote_access_http(
                 // comes in through the door, whose address the QR then carries; the helpers paired
                 // devices are on are not touched (CDXC:RemotePairing 2026-11-10 in tailcat/door.rs).
                 let door = if show_code {
+                    let deadline = std::time::Instant::now() + DOOR_READY_TIMEOUT;
                     hold_tailcat_pairing_window_open(&paths, &tailcat_runtime);
-                    tailcat_runtime.wait_for_open_door(DOOR_READY_TIMEOUT)
+                    let door = tailcat_runtime.wait_for_open_door(
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    // When Easy Connect woke from unpaired standby, Public started alongside the
+                    // door: wait for its address (not Relay's, which may be unreachable) so Copy
+                    // as text and `ghostex computer-code` get it on the first ask.
+                    tailcat_runtime.wait_for_public_address(
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
+                    door
                 } else {
                     None
                 };
@@ -1096,6 +1106,11 @@ pub(crate) async fn handle_remote_access_http(
                 )
             })
             .await
+        }
+        "/api/readDevicesShape" => {
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || Ok(super::devices_shape::devices_shape(&state)?))
+                .await
         }
         super::server_links::SERVER_LINKS_ENDPOINT => {
             let state = state.clone();

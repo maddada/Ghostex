@@ -136,6 +136,7 @@ pub(crate) fn retire_gone_agent_prompt(
     let Some(Some(updated)) = written else {
         return;
     };
+    crate::coordinators::session_card_changed(state, &updated);
     crate::session_chat_interactive::emit_session_chat_prompt_state_frame(state, &updated);
     let _ = crate::server::schedule_presentation_session_delta(
         state,

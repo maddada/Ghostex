@@ -24,8 +24,8 @@ const MAIN: &str = "main";
 
 /// The part of `runs` the page shows.
 #[derive(Deserialize)]
-struct RunsAnswer {
-    boxes: Vec<CloudRunBox>,
+pub(super) struct RunsAnswer {
+    pub(super) boxes: Vec<CloudRunBox>,
 }
 
 /// It fell asleep since it was read when its time passed.

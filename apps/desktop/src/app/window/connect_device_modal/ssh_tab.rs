@@ -57,9 +57,7 @@ impl GpuiConnectDeviceWindow {
     /// The bits of the form that change the window's height, so it is measured again.
     pub(super) fn ssh_fit_key(&self) -> u8 {
         match (&self.ssh_form, self.computer_tab) {
-            (Some(form), ComputerTab::Ssh) => {
-                1 + u8::from(form.advanced_open) + 2 * u8::from(form.can_save().0)
-            }
+            (Some(form), ComputerTab::Ssh) => 1 + u8::from(form.advanced_open),
             _ => 0,
         }
     }
@@ -220,7 +218,12 @@ impl GpuiConnectDeviceWindow {
             .child(advanced)
             .child(self.easy_row(cx))
             .child(self.agents_line())
-            .children((!can_save).then(|| self.muted(reason).text_size(px(12.0))))
+            // It keeps its place when nothing is missing any more: the button stands under it.
+            .child(
+                self.muted(reason)
+                    .text_size(px(12.0))
+                    .when(can_save, |hint| hint.invisible()),
+            )
             .child(modal_footer(vec![modal_action_button(
                 &p,
                 "connect-computer-ssh-add",

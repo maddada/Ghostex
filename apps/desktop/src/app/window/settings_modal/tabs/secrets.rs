@@ -59,11 +59,34 @@ const REQUESTS: &str = "secretRequests";
 
 /// The 1Password accounts, and the notice under them, as the last visit had them
 /// (`SettingsStore::skeleton_rows`).
-const ACCOUNT_ROWS: &str = "secrets/accounts";
-const NOTICE: &str = "secrets/notice";
+pub(crate) const ACCOUNT_ROWS: &str = "secrets/accounts";
+pub(crate) const NOTICE: &str = "secrets/notice";
 const NO_NOTICE: usize = 0;
 const NO_ACCOUNT: usize = 1;
 const NO_CLI: usize = 2;
+
+/// What decides the rows, before the page was ever opened: the page's own read starts 1Password's
+/// CLI, and a Mac may ask about that. A gxserver that doesn't know this one yet refuses.
+pub(crate) const SHAPE: &str = "/api/readSecretShape";
+
+/// Every list whose length the answer of [`SHAPE`] gives, for `SettingsStore::remember_rows`.
+pub(crate) fn shape(answer: &Value) -> Option<[(&'static str, usize); 2]> {
+    let accounts = usize::try_from(answer["accounts"].as_u64()?).ok()?;
+    Some(rows_of(
+        accounts,
+        answer["onePasswordCliInstalled"].as_bool()?,
+    ))
+}
+
+/// How many accounts there are and which notice stands under them.
+fn rows_of(accounts: usize, cli_installed: bool) -> [(&'static str, usize); 2] {
+    let notice = match (cli_installed, accounts) {
+        (false, _) => NO_CLI,
+        (true, 0) => NO_ACCOUNT,
+        (true, _) => NO_NOTICE,
+    };
+    [(ACCOUNT_ROWS, accounts), (NOTICE, notice)]
+}
 
 pub(crate) fn secrets_tab_view(
     store: &Entity<SettingsStore>,
@@ -258,7 +281,10 @@ impl SecretsTab {
             )),
             Some(Ok(providers)) if providers.is_empty() => rows.push(settings_note_row(
                 p,
-                format!("{name} has no 1Password accounts added."),
+                ghostex_i18n::tr_args(
+                    "{name} has no 1Password accounts added.",
+                    &[("name", &name)],
+                ),
             )),
             Some(Ok(providers)) => {
                 crate::app::broadcast_known_values::contribute(
@@ -269,14 +295,17 @@ impl SecretsTab {
                 );
                 for provider in providers {
                     let status = match provider.status.as_str() {
-                        "ready" => format!("Signed in on {name}"),
+                        "ready" => ghostex_i18n::tr_args("Signed in on {name}", &[("name", &name)]),
                         "" => provider.account.clone(),
-                        other => format!("{other} on {name}"),
+                        other => ghostex_i18n::tr_args(
+                            "{state} on {name}",
+                            &[("state", &other.to_string()), ("name", &name)],
+                        ),
                     };
                     rows.push(setting_row(
                         p,
                         SharedString::from(format!("secrets-remote-{}", provider.id)),
-                        RowSpec::new(provider.label.clone())
+                        RowSpec::named(provider.label.clone())
                             .description(format!("{} · {status}", provider.account)),
                         None,
                         div().into_any_element(),
@@ -287,11 +316,11 @@ impl SecretsTab {
         }
         rows.push(settings_note_row(
             p,
-            format!("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer."),
+            ghostex_i18n::tr_args("Add, remove and check accounts in Settings on {name}: 1Password may ask to unlock there. Secret values never leave a computer.", &[("name", &name)]),
         ));
         settings_section(
             p,
-            format!("1Password on {name}"),
+            ghostex_i18n::tr_args("1Password on {name}", &[("name", &name)]),
             Some(ONE_PASSWORD_SUBTITLE.into()),
             None,
             rows,
@@ -340,14 +369,11 @@ impl SecretsTab {
     /// Keeps how many accounts there are and which notice stands under them.
     fn remember(&self, cx: &mut Context<Self>) {
         let accounts = self.providers.as_ref().map_or(0, Vec::len);
-        let notice = match (self.cli_installed, accounts) {
-            (false, _) => NO_CLI,
-            (true, 0) => NO_ACCOUNT,
-            (true, _) => NO_NOTICE,
-        };
+        let rows = rows_of(accounts, self.cli_installed);
         self.store.update(cx, |store, cx| {
-            store.remember_rows(ACCOUNT_ROWS, accounts, cx);
-            store.remember_rows(NOTICE, notice, cx);
+            for (list, count) in rows {
+                store.remember_rows(list, count, cx);
+            }
         });
     }
 
@@ -529,7 +555,7 @@ impl SecretsTab {
             let detail = if detail.is_empty() {
                 account
             } else {
-                format!("{account} · {detail}")
+                format!("{account} · {}", ghostex_i18n::tr(detail))
             };
             let id = provider.id.clone();
             let controls = settings_icon_button(
@@ -769,7 +795,7 @@ impl SecretsTab {
         for index in 0..to_come {
             let label = match to_come {
                 1 => "Check".to_string(),
-                _ => format!("Check with {}", "1Password"),
+                _ => ghostex_i18n::tr_args("Check with {name}", &[("name", &"1Password")]),
             };
             let button = settings_button(
                 p,
@@ -789,7 +815,7 @@ impl SecretsTab {
             let label = if readable.len() == 1 {
                 "Check".to_string()
             } else {
-                format!("Check with {}", provider.label)
+                ghostex_i18n::tr_args("Check with {name}", &[("name", &provider.label)])
             };
             buttons = buttons.child(settings_button(
                 p,
@@ -807,9 +833,9 @@ impl SecretsTab {
         let note = match (&self.check_note, self.check_busy) {
             (_, true) => Some((
                 true,
-                "Reading through 1Password; unlock it if it asks…".to_string(),
+                ghostex_i18n::tr("Reading through 1Password; unlock it if it asks…").to_string(),
             )),
-            (Some(note), false) => Some(note.clone()),
+            (Some((ok, note)), false) => Some((*ok, ghostex_i18n::tr_sent(note))),
             (None, false) => None,
         };
         let input = settings_text_input(p, &self.reference, None, true, window, cx);

@@ -1,4 +1,5 @@
 use chrono::{DateTime, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -268,6 +269,18 @@ pub(super) struct Parser {
     ledger_lines: u64,
 }
 
+/// What the parser of a Claude or Codex transcript has to remember between two starts to count on
+/// (history_kept.rs). Without the model, which only the Usage window shows.
+#[derive(Serialize, Deserialize)]
+pub(super) struct KeptParser<S> {
+    session: Option<S>,
+    saw_meta: bool,
+    replay: bool,
+    created: Option<i64>,
+    previous: Option<u64>,
+    detailed: bool,
+}
+
 fn stamp(value: &Value) -> Option<DateTime<chrono::FixedOffset>> {
     DateTime::parse_from_rfc3339(value.as_str()?).ok()
 }
@@ -299,6 +312,29 @@ fn present(value: &Value) -> bool {
 }
 
 impl Parser {
+    pub fn kept(&self) -> KeptParser<&str> {
+        KeptParser {
+            session: self.session.as_deref(),
+            saw_meta: self.saw_meta,
+            replay: self.replay,
+            created: self.created,
+            previous: self.previous,
+            detailed: self.detailed,
+        }
+    }
+
+    pub fn from_kept(kept: KeptParser<String>) -> Self {
+        Self {
+            session: kept.session,
+            saw_meta: kept.saw_meta,
+            replay: kept.replay,
+            created: kept.created,
+            previous: kept.previous,
+            detailed: kept.detailed,
+            ..Self::default()
+        }
+    }
+
     pub fn relevant(source: Source, line: &[u8]) -> bool {
         let prefix = &line[..line.len().min(220)];
         match source {
@@ -343,6 +379,8 @@ impl Parser {
     /// CDXC:AgentProviders 2026-09-11 WHY:
     /// Shared homes and copied conversations repeat usage records. Claude message IDs and Codex response IDs deduplicate them across files; cumulative counters deduplicate older Codex logs.
     /// Codex forks replay parent counters with new timestamps, so those counters seed the baseline until the child's first live task. Detailed response records replace the subsequent summary counters.
+    ///
+    /// A change to how Claude's or Codex's records count needs a new `VERSION` in history_kept.rs.
     pub fn observe(&mut self, source: Source, line: &[u8], file: &str) -> Option<Entry> {
         // Most transcript bytes are tool output. Avoid parsing their JSON trees.
         if !Self::relevant(source, line) {

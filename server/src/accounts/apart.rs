@@ -8,6 +8,7 @@
 //! SEE-ALSO: membership.rs, model.rs (`SavedAccount::keep_apart`), launch.rs (`history_flag`), endpoint.rs (`setKeepApart`, `select`), wake_account.rs, Settings > Accounts (`workspace.rs`).
 
 pub(crate) mod files;
+mod place;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -16,9 +17,13 @@ use std::time::{Duration, Instant};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
-use super::{claude_resets::ClaudeSlot, conversation_link, helpers, launch, model::*, store};
+use super::{
+    claude_resets::ClaudeSlot, conversation_link, drafts, endpoint, helpers, launch, model::*,
+    store, wake_account,
+};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
+use place::Place;
 
 pub(super) const KEY: &str = "agents.accounts.apart.v1";
 
@@ -193,8 +198,9 @@ fn codex_home(home: &Path, selector: &str) -> Result<PathBuf, String> {
     read().ok_or_else(|| "Codex Swap's list of accounts can't be read".to_string())
 }
 
-/// The account `session`'s conversation belongs to: the one it runs on, or for a chat without one
-/// (found on disk, Import Chats) the account kept apart whose own history holds it.
+/// The account `session`'s conversation belongs to: the one it runs on, unless only another
+/// account's own history has it (place.rs), or for a chat without one (found on disk, Import
+/// Chats) the account kept apart whose own history holds it.
 fn owner(
     ids: &BTreeSet<String>,
     registry: &Registry,
@@ -203,7 +209,11 @@ fn owner(
 ) -> Option<String> {
     let runtime = &session["runtimeSettings"];
     if let Some(id) = runtime["accountId"].as_str() {
-        return Some(id.to_string());
+        let place = launch::home().map(|home| place::of_chat(&home, data, ids, registry, session));
+        return Some(match place {
+            Ok(Place::OnlyIn(other)) => other,
+            _ => id.to_string(),
+        });
     }
     let transcript = runtime["agentSessionPath"]
         .as_str()
@@ -280,7 +290,8 @@ pub(crate) fn claim(
     Ok(true)
 }
 
-/// [`claim`] for a chat that is about to start.
+/// [`claim`] for a chat that is about to start, and for one that has an account already whatever
+/// an older Ghostex left wrong ([`corrected`]).
 pub(crate) fn claimed(
     repository: &DomainRepository<'_>,
     session: Value,
@@ -289,10 +300,102 @@ pub(crate) fn claimed(
         .as_object()
         .cloned()
         .unwrap_or_default();
-    if !claim(repository.db, &mut runtime)? {
+    if claim(repository.db, &mut runtime)? {
+        return endpoint::update_session_changes(repository, &session, &runtime, Map::new());
+    }
+    let Ok(home) = launch::home() else {
+        return Ok(session);
+    };
+    corrected(repository, session, &home, &data_dir())
+}
+
+/// Puts a chat back on the account whose own history alone has its conversation, and gives it the
+/// start command that fits its account's switch.
+///
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// The switch rewrites the command of every chat there is (`endpoint::reassign_sessions`), but a chat made after going back to 15.0.2, or restored from before the switch was changed, still carries the other one. Codex Swap follows the option it is given: `--share-history` on an account kept apart shared its folder again, or refused the chat once the account had chats of its own.
+fn corrected(
+    repository: &DomainRepository<'_>,
+    session: Value,
+    home: &Path,
+    data: &Path,
+) -> Result<Value, DomainStateError> {
+    let runtime = &session["runtimeSettings"];
+    let Some(saved) = runtime["accountId"].as_str() else {
+        return Ok(session);
+    };
+    let ids = kept(repository.db)?;
+    let started_with = started_with(runtime);
+    if ids.is_empty() && !started_with.contains(&launch::OWN_HISTORY) {
         return Ok(session);
     }
-    super::endpoint::update_session_changes(repository, &session, &runtime, Map::new())
+    let registry = store::read(repository.db)?;
+    let find = |id: &str| {
+        let mut accounts = registry.accounts.iter();
+        accounts.find(|a| a.id == id && !a.selector.is_empty())
+    };
+    if !drafts::needs_fresh_launch(&session) {
+        match place::of_chat(home, data, &ids, &registry, &session) {
+            Place::OnlyIn(id) => {
+                if let Some(account) = find(&id) {
+                    let command = launch::command(home, account)?;
+                    return wake_account::move_conversation(repository, session, account, command);
+                }
+            }
+            Place::Several(having) => {
+                let names: Vec<String> = having
+                    .iter()
+                    .filter_map(|id| find(id))
+                    .map(SavedAccount::display_name)
+                    .collect();
+                let label = launch::account_label(
+                    runtime["accountSlot"].as_str().unwrap_or_default(),
+                    runtime["accountName"].as_str().unwrap_or_default(),
+                );
+                return Err(launch::account_refusal(
+                    &session,
+                    find(&having[0]).map(|a| a.provider),
+                    &format!(
+                        "{label}, which doesn't have this conversation. These accounts keep their chats apart and each have one: {}. Nothing was changed. To choose one, turn off Keep its chats apart for it in Settings > Accounts",
+                        names.join(", ")
+                    ),
+                ));
+            }
+            Place::Reached | Place::Nowhere => {}
+        }
+    }
+    let Some(account) = find(saved) else {
+        return Ok(session);
+    };
+    let fits = launch::history_flag(account.keep_apart);
+    if started_with.iter().all(|flag| *flag == fits) {
+        return Ok(session);
+    }
+    let command = match launch::command(home, account) {
+        Ok(command) => command,
+        // The checks of the start itself say what is wrong with this account.
+        Err(_) if !account.keep_apart => return Ok(session),
+        Err(error) => return Err(error),
+    };
+    let (runtime, settings) = endpoint::relaunched(repository, &session, account, command)?;
+    let settings = Map::from_iter([("launchSettings".to_string(), Value::Object(settings))]);
+    endpoint::update_session_changes(repository, &session, &runtime, settings)
+}
+
+/// The history options in the account commands a chat has stored; none for Grok.
+fn started_with(runtime: &Value) -> Vec<&'static str> {
+    let shared = launch::history_flag(false);
+    ["agentCommand", "accountCommand"]
+        .iter()
+        .filter_map(|key| runtime[*key].as_str())
+        // What follows `--` is the agent's own.
+        .flat_map(|command| command.split_whitespace().take_while(|word| *word != "--"))
+        .filter_map(|word| {
+            [shared, launch::OWN_HISTORY]
+                .into_iter()
+                .find(|flag| *flag == word)
+        })
+        .collect()
 }
 
 /// Refuses to move a conversation off an account kept apart, or onto one.
@@ -302,45 +405,70 @@ pub(super) fn refuse_move(
     session: &Value,
     to: Option<&str>,
 ) -> Result<(), DomainStateError> {
-    match move_refusal(db, registry, session, to)? {
+    match Moves::of(db, registry, session)?.refusal(to) {
         Some(message) => Err(refused(message)),
         None => Ok(()),
     }
 }
 
-pub(super) fn move_refusal(
-    db: &Connection,
-    registry: &Registry,
-    session: &Value,
-    to: Option<&str>,
-) -> Result<Option<String>, DomainStateError> {
-    let ids = kept(db)?;
-    if ids.is_empty() {
-        return Ok(None);
+/// Where one chat may move. Whose conversation it is takes a look through folders, so it is asked
+/// once for all the accounts a menu lists.
+pub(super) struct Moves<'a> {
+    db: &'a Connection,
+    registry: &'a Registry,
+    session: &'a Value,
+    ids: BTreeSet<String>,
+    owner: Option<String>,
+    empty: std::cell::OnceCell<bool>,
+}
+
+impl<'a> Moves<'a> {
+    pub(super) fn of(
+        db: &'a Connection,
+        registry: &'a Registry,
+        session: &'a Value,
+    ) -> Result<Self, DomainStateError> {
+        let ids = kept(db)?;
+        let owner = if ids.is_empty() {
+            None
+        } else {
+            owner(&ids, registry, session, &data_dir())
+        };
+        Ok(Self {
+            db,
+            registry,
+            session,
+            ids,
+            owner,
+            empty: Default::default(),
+        })
     }
-    let owner = owner(&ids, registry, session, &data_dir());
-    let from = owner.as_deref();
-    let apart = |id: &&str| ids.contains(*id);
-    if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
-        return Ok(None);
+
+    pub(super) fn refusal(&self, to: Option<&str>) -> Option<String> {
+        let from = self.owner.as_deref();
+        let apart = |id: &&str| self.ids.contains(*id);
+        if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
+            return None;
+        }
+        let empty = || crate::agents::session_has_no_conversation(self.db, self.session);
+        if *self.empty.get_or_init(empty) {
+            return None;
+        }
+        let name = |id: &str| {
+            let account = self.registry.accounts.iter().find(|a| a.id == id);
+            account.map_or("This account".to_string(), SavedAccount::display_name)
+        };
+        Some(match (from.filter(apart), to) {
+            (Some(from), _) => format!(
+                "{} keeps its chats apart, so this chat stays on it. Start a new chat to use another account.",
+                name(from)
+            ),
+            (None, to) => format!(
+                "{} keeps its chats apart, so this chat can't move to it. Start a new chat on it instead.",
+                name(to.unwrap_or_default())
+            ),
+        })
     }
-    if crate::agents::session_has_no_conversation(db, session) {
-        return Ok(None);
-    }
-    let name = |id: &str| {
-        let account = registry.accounts.iter().find(|a| a.id == id);
-        account.map_or("This account".to_string(), SavedAccount::display_name)
-    };
-    Ok(Some(match (from.filter(apart), to) {
-        (Some(from), _) => format!(
-            "{} keeps its chats apart, so this chat stays on it. Start a new chat to use another account.",
-            name(from)
-        ),
-        (None, to) => format!(
-            "{} keeps its chats apart, so this chat can't move to it. Start a new chat on it instead.",
-            name(to.unwrap_or_default())
-        ),
-    }))
 }
 
 /// What the switch did.

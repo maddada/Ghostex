@@ -55,6 +55,7 @@ impl Line {
         };
         let mut text = (self.facts.into_iter())
             .filter(|fact| !fact.is_empty())
+            .map(|fact| ghostex_i18n::tr(&fact).to_string())
             .collect::<Vec<_>>()
             .join(" · ");
         let highlight = self.strong.map(|strong| {
@@ -247,7 +248,7 @@ pub(super) fn plain_title(text: impl Into<SharedString>) -> AnyElement {
     div()
         .min_w_0()
         .truncate()
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
