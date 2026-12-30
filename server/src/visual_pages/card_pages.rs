@@ -237,7 +237,7 @@ pub(super) fn live(state: &AppState, id: &str, record: &Value) -> Value {
         return json!({});
     }
     let db = crate::storage::open_gxserver_database(&state.paths).ok();
-    let mut out = live_in(&state.paths.root_dir, db.as_ref(), id, record);
+    let mut out = live_in(&state.paths.root_dir, db.as_deref(), id, record);
     if crate::session_chat_notice::screenshot_mode_on_at(&state.paths) {
         super::broadcast_mask::mask_card_pages(&mut out);
     }
