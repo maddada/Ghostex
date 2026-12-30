@@ -133,16 +133,22 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             .and_then(|notice| notice.get("title"))
             .and_then(Value::as_str)
             == Some(crate::session_chat_omp_blocking::OMP_TOOL_APPROVAL_TITLE);
+    // A coordinator's chat finds the card an answer is for by its key alone, and two threads can ask
+    // for the same command at the same time: without the thread, Allow on the second one's card ran
+    // the first one's.
+    let id = |field: &str| session[field].as_str().unwrap_or_default();
+    let thread = format!("{}:{}", id("projectId"), id("sessionId"));
+    let key_of_thread = |asks: &str| short_hash(&format!("{thread}:{asks}"));
     let (kind, key) = match &stored {
         // Its summary is being written: nothing to answer.
         Some(_) if crate::model_switch_question::writes_summary(session) => return None,
         Some(prompt) if is_users_card(prompt) => (
             "connector",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         Some(SessionChatInteractivePrompt::Approval { .. }) => (
             "permission",
-            short_hash(stored_text.as_deref().unwrap_or_default()),
+            key_of_thread(stored_text.as_deref().unwrap_or_default()),
         ),
         _ => {
             let Some(shown) = notice.as_ref() else {
@@ -172,7 +178,7 @@ pub fn relay_card(session: &Value) -> Option<Value> {
                 .and_then(|notice| notice.get("detectedAt"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            (kind, short_hash(&format!("{notice_kind}:{detected_at}")))
+            (kind, key_of_thread(&format!("{notice_kind}:{detected_at}")))
         }
     };
     let mut card = json!({ "key": key, "kind": kind });
@@ -643,6 +649,8 @@ pub struct RelayedAnswer {
     pub server_id: Option<String>,
     pub coordinator: SessionKey,
     pub key: String,
+    /// The card's key on the thread's own computer (remote_relay.rs `with_own_key`).
+    peer_key: String,
     pub label: String,
     coordinator_title: String,
     question: String,
@@ -668,7 +676,7 @@ impl RelayedAnswer {
         json!({
             "coordinator": { "projectId": self.coordinator.0, "sessionId": self.coordinator.1 },
             "coordinatorTitle": self.coordinator_title,
-            "key": self.key,
+            "key": self.peer_key,
             "label": self.label,
         })
     }
@@ -872,6 +880,7 @@ pub fn begin_relayed_answer(
             thread: (relay_key.1.clone(), relay_key.2.clone()),
             server_id: (!relay_key.0.is_empty()).then(|| relay_key.0.clone()),
             coordinator,
+            peer_key: card["peerKey"].as_str().unwrap_or(&key).to_string(),
             key: key.clone(),
             label: label.clone(),
             coordinator_title: coordinator_title.clone(),
@@ -995,6 +1004,7 @@ pub fn begin_peer_relayed_answer(
             thread,
             server_id: None,
             coordinator,
+            peer_key: key.clone(),
             key,
             label,
             coordinator_title,
@@ -1456,6 +1466,20 @@ mod tests {
             .unwrap_err()
             .message
             .contains("not one of this coordinator's threads"));
+    }
+
+    #[test]
+    fn two_threads_asking_for_the_same_command_have_two_keys() {
+        let prompt = json!({"kind": "approval", "tool": "Bash", "summary": "npm run build"});
+        let key = |session: &str| {
+            let card = relay_card(&json!({
+                "projectId": "P1", "sessionId": session, "agentId": "claude",
+                "runtimeSettings": {"agentActivity": {"sessionChatPrompt": prompt.to_string()}},
+            }));
+            card.expect("an approval card")["key"].clone()
+        };
+        assert_ne!(key("G-one"), key("G-two"));
+        assert_eq!(key("G-one"), key("G-one"));
     }
 
     #[test]
