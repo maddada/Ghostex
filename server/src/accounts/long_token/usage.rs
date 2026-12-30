@@ -73,6 +73,11 @@ struct Limit {
     /// `None`: a chat on this computer.
     #[serde(default)]
     from: Option<Sender>,
+    /// Whether this reading was recorded with explicit account attribution (CDXC:AgentProviders
+    /// 2026-12-30). Legacy `< 100%` readings stored before attribution existed are dropped on load
+    /// so previously misattributed low percentages self-heal on update.
+    #[serde(default)]
+    verified: bool,
 }
 
 /// An account's limits by window id: `fiveHour`, `sevenDay`, or the model of a model's own week.
@@ -108,9 +113,28 @@ pub(super) fn load(paths: &GxserverPaths, db: Option<&Connection>) {
         .ok()
         .flatten()
     });
-    if let Some(kept) = kept.and_then(|raw| serde_json::from_str(&raw).ok()) {
-        *KEPT.write().unwrap_or_else(|e| e.into_inner()) = kept;
+    if let Some(kept) =
+        kept.and_then(|raw| serde_json::from_str::<BTreeMap<String, Limits>>(&raw).ok())
+    {
+        let cleaned = drop_unverified_legacy(kept, Utc::now());
+        *KEPT.write().unwrap_or_else(|e| e.into_inner()) = cleaned;
     }
+}
+
+/// Drops legacy readings written before account attribution (`!verified`) whenever they claim the
+/// account still has room (`used < 100%`), keeping confirmed `100%` active limits so full accounts
+/// stay blocked until reset.
+fn drop_unverified_legacy(
+    mut all: BTreeMap<String, Limits>,
+    now: DateTime<Utc>,
+) -> BTreeMap<String, Limits> {
+    all.retain(|_, limits| {
+        limits.retain(|_, limit| {
+            limit.verified || (limit.used >= 100.0 && limit.resets_at.is_some_and(|at| at > now))
+        });
+        !limits.is_empty()
+    });
+    all
 }
 
 fn kept(id: &str) -> Limits {
@@ -127,6 +151,9 @@ pub(crate) enum Read {
     /// The account's usage itself: the newer one is right, also when it is lower, as after a used
     /// reset.
     Usage,
+    /// A live usage-limit refusal seen on this account: beats any older better-looking reading,
+    /// even if the older reading carried a later reset time from a stale/mismatched entry.
+    Refusal,
     /// A chat's answer: a limit only fills up inside its window, so a lower one is older. The same
     /// number again says it still holds.
     Answer,
@@ -145,8 +172,28 @@ fn says_more(new: &Limit, known: &Limit, read: Read) -> bool {
     let newer = new.read_at > known.read_at;
     match read {
         Read::Usage => return newer,
-        Read::Swap => return new.read_at - known.read_at > chrono::Duration::minutes(1),
+        Read::Refusal => {
+            return new.read_at >= known.read_at
+                || (known.used < 100.0
+                    && new.read_at > known.read_at - chrono::Duration::seconds(60));
+        }
+        Read::Swap => {
+            if known.used >= 100.0
+                && known.resets_at.is_some_and(|at| at > new.read_at)
+                && new.read_at <= known.read_at
+            {
+                return false;
+            }
+            return new.read_at - known.read_at > chrono::Duration::minutes(1);
+        }
         Read::Answer | Read::StatusLine | Read::Leftover => {}
+    }
+    // Never let an older chat reading replace a newer active 100% refusal.
+    if known.used >= 100.0
+        && known.resets_at.is_some_and(|at| at > new.read_at)
+        && new.read_at <= known.read_at
+    {
+        return false;
     }
     if let (Some(new_reset), Some(known_reset)) = (new.resets_at, known.resets_at) {
         if new_reset - known_reset > SAME_WINDOW {
@@ -210,11 +257,28 @@ fn keep(id: &str, mut limits: Limits, read: Read) -> bool {
         if !known.contains_key(&window) && known.len() >= MOST_LIMITS {
             continue;
         }
+        let contradicted_reset = read == Read::Refusal
+            && known.get(&window).is_some_and(|prev| {
+                prev.resets_at
+                    .zip(limit.resets_at)
+                    .is_some_and(|(old, new)| (old - new).abs() > SAME_WINDOW)
+            });
         if known
             .get(&window)
             .is_none_or(|known| says_more(&limit, known, read))
         {
-            known.insert(window, limit);
+            let refusal_at = limit.read_at;
+            known.insert(window.clone(), limit);
+            if contradicted_reset {
+                // Other unconfirmed shared windows from before this refusal came from a
+                // contradictory reading and must not linger beside the live refusal.
+                known.retain(|other, entry| {
+                    other == &window
+                        || !is_shared(other)
+                        || entry.used >= 100.0
+                        || entry.read_at > refusal_at
+                });
+            }
             changed = true;
         }
     }
@@ -262,6 +326,7 @@ pub(crate) fn note_chat(
                     resets_at: limit.resets_at,
                     read_at,
                     from: None,
+                    verified: true,
                 },
             )
         })
@@ -277,6 +342,21 @@ pub(crate) fn note_refused(
     at: DateTime<Utc>,
     named_reset: DateTime<Utc>,
 ) -> bool {
+    note_refused_with_notice(id, model, "", at, named_reset)
+}
+
+/// Like [`note_refused`], also using the limit notice wording and reset distance so a real refusal
+/// beats an older, better-looking reading even when the stored reset time was missing or wrong.
+pub(crate) fn note_refused_with_notice(
+    id: &str,
+    model: &str,
+    notice_text: &str,
+    at: DateTime<Utc>,
+    named_reset: DateTime<Utc>,
+) -> bool {
+    if named_reset <= at || named_reset - at > KEEP_FOR {
+        return false;
+    }
     let known = kept(id);
     let same = |window: &str| {
         known.get(window).filter(|limit| {
@@ -285,27 +365,47 @@ pub(crate) fn note_refused(
                 .is_some_and(|reset| (reset - named_reset).abs() <= SAME_WINDOW)
         })
     };
+    let lower = notice_text.to_ascii_lowercase();
+    let explicit_weekly = lower.contains("weekly")
+        || lower.contains("7-day")
+        || lower.contains("7d")
+        || lower.contains("current week");
+    let explicit_five_hour = lower.contains("5-hour")
+        || lower.contains("5h")
+        || lower.contains("five-hour")
+        || lower.contains("session limit");
+    let explicit_fable = lower.contains("fable");
     let is_fable = has_own_week(model);
-    let (window, reset) = if let Some(limit) = same("fiveHour") {
+    let ahead = named_reset - at;
+    let (window, reset) = if explicit_fable {
+        (FABLE, Some(named_reset))
+    } else if explicit_five_hour && ahead <= chrono::Duration::hours(6) {
+        ("fiveHour", Some(named_reset))
+    } else if let Some(limit) = same("fiveHour") {
         ("fiveHour", limit.resets_at)
-    } else if let Some(limit) = same("sevenDay").filter(|limit| !is_fable || limit.used >= 95.) {
+    } else if let Some(limit) =
+        same("sevenDay").filter(|limit| !is_fable || limit.used >= 95. || explicit_weekly)
+    {
         // Fable's week can end together with the shared one, which is nearly full when it is meant.
         ("sevenDay", limit.resets_at)
-    } else if is_fable {
+    } else if is_fable && !explicit_weekly {
         (FABLE, Some(named_reset))
+    } else if ahead > chrono::Duration::hours(6) || explicit_weekly {
+        ("sevenDay", Some(named_reset))
     } else {
-        return false;
+        ("fiveHour", Some(named_reset))
     };
     let limit = Limit {
         used: 100.,
         resets_at: reset,
         read_at: at,
         from: None,
+        verified: true,
     };
     keep(
         id,
         BTreeMap::from([(window.to_string(), limit)]),
-        Read::Answer,
+        Read::Refusal,
     )
 }
 
@@ -342,6 +442,9 @@ fn counting<'a>(limits: &'a Limits, model: &'a str) -> impl Iterator<Item = &'a 
 
 /// Takes over what Claude Swap read of the account: before its sign-in ended, or a moment ago.
 pub(crate) fn adopt(id: &str, account: &DiscoveredAccount) {
+    if account.usage_stale || account.usage_error.is_some() {
+        return;
+    }
     let time = |at: &str| {
         DateTime::parse_from_rfc3339(at)
             .ok()
@@ -361,6 +464,7 @@ pub(crate) fn adopt(id: &str, account: &DiscoveredAccount) {
                 resets_at: window.resets_at.as_deref().and_then(time),
                 read_at,
                 from: None,
+                verified: true,
             };
             (window.id.clone(), limit)
         })
@@ -540,7 +644,7 @@ pub(super) fn push(state: &AppState) {
                             continue;
                         }
                         let params = json!({
-                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact,
+                            "op": "usage", "accountId": id, "usage": usage, "ageSeconds": age, "exact": exact, "attributed": true,
                         });
                         let answer = match call(computer, params) {
                             Ok(answer) => answer,
@@ -600,11 +704,13 @@ fn reading(account: &DiscoveredAccount, now: DateTime<Utc>) -> Option<(Value, f6
     (usage["fiveHour"].is_object() || usage["sevenDay"].is_object()).then_some((usage, age.max(0.)))
 }
 
-/// What the chats here reported lately about a token's account, in the same shape.
+/// What the chats here reported lately about a token's account, in the same shape. Active local
+/// refusals (`100%` until a future reset) stay shareable until their reset passes.
 fn chat_reading(limits: &Limits, now: DateTime<Utc>) -> Option<(Value, f64)> {
     let (mut usage, mut scoped, mut read_at) = (json!({}), Vec::new(), None);
     for (window, limit) in limits {
-        if limit.from.is_some() || now - limit.read_at > CURRENT_FOR {
+        let active_refusal = limit.used >= 100.0 && limit.resets_at.is_some_and(|at| at > now);
+        if limit.from.is_some() || (!active_refusal && now - limit.read_at > CURRENT_FOR) {
             continue;
         }
         let mut row =
@@ -684,9 +790,14 @@ pub(super) fn take(
     if limits.is_empty() {
         return Err(incomplete());
     }
-    // An older Ghostex sends only readings of the account's usage itself.
+    // An older Ghostex sends only readings of the account's usage itself; an un-updated peer's
+    // `exact: false` chat readings lacked account attribution and must never poison this computer.
     let exact = params.get("exact").and_then(Value::as_bool) != Some(false);
-    let changed = keep(id, limits, if exact { Read::Usage } else { Read::Answer });
+    let attributed = params.get("attributed").and_then(Value::as_bool) == Some(true);
+    if !exact && !attributed {
+        return Ok("taken");
+    }
+    let changed = keep_peer_reading(id, limits, exact);
     // For Claude Swap's own list. It names a token only while it holds no reading for it
     // (`says_token` in helpers.rs), so only an account known here to be on a sent one gets it.
     if exact && (held.is_some() || here.is_some()) {
@@ -718,6 +829,385 @@ fn incomplete() -> DomainStateError {
     DomainStateError::bad_request("The usage reading arrived incomplete.")
 }
 
+/// Applies limits received from another computer (via push `take()` or on-demand `pull_now()`):
+/// authoritative (`exact: true`) readings use `Read::Usage`, while attributed `exact: false`
+/// readings partition active 100% refusals onto `Read::Refusal` so they beat stale lower readings
+/// and drop contradictory sibling windows.
+fn keep_peer_reading(id: &str, limits: Limits, exact: bool) -> bool {
+    if exact {
+        keep(id, limits, Read::Usage)
+    } else {
+        let now = Utc::now();
+        let (refusals, answers): (Limits, Limits) = limits.into_iter().partition(|(_, limit)| {
+            limit.used >= 100.0 && limit.resets_at.is_some_and(|at| at > now)
+        });
+        let a = !refusals.is_empty() && keep(id, refusals, Read::Refusal);
+        let b = !answers.is_empty() && keep(id, answers, Read::Answer);
+        a || b
+    }
+}
+
+/// Answers a connected computer's `op: "readUsage"` request for a Claude account on demand
+/// (Settings' Refresh, the usage popup's Refresh, or `ghostex accounts --refresh`).
+/// Only a computer holding a normal sign-in reads Claude's usage directly; one on a one-year
+/// token replies `"token"` (or returns its own attributed local reading if it has one).
+/// BLOCKING.
+pub(super) fn answer_read_usage(
+    state: &AppState,
+    server_id: &str,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let home = &state.paths.home_dir;
+    let id = text(params, "accountId");
+    if id.is_empty() {
+        return Err(incomplete());
+    }
+    swap_allowed(home)?;
+    let ticked = tokens::computers_on_tokens(&state.paths);
+    let known_peer = crate::connected_computers::app_connected(server_id)
+        || ticked
+            .iter()
+            .any(|(acct, srv)| acct == id && srv == server_id)
+        || super::held::find(id).is_some_and(|held| held.from == server_id);
+    if !known_peer {
+        return Ok(json!({ "state": "notAuthorized" }));
+    }
+    let db = crate::storage::open_gxserver_database(&state.paths).map_err(store::error)?;
+    let Some(identity) = store::read(&db)?
+        .accounts
+        .into_iter()
+        .find(|saved| saved.id == id)
+        .map(|saved| saved.identity)
+    else {
+        return Ok(json!({ "state": "notHere" }));
+    };
+    let Some(row) = swap_row(home, &identity) else {
+        return Ok(json!({ "state": "notHere" }));
+    };
+    match login(home, &row)? {
+        Login::Nothing | Login::SignedOut => Ok(json!({ "state": "signedOut" })),
+        Login::Token(_) => {
+            if let Some((usage, age)) = chat_reading(&kept(id), Utc::now()) {
+                Ok(json!({
+                    "state": "reading",
+                    "usage": usage,
+                    "ageSeconds": age,
+                    "exact": false,
+                    "attributed": true,
+                }))
+            } else {
+                Ok(json!({ "state": "token" }))
+            }
+        }
+        Login::SignIn => {
+            let force = params.get("refresh").and_then(Value::as_bool) != Some(false);
+            let snapshot = if force {
+                // Coalesce parallel pulls from `pull_all_now` arriving within 2 seconds into one
+                // discovery pass on this peer instead of running N back-to-back reads.
+                let since = Instant::now()
+                    .checked_sub(Duration::from_secs(2))
+                    .unwrap_or_else(Instant::now);
+                state.accounts.refresh_since(home, since)
+            } else {
+                state.accounts.refresh(home, false)
+            };
+            let found = snapshot
+                .accounts
+                .iter()
+                .find(|account| account.provider == Provider::Claude && account_id(account) == id);
+            let Some(account) = found else {
+                return Ok(json!({ "state": "notHere" }));
+            };
+            if account.long_token {
+                return Ok(json!({ "state": "token" }));
+            }
+            if let Some((usage, age)) = reading(account, Utc::now()) {
+                Ok(json!({
+                    "state": "reading",
+                    "usage": usage,
+                    "ageSeconds": age,
+                    "exact": true,
+                    "attributed": true,
+                }))
+            } else {
+                Ok(json!({
+                    "state": "unavailable",
+                    "message": account
+                        .usage_error
+                        .clone()
+                        .unwrap_or_else(|| "Could not read usage on this computer.".to_string()),
+                }))
+            }
+        }
+    }
+}
+
+/// Connected computers that may hold a normal sign-in for `account_id`: `(reachable, total)`.
+fn pull_peers(
+    state: &AppState,
+    account_id: &str,
+) -> (Vec<crate::connected_computers::ConnectedComputer>, usize) {
+    let ticked = tokens::computers_on_tokens(&state.paths);
+    let sender_id = super::held::find(account_id)
+        .map(|held| held.from)
+        .or_else(|| {
+            tokens::here(account_id)
+                .and_then(|here| here.from)
+                .map(|from| from.server_id)
+        });
+    let mut total = 0usize;
+    let mut ready = Vec::new();
+    for computer in crate::connected_computers::list() {
+        let relevant = crate::connected_computers::app_connected(&computer.server_id)
+            || sender_id.as_deref() == Some(computer.server_id.as_str())
+            || ticked
+                .iter()
+                .any(|(acct, srv)| acct == account_id && srv == &computer.server_id);
+        if !relevant {
+            continue;
+        }
+        total += 1;
+        if reachable(&computer).is_ok() {
+            ready.push(computer);
+        }
+    }
+    (ready, total)
+}
+
+/// Asks connected computers for a fresh usage reading of one-year-token account `account_id`.
+/// Returns `Ok(computer_name)` when a reading was pulled and applied, or a plain user-facing
+/// explanation of why usage could not be refreshed.
+/// BLOCKING.
+pub(crate) fn pull_now(state: &AppState, account_id: &str) -> Result<String, String> {
+    let (peers, total) = pull_peers(state, account_id);
+    if total == 0 {
+        return Err(
+            "This account uses a one-year sign-in, which can't read Claude's usage directly. Connect another computer with a regular sign-in, or wait for a chat on this account to update it."
+                .to_string(),
+        );
+    }
+    if peers.is_empty() {
+        return Err(
+            "This account uses a one-year sign-in and couldn't reach another connected computer to refresh its usage."
+                .to_string(),
+        );
+    }
+    struct PullResult {
+        server_id: String,
+        name: String,
+        usage: Value,
+        age: f64,
+        read_at: DateTime<Utc>,
+        exact: bool,
+    }
+    enum PeerReply {
+        Reading(PullResult),
+        Older(String),
+        Unavailable(String, String),
+        Away,
+        NoRegularSignIn,
+    }
+    let replies: Vec<PeerReply> = std::thread::scope(|scope| {
+        let handles: Vec<_> = peers
+            .iter()
+            .map(|computer| {
+                let id = account_id.to_string();
+                std::thread::Builder::new()
+                    .name("gx-account-pull".to_string())
+                    .spawn_scoped(scope, move || {
+                        let params = json!({
+                            "op": "readUsage",
+                            "accountId": id,
+                            "refresh": true,
+                        });
+                        match call(computer, params) {
+                            Ok(answer) => match answer["state"].as_str().unwrap_or_default() {
+                                "reading" => {
+                                    let age = answer["ageSeconds"]
+                                        .as_f64()
+                                        .filter(|age| (0. ..=31. * 24. * 3600.).contains(age));
+                                    let usage = answer["usage"].clone();
+                                    let exact =
+                                        answer.get("exact").and_then(Value::as_bool) != Some(false);
+                                    let attributed =
+                                        answer.get("attributed").and_then(Value::as_bool)
+                                            == Some(true);
+                                    if usage.is_object() && age.is_some() && (exact || attributed) {
+                                        let age = age.unwrap();
+                                        let read_at = Utc::now()
+                                            - chrono::Duration::milliseconds((age * 1000.) as i64);
+                                        PeerReply::Reading(PullResult {
+                                            server_id: computer.server_id.clone(),
+                                            name: computer.name.clone(),
+                                            usage,
+                                            age,
+                                            read_at,
+                                            exact,
+                                        })
+                                    } else {
+                                        PeerReply::NoRegularSignIn
+                                    }
+                                }
+                                "unavailable" => PeerReply::Unavailable(
+                                    computer.name.clone(),
+                                    answer["message"]
+                                        .as_str()
+                                        .unwrap_or("couldn't read usage")
+                                        .to_string(),
+                                ),
+                                _ => PeerReply::NoRegularSignIn,
+                            },
+                            Err(Failed::Older) => PeerReply::Older(computer.name.clone()),
+                            Err(Failed::Refused(msg)) => {
+                                let detail = msg
+                                    .strip_prefix(&format!("{}: ", computer.name))
+                                    .unwrap_or(&msg)
+                                    .trim()
+                                    .to_string();
+                                PeerReply::Unavailable(computer.name.clone(), detail)
+                            }
+                            Err(Failed::Away(_)) => PeerReply::Away,
+                        }
+                    })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.ok()?.join().ok())
+            .collect()
+    });
+
+    let mut best: Option<PullResult> = None;
+    let mut older_peer: Option<String> = None;
+    let mut unavailable: Option<(String, String)> = None;
+    let mut any_away = false;
+    for reply in replies {
+        match reply {
+            PeerReply::Reading(result) => {
+                let better = best.as_ref().is_none_or(|current| {
+                    (result.exact && !current.exact)
+                        || (result.exact == current.exact && result.read_at > current.read_at)
+                });
+                if better {
+                    best = Some(result);
+                }
+            }
+            PeerReply::Older(name) => {
+                older_peer.get_or_insert(name);
+            }
+            PeerReply::Unavailable(name, message) => {
+                unavailable.get_or_insert((name, message));
+            }
+            PeerReply::Away => any_away = true,
+            PeerReply::NoRegularSignIn => {}
+        }
+    }
+    let Some(best) = best else {
+        if let Some((name, msg)) = unavailable {
+            let detail = msg
+                .strip_prefix(&format!("{name}: "))
+                .unwrap_or(&msg)
+                .trim();
+            return Err(format!(
+                "This account uses a one-year sign-in. {name} couldn't read its usage: {detail}"
+            ));
+        }
+        if let Some(name) = older_peer {
+            return Err(format!(
+                "This account uses a one-year sign-in. Update Ghostex on {name} to refresh usage from there."
+            ));
+        }
+        if any_away {
+            return Err(
+                "This account uses a one-year sign-in and couldn't reach another connected computer to refresh its usage."
+                    .to_string(),
+            );
+        }
+        return Err(
+            "This account uses a one-year sign-in, which can't read Claude's usage directly. None of the connected computers has an active regular sign-in for it right now."
+                .to_string(),
+        );
+    };
+    let from = Sender {
+        server_id: best.server_id,
+        name: best.name.clone(),
+    };
+    let limits = parse(&best.usage, best.read_at, &from);
+    if limits.is_empty() {
+        return Err(format!(
+            "{} returned an empty usage reading for this account.",
+            best.name
+        ));
+    }
+    let changed = keep_peer_reading(account_id, limits, best.exact);
+    let home = &state.paths.home_dir;
+    if best.exact {
+        let held_or_here =
+            super::held::find(account_id).is_some() || tokens::here(account_id).is_some();
+        if held_or_here {
+            if let Some(row) = super::receive::slot_of(home, account_id) {
+                let _ = usage_screen::import(
+                    home,
+                    &json!({ "email": row.email, "organizationUuid": row.organization }),
+                    best.usage,
+                    best.age,
+                    Some(USAGE_HOLD),
+                );
+            }
+        }
+    }
+    if changed {
+        state.accounts.invalidate();
+        endpoint::meters_changed(state);
+    }
+    Ok(best.name)
+}
+
+/// Pulls fresh usage from connected computers for every ready one-year-token Claude account in
+/// `snapshot`. Returns `(any_pulled, errors_by_account_id)`.
+/// BLOCKING.
+pub(crate) fn pull_all_now(
+    state: &AppState,
+    snapshot: &Snapshot,
+) -> (bool, HashMap<String, String>) {
+    let ids: Vec<String> = snapshot
+        .accounts
+        .iter()
+        .filter(|account| {
+            account.provider == Provider::Claude && account.long_token && account.status == "ready"
+        })
+        .map(account_id)
+        .collect();
+    if ids.is_empty() {
+        return (false, HashMap::new());
+    }
+    let results: Vec<(String, Result<String, String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                std::thread::Builder::new()
+                    .name("gx-account-pull-all".to_string())
+                    .spawn_scoped(scope, move || (id.clone(), pull_now(state, id)))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| handle.ok()?.join().ok())
+            .collect()
+    });
+    let mut any_pulled = false;
+    let mut errors = HashMap::new();
+    for (id, result) in results {
+        match result {
+            Ok(_) => any_pulled = true,
+            Err(message) => {
+                errors.insert(id, message);
+            }
+        }
+    }
+    (any_pulled, errors)
+}
+
 /// The limits in a reading of `cswap list`'s shape.
 fn parse(usage: &Value, read_at: DateTime<Utc>, from: &Sender) -> Limits {
     let limit = |value: &Value| {
@@ -732,6 +1222,7 @@ fn parse(usage: &Value, read_at: DateTime<Utc>, from: &Sender) -> Limits {
                 .map(|at| at.with_timezone(&Utc)),
             read_at,
             from: Some(from.clone()),
+            verified: true,
         })
     };
     let mut limits: Limits = ["fiveHour", "sevenDay"]
@@ -886,5 +1377,163 @@ mod tests {
             at(0),
             Read::Leftover
         ));
+    }
+
+    #[test]
+    fn refusal_beats_older_better_looking_reading_and_drops_contradictory_sibling() {
+        let id = "usage-test-refusal-beats-stale";
+        // Stale lower reading with a later reset (e.g. from another account).
+        assert!(note_chat(
+            id,
+            vec![
+                chat("fiveHour", 15., 240),
+                chat("sevenDay", 22., 6 * 24 * 60),
+            ],
+            at(5),
+            Read::Answer
+        ));
+        // Live weekly limit refusal at an EARLIER reset (4.5 days ahead).
+        let real_reset = at(-(4 * 24 * 60 + 12 * 60));
+        assert!(note_refused_with_notice(
+            id,
+            "claude-opus-4-6",
+            "You've hit your weekly limit, resets May 4, 12pm",
+            at(0),
+            real_reset
+        ));
+        let stored = kept(id);
+        assert_eq!(stored["sevenDay"].used, 100.);
+        assert_eq!(stored["sevenDay"].resets_at, Some(real_reset));
+        // Contradictory low 5h window from the earlier mismatched reading was dropped.
+        assert!(!stored.contains_key("fiveHour"));
+        // An older chat reading from before the refusal cannot overwrite the 100% refusal.
+        assert!(!note_chat(
+            id,
+            vec![chat("sevenDay", 22., 6 * 24 * 60)],
+            at(1),
+            Read::Answer
+        ));
+        assert_eq!(kept(id)["sevenDay"].used, 100.);
+    }
+
+    #[test]
+    fn unverified_legacy_low_readings_drop_on_load_while_full_limits_stay() {
+        let now = Utc::now();
+        let make = |used: f64, verified: bool, resets_in_min: i64| Limit {
+            used,
+            resets_at: Some(now + chrono::Duration::minutes(resets_in_min)),
+            read_at: now - chrono::Duration::minutes(10),
+            from: None,
+            verified,
+        };
+        let mut all = BTreeMap::new();
+        all.insert(
+            "legacy-low".to_string(),
+            BTreeMap::from([
+                ("fiveHour".to_string(), make(15., false, 240)),
+                ("sevenDay".to_string(), make(22., false, 5000)),
+            ]),
+        );
+        all.insert(
+            "full-legacy".to_string(),
+            BTreeMap::from([("sevenDay".to_string(), make(100., false, 5000))]),
+        );
+        all.insert(
+            "verified-low".to_string(),
+            BTreeMap::from([("sevenDay".to_string(), make(12., true, 5000))]),
+        );
+        let cleaned = drop_unverified_legacy(all, now);
+        assert!(!cleaned.contains_key("legacy-low"));
+        assert_eq!(cleaned["full-legacy"]["sevenDay"].used, 100.);
+        assert_eq!(cleaned["verified-low"]["sevenDay"].used, 12.);
+    }
+
+    #[test]
+    fn two_computers_with_different_readings_keep_newest_and_share_active_refusal() {
+        let id = "usage-test-two-computers";
+        let from_a = Sender {
+            server_id: "S-laptop".into(),
+            name: "Laptop".into(),
+        };
+        let from_b = Sender {
+            server_id: "S-desktop".into(),
+            name: "Desktop".into(),
+        };
+        let win_a = json!({
+            "fiveHour": { "pct": 20., "resetsAt": at(-180).to_rfc3339() },
+            "sevenDay": { "pct": 55., "resetsAt": at(-4000).to_rfc3339() },
+        });
+        let win_b = json!({
+            "fiveHour": { "pct": 35., "resetsAt": at(-180).to_rfc3339() },
+            "sevenDay": { "pct": 60., "resetsAt": at(-4000).to_rfc3339() },
+        });
+        // Older reading from Laptop arrives after newer reading from Desktop -> newer wins.
+        assert!(keep(id, parse(&win_b, at(2), &from_b), Read::Usage));
+        assert!(!keep(id, parse(&win_a, at(10), &from_a), Read::Usage));
+        assert_eq!(kept(id)["sevenDay"].used, 60.);
+        assert_eq!(
+            kept(id)["sevenDay"].from.as_ref().map(|s| s.name.as_str()),
+            Some("Desktop")
+        );
+        // Active local 100% refusal stays shareable via chat_reading even when older than 15m.
+        let id_ref = "usage-test-share-refusal";
+        let reset = at(-3000);
+        assert!(note_refused_with_notice(
+            id_ref,
+            "opus",
+            "weekly limit",
+            at(30),
+            reset
+        ));
+        let shared = chat_reading(&kept(id_ref), Utc::now()).expect("active refusal shared");
+        assert_eq!(shared.0["sevenDay"]["pct"], json!(100.));
+    }
+
+    #[test]
+    fn peer_pull_exact_false_refusal_beats_stale_and_exact_true_usage_supersedes_refusal() {
+        let id = "usage-test-peer-refusal-and-reset";
+        // Local stale lower reading with a later reset (e.g. +6 days).
+        assert!(note_chat(
+            id,
+            vec![
+                chat("fiveHour", 14., 240),
+                chat("sevenDay", 18., 6 * 24 * 60),
+            ],
+            at(10),
+            Read::Answer
+        ));
+        // Token-only peer shares an active 100% refusal at an earlier reset (+4 days) with exact=false.
+        let refusal_reset = at(-(4 * 24 * 60));
+        let peer_refusal = parse(
+            &json!({
+                "sevenDay": { "pct": 100., "resetsAt": refusal_reset.to_rfc3339() },
+            }),
+            at(2),
+            &Sender {
+                server_id: "S-token-peer".into(),
+                name: "Workstation".into(),
+            },
+        );
+        assert!(keep_peer_reading(id, peer_refusal, false));
+        assert_eq!(kept(id)["sevenDay"].used, 100.);
+        assert_eq!(kept(id)["sevenDay"].resets_at, Some(refusal_reset));
+        // Contradictory 5h window from the earlier stale reading was dropped.
+        assert!(!kept(id).contains_key("fiveHour"));
+
+        // Later, a regular-sign-in peer reports a newer exact=true reading (e.g. after reset credit).
+        let fresh_usage = parse(
+            &json!({
+                "fiveHour": { "pct": 1., "resetsAt": at(-290).to_rfc3339() },
+                "sevenDay": { "pct": 2., "resetsAt": refusal_reset.to_rfc3339() },
+            }),
+            at(0),
+            &Sender {
+                server_id: "S-regular-peer".into(),
+                name: "Laptop".into(),
+            },
+        );
+        assert!(keep_peer_reading(id, fresh_usage, true));
+        assert_eq!(kept(id)["sevenDay"].used, 2.);
+        assert_eq!(kept(id)["fiveHour"].used, 1.);
     }
 }

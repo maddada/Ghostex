@@ -5,13 +5,32 @@ pub(crate) fn newest_reading<'a>(copies: &[&'a Value]) -> Option<&'a Value> {
     copies
         .iter()
         .enumerate()
-        .max_by_key(|(at, copy)| (readable(copy), read_at(copy), std::cmp::Reverse(*at)))
+        .max_by_key(|(at, copy)| {
+            (
+                readable(copy),
+                read_at(copy),
+                fresh(copy),
+                std::cmp::Reverse(*at),
+            )
+        })
         .map(|(_, copy)| *copy)
+}
+
+fn fresh(copy: &Value) -> bool {
+    copy["usageStale"] != true && copy["machineUnreachable"] != true
 }
 
 // Same rule as gx-chat-core menus/limits_cards.rs limit_bar. The sidebar
 // checks on every draw, so avoid formatting whole cards just to test it.
+// Exclude copies whose slot identity changed or that are disabled so they never
+// lend a mismatched or paused reading to another computer's view.
 pub(super) fn readable(copy: &Value) -> bool {
+    if matches!(
+        copy["status"].as_str(),
+        Some("identityChanged" | "disabled")
+    ) {
+        return false;
+    }
     copy["usage"].as_array().is_some_and(|windows| {
         windows
             .iter()
@@ -97,10 +116,115 @@ pub(crate) fn limit_rows(
 
 // Claude Swap can keep a successful reading through a missed poll. Allow three
 // normal five-minute polls before warning even when no error was reported.
+// An account-wide window confirmed at 100% with a future reset stays full until that reset,
+// matching `server/src/accounts/long_token/usage.rs::apply`, so it is not marked overdue/old.
 pub(crate) fn overdue(account: &Value, now: i64) -> bool {
     if account["provider"] != "claude" {
         return false;
     }
+    if active_full_limit(account, now) {
+        return false;
+    }
     let stamp = read_at(account);
     stamp != i64::MIN && now.saturating_sub(stamp) >= 15 * 60_000
+}
+
+fn active_full_limit(account: &Value, now: i64) -> bool {
+    account["usage"].as_array().is_some_and(|windows| {
+        windows.iter().any(|w| {
+            matches!(w["id"].as_str(), Some("fiveHour" | "sevenDay"))
+                && w["usedPercent"].as_f64().is_some_and(|p| p >= 100.0)
+                && w["resetsAt"]
+                    .as_str()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| at.timestamp_millis() > now)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn newest_reading_picks_newer_computer_and_skips_identity_changed_or_disabled() {
+        let older = json!({
+            "provider": "claude",
+            "status": "ready",
+            "usageUpdatedAt": "2026-05-01T15:00:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 85.0}],
+            "titlebarMachine": "computer-a",
+        });
+        let newer = json!({
+            "provider": "claude",
+            "status": "ready",
+            "usageUpdatedAt": "2026-05-01T15:10:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 100.0}],
+            "titlebarMachine": "computer-b",
+        });
+        let mismatched = json!({
+            "provider": "claude",
+            "status": "identityChanged",
+            "usageUpdatedAt": "2026-05-01T15:20:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 5.0}],
+            "titlebarMachine": "other",
+        });
+        let disabled = json!({
+            "provider": "claude",
+            "status": "disabled",
+            "usageUpdatedAt": "2026-05-01T15:25:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 2.0}],
+            "titlebarMachine": "paused",
+        });
+        assert_eq!(
+            newest_reading(&[&older, &newer, &mismatched, &disabled]).unwrap()["titlebarMachine"],
+            json!("computer-b")
+        );
+        assert!(!readable(&mismatched));
+        assert!(!readable(&disabled));
+    }
+
+    #[test]
+    fn newest_reading_breaks_equal_timestamp_ties_toward_fresh_reachable_copy() {
+        let stale = json!({
+            "provider": "claude",
+            "status": "ready",
+            "usageStale": true,
+            "usageUpdatedAt": "2026-05-01T15:10:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 40.0}],
+            "titlebarMachine": "local",
+        });
+        let fresh = json!({
+            "provider": "claude",
+            "status": "ready",
+            "usageStale": false,
+            "usageUpdatedAt": "2026-05-01T15:10:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 40.0}],
+            "titlebarMachine": "computer-a",
+        });
+        assert_eq!(
+            newest_reading(&[&stale, &fresh]).unwrap()["titlebarMachine"],
+            json!("computer-a")
+        );
+    }
+
+    #[test]
+    fn active_full_limit_is_not_marked_overdue() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-05-01T16:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let full = json!({
+            "provider": "claude",
+            "usageUpdatedAt": "2026-05-01T15:00:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 100.0, "resetsAt": "2026-05-06T08:00:00Z"}],
+        });
+        let partial = json!({
+            "provider": "claude",
+            "usageUpdatedAt": "2026-05-01T15:00:00Z",
+            "usage": [{"id": "sevenDay", "usedPercent": 12.0, "resetsAt": "2026-05-06T08:00:00Z"}],
+        });
+        assert!(!overdue(&full, now));
+        assert!(overdue(&partial, now));
+    }
 }
