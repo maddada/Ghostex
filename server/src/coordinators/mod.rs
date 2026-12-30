@@ -240,6 +240,8 @@ pub(crate) use thread_reads::*;
 pub use thread_rules::*;
 pub use thread_shelves::*;
 pub use title::*;
+#[cfg(test)]
+pub(crate) use turn_work::turn_work as turn_work_for_test;
 pub(crate) use turns::read_turn_starts;
 pub use user_lists::*;
 pub use v2_numbers_page::*;

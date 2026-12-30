@@ -1126,6 +1126,26 @@ pub fn read_session_chat_tail_page(
     )
 }
 
+/// [`read_session_chat_tail_page`] without asking OpenCode's service over HTTP: reads only the
+/// mirror file already on disk. For callers under coordinator locks or on the supervisor tick
+/// whose background refresher keeps the mirror files current.
+#[track_caller]
+pub fn read_session_chat_tail_page_local(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+    limit: usize,
+    before_offset: Option<u64>,
+) -> std::io::Result<Arc<SessionChatTailPage>> {
+    read_session_chat_tail_page_inner(
+        agent,
+        file_path,
+        limit,
+        before_offset,
+        DecodePictures::Skip,
+        false,
+    )
+}
+
 /// [`read_session_chat_tail_page`] with explicit picture handling (`DecodePictures::Save` for
 /// opened chats, `DecodePictures::ExistingOnly` for read-only path checks).
 #[track_caller]
@@ -1136,7 +1156,20 @@ pub fn read_session_chat_tail_page_with_pictures(
     before_offset: Option<u64>,
     pictures: DecodePictures,
 ) -> std::io::Result<Arc<SessionChatTailPage>> {
-    if agent == SessionChatTranscriptAgent::OpenCode && before_offset.is_none() {
+    read_session_chat_tail_page_inner(agent, file_path, limit, before_offset, pictures, true)
+}
+
+#[track_caller]
+fn read_session_chat_tail_page_inner(
+    agent: SessionChatTranscriptAgent,
+    file_path: &Path,
+    limit: usize,
+    before_offset: Option<u64>,
+    pictures: DecodePictures,
+    refresh_opencode: bool,
+) -> std::io::Result<Arc<SessionChatTailPage>> {
+    if refresh_opencode && agent == SessionChatTranscriptAgent::OpenCode && before_offset.is_none()
+    {
         crate::session_chat_opencode::refresh_for_path(file_path);
     }
     crate::session_chat_tail_cache::tail_page(

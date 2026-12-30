@@ -43,6 +43,7 @@ mod notification_failures;
 mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
+mod opencode_coordinator_lock;
 mod own_terminal;
 mod page_owner_clicks;
 mod presentation_snapshot_cache;

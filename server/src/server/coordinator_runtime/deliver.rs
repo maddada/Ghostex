@@ -2,6 +2,45 @@
 
 use super::*;
 
+/// Reads a finished thread's reply from disk first so delivery never blocks a coordinator's
+/// `in_flight` slot on a slow OpenCode history; only if a terminal OpenCode mirror looks stale or
+/// unreadable does it attempt a short bounded refresh before re-reading locally.
+fn read_finished_turn_reply_for_delivery(
+    session: &Value,
+    reported_ms: Option<i64>,
+    since_ms: Option<i64>,
+) -> (
+    crate::notification_feed::body::FinishedTurnReply,
+    Vec<String>,
+) {
+    use crate::notification_feed::body::{
+        finished_turn_reply_local, unreported_earlier_turns_local, FinishedTurnReply,
+    };
+    let mut reply = finished_turn_reply_local(session, reported_ms);
+    if !matches!(reply, FinishedTurnReply::New(_))
+        && crate::server::read_session_text(session, "agentId")
+            .is_some_and(|id| crate::opencode_turn_activity::runs_opencode(&id))
+        && !crate::acp::session_is_acp(session)
+    {
+        wake_opencode_mirror_refresh();
+        if let Ok(conversation) = crate::session_chat_opencode::session_id(session) {
+            if matches!(
+                crate::session_chat_opencode::refresh_mirror_with_budget(
+                    &conversation,
+                    Duration::from_secs(3),
+                ),
+                Ok(crate::session_chat_opencode::MirrorRefresh::Updated)
+            ) {
+                reply = finished_turn_reply_local(session, reported_ms);
+            }
+        }
+    }
+    let earlier = since_ms
+        .map(|since| unreported_earlier_turns_local(session, since))
+        .unwrap_or_default();
+    (reply, earlier)
+}
+
 #[crate::one_copy]
 pub(super) async fn deliver(
     state: Arc<AppState>,
@@ -432,7 +471,7 @@ pub(super) async fn deliver(
         let saved_queued_count = saved_queued_replies.len();
         let (body, finished_text) = match &report.kind {
             ReportKind::Finished { cut_off } => {
-                use crate::notification_feed::body::{finished_turn_reply, FinishedTurnReply};
+                use crate::notification_feed::body::FinishedTurnReply;
                 let session = report.session.clone();
                 let reported_ms = report
                     .thread
@@ -447,12 +486,9 @@ pub(super) async fn deliver(
                     let Some(session) = session.as_ref() else {
                         return (None, Vec::new());
                     };
-                    let earlier = since_ms
-                        .map(|since| {
-                            crate::notification_feed::body::unreported_earlier_turns(session, since)
-                        })
-                        .unwrap_or_default();
-                    (Some(finished_turn_reply(session, reported_ms)), earlier)
+                    let (reply, earlier) =
+                        read_finished_turn_reply_for_delivery(session, reported_ms, since_ms);
+                    (Some(reply), earlier)
                 })
                 .await
                 .unwrap_or((None, Vec::new()));
@@ -486,18 +522,12 @@ pub(super) async fn deliver(
                                 }
                                 // Turns whose text was not flushed at the first read ride along
                                 // too, or settling this report would skip them for good.
-                                let earlier = since_ms
-                                    .map(|since| {
-                                        crate::notification_feed::body::unreported_earlier_turns(
-                                            &fresh, since,
-                                        )
-                                    })
-                                    .unwrap_or_default();
-                                (
-                                    false,
-                                    Some(finished_turn_reply(&fresh, reported_ms)),
-                                    earlier,
-                                )
+                                let (retried, earlier) = read_finished_turn_reply_for_delivery(
+                                    &fresh,
+                                    reported_ms,
+                                    since_ms,
+                                );
+                                (false, Some(retried), earlier)
                             })
                             .await
                             .unwrap_or((false, None, Vec::new()));

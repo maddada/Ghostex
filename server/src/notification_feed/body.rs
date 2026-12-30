@@ -155,7 +155,26 @@ pub(crate) enum FinishedTurnReply {
 /// Claude records the command and its "Compacted" output as user rows, so each idle compaction told
 /// the coordinator "finished its turn, but its final message could not be read".
 pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> FinishedTurnReply {
-    let Some(messages) = tail_messages(session) else {
+    finished_turn_reply_with(session, reported_ms, true)
+}
+
+/// [`finished_turn_reply`] reading only mirror files already on disk (never asks OpenCode over
+/// HTTP).
+pub(crate) fn finished_turn_reply_local(
+    session: &Value,
+    reported_ms: Option<i64>,
+) -> FinishedTurnReply {
+    finished_turn_reply_with(session, reported_ms, false)
+}
+
+fn finished_turn_reply_with(
+    session: &Value,
+    reported_ms: Option<i64>,
+    refresh_opencode: bool,
+) -> FinishedTurnReply {
+    let Some(messages) =
+        tail_messages_within_with(session, NOTIFICATION_BODY_SCAN_LIMIT, refresh_opencode)
+    else {
         return FinishedTurnReply::Unreadable;
     };
     let messages: Vec<_> = messages.iter().filter(|message| !message.queued).collect();
@@ -197,7 +216,23 @@ const EARLIER_TURNS_SCAN_LIMIT: usize = 400;
 /// The final replies of turns that ended after `since_ms` other than the newest turn, oldest first
 /// (`coordinators::earlier_turn_replies`, GitHub #1525).
 pub(crate) fn unreported_earlier_turns(session: &Value, since_ms: i64) -> Vec<String> {
-    let Some(messages) = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT) else {
+    unreported_earlier_turns_with(session, since_ms, true)
+}
+
+/// [`unreported_earlier_turns`] reading only mirror files already on disk (never asks OpenCode
+/// over HTTP).
+pub(crate) fn unreported_earlier_turns_local(session: &Value, since_ms: i64) -> Vec<String> {
+    unreported_earlier_turns_with(session, since_ms, false)
+}
+
+fn unreported_earlier_turns_with(
+    session: &Value,
+    since_ms: i64,
+    refresh_opencode: bool,
+) -> Vec<String> {
+    let Some(messages) =
+        tail_messages_within_with(session, EARLIER_TURNS_SCAN_LIMIT, refresh_opencode)
+    else {
         return Vec::new();
     };
     let rows: Vec<_> = messages
@@ -230,17 +265,36 @@ pub(crate) fn tail_messages_within(
     session: &Value,
     limit: usize,
 ) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
+    tail_messages_within_with(session, limit, true)
+}
+
+fn tail_messages_within_with(
+    session: &Value,
+    limit: usize,
+    refresh_opencode: bool,
+) -> Option<Vec<crate::session_chat::SessionChatMessage>> {
     let transcript_agent = crate::session_chat::resolve_session_chat_transcript_agent(
         session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
-        transcript_agent,
-        read_runtime_text(session, "agentSessionId").as_deref(),
-        read_runtime_text(session, "agentSessionPath").as_deref(),
-    )?;
-    let page =
+    let path = if refresh_opencode {
+        crate::session_chat::resolve_session_chat_transcript_path(
+            transcript_agent,
+            read_runtime_text(session, "agentSessionId").as_deref(),
+            read_runtime_text(session, "agentSessionPath").as_deref(),
+        )?
+    } else {
+        crate::session_chat::resolve_session_chat_transcript_path_local(
+            transcript_agent,
+            read_runtime_text(session, "agentSessionId").as_deref(),
+            read_runtime_text(session, "agentSessionPath").as_deref(),
+        )?
+    };
+    let page = if refresh_opencode {
         crate::session_chat::read_session_chat_tail_page(transcript_agent, &path, limit, None)
-            .ok()?;
+    } else {
+        crate::session_chat::read_session_chat_tail_page_local(transcript_agent, &path, limit, None)
+    }
+    .ok()?;
     let SessionChatTailPage::Page { messages, .. } = &*page else {
         return None;
     };

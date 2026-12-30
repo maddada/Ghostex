@@ -166,8 +166,9 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
         };
         let key = session_observer_key(&project_id, &session_id);
         watched.insert(key.clone());
-        // The conversation read is cached and refetched only when OpenCode reports a change.
-        let Ok(snapshot) = crate::session_chat_opencode::snapshot(&conversation) else {
+        // The conversation read is cached, skips full history pagination when idle and unchanged,
+        // and bounds slow background fetches so one long conversation cannot stall other sessions.
+        let Ok(snapshot) = crate::session_chat_opencode::snapshot_background(&conversation) else {
             continue;
         };
         let lead = lead_state(&snapshot);
@@ -181,7 +182,12 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
             // The read above can be up to 15 seconds old (mirror.rs `freshness`). A `SessionBusy` sent from a read that predates the turn's end would start a working stint after OpenCode's idle time, which the `Stop` above never ends (it only ends a stint the idle time is not older than), and hold a finished thread as working. So the service is asked again, uncached, right before it is sent.
             let still_running = send && {
                 crate::session_chat_opencode::invalidate(&conversation);
-                crate::session_chat_opencode::snapshot(&conversation).is_ok_and(|fresh| {
+                crate::session_chat_opencode::snapshot_with_budget(
+                    &conversation,
+                    crate::session_chat_opencode::BACKGROUND_FETCH_BUDGET,
+                    None,
+                )
+                .is_ok_and(|fresh| {
                     let fresh = lead_state(&fresh);
                     fresh.active && !fresh.waiting_on_user
                 })
@@ -224,7 +230,12 @@ fn refresh(state: &AppState, seen: &mut HashMap<String, Seen>) {
         // The read may be cached (mirror.rs `freshness`); a turn that began since must not be ended.
         let still_done = send && {
             crate::session_chat_opencode::invalidate(&conversation);
-            crate::session_chat_opencode::snapshot(&conversation).is_ok_and(|fresh| {
+            crate::session_chat_opencode::snapshot_with_budget(
+                &conversation,
+                crate::session_chat_opencode::BACKGROUND_FETCH_BUDGET,
+                None,
+            )
+            .is_ok_and(|fresh| {
                 let fresh = lead_state(&fresh);
                 !fresh.active && !fresh.waiting_on_user
             })

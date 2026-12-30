@@ -92,10 +92,11 @@ pub(super) fn pending_delivery(
     let needles = coordinators::pending_message_needles(excerpt);
     let mut path = memory.transcript_paths.remove(&key).unwrap_or_default();
     // A message of only images is found by time, not text (delivery.rs `IMAGES_ONLY_PENDING_MESSAGE`).
+    // Local disk-only read: `opencode_mirrors.rs` refreshes OpenCode mirrors off-tick.
     let recorded = if excerpt == coordinators::IMAGES_ONLY_PENDING_MESSAGE {
-        coordinators::transcript_records_images_only_message(session, sent_ms, &mut path)
+        coordinators::transcript_records_images_only_message_local(session, sent_ms, &mut path)
     } else {
-        coordinators::transcript_records_message(session, &needles, sent_ms, &mut path)
+        coordinators::transcript_records_message_local(session, &needles, sent_ms, &mut path)
     };
     memory.transcript_paths.insert(key.clone(), path);
     match recorded {

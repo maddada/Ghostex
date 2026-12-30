@@ -291,6 +291,14 @@ impl SessionChatTranscriptGate {
             .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
     }
 
+    /// [`Self::is_working`] reading only mirror files already on disk (never asks OpenCode over
+    /// HTTP).
+    #[track_caller]
+    pub(crate) fn is_working_local(&mut self, session: &Value) -> bool {
+        self.lifecycle_local(session)
+            .is_some_and(|lifecycle| lifecycle.state == SessionChatTurnLifecycleState::Working)
+    }
+
     /// The newest turn's lifecycle in the session's transcript, `None` without one.
     /// Gated by `(len, mtime)` (and rewind generation) so unchanged transcripts cost one `stat`.
     #[track_caller]
@@ -298,7 +306,25 @@ impl SessionChatTranscriptGate {
         &mut self,
         session: &Value,
     ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
-        let (transcript_agent, path) = self.resolve(session)?;
+        self.lifecycle_with(session, true)
+    }
+
+    /// [`Self::lifecycle`] without asking OpenCode's service over HTTP.
+    #[track_caller]
+    pub(crate) fn lifecycle_local(
+        &mut self,
+        session: &Value,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        self.lifecycle_with(session, false)
+    }
+
+    #[track_caller]
+    fn lifecycle_with(
+        &mut self,
+        session: &Value,
+        refresh_opencode: bool,
+    ) -> Option<crate::session_chat::SessionChatTurnLifecycle> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
@@ -320,14 +346,22 @@ impl SessionChatTranscriptGate {
             }
         }
         // No transcript on disk yet: agent hooks are the only signal, and they already said idle.
-        let lifecycle = match read_session_chat_tail_page(
-            transcript_agent,
-            &path,
-            SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
-            None,
-        )
-        .as_deref()
-        {
+        let page = if refresh_opencode {
+            read_session_chat_tail_page(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        } else {
+            read_session_chat_tail_page_local(
+                transcript_agent,
+                &path,
+                SESSION_CHAT_QUEUE_LIFECYCLE_TAIL_LIMIT,
+                None,
+            )
+        };
+        let lifecycle = match page.as_deref() {
             Ok(SessionChatTailPage::Page { lifecycle, .. }) => lifecycle.clone(),
             _ => return None,
         };
@@ -345,7 +379,24 @@ impl SessionChatTranscriptGate {
     /// watcher that looks at many idle sessions every tick: an unchanged file costs one `stat`.
     #[track_caller]
     pub(crate) fn tail(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
-        let (transcript_agent, path) = self.resolve(session)?;
+        self.tail_with(session, limit, true)
+    }
+
+    /// [`Self::tail`] without asking OpenCode's service over HTTP: reads only the mirror file
+    /// already on disk.
+    #[track_caller]
+    pub(crate) fn tail_local(&mut self, session: &Value, limit: usize) -> Option<&TranscriptTail> {
+        self.tail_with(session, limit, false)
+    }
+
+    #[track_caller]
+    fn tail_with(
+        &mut self,
+        session: &Value,
+        limit: usize,
+        refresh_opencode: bool,
+    ) -> Option<&TranscriptTail> {
+        let (transcript_agent, path) = self.resolve_with(session, refresh_opencode)?;
         let stamp = std::fs::metadata(&path)
             .map(|metadata| (metadata.len(), metadata.modified().ok()))
             .ok()?;
@@ -357,9 +408,12 @@ impl SessionChatTranscriptGate {
                 && cached.limit == limit
         });
         if !fresh {
-            let tail = match read_session_chat_tail_page(transcript_agent, &path, limit, None)
-                .as_deref()
-            {
+            let page = if refresh_opencode {
+                read_session_chat_tail_page(transcript_agent, &path, limit, None)
+            } else {
+                read_session_chat_tail_page_local(transcript_agent, &path, limit, None)
+            };
+            let tail = match page.as_deref() {
                 Ok(SessionChatTailPage::Page {
                     lifecycle,
                     messages,
@@ -387,19 +441,21 @@ impl SessionChatTranscriptGate {
         self.tail.as_ref().map(|cached| &cached.tail)
     }
 
-    /// The session's transcript agent and file (`resolve`), for a reader that pages through more
-    /// than the newest rows (coordinators/turn_work.rs).
-    pub(crate) fn transcript(
+    /// The session's transcript agent and file (`resolve_with` without OpenCode HTTP), for a
+    /// reader under coordinator locks that pages through more than the newest rows
+    /// (`coordinators/turn_work.rs`).
+    pub(crate) fn transcript_local(
         &mut self,
         session: &Value,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
-        self.resolve(session)
+        self.resolve_with(session, false)
     }
 
     /// The session's transcript agent and file, resolved once per conversation identity.
-    fn resolve(
+    fn resolve_with(
         &mut self,
         session: &Value,
+        refresh_opencode: bool,
     ) -> Option<(crate::session_chat::SessionChatTranscriptAgent, PathBuf)> {
         let agent = session_text(session, "agentId").or_else(|| runtime_text(session, "agentName"));
         let agent_icon = session
@@ -424,7 +480,12 @@ impl SessionChatTranscriptGate {
             .then(|| self.path.clone())
             .flatten()
             .filter(|path| path.is_file());
+        // Local OpenCode lookup is a single `stat()` on the mirror path; never hide a freshly
+        // mirrored file behind the 2-second negative cache after the background refresher writes it.
+        let use_negative_cache = refresh_opencode
+            || transcript_agent != crate::session_chat::SessionChatTranscriptAgent::OpenCode;
         if cached.is_none()
+            && use_negative_cache
             && !cfg!(test)
             && self.identity == identity
             && self.path.is_none()
@@ -457,12 +518,24 @@ impl SessionChatTranscriptGate {
                 }
                 // CDXC:Coordinators 2026-11-10 WHY:
                 // So is OpenCode's (session_chat_opencode/mirror.rs, written from OpenCode's service on each read). On 11.2.2 nothing read the service for a thread whose TUI plugin was silent, so after its turn ended the mirror still said working, the coordinator's supervisor kept the thread Working and reported "no new output" 8 minutes later instead of its finished turn (GitHub #538, a comment from 2026-11-10). The read is cached and refetched only when OpenCode reports a change.
-                if transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode {
+                // CDXC:Coordinators 2026-12-30 WHY:
+                // Callers under coordinator locks and on the supervisor pass use the `_local`
+                // methods (`refresh_opencode = false`) so a slow OpenCode history never holds up
+                // other coordinators or reports; `coordinator_runtime/opencode_mirrors.rs` keeps
+                // those mirror files current in its own background task instead.
+                if refresh_opencode
+                    && transcript_agent == crate::session_chat::SessionChatTranscriptAgent::OpenCode
+                {
                     crate::session_chat_opencode::refresh_for_path(&path);
                 }
                 Some(path)
             }
-            None => resolve_session_chat_transcript_path(
+            None if refresh_opencode => resolve_session_chat_transcript_path(
+                transcript_agent,
+                agent_session_id.as_deref(),
+                agent_session_path.as_deref(),
+            ),
+            None => resolve_session_chat_transcript_path_local(
                 transcript_agent,
                 agent_session_id.as_deref(),
                 agent_session_path.as_deref(),

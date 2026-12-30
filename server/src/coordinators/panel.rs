@@ -1496,6 +1496,20 @@ pub fn mark_coordinator_panels_dirty() {
     PANEL_DIRTY_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
+fn stale_rows() -> &'static Mutex<HashSet<SessionKey>> {
+    static STALE: OnceLock<Mutex<HashSet<SessionKey>>> = OnceLock::new();
+    STALE.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Drops one thread's cached panel row on the next rebuild (e.g. after a background OpenCode
+/// mirror update changed its transcript-derived `turnWork`) and marks panels dirty.
+pub fn invalidate_thread_row(key: &SessionKey) {
+    if let Ok(mut stale) = stale_rows().lock() {
+        stale.insert(key.clone());
+    }
+    mark_coordinator_panels_dirty();
+}
+
 /// Supervisor-tick entry point sharing the tick's coordinator list and [`TickSessionCache`].
 pub fn refresh_coordinator_panels_tick_with_sessions(
     db: &Connection,
@@ -1735,6 +1749,11 @@ fn rebuild_coordinator_panels(
         .lock()
         .map(|mut rows| std::mem::take(&mut *rows))
         .unwrap_or_default();
+    if let Ok(mut stale) = stale_rows().lock() {
+        for key in stale.drain() {
+            previous_rows.remove(&key);
+        }
+    }
     let mut previous_fresh = fresh_rows()
         .lock()
         .map(|mut fresh| std::mem::take(&mut *fresh))

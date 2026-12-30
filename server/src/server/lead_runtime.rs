@@ -82,8 +82,9 @@ struct TurnCache {
 /// and was never reported. The rows are now read back in pages (`before_offset`, as
 /// session_chat_history.rs reads them) until they reach the time of the lead's message.
 fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<TurnRow> {
-    use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
-    let Some(agent) = crate::coordinators::resolve_thread_transcript(session, &mut cache.path)
+    use crate::session_chat_tail::{read_session_chat_tail_page_local, SessionChatTailPage};
+    let Some(agent) =
+        crate::coordinators::resolve_thread_transcript_local(session, &mut cache.path)
     else {
         return Vec::new();
     };
@@ -103,7 +104,8 @@ fn lead_turn_rows(cache: &mut TurnCache, session: &Value, owed_ms: i64) -> Vec<T
     let mut messages = Vec::new();
     let mut before = None;
     for _ in 0..TURN_MAX_PAGES {
-        let Ok(page_arc) = read_session_chat_tail_page(agent, &path, TURN_PAGE_ROWS, before) else {
+        let Ok(page_arc) = read_session_chat_tail_page_local(agent, &path, TURN_PAGE_ROWS, before)
+        else {
             break;
         };
         let SessionChatTailPage::Page {

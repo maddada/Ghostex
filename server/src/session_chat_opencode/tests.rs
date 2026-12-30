@@ -691,3 +691,391 @@ fn an_empty_xdg_config_home_counts_as_unset() {
         std::path::Path::new("/xdg/opencode")
     );
 }
+
+struct MockOpenCodeState {
+    session_id: String,
+    pages: Vec<Vec<Value>>,
+    updated_at: i64,
+    idle_at: i64,
+    working: bool,
+    page_delay: std::time::Duration,
+    message_requests: usize,
+    session_requests: usize,
+}
+
+struct MockOpenCodeServer {
+    home: tempfile::TempDir,
+    state: std::sync::Arc<std::sync::Mutex<MockOpenCodeState>>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    addr: std::net::SocketAddr,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MockOpenCodeServer {
+    fn start(initial: MockOpenCodeState) -> Self {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock opencode");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let addr = listener.local_addr().expect("addr");
+        let home = tempfile::tempdir().expect("mock home");
+        let state_dir = state_directory_for(home.path());
+        std::fs::create_dir_all(&state_dir).expect("state dir");
+        std::fs::write(
+            state_dir.join("service.json"),
+            json!({
+                "url": format!("http://127.0.0.1:{}", addr.port()),
+                "password": "test-password",
+            })
+            .to_string(),
+        )
+        .expect("service.json");
+        let state = std::sync::Arc::new(std::sync::Mutex::new(initial));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let server_state = state.clone();
+        let server_stop = stop.clone();
+        let thread = std::thread::spawn(move || {
+            while !server_stop.load(std::sync::atomic::Ordering::Acquire) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                        let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
+                        let mut request_line = String::new();
+                        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                            continue;
+                        }
+                        loop {
+                            let mut header = String::new();
+                            if reader.read_line(&mut header).unwrap_or(0) == 0
+                                || header == "\r\n"
+                                || header == "\n"
+                            {
+                                break;
+                            }
+                        }
+                        let path = request_line.split_whitespace().nth(1).unwrap_or("/");
+                        let (body, delay) = {
+                            let mut st = server_state.lock().expect("lock mock state");
+                            let sid = st.session_id.clone();
+                            let base = format!("/api/session/{sid}");
+                            if path == base {
+                                st.session_requests += 1;
+                                (
+                                    json!({
+                                        "data": {
+                                            "id": sid,
+                                            "time": {
+                                                "created": 1000,
+                                                "updated": st.updated_at,
+                                                "idle": st.idle_at,
+                                            }
+                                        }
+                                    }),
+                                    std::time::Duration::ZERO,
+                                )
+                            } else if path == format!("{base}/permission")
+                                || path == format!("{base}/form")
+                            {
+                                (json!({"data": []}), std::time::Duration::ZERO)
+                            } else if path == "/api/session/active" {
+                                let data = if st.working {
+                                    json!({ sid: {} })
+                                } else {
+                                    json!({})
+                                };
+                                (json!({"data": data}), std::time::Duration::ZERO)
+                            } else if let Some(rest) = path.strip_prefix(&format!("{base}/message"))
+                            {
+                                st.message_requests += 1;
+                                let page_index = rest
+                                    .split("cursor=")
+                                    .nth(1)
+                                    .and_then(|c| c.split('&').next())
+                                    .and_then(|c| c.parse::<usize>().ok())
+                                    .unwrap_or(0);
+                                let rows = st.pages.get(page_index).cloned().unwrap_or_default();
+                                let next = (page_index + 1 < st.pages.len())
+                                    .then(|| (page_index + 1).to_string());
+                                let cursor = match next {
+                                    Some(next) => json!({"next": next}),
+                                    None => json!({}),
+                                };
+                                (json!({"data": rows, "cursor": cursor}), st.page_delay)
+                            } else {
+                                (json!({"data": {}}), std::time::Duration::ZERO)
+                            }
+                        };
+                        if !delay.is_zero() {
+                            std::thread::sleep(delay);
+                        }
+                        let payload = body.to_string();
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            payload.len(),
+                            payload
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            home,
+            state,
+            stop,
+            addr,
+            thread: Some(thread),
+        }
+    }
+
+    fn client(&self) -> Client {
+        let _ = self.addr;
+        Client::discover_for_home(self.home.path()).expect("discover mock client")
+    }
+}
+
+impl Drop for MockOpenCodeServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[test]
+fn idle_unchanged_conversation_skips_message_pagination_while_stream_connected() {
+    let sid = format!("ses_reval_{}", uuid::Uuid::new_v4().simple());
+    let server = MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.clone(),
+        pages: vec![vec![
+            json!({"id": "msg_1", "type": "user", "text": "hi", "time": {"created": 1000}}),
+            json!({"id": "msg_2", "type": "assistant", "time": {"created": 1100, "completed": 1200}, "content": [{"type": "text", "text": "done"}]}),
+            json!({"id": "msg_3", "type": "idle", "outcome": "completed", "time": {"created": 1200}}),
+        ]],
+        updated_at: 1200,
+        idle_at: 1200,
+        working: false,
+        page_delay: std::time::Duration::ZERO,
+        message_requests: 0,
+        session_requests: 0,
+    });
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+
+    // Initial read fetches messages and writes the mirror file.
+    let first = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        None,
+        true,
+        1,
+        false,
+    )
+    .expect("initial refresh");
+    assert_eq!(first, MirrorRefresh::Updated);
+    assert_eq!(server.state.lock().unwrap().message_requests, 1);
+
+    // After freshness expires while the stream stays connected with no event, lightweight
+    // revalidation confirms nothing changed without fetching any message pages.
+    let revalidated = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        None,
+        true,
+        1,
+        true,
+    )
+    .expect("lightweight revalidation");
+    assert_eq!(revalidated, MirrorRefresh::Unchanged);
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        1,
+        "idle unchanged conversation must not re-paginate messages"
+    );
+    assert_eq!(server.state.lock().unwrap().session_requests, 2);
+
+    // `form.created` carries `data.form.sessionID` (not `data.sessionID`) and must trigger a full
+    // refetch on the next read.
+    events::handle_event_for_test(&json!({
+        "type": "form.created",
+        "data": {"form": {"id": "frm_1", "sessionID": sid}}
+    }));
+    let after_form = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        None,
+        true,
+        1,
+        false,
+    )
+    .expect("refresh after form event");
+    assert_eq!(after_form, MirrorRefresh::Unchanged);
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        2,
+        "form.created must mark the conversation stale"
+    );
+
+    // A stream reconnect bumps GENERATION and forces a full refetch (WHY 2026-10-17).
+    events::bump_generation_for_test();
+    let _ = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        None,
+        true,
+        2,
+        false,
+    )
+    .expect("refresh after reconnect");
+    assert_eq!(server.state.lock().unwrap().message_requests, 3);
+
+    // Explicit `invalidate` always forces a fresh read (WHY 2026-11-10 / 2026-11-26).
+    invalidate(&sid);
+    let _ = mirror::snapshot_for_test(&client, &sid, &mirror_file, None, true, 2, false)
+        .expect("fresh snapshot after invalidate");
+    assert_eq!(server.state.lock().unwrap().message_requests, 4);
+}
+
+#[test]
+fn background_fetch_respects_total_budget_keeps_last_mirror_and_backs_off() {
+    let sid = format!("ses_budget_{}", uuid::Uuid::new_v4().simple());
+    let pages: Vec<Vec<Value>> = (0..6)
+        .map(|i| {
+            vec![json!({
+                "id": format!("msg_u_{i}"),
+                "type": "user",
+                "text": format!("turn {i}"),
+                "time": {"created": 1000 + i as i64 * 10}
+            })]
+        })
+        .collect();
+    let server = MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.clone(),
+        pages: vec![vec![
+            json!({"id": "msg_init_u", "type": "user", "text": "initial", "time": {"created": 1000}}),
+            json!({"id": "msg_init_a", "type": "assistant", "time": {"created": 1100, "completed": 1200}, "content": [{"type": "text", "text": "KEEP_PREVIOUS_MIRROR"}]}),
+            json!({"id": "msg_init_i", "type": "idle", "outcome": "completed", "time": {"created": 1200}}),
+        ]],
+        updated_at: 1200,
+        idle_at: 1200,
+        working: false,
+        page_delay: std::time::Duration::ZERO,
+        message_requests: 0,
+        session_requests: 0,
+    });
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+
+    // First fetch writes the initial mirror file.
+    assert_eq!(
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, false, 1, false)
+            .expect("initial"),
+        MirrorRefresh::Updated
+    );
+    let before_text = std::fs::read_to_string(&mirror_file).expect("mirror text");
+    assert!(before_text.contains("KEEP_PREVIOUS_MIRROR"));
+
+    // Switch to a slow 6-page history (6 * 120ms = 720ms) and enforce a 200ms total background
+    // fetch budget: must time out quickly, keep the previous mirror intact, and enter backoff.
+    {
+        let mut st = server.state.lock().unwrap();
+        st.pages = pages;
+        st.pages.push(vec![
+            json!({"id": "msg_new_a", "type": "assistant", "time": {"created": 2000, "completed": 2100}, "content": [{"type": "text", "text": "NEW_AFTER_RECOVERY"}]}),
+        ]);
+        st.updated_at = 2100;
+        st.idle_at = 2100;
+        st.page_delay = std::time::Duration::from_millis(120);
+        st.message_requests = 0;
+    }
+    let started = std::time::Instant::now();
+    let timed_out = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_millis(200)),
+        Some((
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(120),
+        )),
+        false,
+        1,
+        true,
+    );
+    assert!(timed_out.is_err(), "slow multi-page history must time out");
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(600),
+        "total fetch budget must stop before all 720ms of pages finish (took {:?})",
+        started.elapsed()
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mirror_file).expect("mirror kept"),
+        before_text,
+        "timed-out refresh must keep the previous mirror file on disk"
+    );
+
+    // Immediate next background attempt backs off without hitting OpenCode again.
+    let reqs_after_timeout = server.state.lock().unwrap().message_requests;
+    let backed_off = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_millis(200)),
+        Some((
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(120),
+        )),
+        false,
+        1,
+        true,
+    )
+    .expect("backed off returns Ok(BackedOff)");
+    assert_eq!(backed_off, MirrorRefresh::BackedOff);
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        reqs_after_timeout,
+        "backed-off conversation must not hit /message again"
+    );
+
+    // Unbounded `messages_until(..., None)` (the send path) still reads all slow pages cleanly.
+    let all_rows = client
+        .messages_until(&sid, None)
+        .expect("unbounded read succeeds even past background budget");
+    assert_eq!(all_rows.len(), 7);
+
+    // Once OpenCode recovers and SSE reconnects (connect_gen advances), backoff clears and the
+    // mirror updates.
+    server.state.lock().unwrap().page_delay = std::time::Duration::ZERO;
+    let recovered = mirror::refresh_mirror_for_test(
+        &client,
+        &sid,
+        &mirror_file,
+        Some(std::time::Duration::from_secs(5)),
+        Some((
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_secs(120),
+        )),
+        true,
+        2,
+        true,
+    )
+    .expect("recovered after reconnect");
+    assert_eq!(recovered, MirrorRefresh::Updated);
+    assert!(std::fs::read_to_string(&mirror_file)
+        .expect("updated mirror")
+        .contains("NEW_AFTER_RECOVERY"));
+}

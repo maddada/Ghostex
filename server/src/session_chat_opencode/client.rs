@@ -10,8 +10,23 @@ use std::{
     fs,
     io::Cursor,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn request_timeout_for(deadline: Option<Instant>) -> Result<Option<Duration>, RequestFailure> {
+    let Some(deadline) = deadline else {
+        return Ok(None);
+    };
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Err(error("Timed out reading the OpenCode conversation.").into());
+    };
+    if remaining.is_zero() {
+        return Err(error("Timed out reading the OpenCode conversation.").into());
+    }
+    Ok(Some(remaining.min(DEFAULT_REQUEST_TIMEOUT)))
+}
 
 /// CDXC:Clipboard 2026-11-01 DECISION: User chose to shrink OpenCode images at send to about 7.5 MB raw, after the shared upload accepts up to 32 MiB.
 pub(crate) const OPENCODE_IMAGE_TARGET_BYTES: usize = 7_500_000;
@@ -138,7 +153,7 @@ impl Client {
             url: url.trim_end_matches('/').to_string(),
             authorization: format!("Basic {}", STANDARD.encode(format!("opencode:{password}"))),
             agent: crate::http_agent::config()
-                .timeout_global(Some(Duration::from_secs(5)))
+                .timeout_global(Some(DEFAULT_REQUEST_TIMEOUT))
                 .max_redirects(0)
                 .build()
                 .into(),
@@ -155,6 +170,18 @@ impl Client {
             .map_err(|failure| failure.error)
     }
 
+    pub(crate) fn request_until(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, DomainStateError> {
+        let timeout = request_timeout_for(deadline).map_err(|failure| failure.error)?;
+        self.try_request_with_timeout(method, path, body, timeout)
+            .map_err(|failure| failure.error)
+    }
+
     /// [`Self::request`] for a caller that needs the HTTP status of a refusal.
     pub(crate) fn try_request(
         &self,
@@ -162,19 +189,33 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, RequestFailure> {
+        self.try_request_with_timeout(method, path, body, None)
+    }
+
+    fn try_request_with_timeout(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        timeout_override: Option<Duration>,
+    ) -> Result<Value, RequestFailure> {
         let request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("Authorization", &self.authorization);
-        let long = method == "POST" && path.ends_with("/shell");
+        let timeout = if method == "POST" && path.ends_with("/shell") {
+            Some(Duration::from_secs(3600))
+        } else {
+            timeout_override
+        };
         let response = match body {
             Some(body) => self.run(
                 request
                     .header("Content-Type", "application/json")
                     .body(body.to_string()),
-                long,
+                timeout,
             ),
-            None => self.run(request.body(()), long),
+            None => self.run(request.body(()), timeout),
         }?;
         if response.status() == 204 {
             return Ok(Value::Null);
@@ -183,16 +224,17 @@ impl Client {
             .map_err(|_| error("OpenCode returned an invalid response.").into())
     }
 
-    /// Sends a request built with a method chosen at run time; `long` lifts the time limit to an hour.
+    /// Sends a request built with a method chosen at run time; `timeout_override` replaces the
+    /// default per-request limit (an hour for `/shell`, or the remaining budget of a bounded fetch).
     fn run(
         &self,
         request: Result<ureq::http::Request<impl ureq::AsSendBody>, ureq::http::Error>,
-        long: bool,
+        timeout_override: Option<Duration>,
     ) -> Result<ureq::http::Response<ureq::Body>, RequestFailure> {
         let request = request.map_err(|_| error("Invalid OpenCode request."))?;
         let mut config = self.agent.configure_request(request);
-        if long {
-            config = config.timeout_global(Some(Duration::from_secs(3600)));
+        if let Some(timeout) = timeout_override {
+            config = config.timeout_global(Some(timeout));
         }
         self.agent
             .run(config.build())
@@ -220,7 +262,7 @@ impl Client {
             .header("Authorization", &self.authorization)
             .header("x-opencode-directory", directory)
             .body(());
-        let response = self.run(request, false).map_err(|failure| failure.error)?;
+        let response = self.run(request, None).map_err(|failure| failure.error)?;
         if response.status() == 204 {
             return Ok(Value::Null);
         }
@@ -254,6 +296,25 @@ impl Client {
     ) -> Result<Value, DomainStateError> {
         self.try_session(id, suffix, method, body)
             .map_err(|failure| failure.error)
+    }
+
+    pub(crate) fn session_until(
+        &self,
+        id: &str,
+        suffix: &str,
+        method: &str,
+        body: Option<Value>,
+        deadline: Option<Instant>,
+    ) -> Result<Value, DomainStateError> {
+        if !safe_id(id) {
+            return Err(error("Invalid OpenCode session ID."));
+        }
+        self.request_until(
+            method,
+            &format!("/api/session/{id}{suffix}"),
+            body,
+            deadline,
+        )
     }
 
     pub(crate) fn try_session(
@@ -294,11 +355,27 @@ impl Client {
     }
 
     pub(crate) fn messages(&self, id: &str) -> Result<Vec<Value>, DomainStateError> {
+        self.messages_until(id, None)
+    }
+
+    /// Reads every page of conversation `id`.
+    ///
+    /// CDXC:SessionChat 2026-12-30 WHY:
+    /// Each page has a 5-second timeout, so a slow 44-page history ran up to 220 seconds with no
+    /// overall bound. Background refreshes pass a total `deadline` across all pages so one slow
+    /// conversation cannot stall them indefinitely; interactive sends (`Client::send`) keep
+    /// `deadline = None` so long conversations can still send.
+    pub(crate) fn messages_until(
+        &self,
+        id: &str,
+        deadline: Option<Instant>,
+    ) -> Result<Vec<Value>, DomainStateError> {
         let mut messages = Vec::new();
         let mut query = "?limit=200&order=asc".to_string();
         let mut cursors = std::collections::HashSet::new();
         loop {
-            let page = self.session(id, &format!("/message{query}"), "GET", None)?;
+            let page =
+                self.session_until(id, &format!("/message{query}"), "GET", None, deadline)?;
             let rows = page["data"]
                 .as_array()
                 .ok_or_else(|| error("OpenCode returned an invalid message page."))?;

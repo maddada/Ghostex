@@ -6,9 +6,24 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
+
+/// Total time limit for one background refresh of an OpenCode conversation (all pages together).
+/// Interactive callers (`snapshot`, `Client::send`) do not pass this limit so long chats can still
+/// send.
+pub(crate) const BACKGROUND_FETCH_BUDGET: Duration = Duration::from_secs(15);
+const BACKGROUND_BACKOFF_BASE: Duration = Duration::from_secs(15);
+const BACKGROUND_BACKOFF_MAX: Duration = Duration::from_secs(120);
+/// Conversations tracked for lightweight change checks and backoff before LRU eviction forgets them.
+const MAX_TRACKED_SLOTS: usize = 256;
+/// Full message snapshots kept in memory at once; older idle slots keep only their lightweight
+/// summary and the mirror file on disk.
+const MAX_FULL_SNAPSHOTS: usize = 32;
 
 #[derive(Clone)]
 pub(crate) struct Snapshot {
@@ -21,31 +36,68 @@ pub(crate) struct Snapshot {
     pub(crate) working: bool,
 }
 
-#[derive(Default)]
-struct Cached {
-    snapshot: Option<Snapshot>,
-    fetched: Option<Instant>,
-    /// `events::follow` when this snapshot was read.
-    changes: u64,
+#[derive(Clone, PartialEq)]
+struct SnapshotSummary {
+    info: Value,
+    permissions: Vec<Value>,
+    forms: Vec<Value>,
+    working: bool,
 }
 
-type Cache = Mutex<HashMap<String, Arc<Mutex<Cached>>>>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MirrorRefresh {
+    /// Already fresh or confirmed unchanged without rewriting the mirror file.
+    Unchanged,
+    /// Skipped because an earlier background read failed or timed out and backoff has not elapsed.
+    BackedOff,
+    /// Fetched from OpenCode and wrote a changed mirror file to disk.
+    Updated,
+}
+
+#[derive(Default)]
+struct Cached {
+    snapshot: Option<Arc<Snapshot>>,
+    summary: Option<SnapshotSummary>,
+    fetched: Option<Instant>,
+    /// `events::follow` when this snapshot or summary was last read/revalidated.
+    changes: u64,
+    /// `Slot::invalidation` observed at the start of the last fetch.
+    invalidation: u64,
+    /// Failure backoff for bounded background refreshes.
+    consecutive_failures: u32,
+    retry_after: Option<Instant>,
+    failed_invalidation: u64,
+    failed_connect_generation: u64,
+    /// Last access time for LRU eviction of full snapshots and slots.
+    last_used: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Slot {
+    /// Incremented lock-free by `invalidate(id)` so invalidation never blocks behind a slow fetch
+    /// and an invalidation arriving mid-fetch is never overwritten when that fetch finishes.
+    invalidation: AtomicU64,
+    state: Mutex<Cached>,
+}
+
+type Cache = Mutex<HashMap<String, Arc<Slot>>>;
 static CACHE: OnceLock<Cache> = OnceLock::new();
 
-fn slot(id: &str) -> Arc<Mutex<Cached>> {
+fn slot(id: &str) -> Arc<Slot> {
     let mut cache = CACHE
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    if !cache.contains_key(id) && cache.len() >= 32 {
+    if !cache.contains_key(id) && cache.len() >= MAX_TRACKED_SLOTS {
         let oldest = cache
             .iter()
             .filter(|(_, entry)| Arc::strong_count(entry) == 1)
             .filter_map(|(key, entry)| {
                 entry
+                    .state
                     .try_lock()
                     .ok()
-                    .map(|entry| (key.clone(), entry.fetched))
+                    .map(|entry| (key.clone(), entry.last_used.or(entry.fetched)))
             })
             .min_by_key(|(_, at)| *at)
             .map(|(key, _)| key);
@@ -57,71 +109,552 @@ fn slot(id: &str) -> Arc<Mutex<Cached>> {
     cache.entry(id.into()).or_default().clone()
 }
 
+fn trim_full_snapshots(keep_id: &str) {
+    let cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut held: Vec<(Option<Instant>, Arc<Slot>)> = Vec::new();
+    let mut kept_has_snapshot = false;
+    for (key, entry) in cache.iter() {
+        let Ok(state) = entry.state.try_lock() else {
+            continue;
+        };
+        if state.snapshot.is_none() {
+            continue;
+        }
+        if key == keep_id {
+            kept_has_snapshot = true;
+        } else {
+            held.push((state.last_used.or(state.fetched), Arc::clone(entry)));
+        }
+    }
+    let total = held.len() + usize::from(kept_has_snapshot);
+    if total <= MAX_FULL_SNAPSHOTS {
+        return;
+    }
+    let drop_count = total - MAX_FULL_SNAPSHOTS;
+    held.sort_by_key(|(at, _)| *at);
+    drop(cache);
+    for (_, entry) in held.into_iter().take(drop_count) {
+        if let Ok(mut state) = entry.state.try_lock() {
+            state.snapshot = None;
+        }
+    }
+}
+
 pub(crate) fn invalidate(id: &str) {
-    slot(id).lock().unwrap_or_else(|e| e.into_inner()).fetched = None;
+    let entry = slot(id);
+    entry.invalidation.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut state) = entry.state.try_lock() {
+        state.fetched = None;
+        state.retry_after = None;
+        state.consecutive_failures = 0;
+    }
+}
+
+/// Non-blocking snapshot of background backoff state for scheduling: `(backed_off, failures)`.
+pub(crate) fn background_retry_priority(id: &str) -> (bool, u32) {
+    let cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some(entry) = cache.get(id).cloned() else {
+        return (false, 0);
+    };
+    drop(cache);
+    let inv = entry.invalidation.load(Ordering::Acquire);
+    let connected = super::events::connected();
+    let connect_gen = super::events::connect_generation();
+    let Ok(state) = entry.state.try_lock() else {
+        return (true, 0);
+    };
+    let reset = inv != state.failed_invalidation
+        || (connected && connect_gen != state.failed_connect_generation);
+    if reset {
+        return (false, 0);
+    }
+    let backed_off = state
+        .retry_after
+        .is_some_and(|until| Instant::now() < until);
+    (backed_off, state.consecutive_failures)
+}
+
+fn backoff_delay(consecutive_failures: u32, base: Duration, max: Duration) -> Duration {
+    let shift = consecutive_failures.saturating_sub(1).min(10);
+    let factor = 1u32.checked_shl(shift).unwrap_or(u32::MAX);
+    base.saturating_mul(factor).min(max)
 }
 
 /// How long a read stays current. While the event stream is connected it reports every change,
 /// so the limit only bounds the cost of an event kind this reader does not know.
-fn freshness() -> Duration {
-    if super::events::connected() {
+fn freshness_for(stream_connected: bool) -> Duration {
+    if stream_connected {
         Duration::from_secs(15)
     } else {
         Duration::from_millis(500)
     }
 }
 
-pub(crate) fn snapshot(id: &str) -> Result<Snapshot, DomainStateError> {
+struct FetchResult {
+    snapshot: Option<Arc<Snapshot>>,
+    mirror_updated: bool,
+    backed_off: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FetchOptions {
+    need_snapshot: bool,
+    budget: Option<Duration>,
+    backoff: Option<(Duration, Duration)>,
+    stream_connected: bool,
+    changes: u64,
+    connect_gen: u64,
+}
+
+fn record_backoff_failure(
+    cached: &mut Cached,
+    inv: u64,
+    stream_connected: bool,
+    connect_gen: u64,
+    backoff: Option<(Duration, Duration)>,
+) {
+    let Some((base, max)) = backoff else {
+        return;
+    };
+    let reset = inv != cached.failed_invalidation
+        || (stream_connected && connect_gen != cached.failed_connect_generation);
+    if reset {
+        cached.consecutive_failures = 0;
+    }
+    cached.consecutive_failures = cached.consecutive_failures.saturating_add(1);
+    cached.retry_after =
+        Some(Instant::now() + backoff_delay(cached.consecutive_failures, base, max));
+    cached.failed_invalidation = inv;
+    cached.failed_connect_generation = connect_gen;
+}
+
+/// CDXC:SessionChat 2026-12-30 WHY:
+/// Reading a long OpenCode conversation fetches 200 records per page from the first message on.
+/// Keeping full snapshots in `Arc<Snapshot>` avoids copying the whole history on cache hits, and
+/// keeping lightweight `SnapshotSummary` metadata lets an idle conversation whose SSE event stream
+/// stayed connected with no reported change confirm nothing moved with O(1) session/active/prompt
+/// checks instead of re-reading every message page every 15 seconds. Explicit `invalidate(id)`
+/// still forces a full fresh read (`opencode_turn_activity.rs`, `prompts.rs`, `controls.rs`).
+fn fetch_or_revalidate(
+    id: &str,
+    path: &Path,
+    options: FetchOptions,
+    discover: impl FnOnce() -> Result<Client, DomainStateError>,
+) -> Result<FetchResult, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    let entry = slot(id);
+    let inv = entry.invalidation.load(Ordering::Acquire);
+    let mut cached = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+    cached.last_used = Some(Instant::now());
+    let invalidated = cached.fetched.is_none() || cached.invalidation != inv;
+    let freshness = freshness_for(options.stream_connected);
+    if !invalidated
+        && cached.changes == options.changes
+        && cached.fetched.is_some_and(|at| at.elapsed() < freshness)
+    {
+        let (live, live_changed) = super::events::live(id, None);
+        if options.need_snapshot {
+            if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
+                let mirror_updated = if live_changed || !path.is_file() {
+                    write_mirror_to(path, &snapshot, &live).map_err(|e| {
+                        error(format!("Could not update the OpenCode transcript: {e}"))
+                    })?
+                } else {
+                    false
+                };
+                return Ok(FetchResult {
+                    snapshot: Some(snapshot),
+                    mirror_updated,
+                    backed_off: false,
+                });
+            }
+        } else if !live_changed && path.is_file() {
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated: false,
+                backed_off: false,
+            });
+        } else if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
+            let mirror_updated = write_mirror_to(path, &snapshot, &live)
+                .map_err(|e| error(format!("Could not update the OpenCode transcript: {e}")))?;
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated,
+                backed_off: false,
+            });
+        }
+    }
+    if options.backoff.is_some() {
+        let reset = inv != cached.failed_invalidation
+            || (options.stream_connected
+                && options.connect_gen != cached.failed_connect_generation);
+        if !reset
+            && cached
+                .retry_after
+                .is_some_and(|until| Instant::now() < until)
+        {
+            if !options.need_snapshot {
+                return Ok(FetchResult {
+                    snapshot: None,
+                    mirror_updated: false,
+                    backed_off: true,
+                });
+            }
+            if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
+                return Ok(FetchResult {
+                    snapshot: Some(snapshot),
+                    mirror_updated: false,
+                    backed_off: true,
+                });
+            }
+            return Err(error(
+                "OpenCode conversation refresh is waiting after a failed read.",
+            ));
+        }
+    }
+    let deadline = options.budget.map(|budget| Instant::now() + budget);
+    let client = match discover() {
+        Ok(client) => client,
+        Err(err) => {
+            record_backoff_failure(
+                &mut cached,
+                inv,
+                options.stream_connected,
+                options.connect_gen,
+                options.backoff,
+            );
+            return Err(err);
+        }
+    };
+    let summary_result = (|| -> Result<SnapshotSummary, DomainStateError> {
+        let info = client.session_until(id, "", "GET", None, deadline)?["data"].clone();
+        if info["id"].as_str() != Some(id) {
+            return Err(error("OpenCode returned a different session."));
+        }
+        let permissions = client.session_until(id, "/permission", "GET", None, deadline)?["data"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| error("Invalid OpenCode permissions response."))?;
+        let forms = client.session_until(id, "/form", "GET", None, deadline)?["data"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| error("Invalid OpenCode forms response."))?;
+        // CDXC:SessionStatus 2026-11-26 WHY:
+        // GitHub #721: finished OpenCode sessions read as working everywhere (the sidebar, `ghostex sessions`, the close prompt's "in the middle of a turn"), and sessions two weeks old kept getting a fresh `workingStartedAt`. A shell left running after the turn (a `shell` message with status `running`, which OpenCode 2.3.2 marks `metadata.background` and leaves out of `/api/session/active`) counted as working here. So the turn observer (opencode_turn_activity.rs) sent `SessionBusy` a few seconds after anything set the session idle, and never sent the `Stop` that ends it. A background shell after the turn is not working (CDXC:SessionStatus 2026-09-22 in presentation/session_attributes.rs), so only the conversation's own run counts. Interrupt and resolve still stop those shells (prompts.rs `stop_session_shells`).
+        let active = client.request_until("GET", "/api/session/active", None, deadline)?;
+        let working = active["data"].get(id).is_some();
+        Ok(SnapshotSummary {
+            info,
+            permissions,
+            forms,
+            working,
+        })
+    })();
+    let summary = match summary_result {
+        Ok(summary) => summary,
+        Err(err) => {
+            record_backoff_failure(
+                &mut cached,
+                inv,
+                options.stream_connected,
+                options.connect_gen,
+                options.backoff,
+            );
+            return Err(err);
+        }
+    };
+    let idle_unchanged = !invalidated
+        && options.stream_connected
+        && cached.changes == options.changes
+        && cached.summary.as_ref() == Some(&summary)
+        && !summary.working
+        && summary.permissions.is_empty()
+        && summary.forms.is_empty()
+        && path.is_file();
+    if idle_unchanged {
+        let (live, live_changed) = super::events::live(id, None);
+        if options.need_snapshot {
+            if let Some(snapshot) = cached.snapshot.as_ref().map(Arc::clone) {
+                let mirror_updated = if live_changed {
+                    write_mirror_to(path, &snapshot, &live).map_err(|e| {
+                        error(format!("Could not update the OpenCode transcript: {e}"))
+                    })?
+                } else {
+                    false
+                };
+                cached.fetched = Some(Instant::now());
+                cached.invalidation = inv;
+                cached.consecutive_failures = 0;
+                cached.retry_after = None;
+                return Ok(FetchResult {
+                    snapshot: Some(snapshot),
+                    mirror_updated,
+                    backed_off: false,
+                });
+            }
+        } else if !live_changed {
+            cached.fetched = Some(Instant::now());
+            cached.invalidation = inv;
+            cached.consecutive_failures = 0;
+            cached.retry_after = None;
+            return Ok(FetchResult {
+                snapshot: None,
+                mirror_updated: false,
+                backed_off: false,
+            });
+        }
+    }
+    let messages = match client.messages_until(id, deadline) {
+        Ok(messages) => messages,
+        Err(err) => {
+            record_backoff_failure(
+                &mut cached,
+                inv,
+                options.stream_connected,
+                options.connect_gen,
+                options.backoff,
+            );
+            return Err(err);
+        }
+    };
+    let snapshot = Arc::new(Snapshot {
+        info: summary.info.clone(),
+        messages,
+        permissions: summary.permissions.clone(),
+        forms: summary.forms.clone(),
+        working: summary.working,
+    });
+    let (live, _) = super::events::live(id, Some(&snapshot.messages));
+    let mirror_updated = write_mirror_to(path, &snapshot, &live)
+        .map_err(|e| error(format!("Could not update the OpenCode transcript: {e}")))?;
+    cached.snapshot = Some(Arc::clone(&snapshot));
+    cached.summary = Some(summary);
+    cached.fetched = Some(Instant::now());
+    // Read before the requests, so a change reported while they ran makes the next read refetch.
+    cached.changes = options.changes;
+    cached.invalidation = inv;
+    cached.consecutive_failures = 0;
+    cached.retry_after = None;
+    drop(cached);
+    trim_full_snapshots(id);
+    Ok(FetchResult {
+        snapshot: options.need_snapshot.then_some(snapshot),
+        mirror_updated,
+        backed_off: false,
+    })
+}
+
+pub(crate) fn snapshot(id: &str) -> Result<Arc<Snapshot>, DomainStateError> {
     if !safe_id(id) {
         return Err(error("Invalid OpenCode session ID."));
     }
     super::events::ensure_started();
     let changes = super::events::follow(id);
-    let entry = slot(id);
-    let mut cached = entry.lock().unwrap_or_else(|e| e.into_inner());
-    if cached.changes == changes && cached.fetched.is_some_and(|at| at.elapsed() < freshness()) {
-        if let Some(snapshot) = cached.snapshot.clone() {
-            let (live, changed) = super::events::live(id, None);
-            if changed {
-                write_mirror(id, &snapshot, &live)
-                    .map_err(|e| error(format!("Could not update the OpenCode transcript: {e}")))?;
-            }
-            return Ok(snapshot);
+    let result = fetch_or_revalidate(
+        id,
+        &mirror_path(id),
+        FetchOptions {
+            need_snapshot: true,
+            budget: None,
+            backoff: None,
+            stream_connected: super::events::connected(),
+            changes,
+            connect_gen: super::events::connect_generation(),
+        },
+        Client::discover,
+    )?;
+    result
+        .snapshot
+        .ok_or_else(|| error("Could not read the OpenCode conversation."))
+}
+
+/// Bounded background snapshot read for periodic observers (`opencode_turn_activity.rs`).
+pub(crate) fn snapshot_background(id: &str) -> Result<Arc<Snapshot>, DomainStateError> {
+    snapshot_with_budget(
+        id,
+        BACKGROUND_FETCH_BUDGET,
+        Some((BACKGROUND_BACKOFF_BASE, BACKGROUND_BACKOFF_MAX)),
+    )
+}
+
+/// Bounded snapshot read without failure backoff (used after an explicit `invalidate`).
+pub(crate) fn snapshot_with_budget(
+    id: &str,
+    budget: Duration,
+    backoff: Option<(Duration, Duration)>,
+) -> Result<Arc<Snapshot>, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    super::events::ensure_started();
+    let changes = super::events::follow(id);
+    let result = fetch_or_revalidate(
+        id,
+        &mirror_path(id),
+        FetchOptions {
+            need_snapshot: true,
+            budget: Some(budget),
+            backoff,
+            stream_connected: super::events::connected(),
+            changes,
+            connect_gen: super::events::connect_generation(),
+        },
+        Client::discover,
+    )?;
+    result
+        .snapshot
+        .ok_or_else(|| error("Could not read the OpenCode conversation."))
+}
+
+/// Updates the mirror file on disk for `id` in the background with a total fetch time limit and
+/// exponential failure backoff, without cloning the full message history.
+pub(crate) fn refresh_mirror_background(id: &str) -> Result<MirrorRefresh, DomainStateError> {
+    refresh_mirror_with_budget(id, BACKGROUND_FETCH_BUDGET)
+}
+
+/// Like [`refresh_mirror_background`] with a caller-chosen time limit (e.g. a short retry before
+/// declaring a finished turn's final message unreadable).
+pub(crate) fn refresh_mirror_with_budget(
+    id: &str,
+    budget: Duration,
+) -> Result<MirrorRefresh, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    super::events::ensure_started();
+    let changes = super::events::follow(id);
+    let result = fetch_or_revalidate(
+        id,
+        &mirror_path(id),
+        FetchOptions {
+            need_snapshot: false,
+            budget: Some(budget),
+            backoff: Some((BACKGROUND_BACKOFF_BASE, BACKGROUND_BACKOFF_MAX)),
+            stream_connected: super::events::connected(),
+            changes,
+            connect_gen: super::events::connect_generation(),
+        },
+        Client::discover,
+    )?;
+    Ok(if result.backed_off {
+        MirrorRefresh::BackedOff
+    } else if result.mirror_updated {
+        MirrorRefresh::Updated
+    } else {
+        MirrorRefresh::Unchanged
+    })
+}
+
+fn refresh_mirror_unbounded(id: &str) -> Result<MirrorRefresh, DomainStateError> {
+    if !safe_id(id) {
+        return Err(error("Invalid OpenCode session ID."));
+    }
+    super::events::ensure_started();
+    let changes = super::events::follow(id);
+    let result = fetch_or_revalidate(
+        id,
+        &mirror_path(id),
+        FetchOptions {
+            need_snapshot: false,
+            budget: None,
+            backoff: None,
+            stream_connected: super::events::connected(),
+            changes,
+            connect_gen: super::events::connect_generation(),
+        },
+        Client::discover,
+    )?;
+    Ok(if result.mirror_updated {
+        MirrorRefresh::Updated
+    } else {
+        MirrorRefresh::Unchanged
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refresh_mirror_for_test(
+    client: &Client,
+    id: &str,
+    path: &Path,
+    budget: Option<Duration>,
+    backoff: Option<(Duration, Duration)>,
+    stream_connected: bool,
+    connect_gen: u64,
+    expire_freshness: bool,
+) -> Result<MirrorRefresh, DomainStateError> {
+    let changes = super::events::follow(id);
+    if expire_freshness {
+        let entry = slot(id);
+        let mut state = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.fetched.is_some() {
+            state.fetched = Instant::now().checked_sub(Duration::from_secs(60));
         }
     }
-    let client = Client::discover()?;
-    let info = client.session(id, "", "GET", None)?["data"].clone();
-    if info["id"].as_str() != Some(id) {
-        return Err(error("OpenCode returned a different session."));
+    let result = fetch_or_revalidate(
+        id,
+        path,
+        FetchOptions {
+            need_snapshot: false,
+            budget,
+            backoff,
+            stream_connected,
+            changes,
+            connect_gen,
+        },
+        || Ok(client.clone()),
+    )?;
+    Ok(if result.backed_off {
+        MirrorRefresh::BackedOff
+    } else if result.mirror_updated {
+        MirrorRefresh::Updated
+    } else {
+        MirrorRefresh::Unchanged
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn snapshot_for_test(
+    client: &Client,
+    id: &str,
+    path: &Path,
+    budget: Option<Duration>,
+    stream_connected: bool,
+    connect_gen: u64,
+    expire_freshness: bool,
+) -> Result<Arc<Snapshot>, DomainStateError> {
+    let changes = super::events::follow(id);
+    if expire_freshness {
+        let entry = slot(id);
+        let mut state = entry.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.fetched.is_some() {
+            state.fetched = Instant::now().checked_sub(Duration::from_secs(60));
+        }
     }
-    let messages = client.messages(id)?;
-    let permissions = client.session(id, "/permission", "GET", None)?["data"]
-        .as_array()
-        .cloned()
-        .ok_or_else(|| error("Invalid OpenCode permissions response."))?;
-    let forms = client.session(id, "/form", "GET", None)?["data"]
-        .as_array()
-        .cloned()
-        .ok_or_else(|| error("Invalid OpenCode forms response."))?;
-    // CDXC:SessionStatus 2026-11-26 WHY:
-    // GitHub #721: finished OpenCode sessions read as working everywhere (the sidebar, `ghostex sessions`, the close prompt's "in the middle of a turn"), and sessions two weeks old kept getting a fresh `workingStartedAt`. A shell left running after the turn (a `shell` message with status `running`, which OpenCode 2.3.2 marks `metadata.background` and leaves out of `/api/session/active`) counted as working here. So the turn observer (opencode_turn_activity.rs) sent `SessionBusy` a few seconds after anything set the session idle, and never sent the `Stop` that ends it. A background shell after the turn is not working (CDXC:SessionStatus 2026-09-22 in presentation/session_attributes.rs), so only the conversation's own run counts. Interrupt and resolve still stop those shells (prompts.rs `stop_session_shells`).
-    let active = client.request("GET", "/api/session/active", None)?;
-    let working = active["data"].get(id).is_some();
-    let snapshot = Snapshot {
-        info,
-        messages,
-        permissions,
-        forms,
-        working,
-    };
-    let (live, _) = super::events::live(id, Some(&snapshot.messages));
-    write_mirror(id, &snapshot, &live)
-        .map_err(|e| error(format!("Could not update the OpenCode transcript: {e}")))?;
-    cached.snapshot = Some(snapshot.clone());
-    cached.fetched = Some(Instant::now());
-    // Read before the requests, so a change reported while they ran makes the next read refetch.
-    cached.changes = changes;
-    Ok(snapshot)
+    let result = fetch_or_revalidate(
+        id,
+        path,
+        FetchOptions {
+            need_snapshot: true,
+            budget,
+            backoff: None,
+            stream_connected,
+            changes,
+            connect_gen,
+        },
+        || Ok(client.clone()),
+    )?;
+    result
+        .snapshot
+        .ok_or_else(|| error("Could not read the OpenCode conversation."))
 }
 
 pub(crate) fn mirror_path(id: &str) -> PathBuf {
@@ -131,11 +664,11 @@ pub(crate) fn mirror_path(id: &str) -> PathBuf {
         .join(format!("{id}.jsonl"))
 }
 
-fn write_mirror(
-    id: &str,
+fn write_mirror_to(
+    path: &Path,
     snapshot: &Snapshot,
     live: &super::events::LiveText,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     let mut output = Vec::new();
     let rows = if live.is_empty() {
         decode_messages(&snapshot.messages)
@@ -161,18 +694,17 @@ fn write_mirror(
         )?;
         output.push(b'\n');
     }
-    let path = mirror_path(id);
-    let previous = fs::read(&path).unwrap_or_default();
+    let previous = fs::read(path).unwrap_or_default();
     if previous == output && path.is_file() {
-        return Ok(());
+        return Ok(false);
     }
     fs::create_dir_all(path.parent().unwrap())?;
     // Mutable parts and revert alter earlier rows. Atomic replacement makes the existing
     // follower publish one replacement snapshot instead of duplicating streaming text.
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     temp.write_all(&output)?;
-    temp.persist(&path).map_err(|e| e.error)?;
-    Ok(())
+    temp.persist(path).map_err(|e| e.error)?;
+    Ok(true)
 }
 
 pub(crate) fn resolve_transcript(id: &str) -> Option<PathBuf> {
@@ -180,7 +712,7 @@ pub(crate) fn resolve_transcript(id: &str) -> Option<PathBuf> {
         return None;
     }
     let path = mirror_path(id);
-    if snapshot(id).is_ok() || path.is_file() {
+    if refresh_mirror_unbounded(id).is_ok() || path.is_file() {
         Some(path)
     } else {
         None
@@ -201,7 +733,7 @@ pub(crate) fn refresh_for_path(path: &Path) {
         return;
     }
     if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
-        let _ = snapshot(id);
+        let _ = refresh_mirror_unbounded(id);
     }
 }
 

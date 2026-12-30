@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 use super::records::SessionKey;
 use crate::session_chat::{SessionChatBlock, SessionChatMessage, SessionChatRole};
 use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
-use crate::session_chat_tail::{read_session_chat_tail_page, SessionChatTailPage};
+use crate::session_chat_tail::{read_session_chat_tail_page_local, SessionChatTailPage};
 
 /// Rows of the first page: a live turn adds at most a few per tick, and a new one begins there.
 const FIRST_PAGE_ROWS: usize = 24;
@@ -80,8 +80,10 @@ fn entries() -> &'static Mutex<HashMap<SessionKey, Entry>> {
     ENTRIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// BLOCKING (a transcript read when the file changed since the last one). The newest turn of the
-/// thread `key`, whose session row is `session`; `None` without a transcript.
+/// BLOCKING (disk-only transcript read when the file changed since the last one; never asks
+/// OpenCode over HTTP, because panel rebuilds call this while holding `rebuild_log()` and
+/// `panels()`). The newest turn of the thread `key`, whose session row is `session`; `None`
+/// without a transcript on disk.
 pub fn turn_work(key: &SessionKey, session: &Value) -> Option<TurnWork> {
     let mut entries = entries().lock().ok()?;
     if entries.len() > KEEP_ENTRIES {
@@ -93,7 +95,7 @@ pub fn turn_work(key: &SessionKey, session: &Value) -> Option<TurnWork> {
     }
     let entry = entries.entry(key.clone()).or_default();
     entry.used = Some(Instant::now());
-    let (agent, path) = entry.gate.transcript(session)?;
+    let (agent, path) = entry.gate.transcript_local(session)?;
     let metadata = std::fs::metadata(&path).ok()?;
     let stamp = (metadata.len(), metadata.modified().ok());
     if entry.path.as_ref() != Some(&path) || entry.stamp.is_some_and(|(length, _)| length > stamp.0)
@@ -133,7 +135,7 @@ fn read_new_rows(
     let mut read = 0;
     let mut page_rows = FIRST_PAGE_ROWS;
     'pages: while read < MAX_ROWS {
-        let Ok(page) = read_session_chat_tail_page(agent, path, page_rows, before) else {
+        let Ok(page) = read_session_chat_tail_page_local(agent, path, page_rows, before) else {
             break;
         };
         page_rows = (page_rows * 2).min(PAGE_ROWS);

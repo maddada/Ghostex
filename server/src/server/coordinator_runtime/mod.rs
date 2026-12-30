@@ -41,6 +41,7 @@ mod hygiene;
 mod limit_resume;
 mod memory;
 mod nudge;
+mod opencode_mirrors;
 mod pending_message;
 mod pipeline_wakes;
 mod post_compaction;
@@ -62,6 +63,7 @@ pub(crate) use limit_resume::*;
 pub(super) use memory::now_ms;
 pub(super) use memory::*;
 use nudge::*;
+use opencode_mirrors::*;
 use pending_message::*;
 pub(super) use pipeline_wakes::*;
 use post_compaction::*;
@@ -72,3 +74,12 @@ use supervise::*;
 pub(crate) use thread_note_http::*;
 pub(crate) use tick::*;
 use turn_reading::*;
+
+#[cfg(test)]
+pub(in crate::server) use memory::{DeliveryItem, ReportKind, SupervisorMemory};
+#[cfg(test)]
+pub(in crate::server) use opencode_mirrors::{
+    collect_followed_opencode_targets, refresh_followed_opencode_mirrors,
+};
+#[cfg(test)]
+pub(in crate::server) use tick::tick;

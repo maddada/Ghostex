@@ -17,6 +17,12 @@ static CONNECTED: AtomicBool = AtomicBool::new(false);
 static START: Once = Once::new();
 /// Bumped whenever the stream (re)connects or drops, which makes every chat refetch.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Bumped only when the stream connects, so background refreshes clear failure backoff as soon as
+/// OpenCode's service comes up.
+static CONNECT_GENERATION: AtomicU64 = AtomicU64::new(0);
+/// Wakes the background OpenCode mirror refresher when a followed conversation changes or the
+/// event stream (re)connects.
+static CHANGE_NOTIFY: tokio::sync::Notify = tokio::sync::Notify::const_new();
 static FOLLOWED: LazyLock<Mutex<HashMap<String, Followed>>> = LazyLock::new(Default::default);
 
 /// Kept apart from the conversation cache so the stream reader never waits on a refetch:
@@ -118,7 +124,16 @@ impl LiveText {
 }
 
 pub(crate) fn connected() -> bool {
-    CONNECTED.load(Ordering::Relaxed)
+    CONNECTED.load(Ordering::Acquire)
+}
+
+pub(crate) fn connect_generation() -> u64 {
+    CONNECT_GENERATION.load(Ordering::Acquire)
+}
+
+/// Waits for the next stream change on any followed conversation or stream (re)connect.
+pub(crate) async fn wait_change() {
+    CHANGE_NOTIFY.notified().await;
 }
 
 pub(crate) fn ensure_started() {
@@ -133,9 +148,10 @@ fn run() {
     let mut delay = Duration::from_millis(250);
     loop {
         let result = Client::discover().and_then(|client| read_stream(&client));
-        if CONNECTED.swap(false, Ordering::Relaxed) {
+        if CONNECTED.swap(false, Ordering::AcqRel) {
             delay = Duration::from_millis(250);
-            GENERATION.fetch_add(1, Ordering::Relaxed);
+            GENERATION.fetch_add(1, Ordering::AcqRel);
+            CHANGE_NOTIFY.notify_one();
         }
         drop(result);
         // The service restarts on upgrade and may not be running yet; keep trying quietly.
@@ -146,8 +162,10 @@ fn run() {
 
 fn read_stream(client: &Client) -> Result<(), crate::domain::DomainStateError> {
     let response = client.event_stream()?;
-    CONNECTED.store(true, Ordering::Relaxed);
-    GENERATION.fetch_add(1, Ordering::Relaxed);
+    CONNECTED.store(true, Ordering::Release);
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    CONNECT_GENERATION.fetch_add(1, Ordering::AcqRel);
+    CHANGE_NOTIFY.notify_one();
     let mut reader = BufReader::new(response.into_body().into_reader());
     let mut line = String::new();
     loop {
@@ -173,7 +191,11 @@ fn handle(event: &Value) {
     };
     let data = &event["data"];
     crate::hookless_activity::observe_opencode_stream_event(kind, data);
-    let Some(session) = data["sessionID"].as_str() else {
+    // `form.created` carries the conversation id inside `data.form.sessionID`.
+    let Some(session) = data["sessionID"]
+        .as_str()
+        .or_else(|| data["form"]["sessionID"].as_str())
+    else {
         return;
     };
     let delta = match kind {
@@ -181,21 +203,42 @@ fn handle(event: &Value) {
         "session.reasoning.delta" => Some(true),
         _ => None,
     };
-    let mut map = followed();
-    let Some(entry) = map.get_mut(session) else {
-        return;
-    };
-    match delta {
-        Some(reasoning) => {
-            if let (Some(message), Some(ordinal), Some(text)) = (
-                data["assistantMessageID"].as_str(),
-                data["ordinal"].as_u64(),
-                data["delta"].as_str(),
-            ) {
-                entry.live.append(message, reasoning, ordinal, text);
-                entry.live_changed = true;
+    let mut notify = false;
+    {
+        let mut map = followed();
+        let Some(entry) = map.get_mut(session) else {
+            return;
+        };
+        match delta {
+            Some(reasoning) => {
+                if let (Some(message), Some(ordinal), Some(text)) = (
+                    data["assistantMessageID"].as_str(),
+                    data["ordinal"].as_u64(),
+                    data["delta"].as_str(),
+                ) {
+                    entry.live.append(message, reasoning, ordinal, text);
+                    entry.live_changed = true;
+                    notify = true;
+                }
+            }
+            None => {
+                entry.changes = entry.changes.wrapping_add(1);
+                notify = true;
             }
         }
-        None => entry.changes = entry.changes.wrapping_add(1),
     }
+    if notify {
+        CHANGE_NOTIFY.notify_one();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn handle_event_for_test(event: &Value) {
+    handle(event);
+}
+
+#[cfg(test)]
+pub(crate) fn bump_generation_for_test() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    CHANGE_NOTIFY.notify_one();
 }

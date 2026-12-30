@@ -210,6 +210,23 @@ pub fn resolve_thread_transcript(
     session: &Value,
     cache: &mut ThreadTranscriptPath,
 ) -> Option<SessionChatTranscriptAgent> {
+    resolve_thread_transcript_with(session, cache, true)
+}
+
+/// [`resolve_thread_transcript`] without asking OpenCode's service over HTTP: reads only mirror
+/// files already written on disk.
+pub fn resolve_thread_transcript_local(
+    session: &Value,
+    cache: &mut ThreadTranscriptPath,
+) -> Option<SessionChatTranscriptAgent> {
+    resolve_thread_transcript_with(session, cache, false)
+}
+
+fn resolve_thread_transcript_with(
+    session: &Value,
+    cache: &mut ThreadTranscriptPath,
+    refresh_opencode: bool,
+) -> Option<SessionChatTranscriptAgent> {
     let agent = crate::session_chat_follower::session_chat_agent_for_session(session)?;
     let transcript_agent =
         crate::session_chat::resolve_session_chat_transcript_agent(Some(agent.as_str()))?;
@@ -225,11 +242,19 @@ pub fn resolve_thread_transcript(
     let current = cache.conversation.as_ref() == Some(&conversation)
         && cache.file.as_ref().is_some_and(|path| path.is_file());
     if !current {
-        cache.file = crate::session_chat_paths::resolve_session_chat_transcript_path(
-            transcript_agent,
-            conversation.0.as_deref(),
-            conversation.1.as_deref(),
-        );
+        cache.file = if refresh_opencode {
+            crate::session_chat_paths::resolve_session_chat_transcript_path(
+                transcript_agent,
+                conversation.0.as_deref(),
+                conversation.1.as_deref(),
+            )
+        } else {
+            crate::session_chat_paths::resolve_session_chat_transcript_path_local(
+                transcript_agent,
+                conversation.0.as_deref(),
+                conversation.1.as_deref(),
+            )
+        };
         cache.conversation = Some(conversation);
         cache.last_query = None;
     }
@@ -248,6 +273,28 @@ pub fn transcript_records_message(
     since_ms: i64,
     path: &mut ThreadTranscriptPath,
 ) -> Option<bool> {
+    transcript_records_message_with(session, needles, since_ms, path, true)
+}
+
+/// [`transcript_records_message`] without asking OpenCode's service over HTTP.
+#[track_caller]
+pub fn transcript_records_message_local(
+    session: &Value,
+    needles: &[String],
+    since_ms: i64,
+    path: &mut ThreadTranscriptPath,
+) -> Option<bool> {
+    transcript_records_message_with(session, needles, since_ms, path, false)
+}
+
+#[track_caller]
+fn transcript_records_message_with(
+    session: &Value,
+    needles: &[String],
+    since_ms: i64,
+    path: &mut ThreadTranscriptPath,
+    refresh_opencode: bool,
+) -> Option<bool> {
     if needles.is_empty() {
         return None;
     }
@@ -260,9 +307,14 @@ pub fn transcript_records_message(
         _ => DeliveryScanCursor::default(),
     };
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
-    let found = transcript_has_row_incremental(session, since_ms, path, &mut cursor, |message| {
-        records_message(message, needles, earliest)
-    });
+    let found = transcript_has_row_incremental(
+        session,
+        since_ms,
+        path,
+        &mut cursor,
+        refresh_opencode,
+        |message| records_message(message, needles, earliest),
+    );
     if found == Some(false) {
         path.last_query = Some((query, cursor));
     }
@@ -278,15 +330,40 @@ pub fn transcript_records_images_only_message(
     since_ms: i64,
     path: &mut ThreadTranscriptPath,
 ) -> Option<bool> {
+    transcript_records_images_only_message_with(session, since_ms, path, true)
+}
+
+/// [`transcript_records_images_only_message`] without asking OpenCode's service over HTTP.
+#[track_caller]
+pub fn transcript_records_images_only_message_local(
+    session: &Value,
+    since_ms: i64,
+    path: &mut ThreadTranscriptPath,
+) -> Option<bool> {
+    transcript_records_images_only_message_with(session, since_ms, path, false)
+}
+
+#[track_caller]
+fn transcript_records_images_only_message_with(
+    session: &Value,
+    since_ms: i64,
+    path: &mut ThreadTranscriptPath,
+    refresh_opencode: bool,
+) -> Option<bool> {
     let query = SingleQueryKey::ImagesOnly { since_ms };
     let mut cursor = match path.last_query.take() {
         Some((prev_query, cursor)) if prev_query == query => cursor,
         _ => DeliveryScanCursor::default(),
     };
     let earliest = since_ms - DELIVERY_CLOCK_SLACK_MS;
-    let found = transcript_has_row_incremental(session, since_ms, path, &mut cursor, |message| {
-        records_images_only_message(message, since_ms, earliest)
-    });
+    let found = transcript_has_row_incremental(
+        session,
+        since_ms,
+        path,
+        &mut cursor,
+        refresh_opencode,
+        |message| records_images_only_message(message, since_ms, earliest),
+    );
     if found == Some(false) {
         path.last_query = Some((query, cursor));
     }
@@ -317,12 +394,22 @@ pub fn transcript_records_messages_batch(
     path: &mut ThreadTranscriptPath,
     checks: &mut [PendingDeliveryCheck<'_>],
 ) -> Option<Vec<bool>> {
+    transcript_records_messages_batch_with(session, path, checks, true)
+}
+
+#[track_caller]
+fn transcript_records_messages_batch_with(
+    session: &Value,
+    path: &mut ThreadTranscriptPath,
+    checks: &mut [PendingDeliveryCheck<'_>],
+    refresh_opencode: bool,
+) -> Option<Vec<bool>> {
     if checks.is_empty() {
         return Some(Vec::new());
     }
-    let transcript_agent = resolve_thread_transcript(session, path)?;
+    let transcript_agent = resolve_thread_transcript_with(session, path, refresh_opencode)?;
     let file_path = path.file()?.to_path_buf();
-    if transcript_agent == SessionChatTranscriptAgent::OpenCode {
+    if refresh_opencode && transcript_agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&file_path);
     }
     let version = read_transcript_file_version(&file_path).ok()?;
@@ -462,7 +549,7 @@ pub fn transcript_records_messages_batch(
         // message as lost, so the initial check pages back until it reaches rows older than the
         // send, then hands off to the forward cursor above.
         for _ in 0..DELIVERY_MAX_PAGES {
-            let page = crate::session_chat_tail::read_session_chat_tail_page(
+            let page = crate::session_chat_tail::read_session_chat_tail_page_local(
                 transcript_agent,
                 &file_path,
                 DELIVERY_PAGE_ROWS,
@@ -528,11 +615,12 @@ fn transcript_has_row_incremental(
     since_ms: i64,
     path: &mut ThreadTranscriptPath,
     cursor: &mut DeliveryScanCursor,
+    refresh_opencode: bool,
     matches: impl Fn(&SessionChatMessage) -> bool,
 ) -> Option<bool> {
-    let transcript_agent = resolve_thread_transcript(session, path)?;
+    let transcript_agent = resolve_thread_transcript_with(session, path, refresh_opencode)?;
     let file_path = path.file()?.to_path_buf();
-    if transcript_agent == SessionChatTranscriptAgent::OpenCode {
+    if refresh_opencode && transcript_agent == SessionChatTranscriptAgent::OpenCode {
         crate::session_chat_opencode::refresh_for_path(&file_path);
     }
     let version = read_transcript_file_version(&file_path).ok()?;
@@ -612,7 +700,7 @@ fn transcript_has_row_incremental(
     path.ended_early = true;
     // CDXC:Coordinators 2026-10-04 WHY: a thread that took a follow-up and then worked a long turn has dozens of rows after it; reading only the newest rows reported a delivered message as lost, so the check pages back until it reaches rows older than the send.
     for _ in 0..DELIVERY_MAX_PAGES {
-        let page = crate::session_chat_tail::read_session_chat_tail_page(
+        let page = crate::session_chat_tail::read_session_chat_tail_page_local(
             transcript_agent,
             &file_path,
             DELIVERY_PAGE_ROWS,

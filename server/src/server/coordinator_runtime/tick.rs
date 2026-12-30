@@ -14,6 +14,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
         &mut initial_memory.retry,
     );
     let memory = Arc::new(Mutex::new(initial_memory));
+    start_opencode_mirror_refresh(state.clone());
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
@@ -23,6 +24,7 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                 _ = clock.tick() => {}
                 // Several cards of one moment take one pass.
                 () = coordinators::thread_card_change() => tokio::time::sleep(CARD_WAKE_GATHER).await,
+                () = opencode_mirror_changed() => tokio::time::sleep(CARD_WAKE_GATHER).await,
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();

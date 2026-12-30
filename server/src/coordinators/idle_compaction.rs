@@ -71,7 +71,7 @@ fn is_injected(row: &Value) -> bool {
 /// Claude ran while it sat idle.
 pub fn idle_compacted_after_turn_end(session: &Value) -> bool {
     let mut path = super::delivery::ThreadTranscriptPath::default();
-    let agent = super::delivery::resolve_thread_transcript(session, &mut path);
+    let agent = super::delivery::resolve_thread_transcript_local(session, &mut path);
     if agent != Some(crate::session_chat::SessionChatTranscriptAgent::Claude) {
         return false;
     }
