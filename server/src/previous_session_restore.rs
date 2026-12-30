@@ -1,6 +1,6 @@
 //! `/api/restorePreviousSession`: bring a closed session back as a new session that carries the
-//! closed one's agent, conversation id, persistence name, tag, sidebar place (its order, creation
-//! time and last activity), title and saved
+//! closed one's agent, conversation id, persistence name, pin state, tag, sidebar place (its order,
+//! creation time and last activity), title and saved
 //! launch (launch settings, account, model and commands), then drop the closed history row. The
 //! agent itself comes back when a client attaches: the attach plan is built from those fields, for
 //! every agent the same way.
@@ -537,10 +537,24 @@ fn create_params(
     if !runtime_settings.is_empty() {
         create.insert("runtimeSettings".into(), Value::Object(runtime_settings));
     }
+    // CDXC:Sessions 2026-12-30 DECISION:
+    // User: "i had this in pinned, i close it by mistake, hit undo, and it went back in sessions not in pinned". A closed row keeps its `isPinned` and `sidebarOrder` in SQLite, so restoring it carries `isPinned` along with `sidebarOrder` and puts it back in Pinned at the same slot.
+    let is_pinned = stored
+        .and_then(|session| session.get("isPinned"))
+        .or_else(|| row.get("isPinned"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if is_pinned {
+        create.insert("isPinned".into(), json!(true));
+    }
     if let Some(tag) = text(row, "sessionTag") {
         create.insert("sessionTag".into(), json!(tag));
     }
-    if let Some(order) = row.get("sidebarOrder").filter(|order| order.is_number()) {
+    if let Some(order) = row
+        .get("sidebarOrder")
+        .or_else(|| stored.and_then(|session| session.get("sidebarOrder")))
+        .filter(|order| order.is_number())
+    {
         create.insert("sidebarOrder".into(), order.clone());
     }
     Value::Object(create)
@@ -812,6 +826,141 @@ mod tests {
         assert!(threads
             .iter()
             .any(|thread| thread.session_id == done && thread.is_resolved()));
+    }
+
+    #[test]
+    fn restoring_a_closed_pinned_session_keeps_it_pinned_in_order() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = get_gxserver_paths(Some(temp.path().to_path_buf()));
+        initialize_gxserver_storage(&paths).expect("storage init");
+        let db = open_gxserver_database(&paths).expect("open db");
+        let repository = DomainRepository::new(&db, "S1");
+        let project = repository
+            .create_project(&params(
+                json!({ "name": "Pinned", "path": std::env::temp_dir() }),
+            ))
+            .expect("create project");
+        let project_id = project["projectId"]
+            .as_str()
+            .expect("projectId")
+            .to_string();
+
+        let create = |title: &str| -> String {
+            repository
+                .create_session(
+                    &params(json!({
+                        "projectId": project_id,
+                        "kind": "agent",
+                        "agentId": "claude",
+                        "title": title,
+                        "lifecycleState": "running",
+                    })),
+                    false,
+                )
+                .expect("create session")["sessionId"]
+                .as_str()
+                .expect("sessionId")
+                .to_string()
+        };
+        let pinned_first = create("Pinned first");
+        let pinned_middle = create("Pinned middle");
+        let pinned_last = create("Pinned last");
+        let regular = create("Regular session");
+
+        for (session_id, order) in [
+            (&pinned_first, 1000),
+            (&pinned_middle, 2000),
+            (&pinned_last, 3000),
+        ] {
+            repository
+                .update_session(&params(json!({
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "isPinned": true,
+                    "sidebarOrder": order,
+                })))
+                .expect("pin session");
+        }
+
+        // Close the middle pinned session and the regular session the way sidebar Close does.
+        for session_id in [&pinned_middle, &regular] {
+            repository
+                .update_session_for_lifecycle(&params(json!({
+                    "projectId": project_id,
+                    "sessionId": session_id,
+                    "lifecycleState": "stopped",
+                })))
+                .expect("close session");
+        }
+
+        let call = |path: &str, body: Value| -> Result<Value, DomainStateError> {
+            match path {
+                "/api/listPreviousSessions" => {
+                    let wanted = body["query"].as_str().unwrap_or_default().to_string();
+                    let row = repository
+                        .get_session(&project_id, &wanted)?
+                        .expect("closed row");
+                    Ok(json!({ "results": [{
+                        "projectId": project_id,
+                        "sessionId": wanted,
+                        "title": row["title"],
+                        "agentId": "claude",
+                        "lifecycleState": "stopped",
+                        "isPinned": row["isPinned"],
+                        "sidebarOrder": row["sidebarOrder"],
+                    }] }))
+                }
+                "/api/createSession" => Ok(json!({
+                    "session": repository.create_session(&params(body), false)?,
+                })),
+                "/api/removeSession" => Ok(json!({})),
+                other => panic!("unexpected call {other}"),
+            }
+        };
+
+        let restored_pinned_answer = restore_previous_session(
+            &RestorePreviousSessionRequest {
+                project_id: project_id.clone(),
+                session_id: pinned_middle.clone(),
+                reason: "restorePreviousSession".to_string(),
+            },
+            &repository,
+            &db,
+            true,
+            &call,
+        )
+        .expect("restore pinned");
+        let restored_pinned_id = restored_pinned_answer["sessionId"]
+            .as_str()
+            .expect("restored pinned id");
+        let restored_pinned = repository
+            .get_session(&project_id, restored_pinned_id)
+            .expect("read restored pinned")
+            .expect("restored pinned row");
+        assert_eq!(restored_pinned["isPinned"], json!(true));
+        assert_eq!(restored_pinned["sidebarOrder"].as_f64(), Some(2000.0));
+
+        // A non-pinned session still restores as non-pinned.
+        let restored_regular_answer = restore_previous_session(
+            &RestorePreviousSessionRequest {
+                project_id: project_id.clone(),
+                session_id: regular.clone(),
+                reason: "restorePreviousSession".to_string(),
+            },
+            &repository,
+            &db,
+            true,
+            &call,
+        )
+        .expect("restore regular");
+        let restored_regular_id = restored_regular_answer["sessionId"]
+            .as_str()
+            .expect("restored regular id");
+        let restored_regular = repository
+            .get_session(&project_id, restored_regular_id)
+            .expect("read restored regular")
+            .expect("restored regular row");
+        assert_eq!(restored_regular["isPinned"], json!(false));
     }
 
     #[test]
