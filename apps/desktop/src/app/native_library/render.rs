@@ -226,8 +226,19 @@ impl LibraryPage {
     // bottom right that I click to generate. It should say MediaGen or something, so it's bigger
     // and more prominent bottom right of the file thingy."
     fn media_fab(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let fill = hsla(p.accent);
-        let ink = p.primary_button_text();
+        let (fill, hover_fill, ink) = if p.light {
+            (
+                gpui::rgb(0x1d6ce0),
+                gpui::rgb(0x185ec4),
+                gpui::rgb(0xffffff),
+            )
+        } else {
+            (
+                gpui::rgb(0xe5e5e5),
+                gpui::rgb(0xffffff),
+                gpui::rgb(0x171717),
+            )
+        };
         let words = tr("Show what Media Gen made, and make more");
         h_flex()
             .id("library-media-gen")
@@ -245,14 +256,14 @@ impl LibraryPage {
             .justify_center()
             .rounded_full()
             .border_1()
-            .border_color(fill)
-            .bg(fill)
+            .border_color(hsla(fill))
+            .bg(hsla(fill))
             .shadow_lg()
             .text_size(px(14.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(ink))
             .cursor_pointer()
-            .hover(move |button| button.bg(fill.opacity(0.9)))
+            .hover(move |button| button.bg(hsla(hover_fill)))
             .tooltip(move |window, cx| {
                 crate::app::screenshot_mode::tooltip(words).build(window, cx)
             })
