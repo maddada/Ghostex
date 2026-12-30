@@ -33,7 +33,7 @@ fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// Whether a create asks for a Claude cloud session: the Claude (cloud) agent, or Claude cloud
 /// picked as where it runs.
-fn is_cloud_create(params: &Map<String, Value>) -> bool {
+pub(super) fn is_cloud_create(params: &Map<String, Value>) -> bool {
     text(params, "agentId").as_deref() == Some(CLAUDE_CLOUD_AGENT_ID)
         || text(params, "runLocation").as_deref() == Some(CLAUDE_CLOUD_RUN_LOCATION)
 }

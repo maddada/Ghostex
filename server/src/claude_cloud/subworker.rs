@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::github::{pull_request_review, PullRequestReview};
@@ -19,7 +19,8 @@ use super::record::{session_cloud_record, CloudRecord, CloudState};
 use super::remote::{self, Turn};
 use super::start::{load, open, save};
 use crate::agents::subworker_links::{
-    list_subworker_links, opener_for, read_subworker_link, read_subworkers_of, SubworkerLink,
+    coordinator_above, create_makes_subworker, list_subworker_links, opener_for,
+    read_subworker_link, read_subworkers_of, SubworkerLink,
 };
 use crate::coordinators::{agent_message, MessageSender, SessionKey};
 use crate::domain::{DomainRepository, DomainStateError};
@@ -44,6 +45,8 @@ const PASS_ON_MINUTES: i64 = 30;
 const REPLY_MAX_CHARS: usize = 6_000;
 /// The record key holding what the worker was already told.
 const TOLD_KEY: &str = "workerTold";
+/// The record key holding the last follow-up sent.
+const FOLLOW_UP_KEY: &str = "followUp";
 
 /// `ghostex claude-cloud guide`.
 pub const SUBWORKER_GUIDE: &str = include_str!("subworker_guide.md");
@@ -63,15 +66,22 @@ pub(super) fn is_subworker(db: &Connection, project_id: &str, session_id: &str) 
     read_subworker_link(db, "", project_id, session_id).is_some()
 }
 
-/// Refuses a worker's fourth open cloud subworker, before its session is made.
+/// Refuses a worker's fourth open cloud subworker, before its session is made, and one that would
+/// not be counted: a coordinator's worker starts cloud sessions only as its subworkers.
 pub(crate) fn refuse_one_more_subworker(
     db: &Connection,
     repository: &DomainRepository<'_>,
     caller: &Principal,
+    params: &Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let Some(opener) = opener_for(db, repository, caller) else {
         return Ok(());
     };
+    if !create_makes_subworker(params) && coordinator_above(db, &opener).is_some() {
+        return Err(DomainStateError::bad_request(
+            "A Claude cloud session you start for a coordinator's task is always your subworker. Start it with `ghostex agents create claude-cloud`, without --standalone or --lead.",
+        ));
+    }
     let open = open_cloud_subworkers(db, repository, &opener).len();
     if open < MAX_OPEN {
         return Ok(());
@@ -79,6 +89,22 @@ pub(crate) fn refuse_one_more_subworker(
     Err(DomainStateError::bad_request(format!(
         "You already have {open} cloud subworkers, the most for one task. Give the part to one of them, do it yourself, or close a finished one first with `ghostex agents close <ref>`."
     )))
+}
+
+/// Refuses an agent's cloud session in a new worktree: it works on claude.ai, not in a folder here,
+/// and would get past [`refuse_one_more_subworker`].
+pub(crate) fn refuse_worktree_subworker(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    caller: &Principal,
+    params: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    if !super::create::is_cloud_create(params) || opener_for(db, repository, caller).is_none() {
+        return Ok(());
+    }
+    Err(DomainStateError::bad_request(
+        "A Claude cloud session has a branch of its own on claude.ai and takes no worktree here. Start it with `ghostex agents create claude-cloud`.",
+    ))
 }
 
 /// A worker's cloud subworkers that are not closed and still do something on claude.ai.
@@ -112,6 +138,12 @@ fn reads() -> &'static Mutex<HashMap<SessionKey, Instant>> {
     READS.get_or_init(Default::default)
 }
 
+/// Since when this server could have read claude.ai.
+fn first_look() -> Instant {
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    *FIRST.get_or_init(Instant::now)
+}
+
 pub(super) fn note_read(project_id: &str, session_id: &str) {
     if let Ok(mut reads) = reads().lock() {
         reads.insert(
@@ -126,7 +158,10 @@ fn read_lately(key: &SessionKey) -> bool {
         .lock()
         .ok()
         .and_then(|reads| reads.get(key).copied())
-        .is_some_and(|at| at.elapsed() < READ_FRESH)
+        // Not read yet after a restart: a dropped rest would wake the coordinator.
+        .unwrap_or_else(first_look)
+        .elapsed()
+        < READ_FRESH
 }
 
 fn raw_text<'a>(record: &'a CloudRecord, key: &str) -> &'a str {
@@ -157,10 +192,31 @@ fn open_pull_request_head(record: &CloudRecord) -> Option<&str> {
 
 /// How long ago the session last changed on claude.ai; long ago when it does not say.
 fn quiet_minutes(record: &CloudRecord) -> i64 {
-    chrono::DateTime::parse_from_rfc3339(raw_text(record, "remoteUpdatedAt"))
-        .map_or(i64::MAX, |at| {
-            (chrono::Utc::now().timestamp() - at.timestamp()) / 60
-        })
+    minutes_since(raw_text(record, "remoteUpdatedAt"))
+}
+
+fn minutes_since(at: &str) -> i64 {
+    chrono::DateTime::parse_from_rfc3339(at).map_or(i64::MAX, |at| {
+        (chrono::Utc::now().timestamp() - at.timestamp()) / 60
+    })
+}
+
+/// Notes a follow-up on its way: until claude.ai shows a change the session still reads as the
+/// finished turn, and the worker that sent it would wake its coordinator.
+pub(super) fn note_follow_up(record: &mut CloudRecord) {
+    let follow_up = json!({ "after": turn_stamp(record), "sentAt": crate::domain::now_iso() });
+    record.raw.insert(FOLLOW_UP_KEY.to_string(), follow_up);
+}
+
+pub(super) fn forget_follow_up(record: &mut CloudRecord) {
+    record.raw.remove(FOLLOW_UP_KEY);
+}
+
+fn follow_up_is_unread(record: &CloudRecord) -> bool {
+    record.raw.get(FOLLOW_UP_KEY).is_some_and(|follow_up| {
+        follow_up["after"] == turn_stamp(record).as_str()
+            && minutes_since(follow_up["sentAt"].as_str().unwrap_or_default()) < PASS_ON_MINUTES
+    })
 }
 
 /// Whether Ghostex will wake the worker about this session without anyone doing anything.
@@ -170,6 +226,7 @@ fn news_is_coming(record: &CloudRecord) -> bool {
         CloudState::Running => {
             // Not read yet, working, or its finished turn is about to be passed on.
             matches!(raw_text(record, "remoteStatus"), "" | "working")
+                || follow_up_is_unread(record)
                 || (told(record, "at") != turn_stamp(record)
                     && quiet_minutes(record) < PASS_ON_MINUTES)
                 || open_pull_request_head(record).is_some_and(|head| told(record, "review") != head)
@@ -516,6 +573,12 @@ mod tests {
         told["remoteUpdatedAt"] = json!(now);
         told["workerTold"] = json!({ "at": format!("idle@{now}"), "turn": "x" });
         assert!(!news_is_coming(&record(told.clone())));
+        // A follow-up went out and claude.ai does not show it yet.
+        let mut asked = record(told.clone());
+        note_follow_up(&mut asked);
+        assert!(news_is_coming(&asked));
+        forget_follow_up(&mut asked);
+        assert!(!news_is_coming(&asked));
         told["githubSeen"] = json!("abc1234|2|12:OPEN");
         assert!(news_is_coming(&record(told.clone())));
         told["workerTold"]["review"] = json!("abc1234");

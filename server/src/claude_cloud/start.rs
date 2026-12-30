@@ -282,7 +282,7 @@ pub(crate) fn send_to_cloud_session(
         .ok_or_else(|| DomainStateError::bad_request("There is no message to send."))?;
     let db = open(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let (_, record) = load(&repository, &project_id, &session_id)?;
+    let (_, mut record) = load(&repository, &project_id, &session_id)?;
     let url = record
         .url
         .clone()
@@ -291,11 +291,18 @@ pub(crate) fn send_to_cloud_session(
             DomainStateError::bad_request("This cloud session is not running on claude.ai.")
         })?;
     let runner = runner_for(state, &db, &record)?;
+    super::subworker::note_follow_up(&mut record);
+    save(state, &db, &repository, &project_id, &session_id, &record)?;
     drop(repository);
     drop(db);
-    runner
-        .send(&url, &message)
-        .map_err(DomainStateError::bad_request)?;
+    if let Err(error) = runner.send(&url, &message) {
+        let db = open(state)?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let (_, mut record) = load(&repository, &project_id, &session_id)?;
+        super::subworker::forget_follow_up(&mut record);
+        save(state, &db, &repository, &project_id, &session_id, &record)?;
+        return Err(DomainStateError::bad_request(error));
+    }
     // The row turns to working as soon as claude.ai takes the message.
     super::poller::wake_claude_cloud_poller();
     Ok(json!({ "ok": true }))

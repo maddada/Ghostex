@@ -318,7 +318,8 @@ pub(crate) fn start_claude_cloud_poller(state: Arc<AppState>) {
                     let Some(report) = read_branch(repo, branch) else {
                         return status;
                     };
-                    if apply_report(&worker, &session, branch, &report) {
+                    // A subworker's pull request is its worker's news.
+                    if apply_report(&worker, &session, branch, &report) && !session.subworker {
                         send_activity(
                             &worker,
                             &session.project_id,
