@@ -9,7 +9,7 @@ use super::drafts::{
 };
 use super::model::{AutomationSessionOption, AutomationState};
 use super::view::NativeAutomateView;
-use crate::app::window::{ModalPalette, ModalScrollFit, ModalSelect, ModalSelectKey};
+use crate::app::window::{EffortDrag, ModalPalette, ModalScrollFit, ModalSelect, ModalSelectKey};
 use ghostex_gx_chat_core::menus::catalog::{AgentModelCatalog, CatalogAgent};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Subscription, WeakEntity, Window,
@@ -161,6 +161,7 @@ pub(crate) struct AutomationDialog {
     /// The Prompt text area, which writes `draft.prompt`.
     pub(crate) prompt: Entity<TextareaState>,
     pub(crate) selects: Vec<ModalSelect>,
+    pub(crate) effort_drag: Entity<EffortDrag>,
     pub(crate) saving: bool,
     pub(crate) error: Option<String>,
     pub(crate) focus_handle: FocusHandle,
@@ -229,6 +230,7 @@ impl AutomationDialog {
                 .iter()
                 .map(|_| ModalSelect::new())
                 .collect(),
+            effort_drag: EffortDrag::new(cx),
             saving: false,
             error: None,
             focus_handle: cx.focus_handle(),
@@ -409,7 +411,7 @@ impl AutomationDialog {
         values
     }
 
-    fn launch_values(&self, kind: DialogSelect) -> Vec<(String, String)> {
+    pub(crate) fn launch_values(&self, kind: DialogSelect) -> Vec<(String, String)> {
         match kind {
             DialogSelect::Model => self.model_values(),
             _ => self.effort_values(),

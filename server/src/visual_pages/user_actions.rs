@@ -1352,7 +1352,8 @@ pub(crate) async fn submit_request_changes_http(
         }
     };
     if parsed["discard"] == true {
-        super::change_send::discard(&state, id).await;
+        let up_to = parsed.get("at").and_then(Value::as_i64);
+        super::change_send::discard(&state, id, up_to).await;
         return json_page_reply(StatusCode::OK, json!({"ok": true}));
     }
     let change_id = super::change_send::change_id(parsed.get("changeId"));
@@ -1576,12 +1577,9 @@ fn prepare_change_request_sync(
     if let Some(named) = named_sections_line(dir, id, note) {
         message = message.replacen("\nPublish the new version with: ", &named, 1);
     }
-    if existing.get("changeUnsent").is_some() {
-        super::change_send::forget_unsent(state, id);
-    }
-
     let req_ms = now_ms();
     let req_iso = now_rfc3339();
+    let mut cleared_unsent = None;
     let updated = update_record(dir, id, |record| {
         if !super::change_send::still_wanted(record)
             || super::change_send::already_taken(record, change_id)
@@ -1603,7 +1601,7 @@ fn prepare_change_request_sync(
             "targetState": target_state,
             "computerName": target.computer_name,
         });
-        super::change_send::add_job(record, req_ms, change_id, note, message);
+        cleared_unsent = super::change_send::add_job(record, req_ms, change_id, note, message);
         Some(record.clone())
     });
     let Some(updated) = updated else {
@@ -1612,6 +1610,9 @@ fn prepare_change_request_sync(
             .and_then(|record| taken(&record))
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
+    if let Some(words) = cleared_unsent.as_ref() {
+        super::change_send::clear_unsent_notices(state, id, words);
+    }
     note_active_change_request(dir, id, req_ms);
     crate::achievements::note(state, "second-draft");
 

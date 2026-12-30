@@ -486,7 +486,6 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
-- **coordinatorBoardCollapsedColumns** `coordinatorBoardCollapsedColumns` (text, default done) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **customSidebarTitlebarLightBackgroundColor** `customSidebarTitlebarLightBackgroundColor` (text, default #f4f4f5) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowOpensWindows** `flowOpensWindows` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowWayBackShown** `flowWayBackShown` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
@@ -564,7 +563,6 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 ## Agent Permissions (tab `permissions`)
 
 ### How much agents may do
@@ -687,7 +685,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 New, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own. Only on Linux.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
-- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
+- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.
 - **Opens as** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
 ### For every agent
 

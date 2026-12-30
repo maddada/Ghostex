@@ -20,8 +20,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return super::agent_controls::projects(verb, &args[1..]);
     }
     match args.first().map(String::as_str) {
-        Some("find") => return find::run(&parse_args(&args[1..])),
-        Some("open") => return open::run(&parse_args(&args[1..])),
+        Some("find") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex projects find")?;
+            return find::run(&parse_args(&args[1..]));
+        }
+        Some("open") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex projects open")?;
+            return open::run(&parse_args(&args[1..]));
+        }
         _ => {}
     }
     let parsed = parse_args(args);

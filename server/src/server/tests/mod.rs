@@ -36,6 +36,7 @@ mod live_page_gone;
 mod live_page_linked_rows;
 mod live_page_pings;
 mod live_page_reply_routing;
+mod live_page_unsent_changes;
 mod login_expired_hold;
 mod moved_chat_asks;
 mod named_session_reads;
