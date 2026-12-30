@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ghostex_gx_core::{
     GroupCore, GroupSummary, MachineId, ProjectContextView, RemoteMachineView, SessionKey,
-    SessionRow, SpacePlace,
+    SessionRow, SpacePlace, WorktreeView,
 };
 use ghostex_gx_protocol::presentation::PresentationGbotsBot;
 
@@ -109,4 +109,39 @@ fn ghostex_ai_lists_the_older_chats_of_this_computer_only() {
     let list = list(&groups, true);
     let chats: Vec<&str> = list.ai_chats().map(|chat| chat.row_id.as_str()).collect();
     assert_eq!(chats, ["chief", "older here"]);
+}
+
+#[test]
+fn a_hidden_worktree_takes_its_chats_along() {
+    let shop = ProjectContextView {
+        project_id: "shop".to_string(),
+        ..ProjectContextView::default()
+    };
+    let worktree = ProjectContextView {
+        project_id: "shop-fix".to_string(),
+        worktree: Some(WorktreeView {
+            parent_project_id: "shop".to_string(),
+            ..WorktreeView::default()
+        }),
+        ..ProjectContextView::default()
+    };
+    let (shop, worktree) = (group(shop, None), group(worktree, None));
+    let (own, hidden) = (row("shop", "own"), row("shop-fix", "in the worktree"));
+    let chats = |place| {
+        let source = |group, row, place| AirSource {
+            group,
+            rows: vec![row],
+            place,
+        };
+        let sources = [
+            source(&shop, &own, SpacePlace::Other),
+            source(&worktree, &hidden, place),
+        ];
+        let list = build(&sources, None, true, 0, None, None);
+        let projects: Vec<_> = list.projects().collect();
+        assert_eq!(projects.len(), 1);
+        projects[0].sessions.len()
+    };
+    assert_eq!(chats(SpacePlace::Other), 2);
+    assert_eq!(chats(SpacePlace::LeftOut), 1);
 }

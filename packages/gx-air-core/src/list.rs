@@ -350,16 +350,19 @@ fn is_project(group: &GroupCore) -> bool {
     })
 }
 
+/// The project or worktree a group is of: a group the user made inside one has no folder, and comes
+/// after it.
+fn owner<'a, 'b>(index: usize, sources: &'b [AirSource<'a>]) -> &'b AirSource<'a> {
+    let mut before = sources[..=index].iter().rev();
+    before
+        .find(|source| source.group.project_context.is_some())
+        .unwrap_or(&sources[index])
+}
+
 /// The group a project's chats are listed under: a worktree's are its project's, and those of a
-/// group the user made inside a project (it has no folder, and comes after its project) are too.
+/// group the user made inside a project are too.
 fn home_of(index: usize, sources: &[AirSource<'_>]) -> String {
-    let own = sources[index].group;
-    let group = sources[..=index]
-        .iter()
-        .rev()
-        .map(|source| source.group)
-        .find(|group| group.project_context.is_some())
-        .unwrap_or(own);
+    let group = owner(index, sources).group;
     let parent = group
         .project_context
         .as_ref()
@@ -435,11 +438,13 @@ pub fn build(
         sources
             .iter()
             .enumerate()
+            // A worktree the user hid by itself takes its chats along.
+            .filter(|(index, _)| owner(*index, sources).place != SpacePlace::LeftOut)
             .map(|(index, source)| (home_of(index, sources), source))
             .filter(move |(home, source)| (*home == source.group.group_id) == own)
             .filter(move |(_, source)| !own || is_project(source.group))
     };
-    for (_, source) in homes(true).filter(|(_, source)| source.place != SpacePlace::LeftOut) {
+    for (_, source) in homes(true) {
         projects.push((
             AirProject::empty(source),
             place_of(source, spaces.is_some()),
