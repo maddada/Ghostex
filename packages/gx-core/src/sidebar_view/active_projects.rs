@@ -13,11 +13,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use ghostex_gx_protocol::presentation::PresentationGbotsBot;
+
 use crate::keys::{ProjectKey, SessionKey};
 use crate::presentation_store::PresentationStore;
 
 use super::inputs::{SidebarInputs, LOCAL_MACHINE_ID};
 use super::projects::normalize_worktree;
+use super::text::parse_iso_ms;
 use super::view::SessionRow;
 
 /// The reserved Space id the Active projects tile selects. No saved Space can take it: a Space id
@@ -67,6 +70,28 @@ pub(crate) fn row_keeps_active(row: &SessionRow, now_ms: u64) -> (bool, Option<u
         Some(ends) if ends > now_ms as i64 => (true, u64::try_from(ends).ok()),
         _ => (false, None),
     }
+}
+
+/// [`row_keeps_active`] for a chat of a GBot, which works for itself too: only what the user wrote
+/// brings a bot here, never a routine of its own (Q4028, "if i chatted with 1 we show it"). The
+/// times are a project's, counted from that message.
+pub(crate) fn bot_keeps_active(
+    bot: &PresentationGbotsBot,
+    row: &SessionRow,
+    now_ms: u64,
+) -> Option<u64> {
+    let busy =
+        row.activity == "working" || row.needs_you().is_some() || row.shows_background_work();
+    let room = match busy {
+        true => ACTIVE_WAITING_MS,
+        false => ACTIVE_RECENT_MS,
+    };
+    let left = bot.left_active_at.as_deref().and_then(parse_iso_ms);
+    let wrote = row
+        .user_wrote_ms()
+        .filter(|at| left.is_none_or(|left| *at > left))?;
+    let ends = wrote + room;
+    u64::try_from(ends).ok().filter(|ends| *ends > now_ms)
 }
 
 /// The end of a project that no clock takes out of the list.
@@ -169,6 +194,8 @@ pub(crate) struct ActiveGroup<'a> {
     /// Its project's group: its own id, or the one a user-made session group belongs to.
     pub(crate) owner: String,
     pub(crate) rows: Vec<&'a SessionRow>,
+    /// The GBot it is the project of. A pinned one stays here.
+    pub(crate) gbot: Option<&'a PresentationGbotsBot>,
 }
 
 /// What [`active_projects`] found.
@@ -193,7 +220,8 @@ pub(crate) fn active_projects(
     now_ms: u64,
 ) -> ActiveProjects {
     let rows = || {
-        groups.iter().flat_map(|group| {
+        let projects = groups.iter().filter(|group| group.gbot.is_none());
+        projects.flat_map(|group| {
             let rows = group.rows.iter().filter(|row| !row.is_browser);
             rows.map(move |row| (group.owner.as_str(), *row))
         })
@@ -202,6 +230,21 @@ pub(crate) fn active_projects(
         .filter_map(|(owner, row)| Some((row.key.as_ref()?, (owner, row))))
         .collect();
     let mut found = ActiveProjects::default();
+    for bot in groups {
+        let Some(gbot) = bot.gbot else {
+            continue;
+        };
+        let rows = bot.rows.iter();
+        let ends = match gbot.pinned {
+            true => Some(NO_END),
+            false => rows
+                .filter_map(|row| bot_keeps_active(gbot, row, now_ms))
+                .max(),
+        };
+        if let Some(ends) = ends {
+            keep(&mut found.until, &bot.owner, ends);
+        }
+    }
     let mut with_chats: BTreeSet<&str> = BTreeSet::new();
     // What a thread says of the project it works in, which must have a chat of its own to open.
     let mut worked_in: Vec<(String, u64)> = Vec::new();

@@ -250,6 +250,10 @@ pub struct PresentationGbotsBot {
     /// Its soonest routine run, which its row's tooltip names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_run: Option<PresentationGbotsNextRun>,
+    /// When the user took it out of Active projects (ISO). Only what they write to it after that
+    /// brings it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_active_at: Option<String>,
 }
 
 /// A GBot's next routine run (`gbotsBot.nextRun`).
@@ -353,6 +357,11 @@ pub struct PresentationProject {
     /// (server/src/no_project/project.rs). Absent for every other project and from an older daemon.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_no_project: bool,
+    /// Only an agent's worker made this folder a project (server/src/agents/worker_folders.rs):
+    /// listed while it holds a chat of its own. Absent for every other project and from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub added_by_agent: bool,
     /// On the home project: the server id of the main computer (Settings > Sync), whose Ghostex AI
     /// the sidebar's one row opens. Absent while none is picked and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]

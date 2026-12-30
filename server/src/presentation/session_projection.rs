@@ -125,6 +125,10 @@ pub(crate) fn project_presentation_project_with_mounts(
     if crate::no_project::is_no_project_project(project) {
         output.insert("isNoProject".to_string(), Value::Bool(true));
     }
+    // A folder only an agent's worker made a project (agents/worker_folders.rs). Present only when true.
+    if crate::agents::worker_folders::is_worker_folder(project) {
+        output.insert("addedByAgent".to_string(), Value::Bool(true));
+    }
     insert_optional_value(&mut output, "path", project.get("path").cloned());
     // The extra folders beside the main folder (domain/project_folders.rs); absent when none, so
     // older clients see nothing new.

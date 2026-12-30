@@ -449,6 +449,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("sidebarShowNewSessionButton", J::Bool(true)),
     // CDXC:Sidebar 2026-12-07 DECISION in apps/desktop native_sidebar/project_header.rs (#1353): off by default, a header's new-session buttons show on hover as before.
     ("sidebarHeaderNewSessionAlwaysShown", J::Bool(false)),
+    ("sidebarProjectClickOpens", J::Bool(true)),
     // CDXC:Sessions 2026-06-13-15:42
     // Recommended is the default sidebar style and hides session-card Last Active
     // timestamps by default. Settings still owns an explicit toggle for users who

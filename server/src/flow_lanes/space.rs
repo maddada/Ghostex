@@ -14,6 +14,7 @@ use ghostex_gx_core::flow_lanes::{
     flow_chat_ref, flow_project_keys, FlowChatLine, FlowCopies, FlowDocument, FlowHolds,
     FlowKeptSpace, FlowPlaces, FlowProjectIdentity, FlowSpaceRef,
 };
+use ghostex_gx_core::settings_sync::is_gbot_key;
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
@@ -55,6 +56,8 @@ pub(super) struct Here {
     keys: HashMap<String, String>,
     /// The projects whose chats are at Home, by id: Ghostex AI's and No project's.
     at_home: HashSet<String>,
+    /// The GBots' projects, by id.
+    bots: HashSet<String>,
     /// The projects whose pages kept the sign-ins of another Space, by id.
     kept: HashMap<String, FlowKeptSpace>,
 }
@@ -232,14 +235,17 @@ fn read_here(
     let Known {
         keys,
         at_home,
+        bots,
         mut projects,
     } = DomainRepository::new(db, &server_id)
         .with_project_metadata(|projects| {
             project_places(projects, &server_id, &strips, copies, space_of)
         })
         .ok()?;
-    // A project only the other computers have still says which Space its lane is in.
-    for (key, space) in crate::settings_sync::synced_project_spaces(db) {
+    // A project only the other computers have still says which Space its lane is in. A GBot's Space
+    // is only where the sidebar lists it.
+    let synced = crate::settings_sync::synced_project_spaces(db).into_iter();
+    for (key, space) in synced.filter(|(key, _)| !is_gbot_key(key)) {
         if projects.iter().all(|(known, _)| *known != key) {
             if let Some(space) = spaces.iter().find(|known| known.id == space) {
                 projects.push((key, space.clone()));
@@ -257,6 +263,7 @@ fn read_here(
         },
         keys,
         at_home,
+        bots,
         kept: HashMap::new(),
     };
     here.places.own = here.own_lanes(db);
@@ -268,6 +275,7 @@ struct Known {
     /// Each one's key, by its id.
     keys: HashMap<String, String>,
     at_home: HashSet<String>,
+    bots: HashSet<String>,
     projects: Vec<(String, FlowSpaceRef)>,
 }
 
@@ -356,9 +364,12 @@ fn project_places(
     }
     let at_home = projects.iter().filter(|project| is_at_home(project));
     let at_home = at_home.map(|project| text(&project["projectId"])).collect();
+    let is_bot = |project: &&Value| crate::gbots::gbots_project_bot_id(project).is_some();
+    let bots = projects.iter().filter(is_bot);
     Known {
         keys,
         at_home,
+        bots: bots.map(|project| text(&project["projectId"])).collect(),
         projects: places,
     }
 }
@@ -417,6 +428,10 @@ impl Here {
 
     /// The Space the pages of a project are in.
     pub(super) fn space_of_project(&self, project: &str) -> Option<ChatSpace> {
+        // Nor do a GBot's pages, whichever lane its project was put in.
+        if self.bots.contains(project) {
+            return None;
+        }
         let line = FlowChatLine {
             project: self.keys.get(project).cloned(),
             at_home: self.at_home.contains(project),
@@ -474,6 +489,11 @@ impl Here {
         session: &Value,
         made_by: Option<&str>,
     ) -> Option<ChatSpace> {
+        // A GBot's chat takes no accounts, apps or sign-ins from a Space, wherever someone put it.
+        let project = session["projectId"].as_str();
+        if project.is_some_and(|project| self.bots.contains(project)) {
+            return None;
+        }
         let (line, kept) = self.line(db, session, made_by);
         let space = self.strips.space_of_chat(&line, &self.places);
         self.with_holds(space, kept.as_ref())

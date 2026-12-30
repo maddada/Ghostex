@@ -49,8 +49,8 @@ pub use settings_keys::{
 pub(crate) use spaces::order_edits;
 pub use spaces::{
     apply_spaces_entries, checkouts_kept_out, derive_spaces_edits, describe_spaces_key,
-    entry_taking_out, group_deleted_edit, merge_spaces_by_name, places_kept_over_null,
-    spaces_named_apart, LocalSpaces, SpacesApplied,
+    entry_taking_out, gbot_key, group_deleted_edit, is_gbot_key, merge_spaces_by_name,
+    places_kept_over_null, spaces_named_apart, LocalSpaces, SpacesApplied,
 };
 pub use spaces_repair::{repair_folded_spaces, spaces_moves, SpacesMove};
 

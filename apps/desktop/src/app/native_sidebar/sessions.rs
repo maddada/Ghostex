@@ -369,7 +369,9 @@ impl GhostexGpuiApp {
         // (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
         let display_label = match &machine_fold_child {
             Some((label, _)) => label.clone(),
-            None => crate::app::screenshot_mode::masked_string(session.title()),
+            None => crate::app::screenshot_mode::masked_string(
+                super::gbots_rows::bot_line(session).unwrap_or(session.title()),
+            ),
         };
         let row_aria_label = match &machine_fold_child {
             Some((label, _)) => format!("{} on {label}", session.title()),

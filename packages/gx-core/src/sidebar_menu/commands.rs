@@ -239,6 +239,16 @@ impl MenuCommand {
         Self(Value::Object(object))
     }
 
+    /// `{ type: 'moveToSpace', sourceKind, sourceId, spaceId }`, the drop on that Space's tile.
+    pub(crate) fn move_to_space(group_id: &str, space_id: &str) -> Self {
+        Self(json!({
+            "type": "moveToSpace",
+            "sourceKind": "group",
+            "sourceId": group_id,
+            "spaceId": space_id,
+        }))
+    }
+
     /// `{ type: 'projectAction', groupId, action, agentId? }`.
     pub(crate) fn project_action(group_id: &str, action: &str, agent_id: Option<&str>) -> Self {
         let mut object = Map::new();

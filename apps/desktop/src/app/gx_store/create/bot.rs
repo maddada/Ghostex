@@ -256,12 +256,6 @@ impl GhostexGpuiApp {
                         (chat["projectId"].as_str(), chat["sessionId"].as_str())
                     {
                         let chat = ghostex_gx_core::SessionKey::local(project_id, session_id);
-                        if this.gx_store_still_where_asked(&asked, &chat) {
-                            this.dispatch_native_sidebar_ui(
-                                json!({"type": "setSidebarMode", "mode": "gbots"}),
-                                cx,
-                            );
-                        }
                         this.gx_store_open_created_session(&asked, &chat, false, Some("chat"), cx);
                     }
                     if reply.finish(Ok(()), cx) {

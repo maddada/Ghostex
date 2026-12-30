@@ -261,6 +261,10 @@ pub(super) fn create(args: &Arguments) -> CliResult<Value> {
             .filter(|caller| text(caller, "coordinatorRole") == "coordinator")
         {
             let coordinator_ref = text(coordinator, "globalRef");
+            // See `starts_worker` in agents/worker_folders.rs.
+            if coordinator["isChief"] == true {
+                payload[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
+            }
             if !coordinator_ref.is_empty() {
                 payload[crate::agents::codex_lean::COORDINATOR_THREAD_KEY] = json!(true);
                 if let Some(runtime) = payload.as_object_mut().and_then(|object| {
