@@ -65,6 +65,29 @@ const NO_NOTICE: usize = 0;
 const NO_ACCOUNT: usize = 1;
 const NO_CLI: usize = 2;
 
+/// What decides the rows, before the page was ever opened: the page's own read starts 1Password's
+/// CLI, and a Mac may ask about that. A gxserver that doesn't know this one yet refuses.
+pub(crate) const SHAPE: &str = "/api/readSecretShape";
+
+/// Every list whose length the answer of [`SHAPE`] gives, for `SettingsStore::remember_rows`.
+pub(crate) fn shape(answer: &Value) -> Option<[(&'static str, usize); 2]> {
+    let accounts = usize::try_from(answer["accounts"].as_u64()?).ok()?;
+    Some(rows_of(
+        accounts,
+        answer["onePasswordCliInstalled"].as_bool()?,
+    ))
+}
+
+/// How many accounts there are and which notice stands under them.
+fn rows_of(accounts: usize, cli_installed: bool) -> [(&'static str, usize); 2] {
+    let notice = match (cli_installed, accounts) {
+        (false, _) => NO_CLI,
+        (true, 0) => NO_ACCOUNT,
+        (true, _) => NO_NOTICE,
+    };
+    [(ACCOUNT_ROWS, accounts), (NOTICE, notice)]
+}
+
 pub(crate) fn secrets_tab_view(
     store: &Entity<SettingsStore>,
     window: &mut Window,
@@ -346,14 +369,11 @@ impl SecretsTab {
     /// Keeps how many accounts there are and which notice stands under them.
     fn remember(&self, cx: &mut Context<Self>) {
         let accounts = self.providers.as_ref().map_or(0, Vec::len);
-        let notice = match (self.cli_installed, accounts) {
-            (false, _) => NO_CLI,
-            (true, 0) => NO_ACCOUNT,
-            (true, _) => NO_NOTICE,
-        };
+        let rows = rows_of(accounts, self.cli_installed);
         self.store.update(cx, |store, cx| {
-            store.remember_rows(ACCOUNT_ROWS, accounts, cx);
-            store.remember_rows(NOTICE, notice, cx);
+            for (list, count) in rows {
+                store.remember_rows(list, count, cx);
+            }
         });
     }
 
