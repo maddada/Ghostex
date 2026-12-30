@@ -46,10 +46,9 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -99,9 +98,9 @@ impl NativeChatView {
                         .aria_label(format!("See all answers, {more} more"))
                         .w_full()
                         .min_w_0()
-                        .px(px(DOCK_ROW_PAD_X * s))
+                        .pl(px(DOCK_ROW_PAD_L * s))
+                        .pr(px(DOCK_ROW_PAD_R * s))
                         .py(px(6.0 * s))
-                        .rounded(px(8.0 * s))
                         .flex()
                         .items_center()
                         .gap(px(DOCK_GAP * s))
@@ -173,7 +172,7 @@ impl NativeChatView {
         let has_menu = !Self::row_menu(row).is_empty();
         let right_row = row.clone();
         let age_slot = (has_menu && !age.is_empty())
-            .then(|| self.row_age_menu(&format!("recent:{key}"), &age, &hover, row, p, cx));
+            .then(|| self.row_age_menu(&format!("recent:{key}"), &age, &hover, row, true, p, cx));
         div()
             .id(gpui::SharedString::from(format!("dock-recent:{key}:{idx}")))
             // Named after its row, so accessibility clients can find it.
@@ -198,9 +197,9 @@ impl NativeChatView {
             })
             .w_full()
             .min_w_0()
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
+            .pr(px(DOCK_ROW_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))

@@ -228,11 +228,13 @@ impl NativeChatView {
                 })
                 .flex()
                 .flex_col()
-                .p(px(DOCK_LIST_PAD * s));
+                // A hovered row ends at the card's rounded bottom corners, not past them.
+                .overflow_x_hidden()
+                .rounded_b(px(12.0 * s - 1.0));
             let mut list = self.inbox_sections(&lists, limit, p, cx);
             list = list.child(self.board.dock_opened.content_end(&self.board.dock_scroll));
             // What is kept is the height of what the list holds, so a low pane still cuts it.
-            let kept = kept.map(|height| height.min(list_height) - 2.0 * DOCK_LIST_PAD * s);
+            let kept = kept.map(|height| height.min(list_height));
             let list = list_frame
                 .child(list.when_some(kept, |list, height| list.min_h(px(height.max(0.0)))));
             let list_height = self.board.inbox_list_height.clone();
@@ -389,7 +391,8 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(8.0 * s))
-                    .px(px(DOCK_ROW_PAD_X * s))
+                    .pl(px(DOCK_ROW_PAD_L * s))
+                    .pr(px(DOCK_ROW_PAD_R * s))
                     .pt(px(4.0 * s))
                     .pb(px(5.0 * s))
                     .child(
@@ -454,7 +457,7 @@ impl NativeChatView {
             (Some(header), body) => {
                 let mut parts = vec![header.into_any_element()];
                 parts.extend(body);
-                let section = self.dock_sticky(parts, p);
+                let section = self.dock_sticky(parts);
                 list = list.child(self.inbox_section_shown("pings", section, p));
             }
             (None, body) => list = list.children(body),
@@ -477,52 +480,40 @@ impl NativeChatView {
         let mut above = rows_above;
         for section in &lists.statuses {
             let parts = self.work_dock_statuses(section, above, &mut open_above, p, cx);
-            list = list.child(self.dock_sticky(parts, p));
+            list = list.child(self.dock_sticky(parts));
             above = true;
         }
         if lists.being_built.is_object() {
             let parts = self.work_dock_being_built(lists, above, &mut open_above, p, cx);
-            let section = self.dock_sticky(parts, p);
+            let section = self.dock_sticky(parts);
             list = list.child(self.inbox_section_shown("beingBuilt", section, p));
             above = true;
         }
         if !lists.snoozed.is_empty() {
             let parts = self.work_dock_snoozed(&lists.snoozed, above, &mut open_above, p, cx);
-            list = list.child(self.dock_sticky(parts, p));
+            list = list.child(self.dock_sticky(parts));
             above = true;
         }
         if !lists.recent.is_empty() {
             let parts = self.work_dock_recent(&lists.recent, above, &mut open_above, p, cx);
-            list = list.child(self.dock_sticky(parts, p));
+            list = list.child(self.dock_sticky(parts));
         }
         list
     }
 
     /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
     /// Inbox's list while its rows scroll (sticky_section.rs), with no band fill of its own.
-    fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
+    fn dock_sticky(&self, mut parts: Vec<AnyElement>) -> AnyElement {
         if parts.is_empty() {
             return div().into_any_element();
         }
-        let s = p.scale;
         // CDXC:Coordinators 2026-12-10 DECISION: User: "make them like the items below them even
         // when expanded / we need to diffrentiate the headers anotehr way i think by just adding
         // the circle with the number of how many they have". A section header has no band fill of
         // its own (supersedes the blurred-art band of earlier today); its count badge sets it apart.
-        let header = div()
-            .relative()
-            .min_w_0()
-            .mx(px(-DOCK_LIST_PAD * s))
-            .px(px(DOCK_LIST_PAD * s))
-            .child(parts.remove(0))
-            .into_any_element();
-        super::sticky_section::sticky_section(
-            header,
-            parts,
-            self.inbox_scroll_drawn(),
-            px(DOCK_LIST_PAD * s),
-        )
-        .into_any_element()
+        let header = parts.remove(0);
+        super::sticky_section::sticky_section(header, parts, self.inbox_scroll_drawn())
+            .into_any_element()
     }
 
     /// The dock's Snoozed row under the others (Q4686 A): "Snoozed" and its count badge with a
@@ -553,10 +544,9 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {

@@ -103,7 +103,7 @@ impl NativeChatView {
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .min_w(px(dock_trail_button() * s))
+                        .min_w(px(dock_trail_slot() * s))
                         .flex()
                         .justify_end()
                         .whitespace_nowrap()
@@ -112,7 +112,7 @@ impl NativeChatView {
                 )
             });
         let ring: gpui::Hsla = gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into();
-        Self::dock_row_press("computer", line, p)
+        Self::dock_row_press("computer", line, true, p)
             // The keyboard's row looks as the others' does (row.rs).
             .when(focused, |press| {
                 press
@@ -120,7 +120,7 @@ impl NativeChatView {
                     .border_l_2()
                     .border_color(ring)
                     // The line is part of the row, so its text stays where it is.
-                    .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
+                    .pl(px(DOCK_ROW_PAD_L * s) - px(2.0))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_dock_ask_modal("computer", window, cx);

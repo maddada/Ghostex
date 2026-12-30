@@ -14,8 +14,9 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_X, StatusSection, dock_group_label, dock_group_line, dock_rows_width,
-    dock_text_cut, dock_text_width, dock_trail_button,
+    DOCK_GAP, DOCK_ROW_PAD_L, DOCK_ROW_PAD_R, StatusSection, dock_group_label, dock_group_line,
+    dock_rows_width, dock_text_cut, dock_text_width, dock_trail_button, dock_trail_out,
+    dock_trail_slot,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -192,7 +193,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
+            .pr(px(DOCK_ROW_PAD_R * s))
             .py(px(6.0 * s))
             .text_color(p.muted)
             .child(
@@ -241,10 +243,9 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -341,7 +342,8 @@ impl NativeChatView {
                 body = body.child(
                     div()
                         .w_full()
-                        .px(px(DOCK_ROW_PAD_X * s))
+                        .pl(px(DOCK_ROW_PAD_L * s))
+                        .pr(px(DOCK_ROW_PAD_R * s))
                         .pt(px(4.0 * s))
                         .pb(px(5.0 * s))
                         .child(
@@ -406,7 +408,7 @@ impl NativeChatView {
         // CDXC:Coordinators 2026-12-24 DECISION:
         // User, of a Finished row whose long title sat alone under its icon and age: "wtf is this wrapping here please fix this so it's like all the others in the inbox it's very bad". Every status and Review row keeps to one line at any width: the title is cut, and the age or the buttons stay at the right. The thread's name is in the title's tooltip and on the card (CDXC:Inbox 2026-12-27). Supersedes the 2026-12-21 row that put a title too long for its line on a second one, and Review's in a narrow chat.
         let title = text(row, "title");
-        let least_end = dock_trail_button().max(super::row_rest::AGE_WIDTH);
+        let least_end = dock_trail_slot().max(super::row_rest::AGE_WIDTH);
         let end_room = DOCK_GAP + least_end.max(dock_text_width(&sent, 14.0, p, cx));
         let word_room = if word.is_empty() {
             0.0
@@ -420,8 +422,13 @@ impl NativeChatView {
             })
             + super::row_rest::repeats(&text(row, "count"))
                 .map_or(0.0, |words| dock_text_width(&words, 14.0, p, cx) + DOCK_GAP);
-        let whole =
-            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
+        let whole = dock_rows_width(self)
+            - DOCK_ROW_PAD_L
+            - DOCK_ROW_PAD_R
+            - 13.0
+            - DOCK_GAP
+            - end_room
+            - word_room;
         // With a suggestion's Queue it and Dismiss, its time has no Seen check to give way to
         // (suggestion_queue.rs).
         // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
@@ -478,7 +485,7 @@ impl NativeChatView {
                         .role(gpui::Role::Button)
                         .aria_label(seen_label.clone())
                         .absolute()
-                        .right_0()
+                        .right(px(-dock_trail_out() * s))
                         .top(gpui::relative(0.5))
                         .mt(px(-dock_trail_button() / 2.0 * s))
                         .size(px(dock_trail_button() * s))
@@ -550,9 +557,9 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
+            .pr(px(DOCK_ROW_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .when(!context_rows.is_empty(), |el| {
@@ -647,10 +654,11 @@ impl NativeChatView {
         } else {
             dock_text_width(&button, 14.0, p, cx)
                 + BUTTON_PAD
-                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_button())
+                + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_slot())
                 + 2.0 * DOCK_GAP
         };
-        let title_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
+        let title_room =
+            dock_rows_width(self) - DOCK_ROW_PAD_L - DOCK_ROW_PAD_R - 13.0 - DOCK_GAP - end_room;
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
             .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
@@ -697,7 +705,7 @@ impl NativeChatView {
         };
         // When it came, and over it on hover the ⋯ with the row's actions, as on a ping.
         let hover = gpui::SharedString::from(format!("dock-review-hover:{key}"));
-        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, p, cx);
+        let stamp = self.row_age_menu(&menu_key, &sent, &hover, row, true, p, cx);
         let menu = Self::row_menu(row);
         let line = div()
             .id(gpui::SharedString::from(format!(
@@ -710,9 +718,9 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .flex()
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_L * s))
+            .pr(px(DOCK_ROW_PAD_R * s))
             .py(px(3.0 * s))
-            .rounded(px(8.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .when(!menu.is_empty(), |el| {

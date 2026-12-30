@@ -35,10 +35,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
+        let (pad_l, pad_r) = dock_row_pads(animate);
         Some(
             self.approval_command_column(key, row, animate, p, cx)?
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_l + DOCK_LEAD) * s))
+                .pr(px(pad_r * s))
                 .pb(px(6.0 * s))
                 .into_any_element(),
         )
@@ -240,10 +241,11 @@ impl NativeChatView {
     ) -> Option<AnyElement> {
         let strip = self.needs_you_command_strip(key, row, true, animate, p, cx)?;
         let s = p.scale;
+        let (pad_l, pad_r) = dock_row_pads(animate);
         Some(
             div()
-                .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                .pr(px(DOCK_ROW_PAD_X * s))
+                .pl(px((pad_l + DOCK_LEAD) * s))
+                .pr(px(pad_r * s))
                 .pb(px(6.0 * s))
                 .w_full()
                 .min_w_0()

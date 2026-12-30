@@ -106,6 +106,8 @@ impl NativeChatView {
         let s = p.scale;
         let key = text(row, "key");
         let wrap = look.wrap;
+        let in_dock = look.age.is_none();
+        let (pad_l, pad_r) = dock_row_pads(in_dock);
         // A Ghostex page's row never opens to a second line: a click opens the page, and its other
         // actions are the ⋯ menu that takes the age's place under the pointer (`row_menu`).
         //
@@ -174,11 +176,11 @@ impl NativeChatView {
         let row_width = match look.width {
             Some(width) => width,
             None => dock_rows_width(self),
-        } - 2.0 * DOCK_ROW_PAD_X;
+        } - pad_l
+            - pad_r;
         // The age's slot, which the ⋯ takes under the pointer (`row_age_menu`): never narrower
         // than the ⋯, so the two swap without anything moving.
-        let age_width =
-            dock_text_width(&age, PROSE_SIZE, p, cx).max(dock_trail_button()) + DOCK_GAP;
+        let age_width = dock_text_width(&age, PROSE_SIZE, p, cx).max(dock_trail_slot()) + DOCK_GAP;
         // Wrapped, the answers have their own line under the title.
         let beside_room = if wrap {
             row_width - DOCK_LEAD
@@ -238,7 +240,6 @@ impl NativeChatView {
             && all_width > beside_room;
         // Its buttons show while the pointer or the keyboard is on it, or its menu is open; at rest
         // its time stands in their place (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
-        let in_dock = look.age.is_none();
         let rest_name = format!("dock:{}{key}", look.scope);
         let at_rest = in_dock
             && !look.focused
@@ -515,6 +516,7 @@ impl NativeChatView {
         // be over the time in the card but only when i hover over the card (whether collapsed or
         // expanded)". The answers and Reply get its room.
         let hover = gpui::SharedString::from(format!("{}dock-row-hover:{key}", look.scope));
+        let snoozed = row["unsnooze"].is_object();
         // A Work panel card keeps its own age, ⋯ and right-click menu (`look.age`).
         let age_menu = match look.age {
             Some(age) => age,
@@ -540,7 +542,7 @@ impl NativeChatView {
                     )
                     .into_any_element()
             }
-            None => self.row_age_menu(&key, &age, &hover, row, p, cx),
+            None => self.row_age_menu(&key, &age, &hover, row, !snoozed, p, cx),
         };
         let right_row = row.clone();
         // CDXC:Snooze 2026-12-22 DECISION: User, of the Snoozed rows: "swap the placement of the
@@ -548,8 +550,10 @@ impl NativeChatView {
         // item so they're always aligned with each other". A snoozed row (`unsnooze`) says when it
         // is back left of its buttons; other rows keep their age at the end.
         // SEE-ALSO: apps/mobile/app/src/chat/native/cards/WorkCards.tsx (the phone's rows).
-        let line = if row["unsnooze"].is_object() {
-            head.child(age_menu).children(trail_buttons)
+        let line = if snoozed {
+            // Its last button stands where the other rows' ⋯ does.
+            head.child(age_menu)
+                .children(trail_buttons.map(|buttons| buttons.mr(px(-dock_trail_out() * s))))
         } else {
             head.children(trail_buttons).child(age_menu)
         };
@@ -625,7 +629,7 @@ impl NativeChatView {
         } else {
             line
         };
-        let press = Self::dock_row_press(&format!("{}{key}", look.scope), line, p)
+        let press = Self::dock_row_press(&format!("{}{key}", look.scope), line, in_dock, p)
             // Named after its row, so accessibility clients (cua-driver, VoiceOver) can find it.
             .aria_label(text(row, "title"))
             .group(hover.clone())
@@ -635,7 +639,7 @@ impl NativeChatView {
                     .border_l_2()
                     .border_color(pink_dot)
                     // The line is part of the row, so its text stays where it is.
-                    .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
+                    .pl(px(pad_l * s) - px(2.0))
             })
             .when(in_dock, |press| {
                 press
@@ -651,14 +655,7 @@ impl NativeChatView {
             });
         let dupe_subrows =
             ((dupes_open || dupes_frame.is_some()) && !duplicates.is_empty()).then(|| {
-                let mut sub = div()
-                    .w_full()
-                    .pl(px(22.0 * s))
-                    .pr(px(4.0 * s))
-                    .pb(px(4.0 * s))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0 * s));
+                let mut sub = div().w_full().pb(px(4.0 * s)).flex().flex_col();
                 for (idx, dupe) in duplicates.iter().enumerate() {
                     let dupe_key = text(dupe, "key");
                     let (d_icon, d_color) = row_mark(dupe, p);
@@ -679,15 +676,9 @@ impl NativeChatView {
                             .role(gpui::Role::Button)
                             .w_full()
                             .min_w_0()
-                            .pl(px(10.0 * s))
-                            .pr(px(DOCK_ROW_PAD_X * s))
-                            .py(px(4.0 * s))
-                            .rounded(px(6.0 * s))
-                            .border_l_2()
-                            .border_color(p.foreground.opacity(0.10))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0 * s))
+                            // The line down their left stands under the row's own mark.
+                            .pl(px((pad_l + 14.0) * s))
+                            .pr(px(pad_r * s))
                             .text_size(px(PROSE_SIZE * 0.92 * s))
                             .text_color(p.card_muted)
                             .chat_cursor_pointer()
@@ -697,16 +688,30 @@ impl NativeChatView {
                                     .text_color(p.foreground)
                             })
                             .child(
-                                svg()
-                                    .path(d_icon)
-                                    .flex_shrink_0()
-                                    .size(px(12.0 * s))
-                                    .text_color(d_color),
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .pl(px(10.0 * s))
+                                    .py(px(5.0 * s))
+                                    .border_l_2()
+                                    .border_color(p.foreground.opacity(0.10))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0 * s))
+                                    .child(
+                                        svg()
+                                            .path(d_icon)
+                                            .flex_shrink_0()
+                                            .size(px(12.0 * s))
+                                            .text_color(d_color),
+                                    )
+                                    .child(div().flex_1().min_w_0().truncate().child(label))
+                                    .when(!d_age.is_empty(), |el| {
+                                        el.child(
+                                            div().flex_shrink_0().text_color(p.muted).child(d_age),
+                                        )
+                                    }),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(label))
-                            .when(!d_age.is_empty(), |el| {
-                                el.child(div().flex_shrink_0().text_color(p.muted).child(d_age))
-                            })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 if d_open.is_object() {
@@ -742,8 +747,8 @@ impl NativeChatView {
                 .children(after_command.map(|answers| {
                     answers
                         .pt_0()
-                        .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                        .pr(px(DOCK_ROW_PAD_X * s))
+                        .pl(px((pad_l + DOCK_LEAD) * s))
+                        .pr(px(pad_r * s))
                         .pb(px(6.0 * s))
                 }))
                 .into_any_element();
@@ -775,8 +780,8 @@ impl NativeChatView {
             .autopilot_card_line(&key, &row["autopilot"], autopilot_buttons, p, cx)
             .map(|line| {
                 div()
-                    .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                    .pr(px(DOCK_ROW_PAD_X * s))
+                    .pl(px((pad_l + DOCK_LEAD) * s))
+                    .pr(px(pad_r * s))
                     .pb(px(8.0 * s))
                     .child(line)
             });
@@ -789,8 +794,8 @@ impl NativeChatView {
             .children(after_command.map(|answers| {
                 answers
                     .pt_0()
-                    .pl(px((DOCK_ROW_PAD_X + DOCK_LEAD) * s))
-                    .pr(px(DOCK_ROW_PAD_X * s))
+                    .pl(px((pad_l + DOCK_LEAD) * s))
+                    .pr(px(pad_r * s))
                     .pb(px(6.0 * s))
             }))
             .children(autopilot)
@@ -802,17 +807,21 @@ impl NativeChatView {
     pub(super) fn dock_row_press(
         key: &str,
         line: gpui::Div,
+        in_dock: bool,
         p: &ChatAppearance,
     ) -> gpui::Stateful<gpui::Div> {
         let s = p.scale;
+        let (pad_l, pad_r) = dock_row_pads(in_dock);
         div()
             .id(gpui::SharedString::from(format!("dock-row-head:{key}")))
             .role(gpui::Role::Button)
             .w_full()
             .min_w_0()
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(pad_l * s))
+            .pr(px(pad_r * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
+            // A card's corners; the Inbox's rows fill it from side to side.
+            .when(!in_dock, |press| press.rounded(px(8.0 * s)))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
             .child(line)
