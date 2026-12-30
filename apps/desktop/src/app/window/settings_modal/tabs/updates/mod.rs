@@ -262,12 +262,12 @@ impl UpdatesTab {
         let running = payload.is_some_and(|payload| payload["running"] == true)
             || items.iter().any(|item| item["state"] == "updating");
         let checked = match payload {
-            None => "Checking for updates…".to_string(),
-            Some(payload) if payload["error"].is_string() => format!(
-                "Couldn't check: {}",
-                payload["error"].as_str().unwrap_or_default()
+            None => ghostex_i18n::tr("Checking for updates…").to_string(),
+            Some(payload) if payload["error"].is_string() => ghostex_i18n::tr_args(
+                "Couldn't check: {error}",
+                &[("error", payload["error"].as_str().unwrap_or_default())],
             ),
-            Some(_) if running => "Updating…".to_string(),
+            Some(_) if running => ghostex_i18n::tr("Updating…").to_string(),
             Some(payload) => checked_line(payload),
         };
         // The cards shown: the shown machine's updates in the picked group (Update all computers,
@@ -282,7 +282,11 @@ impl UpdatesTab {
             .collect();
         let update_all = update_ids.len();
         let mut options = vec![SettingOption {
-            label: format!("All {}", items.iter().filter(|item| on_card(item)).count()),
+            label: format!(
+                "{} {}",
+                ghostex_i18n::tr("All"),
+                items.iter().filter(|item| on_card(item)).count()
+            ),
             value: "all".to_string(),
         }];
         for (group, label) in GROUPS {
@@ -292,7 +296,7 @@ impl UpdatesTab {
                 .count();
             if count > 0 {
                 options.push(SettingOption {
-                    label: format!("{label} {count}"),
+                    label: format!("{} {count}", ghostex_i18n::tr(label)),
                     value: group.to_string(),
                 });
             }
@@ -379,6 +383,7 @@ impl UpdatesTab {
                                 "on",
                                 machine_picker::changed_computer(self.store.read(cx)).as_deref(),
                             );
+                            let words = ghostex_i18n::tr(&words).to_string();
                             if update_all > 0 {
                                 format!("{words} · {update_all}")
                             } else {
@@ -548,7 +553,7 @@ impl UpdatesTab {
             p,
             "updates-update-all-machines",
             if total > 0 {
-                format!("Update all computers · {total}")
+                format!("{} · {total}", ghostex_i18n::tr("Update all computers"))
             } else {
                 "Update all computers".to_string()
             },
@@ -763,7 +768,7 @@ fn checked_line(payload: &Value) -> String {
             GROUPS
                 .iter()
                 .find(|(id, _)| *id == group)
-                .map(|(_, label)| *label)
+                .map(|(_, label)| ghostex_i18n::tr(label))
         })
         .collect();
     let checked_at = payload["checkedAt"].as_i64();
@@ -772,25 +777,38 @@ fn checked_line(payload: &Value) -> String {
     }
     let names = match unchecked.as_slice() {
         [one] => one.to_string(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => ghostex_i18n::tr_args(
+            "{names} and {last}",
+            &[("names", &rest.join(", ")), ("last", last)],
+        ),
         [] => String::new(),
     };
     match checked_at {
-        None => "Not checked yet".to_string(),
-        Some(_) => format!("{} · {names} not checked yet", checked_ago(checked_at)),
+        None => ghostex_i18n::tr("Not checked yet").to_string(),
+        Some(_) => format!(
+            "{} · {}",
+            checked_ago(checked_at),
+            ghostex_i18n::tr_args("{names} not checked yet", &[("names", &names)])
+        ),
     }
 }
 
 /// "Checked 4 min ago" from milliseconds since 1970.
 fn checked_ago(at_ms: Option<i64>) -> String {
     let Some(at_ms) = at_ms else {
-        return "Checking for updates…".to_string();
+        return ghostex_i18n::tr("Checking for updates…").to_string();
     };
     let minutes = (chrono::Utc::now().timestamp_millis() - at_ms).max(0) / 60_000;
     match minutes {
-        0 => "Checked just now".to_string(),
-        1..=59 => format!("Checked {minutes} min ago"),
-        _ => format!("Checked {} h ago", minutes / 60),
+        0 => ghostex_i18n::tr("Checked just now").to_string(),
+        1..=59 => ghostex_i18n::tr_args(
+            "Checked {count} min ago",
+            &[("count", &minutes.to_string())],
+        ),
+        _ => ghostex_i18n::tr_args(
+            "Checked {count} h ago",
+            &[("count", &(minutes / 60).to_string())],
+        ),
     }
 }
 
