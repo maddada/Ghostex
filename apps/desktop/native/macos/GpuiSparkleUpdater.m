@@ -679,6 +679,14 @@ void GhostexGpuiSparkleCheckForUpdates(void) {
       if (gGhostexGpuiSparkleUpdater == nil) {
         return;
       }
+      // Left over from a check Sparkle refused, it would install the next update unasked.
+      @try {
+        if (![gGhostexGpuiSparkleUpdater sessionInProgress]) {
+          gGhostexGpuiSparkleChosen = NO;
+        }
+      } @catch (NSException *exception) {
+        gGhostexGpuiSparkleChosen = NO;
+      }
       [gGhostexGpuiSparkleUpdater checkForUpdates];
     });
   }
