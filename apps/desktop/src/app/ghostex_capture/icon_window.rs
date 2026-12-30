@@ -234,10 +234,21 @@ impl GhostexGpuiApp {
             prompt.scale *= by;
             prompt.frame = prompt.frame.map(|side| side / by);
         }
+        let dragged = self.ghostex_capture_icon_is_dragged();
+        if let Some(press) = self.ghostex_capture.press.as_mut() {
+            press.pointer = press.pointer.map(|side| side / by);
+            press.icon_origin = press.icon_origin.map(|side| side / by);
+        }
         if let Some(icon) = self.ghostex_capture.icon.as_mut() {
             icon.scale *= by;
-            // The same numbers are another place now.
-            icon.frame = gpui::Bounds::default();
+            // The same numbers are another place now. A button in the user's hand keeps its own:
+            // dragged to a monitor with another scale, which changes the app's, it was let go at
+            // 0, 0 and tucked itself into the corner of the first monitor.
+            icon.frame = if dragged {
+                icon.frame.map(|side| side / by)
+            } else {
+                gpui::Bounds::default()
+            };
             self.sync_ghostex_capture_icon(cx);
         }
     }
@@ -247,6 +258,10 @@ impl GhostexGpuiApp {
     /// monitor that was left, until the next start.
     #[cfg(target_os = "linux")]
     pub(super) fn replace_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
+        if self.ghostex_capture_icon_is_dragged() {
+            // It gets its place when it is let go.
+            return;
+        }
         if let Some(icon) = self.ghostex_capture.icon.as_mut() {
             // It isn't there any more.
             icon.frame = gpui::Bounds::default();
@@ -254,14 +269,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Moves or resizes the button to where its state says it belongs.
-    pub(super) fn sync_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
-        if self
-            .ghostex_capture
+    fn ghostex_capture_icon_is_dragged(&self) -> bool {
+        self.ghostex_capture
             .press
             .as_ref()
             .is_some_and(|press| press.dragging)
-        {
+    }
+
+    /// Moves or resizes the button to where its state says it belongs.
+    pub(super) fn sync_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
+        if self.ghostex_capture_icon_is_dragged() {
             return;
         }
         let Some((layout, frame)) = self.ghostex_capture_icon_target(cx) else {
