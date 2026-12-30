@@ -399,7 +399,7 @@ impl InboxPage {
             )
             .child(
                 RunButton::new(match reply.write {
-                    InboxWrite::Comment => suggestion_types::COMMENT_AND_QUEUE,
+                    InboxWrite::Comment => suggestion_types::REPLY,
                     _ => "Send",
                 })
                 .key("\u{21b5}")
