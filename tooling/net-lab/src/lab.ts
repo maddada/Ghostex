@@ -176,8 +176,9 @@ export class Lab {
     this.network.in('pc2', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'ip', 'daddr', '{ 100.64.0.3, 100.64.0.4 }', 'drop']);
   }
 
+  /** Names still work, their answers too; everything else over UDP is dropped, as in some offices and hotels. */
   blockUdp(): void {
-    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '!=', '53', 'drop']);
+    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '!=', '53', 'udp', 'sport', '!=', '53', 'drop']);
   }
 
   /** Larger packets vanish without the message that would tell the sender. */
