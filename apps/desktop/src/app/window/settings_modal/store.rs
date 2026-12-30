@@ -1013,6 +1013,12 @@ impl SettingsStore {
             self.optional_page_left = None;
         }
         self.apply_host_answer(&kind, &payload, cx);
+        if kind == CLAUDE_ROWS_PAYLOAD {
+            for field in CLAUDE_ROWS_FIELDS {
+                let rows = usize::from(payload[field].as_bool() != Some(false));
+                self.remember_rows(&claude_rows_list(field), rows, cx);
+            }
+        }
         self.host_payloads.insert(kind.clone(), payload);
         // An uninstall or install of the built-in browser hides or shows its rows at once.
         if kind == "pluginSettingsStatus"
@@ -1382,12 +1388,14 @@ impl SettingsStore {
     /// server/src/agents/claude_rows_shown.rs): Use a 1-hour prompt cache on a subscription, and
     /// Read live status while nothing runs Claude Terminal-based, and Use agent hooks while
     /// nothing runs Claude, Codex or OpenCode Terminal-based. gxserver's answer decides
-    /// ([`refresh_claude_rows`]); one that predates it hides neither. A changed row stays.
+    /// ([`refresh_claude_rows`]); one that predates it hides neither. Until it is there the rows are
+    /// those of the last time, at first none, as most people have. A changed row stays.
     fn hidden_claude_rows(&self) -> Vec<&'static str> {
-        let Some(answer) = self.host_payload(CLAUDE_ROWS_PAYLOAD) else {
-            return Vec::new();
+        let answer = self.host_payload(CLAUDE_ROWS_PAYLOAD);
+        let no = |field: &str| match answer {
+            Some(answer) => answer.get(field).and_then(Value::as_bool) == Some(false),
+            None => self.skeleton_rows(&claude_rows_list(field), 0) == 0,
         };
-        let no = |field: &str| answer.get(field).and_then(Value::as_bool) == Some(false);
         let (modes, acp_modes) = (self.value("agentSessionMode"), self.value("agentAcpMode"));
         let native = |agent: &str| {
             super::tabs::agents::model::session_mode_native(&modes, &acp_modes, agent)
@@ -2360,6 +2368,17 @@ pub(crate) fn refresh_collab_component(store: &Entity<SettingsStore>, cx: &mut A
 
 /// The host payload kind [`refresh_claude_rows`] keeps its answer under.
 const CLAUDE_ROWS_PAYLOAD: &str = "claudeRows";
+/// What decides there about a row each (`hidden_claude_rows`).
+const CLAUDE_ROWS_FIELDS: [&str; 3] = [
+    "paysByToken",
+    "terminalChatOpen",
+    "hookFreeTerminalChatOpen",
+];
+
+/// The list whose one row `field` decides about, for `remember_rows`.
+fn claude_rows_list(field: &str) -> String {
+    format!("claudeRows/{field}")
+}
 
 /// Asks this computer's gxserver which Claude rows matter here (`hidden_claude_rows`).
 fn refresh_claude_rows(store: &Entity<SettingsStore>, cx: &mut App) {
@@ -2479,5 +2498,45 @@ mod tests {
                 words("shop stopped", "The disk is full."),
             ]
         );
+    }
+
+    /// They are drawn from the first frame as the last answer left them, not all and then fewer.
+    #[gpui::test]
+    fn the_claude_rows_begin_as_the_last_answer_left_them(cx: &mut gpui::TestAppContext) {
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
+        let opened = |cx: &mut gpui::TestAppContext| {
+            let host: SettingsModalHost = Rc::new(|_, _| {});
+            let store = cx.new(|_| {
+                SettingsStore::new(
+                    host,
+                    SettingsPalette::resolve(&ModalPalette::resolve(false, None)),
+                    SettingsOpenRequest::default(),
+                    Value::Null,
+                    OpenFormMemory::from_stored(&Value::Null),
+                )
+            });
+            store.update(cx, |store, cx| {
+                store.update_setting("agentSessionMode", json!({ "claude": "non-cli" }), cx);
+            });
+            store
+        };
+        let hidden = |store: &Entity<SettingsStore>, cx: &gpui::TestAppContext| {
+            store.read_with(cx, |store, _| store.hidden_claude_rows())
+        };
+        let first = opened(cx);
+        assert_eq!(
+            hidden(&first, cx),
+            ["claudeOneHourPromptCache", "readAgentLiveStatus"]
+        );
+        first.update(cx, |store, cx| {
+            let answer = json!({
+                "type": CLAUDE_ROWS_PAYLOAD, "paysByToken": true, "terminalChatOpen": false,
+            });
+            store.receive_host_payload(answer, cx);
+        });
+        assert_eq!(hidden(&first, cx), ["readAgentLiveStatus"]);
+        let next = opened(cx);
+        assert_eq!(hidden(&next, cx), ["readAgentLiveStatus"]);
+        REMEMBERED_ROWS.with_borrow_mut(BTreeMap::clear);
     }
 }
