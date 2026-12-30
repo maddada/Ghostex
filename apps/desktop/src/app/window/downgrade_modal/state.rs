@@ -97,6 +97,8 @@ pub(crate) enum DowngradeStep {
         why: String,
         /// It was turned down as it is, so sending it again as it is changes nothing.
         refused: bool,
+        /// It left this computer, but no answer came.
+        unsure: bool,
     },
     Version(Option<ReportNote>),
     Going {

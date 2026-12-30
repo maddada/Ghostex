@@ -101,7 +101,7 @@ impl DowngradeModalWindow {
         content
     }
 
-    /// "What's sent", folded out: the report as it becomes public.
+    /// "What's sent", folded out: the report as it becomes public. That it does is never folded away.
     fn what_is_sent(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.config.palette;
         let label = if self.shows_sent {
@@ -158,9 +158,13 @@ impl DowngradeModalWindow {
                     );
                 this.child(sent).child(modal_hint(
                     &p,
-                    "It becomes a public issue on GitHub. Folders, chats and your computer's name are left out.",
+                    "Folders, chats and your computer's name are left out.",
                 ))
             })
+            .child(modal_hint(
+                &p,
+                "What you write and your screenshots become a public issue on GitHub.",
+            ))
             .into_any_element()
     }
 
@@ -250,7 +254,7 @@ impl DowngradeModalWindow {
             ReportNote::AgentAdds => (
                 "modals/settings/check.svg",
                 gpui::rgb(GOOD),
-                "Report sent. The agent goes on, and asks you in its chat before it adds what it finds.",
+                "Report sent. An agent looks for the cause, and asks you in its chat before it adds what it finds.",
             ),
             ReportNote::Kept => (
                 "modals/settings/alert-triangle.svg",
@@ -438,9 +442,12 @@ impl DowngradeModalWindow {
         let current = &self.config.current;
         match &self.step {
             DowngradeStep::Report { sending } => self.report(*sending, window, cx),
-            DowngradeStep::NotSent { why, .. } => vec![modal_header(
+            DowngradeStep::NotSent { why, unsure, .. } => vec![modal_header(
                 &p,
-                "Your report couldn't be sent",
+                match unsure {
+                    true => "We don't know whether your report arrived",
+                    false => "Your report couldn't be sent",
+                },
                 Some(why.clone()),
             )],
             DowngradeStep::Version(note) => self.version(*note, cx),

@@ -5,7 +5,7 @@
 //! Every other report goes through gxserver, which holds the relay's address and key (server/src/feedback/relay.rs). This one goes to the relay straight from the app, as the phone's do: a release somebody wants to leave may be one whose Ghostex server doesn't start, and the report must not depend on it, nor on an agent. The agent comes after (`startFeedbackAgent` with the filed `issue`) and only adds to it.
 //!
 //! CDXC:Feedback 2026-12-30 DECISION:
-//! User: they must describe the issue; "They can just literally directly send it to our server"; "first try to send it. If it really fails, then okay, they can downgrade without." One that could not be sent is kept on this computer and sent when Ghostex starts again (kept.rs).
+//! User: they must describe the issue; "They can just literally directly send it to our server"; "first try to send it. If it really fails, then okay, they can downgrade without." One that could not be sent is kept on this computer and sent when Ghostex starts again (kept.rs); one that may have arrived is not, so that no report becomes two issues.
 //!
 //! SEE-ALSO: app/downgrade_lifecycle.rs (who calls it), app/window/downgrade_modal/ (where it is written).
 
@@ -25,6 +25,8 @@ const RELAY_APP_KEY: &str = "gxfb_300d19442e7005ed9fdda519";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Five pictures of 5 MB take a while on a slow line.
 const SEND_TIMEOUT: Duration = Duration::from_secs(120);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
+const REST_OF_ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 /// The relay's limits, in UTF-16 units.
 const TITLE_MAX_UNITS: usize = 120;
 const BODY_MAX_UNITS: usize = 20_000;
@@ -172,8 +174,10 @@ pub(crate) struct Filed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NotSent {
-    /// No connection, or no answer in time.
+    /// The relay was not reached, or not with the whole report.
     NoConnection(String),
+    /// The report left, but no answer came: it may be an issue by now.
+    Unsure(String),
     /// The relay can't take it now, but later it may.
     NotNow(String),
     /// The relay won't take this report, now or later.
@@ -189,26 +193,52 @@ impl NotSent {
     }
 }
 
-/// How often a report is tried before the user hears that it didn't go out.
+/// How often a report is tried before the user hears that it didn't go out, and for how long.
 const TRIES: usize = 3;
 const BETWEEN_TRIES: Duration = Duration::from_secs(2);
+const TRIES_FOR: Duration = Duration::from_secs(30);
 
-/// Posts a report, and tries again while there is no connection at all. Blocking.
+/// Posts a report, and tries again while the relay can't be reached. Blocking.
 pub(crate) fn send(payload: &Value) -> Result<Filed, NotSent> {
+    let started = std::time::Instant::now();
     for _ in 1..TRIES {
         match post(payload) {
-            Err((NotSent::NoConnection(_), true)) => std::thread::sleep(BETWEEN_TRIES),
-            answered => return answered.map_err(|(why, _)| why),
+            Err(NotSent::NoConnection(_)) if started.elapsed() < TRIES_FOR => {
+                std::thread::sleep(BETWEEN_TRIES)
+            }
+            answered => return answered,
         }
     }
-    post(payload).map_err(|(why, _)| why)
+    post(payload)
 }
 
-/// One try; the error also says that nothing had left this computer yet, so that trying again
-/// can't make a second issue.
-fn post(payload: &Value) -> Result<Filed, (NotSent, bool)> {
+/// Whether the relay can't have the whole report, so that sending it again makes no second issue.
+fn never_arrived(error: &ureq::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, InvalidData, NetworkUnreachable};
+    use ureq::{Error, Timeout};
+    match error {
+        Error::HostNotFound
+        | Error::ConnectionFailed
+        | Error::Tls(_)
+        | Error::Rustls(_)
+        | Error::ConnectProxyFailed(_)
+        | Error::Timeout(
+            Timeout::Resolve | Timeout::Connect | Timeout::SendRequest | Timeout::SendBody,
+        ) => true,
+        Error::Io(error) => match error.kind() {
+            ConnectionRefused | HostUnreachable | NetworkUnreachable => true,
+            // Rustls: the certificate isn't the relay's.
+            InvalidData => error.to_string().contains("certificate"),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// One try.
+fn post(payload: &Value) -> Result<Filed, NotSent> {
     if crate::crash_report::test_copy_blocks_send() {
-        return Err((NotSent::TestCopy, false));
+        return Err(NotSent::TestCopy);
     }
     let base = std::env::var(RELAY_URL_ENV)
         .ok()
@@ -220,8 +250,12 @@ fn post(payload: &Value) -> Result<Filed, (NotSent, bool)> {
         .build();
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            // One limit per part, not one for all: only so it is known whether the report had left.
             .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(SEND_TIMEOUT))
+            .timeout_send_request(Some(CONNECT_TIMEOUT))
+            .timeout_send_body(Some(SEND_TIMEOUT))
+            .timeout_recv_response(Some(ANSWER_TIMEOUT))
+            .timeout_recv_body(Some(REST_OF_ANSWER_TIMEOUT))
             .http_status_as_error(false)
             .tls_config(tls)
             .build(),
@@ -231,23 +265,16 @@ fn post(payload: &Value) -> Result<Filed, (NotSent, bool)> {
         .header("Content-Type", "application/json")
         .header("X-Ghostex-App-Key", RELAY_APP_KEY)
         .send(payload.to_string().as_bytes())
-        .map_err(|error| {
-            use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable};
-            let nothing_left = match &error {
-                ureq::Error::HostNotFound
-                | ureq::Error::ConnectionFailed
-                | ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => true,
-                ureq::Error::Io(error) => matches!(
-                    error.kind(),
-                    ConnectionRefused | HostUnreachable | NetworkUnreachable
-                ),
-                _ => false,
-            };
-            (NotSent::NoConnection(error.to_string()), nothing_left)
+        .map_err(|error| match never_arrived(&error) {
+            true => NotSent::NoConnection(error.to_string()),
+            false => NotSent::Unsure(error.to_string()),
         })?;
     let status = response.status().as_u16();
-    let answer = response.body_mut().read_to_string().unwrap_or_default();
-    filed(status, &answer).map_err(|why| (why, false))
+    match response.body_mut().read_to_string() {
+        // It says yes, and the rest got lost.
+        Err(error) if status < 300 => Err(NotSent::Unsure(error.to_string())),
+        answer => filed(status, &answer.unwrap_or_default()),
+    }
 }
 
 /// What the relay's answer says.
@@ -259,6 +286,8 @@ fn filed(status: u16, answer: &str) -> Result<Filed, NotSent> {
     };
     match status {
         400 | 401 | 403 | 404 | 413 | 415 | 422 => return Err(NotSent::Refused(said())),
+        // From in front of the relay, which may have gone on and made the issue.
+        504 | 520 | 524 => return Err(NotSent::Unsure(said())),
         status if status >= 300 => return Err(NotSent::NotNow(said())),
         _ => {}
     }
@@ -279,6 +308,28 @@ fn filed(status: u16, answer: &str) -> Result<Filed, NotSent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_report_that_never_arrived_counts_as_not_connected() {
+        use std::io::{Error, ErrorKind};
+        let io = |kind, words: &str| ureq::Error::Io(Error::new(kind, words.to_string()));
+        for never in [
+            ureq::Error::HostNotFound,
+            ureq::Error::Timeout(ureq::Timeout::Connect),
+            ureq::Error::Timeout(ureq::Timeout::SendBody),
+            io(ErrorKind::ConnectionRefused, ""),
+            io(ErrorKind::InvalidData, "invalid peer certificate: Expired"),
+        ] {
+            assert!(never_arrived(&never), "{never:?}");
+        }
+        for unsure in [
+            ureq::Error::Timeout(ureq::Timeout::RecvResponse),
+            io(ErrorKind::ConnectionReset, ""),
+            io(ErrorKind::UnexpectedEof, ""),
+        ] {
+            assert!(!never_arrived(&unsure), "{unsure:?}");
+        }
+    }
 
     fn facts() -> Facts {
         Facts {
@@ -329,6 +380,7 @@ mod tests {
             Err(NotSent::NoConnection(_))
         ));
         assert!(matches!(filed(429, "{}"), Err(NotSent::NotNow(_))));
+        assert!(matches!(filed(504, ""), Err(NotSent::Unsure(_))));
         assert!(matches!(filed(400, "{}"), Err(NotSent::Refused(_))));
     }
 }

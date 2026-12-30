@@ -153,9 +153,15 @@ pub(super) fn in_words(error: &DowngradeError) -> String {
     text.to_string()
 }
 
-/// The step for a report that didn't go out.
-pub(super) fn not_sent(why: &NotSent) -> DowngradeStep {
+/// The step for a report that didn't go out, or may not have.
+pub(super) fn not_sent(why: &NotSent, kept: bool) -> DowngradeStep {
     let words = match why {
+        NotSent::NoConnection(_) | NotSent::NotNow(_) if !kept => tr(
+            "It couldn't be kept on this computer either. You can send it again, or go on without it.",
+        ),
+        NotSent::Unsure(_) => {
+            tr("No answer came back. You can send it again, or go on without it.")
+        }
         NotSent::NoConnection(_) => tr(
             "There is no connection to our server. Your report is kept, and Ghostex sends it later by itself.",
         ),
@@ -170,6 +176,7 @@ pub(super) fn not_sent(why: &NotSent) -> DowngradeStep {
     DowngradeStep::NotSent {
         why: words.to_string(),
         refused: matches!(why, NotSent::Refused(_)),
+        unsure: matches!(why, NotSent::Unsure(_)),
     }
 }
 

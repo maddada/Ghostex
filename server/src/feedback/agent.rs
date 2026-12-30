@@ -146,8 +146,16 @@ fn start_feedback_agent(
             title: FEEDBACK_AGENT_SESSION_TITLE,
             model,
             prompt: &prompt,
+            // CDXC:Feedback 2026-12-30 WHY: the agent of a report that comes before a downgrade has to live on through the restart, as the user picked it. A Native chat sleeps when the older version talks to its agent another way (`sleep_running_native_chats_best_effort` in apps/desktop/src/go_back/downgrade.rs); an agent in a terminal keeps running. Where agents in the terminal are hidden it stays Native, and goes on once somebody writes in it.
+            in_terminal: filed.is_some() && agents_in_terminal_shown(state),
         },
     )
+}
+
+fn agents_in_terminal_shown(state: &AppState) -> bool {
+    let settings = crate::shared_settings_file::read_shared_settings(&state.paths);
+    let settings = settings.as_ref().and_then(Value::as_object);
+    settings.is_none_or(ghostex_settings_catalog::agents_in_terminal::shown)
 }
 
 /// The request's `issue`, with its follow-up key saved for `ghostex feedback comment`.

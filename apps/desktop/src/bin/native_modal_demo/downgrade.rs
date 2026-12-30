@@ -1,5 +1,5 @@
 //! Preview of the downgrade window. States: `report` (the default), `written` (with "What's sent"
-//! open), `sending`, `not-sent`, `refused`, `version`, `agent`, `kept`, `offline`, `loading`,
+//! open), `sending`, `not-sent`, `refused`, `unsure`, `version`, `agent`, `kept`, `offline`, `loading`,
 //! `copying`, `downloading`, `restarting`, `command`, `failed` and `arrived`. In the preview Send
 //! report shows the versions, and Downgrade its progress; nothing is sent or installed.
 use super::downgrade_modal::*;
@@ -74,10 +74,17 @@ fn first_step(state: &str) -> DowngradeStep {
         "not-sent" => DowngradeStep::NotSent {
             why: "There is no connection to our server. Your report is kept, and Ghostex sends it later by itself.".to_string(),
             refused: false,
+            unsure: false,
         },
         "refused" => DowngradeStep::NotSent {
             why: "Our server didn't accept it. You can change it and send it again, or go on without it.".to_string(),
             refused: true,
+            unsure: false,
+        },
+        "unsure" => DowngradeStep::NotSent {
+            why: "No answer came back. You can send it again, or go on without it.".to_string(),
+            refused: false,
+            unsure: true,
         },
         "version" => DowngradeStep::Version(Some(ReportNote::Sent)),
         "agent" | "loading" => DowngradeStep::Version(Some(ReportNote::AgentAdds)),

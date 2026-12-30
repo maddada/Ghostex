@@ -46,6 +46,8 @@ pub(crate) struct NewChat<'a> {
     pub(crate) title: &'a str,
     pub(crate) model: Option<String>,
     pub(crate) prompt: &'a str,
+    /// A Terminal-based chat, whatever Settings start new ones as.
+    pub(crate) in_terminal: bool,
 }
 
 /// Creates the chat, starts its agent and queues its first message:
@@ -82,10 +84,13 @@ pub(crate) fn start_chat(
         create_params.insert("agentModel".to_string(), json!(model));
     }
     // `firstUserMessage` only names the session; the startup send below delivers the prompt.
-    create_params.insert(
-        "runtimeSettings".to_string(),
-        json!({ "firstUserMessage": chat.prompt }),
-    );
+    let mut runtime_settings = json!({ "firstUserMessage": chat.prompt });
+    if chat.in_terminal {
+        // As somebody's own choice for this chat: `runtime_acp_off` in launch_plan.rs.
+        runtime_settings[crate::acp::SESSION_NON_CLI_ACTIVE_KEY] = json!(false);
+        runtime_settings[crate::acp::SESSION_ACP_ACTIVE_KEY] = json!(false);
+    }
+    create_params.insert("runtimeSettings".to_string(), runtime_settings);
     let normalized = create_agent_session_params_for_project(db, chat.project, &create_params)?;
     let created = repository.create_session(&normalized, false)?;
     let session = apply_created_session_identity(repository, &created, &normalized)?;

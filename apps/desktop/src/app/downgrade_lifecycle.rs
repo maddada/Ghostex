@@ -16,13 +16,14 @@ use crate::app::window::downgrade_modal::*;
 use crate::app::window::{
     FEEDBACK_AGENT_PICK_STORAGE_KEY, FEEDBACK_GITHUB_USERNAME_STORAGE_KEY, FeedbackAgentPick,
 };
-use crate::downgrade_report::{Facts, Filed, cleaned, kept, payload, send};
+use crate::downgrade_report::{Facts, Filed, cleaned, kept, payload};
 use crate::go_back::THIS_VERSION;
 use crate::go_back::downgrade::*;
 use crate::prelude::*;
 use futures::StreamExt as _;
 use gpui::{AppContext as _, Context};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,8 +43,8 @@ const KEPT_REPORTS_AFTER: Duration = Duration::from_secs(20);
 /// What the open window has going.
 #[derive(Default)]
 pub(crate) struct DowngradeUnderWay {
-    /// The report that could not be sent, until the user goes on without it.
-    unsent: Option<Value>,
+    /// Where the report that could not be sent waits, for a second try from this window.
+    kept: Option<PathBuf>,
     note: Option<ReportNote>,
     versions: Vec<DowngradeVersion>,
     cancel: Option<Arc<AtomicBool>>,
@@ -73,7 +74,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let facts = facts.await;
             let _ = this.update(cx, |app, cx| {
-                app.downgrade.unsent = None;
+                app.downgrade.kept = None;
                 let private = crate::app::feedback_modal_lifecycle::feedback_scrub_context();
                 let config = DowngradeModalConfig {
                     palette,
@@ -130,6 +131,19 @@ impl GhostexGpuiApp {
         self.release_native_app_modal_window(GpuiAppModalKind::Downgrade, cx);
     }
 
+    fn shows_downgrade(&self) -> bool {
+        self.native_app_modal_kind() == Some(GpuiAppModalKind::Downgrade)
+    }
+
+    /// The window is gone: by its own buttons, by the window manager, or because another one took
+    /// its place. A downgrade that can still stop does, so that Ghostex never quits and comes back
+    /// older with nobody watching.
+    pub(crate) fn downgrade_window_gone(&mut self) {
+        if let Some(cancel) = self.downgrade.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
     fn show_downgrade_step(&mut self, step: DowngradeStep, cx: &mut Context<Self>) {
         self.update_native_app_modal(
             GpuiAppModalKind::Downgrade,
@@ -152,6 +166,7 @@ impl GhostexGpuiApp {
             &facts,
             &private,
         );
+        let before = self.downgrade.kept.take();
         let sending = cx.background_executor().spawn(async move {
             if let Some(name) = &report.github {
                 let _ = write_client_document_value(
@@ -159,23 +174,27 @@ impl GhostexGpuiApp {
                     Some(name.as_str()),
                 );
             }
-            let sent = send(&payload);
-            (sent, payload, report)
+            (kept::send_or_keep(&payload, before.as_deref()), report)
         });
         cx.spawn(async move |this, cx| {
-            let (sent, payload, report) = sending.await;
+            let (sent, report) = sending.await;
             let _ = this.update(cx, |app, cx| match sent {
                 Ok(filed) => {
                     app.downgrade.note = Some(ReportNote::Sent);
                     app.show_downgrade_step(DowngradeStep::Version(Some(ReportNote::Sent)), cx);
-                    if report.with_agent {
+                    if let Some(filed) = filed.filter(|_| report.with_agent) {
                         app.let_an_agent_add(filed, report, cx);
                     }
                 }
-                Err(why) => {
-                    note("report.notSent", json!({ "why": format!("{why:?}") }));
-                    app.downgrade.unsent = why.goes_later().then_some(payload);
-                    app.show_downgrade_step(not_sent(&why), cx);
+                Err((why, kept)) => {
+                    let is_kept = kept.is_some();
+                    note(
+                        "report.notSent",
+                        json!({ "why": format!("{why:?}"), "kept": is_kept }),
+                    );
+                    app.downgrade.note = is_kept.then_some(ReportNote::Kept);
+                    app.downgrade.kept = kept;
+                    app.show_downgrade_step(not_sent(&why, is_kept), cx);
                 }
             });
         })
@@ -227,25 +246,9 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Downgrade anyway: the report is kept, and goes out when it can.
+    /// Downgrade anyway: a report that can still get through is kept already.
     fn go_on_without_report(&mut self, cx: &mut Context<Self>) {
-        let Some(report) = self.downgrade.unsent.take() else {
-            return self.show_downgrade_step(DowngradeStep::Version(None), cx);
-        };
-        let keeping = cx
-            .background_executor()
-            .spawn(async move { kept::keep(&report) });
-        cx.spawn(async move |this, cx| {
-            let kept = keeping.await;
-            let _ = this.update(cx, |app, cx| {
-                if let Err(error) = &kept {
-                    note("report.notKept", json!({ "why": error.to_string() }));
-                }
-                app.downgrade.note = kept.is_ok().then_some(ReportNote::Kept);
-                app.show_downgrade_step(DowngradeStep::Version(app.downgrade.note), cx);
-            });
-        })
-        .detach();
+        self.show_downgrade_step(DowngradeStep::Version(self.downgrade.note), cx);
     }
 
     fn load_downgrade_versions(&mut self, cx: &mut Context<Self>) {
@@ -280,11 +283,13 @@ impl GhostexGpuiApp {
         let counting = cx.spawn(async move |this, cx| {
             loop {
                 let shown = this.update(cx, |app, cx| {
-                    app.update_native_app_modal(
+                    let shown = app.update_native_app_modal(
                         GpuiAppModalKind::Downgrade,
                         cx,
                         |view: &mut DowngradeModalWindow, _, _| view.shows_versions(),
-                    )
+                    );
+                    // A window that is busy says nothing now, but does at the next look.
+                    app.shows_downgrade().then_some(shown.unwrap_or(false))
                 });
                 let Ok(Some(shown)) = shown else {
                     return;
@@ -318,7 +323,11 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             asleep.await;
             let _ = this.update(cx, |app, cx| {
-                app.leave_downgrade(cx);
+                // Closed meanwhile: then nobody wants the terminal either.
+                if !app.shows_downgrade() {
+                    return;
+                }
+                app.remove_native_app_modal_window(cx);
                 let args = Some(json!({ "version": version }));
                 app.gx_store_open_shown_command_terminal(None, id, args, cx);
             });
@@ -348,6 +357,7 @@ impl GhostexGpuiApp {
             cx,
         );
 
+        let run = cancel.clone();
         let (events, from_engine) = std::sync::mpsc::channel();
         let (sender, mut receiver) = futures::channel::mpsc::unbounded();
         let to = version.clone();
@@ -366,7 +376,7 @@ impl GhostexGpuiApp {
                 let version = version.clone();
                 let quits = event == DowngradeEvent::Stage(DowngradeStage::ReadyToQuit);
                 let there = this.update(cx, |app, cx| {
-                    app.downgrade_event(version, event, kept_here, cx)
+                    app.downgrade_event(&run, version, event, kept_here, cx)
                 });
                 if there.is_err() || quits || ended {
                     return;
@@ -375,6 +385,9 @@ impl GhostexGpuiApp {
             // The engine went away without a last word.
             if !ended {
                 let _ = this.update(cx, |app, cx| {
+                    if !app.watches_downgrade(&run) {
+                        return;
+                    }
                     let step = failed(
                         &version,
                         &DowngradeError::SwapLaunchFailed {
@@ -389,17 +402,34 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Whether the open window started this run. One whose window is gone, or that another run
+    /// followed, has nobody to tell.
+    fn watches_downgrade(&self, run: &Arc<AtomicBool>) -> bool {
+        let watched = self.downgrade.cancel.as_ref();
+        watched.is_some_and(|watched| Arc::ptr_eq(watched, run))
+    }
+
     fn downgrade_event(
         &mut self,
+        run: &Arc<AtomicBool>,
         to: String,
         event: DowngradeEvent,
         kept_here: bool,
         cx: &mut Context<Self>,
     ) {
+        if let DowngradeEvent::Failed(error) = &event {
+            note("failed", json!({ "to": to, "why": format!("{error:?}") }));
+        }
+        // ReadyToQuit goes on in any case: the older version waits for this one to end.
+        let quits = event == DowngradeEvent::Stage(DowngradeStage::ReadyToQuit);
+        if !quits && !self.watches_downgrade(run) {
+            return;
+        }
         let step = match event {
             DowngradeEvent::Stage(stage) => {
                 let step = going(&to, &stage, kept_here);
-                if stage == DowngradeStage::ReadyToQuit {
+                if quits {
+                    self.downgrade.cancel = None;
                     self.show_downgrade_step(step, cx);
                     GPUI_APP_QUIT_IN_PROGRESS.store(true, Ordering::Release);
                     cx.quit();
@@ -418,10 +448,7 @@ impl GhostexGpuiApp {
                 copied: false,
                 starting: false,
             },
-            DowngradeEvent::Failed(error) => {
-                note("failed", json!({ "to": to, "why": format!("{error:?}") }));
-                failed(&to, &error)
-            }
+            DowngradeEvent::Failed(error) => failed(&to, &error),
             DowngradeEvent::Cancelled => DowngradeStep::Version(self.downgrade.note),
         };
         self.downgrade.cancel = None;

@@ -628,6 +628,10 @@ impl GhostexGpuiApp {
                             app.settings_window = None;
                         } else {
                             app.native_app_modal = None;
+                            #[cfg(not(ghostex_web))]
+                            if kind == GpuiAppModalKind::Downgrade {
+                                app.downgrade_window_gone();
+                            }
                         }
                         app.sync_app_modal_over_chat(cx);
                     });
@@ -700,6 +704,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::MainComputer {
             self.main_card_closed(cx);
+        }
+        #[cfg(not(ghostex_web))]
+        if kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
         }
         #[cfg(not(ghostex_web))]
         if kind == GpuiAppModalKind::RemoteSetup {
@@ -782,6 +790,10 @@ impl GhostexGpuiApp {
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::MainComputer {
             self.main_card_covered();
+        }
+        #[cfg(not(ghostex_web))]
+        if modal.kind == GpuiAppModalKind::Downgrade {
+            self.downgrade_window_gone();
         }
         #[cfg(not(ghostex_web))]
         if modal.kind == GpuiAppModalKind::RemoteSetup {
