@@ -19,15 +19,25 @@ use std::{
 };
 
 static SCANNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-static SCANNING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
-struct ScanningGuard(PathBuf);
+#[derive(Default)]
+struct ScanActivity {
+    active: HashSet<PathBuf>,
+    pending_refresh: HashSet<PathBuf>,
+}
+
+static SCAN_ACTIVITY: OnceLock<Mutex<ScanActivity>> = OnceLock::new();
+
+struct ScanningGuard(Option<PathBuf>);
 
 impl Drop for ScanningGuard {
     fn drop(&mut self) {
-        if let Some(scanning) = SCANNING.get() {
-            if let Ok(mut scanning) = scanning.lock() {
-                scanning.remove(&self.0);
+        if let Some(path) = self.0.take() {
+            if let Some(activity) = SCAN_ACTIVITY.get() {
+                if let Ok(mut activity) = activity.lock() {
+                    activity.active.remove(&path);
+                    activity.pending_refresh.remove(&path);
+                }
             }
         }
     }
@@ -117,16 +127,43 @@ pub(crate) fn discover(
         return Ok(());
     }
     // Never hold `SCANNED` across disk walks or OpenCode pagination: if another scan for this
-    // database is already running, return immediately so listing closed sessions does not stall.
-    let claimed = SCANNING
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(error)?
-        .insert(paths.state_db_file.clone());
-    if !claimed {
+    // database is already running, record an explicit refresh for one follow-up pass and return
+    // immediately so listing closed sessions does not stall.
+    {
+        let mut activity = SCAN_ACTIVITY
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(error)?;
+        if !activity.active.insert(paths.state_db_file.clone()) {
+            if refresh {
+                activity.pending_refresh.insert(paths.state_db_file.clone());
+            }
+            return Ok(());
+        }
+        activity.pending_refresh.remove(&paths.state_db_file);
+    }
+    let mut guard = ScanningGuard(Some(paths.state_db_file.clone()));
+    loop {
+        discover_once(db, server_id, paths, home)?;
+        let mut activity = SCAN_ACTIVITY
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(error)?;
+        if activity.pending_refresh.remove(&paths.state_db_file) {
+            continue;
+        }
+        activity.active.remove(&paths.state_db_file);
+        guard.0 = None;
         return Ok(());
     }
-    let _scanning_guard = ScanningGuard(paths.state_db_file.clone());
+}
+
+fn discover_once(
+    db: &Connection,
+    server_id: &str,
+    paths: &GxserverPaths,
+    home: &Path,
+) -> Result<(), DomainStateError> {
     let mut cache = ScanCache::load(Some(&paths.app_cache_dir), db)?;
     let mut conversations = scan(home, paths.isolated_agent_home_dir.is_none(), &mut cache)?;
     conversations.extend(hermes::read_bot_conversations(db, server_id, paths)?);

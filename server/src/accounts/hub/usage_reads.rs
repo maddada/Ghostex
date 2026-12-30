@@ -17,7 +17,7 @@ const EVERY: Duration = Duration::from_secs(15 * 60);
 const AFTER_RATE_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The pause between two accounts' reads.
 const GAP: Duration = Duration::from_secs(2);
-const HIDDEN: &str =
+pub(super) const HIDDEN: &str =
     "Ghostex doesn't read this account's usage while it's hidden from the sidebar.";
 
 #[derive(Clone)]
@@ -121,13 +121,14 @@ pub(super) fn fill_cached(
 
 /// Fetches usage for each due account one after another (honoring `GAP` and rate-limit TTLs),
 /// calling `publish` after each new read so readings appear progressively without blocking callers.
+/// Returning `false` from `publish` signals that the hub was removed and stops further reads.
 pub(super) fn fetch_due(
     hub: &store::Hub,
     key_text: &str,
     accounts: &mut [AccountReading],
     files: &[Value],
     due: Vec<usize>,
-    mut publish: impl FnMut(&[AccountReading]),
+    mut publish: impl FnMut(&AccountReading) -> bool,
 ) {
     for (turn, index) in due.into_iter().enumerate() {
         if turn > 0 {
@@ -158,10 +159,12 @@ pub(super) fn fetch_due(
         };
         account.usage = read.usage.clone();
         account.usage_error = read.error.clone();
+        if !publish(account) {
+            break;
+        }
         reads()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(key(hub, account), read);
-        publish(accounts);
     }
 }

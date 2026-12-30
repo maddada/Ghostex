@@ -246,10 +246,10 @@ fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
                     error: None,
                     accounts: accounts.clone(),
                     session_affinity: routing.session_affinity,
-                    routing_strategy: routing.strategy.clone(),
-                    updated_at: updated_at.clone(),
+                    routing_strategy: routing.strategy,
+                    updated_at,
                     fetched_at: Instant::now(),
-                    google_logins: logins.clone(),
+                    google_logins: logins,
                 },
             );
             if !due.is_empty()
@@ -263,18 +263,24 @@ fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
                     let _guard = UsageReadGuard(hub.id.clone());
                     let mut bg_accounts = accounts;
                     usage_reads::fetch_due(&hub, &key, &mut bg_accounts, &files, due, |updated| {
-                        readings().lock().unwrap_or_else(|e| e.into_inner()).insert(
-                            hub.id.clone(),
-                            Reading {
-                                error: None,
-                                accounts: updated.to_vec(),
-                                session_affinity: routing.session_affinity,
-                                routing_strategy: routing.strategy.clone(),
-                                updated_at: updated_at.clone(),
-                                fetched_at: Instant::now(),
-                                google_logins: logins.clone(),
-                            },
-                        );
+                        // Patch only the matching account's usage inside the current `Reading`
+                        // without overwriting a newer account list, routing, logins, error, or
+                        // `fetched_at` — and stop immediately if the hub was removed.
+                        let mut map = readings().lock().unwrap_or_else(|e| e.into_inner());
+                        let Some(existing) = map.get_mut(&hub.id) else {
+                            return false;
+                        };
+                        if let Some(target) = existing
+                            .accounts
+                            .iter_mut()
+                            .find(|account| account.auth_index == updated.auth_index)
+                        {
+                            if target.usage_error.as_deref() != Some(usage_reads::HIDDEN) {
+                                target.usage = updated.usage.clone();
+                                target.usage_error = updated.usage_error.clone();
+                            }
+                        }
+                        true
                     });
                 });
             }
