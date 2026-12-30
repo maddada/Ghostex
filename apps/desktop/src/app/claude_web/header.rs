@@ -146,7 +146,7 @@ impl GhostexGpuiApp {
                         .ml(px(4.0))
                         .flex()
                         .items_center()
-                        .child(self.render_whats_new_button(true, 1.0, cx)),
+                        .child(self.render_whats_new_button(true, cx)),
                 )
             })
             .into_any_element()

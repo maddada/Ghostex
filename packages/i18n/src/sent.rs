@@ -849,6 +849,12 @@ const SENT: &[&str] = &[
     "from {price} an hour",
     "{size}, cheapest",
     "{size} at Hetzner",
+    // Settings > Updates: Ghostex card note when Auto-update is on (server/src/updates/items.rs,
+    // apps/desktop/src/app/updates/items.rs).
+    "Auto-update waits until you're away; agents keep running.",
+    "Auto-update waits until you're away; idle agents end.",
+    "Downloaded; waits until you're away. Agents keep running.",
+    "Downloaded; waits until you're away. Idle agents end.",
     // Settings > Agents: an agent's hooks (server/src/agent_hooks/api.rs and native_mode.rs).
     "Installed by another Ghostex on this computer in {path}; its hooks serve this copy's sessions too.",
     "Not needed: Ghostex follows {name} without hooks.",

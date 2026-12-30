@@ -1,4 +1,4 @@
-//! The app's own commands: New Window, Check for Updates, How Ghostex Works, Restart and the two Quits.
+//! The app's own commands: What's New, New Window, Check for Updates, How Ghostex Works, Restart and the two Quits.
 //!
 //! One list, so the sidebar menu and Quick Access's Commands tab offer the same rows with the same
 //! words, and post the same message for the host to perform. Only the desktop app can do any of
@@ -22,7 +22,16 @@ pub struct AppLifecycleAction {
 }
 
 /// Menu order, top to bottom.
-pub const APP_LIFECYCLE_ACTIONS: [AppLifecycleAction; 6] = [
+///
+/// CDXC:Updates 2026-12-30 DECISION:
+/// User: "we can access this same menu under the sidebar's menu -> Ghostex -> What's new (top one there)".
+pub const APP_LIFECYCLE_ACTIONS: [AppLifecycleAction; 7] = [
+    AppLifecycleAction {
+        id: "whatsNew",
+        title: "What's New",
+        icon: "sparkles",
+        search_text: "What's New whats new release changelog changes update version news",
+    },
     AppLifecycleAction {
         id: "newWindow",
         title: "New Window",
