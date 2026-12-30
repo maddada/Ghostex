@@ -247,6 +247,8 @@ pub(super) fn sign_in(progress: &Progress) -> Result<(SignedIn, Reading), Failur
 }
 
 fn read_plan() -> Result<(SignedIn, Reading), Failure> {
+    let home = grok_home();
+    let before = crate::accounts::grok_homes::identity_in(&home);
     let (reading, email, name) = if let Some(reading) = cli::read(None)? {
         // The plan report identifies no user. Do not attach a possibly unrelated
         // email from an older install to the CLI's current quota.
@@ -255,6 +257,12 @@ fn read_plan() -> Result<(SignedIn, Reading), Failure> {
         let login = login()?;
         (read_with(&login)?, login.email, login.name)
     };
+    let after = crate::accounts::grok_homes::identity_in(&home);
+    if before != after {
+        return Err(Failure::Unavailable(
+            "Grok Build's sign-in changed while reading usage. Try Refresh again.".into(),
+        ));
+    }
     Ok((
         SignedIn {
             identity: IDENTITY.to_string(),
