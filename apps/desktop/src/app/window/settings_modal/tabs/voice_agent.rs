@@ -1475,15 +1475,7 @@ impl VoiceAgentTab {
                         busy,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            let words: Vec<String> = page
-                                .turn_words_input
-                                .read(cx)
-                                .value()
-                                .split(',')
-                                .map(str::trim)
-                                .filter(|word| !word.is_empty())
-                                .map(str::to_string)
-                                .collect();
+                            let words = typed_words(&page.turn_words_input.read(cx).value());
                             page.save_language_settings(
                                 json!({ "turnWordsLanguage": &save_code, "turnWords": words }),
                                 true,
@@ -1573,9 +1565,27 @@ fn refills_words(same_language: bool, in_field: &str, filled: &str, words: &str)
     !same_language || (in_field == filled && words != filled)
 }
 
+/// The words in the turn words' field, separated by the comma of the keyboard they were typed on:
+/// "," or "、" (Japanese) or "，" (Chinese).
+fn typed_words(field: &str) -> Vec<String> {
+    field
+        .split([',', '、', '，'])
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::refills_words;
+    use super::{refills_words, typed_words};
+
+    #[test]
+    fn turn_words_split_at_every_keyboards_comma() {
+        assert_eq!(typed_words("over, and out,"), ["over", "and out"]);
+        assert_eq!(typed_words("どうぞ、以上"), ["どうぞ", "以上"]);
+        assert_eq!(typed_words("完毕，请说， "), ["完毕", "请说"]);
+    }
 
     #[test]
     fn an_answer_leaves_typed_turn_words_alone() {
