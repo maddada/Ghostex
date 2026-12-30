@@ -11,6 +11,7 @@
  "Grok Bot page": "Grok-Bot-Seite",
  "Remove {name}?": "{name} entfernen?",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next. You can add a login again at any time.": "Seine Anmeldung auf diesem Computer wird gelöscht, wenn die Grok-Bot-Seite das nächste Mal geöffnet wird. Sie können jederzeit wieder einen Login hinzufügen.",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Seine Anmeldung wird gelöscht, daher antwortet ein Chat, der noch darauf läuft, nicht mehr. Der Verlauf bleibt.",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "Seine Anmeldung auf diesem Computer wird gelöscht, wenn die Grok-Bot-Seite das nächste Mal geöffnet wird.",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Das Artwork entsteht mit dem, was Sie schon haben: einem Codex-Konto, Gemini über Antigravity oder Code.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Hält die Dateien zusammen, die diese Chats anlegen. Der Ordner wird angelegt, wenn es ihn noch nicht gibt. Ohne Ordner starten sie in Ihrem Benutzerordner. Vorhandene Chats behalten ihren Ordner.",
