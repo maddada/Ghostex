@@ -75,6 +75,15 @@ fn light() -> Value {
 }
 
 fn whole(files: u64) -> Value {
+    json!({ "branch": "main", "changedFiles": files, "ahead": 0, "behind": 0, "fresh": true })
+}
+
+fn old(files: u64) -> Value {
+    json!({ "branch": "main", "changedFiles": files, "ahead": 0, "behind": 0, "fresh": false })
+}
+
+/// What a gxserver from before `look` answers: nothing about how old it is.
+fn unsaid(files: u64) -> Value {
     json!({ "branch": "main", "changedFiles": files, "ahead": 0, "behind": 0 })
 }
 
@@ -106,6 +115,56 @@ fn the_counts_are_read_when_somebody_looks() {
     assert!(!counts);
     chat.answer(id, light());
     assert_eq!(chat.changes(), Some(read));
+}
+
+#[test]
+fn a_look_that_got_the_old_lines_asks_again_until_they_are_new() {
+    let mut chat = Chat::new(true);
+    let (id, _) = chat.read(Event::Tick).unwrap();
+    chat.answer(id, light());
+    let (id, _) = chat.look().unwrap();
+    chat.answer(id, old(3));
+    let (id, counts) = chat.tick_after(4_000.0).expect("asked again");
+    assert!(counts);
+    chat.answer(id, old(3));
+    let (id, counts) = chat.tick_after(4_000.0).expect("asked again");
+    assert!(counts);
+    chat.answer(id, whole(5));
+    assert!(chat.changes().unwrap().starts_with("5 files"));
+    assert_eq!(chat.tick_after(4_000.0), None);
+    let (_, counts) = chat.tick_after(30_000.0).unwrap();
+    assert!(!counts, "the timer brings no counts");
+}
+
+#[test]
+fn a_first_look_that_takes_too_long_keeps_the_branch_and_asks_again() {
+    let mut chat = Chat::new(true);
+    let (id, _) = chat.read(Event::Tick).unwrap();
+    chat.answer(id, light());
+    let (id, _) = chat.look().unwrap();
+    chat.answer(
+        id,
+        json!({ "branch": "main", "countsLeftOut": true, "fresh": false }),
+    );
+    assert_eq!(chat.changes(), None);
+    let (id, counts) = chat.tick_after(4_000.0).expect("asked again");
+    assert!(counts);
+    chat.answer(id, whole(2));
+    assert!(chat.changes().unwrap().starts_with("2 files"));
+}
+
+#[test]
+fn an_older_server_is_asked_once_more_after_a_look() {
+    let mut chat = Chat::new(true);
+    let (id, _) = chat.read(Event::Tick).unwrap();
+    chat.answer(id, light());
+    let (id, _) = chat.look().unwrap();
+    chat.answer(id, unsaid(3));
+    let (id, counts) = chat.tick_after(4_000.0).expect("asked once more");
+    assert!(counts);
+    chat.answer(id, unsaid(5));
+    assert!(chat.changes().unwrap().starts_with("5 files"));
+    assert_eq!(chat.tick_after(4_000.0), None);
 }
 
 #[test]
