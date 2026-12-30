@@ -427,6 +427,10 @@ impl GpuiAppToastAction {
     }
 }
 
+/// The result of a click in Settings. There is one at a time: a newer one takes its place, and it
+/// also shows when it says the same as one that was closed a moment ago.
+pub(crate) const GPUI_SETTINGS_RESULT_TOAST_ID: &str = "settings-result";
+
 /// How long a warning or error toast stays quiet when the same one is raised again after it
 /// closed. Measured from the last time it was raised, so a refusal repeated every few seconds
 /// stays quiet for as long as it keeps repeating.
@@ -473,6 +477,8 @@ fn gpui_app_toast_repeat_key(toast: &GpuiAppToast) -> String {
 /// User: "i see this error appear a lot of times (should appear once, our errors in the app shouldn't keep spamming toasts like this)". A toast that says the same thing as one already on screen (same level, title and description) does not stack a second card: it takes the shown toast's place and restarts its timer. A warning or error raised again within `GPUI_APP_TOAST_REPEAT_QUIET` of the last time it was raised, after it closed or was dismissed, is not shown again. Toasts that update themselves by id (progress, Committing… then Committed) are unaffected. The desktop's toast window and the GPUI web build's toast overlay both pass every toast through here.
 /// CDXC:AppModal 2026-11-11 WHY (PR #569):
 /// A toast may opt into a repeat scope through a `repeat-scope:` id (`GPUI_APP_TOAST_REPEAT_SCOPE_PREFIX`); then only a toast with the same text and the same scope counts as the same toast, so the same Beads hooks warning about two different repositories shows twice while each repository's repeat stays quiet. Toasts without a scope follow the rule above unchanged.
+/// CDXC:AppModal 2026-12-30 WHY:
+/// The result of a click in Settings (`GPUI_SETTINGS_RESULT_TOAST_ID`) is never held back: a save that failed twice within the quiet time said nothing the second time, and the value sprang back without a word. It can't repeat by itself, because each one takes a click.
 /// SEE-ALSO: apps/desktop/src/app/modals/modal_messages_and_toasts.rs and apps/gpui-web/src/app/web_host/toasts.rs (`upsert_gpui_app_toast`).
 ///
 /// The toast to show, with the id of the shown toast it repeats, or `None` when it stays quiet.
@@ -523,7 +529,7 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
     let quiet_level = matches!(
         toast.level,
         GpuiAppToastLevel::Warning | GpuiAppToastLevel::Error
-    );
+    ) && toast.id != GPUI_SETTINGS_RESULT_TOAST_ID;
     (!(quiet_level && raised_recently)).then_some(toast)
 }
 
@@ -1185,6 +1191,41 @@ mod repeat_tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn the_result_of_a_click_in_settings_always_shows_and_there_is_one() {
+        let mut recent = Vec::new();
+        let start = web_time::Instant::now();
+        let mut raise = |shown: &[GpuiAppToast], text: &str, seconds| {
+            gpui_app_toast_without_repeats_at(
+                &mut recent,
+                shown,
+                toast(
+                    GPUI_SETTINGS_RESULT_TOAST_ID,
+                    GpuiAppToastLevel::Error,
+                    TITLE,
+                    text,
+                ),
+                start + std::time::Duration::from_secs(seconds),
+            )
+            .map(|toast| toast.id)
+        };
+        let result = || Some(GPUI_SETTINGS_RESULT_TOAST_ID.to_string());
+        assert_eq!(raise(&[], TEXT, 0), result());
+        // Closed, and the same save fails again.
+        assert_eq!(raise(&[], TEXT, 3), result());
+        // Another result while it stands takes its place.
+        let standing = toast(
+            GPUI_SETTINGS_RESULT_TOAST_ID,
+            GpuiAppToastLevel::Error,
+            TITLE,
+            TEXT,
+        );
+        assert_eq!(raise(&[standing], "Something else.", 4), result());
+        // The app says the same thing already: still one card.
+        let other = toast("app", GpuiAppToastLevel::Error, TITLE, TEXT);
+        assert_eq!(raise(&[other], TEXT, 5), Some("app".to_string()));
     }
 
     #[test]
