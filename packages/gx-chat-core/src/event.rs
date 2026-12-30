@@ -93,6 +93,11 @@ pub enum Event {
     /// the first document it sends is current. A host that never sends this keeps every timer
     /// running.
     Visibility { shown: bool },
+    /// Whether every window showing this chat is minimized or fully covered.
+    ///
+    /// Only the reads that start git wait then; uncovering the window runs what they owe in the same
+    /// turn (`session::timers::held_while_covered`). A host that never sends this keeps them running.
+    WindowCovered { covered: bool },
     /// Whether this chat is currently focused in an active window (`announcements`).
     ///
     /// Hosts with multiple panes or windows (desktop, web) send this alongside `Visibility` so

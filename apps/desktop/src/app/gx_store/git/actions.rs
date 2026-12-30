@@ -520,7 +520,7 @@ impl GhostexGpuiApp {
                     if scope.is_remote() {
                         return None;
                     }
-                    this.git_refresh_diff_stats(None, &scope.key, cx);
+                    this.git_refresh_diff_stats(None, &scope.key, false, cx);
                     match &result {
                         Ok(_) => Some(this.git_refresh_state(
                             scope.clone(),
