@@ -1191,7 +1191,7 @@ mod tests {
             undo_ms: Some(5_000),
             ..Default::default()
         };
-        let effects = crate::dispatch::dispatch(&mut state, &from_inbox, &context);
+        let effects = crate::dispatch::actions::dispatch(&mut state, &from_inbox, &context);
         assert!(
             effects.iter().any(|effect| matches!(
                 effect,
@@ -1271,7 +1271,7 @@ mod tests {
         let words = "but Linux first";
         let context = ChatContext::default();
         assert!(take(&mut state, &ticked(words), &context).is_none());
-        let effects = crate::dispatch::dispatch(&mut state, &ticked(words), &context);
+        let effects = crate::dispatch::actions::dispatch(&mut state, &ticked(words), &context);
         let sent = effects.iter().any(|effect| {
             matches!(effect, Effect::SendRpc { params, .. }
                 if params.to_string().contains(words) && params.to_string().contains("Windows"))
