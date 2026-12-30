@@ -4,7 +4,7 @@
 //! it without an answer; its answer closes it (gx_store/inbox/run.rs `let_go_of_answered_notice`),
 //! and another row opens in its place.
 
-use super::bar::{queue_icon, run_dismiss, run_item_answers, run_seen};
+use super::bar::{run_dismiss, run_item_answers, run_seen};
 use super::deck::deck_colors;
 use super::item::{answer_key, answer_words, from_line, run_title, small};
 use super::parts::key_of;
@@ -14,7 +14,7 @@ use crate::app::native_chat::floating_card::{
     CARD_TITLE_LINE, CARD_TITLE_SIZE, CARD_TITLE_WEIGHT, CARD_WIDTH, CardFrame, card_band,
     card_button, card_divider, card_icon_button, card_line, card_rim, card_well, foot_wraps,
 };
-use crate::app::native_chat::{answers_explained, short_label};
+use crate::app::native_chat::{answers_explained, queue_answer_icon, short_label};
 use crate::app::native_inbox::menus::{MenuPlace, item_menu};
 use crate::app::native_inbox::parts::age;
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
@@ -132,24 +132,28 @@ impl InboxPage {
                 (buttons, widths) = self.card_answers(run, entry, &colors, cx);
             }
             if super::secret::takes_reply(row) {
-                if !buttons.is_empty() {
-                    buttons.push(card_divider(&colors));
-                }
                 let on = step.id.clone();
                 widths.push(40.0);
-                buttons.push(
-                    card_icon_button(
-                        "inbox-run-reply",
-                        "titlebar/arrow-back-up.svg",
-                        "Reply",
-                        key_of("catchUpReply"),
-                        &colors,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_run_reply(&on, InboxWrite::Reply, window, cx)
-                    }))
-                    .into_any_element(),
-                );
+                let reply = card_icon_button(
+                    "inbox-run-reply",
+                    "titlebar/arrow-back-up.svg",
+                    "Reply",
+                    key_of("catchUpReply"),
+                    &colors,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_run_reply(&on, InboxWrite::Reply, window, cx)
+                }))
+                .into_any_element();
+                if text(row, "kind") == "suggestion" {
+                    // First, as on its card in the chat: Queue it keeps the right end.
+                    buttons.insert(0, reply);
+                } else {
+                    if !buttons.is_empty() {
+                        buttons.push(card_divider(&colors));
+                    }
+                    buttons.push(reply);
+                }
             }
             wraps = buttons.len() > 5 || foot_wraps(&widths, 0.0, f32::from(width) / chat_scale());
         }
@@ -401,7 +405,7 @@ impl InboxPage {
             for (place, answer) in run_item_answers(&row).iter().enumerate() {
                 let label = short_label(&answer_words(answer).0);
                 let recommended = answer["recommended"] == true;
-                let icon = queue_icon(answer);
+                let icon = queue_answer_icon(answer);
                 let id = ("inbox-run-answer", place);
                 let key = answer_key(place);
                 let extra = if recommended || icon.is_some() {
