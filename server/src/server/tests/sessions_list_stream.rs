@@ -2015,3 +2015,55 @@ async fn the_finished_list_is_the_one_the_stream_sends() {
     }
     assert_eq!(summary, pushed);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_list_does_not_wait_for_a_database_that_takes_no_writes() {
+    let _guard = super::presentation_overlay_test_lock().lock().await;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let (_project_ids, active_sessions) = seed_realistic_64_chat_fixture(&state, temp.path());
+    let (project_id, session_id) = active_sessions[0].clone();
+    // A row whose folder is missing: the list's repairs write it.
+    open_gxserver_database(&state.paths)
+        .expect("db")
+        .execute(
+            "UPDATE sessions SET cwd = NULL WHERE projectId = ?1 AND sessionId = ?2",
+            params![project_id, session_id],
+        )
+        .expect("clear the folder");
+    let writer = rusqlite::Connection::open(&state.paths.state_db_file).expect("second writer");
+    writer
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("hold writes");
+
+    let (addr, _counters) = start_counted_server(state.clone()).await;
+    let started = Instant::now();
+    let mut client = connect_sessions_list(addr, &state.auth_token, "&iconRefs=1").await;
+    let frame = first_list_frame(&mut client).await;
+    let waited = started.elapsed();
+    assert_eq!(
+        frame["summary"]["sessions"].as_array().map(Vec::len),
+        Some(64)
+    );
+    // A write gives up after 5 seconds at the soonest (storage/fair_busy.rs).
+    assert!(waited < Duration::from_secs(4), "{waited:?}");
+
+    // The repairs still happen, once the database takes writes again.
+    writer.execute_batch("ROLLBACK").expect("let writes go on");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let folder: Option<String> = open_gxserver_database(&state.paths)
+            .expect("db")
+            .query_row(
+                "SELECT cwd FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+                params![project_id, session_id],
+                |row| row.get(0),
+            )
+            .expect("the row");
+        if folder.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the folder was never repaired");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}

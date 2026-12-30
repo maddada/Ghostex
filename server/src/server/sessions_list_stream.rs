@@ -25,10 +25,10 @@ use crate::ghostex_cli::sessions::{
 };
 use crate::presentation::{presentation_db_write_track, DbFileStamp, PresentationSnapshotOverlays};
 use crate::server::{
-    all_snapshot_sessions_fresh, has_fresh_full_repair,
-    read_cached_full_presentation_snapshot_in_sequence_with_prefetched, read_db_data_version,
-    read_presentation_snapshot_in_sequence, run_due_full_repair_passes, run_due_repair_passes,
-    strip_snapshot_icons_to_refs, try_get_cached_full_presentation_snapshot_in_sequence, AppState,
+    all_rows_fresh, has_fresh_full_repair,
+    read_cached_full_presentation_snapshot_in_sequence_with_prefetched,
+    read_presentation_snapshot_in_sequence, repair_rows_beside, strip_snapshot_icons_to_refs,
+    AppState, LIST_REPAIR_WAIT,
 };
 use crate::storage::open_gxserver_database;
 
@@ -341,32 +341,17 @@ async fn capture_stamp_async(
     .await
 }
 
-fn check_repairs_only_blocking(state: &AppState) -> bool {
+fn check_repairs_only_blocking(state: &Arc<AppState>) -> bool {
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return true;
     };
     if has_fresh_full_repair(&db) {
         return false;
     }
-    let server_id = state.metadata.server_id.as_str();
-    let repository = DomainRepository::new(&db, server_id);
-    let Ok(revision_before) = crate::presentation::read_presentation_revision(&db) else {
-        return true;
-    };
-    let clean_before = (db.is_autocommit() && crate::domain::sessions_active_writers() == 0)
-        .then_some((crate::domain::sessions_write_generation(), revision_before));
-    let Ok(sessions) = repository.list_presentation_sessions() else {
-        return true;
-    };
-    run_due_full_repair_passes(
-        state,
-        &db,
-        &repository,
-        &sessions,
-        "sessions-list-stream-repair-check",
-        clean_before,
-    )
-    .unwrap_or(true)
+    drop(db);
+    // Repairs that still run count as no change: what they write changes the stamp.
+    repair_rows_beside(state, "sessions-list-stream-repair-check", LIST_REPAIR_WAIT)
+        .unwrap_or(false)
 }
 
 async fn check_repairs_and_capture_stamp(
@@ -605,7 +590,7 @@ fn has_clock_dependent_rows(
 }
 
 fn build_in_process_blocking(
-    state: &AppState,
+    state: &Arc<AppState>,
     shape: SummaryShape,
 ) -> Option<InProcessSummaryBuild> {
     let db = open_gxserver_database(&state.paths).ok()?;
@@ -620,56 +605,19 @@ fn build_in_process_blocking(
 
     // 1. Live (non-stopped) sessions, mirroring `/api/listSessions { includeStopped: false }`.
     let mut sessions = repository.list_sessions_excluding_stopped(None).ok()?;
-    let live_repaired =
-        run_due_repair_passes(state, &db, &repository, &sessions, "sessions-list-stream").ok()?;
-    if live_repaired {
+    let repaired = has_fresh_full_repair(&db) && all_rows_fresh(&db, &sessions);
+    if !repaired
+        && repair_rows_beside(state, "sessions-list-stream", LIST_REPAIR_WAIT) == Some(true)
+    {
         sessions = repository.list_sessions_excluding_stopped(None).ok()?;
     }
 
     // 2. Shared full presentation snapshot (reusing the in-process cache populated by desktop WS,
     // HTTP `/api/readPresentationSnapshot`, and other `sessionsList` stream shapes).
-    let cached = if has_fresh_full_repair(&db) {
-        try_get_cached_full_presentation_snapshot_in_sequence(state, &db, server_id)
-            .ok()?
-            .filter(|cached| all_snapshot_sessions_fresh(&db, &cached.snapshot(false)))
-    } else {
-        None
-    };
-    let cached = match cached {
-        Some(cached) => cached,
-        None => {
-            let revision_before = crate::presentation::read_presentation_revision(&db).ok()?;
-            let clean_before = (db.is_autocommit()
-                && crate::domain::sessions_active_writers() == 0)
-                .then_some((crate::domain::sessions_write_generation(), revision_before));
-            let data_version_before = read_db_data_version(&db);
-            let total_changes_before = db.total_changes();
-            let presentation_sessions = repository.list_presentation_sessions().ok()?;
-            let sessions_changed = run_due_full_repair_passes(
-                state,
-                &db,
-                &repository,
-                &presentation_sessions,
-                "sessions-list-stream",
-                clean_before,
-            )
-            .ok()?;
-            if sessions_changed {
-                sessions = repository.list_sessions_excluding_stopped(None).ok()?;
-            }
-            let prefetched = (!sessions_changed && db.total_changes() == total_changes_before)
-                .then_some((
-                    revision_before,
-                    data_version_before,
-                    total_changes_before,
-                    presentation_sessions,
-                ));
-            read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
-                state, &db, server_id, prefetched,
-            )
-            .ok()?
-        }
-    };
+    let cached = read_cached_full_presentation_snapshot_in_sequence_with_prefetched(
+        state, &db, server_id, None,
+    )
+    .ok()?;
 
     let base_snapshot = if shape.icon_refs {
         cached.http_icon_refs_snapshot()
