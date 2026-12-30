@@ -175,19 +175,29 @@ pub(crate) fn write(db: &Connection, value: &Registry) -> Result<(), DomainState
         db.execute("INSERT INTO metadata (key,value,updatedAt) VALUES (?1,?2,?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updatedAt=excluded.updatedAt",rusqlite::params![key,serde_json::to_string(part).map_err(error)?,chrono::Utc::now().to_rfc3339()]).map_err(error)?;
         Ok(())
     };
-    save(KEY, &others)?;
-    let kept = db
-        .query_row(
-            "SELECT 1 FROM metadata WHERE key=?1",
-            [GROK_KEY],
-            |_| Ok(()),
-        )
-        .optional()
-        .map_err(error)?
-        .is_some();
-    if kept || holds_anything(&grok) {
-        save(GROK_KEY, &grok)?;
+    // A record that can't be read (a newer Ghostex's) is left alone, never emptied.
+    let kept = match stored(db, GROK_KEY) {
+        Ok(kept) => kept.is_some(),
+        Err(_) if holds_anything(&grok) => {
+            return Err(DomainStateError::bad_request(
+                "Ghostex can't read the Grok accounts saved on this computer. Update Ghostex, then try again.",
+            ));
+        }
+        Err(_) => false,
+    };
+    // Both or neither.
+    db.execute_batch("SAVEPOINT agent_accounts")
+        .map_err(error)?;
+    let saved = save(KEY, &others).and_then(|()| {
+        if kept || holds_anything(&grok) {
+            save(GROK_KEY, &grok)?;
+        }
+        db.execute_batch("RELEASE agent_accounts").map_err(error)
+    });
+    if saved.is_err() {
+        let _ = db.execute_batch("ROLLBACK TO agent_accounts; RELEASE agent_accounts");
     }
+    saved?;
     // A failed save must leave discovery and switching on the last committed preference.
     remember_user_disabled(value);
     Ok(())
@@ -279,5 +289,31 @@ mod tests {
         registry.removed_accounts.clear();
         write(&db, &registry).unwrap();
         assert_eq!(read(&db).unwrap().accounts.len(), 1);
+    }
+
+    #[test]
+    fn a_grok_record_that_cannot_be_read_is_left_alone() {
+        let db = db();
+        db.execute(
+            "INSERT INTO metadata VALUES (?1, 'from a newer Ghostex', '')",
+            [GROK_KEY],
+        )
+        .unwrap();
+        let mut registry = Registry::default();
+        registry
+            .accounts
+            .push(account(Provider::Claude, "claude-a"));
+        write(&db, &registry).unwrap();
+        assert_eq!(read(&db).unwrap().accounts.len(), 1);
+        registry.accounts.push(account(Provider::Grok, "grok_b"));
+        assert!(write(&db, &registry).is_err());
+        let raw: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key=?1",
+                [GROK_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(raw, "from a newer Ghostex");
     }
 }

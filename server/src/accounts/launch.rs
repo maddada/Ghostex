@@ -311,11 +311,8 @@ pub(crate) fn session_uses_own_login(provider: Provider, session: &Value) -> boo
 pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, DomainStateError> {
     validate_identity(home, account)?;
     if account.provider == Provider::Grok {
-        let folder = super::grok_homes::native_folder(&account.selector).ok_or_else(|| {
-            DomainStateError::bad_request(
-                "This Grok account's folder is gone. Sign in to it again in Settings > Accounts.",
-            )
-        })?;
+        let folder = super::grok_homes::native_folder(&account.selector)
+            .map_err(DomainStateError::bad_request)?;
         return Ok(format!(
             "{}{}",
             super::grok_homes::command_prefix(&folder),

@@ -878,9 +878,12 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
     at + 1
 }
 
-/// The folder a Native Grok chat's account runs in: `None` for a chat on no account, `Some(None)`
-/// when the account's folder is not on this computer.
-fn grok_account_folder(family: &str, profile: &AcpLaunchProfile) -> Option<Option<String>> {
+/// The folder a Native Grok chat's account runs in, or why it can't run there: `None` for a chat
+/// on no account.
+pub(super) fn grok_account_folder(
+    family: &str,
+    profile: &AcpLaunchProfile,
+) -> Option<Result<String, String>> {
     let wrapper = profile
         .account_wrapper
         .as_ref()
@@ -1328,7 +1331,7 @@ pub fn build_acp_server_argv(
     let mut envs: Vec<(String, String)> = Vec::new();
     // An account whose folder is gone starts nothing, rather than another account.
     if let Some(folder) = grok_account_folder(spec.family, profile) {
-        envs.push(("GROK_HOME".to_string(), folder?));
+        envs.push(("GROK_HOME".to_string(), folder.ok()?));
     }
     if spec.family == "claude" {
         envs.push((
@@ -1716,7 +1719,8 @@ pub fn build_cli_switch_argv_with_options(
         });
 
     let mut envs: Vec<(String, String)> = Vec::new();
-    if let Some(Some(folder)) = grok_account_folder(spec.family, profile) {
+    // One that can't run was refused in words by the caller (host/entry.rs).
+    if let Some(Ok(folder)) = grok_account_folder(spec.family, profile) {
         envs.push(("GROK_HOME".to_string(), folder));
     }
     if wrapper.is_none() {

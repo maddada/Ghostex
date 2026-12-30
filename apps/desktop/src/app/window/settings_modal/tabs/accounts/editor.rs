@@ -1232,7 +1232,7 @@ impl AccountsTab {
                                 )
                             } else if account.provider() == "grok" && account.selector() != "1" {
                                 format!(
-                                    "{effect} Its sign-in is deleted from {}, its history stays.",
+                                    "{effect} Its sign-in is deleted from {}, so a chat still running on it stops answering. The history stays.",
                                     computer.as_deref().unwrap_or("this computer")
                                 )
                             } else {
