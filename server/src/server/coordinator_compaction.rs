@@ -801,12 +801,13 @@ impl CoordinatorCompactionTracker {
                 entry.holding = true;
                 set_gate_holding(key, true);
             } else if let Some(entry) = self.entries.get_mut(key) {
-                if std::mem::take(&mut entry.user_first)
-                    && entry.holding
-                    && matches!(entry.phase, CompactPhase::Idle { .. })
-                {
-                    finish_release(key, entry);
-                }
+                stop_holding_for_the_user(key, entry);
+            }
+        }
+        // A session that is no coordinator any more, but still leads others, keeps its entry.
+        for (key, entry) in &mut self.entries {
+            if entry.user_first && !coordinators.iter().any(|record| record.key == *key) {
+                stop_holding_for_the_user(key, entry);
             }
         }
     }
@@ -975,6 +976,15 @@ impl CoordinatorCompactionTracker {
                 finish_release(coordinator, entry);
             }
         }
+    }
+}
+
+fn stop_holding_for_the_user(key: &SessionKey, entry: &mut CoordinatorCompactEntry) {
+    if std::mem::take(&mut entry.user_first)
+        && entry.holding
+        && matches!(entry.phase, CompactPhase::Idle { .. })
+    {
+        finish_release(key, entry);
     }
 }
 
