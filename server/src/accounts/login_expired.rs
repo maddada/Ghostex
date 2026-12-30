@@ -893,11 +893,8 @@ struct HoldReleaseGuard {
 impl HoldReleaseGuard {
     fn claim(key: impl Into<String>) -> Option<Self> {
         let key = key.into();
-        RELEASING_HOLDS
-            .lock()
-            .ok()?
-            .insert(key.clone())
-            .then_some(Self { key })
+        let inserted = RELEASING_HOLDS.lock().ok()?.insert(key.clone());
+        inserted.then(|| Self { key })
     }
 }
 
@@ -1666,5 +1663,19 @@ mod tests {
             decide(&read_transcript(&working), i64::MIN, marked, None, false),
             Some(Change::Clear)
         );
+    }
+
+    #[test]
+    fn hold_release_guard_refuses_duplicate_claim_without_deadlock_and_releases_on_drop() {
+        let key = format!("test-guard-{}", uuid::Uuid::new_v4());
+        let first = HoldReleaseGuard::claim(key.clone()).expect("first claim succeeds");
+        assert!(
+            HoldReleaseGuard::claim(key.clone()).is_none(),
+            "second claim while held must return None without deadlocking"
+        );
+        drop(first);
+        let second =
+            HoldReleaseGuard::claim(key).expect("claim succeeds again after first guard drops");
+        drop(second);
     }
 }

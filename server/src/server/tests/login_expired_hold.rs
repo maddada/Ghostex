@@ -144,7 +144,11 @@ struct RestartableHost {
 
 impl RestartableHost {
     fn open(state: Arc<AppState>, project: &str, session: &str) -> Self {
-        Self::open_with_events(state, project, session, None)
+        Self::open_configured(state, project, session, None, false)
+    }
+
+    fn open_busy(state: Arc<AppState>, project: &str, session: &str) -> Self {
+        Self::open_configured(state, project, session, None, true)
     }
 
     fn open_with_events(
@@ -153,12 +157,28 @@ impl RestartableHost {
         session: &str,
         events: Option<(String, Arc<StdMutex<Vec<String>>>)>,
     ) -> Self {
+        Self::open_configured(state, project, session, events, false)
+    }
+
+    fn open_configured(
+        state: Arc<AppState>,
+        project: &str,
+        session: &str,
+        events: Option<(String, Arc<StdMutex<Vec<String>>>)>,
+        working: bool,
+    ) -> Self {
         let old_taken = Arc::new(StdMutex::new(Vec::new()));
         let new_taken = Arc::new(StdMutex::new(Vec::new()));
         let sleeps = Arc::new(AtomicUsize::new(0));
         let wakes = Arc::new(AtomicUsize::new(0));
-        let old_host =
-            Self::spawn_host(state.clone(), project, session, "i-old", old_taken.clone());
+        let old_host = Self::spawn_host(
+            state.clone(),
+            project,
+            session,
+            "i-old",
+            old_taken.clone(),
+            working,
+        );
         let holder = Arc::new(StdMutex::new(Some(old_host)));
         let hook_holder = holder.clone();
         let hook_sleeps = sleeps.clone();
@@ -207,6 +227,7 @@ impl RestartableHost {
                     &sid,
                     &format!("i-new-{n}"),
                     hook_new_taken.clone(),
+                    false,
                 );
                 if let Some(prev) = hook_holder.lock().unwrap().replace(fresh) {
                     prev.abort();
@@ -233,6 +254,7 @@ impl RestartableHost {
         session: &str,
         instance: &str,
         taken: Arc<StdMutex<Vec<String>>>,
+        working: bool,
     ) -> tokio::task::JoinHandle<()> {
         let reference = json!(format!(
             "{}:{}:{}",
@@ -260,7 +282,7 @@ impl RestartableHost {
                     let result = if command["kind"] == "state" {
                         json!({
                             "family": "claude",
-                            "working": false,
+                            "working": working,
                             "childExited": false,
                             "nativeSessionId": "x",
                         })
@@ -301,7 +323,7 @@ async fn hold_and_reconnect_sends_waiting_messages_once_in_order_across_restart(
     let chat = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:hold-1",
             "accountSlot": "1",
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -309,7 +331,7 @@ async fn hold_and_reconnect_sends_waiting_messages_once_in_order_across_restart(
     write_registry(
         &chat.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:hold-1",
             "1",
             Some(hold_at.to_rfc3339()),
             None,
@@ -353,7 +375,7 @@ async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat()
     let chat = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:rec-1",
             "accountSlot": "1",
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -376,7 +398,7 @@ async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat()
                         "nonCliMode": true,
                         "acpMode": true,
                         "acpFamily": "claude",
-                        "accountId": "claude:1",
+                        "accountId": "claude:rec-1",
                         "accountSlot": "1",
                         "accountRecovery": login_expired_hold(hold_at),
                     },
@@ -399,7 +421,7 @@ async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat()
                     "lifecycleState": "sleeping",
                     "runtimeSettings": {
                         "agentName": "claude",
-                        "accountId": "claude:1",
+                        "accountId": "claude:rec-1",
                         "accountSlot": "1",
                         "accountRecovery": login_expired_hold(hold_at),
                     },
@@ -417,7 +439,7 @@ async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat()
     write_registry(
         &chat.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:rec-1",
             "1",
             Some(hold_at.to_rfc3339()),
             None,
@@ -469,7 +491,7 @@ async fn recovery_pass_restarts_running_chats_together_and_frees_sleeping_chat()
         login_expired::signed_in(&chat.state, &db, Provider::Claude, "1").unwrap();
     }
     {
-        let _in_flight = crate::session_chat_account_sign_in::hold_sign_in_for_test("claude:1");
+        let _in_flight = crate::session_chat_account_sign_in::hold_sign_in_for_test("claude:rec-1");
         recovery::collect(&chat.state, false, None).unwrap();
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
@@ -554,7 +576,7 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
     let chat1 = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:card-1",
             "accountSlot": "1",
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -575,7 +597,7 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
                     "nonCliMode": true,
                     "acpMode": true,
                     "acpFamily": "claude",
-                    "accountId": "claude:1",
+                    "accountId": "claude:card-1",
                     "accountSlot": "1",
                     "accountRecovery": login_expired_hold(hold_at),
                 },
@@ -611,12 +633,12 @@ async fn card_sign_in_with_two_held_chats_restarts_both_and_skips_busy_chat() {
     );
     drop(db);
 
-    let account = saved_claude_account("claude:1", "1", None, Some(Utc::now().to_rfc3339()));
+    let account = saved_claude_account("claude:card-1", "1", None, Some(Utc::now().to_rfc3339()));
     write_registry(&chat1.state, vec![account.clone()], true);
 
     let host1 = RestartableHost::open(chat1.state.clone(), &chat1.project, &chat1.session);
     let host2 = RestartableHost::open(chat1.state.clone(), &chat1.project, &sid2);
-    let host3 = RestartableHost::open(chat1.state.clone(), &chat1.project, &sid3);
+    let host3 = RestartableHost::open_busy(chat1.state.clone(), &chat1.project, &sid3);
     chat1
         .until("hosts live", |_| {
             crate::acp::channel::live(&chat1.project, &chat1.session, "send").is_some()
@@ -685,7 +707,7 @@ async fn dead_login_or_older_confirmation_keeps_the_hold() {
     let chat = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:dead-1",
             "accountSlot": "1",
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -693,7 +715,7 @@ async fn dead_login_or_older_confirmation_keeps_the_hold() {
     write_registry(
         &chat.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:dead-1",
             "1",
             None,
             Some(older.clone()),
@@ -707,7 +729,7 @@ async fn dead_login_or_older_confirmation_keeps_the_hold() {
     write_registry(
         &chat.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:dead-1",
             "1",
             Some(newer.clone()),
             Some(older),
@@ -718,7 +740,7 @@ async fn dead_login_or_older_confirmation_keeps_the_hold() {
     assert_eq!(chat.runtime("/accountRecovery/status"), "needsAttention");
 
     // Disabled account must not be freed by a confirmation timestamp.
-    let mut disabled = saved_claude_account("claude:1", "1", None, Some(newer));
+    let mut disabled = saved_claude_account("claude:dead-1", "1", None, Some(newer));
     disabled.disabled = Some(DisabledAccount {
         reason: "Disabled".into(),
         at: hold_at.to_rfc3339(),
@@ -796,7 +818,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
         let chat = Chat::new(
             "claude",
             json!({
-                "accountId": "claude:1",
+                "accountId": "claude:other-1",
                 "accountRecovery": {
                     "status": "needsAttention",
                     "trigger": trigger,
@@ -807,7 +829,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
         write_registry(
             &chat.state,
             vec![saved_claude_account(
-                "claude:1",
+                "claude:other-1",
                 "1",
                 None,
                 Some(newer.clone()),
@@ -830,7 +852,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
     let stopped = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:other-1",
             "accountRecoverySuppressed": true,
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -838,7 +860,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
     write_registry(
         &stopped.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:other-1",
             "1",
             None,
             Some(newer.clone()),
@@ -855,7 +877,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
     let switching = Chat::new(
         "claude",
         json!({
-            "accountId": "claude:1",
+            "accountId": "claude:other-1",
             "accountSwitch": { "phase": "switching" },
             "accountRecovery": login_expired_hold(hold_at),
         }),
@@ -863,7 +885,7 @@ async fn other_triggers_stop_active_switch_and_removed_account_are_not_cleared()
     write_registry(
         &switching.state,
         vec![saved_claude_account(
-            "claude:1",
+            "claude:other-1",
             "1",
             None,
             Some(newer.clone()),
