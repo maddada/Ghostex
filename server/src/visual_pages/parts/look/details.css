@@ -1,1 +1,2 @@
-.gx-p-details{border-top:1px solid var(--gx-line);padding-top:10px;min-width:0}.gx-p-details>summary{cursor:pointer;color:var(--gx-accent);font-weight:600}.gx-p-details>:not(summary){margin:10px 0 0}
+/* CDXC:LivePages 2026-12-30 DECISION: User: "we need the details to not have a bar above it so it can be used by agents". No line above it, so it can stand below anything, also inside a question. */
+.gx-p-details{min-width:0}.gx-p-details>summary{cursor:pointer;width:fit-content;max-width:100%;padding:4px 0;color:var(--gx-accent);font-weight:600}.gx-p-details>:not(summary){margin:10px 0 0}

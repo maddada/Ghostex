@@ -138,6 +138,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
+pub use parts::guide::answer as parts_guide;
 pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};

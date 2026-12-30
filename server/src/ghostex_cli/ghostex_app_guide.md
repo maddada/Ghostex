@@ -11,7 +11,7 @@ has it on in Settings > Extensions.
 
 ### Skeleton
 
-Start from the Live page skeleton and layout (`ghostex visual guide pages`:
+Start from the Live page skeleton and layout (`ghostex visual guide pages html`:
 the v2 marker, `<gx-page>`, the theme variables, phones and large text), and
 add the app's own head tags:
 

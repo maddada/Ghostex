@@ -9,6 +9,10 @@ use super::{all, find, unknown};
 const START: &str = r#"Ready-made parts for a Live page. Write a list of parts, Ghostex draws them:
 right on phones and computers, in dark and light, with nothing to check.
 
+Write for the person who reads it: what they will see, what changes for them,
+what each choice costs. No files, functions, commands or ids, unless they asked
+for something technical; a technical fact that matters goes into "details".
+
   {"title": "Sidebar: where the pin goes", "area": "Sidebar",
    "summary": "One sentence.", "chips": ["1 question"],
    "parts": [{"text": "…"}, {"gallery": ["a.png", "b.png"]},
@@ -18,7 +22,11 @@ right on phones and computers, in dark and light, with nothing to check.
   ghostex show page.json                  Builds the page and publishes it
 
 Texts are Markdown on one line. Files are paths beside the JSON file, or full
-paths. Pictures and videos stay outside the page, so use as many as you need."#;
+paths. Pictures and videos stay outside the page, so use as many as you need.
+Beside any part in the list: "caption" (a line below it) and "wide": true
+(wider than the text), as in {"table": {…}, "wide": true}.
+Fold what only some want: "details" is a part, and a field of cards, steps,
+questions, their choices and items."#;
 
 const END: &str =
     "\nFor anything the list doesn't have, draw it yourself in a canvas. Look at the page
@@ -26,7 +34,7 @@ const END: &str =
 when your own drawing in it is hard to get right.";
 
 /// The answer to `ghostex visual parts [name…]`.
-pub(crate) fn answer(names: &[String]) -> Result<String, String> {
+pub fn answer(names: &[String]) -> Result<String, String> {
     if names.is_empty() {
         return Ok(list());
     }

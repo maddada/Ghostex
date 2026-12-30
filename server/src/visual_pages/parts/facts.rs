@@ -3,7 +3,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    attr, esc, field, field_lines, line, list, need, rows_of, script_json, word, Draw, Drawn, Part,
+    attr, esc, field, field_lines, line, list, need, rows_of, script_json, tag, word, Draw, Drawn,
+    Part, TAG_CSS, THUMB_CSS, THUMB_JS,
 };
 
 pub(super) const PARTS: &[Part] = &[
@@ -11,9 +12,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "table",
         group: "Facts",
         what: "Rows and columns to look things up in.",
-        fields: "\"columns\" (a list of texts) and \"rows\" (a list of lists, as long as the columns; Markdown).",
-        example: r#"{"columns": ["Phone", "Before", "Now"], "rows": [["Pixel 11", "Lost the text", "Keeps it"], ["iPhone 18", "Kept it", "Keeps it"]]}"#,
-        css: &[],
+        fields: "\"columns\" (a list of texts) and \"rows\" (a list of lists, as long as the columns; Markdown). A cell can be {\"text\", \"tone\"}: a word in a frame, coloured by its tone \"good\", \"warn\" or \"bad\".",
+        example: r#"{"columns": ["Phone", "Before", "Now"], "rows": [["Pixel 11", {"text": "Lost the text", "tone": "bad"}, "Keeps it"], ["iPhone 18", "Kept it", "Keeps it"]]}"#,
+        css: &[TAG_CSS],
         js: &[],
         draw: table,
     },
@@ -21,9 +22,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "numbers",
         group: "Facts",
         what: "Two to six figures side by side.",
-        fields: "A list of [label, value]. Keep a value to one to three words.",
+        fields: "A list of [label, value], or of {\"label\", \"value\", \"note\" (a small line below)}. Keep a value to one to three words.",
         example: r#"[["Notes checked", "1,240"], ["Lost before", "38"], ["Lost now", "0"]]"#,
-        css: &[],
+        css: &[include_str!("look/numbers.css")],
         js: &[],
         draw: numbers,
     },
@@ -31,9 +32,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "comparison",
         group: "Facts",
         what: "Two to four things compared row by row. On a phone each one gets its own block.",
-        fields: "\"columns\" (the things), \"rows\" (a list of [what is compared, [one text for each column]]) and \"best\" (the name of the column you recommend).",
+        fields: "\"columns\" (the things), \"rows\" (a list of [what is compared, [one text for each column]], a cell as in \"table\") and \"best\" (the name of the column you recommend).",
         example: r#"{"columns": ["This computer", "Online", "Both"], "best": "Both", "rows": [["Price a month", ["Nothing", "3 €", "3 €"]], ["If the computer breaks", ["Lost", "Safe", "Safe"]]]}"#,
-        css: &[include_str!("look/comparison.css")],
+        css: &[include_str!("look/comparison.css"), TAG_CSS],
         js: &[],
         draw: comparison,
     },
@@ -106,10 +107,15 @@ fn cells(row: &Value, columns: usize, part: &str) -> Result<Vec<String>, String>
         .ok_or_else(|| {
             format!("\"rows\" of the {part}: each row needs {columns} texts, one for each column.")
         })?;
-    Ok(row
-        .iter()
-        .map(|cell| word(cell).map(|text| line(&text)).unwrap_or_default())
-        .collect())
+    row.iter()
+        .map(|cell| match cell {
+            Value::Object(_) => tag(
+                &need(cell, "text", "the words in the cell")?,
+                field(cell, "tone").as_deref(),
+            ),
+            _ => Ok(word(cell).map(|text| line(&text)).unwrap_or_default()),
+        })
+        .collect()
 }
 
 fn table(_: &mut Draw, value: &Value) -> Drawn {
@@ -134,17 +140,26 @@ fn table(_: &mut Draw, value: &Value) -> Drawn {
 }
 
 fn numbers(_: &mut Draw, value: &Value) -> Drawn {
-    let numbers = rows_of::<2>(value, "numbers")?;
+    let mut html = String::new();
+    for one in list(value, "numbers")? {
+        let (label, number, note) = match one.as_array() {
+            Some(pair) if pair.len() == 2 => (word(&pair[0]), word(&pair[1]), None),
+            Some(_) => return Err("\"numbers\": each entry is [label, value].".to_string()),
+            None => (field(one, "label"), field(one, "value"), field(one, "note")),
+        };
+        let (Some(label), Some(number)) = (label, number) else {
+            return Err("\"numbers\": each entry needs a label and a value.".to_string());
+        };
+        html.push_str(&format!(
+            "<div class=\"gx-stat\"><small>{}</small><b>{}</b>{}</div>",
+            esc(&label),
+            esc(&number),
+            note.map(|note| format!("<span class=\"gx-p-aside\">{}</span>", esc(&note)))
+                .unwrap_or_default()
+        ));
+    }
     Ok(format!(
-        "<div class=\"gx-stats\" style=\"--gx-stat-min:130px\">{}</div>",
-        numbers
-            .iter()
-            .map(|[label, number]| format!(
-                "<div class=\"gx-stat\"><small>{}</small><b>{}</b></div>",
-                esc(label),
-                esc(number)
-            ))
-            .collect::<String>()
+        "<div class=\"gx-stats\" style=\"--gx-stat-min:130px\">{html}</div>"
     ))
 }
 
@@ -335,7 +350,7 @@ fn code_change(_: &mut Draw, value: &Value) -> Drawn {
         html.push_str(&format!("<code{class}>{}</code>", esc(rest)));
     }
     Ok(format!(
-        "<div class=\"gx-diff\">{file}<div data-gx-thumb>{html}</div></div>"
+        "<div class=\"gx-diff\">{file}<div data-gx-hair>{html}</div></div>"
     ))
 }
 

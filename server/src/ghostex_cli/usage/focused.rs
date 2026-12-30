@@ -736,10 +736,8 @@ Usage:
 
 Guide:
   `gx visual guide pages` (or visuals, forms) prints the whole guide to that
-  kind: what to write, the layout, the look, how to check and publish it.
-  Read it once per conversation before you make one; it always matches this
-  Ghostex. `gx visual guide example` prints a complete Live page to copy the
-  shape of. `gx visual parts` lists the ready-made parts of a Live page
+  kind. Read it once per conversation before you make one; it always matches
+  this Ghostex. `gx visual parts` lists the ready-made parts of a Live page
   (galleries, graphs, mockups, choices), and `gx visual build` or `gx show`
   makes the page from a short JSON list of them, right on every screen.
 

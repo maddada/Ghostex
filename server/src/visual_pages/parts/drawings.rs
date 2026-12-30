@@ -11,11 +11,12 @@ use serde_json::{json, Value};
 
 use super::{
     attr, esc, field, field_lines, flag, line, list, need, pictures::banded, script_json, Draw,
-    Drawn, Part,
+    Drawn, Part, THUMB_CSS, THUMB_JS,
 };
 
 const CANVAS_CSS: &str = include_str!("look/canvas.css");
 const CANVAS_JS: &str = include_str!("look/canvas.js");
+const TRY_CSS: &str = include_str!("look/tryit.css");
 /// What every drawing has inside its frame: its size told to the page, and presses without a script.
 const INSIDE: &str = concat!(
     include_str!("look/canvas_inside.html"),
@@ -27,7 +28,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "canvas",
         group: "Drawings",
         what: "Your own drawing: a mockup, a diagram, a graph of a special kind. It can't break the page, and a wide one scrolls or shrinks.",
-        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text) and \"min\" (the width in pixels it needs at least).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
+        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text), \"min\" (the width in pixels it needs at least), \"height\" (pixels: a taller drawing scrolls inside then, such as a whole website), \"theme\" (\"dark\" or \"light\" whatever the page is, or \"both\": one below the other) and \"switches\" (as in \"try\": the reader's switches above it).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
         example: r#"{"name": "The new list", "html": "<style>.row{padding:10px 14px;border:1px solid #8886;border-radius:10px;width:420px}</style><div class=\"row\">Fix the login bug</div>"}"#,
         css: &[CANVAS_CSS, THUMB_CSS],
         js: &[THUMB_JS, CANVAS_JS, include_str!("look/tryit.js")],
@@ -39,7 +40,7 @@ pub(super) const PARTS: &[Part] = &[
         what: "One card or drawing to try out, on a computer and a phone side by side, with switches that change both.",
         fields: "\"switches\" (a list of {\"name\", \"values\", \"clears\"}: the reader's switches above it; \"clears\" lists what goes back to nothing when one is pressed) and \"parts\" (or \"html\", as in \"canvas\"). \"screens\": [\"phone\"] or [\"computer\"] shows only one.\nA part here can have \"when\" beside it: {\"text\": \"Hallo\", \"when\": \"Language=Deutsch\"}. An \"item\" can have \"buttons\", \"says\" and \"fold\" here (`ghostex visual parts item`). A question in it is only shown, never sent: ask below it.",
         example: r#"{"switches": [{"name": "Language", "values": ["English", "Deutsch"]}], "parts": [{"text": "The page is ready.", "when": "Language=English"}, {"text": "Die Seite ist fertig.", "when": "Language=Deutsch"}]}"#,
-        css: &[CANVAS_CSS, THUMB_CSS, include_str!("look/tryit.css")],
+        css: &[CANVAS_CSS, THUMB_CSS, TRY_CSS],
         js: &[THUMB_JS, CANVAS_JS, include_str!("look/tryit.js")],
         draw: try_it,
     },
@@ -75,10 +76,8 @@ pub(super) const PARTS: &[Part] = &[
     },
 ];
 
-fn frame(name: &str, label: &str, min: Option<u64>, inside: Option<&str>) -> String {
-    let min = min
-        .map(|min| format!(" data-min=\"{min}\""))
-        .unwrap_or_default();
+/// `own` is what a drawing asked for by itself: its least width, its height, its look.
+fn frame(name: &str, label: &str, own: &str, inside: Option<&str>) -> String {
     let document = inside
         .map(|markup| {
             format!(
@@ -90,7 +89,7 @@ fn frame(name: &str, label: &str, min: Option<u64>, inside: Option<&str>) -> Str
         })
         .unwrap_or_default();
     format!(
-        "<div class=\"gx-canvas\" data-name=\"{}\"{min} data-gx-no-pick><div class=\"gx-canvas-view\"><iframe title=\"{}\" sandbox=\"allow-scripts\"{document}></iframe></div></div>",
+        "<div class=\"gx-canvas\" data-name=\"{}\"{own} data-gx-no-pick><div class=\"gx-canvas-view\"><iframe title=\"{}\" sandbox=\"allow-scripts\"{document}></iframe></div></div>",
         attr(name),
         attr(label)
     )
@@ -104,19 +103,46 @@ pub(super) fn canvas(draw: &mut Draw, value: &Value) -> Drawn {
     )?)?;
     let name = field(value, "name").unwrap_or_default();
     let label = if name.is_empty() { "Drawing" } else { &name };
-    let min = value
-        .get("min")
-        .and_then(Value::as_u64)
-        .map(|min| min.min(8000));
-    Ok(banded(value, frame(&name, label, min, Some(&markup))))
+    let mut own = String::new();
+    for (key, most) in [("min", 8000), ("height", 4000)] {
+        if let Some(size) = value.get(key) {
+            let size = size
+                .as_u64()
+                .ok_or_else(|| format!("\"{key}\" is a number of pixels."))?;
+            own.push_str(&format!(" data-{key}=\"{}\"", size.min(most)));
+        }
+    }
+    let looks: &[&str] = match field(value, "theme").as_deref() {
+        None => &[""],
+        Some("dark") => &[" data-theme=\"dark\""],
+        Some("light") => &[" data-theme=\"light\""],
+        Some("both") => &[" data-theme=\"dark\"", " data-theme=\"light\""],
+        Some(_) => return Err("\"theme\" is \"dark\", \"light\" or \"both\".".to_string()),
+    };
+    let frames = looks
+        .iter()
+        .enumerate()
+        .map(|(at, look)| {
+            let name = if at == 0 { name.as_str() } else { "" };
+            frame(name, label, &format!("{own}{look}"), Some(&markup))
+        })
+        .collect::<String>();
+    let switches = switches(value)?;
+    // Drawings that share one state, and the switches that change it, stand in one frame (look/tryit.js).
+    let html = if looks.len() > 1 || !switches.is_empty() {
+        draw.style(TRY_CSS);
+        format!(
+            "<div class=\"gx-try gx-p-set\" data-switches=\"{}\" data-gx-no-pick>{frames}</div>",
+            attr(&Value::Array(switches).to_string())
+        )
+    } else {
+        frames
+    };
+    Ok(banded(value, html))
 }
 
-/// The drawing itself is put together in the reader's browser (look/tryit.js), from the page's own
-/// styles: a copy of them in each frame would make the page several times as large.
-fn try_it(draw: &mut Draw, value: &Value) -> Drawn {
-    if draw.shown {
-        return Err("a \"try\" can't be inside another one.".to_string());
-    }
+/// The reader's switches above a drawing.
+pub(super) fn switches(value: &Value) -> Result<Vec<Value>, String> {
     let mut switches = Vec::new();
     for switch in value
         .get("switches")
@@ -134,6 +160,29 @@ fn try_it(draw: &mut Draw, value: &Value) -> Drawn {
             "clears": field_lines(switch, "clears"),
         }));
     }
+    Ok(switches)
+}
+
+/// What a row of cards needs for switches above it that change every drawing in them.
+pub(super) fn switched(draw: &mut Draw, value: &Value) -> Drawn {
+    let switches = switches(value)?;
+    if switches.is_empty() {
+        return Ok(String::new());
+    }
+    draw.style(TRY_CSS);
+    Ok(format!(
+        " class=\"gx-try\" data-switches=\"{}\"",
+        attr(&Value::Array(switches).to_string())
+    ))
+}
+
+/// The drawing itself is put together in the reader's browser (look/tryit.js), from the page's own
+/// styles: a copy of them in each frame would make the page several times as large.
+fn try_it(draw: &mut Draw, value: &Value) -> Drawn {
+    if draw.shown {
+        return Err("a \"try\" can't be inside another one.".to_string());
+    }
+    let switches = switches(value)?;
     let screens = match field_lines(value, "screens") {
         screens if screens.is_empty() => vec!["computer".to_string(), "phone".to_string()],
         screens => screens,
@@ -161,7 +210,7 @@ fn try_it(draw: &mut Draw, value: &Value) -> Drawn {
         if screens.iter().any(|shown| shown == screen) {
             frames.push_str(&format!(
                 "<div class=\"gx-try-{screen}\"><p>{name}</p><div>{}</div></div>",
-                frame("", &format!("On a {screen}"), None, None)
+                frame("", &format!("On a {screen}"), "", None)
             ));
         }
     }
@@ -179,7 +228,7 @@ fn flow(_: &mut Draw, value: &Value) -> Drawn {
         return Err("\"flow\" has two to eight steps.".to_string());
     }
     Ok(format!(
-        "<div class=\"gx-flow\" data-gx-thumb tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
+        "<div class=\"gx-flow\" data-gx-hair tabindex=\"0\" role=\"group\" aria-label=\"Steps\">{}</div>",
         steps
             .iter()
             .map(|[name, text]| format!("<div><b>{}</b>{}</div>", esc(name), line(text)))

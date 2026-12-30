@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{attr, choices, esc, field, line, need, rows_of, words, Draw, Drawn, Part};
+use super::{attr, choices, esc, field, line, need, rows_of, words, Draw, Drawn, Part, REPLY_JS};
 
 const PERSON_CSS: &str = include_str!("look/person.css");
 
@@ -21,7 +21,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "item",
         group: "Triage",
         what: "One report, pull request or finding as a card, with its question. One card for each.",
-        fields: "\"title\", \"what\" (what happens, a text or a list), \"from\" (as in \"person\"), \"when\" (a small line: number, date, version; Markdown), \"points\" (bullets), \"recommend\" (your recommendation), \"parts\" (more parts, such as a reply) and \"question\" (as in \"question\").\nInside a \"try\" it can also have \"buttons\" ([{\"name\", \"go\": \"page=asked\", \"when\": \"page=\", \"main\": true}]), \"says\" ([{\"text\", \"when\": \"page=asked\", \"is\": \"sent\", \"working\" or \"finished\", \"after\": \"5 page=ready\"}]) and \"fold\" ({\"when\": \"sent=yes\", \"says\": \"Sent\", \"name\": \"Change\", \"go\": \"sent=\"}: the card becomes one line then).",
+        fields: "\"title\", \"what\" (what happens, a text or a list), \"from\" (as in \"person\"), \"when\" (a small line: number, date, version; Markdown), \"points\" (bullets), \"recommend\" (your recommendation), \"parts\" (more parts, such as a reply), \"details\" (folded: what only some readers want) and \"question\" (as in \"question\").\nInside a \"try\" it can also have \"buttons\" ([{\"name\", \"go\": \"page=asked\", \"when\": \"page=\", \"main\": true}]), \"says\" ([{\"text\", \"when\": \"page=asked\", \"is\": \"sent\", \"working\" or \"finished\", \"after\": \"5 page=ready\"}]) and \"fold\" ({\"when\": \"sent=yes\", \"says\": \"Sent\", \"name\": \"Change\", \"go\": \"sent=\"}: the card becomes one line then).",
         example: r#"{"from": {"name": "Lena Hart", "login": "lenawrites", "is": "First-time reporter"}, "when": "Opened yesterday, 21:40", "title": "A note is gone after you turn the phone", "what": "The page came back empty.", "recommend": "Post the reply and repair it.", "question": {"ask": "Post the reply and repair it?", "choices": [{"title": "Post it and repair it", "recommended": true}, {"title": "Leave it for now"}]}}"#,
         css: &[PERSON_CSS, include_str!("look/item.css")],
         js: &[],
@@ -31,10 +31,10 @@ pub(super) const PARTS: &[Part] = &[
         name: "reply",
         group: "Triage",
         what: "The words you would send, set apart from your own.",
-        fields: "One text, or {\"text\", \"name\"} (the name is \"The reply\" when you leave it out).",
+        fields: "One text, or {\"text\", \"name\"} (the name is \"The reply\" when you leave it out). Above a question it gets a \"Change it\" button by itself, which puts the words into that question's note.",
         example: r#""Thank you, Lena. We found the cause: the page was drawn again without its text.""#,
         css: &[include_str!("look/reply.css")],
-        js: &[],
+        js: &[REPLY_JS],
         draw: reply,
     },
     Part {
@@ -102,13 +102,16 @@ fn item(draw: &mut Draw, value: &Value) -> Drawn {
         html.push_str(&format!("<p>{}</p>", line(&text)));
     }
     if let Some(points) = value.get("points") {
-        html.push_str(&words::bullets(points)?);
+        html.push_str(&words::bullets(draw, points)?);
     }
     if let Some(recommend) = field(value, "recommend") {
         html.push_str(&format!(
             "<p><b>Recommendation</b> · {}</p>",
             line(&recommend)
         ));
+    }
+    if let Some(details) = value.get("details") {
+        html.push_str(&draw.folded("Details", details, false)?);
     }
     if let Some(parts) = value.get("parts") {
         html.push_str(&draw.parts(parts)?);
@@ -203,12 +206,18 @@ fn foot(value: &Value) -> Drawn {
     ))
 }
 
-fn reply(_: &mut Draw, value: &Value) -> Drawn {
+fn reply(draw: &mut Draw, value: &Value) -> Drawn {
     let text =
         super::word(value).map_or_else(|| need(value, "text", "the words of the reply"), Ok)?;
     let name = field(value, "name").unwrap_or_else(|| "The reply".to_string());
+    // Shown once there is a question's note to put the words into (look/reply.js).
+    let change = if draw.shown {
+        ""
+    } else {
+        "<button type=\"button\" class=\"gx-button gx-p-change\" hidden>Change it</button>"
+    };
     Ok(format!(
-        "<div class=\"gx-p-reply\"><div><b>{}</b></div>{}</div>",
+        "<div class=\"gx-p-reply\"><div><b>{}</b>{change}</div><div class=\"gx-p-said\">{}</div></div>",
         esc(&name),
         super::super::block_markdown(&text)
     ))

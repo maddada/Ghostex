@@ -214,7 +214,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if is_worker_thread && !page.current_layout {
             return Err(CliError::Other(
-                "Refused: worker Live pages must use the Ghostex v2 page kit (`<meta name=\"ghostex-page\" content=\"v2\">` and `<gx-page>`). Build from a JSON spec with `ghostex visual build` (`--example` or `--example status`)."
+                "Refused: worker Live pages must use the Ghostex v2 page kit. Make the page of ready-made parts (`ghostex visual parts` lists them) and publish the list with `ghostex show page.json`."
                     .to_string(),
             ));
         }
@@ -354,7 +354,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
     let forwarded_to_lead = result.get("forwardedToLead") == Some(&Value::Bool(true));
     let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
-    let hint = old_layout_hint(page.current_layout);
+    let hint = old_layout_hint(page.current_layout).or_else(|| by_hand_hint(&page.html));
     if parsed.flags.truthy("json") {
         let hint = hint
             .as_deref()
@@ -834,8 +834,20 @@ fn picks_note(findings: &[String], file: &str) -> String {
 fn old_layout_hint(current_layout: bool) -> Option<String> {
     (!current_layout).then(|| {
         format!(
-            "Note: this page has no {PAGE_VERSION_META_TAG}, so it was written for the old page layout and the reader sees a notice saying so. Run `ghostex visual guide pages` and start your next page from its skeleton."
+            "Note: this page has no {PAGE_VERSION_META_TAG}, so it was written for the old page layout and the reader sees a notice saying so. Make your next page of ready-made parts: `ghostex visual parts` lists them, `ghostex visual guide pages` has the rest."
         )
+    })
+}
+
+/// What the publishing agent is told when it wrote the whole page itself: the page is published, the
+/// next one can be easier.
+///
+/// CDXC:LivePages 2026-12-30 DECISION:
+/// User (Q3799): "discourage building by hand unless really necessary".
+fn by_hand_hint(html: &str) -> Option<String> {
+    let made = ["<!--gx-parts-->", "name=\"generator\"", "data-gx-app"];
+    (!made.iter().any(|mark| html.contains(mark))).then(|| {
+        "Note: you wrote this page's HTML yourself. Nearly every page can be made of ready-made parts, which fit a phone by themselves and get later repairs; a drawing of your own goes into a `canvas`. Start the next one with `ghostex visual parts`.".to_string()
     })
 }
 
@@ -966,5 +978,17 @@ mod tests {
             "<html><head><meta name=\"ghostex-page\" content=\"v2\"></head><body><gx-page></gx-page></body></html>"
         ))
         .is_none());
+    }
+
+    #[test]
+    fn a_page_written_by_hand_is_told_of_the_parts_and_one_made_of_them_is_not() {
+        let hint = by_hand_hint("<gx-page><h1>Mine</h1></gx-page>").expect("a hint");
+        assert!(hint.contains("ghostex visual parts"));
+        for made in [
+            "<!--gx-parts--><script type=\"application/json\" id=\"gx-parts\">{}</script>",
+            "<meta name=\"generator\" content=\"ghostex visual build\">",
+        ] {
+            assert!(by_hand_hint(made).is_none());
+        }
     }
 }

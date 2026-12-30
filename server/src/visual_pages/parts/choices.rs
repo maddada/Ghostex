@@ -6,8 +6,8 @@
 use serde_json::Value;
 
 use super::{
-    attr, drawings, esc, field, field_lines, flag, lettered, line, list, need, rows_of, word, Draw,
-    Drawn, Part,
+    across, attr, drawings, esc, field, field_lines, flag, lettered, line, list, need, rows_of,
+    tag, word, Draw, Drawn, Part, DETAILS_CSS, INSIDE_CSS, TAG_CSS,
 };
 
 pub(super) const PARTS: &[Part] = &[
@@ -15,9 +15,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "question",
         group: "Choices",
         what: "A question with choices in words. Put it right below what it is about.",
-        fields: "\"ask\" (the question), \"choices\" (a list of texts, or of {\"title\", \"what\", \"recommended\", \"value\"}), \"multiple\" (true: several picks), \"note\" (a line under the question) and \"name\" (made from the question when you leave it out). Leave \"choices\" out for a text box.\nGhostex adds the Q number, the letters, a note field and the sending bar.",
-        example: r#"{"ask": "Post the reply and repair it?", "choices": [{"title": "Post it and repair it", "what": "It goes into the next version.", "recommended": true}, {"title": "Only post it"}, {"title": "Leave it for now"}]}"#,
-        css: &[],
+        fields: "\"ask\" (the question), \"choices\" (a list of texts, or of {\"title\", \"what\" (one line), \"details\" (folded), \"recommended\", \"value\"}), \"multiple\" (true: several picks), \"note\" (a line under the question), \"details\" (folded under it: a text, a list of texts, or a list of parts), \"parts\" (any parts, shown under it) and \"name\" (made from the question when you leave it out). Leave \"choices\" out for a text box.\nSay only what decides it in the open and fold the rest into \"details\". Ghostex adds the Q number, the letters, a note field and the sending bar.",
+        example: r#"{"ask": "Post the reply and repair it?", "choices": [{"title": "Post it and repair it", "what": "It goes into the next version.", "recommended": true}, {"title": "Only post it"}, {"title": "Leave it for now"}], "details": "The repair is small and was tried on two phones."}"#,
+        css: &[include_str!("look/question.css")],
         js: &[],
         draw: question,
     },
@@ -25,9 +25,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "options",
         group: "Choices",
         what: "Two to twelve things to choose between that need to be seen: a card each, with a picture, a video or a drawing and a Pick button.",
-        fields: "\"ask\", \"multiple\", \"note\" and \"name\" as in \"question\", and \"choices\": a list of {\"title\", \"what\" (one line), \"picture\" or \"video\" or \"html\" (your own drawing, as in \"canvas\") or \"parts\", \"alt\", \"pros\", \"cons\", \"numbers\" ([[label, value]]), \"recommended\", \"value\"}.\nGhostex adds the letters. Show every choice the same way.",
+        fields: "\"ask\", \"multiple\", \"note\", \"details\" and \"name\" as in \"question\", \"across\" (1 to 4 cards in a row), \"switches\" (as in \"try\": the reader's switches above the cards, which change every drawing in them), and \"choices\": a list of {\"title\", \"what\" (one line), \"picture\" or \"video\" or \"html\" (your own drawing, as in \"canvas\") or \"parts\", \"alt\", \"pros\", \"cons\", \"numbers\" ([[label, value]]), \"details\" (folded on the card), \"recommended\", \"value\"}.\nGhostex adds the letters. Show every choice the same way.",
         example: r#"{"ask": "How should an archived chat look?", "choices": [{"title": "Faded in place", "what": "The row stays where it was.", "html": "<div style=\"padding:10px;opacity:.5\">Fix the login bug</div>", "pros": ["Easy to find again"], "cons": ["The list stays long"], "recommended": true}, {"title": "Under Archived", "what": "The row moves into a folded group.", "html": "<div style=\"padding:10px\">Archived, 1</div>", "pros": ["A short list"], "cons": ["One more press"]}]}"#,
-        css: &[include_str!("look/options.css")],
+        css: &[include_str!("look/options.css"), INSIDE_CSS],
         js: &[],
         draw: options,
     },
@@ -35,9 +35,9 @@ pub(super) const PARTS: &[Part] = &[
         name: "rows",
         group: "Choices",
         what: "A longer list to pick from, one line each.",
-        fields: "\"ask\", \"multiple\", \"note\" and \"name\" as in \"question\", and \"choices\": a list of {\"title\", \"what\", \"recommended\", \"value\"}.",
+        fields: "\"ask\", \"multiple\", \"note\", \"details\" and \"name\" as in \"question\", and \"choices\": a list of {\"title\", \"what\", \"tag\" and \"tone\" (as in \"cards\"), \"parts\", \"details\", \"recommended\", \"value\"}.",
         example: r#"{"ask": "Which one?", "choices": [{"title": "Small", "what": "2 € a month, 10 GB"}, {"title": "Medium", "what": "4 € a month, 50 GB", "recommended": true}, {"title": "Large", "what": "9 € a month, 200 GB"}]}"#,
-        css: &[include_str!("look/rows.css")],
+        css: &[include_str!("look/rows.css"), INSIDE_CSS, TAG_CSS],
         js: &[],
         draw: rows,
     },
@@ -59,6 +59,9 @@ struct Question<'v> {
 }
 
 fn read<'v>(draw: &mut Draw, value: &'v Value) -> Result<Question<'v>, String> {
+    if draw.asking {
+        return Err("a question can't stand inside another one.".to_string());
+    }
     let ask = need(value, "ask", "the question")?;
     let name = field(value, "name").unwrap_or_else(|| ask.clone());
     if !draw.shown && !draw.questions.insert(name.clone()) {
@@ -99,7 +102,7 @@ fn read<'v>(draw: &mut Draw, value: &'v Value) -> Result<Question<'v>, String> {
 }
 
 /// The question itself, which the kit turns into the card with the Q number (`tag="auto"`).
-fn asked(value: &Value, question: &Question, letters: bool, words: bool) -> String {
+fn asked(draw: &mut Draw, value: &Value, question: &Question, letters: bool, words: bool) -> Drawn {
     let mut html = format!(
         "<gx-question tag=\"auto\" name=\"{}\" title=\"{}\"{}{}>",
         attr(&question.name),
@@ -115,8 +118,9 @@ fn asked(value: &Value, question: &Question, letters: bool, words: bool) -> Stri
             ""
         },
     );
-    if let Some(note) = field(value, "note") {
-        html.push_str(&format!("<p>{}</p>", line(&note)));
+    html.push_str(&about(draw, value)?);
+    if words {
+        html.push_str(&choices_in_detail(draw, question)?);
     }
     for (at, choice) in question.choices.iter().enumerate() {
         let title = if letters {
@@ -142,32 +146,79 @@ fn asked(value: &Value, question: &Question, letters: bool, words: bool) -> Stri
         ));
     }
     html.push_str("</gx-question>");
-    html
+    Ok(html)
+}
+
+/// What stands under a question: its note, its parts and its details.
+fn about(draw: &mut Draw, value: &Value) -> Drawn {
+    let note = field(value, "note")
+        .map(|note| format!("<p>{}</p>", line(&note)))
+        .unwrap_or_default();
+    draw.asking = true;
+    let more = draw.more(value);
+    draw.asking = false;
+    Ok(note + &more?)
+}
+
+/// What a question's choices in words say in more detail, in one fold: a choice itself is a button.
+fn choices_in_detail(draw: &mut Draw, question: &Question) -> Drawn {
+    let mut html = String::new();
+    for choice in &question.choices {
+        if let Some(details) = choice.written.get("details") {
+            draw.asking = true;
+            let inside = draw.words_or_parts(details, "details");
+            draw.asking = false;
+            html.push_str(&format!("<p><b>{}</b></p>{}", esc(&choice.title), inside?));
+        }
+    }
+    if html.is_empty() {
+        return Ok(html);
+    }
+    draw.style(DETAILS_CSS);
+    Ok(format!(
+        "<details class=\"gx-p-details\"><summary>The choices in detail</summary>{html}</details>"
+    ))
 }
 
 pub(super) fn question(draw: &mut Draw, value: &Value) -> Drawn {
     let read = read(draw, value)?;
-    if draw.shown {
-        return Ok(shown(&read, String::new()));
+    if draw.strict
+        && read
+            .choices
+            .iter()
+            .any(|choice| choice.written.get("parts").is_some())
+    {
+        return Err(
+            "\"choices\" of a question are words; show \"parts\" on them with \"options\" or \"rows\"."
+                .to_string(),
+        );
     }
-    Ok(asked(value, &read, false, true))
+    if draw.shown {
+        return Ok(shown(&read, &about(draw, value)?, String::new()));
+    }
+    asked(draw, value, &read, false, true)
 }
 
 /// A question inside a Try it: as the kit draws one (kit/setup.js), but a press only changes the drawing.
 /// `foot` holds the card's own buttons.
 pub(super) fn shown_question(draw: &mut Draw, value: &Value, foot: String) -> Drawn {
     let read = read(draw, value)?;
-    Ok(shown(&read, foot))
+    Ok(shown(&read, &about(draw, value)?, foot))
 }
 
-fn shown(question: &Question, foot: String) -> String {
+fn shown(question: &Question, about: &str, foot: String) -> String {
     let first = question
         .choices
         .iter()
         .position(|choice| choice.recommended);
     let mut html = format!(
-        "<gx-question class=\"gx-has-answer\"><div class=\"gx-q-head\"><div class=\"gx-q-heading\"><div class=\"gx-q-title\">{}</div></div></div><div class=\"gx-choices\" role=\"radiogroup\">",
-        esc(&question.ask)
+        "<gx-question class=\"gx-has-answer\"><div class=\"gx-q-head\"><div class=\"gx-q-heading\"><div class=\"gx-q-title\">{}</div></div></div>{}<div class=\"gx-choices\" role=\"radiogroup\">",
+        esc(&question.ask),
+        if about.is_empty() {
+            String::new()
+        } else {
+            format!("<div class=\"gx-q-desc\">{about}</div>")
+        }
     );
     for (at, choice) in question.choices.iter().enumerate() {
         let star = if choice.recommended {
@@ -263,17 +314,23 @@ fn options(draw: &mut Draw, value: &Value) -> Drawn {
             }
             card.push_str("</div>");
         }
+        if let Some(details) = written.get("details") {
+            card.push_str(&draw.folded("Details", details, false)?);
+        }
         card.push_str("</section>");
         cards.push_str(&card);
     }
-    let many = if question.choices.len() > 4 {
-        " gx-p-three"
-    } else {
-        ""
+    let row = match across(value)? {
+        None if question.choices.len() > 4 => " gx-p-three\"",
+        None | Some(2) => "\"",
+        Some(1) => " gx-p-one\"",
+        Some(3) => " gx-p-three\"",
+        Some(_) => " gx-p-four\"",
     };
+    let switches = drawings::switched(draw, value)?;
+    let question = asked(draw, value, &question, true, false)?;
     Ok(format!(
-        "<gx-wide data-gx-no-number><div class=\"gx-options gx-p-options{many}\">{cards}</div></gx-wide>\n{}",
-        asked(value, &question, true, false)
+        "<gx-wide{switches} data-gx-no-number><div class=\"gx-options gx-p-options{row}>{cards}</div></gx-wide>\n{question}"
     ))
 }
 
@@ -285,8 +342,13 @@ fn rows(draw: &mut Draw, value: &Value) -> Drawn {
     list(value.get("choices").unwrap_or(&Value::Null), "choices")?;
     let mut html = String::new();
     for choice in &question.choices {
+        let word = match field(choice.written, "tag") {
+            Some(word) => tag(&word, field(choice.written, "tone").as_deref())?,
+            None => String::new(),
+        };
+        let more = draw.more(choice.written)?;
         html.push_str(&format!(
-            "<section class=\"gx-card\" data-question=\"{}\" data-choice=\"{}\"><h3>{}</h3>{}</section>",
+            "<section class=\"gx-card\" data-question=\"{}\" data-choice=\"{}\"><h3>{}</h3>{}{word}{more}</section>",
             attr(&question.name),
             attr(&choice.value),
             esc(&choice.title),
@@ -299,6 +361,6 @@ fn rows(draw: &mut Draw, value: &Value) -> Drawn {
     }
     Ok(format!(
         "<div class=\"gx-p-rows\" data-gx-no-number>{html}</div>\n{}",
-        asked(value, &question, false, false)
+        asked(draw, value, &question, false, false)?
     ))
 }

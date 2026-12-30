@@ -16,6 +16,7 @@ pub(crate) mod guide;
 pub(super) mod media;
 pub(crate) mod page;
 mod pictures;
+mod sides;
 #[cfg(test)]
 mod tests;
 mod triage;
@@ -36,7 +37,8 @@ pub(crate) struct Part {
     pub(crate) group: &'static str,
     /// One line for the list of parts.
     pub(crate) what: &'static str,
-    /// Its fields, for the agent that uses it.
+    /// Its fields, for the agent that uses it. Every field is named here in quotes: a field that isn't
+    /// is refused when a page is written ([`unnamed`]).
     pub(crate) fields: &'static str,
     /// The value after the part's name: valid JSON, drawn by the tests.
     pub(crate) example: &'static str,
@@ -49,6 +51,7 @@ pub(crate) struct Part {
 pub(crate) fn all() -> impl Iterator<Item = &'static Part> {
     words::PARTS
         .iter()
+        .chain(sides::PARTS)
         .chain(facts::PARTS)
         .chain(pictures::PARTS)
         .chain(drawings::PARTS)
@@ -70,12 +73,25 @@ pub(super) struct Draw<'a> {
     media: &'a mut dyn Media,
     /// Inside a drawing that only shows a page (Try it): its questions can't be answered.
     shown: bool,
+    /// Inside a question: another one there could never be answered.
+    asking: bool,
+    /// An agent is writing the page now, so a field no part knows is a mistake to name. Drawing an
+    /// older or newer page again never fails for one.
+    strict: bool,
     depth: usize,
 }
 
 /// The scroll bar of what scrolls sideways.
 const THUMB_CSS: &str = include_str!("look/thumb.css");
 const THUMB_JS: &str = include_str!("look/thumb.js");
+/// Parts inside a card or a question.
+const INSIDE_CSS: &str = include_str!("look/inside.css");
+const DETAILS_CSS: &str = include_str!("look/details.css");
+/// A word in a coloured frame.
+const TAG_CSS: &str = include_str!("look/tag.css");
+const REPLY_JS: &str = include_str!("look/reply.js");
+/// What may stand beside any part in a list.
+const BESIDE: [&str; 3] = ["when", "wide", "caption"];
 
 /// Parts can hold parts (details, tabs, an item card), but not without end.
 const MAX_DEPTH: usize = 6;
@@ -89,16 +105,22 @@ impl<'a> Draw<'a> {
             questions: HashSet::new(),
             media,
             shown: false,
+            asking: false,
+            strict: false,
             depth: 0,
+        }
+    }
+
+    fn style(&mut self, css: &'static str) {
+        if !self.css.contains(&css) {
+            self.css.push(css);
         }
     }
 
     /// Takes in what `part` needs, once.
     fn take(&mut self, part: &Part) {
         for css in part.css {
-            if !self.css.contains(css) {
-                self.css.push(css);
-            }
+            self.style(css);
         }
         for js in part.js {
             if !self.js.contains(js) {
@@ -117,9 +139,17 @@ impl<'a> Draw<'a> {
         let part = find(name).ok_or_else(|| unknown(name))?;
         // The kit doesn't run inside a drawing, so what needs it would only look right. A recording
         // there is out of reach of the steps that take recordings in and send them along.
-        let needs_page = part.js.iter().any(|js| *js != THUMB_JS);
+        let needs_page = part.js.iter().any(|js| ![THUMB_JS, REPLY_JS].contains(js));
         if self.shown && (needs_page || matches!(name, "tabs" | "example" | "video")) {
             return Err(format!("\"{name}\" can't be inside a \"try\"."));
+        }
+        if let Some(field) = Some(value)
+            .filter(|_| self.strict)
+            .and_then(|value| unnamed(part, value))
+        {
+            return Err(format!(
+                "{name}: it has no field \"{field}\". `ghostex visual parts {name}` shows what it has."
+            ));
         }
         self.take(part);
         (part.draw)(self, value).map_err(|problem| {
@@ -142,21 +172,23 @@ impl<'a> Draw<'a> {
         self.depth += 1;
         let mut html = String::new();
         for (at, entry) in list.iter().enumerate() {
-            // In a drawing a part can be there only in some states.
-            let when = field(entry, "when").filter(|_| self.shown);
-            let fields = 1 + usize::from(when.is_some());
-            let entry = entry.as_object().filter(|entry| entry.len() == fields);
-            let Some((name, value)) =
-                entry.and_then(|entry| entry.iter().find(|(name, _)| *name != "when"))
-            else {
+            let mut parts = entry
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(name, _)| !BESIDE.contains(&name.as_str()));
+            let (Some((name, value)), None) = (parts.next(), parts.next()) else {
                 return Err(format!(
-                    "Part {} of the list is not one part: write each as {{\"name\": what it holds}}, such as {{\"text\": \"…\"}}.",
+                    "Part {} of the list is not one part: write each as {{\"name\": what it holds}}, such as {{\"text\": \"…\"}}. Only \"wide\", \"caption\" and (in a \"try\") \"when\" can stand beside it.",
                     at + 1
                 ));
             };
             let drawn = self
                 .part(name, value)
+                .and_then(|drawn| self.beside(name, entry, drawn))
                 .map_err(|problem| format!("Part {}: {problem}", at + 1))?;
+            // In a drawing a part can be there only in some states.
+            let when = field(entry, "when").filter(|_| self.shown);
             match when {
                 Some(when) => html.push_str(&format!(
                     "<div data-show=\"{}\">{drawn}</div>\n",
@@ -171,6 +203,155 @@ impl<'a> Draw<'a> {
         self.depth -= 1;
         Ok(html)
     }
+
+    /// `drawn` with what stands beside the part: a line below it, and the wide band.
+    fn beside(&mut self, name: &str, entry: &Value, drawn: String) -> Drawn {
+        if self.strict && !self.shown && entry.get("when").is_some() {
+            return Err("\"when\" only works inside a \"try\".".to_string());
+        }
+        let caption = field(entry, "caption");
+        // Only what stands on the page itself can be wider than its text.
+        let wide = flag(entry, "wide") && self.depth == 1 && !self.shown;
+        let plain = matches!(
+            name,
+            "heading" | "subheading" | "question" | "options" | "rows" | "item"
+        );
+        if plain && (caption.is_some() || wide) {
+            return Err(format!(
+                "\"wide\" and \"caption\" can't stand beside \"{name}\"."
+            ));
+        }
+        let below = match caption {
+            Some(caption) => {
+                self.style(include_str!("look/below.css"));
+                format!("<p class=\"gx-p-below\">{}</p>", line(&caption))
+            }
+            None if !wide => return Ok(drawn),
+            None => String::new(),
+        };
+        // A part can already stand in the band by itself, and only the band's own children are wide.
+        if let Some(inner) = drawn
+            .trim_end()
+            .strip_suffix("</gx-wide>")
+            .filter(|inner| inner.starts_with("<gx-wide"))
+        {
+            return Ok(format!("{inner}{below}</gx-wide>"));
+        }
+        Ok(if wide {
+            format!("<gx-wide>{drawn}{below}</gx-wide>")
+        } else {
+            format!("<div class=\"gx-p-under\">{drawn}{below}</div>")
+        })
+    }
+
+    /// What is folded behind `name`: a text, a list of texts or a list of parts.
+    fn folded(&mut self, name: &str, inside: &Value, open: bool) -> Drawn {
+        self.style(DETAILS_CSS);
+        let html = self.words_or_parts(inside, "details")?;
+        Ok(format!(
+            "<details class=\"gx-p-details\"{}><summary>{}</summary>{html}</details>",
+            if open { " open" } else { "" },
+            esc(name)
+        ))
+    }
+
+    fn words_or_parts(&mut self, inside: &Value, field: &str) -> Drawn {
+        if inside
+            .as_array()
+            .is_some_and(|list| list.iter().any(Value::is_object))
+        {
+            return self.parts(inside);
+        }
+        let texts = lines(inside);
+        if texts.is_empty() {
+            return Err(format!(
+                "\"{field}\" is a text, a list of texts, or a list of parts."
+            ));
+        }
+        Ok(texts
+            .iter()
+            .map(|text| format!("<p>{}</p>", line(text)))
+            .collect())
+    }
+
+    /// The `parts` and the `details` of a card or a question.
+    fn more(&mut self, value: &Value) -> Drawn {
+        let mut html = String::new();
+        if let Some(parts) = value.get("parts") {
+            self.style(INSIDE_CSS);
+            html.push_str(&format!(
+                "<div class=\"gx-p-inside\">{}</div>",
+                self.parts(parts)?
+            ));
+        }
+        if let Some(details) = value.get("details") {
+            html.push_str(&self.folded("Details", details, false)?);
+        }
+        Ok(html)
+    }
+}
+
+/// The first field in `value` that the part's description doesn't name. What a list of parts holds is
+/// looked at when each of them is drawn.
+fn unnamed(part: &Part, value: &Value) -> Option<String> {
+    fn look(texts: &[&str], value: &Value) -> Option<String> {
+        match value {
+            Value::Array(list) => list.iter().find_map(|value| look(texts, value)),
+            Value::Object(fields) => fields.iter().find_map(|(key, value)| {
+                let quoted = format!("\"{key}\"");
+                if !texts.iter().any(|text| text.contains(&quoted)) {
+                    return Some(key.clone());
+                }
+                if matches!(key.as_str(), "parts" | "details") {
+                    return None;
+                }
+                look(texts, value)
+            }),
+            _ => None,
+        }
+    }
+    let mut texts = vec![part.fields];
+    texts.extend(
+        all()
+            .filter(|other| part.fields.contains(&format!("as in \"{}\"", other.name)))
+            .map(|other| other.fields),
+    );
+    look(&texts, value)
+}
+
+/// A number of cards or pictures in a row, when one is asked for.
+fn across(value: &Value) -> Result<Option<u64>, String> {
+    match value.get("across") {
+        None => Ok(None),
+        Some(count) => match count.as_u64() {
+            Some(count @ 1..=4) => Ok(Some(count)),
+            _ => Err("\"across\" is how many stand in a row: 1 to 4.".to_string()),
+        },
+    }
+}
+
+/// A width in pixels as a style, never wider than its place.
+fn width(value: &Value) -> Result<Option<u64>, String> {
+    match value.get("width") {
+        None => Ok(None),
+        Some(width) => match width.as_u64() {
+            Some(width @ 40..=4000) => Ok(Some(width)),
+            _ => Err("\"width\" is a number of pixels, such as 360.".to_string()),
+        },
+    }
+}
+
+/// A word in a coloured frame: `"tone"` is `good`, `warn`, `bad` or nothing.
+fn tag(text: &str, tone: Option<&str>) -> Drawn {
+    let tone = match tone {
+        None => String::new(),
+        Some(tone @ ("good" | "warn" | "bad")) => format!(" data-tone=\"{tone}\""),
+        Some(_) => return Err("\"tone\" is \"good\", \"warn\" or \"bad\".".to_string()),
+    };
+    Ok(format!(
+        "<span class=\"gx-p-tag\"{tone}>{}</span>",
+        esc(text)
+    ))
 }
 
 fn unknown(name: &str) -> String {

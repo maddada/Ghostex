@@ -172,6 +172,31 @@ fn what_is_wrong_is_said_with_the_part_and_the_field() {
             "is not a colour",
         ),
         (json!("text"), "\"parts\" is a list"),
+        // A field nobody knows would otherwise be lost without a word.
+        (
+            json!([{ "question": { "ask": "A?", "detials": "why" } }]),
+            "no field \"detials\"",
+        ),
+        (
+            json!([{ "cards": [{ "title": "One", "colour": "red" }] }]),
+            "no field \"colour\"",
+        ),
+        (
+            json!([{ "question": { "ask": "A?", "parts": [{ "question": { "ask": "B?" } }] } }]),
+            "inside another one",
+        ),
+        (
+            json!([{ "question": { "ask": "A?" }, "wide": true }]),
+            "can't stand beside",
+        ),
+        (
+            json!([{ "text": "a", "when": "x=y" }]),
+            "only works inside a \"try\"",
+        ),
+        (
+            json!([{ "amounts": [["Less", -1]] }]),
+            "no number is below zero",
+        ),
     ] {
         let error = page::build(&spec(parts), folder.path()).unwrap_err();
         assert!(error.contains(said), "{error}");
@@ -201,7 +226,8 @@ fn a_choice_screen_has_two_in_a_row_up_to_four_and_three_from_five_on() {
 #[test]
 fn the_list_of_parts_is_short_and_complete() {
     let list = guide::answer(&[]).unwrap();
-    assert!(list.len() < 4_600, "{}", list.len());
+    // About 1,200 tokens. Raised from 4,600 when the 41st part and the options beside every part came.
+    assert!(list.len() < 5_000, "{}", list.len());
     for part in all() {
         assert!(list.contains(&format!("\n  {}", part.name)));
         let one = guide::answer(&[part.name.to_string()]).unwrap();
@@ -385,4 +411,122 @@ fn an_examples_script_comes_from_its_file_and_can_not_end_early() {
         assert!(html.contains("say('<\\/SCRIPT><b>');say('<\\/script>')"));
         assert!(!html.contains("demo.js"));
     }
+}
+
+/// "we need headings to be a component and sub headings so they come with the numbering".
+#[test]
+fn headings_and_sub_headings_come_with_their_numbers() {
+    let folder = folder();
+    let stored = published(
+        &spec(json!([
+            { "heading": "What changes" },
+            { "subheading": { "text": "On the phone", "what": "One row lower." } },
+            { "cards": [{ "title": "A card" }] },
+            { "heading": { "text": "Aside", "number": false } },
+            { "heading": "What stays" }
+        ])),
+        folder.path(),
+    );
+    let numbers: Vec<_> = crate::visual_pages::section_numbers(&stored)
+        .into_iter()
+        .map(|heading| (heading.number, heading.title))
+        .collect();
+    let named = |number: &str, title: &str| (number.to_string(), title.to_string());
+    assert_eq!(
+        numbers,
+        [
+            named("1", "What changes"),
+            named("1.1", "On the phone"),
+            named("1.2", "A card"),
+            named("2", "What stays")
+        ]
+    );
+}
+
+/// "we need to be able to put details inside question element".
+#[test]
+fn a_question_can_fold_what_only_some_want_and_show_any_part() {
+    let folder = folder();
+    let html = page::build(
+        &spec(json!([
+            { "question": {
+                "ask": "Which one?",
+                "note": "One line.",
+                "details": "Why it matters.",
+                "parts": [{ "picture": "example.png" }],
+                "choices": [{ "title": "Small", "details": ["It costs less."] }, "Large"]
+            } },
+            { "options": { "ask": "And here?", "choices": [
+                { "title": "Left", "details": [{ "table": { "columns": ["a"], "rows": [["b"]] } }] },
+                { "title": "Right" }
+            ] } }
+        ])),
+        folder.path(),
+    )
+    .unwrap();
+    let question = &html[html.find("<gx-question ").unwrap()..html.find("</gx-question>").unwrap()];
+    let before = &question[..question.find("<gx-choice").unwrap()];
+    assert!(before.contains("<p>One line.</p>") && before.contains("<img "));
+    assert!(before.contains("<summary>Details</summary><p>Why it matters.</p>"));
+    assert!(before.contains("<b>Small</b></p><p>It costs less.</p>"));
+    let card = &html[html.find("data-choice=\"Left\"").unwrap()..];
+    assert!(card[..card.find("</section>").unwrap()]
+        .contains("<details class=\"gx-p-details\"><summary>Details</summary><table>"));
+}
+
+#[test]
+fn a_part_can_be_wide_and_have_a_line_below_it() {
+    let folder = folder();
+    let table = json!({ "columns": ["a"], "rows": [["b"]] });
+    let html = page::build(
+        &spec(json!([
+            { "table": table, "wide": true, "caption": "One **line**" },
+            { "picture": { "picture": "example.png", "wide": true }, "caption": "Below" },
+            { "details": { "parts": [{ "table": table, "wide": true, "caption": "Inside" }] } }
+        ])),
+        folder.path(),
+    )
+    .unwrap();
+    assert!(html.contains("<gx-wide><table>"));
+    assert!(html.contains("<p class=\"gx-p-below\">One <strong>line</strong></p></gx-wide>"));
+    assert!(html.contains("<p class=\"gx-p-below\">Below</p></gx-wide>"));
+    assert!(html.contains("<div class=\"gx-p-under\"><table>"));
+    assert_eq!(html.matches("<gx-wide").count(), 2);
+}
+
+#[test]
+fn switches_above_a_choice_screen_and_both_looks_of_a_drawing_share_one_state() {
+    let folder = folder();
+    let choices =
+        json!([{ "title": "Left", "html": "<p>1</p>" }, { "title": "Right", "html": "<p>2</p>" }]);
+    let html = page::build(
+        &spec(json!([
+            { "options": {
+                "ask": "Which?",
+                "across": 1,
+                "switches": [{ "name": "Levels", "values": ["Six", "Three"] }],
+                "choices": choices
+            } },
+            { "canvas": { "html": "<p>Mine</p>", "theme": "both", "height": 300 } }
+        ])),
+        folder.path(),
+    )
+    .unwrap();
+    assert!(html.contains("<gx-wide class=\"gx-try\" data-switches=\"[{&quot;"));
+    assert!(html.contains("gx-p-options gx-p-one\""));
+    assert!(html.contains("data-height=\"300\" data-theme=\"dark\""));
+    assert!(html.contains("data-height=\"300\" data-theme=\"light\""));
+}
+
+/// A page from a newer Ghostex can have a field this one doesn't know: it is drawn without it.
+#[test]
+fn a_field_nobody_knows_stops_an_agent_but_never_a_reader() {
+    let folder = folder();
+    let stored = published(
+        &spec(json!([{ "note": { "text": "Hello", "tone": "good" } }])),
+        folder.path(),
+    )
+    .replace("\"tone\":\"good\"", "\"tone\":\"good\",\"shade\":\"soft\"");
+    assert!(stored.contains("shade"));
+    assert!(page::today(&stored).unwrap().contains("data-tone=\"good\""));
 }

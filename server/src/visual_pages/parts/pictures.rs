@@ -2,14 +2,19 @@
 
 use serde_json::Value;
 
-use super::{attr, esc, field, flag, line, list, named, need, rows_of, Draw, Drawn, Part};
+use super::{
+    across, attr, esc, field, flag, line, list, named, need, rows_of, width, Draw, Drawn, Part,
+    THUMB_CSS, THUMB_JS,
+};
+
+const PAIR_CSS: &str = include_str!("look/before_after.css");
 
 pub(super) const PARTS: &[Part] = &[
     Part {
         name: "picture",
         group: "Pictures",
         what: "One picture. For two of the same thing use before_after, for more a gallery.",
-        fields: "\"picture\" (a file, or an https address), \"alt\" (what it shows, for a reader who can't see it), \"caption\" and \"wide\" (true: wider than the text).",
+        fields: "\"picture\" (a file, or an https address), \"alt\" (what it shows, for a reader who can't see it), \"caption\", \"wide\" (true: wider than the text) and \"width\" (pixels, to show it smaller).",
         example: r#"{"picture": "example.png", "alt": "The list with the pin button", "caption": "The pin button in the list"}"#,
         css: &[],
         js: &[],
@@ -18,10 +23,10 @@ pub(super) const PARTS: &[Part] = &[
     Part {
         name: "before_after",
         group: "Pictures",
-        what: "Two or three pictures side by side, under each other on a phone.",
+        what: "Two to four pictures side by side, under each other on a phone.",
         fields: "A list of {\"picture\", \"caption\"}.",
         example: r#"[{"picture": "example.png", "caption": "Before"}, {"picture": "example.png", "caption": "After"}]"#,
-        css: &[include_str!("look/before_after.css")],
+        css: &[PAIR_CSS],
         js: &[],
         draw: before_after,
     },
@@ -29,17 +34,17 @@ pub(super) const PARTS: &[Part] = &[
         name: "gallery",
         group: "Pictures",
         what: "Many pictures (and videos): swipe, arrows, small ones below, all at once. They load when they are looked at.",
-        fields: "A list of files, or of {\"picture\" or \"video\", \"name\"}. Or {\"pictures\": that list, \"wide\": true, \"shape\": \"9/16\" (width/height of the stage, for phone pictures)}.\nTo let the reader choose between pictures use \"options\".",
+        fields: "A list of files, or of {\"picture\" or \"video\", \"name\" (or \"caption\")}. Or {\"pictures\": that list, \"wide\": true, \"shape\": \"9/16\" (width/height of the stage, for phone pictures), \"grid\": true (all of them at once, each with its name below) and \"across\": 1 to 4 in a row of the grid}.\nTo let the reader choose between pictures use \"options\".",
         example: r#"[{"picture": "example.png", "name": "Start screen"}, {"picture": "example.png", "name": "Settings"}, {"picture": "example.png", "name": "Search"}]"#,
-        css: &[include_str!("look/gallery.css")],
-        js: &[include_str!("look/gallery.js")],
+        css: &[include_str!("look/gallery.css"), THUMB_CSS],
+        js: &[THUMB_JS, include_str!("look/gallery.js")],
         draw: gallery,
     },
     Part {
         name: "video",
         group: "Pictures",
         what: "A recording with Ghostex's player.",
-        fields: "\"video\" (an MP4, MOV, WebM or Ogg file) and \"caption\". Keep a recording short and without sound that matters.",
+        fields: "\"video\" (an MP4, MOV, WebM or Ogg file), \"caption\", \"wide\" (true) and \"width\" (pixels). Keep a recording short and without sound that matters.",
         example: r#"{"video": "https://example.com/pinning.mp4", "caption": "Pinning a chat"}"#,
         css: &[],
         js: &[],
@@ -59,7 +64,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "device",
         group: "Pictures",
         what: "A phone or a window drawn round a picture, so everybody sees at once what it is.",
-        fields: "\"kind\" (\"phone\" or \"window\"), \"picture\", \"alt\" and \"caption\". Or a list of a window and a phone, which stand together.",
+        fields: "\"kind\" (\"phone\" or \"window\"), \"picture\", \"alt\", \"caption\" and \"width\" (pixels: a phone is small without it). Or a list of a window and a phone, which stand together.\nA phone with your own drawing in it: \"try\" with \"html\" and \"screens\": [\"phone\"].",
         example: r#"[{"kind": "window", "picture": "example.png", "alt": "On the computer"}, {"kind": "phone", "picture": "example.png", "alt": "On the phone"}]"#,
         css: &[include_str!("look/device.css")],
         js: &[],
@@ -92,6 +97,13 @@ pub(super) fn banded(value: &Value, html: String) -> String {
     }
 }
 
+/// `style` with the width asked for, in the middle of its place.
+fn narrow(value: &Value) -> Drawn {
+    Ok(width(value)?
+        .map(|width| format!(" style=\"max-width:{width}px;margin-inline:auto\""))
+        .unwrap_or_default())
+}
+
 /// A picture here never becomes a choice of a question below it (`data-gx-no-pick`).
 fn picture(draw: &mut Draw, value: &Value) -> Drawn {
     let picture = draw.picture(&named(value, "picture", "the picture's file")?)?;
@@ -101,7 +113,8 @@ fn picture(draw: &mut Draw, value: &Value) -> Drawn {
     Ok(banded(
         value,
         format!(
-            "<figure class=\"gx-figure\" data-gx-no-pick>{}{}</figure>",
+            "<figure class=\"gx-figure\"{} data-gx-no-pick>{}{}</figure>",
+            narrow(value)?,
             picture.img(&alt),
             caption(value)
         ),
@@ -110,9 +123,9 @@ fn picture(draw: &mut Draw, value: &Value) -> Drawn {
 
 fn before_after(draw: &mut Draw, value: &Value) -> Drawn {
     let pictures = list(value, "before_after")?;
-    if !(2..=3).contains(&pictures.len()) {
+    if !(2..=4).contains(&pictures.len()) {
         return Err(
-            "\"before_after\" holds two or three pictures; use a \"gallery\" for more.".to_string(),
+            "\"before_after\" holds two to four pictures; use a \"gallery\" for more.".to_string(),
         );
     }
     let mut html = String::new();
@@ -132,6 +145,12 @@ fn before_after(draw: &mut Draw, value: &Value) -> Drawn {
 
 fn gallery(draw: &mut Draw, value: &Value) -> Drawn {
     let pictures = list(value.get("pictures").unwrap_or(value), "gallery")?;
+    if flag(value, "grid") {
+        return grid(draw, value, pictures);
+    }
+    if value.get("across").is_some() {
+        return Err("\"across\" is for a \"grid\": true.".to_string());
+    }
     let shape = match field(value, "shape") {
         None => String::new(),
         Some(shape) => {
@@ -173,13 +192,51 @@ fn gallery(draw: &mut Draw, value: &Value) -> Drawn {
     ))
 }
 
+/// All pictures at once. Each still opens large.
+fn grid(draw: &mut Draw, value: &Value, pictures: &[Value]) -> Drawn {
+    draw.style(PAIR_CSS);
+    let mut html = String::new();
+    for (at, one) in pictures.iter().enumerate() {
+        let name = field(one, "name").or_else(|| field(one, "caption"));
+        let inside = if let Some(film) = field(one, "video") {
+            draw.media.video(&film)?
+        } else {
+            let alt = name
+                .clone()
+                .unwrap_or_else(|| format!("Picture {}", at + 1));
+            draw.picture(&named(one, "picture", "the picture's file")?)?
+                .img(&alt)
+        };
+        let below = name
+            .map(|name| format!("<figcaption>{}</figcaption>", line(&name)))
+            .unwrap_or_default();
+        html.push_str(&format!("<figure>{inside}{below}</figure>"));
+    }
+    let least = match across(value)?.unwrap_or(if pictures.len() == 2 { 2 } else { 3 }) {
+        1 => 700,
+        2 => 260,
+        3 => 180,
+        _ => 130,
+    };
+    Ok(banded(
+        value,
+        format!(
+            "<div class=\"gx-p-pair\" style=\"--gx-p-pic:{least}px\" data-gx-no-pick>{html}</div>"
+        ),
+    ))
+}
+
 fn video(draw: &mut Draw, value: &Value) -> Drawn {
     let film = draw
         .media
         .video(&named(value, "video", "the recording's file")?)?;
-    Ok(format!(
-        "<figure class=\"gx-figure\" data-gx-no-pick>{film}{}</figure>",
-        caption(value)
+    Ok(banded(
+        value,
+        format!(
+            "<figure class=\"gx-figure\"{} data-gx-no-pick>{film}{}</figure>",
+            narrow(value)?,
+            caption(value)
+        ),
     ))
 }
 
@@ -219,8 +276,11 @@ fn device(draw: &mut Draw, value: &Value) -> Drawn {
         let alt = field(value, "alt")
             .or_else(|| field(value, "caption"))
             .unwrap_or_default();
+        let size = width(value)?
+            .map(|width| format!(" data-own style=\"--gx-device:{width}px\""))
+            .unwrap_or_default();
         Ok(format!(
-            "<div class=\"gx-device\" data-kind=\"{kind}\">{}</div>",
+            "<div class=\"gx-device\" data-kind=\"{kind}\"{size}>{}</div>",
             picture.img(&alt)
         ))
     };

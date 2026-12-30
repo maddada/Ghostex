@@ -42,6 +42,7 @@ pub mod usage;
 pub(crate) use visual_options::check_output;
 pub mod visual_choice_mix;
 pub mod visual_options;
+pub mod visual_page_build;
 pub mod visual_page_check;
 pub mod visual_page_fill;
 pub mod visual_page_media;

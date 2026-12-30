@@ -1,9 +1,9 @@
 /* The scroll bar of what scrolls sideways in a page (thumb.js): the hairline of the page's own one, there only while it is used. */
-.gx-thumbed{scrollbar-width:none!important}.gx-thumbed::-webkit-scrollbar{display:none}
-.gx-thumb{position:absolute;z-index:2;height:12px;opacity:0;touch-action:none;cursor:default;transition:opacity .5s ease-in}
-.gx-thumb[hidden]{display:none}
-.gx-thumb:is(.gx-on,.gx-near){opacity:1;transition:opacity .3s ease-out}
-.gx-thumb>div{position:absolute;bottom:2px;height:3px;border-radius:99px;background:rgba(255,255,255,.4);box-shadow:0 0 0 .5px rgba(0,0,0,.3);transition:height .3s ease-out,background-color .3s ease-out}
-.gx-thumb.gx-near>div{height:8px;background:rgba(255,255,255,.6)}
-html[data-gx-theme=light] .gx-thumb>div{background:rgba(0,0,0,.32);box-shadow:none}html[data-gx-theme=light] .gx-thumb.gx-near>div{background:rgba(0,0,0,.5)}
-@media (hover:none){.gx-thumb{pointer-events:none}}
+.gx-haired{scrollbar-width:none!important}.gx-haired::-webkit-scrollbar{display:none}
+.gx-hair{position:absolute;z-index:2;height:12px;opacity:0;touch-action:none;cursor:default;transition:opacity .5s ease-in}
+.gx-hair[hidden]{display:none}
+.gx-hair:is(.gx-hair-on,.gx-hair-near){opacity:1;transition:opacity .3s ease-out}
+.gx-hair>div{position:absolute;bottom:2px;height:3px;border-radius:99px;background:rgba(255,255,255,.4);box-shadow:0 0 0 .5px rgba(0,0,0,.3);transition:height .3s ease-out,background-color .3s ease-out}
+.gx-hair.gx-hair-near>div{height:8px;background:rgba(255,255,255,.6)}
+html[data-gx-theme=light] .gx-hair>div{background:rgba(0,0,0,.32);box-shadow:none}html[data-gx-theme=light] .gx-hair.gx-hair-near>div{background:rgba(0,0,0,.5)}
+@media (hover:none){.gx-hair{pointer-events:none}}

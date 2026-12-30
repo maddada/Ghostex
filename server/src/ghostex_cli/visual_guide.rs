@@ -5,6 +5,8 @@
 //! User (Q4217 on the Boosts page): agents learn how to make these from the CLI help, not skills ("if we say use ghostex cli to read instructions the agent always gets latest info and he always can read this info, unlike with skills cuz they need to be invoked with /skillname always"), and the help must be "complete enough that a Boost's prompt can just point to it". So the guide is the ghostex-visuals skill's own text, embedded when the CLI is built, split by topic so an agent reads only what its Boost needs; the skill stays for people who invoke it by name, and the two can never differ.
 //! CDXC:AgentSkills 2026-11-20 DECISION:
 //! User (Q4262 "B"): Ghostex's own skills are retired for CLI help, superseding "the skill stays for people who invoke it by name" above: the ghostex-visuals skill is gone, its text lives on as visual_guide.md beside this file, and `ghostex visual guide` is the only way agents read it (the remaining `ghostex` skill sends them here).
+//! CDXC:LivePages 2026-12-30 DECISION:
+//! User (Q3798, Q3799): the guide says first that pages "shouldn't focus on deep technical details like files and functions" but help "the user to understand or action on the UX/architecture/decisions/designs"; and it is two guides, a short one for every page and one for drawing by hand, "but discourage building by hand unless really necessary i think vast majority of cases no need for drawing by hand? (can draw in the freeform containers we give it anyways I mean)". So `pages` is only about pages made of parts, and `pages html` opens by sending the reader back.
 //! SEE-ALSO: server/src/ghostex_cli/visual_guide.md (the text), packages/gx-chat-core/src/extras/boosts.rs (the prompts that point here), server/src/ghostex_cli/agent_guide.rs.
 
 use serde_json::{json, Value};
@@ -24,16 +26,16 @@ before you make one, once per conversation:
                                  and text layouts in a ```visual block
   ghostex visual guide forms     Ghostex forms: questions in a ```questions
                                  block, and one-click answers
-  ghostex visual guide pages     Live pages: self-contained HTML published
-                                 with `ghostex show` (mockups, comparisons,
-                                 small tools, triage pages, questions with
-                                 pictures; option and report pages built
-                                 from a spec with `ghostex visual build`)
-  ghostex visual parts           The ready-made parts of a Live page: start
-                                 here, most pages need nothing else
-  ghostex visual guide pages export  Exporting a Live page
-  ghostex visual guide pages picks   Lists with picks on rows
-  ghostex visual guide example   A complete Live page to copy the shape of
+  ghostex visual guide pages     Live pages: what they are for, making one of
+                                 ready-made parts, asking on it, publishing
+                                 it, and the answers that come back
+  ghostex visual parts           The ready-made parts, one line each
+  ghostex visual guide pages mockups  Drawing an app so it looks like the app
+  ghostex visual guide pages export   Exporting a Live page
+  ghostex visual guide pages html     A whole page written by hand: almost
+                                 never needed, a canvas holds any drawing
+  ghostex visual guide pages picks    Its lists with picks on rows
+  ghostex visual guide example   A complete page written by hand
   ghostex visual guide all       Everything above but the example";
 
 /// The skill's text after its front matter and comments: the opening (names and when to use
@@ -92,30 +94,27 @@ fn section(heading: &str) -> Option<String> {
         .map(|(_, text)| text)
 }
 
+/// The guide to a page written by hand, and its last part, the lists with picks on their rows.
+fn by_hand() -> Option<(String, String)> {
+    const PICKS: &str = "### Lists you ask about: picks on rows";
+    let text = section("A Live page drawn by hand")?;
+    let (page, picks) = text.split_once(PICKS)?;
+    Some((
+        format!("{page}For lists with picks on their rows: `ghostex visual guide pages picks`.\n"),
+        format!("{PICKS}{picks}"),
+    ))
+}
+
 fn guide_text(topic: &str) -> Option<String> {
     let (opening, sections) = parts();
     let text = match topic {
         "visuals" | "visual" | "charts" => format!("{opening}\n{}", section("Ghostex visuals")?),
         "forms" | "form" | "questions" => format!("{opening}\n{}", section("Ghostex forms")?),
-        "pages" | "page" | "live-pages" => {
-            let pages = section("Live pages")?;
-            let (before_export, rest) = pages.split_once("### Exported pages")?;
-            let (_, after_export) = rest.split_once("### Live pages with questions")?;
-            let (questions, _) =
-                after_export.split_once("### Lists you ask about: picks on rows")?;
-            format!("{opening}\n{before_export}\n### Live pages with questions{questions}\nFor exports: `ghostex visual guide pages export`. For row picks: `ghostex visual guide pages picks`.\n")
-        }
-        "pages-export" => {
-            let pages = section("Live pages")?;
-            let (_, rest) = pages.split_once("### Exported pages")?;
-            let (export, _) = rest.split_once("### Live pages with questions")?;
-            format!("### Exported pages{export}")
-        }
-        "pages-picks" => {
-            let pages = section("Live pages")?;
-            let (_, picks) = pages.split_once("### Lists you ask about: picks on rows")?;
-            format!("### Lists you ask about: picks on rows{picks}")
-        }
+        "pages" | "page" | "live-pages" => format!("{opening}\n{}", section("Live pages")?),
+        "pages-mockups" => section("Mockups in a Live page")?,
+        "pages-export" => section("Exported Live pages")?,
+        "pages-html" => by_hand()?.0,
+        "pages-picks" => by_hand()?.1,
         "example" => return Some(EXAMPLE.to_string()),
         "all" => {
             let mut all = opening;
@@ -140,6 +139,8 @@ pub(crate) fn guide_command(args: &[String]) -> CliResult<()> {
         match args.get(1).map(String::as_str) {
             Some("export") => "pages-export",
             Some("picks") => "pages-picks",
+            Some("mockups" | "mockup") => "pages-mockups",
+            Some("html" | "by-hand") => "pages-html",
             Some(_) => {
                 return Err(CliError::Other(format!(
                     "Unknown pages topic.\n\n{GUIDE_HELP}"
@@ -321,4 +322,53 @@ pub(crate) fn boosts_command(args: &[String]) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_to_a_page_is_short_and_starts_with_whom_it_is_for() {
+        let text = guide_text("pages").unwrap();
+        let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("{words}"));
+        assert!(at("### What a page is for") < at("### Build the page from ready-made parts"));
+        assert!(at("Leave out the code") < at("### Ask on the page"));
+        // It was 8,600 words with everything about writing HTML in it.
+        let words = text.split_whitespace().count();
+        assert!(words < 2_600, "{words}");
+        for by_hand in ["<gx-question", "<!doctype", ".gx-options", "color-scheme"] {
+            assert!(!text.contains(by_hand), "{by_hand}");
+        }
+    }
+
+    #[test]
+    fn a_page_by_hand_is_discouraged_before_it_is_explained() {
+        let text = guide_text("pages-html").unwrap();
+        assert!(text.find("### Almost never needed").unwrap() < 60);
+        assert!(text.contains("### Writing the HTML yourself") && !text.contains("<gx-pick value"));
+        assert!(guide_text("pages-picks")
+            .unwrap()
+            .contains("<gx-pick value"));
+    }
+
+    #[test]
+    fn every_topic_and_every_part_of_the_guide_can_be_read() {
+        let all = guide_text("all").unwrap();
+        let mut told = String::new();
+        for topic in [
+            "visuals",
+            "forms",
+            "pages",
+            "pages-mockups",
+            "pages-export",
+            "pages-html",
+            "pages-picks",
+        ] {
+            told.push_str(&guide_text(topic).expect(topic));
+        }
+        for heading in all.lines().filter(|line| line.starts_with("### ")) {
+            assert!(told.contains(heading), "{heading}");
+        }
+    }
 }

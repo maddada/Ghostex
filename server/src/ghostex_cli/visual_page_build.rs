@@ -37,7 +37,7 @@ Then publish it (`ghostex show` checks it first and says what to fix):
            page: title, summary, chips, bullets and left, no sections).
 
 Pictures are paths to image files (relative to the spec's folder, or absolute),
-or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
+or `html` with a small mockup of your own. Run `ghostex visual guide pages html` for
 the spec's fields.";
 
 const EXAMPLE_SPEC: &str = r#"{
@@ -135,7 +135,7 @@ const STATUS_EXAMPLE_SPEC: &str = r#"{
 }
 "#;
 
-pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
+pub fn build_command(args: &[String]) -> CliResult<()> {
     let mut spec_path: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut index = 0;
@@ -237,7 +237,7 @@ pub(crate) fn page_of_spec(file: &str) -> CliResult<Option<PathBuf>> {
 }
 
 /// [`page_of_spec`] for a list of parts only: any other JSON is a ```visual block or a form.
-pub(crate) fn page_of_parts(file: &str) -> CliResult<Option<PathBuf>> {
+pub fn page_of_parts(file: &str) -> CliResult<Option<PathBuf>> {
     let is_list = file.to_ascii_lowercase().ends_with(".json")
         && fs::read_to_string(crate::ghostex_cli::show::absolute_path(file))
             .ok()

@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use super::{
     esc, field, field_lines, line,
-    media::{renamed, Kept, Media, Taking, KEPT, KEPT_ATTRIBUTE},
+    media::{renamed, Kept, Media, Taking, KEPT_ATTRIBUTE},
     script_json, Draw, Drawn,
 };
 use crate::visual_pages::{
@@ -49,12 +49,29 @@ fn find(html: &str) -> Option<(Range<usize>, Value)> {
     Some((start..end, list))
 }
 
-/// The parts of `spec` drawn: styles, the page's head and body, and scripts.
-fn draw(spec: &Value, media: &mut dyn Media) -> Drawn {
+/// What a page can have beside its parts.
+const FIELDS: [&str; 5] = ["title", "area", "summary", "chips", "parts"];
+
+/// The parts of `spec` drawn: styles, the page's head and body, and scripts. `strict` while an agent
+/// writes it: a field nobody knows is refused then, instead of leaving out what it says.
+fn draw(spec: &Value, media: &mut dyn Media, strict: bool) -> Drawn {
+    if let Some(other) = spec
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name)
+        .find(|name| strict && !FIELDS.contains(&name.as_str()))
+    {
+        return Err(format!(
+            "A page has no field \"{other}\": it has {}.",
+            FIELDS.join(", ")
+        ));
+    }
     let title = field(spec, "title").ok_or(
         "The spec needs a \"title\": what the page asks or shows, such as \"Sidebar: where the pin button goes\".",
     )?;
     let mut page = Draw::new(media);
+    page.strict = strict;
     let body = page.parts(spec.get("parts").unwrap_or(&Value::Null))?;
     let mut head = String::new();
     if let Some(area) = field(spec, "area") {
@@ -120,7 +137,7 @@ fn stretch(spec: &Value, media: &Map<String, Value>, drawn: &str) -> String {
 /// The HTML file for `spec`; `folder` is where its files are looked for.
 pub(crate) fn build(spec: &Value, folder: &Path) -> Drawn {
     let mut media = Taking::new(folder, false, Map::new());
-    let drawn = draw(spec, &mut media)?;
+    let drawn = draw(spec, &mut media, true)?;
     let mut spec = spec.clone();
     renamed(&mut spec, &media.instead);
     Ok(format!(
@@ -154,7 +171,7 @@ pub(in crate::visual_pages) fn take_in(
     };
     let kept = list["media"].as_object().cloned().unwrap_or_default();
     let mut media = Taking::new(folder, true, kept);
-    let drawn = draw(&list["page"], &mut media)?;
+    let drawn = draw(&list["page"], &mut media, false)?;
     let mut spec = list["page"].clone();
     renamed(&mut spec, &media.instead);
     let drawn = numbered(&source[range.clone()], drawn);
@@ -230,7 +247,7 @@ pub(crate) fn today(html: &str) -> Option<String> {
     let drawn = (list["v"] == json!(VERSION))
         .then(|| {
             let media = list["media"].as_object().cloned().unwrap_or_default();
-            draw(&list["page"], &mut Kept(&media)).ok()
+            draw(&list["page"], &mut Kept(&media), false).ok()
         })
         .flatten()
         .map(|drawn| numbered(published, drawn));

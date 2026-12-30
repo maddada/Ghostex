@@ -39,8 +39,7 @@ pub fn visual_command(args: &[String]) -> CliResult<()> {
         "check" => check_command(rest),
         "build" => crate::ghostex_cli::visual_page_build::build_command(rest),
         "parts" | "part" => {
-            let answer =
-                crate::visual_pages::parts::guide::answer(rest).map_err(CliError::Other)?;
+            let answer = crate::visual_pages::parts_guide(rest).map_err(CliError::Other)?;
             println!("{answer}");
             Ok(())
         }
