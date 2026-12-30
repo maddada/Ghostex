@@ -562,14 +562,15 @@ impl GhostexGpuiApp {
         User: "the dot that indicates working/status is shifted to the left a bit and not center aligned with the icon below it". The agent icon sits in the status dot's own slot (`status::STATUS_SLOT_WIDTH`, centred), so the card's right column has one fixed width and every dot, a question's overlapped pair included, is centred over the agent icon, whatever the timer to its left says. Since 2026-11-11 a coordinator card's hat sits at the card's start (CDXC:Sidebar 2026-11-11 in gx-core unified_sidebar/tree.rs), so its slot shows the agent's own logo, like every other card.
         */
         let coordinator = crate::app::native_sidebar::threads::is_coordinator(session);
-        let lead_fold = (!coordinator)
+        let from_ghostex_ai = crate::app::native_sidebar::gbots_rows::opened_by_ghostex_ai(session);
+        // A GBot's own chat has no crown (icons.rs), and its agent's logo already ends the card, so
+        // like a Lead it starts with the fold chevron while it has threads, else with its title.
+        let plain_bot_chat =
+            crate::app::native_sidebar::gbots_rows::is_gbots_chat(session) && !from_ghostex_ai;
+        let crownless_fold = (!coordinator || plain_bot_chat)
             .then(|| crate::app::native_sidebar::threads::coordinator_fold_state(session))
             .flatten();
-        // A GBot's own chat has no crown (icons.rs), and its agent's logo already ends the card.
-        let plain_bot_chat = crate::app::native_sidebar::gbots_rows::is_gbots_chat(session)
-            && !crate::app::native_sidebar::gbots_rows::opened_by_ghostex_ai(session)
-            && crate::app::native_sidebar::threads::coordinator_fold_state(session).is_none();
-        let has_identity = (coordinator && !plain_bot_chat) || lead_fold.is_some();
+        let has_identity = (coordinator && !plain_bot_chat) || crownless_fold.is_some();
         let agent = || {
             div()
                 .w(px(status::STATUS_SLOT_WIDTH * scale))
@@ -596,6 +597,7 @@ impl GhostexGpuiApp {
             self.session_computer_name(session)
                 .map(|name| format!("On {name}")),
             card.row.menu_facts.branch.clone(),
+            from_ghostex_ai.then(|| "Opened by Ghostex AI".to_string()),
         ]
         .into_iter()
         .flatten()
@@ -659,18 +661,19 @@ impl GhostexGpuiApp {
                     .h(px(CARD_TITLE_LINE * scale))
                     .gap(px(6.0 * scale))
                     // The Project sidebar's hat for coordinators (turns into the fold chevron on
-                    // hover), or the fold chevron for a Lead with linked workers (no crown, and no
+                    // hover), or the fold chevron for a Lead or a GBot's own chat (no crown, and no
                     // duplicate agent icon on multi-line cards).
                     .when(has_identity, |line| {
-                        let base_icon = if let Some(collapsed) = lead_fold.filter(|_| !one_line) {
-                            crate::app::native_sidebar::threads::coordinator_fold_chevron(
-                                collapsed, appearance,
-                            )
-                        } else {
-                            crate::app::native_sidebar::icons::session_icon(
-                                session, hud, appearance, false, hovered,
-                            )
-                        };
+                        let base_icon =
+                            if let Some(collapsed) = crownless_fold.filter(|_| !one_line) {
+                                crate::app::native_sidebar::threads::coordinator_fold_chevron(
+                                    collapsed, appearance,
+                                )
+                            } else {
+                                crate::app::native_sidebar::icons::session_icon(
+                                    session, hud, appearance, false, hovered,
+                                )
+                            };
                         line.child(self.render_native_session_identity(
                             session, base_icon, hovered, appearance, cx,
                         ))
