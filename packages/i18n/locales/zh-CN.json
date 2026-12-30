@@ -13281,5 +13281,15 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "无法删除 GBot 的聊天。请改为移除该 GBot。",
   "Autopilot's own chat can't be deleted.": "无法删除自动驾驶自己的聊天。",
   "Delete a side chat in the Side chats of its chat.": "请在所属聊天的侧边聊天中删除侧边聊天。",
-  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。"
+  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。",
+  "Being sent right now.": "正在发送。",
+  "Cancel Sending": "取消发送",
+  "Copy Text": "复制文本",
+  "It may be on GitHub already, so please look there before you send it again.": "报告可能已经在 GitHub 上，再次发送前请先到那里查看。",
+  "It may be on GitHub already, so please look there before you send it again. Its text is on your clipboard.": "报告可能已经在 GitHub 上，再次发送前请先到那里查看。其文本已在你的剪贴板中。",
+  "It won't be sent. Its text is on your clipboard.": "报告不会发送。其文本已在你的剪贴板中。",
+  "Reports you sent earlier": "你之前发送的报告",
+  "Thank you, it is saved": "谢谢，已保存",
+  "Thanks, the report is saved": "谢谢，报告已保存",
+  "Your feedback is saved": "你的反馈已保存"
 }

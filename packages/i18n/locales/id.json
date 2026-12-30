@@ -13274,5 +13274,15 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Chat GBot tidak dapat dihapus. Hapus GBot-nya saja.",
   "Autopilot's own chat can't be deleted.": "Chat milik Autopilot tidak dapat dihapus.",
   "Delete a side chat in the Side chats of its chat.": "Hapus chat samping di Chat Samping pada chat-nya.",
-  "If it disappears, Undo brings it back.": "Jika hilang, Urungkan akan mengembalikannya."
+  "If it disappears, Undo brings it back.": "Jika hilang, Urungkan akan mengembalikannya.",
+  "Being sent right now.": "Sedang dikirim sekarang.",
+  "Cancel Sending": "Batalkan Pengiriman",
+  "Copy Text": "Salin Teks",
+  "It may be on GitHub already, so please look there before you send it again.": "Laporan ini mungkin sudah ada di GitHub, jadi periksa dulu di sana sebelum mengirimnya lagi.",
+  "It may be on GitHub already, so please look there before you send it again. Its text is on your clipboard.": "Laporan ini mungkin sudah ada di GitHub, jadi periksa dulu di sana sebelum mengirimnya lagi. Teksnya ada di clipboard Anda.",
+  "It won't be sent. Its text is on your clipboard.": "Laporan ini tidak akan dikirim. Teksnya ada di clipboard Anda.",
+  "Reports you sent earlier": "Laporan yang Anda kirim sebelumnya",
+  "Thank you, it is saved": "Terima kasih, sudah disimpan",
+  "Thanks, the report is saved": "Terima kasih, laporannya sudah disimpan",
+  "Your feedback is saved": "Masukan Anda sudah disimpan"
 }

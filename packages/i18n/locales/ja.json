@@ -13279,5 +13279,15 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "GBot のチャットは削除できません。代わりに GBot を削除してください。",
   "Autopilot's own chat can't be deleted.": "オートパイロットのチャットは削除できません。",
   "Delete a side chat in the Side chats of its chat.": "サイドチャットは、元のチャットのサイドチャットから削除してください。",
-  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。"
+  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。",
+  "Being sent right now.": "現在送信中です。",
+  "Cancel Sending": "送信をキャンセル",
+  "Copy Text": "テキストをコピー",
+  "It may be on GitHub already, so please look there before you send it again.": "レポートはすでに GitHub にある可能性があります。もう一度送信する前に、そちらを確認してください。",
+  "It may be on GitHub already, so please look there before you send it again. Its text is on your clipboard.": "レポートはすでに GitHub にある可能性があります。もう一度送信する前に、そちらを確認してください。テキストはクリップボードにあります。",
+  "It won't be sent. Its text is on your clipboard.": "レポートは送信されません。テキストはクリップボードにあります。",
+  "Reports you sent earlier": "以前に送信したレポート",
+  "Thank you, it is saved": "ありがとうございます。保存しました",
+  "Thanks, the report is saved": "ありがとうございます。レポートを保存しました",
+  "Your feedback is saved": "フィードバックを保存しました"
 }

@@ -13276,5 +13276,15 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Bir GBot'un sohbeti silinemez. Bunun yerine GBot'u kaldırın.",
   "Autopilot's own chat can't be deleted.": "Otomatik pilotun kendi sohbeti silinemez.",
   "Delete a side chat in the Side chats of its chat.": "Yan sohbeti, ait olduğu sohbetin yan sohbetlerinden silin.",
-  "If it disappears, Undo brings it back.": "Kaybolursa Geri al onu geri getirir."
+  "If it disappears, Undo brings it back.": "Kaybolursa Geri al onu geri getirir.",
+  "Being sent right now.": "Şu anda gönderiliyor.",
+  "Cancel Sending": "Göndermeyi iptal et",
+  "Copy Text": "Metni kopyala",
+  "It may be on GitHub already, so please look there before you send it again.": "Rapor zaten GitHub'da olabilir, bu yüzden yeniden göndermeden önce lütfen oraya bakın.",
+  "It may be on GitHub already, so please look there before you send it again. Its text is on your clipboard.": "Rapor zaten GitHub'da olabilir, bu yüzden yeniden göndermeden önce lütfen oraya bakın. Metni panonuzda.",
+  "It won't be sent. Its text is on your clipboard.": "Rapor gönderilmeyecek. Metni panonuzda.",
+  "Reports you sent earlier": "Daha önce gönderdiğiniz raporlar",
+  "Thank you, it is saved": "Teşekkürler, kaydedildi",
+  "Thanks, the report is saved": "Teşekkürler, rapor kaydedildi",
+  "Your feedback is saved": "Geri bildiriminiz kaydedildi"
 }

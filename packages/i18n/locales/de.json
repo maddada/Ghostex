@@ -13274,5 +13274,15 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Der Chat eines GBots kann nicht gelöscht werden. Entfernen Sie stattdessen den GBot.",
   "Autopilot's own chat can't be deleted.": "Der eigene Chat von Autopilot kann nicht gelöscht werden.",
   "Delete a side chat in the Side chats of its chat.": "Löschen Sie einen Seitenchat in den Seitenchats seines Chats.",
-  "If it disappears, Undo brings it back.": "Falls er verschwindet, holt Rückgängig ihn zurück."
+  "If it disappears, Undo brings it back.": "Falls er verschwindet, holt Rückgängig ihn zurück.",
+  "Being sent right now.": "Wird gerade gesendet.",
+  "Cancel Sending": "Senden abbrechen",
+  "Copy Text": "Text kopieren",
+  "It may be on GitHub already, so please look there before you send it again.": "Der Bericht ist vielleicht schon auf GitHub. Bitte sehen Sie dort nach, bevor Sie ihn noch einmal senden.",
+  "It may be on GitHub already, so please look there before you send it again. Its text is on your clipboard.": "Der Bericht ist vielleicht schon auf GitHub. Bitte sehen Sie dort nach, bevor Sie ihn noch einmal senden. Sein Text ist in Ihrer Zwischenablage.",
+  "It won't be sent. Its text is on your clipboard.": "Der Bericht wird nicht gesendet. Sein Text ist in Ihrer Zwischenablage.",
+  "Reports you sent earlier": "Berichte, die Sie früher gesendet haben",
+  "Thank you, it is saved": "Danke, es ist gespeichert",
+  "Thanks, the report is saved": "Danke, der Bericht ist gespeichert",
+  "Your feedback is saved": "Ihr Feedback ist gespeichert"
 }
