@@ -294,9 +294,7 @@ pub fn document_with(
         state.session.is_native(),
     );
     into.fork_from_message_available =
-        crate::transcript::presentation::agent_supports_fork_from_message(
-            state.session.agent.as_deref(),
-        );
+        crate::transcript::presentation::fork_from_message_available(state);
     // `rewindEnabled: sendBlockedReason(state) === null`. That is family d's rule, and
     // `document::assemble` runs family b first, so it is read off the state family d's settle
     // cached it on rather than out of a half-built document.
