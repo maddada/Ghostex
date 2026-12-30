@@ -67,7 +67,7 @@ impl GhostexGpuiApp {
             return true;
         }
         let in_view = match self.islands_on() {
-            true => self.islands_strip_in_view(group_id, cx),
+            true => self.islands_project_strip_in_view(group_id, cx),
             false => group.is_active || group.holds_active_session_group,
         };
         if in_view && !covered {

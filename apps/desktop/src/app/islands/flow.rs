@@ -250,7 +250,7 @@ impl GhostexGpuiApp {
     }
 
     /// Whether the strip in view is that of the project `group` is in the sidebar.
-    pub(crate) fn islands_strip_in_view(&self, group: &str, cx: &App) -> bool {
+    pub(crate) fn islands_project_strip_in_view(&self, group: &str, cx: &App) -> bool {
         let in_view = || {
             let project = ProjectKey::parse_sidebar_group_id(group)?;
             let lane = self.gx_store_flow_lane_of_project(&project)?;
