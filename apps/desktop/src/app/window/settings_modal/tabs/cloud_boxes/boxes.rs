@@ -127,7 +127,7 @@ impl CloudBoxesTab {
                             &failed,
                             answer["output"]
                                 .as_str()
-                                .unwrap_or("agentbox reported a failure."),
+                                .unwrap_or(ghostex_i18n::tr("agentbox reported a failure.")),
                             cx,
                         ),
                         Err(error) => page.toast("error", &failed, &error, cx),

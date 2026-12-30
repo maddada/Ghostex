@@ -303,6 +303,7 @@ fn is_system_logo(icon: &ghostex_gx_core::computer_icons::ComputerIcon) -> bool 
 fn icon_entries(query: &str) -> Vec<IconEntry> {
     let query = query.trim().to_lowercase();
     let keeps = |text: &str| query.is_empty() || text.to_lowercase().contains(&query);
+    let named = |label: &str| keeps(label) || keeps(ghostex_i18n::tr(label));
     let mut entries: Vec<IconEntry> = Vec::new();
     if keeps("Use the system logo default") {
         entries.push(None);
@@ -311,12 +312,12 @@ fn icon_entries(query: &str) -> Vec<IconEntry> {
     entries.extend(
         icons
             .clone()
-            .filter(|icon| is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries.extend(
         icons
-            .filter(|icon| !is_system_logo(icon) && keeps(icon.label))
+            .filter(|icon| !is_system_logo(icon) && named(icon.label))
             .map(Some),
     );
     entries
@@ -417,8 +418,9 @@ pub(super) fn computer_icon_picker(
         .iter()
         .find(|icon| icon.asset == default_asset)
         .map_or("System logo", |icon| icon.label);
+    let default_label = ghostex_i18n::tr(default_label);
     let (asset, label, is_default) = match picked_icon {
-        Some(icon) => (icon.asset, icon.label, false),
+        Some(icon) => (icon.asset, ghostex_i18n::tr(icon.label), false),
         None => (default_asset, default_label, true),
     };
     let p = t.p.nested_dialog();

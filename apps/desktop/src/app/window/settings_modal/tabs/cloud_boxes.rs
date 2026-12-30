@@ -247,7 +247,7 @@ impl CloudBoxesTab {
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_STATUS, false);
                             page.status_error = Some(if error.trim().is_empty() {
-                                "gxserver did not answer.".to_string()
+                                ghostex_i18n::tr("gxserver did not answer.").to_string()
                             } else {
                                 error
                             });
@@ -291,7 +291,7 @@ impl CloudBoxesTab {
                         Err(error) => {
                             page.cloud.note_answer(AGENTBOX_BOXES, false);
                             page.boxes_error = Some(if error.trim().is_empty() {
-                                "gxserver did not answer.".to_string()
+                                ghostex_i18n::tr("gxserver did not answer.").to_string()
                             } else {
                                 error
                             });

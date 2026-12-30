@@ -634,12 +634,11 @@ impl ModelPickerField {
             .as_ref()
             .is_some_and(|picker| picker.refreshing.is_some());
         let tooltip: SharedString = if busy {
-            ghostex_gx_chat_core::menus::picker::refresh::REFRESH_BUSY_TOOLTIP.into()
+            ghostex_i18n::tr(ghostex_gx_chat_core::menus::picker::refresh::REFRESH_BUSY_TOOLTIP)
+                .into()
         } else {
-            refresh
-                .get("tooltip")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
+            let tooltip = refresh.get("tooltip").and_then(Value::as_str);
+            ghostex_i18n::tr(tooltip.unwrap_or_default())
                 .to_owned()
                 .into()
         };
@@ -948,7 +947,13 @@ impl ModelPickerField {
         for (index, tab) in menu["tabs"].as_array().into_iter().flatten().enumerate() {
             let active = tab["active"] == true;
             let id = tab["id"].as_str().unwrap_or_default().to_owned();
-            let name = tab["name"].as_str().unwrap_or_default().to_owned();
+            let name = tab["name"].as_str().unwrap_or_default();
+            // The other tabs carry an agent's name.
+            let name = if id == MODEL_MENU_FAVORITES_TAB {
+                ghostex_i18n::tr(name).to_owned()
+            } else {
+                name.to_owned()
+            };
             let hover = tones.ink(0.06);
             let icon = match tab["icon"].as_str() {
                 Some(icon) => agent_logo(icon, light).size(px(16.0)),
@@ -1023,8 +1028,10 @@ impl ModelPickerField {
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
                     .tooltip(|window, cx| {
-                        crate::app::screenshot_mode::tooltip("Add agents in Settings > Agents")
-                            .build(window, cx)
+                        crate::app::screenshot_mode::tooltip(ghostex_i18n::tr(
+                            "Add agents in Settings > Agents",
+                        ))
+                        .build(window, cx)
                     })
                     .on_click(cx.listener(|page, _, _, cx| {
                         page.open = None;
@@ -1234,7 +1241,7 @@ impl ModelPickerField {
                 }) {
                 ghostex_i18n::tr(hint)
             } else {
-                menu["emptyText"].as_str().unwrap_or("No models")
+                ghostex_i18n::tr(menu["emptyText"].as_str().unwrap_or("No models"))
             };
             list = list.child(
                 div()
@@ -1398,7 +1405,7 @@ impl ModelPickerField {
                 })
                 // Tooltips never repeat a visible label: 1-2 controls display their label on the row.
                 .when(!is_single && !is_dual, |button| {
-                    let tip_label = label.clone();
+                    let tip_label = ghostex_i18n::tr(&label).to_owned();
                     button.tooltip(move |window, cx| {
                         crate::app::screenshot_mode::tooltip(tip_label.clone()).build(window, cx)
                     })
@@ -1424,7 +1431,7 @@ impl ModelPickerField {
                                     .truncate()
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(tones.muted)
-                                    .child(label),
+                                    .child(ghostex_i18n::tr(&label).to_owned()),
                             ),
                     )
                     .child(

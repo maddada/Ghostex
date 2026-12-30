@@ -736,7 +736,8 @@ impl BackgroundModelTab {
                 // Before the answer by the same rule, so the row doesn't grow when it comes.
                 let warning = match &known {
                     Some(label) => label["warning"].as_str().map(str::to_owned),
-                    None => heavy_pick_warning(&model, &effort).map(str::to_owned),
+                    None => heavy_pick_warning(&model, &effort)
+                        .map(|warning| ghostex_i18n::tr(warning).to_owned()),
                 };
 
                 let mut model_hints: Vec<String> = Vec::new();

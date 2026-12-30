@@ -692,6 +692,28 @@ fn capture_row(
     Some(info_row(t, ID, TITLE, help, value))
 }
 
+/// The line beside another computer's Open screen while its macOS doesn't let GhostexScreen do
+/// everything, in the app's language.
+#[cfg(not(ghostex_web))]
+pub(crate) fn still_needs(
+    permissions: ghostex_gx_protocol::remote_screen::RemoteScreenPermissions,
+    name: &str,
+) -> Option<String> {
+    let permission = ghostex_i18n::tr(permissions.missing_words()?);
+    let named = [("name", name), ("permission", permission)];
+    Some(if permissions.screen_recording {
+        ghostex_i18n::tr_args(
+            "{name} still needs {permission} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then you can see it but not control it.",
+            &named,
+        )
+    } else {
+        ghostex_i18n::tr_args(
+            "{name} still needs {permission} turned on for GhostexScreen, in System Settings > Privacy & Security on {name}. Until then you can't see its screen.",
+            &named,
+        )
+    })
+}
+
 /// How the screen sharing part of this computer is doing, in the app's language.
 fn part_says(download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload) -> String {
     use ghostex_gx_protocol::download_failure::DownloadFailureReason;
@@ -772,7 +794,7 @@ fn mac_permissions_row(
         Some(missing) => {
             let hint = ghostex_i18n::tr_args(
                 "macOS doesn't allow {permission} for GhostexScreen yet.",
-                &[("permission", &missing.to_string())],
+                &[("permission", ghostex_i18n::tr(missing))],
             );
             let value = value_text(t, "Not allowed");
             if comes {

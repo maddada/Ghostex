@@ -12,6 +12,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{SettingsStore, store_gxserver_rpc};
+use super::change_words::{title_words, value_words};
 use super::{READ_TIMEOUT, SyncTab, flag, list, primary_name, text};
 use ghostex_i18n::{tr, tr_args, tr_sent};
 use gpui::{
@@ -95,8 +96,8 @@ pub(super) fn change_rows(p: &SettingsPalette, changes: &[Value]) -> Vec<AnyElem
                         .flex_1()
                         .min_w_0()
                         .text_color(Hsla::from(p.foreground))
-                        .child(crate::app::screenshot_mode::masked_string(text(
-                            change, "title",
+                        .child(crate::app::screenshot_mode::masked_string(title_words(
+                            &text(change, "title"),
                         ))),
                 )
                 .child(
@@ -105,8 +106,8 @@ pub(super) fn change_rows(p: &SettingsPalette, changes: &[Value]) -> Vec<AnyElem
                         .text_color(Hsla::from(p.muted))
                         .child(crate::app::screenshot_mode::masked_string(format!(
                             "{} → {}",
-                            text(change, "from"),
-                            text(change, "to")
+                            value_words(&text(change, "from")),
+                            value_words(&text(change, "to"))
                         ))),
                 )
                 .into_any_element()

@@ -226,7 +226,7 @@ pub(super) struct CloudBoxBlocks {
 
 fn rpc_error(error: String) -> String {
     if error.trim().is_empty() {
-        "gxserver did not answer.".to_string()
+        ghostex_i18n::tr("gxserver did not answer.").to_string()
     } else {
         error
     }
@@ -1228,7 +1228,12 @@ fn cloud_box_section(
 /// "Instabox · 21 Dec 2026 · main", with what is going on when it isn't ready.
 fn snapshot_facts(snapshot: &CloudSnapshot) -> String {
     let day = |at: &Option<String>| {
-        ghostex_gx_chat_core::menus::cloud_box::plain_day(at.as_deref()?.get(..10)?)
+        let day = at.as_deref()?.get(..10)?;
+        let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+        Some(crate::app::window::settings_modal::fields::dates::day(
+            day,
+            "%-d %b %Y",
+        ))
     };
     let mut facts = vec![snapshot.provider.label().to_string()];
     match snapshot.status {

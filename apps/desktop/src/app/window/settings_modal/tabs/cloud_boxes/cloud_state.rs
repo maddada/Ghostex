@@ -211,7 +211,7 @@ impl CloudState {
 fn parse<T: DeserializeOwned>(result: Result<Value, String>) -> Result<T, String> {
     let value = result.map_err(|error| {
         if error.trim().is_empty() {
-            "gxserver did not answer.".to_string()
+            ghostex_i18n::tr("gxserver did not answer.").to_string()
         } else {
             error
         }

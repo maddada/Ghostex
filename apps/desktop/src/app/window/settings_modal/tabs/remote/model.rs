@@ -101,7 +101,9 @@ pub(super) fn read_tailcat_status_result(value: &Value) -> Result<TailcatStatus,
     let status = value.get("status").filter(|status| status.is_object());
     let Some(status) = status.filter(|status| status.get("enabled").is_some_and(Value::is_boolean))
     else {
-        return Err("gxserver returned an unreadable Easy Connect status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable Easy Connect status.").to_string(),
+        );
     };
     Ok(TailcatStatus {
         installing: status.get("installing").and_then(Value::as_bool) == Some(true),
@@ -196,7 +198,9 @@ pub(super) fn read_remote_access_status_result(value: &Value) -> Result<AccessSt
             .get("tailscale")
             .is_some_and(|tailscale| !tailscale.is_null());
     if !readable {
-        return Err("gxserver returned an unreadable remote access status.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable remote access status.").to_string(),
+        );
     }
     let tailscale = &value["tailscale"];
     Ok(AccessStatus {
@@ -245,7 +249,7 @@ pub(crate) struct PairingCodes {
 /// `readRemotePairingCodeResult`.
 pub(super) fn read_remote_pairing_code_result(value: &Value) -> Result<PairingCodes, String> {
     if !value.is_object() {
-        return Err("gxserver returned an unreadable pairing code.".to_string());
+        return Err(ghostex_i18n::tr("gxserver returned an unreadable pairing code.").to_string());
     }
     let easy_connect = value
         .get("easyConnect")
@@ -422,7 +426,9 @@ fn still_open_line(phone: &Value) -> Option<String> {
 /// `readPairedDevicesResult`.
 pub(super) fn read_paired_devices_result(value: &Value) -> Result<Vec<PairedDevice>, String> {
     let Some(devices) = value.get("devices").and_then(Value::as_array) else {
-        return Err("gxserver returned an unreadable paired device list.".to_string());
+        return Err(
+            ghostex_i18n::tr("gxserver returned an unreadable paired device list.").to_string(),
+        );
     };
     Ok(devices
         .iter()

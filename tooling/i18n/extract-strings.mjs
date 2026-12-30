@@ -34,12 +34,18 @@ const SOURCES = [
   'packages/gx-chat-core/src/composer/delivery_card.rs',
   'packages/gx-chat-core/src/composer/delivery_words.rs',
   'packages/gx-chat-core/src/extras/page_menu.rs',
+  'packages/gx-chat-core/src/menus/picker/model_menu.rs',
+  'packages/gx-chat-core/src/menus/picker/refresh.rs',
+  'packages/gx-core/src/background_model.rs',
+  'packages/gx-core/src/computer_icons.rs',
   'packages/gx-core/src/sidebar_menu',
   'packages/gx-core/src/sidebar_rail.rs',
   'packages/gx-core/src/sidebar_rail_off.rs',
   'packages/gx-core/src/sidebar_view/machine_connection.rs',
   'packages/gx-protocol/src/download_failure.rs',
   'packages/gx-protocol/src/freefall.rs',
+  'packages/gx-protocol/src/mac_permissions.rs',
+  'packages/gx-protocol/src/remote_screen.rs',
   'packages/gx-protocol/src/remote_screen_words.rs',
   'packages/gx-protocol/src/snooze.rs',
   'packages/gx-protocol/src/suggestion_ratings.rs',
@@ -50,10 +56,14 @@ const SOURCES = [
 const CALL_SOURCES = ['apps/desktop/src', 'apps/gpui-web/src', 'packages/gx-core/src', 'packages/settings-catalog/src'];
 /** The sentences gxserver sends finished, which the app translates where it draws them (`tr_sent`). */
 const SENT = 'packages/i18n/src/sent.rs';
+/** The Boosts Ghostex brings: Settings > Boosts draws what each does. Their prompts are for agents. */
+const BOOSTS = 'packages/gx-chat-core/src/extras/boosts.rs';
 /** Folders under the sources that hold no drawn words (the Help's Markdown generator). */
 const SKIP = ['packages/settings-catalog/src/help'];
 /** Drawn words that look like an identifier: the unit after a number box, and what an empty field shows. */
 const LOWER_CASE_WORDS = ['seconds', 'machine username'];
+/** Names written with a small letter, which a drawn sentence may begin with. */
+const SMALL_LETTER_NAME = /^(?:macOS [a-z]|gxserver [A-Za-z]|agentbox (?:on|reported) )/;
 /** Each language's own name is never translated (the Language row lists them as they are). */
 const NATIVE_NAMES = new Set([
   'English',
@@ -76,7 +86,7 @@ const LITERAL = /(?<![A-Za-z0-9_#])"((?:[^"\\\n]|\\.)*)"/g;
 function looksLikeUi(text) {
   if (text.length < 2 || !/[A-Za-z]/.test(text)) return false;
   if (text.includes('{') || text.includes('\\')) return false;
-  if (!/^[A-Z0-9(•+−…]/u.test(text)) return false;
+  if (!/^[A-Z0-9(•+−…]/u.test(text) && !SMALL_LETTER_NAME.test(text)) return false;
   if (/^[A-Z0-9_]+$/.test(text) && /_/.test(text)) return false;
   if (/\.svg$|\.png$|::|^https?:|\.rs\b|\.json$|\.md$/.test(text)) return false;
   // A slash in a sentence ("+/− counts", "on/off") is words; one in a single token is a path.
@@ -147,6 +157,7 @@ function extract() {
   for (const [, sent] of drawnText(SENT).matchAll(/const (?:SENT|ADDED)[^=]*= &?\[([\s\S]*?)\n\];/g)) {
     for (const match of sent.matchAll(LITERAL)) found.add(unescapeRust(match[1]));
   }
+  for (const [, does] of drawnText(BOOSTS).matchAll(/^\s*description: "((?:[^"\\]|\\.)*)"/gm)) found.add(unescapeRust(does));
   return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

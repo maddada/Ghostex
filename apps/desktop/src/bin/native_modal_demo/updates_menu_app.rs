@@ -1186,10 +1186,10 @@ pub(crate) mod broadcast_cover {
 pub(crate) mod remote_screen_state {
     pub(crate) fn remote_screen_permission_hint(_machine_id: &str, name: &str) -> Option<String> {
         let state = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").unwrap_or_default();
-        ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
+        let permissions = ghostex_gx_protocol::remote_screen::RemoteScreenPermissions {
             screen_recording: true,
             accessibility: state != "remote-screen-machine-permission",
-        }
-        .hint(name)
+        };
+        crate::app::window::settings_modal::tabs::remote::still_needs(permissions, name)
     }
 }

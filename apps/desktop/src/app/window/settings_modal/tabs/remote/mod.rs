@@ -74,6 +74,8 @@ use gpui::{
 };
 use model::*;
 pub(crate) use model::{connect_back_code_params, easy_connect_join_target};
+#[cfg(not(ghostex_web))]
+pub(crate) use remote_screen::still_needs;
 use serde_json::{Value, json};
 pub(crate) use ssh_form::{
     DraftField as SshFormField, SshComputerForm, mask_input_while_broadcasting,

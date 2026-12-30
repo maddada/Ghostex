@@ -71,6 +71,55 @@ fn value(words: &str) -> String {
     .to_owned()
 }
 
+/// What a line in the list of what turning Sync on changes is called: a setting's name in Settings,
+/// or whose item it is (gx-core settings_sync/own_report.rs `own_title`).
+pub(super) fn title_words(words: &str) -> String {
+    match words {
+        "Keyboard shortcuts"
+        | "Order of your agents"
+        | "How Autopilot answers"
+        | "Coordinator setup"
+        | "Coordinator flow page seen"
+        | "Coordinator playbook"
+        | "An account"
+        | "A Boost" => return tr(words).to_owned(),
+        _ => {}
+    }
+    if let Some(("Default model", name)) = words.split_once(" for ") {
+        return tr_args("Default model for {agent}", &[("agent", name)]);
+    }
+    let said = tr(words);
+    if said != words {
+        return said.to_owned();
+    }
+    // What a switch hides, without its "Hide".
+    if let Some(name) = words.strip_suffix(" view") {
+        return tr_args("{name} view", &[("name", tr(name))]);
+    }
+    if let Some(name) = words.strip_suffix(" button") {
+        return tr_args("{name} button", &[("name", tr(name))]);
+    }
+    match words.split_once(' ') {
+        Some(("Agent", name)) => tr_args("Agent {name}", &[("name", name)]),
+        Some(("Skill", name)) => tr_args("Skill {name}", &[("name", name)]),
+        _ => words.to_owned(),
+    }
+}
+
+/// What a setting is and becomes in that list: a word of Ghostex's, or a choice as Settings names it.
+pub(super) fn value_words(words: &str) -> String {
+    match words {
+        "its own" => return tr("its own").to_owned(),
+        "the main computer's" => return tr("the main computer's").to_owned(),
+        _ => {}
+    }
+    let said = value(words);
+    if said == words {
+        return tr(words).to_owned();
+    }
+    said
+}
+
 /// Projects one sync moved: "a, b and 3 more to Product; c out of Research to Work".
 pub(super) fn moves_words(text: &str) -> String {
     if let Some((file, moved)) = text

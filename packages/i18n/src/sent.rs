@@ -13,6 +13,15 @@ const SENT: &[&str] = &[
     // Settings > Sync, and About's reset (settings_sync/not_seen.rs and http.rs).
     "Settings on your computers would change. Settings > Sync shows what changes before anything does.",
     "It took too long, so nothing was reset, but Sync is off now. Try again, or turn it back on in Settings > Sync.",
+    // Settings > Sync, the import of a settings file (gx-core/src/settings_transfer.rs).
+    "This file isn't a Ghostex settings export. Pick a file saved with Export settings.",
+    "Skipped {settings}: not in this version of Ghostex.",
+    "Skipped {settings} with a value this version of Ghostex can't use.",
+    "Skipped {settings} that stays on each computer (sign-ins, keys, folders).",
+    "Skipped {settings} that stay on each computer (sign-ins, keys, folders).",
+    "Skipped {settings} that differs between systems (like keyboard shortcuts): the file comes from another system.",
+    "Skipped {settings} that differ between systems (like keyboard shortcuts): the file comes from another system.",
+    "Skipped {settings} for what the voice agent reads out. Import the file in Settings > Sync, or from a terminal outside Ghostex.",
     // The card of a chat or terminal that did not start (gx-core/src/start_failure.rs).
     "Couldn't start {agent}",
     "Terminal didn't start",

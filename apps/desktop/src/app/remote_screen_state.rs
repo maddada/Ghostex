@@ -154,7 +154,7 @@ pub(crate) fn remote_screen_permission_hint(machine_id: &str, name: &str) -> Opt
     if !status.enabled {
         return None;
     }
-    status.permissions?.hint(name)
+    crate::app::window::settings_modal::tabs::remote::still_needs(status.permissions?, name)
 }
 
 /// Remote screen is on for this computer.
