@@ -1,7 +1,7 @@
 //! The folder where agents' work goes: `~/Agents`, or the one the user names in Settings
 //! (`agentsFolder`), with a folder per project and one per kind of file in it.
 //!
-//! CDXC:AgentsFolder 2026-12-30 DECISION:
+//! CDXC:Library 2026-12-30 DECISION:
 //! User (Q3779 to Q3783), after "i don't know where the hell things are going now": one folder,
 //! sorted "by project, then kind", with "everything agents do in ghostex here as much as possible
 //! to avoid losing files". "Home -> Agents", not Ghostex's own folders, because "that one is more
