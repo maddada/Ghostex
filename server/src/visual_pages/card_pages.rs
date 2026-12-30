@@ -232,13 +232,21 @@ pub(super) fn served(record: &Value) -> Value {
 
 /// The page's requests as they stand now, by question key: `asked` (with `canUnsend`), `working`,
 /// `ready` (with `url` and `title`) or `failed` (with `failure`); `late` when none came for long.
-pub(super) fn live(state: &AppState, record: &Value) -> Value {
-    let entries = entries_in(record);
-    if entries.is_empty() {
+pub(super) fn live(state: &AppState, id: &str, record: &Value) -> Value {
+    if entries_in(record).is_empty() {
         return json!({});
     }
-    let root = &state.paths.root_dir;
     let db = crate::storage::open_gxserver_database(&state.paths).ok();
+    let mut out = live_in(&state.paths.root_dir, db.as_ref(), id, record);
+    if crate::session_chat_notice::screenshot_mode_on_at(&state.paths) {
+        super::broadcast_mask::mask_card_pages(&mut out);
+    }
+    out
+}
+
+/// `live` for the page `id`, whose record does not hold its own id.
+fn live_in(root: &std::path::Path, db: Option<&Connection>, id: &str, record: &Value) -> Value {
+    let entries = entries_in(record);
     let mut out = Map::new();
     for (key, entry) in entries {
         let one = if let Some(made) = &entry.page {
@@ -255,8 +263,7 @@ pub(super) fn live(state: &AppState, record: &Value) -> Value {
                 .then(|| read_record(root, &entry.origin))
                 .flatten();
             let job = job_in(origin.as_ref().unwrap_or(record), &entry.ask);
-            let page = record["id"].as_str().unwrap_or_default();
-            let row = (db.as_ref()).and_then(|db| queue_row(db, entry.home(page), &entry.ask));
+            let row = db.and_then(|db| queue_row(db, entry.home(id), &entry.ask));
             let mut one = match (&job, &row) {
                 // It is in the queue, whatever its job heard of that.
                 (_, Some(row)) if row.state == "queued" => {
@@ -290,11 +297,7 @@ pub(super) fn live(state: &AppState, record: &Value) -> Value {
         };
         out.insert(key, one);
     }
-    let mut out = Value::Object(out);
-    if crate::session_chat_notice::screenshot_mode_on_at(&state.paths) {
-        super::broadcast_mask::mask_card_pages(&mut out);
-    }
-    out
+    Value::Object(out)
 }
 
 /// What the page sent along of the card: its heading, links and text as the reader sees them.
@@ -494,7 +497,7 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<Next, Refusal> {
             "The chat this page came from is gone, so nobody can make a page about it.",
         ))?;
     let ask = format!("{JOB_PREFIX}{}", uuid::Uuid::new_v4().simple());
-    let now = live(state, &record);
+    let now = live(state, id, &record);
     let wait = cards::unsend_ms(&state.paths);
     let unsure = entries_in(&record)
         .into_iter()
@@ -1028,6 +1031,26 @@ mod tests {
         assert!(queue_row(&db, ID, "explain-a").is_none());
         add("own", &own, "1");
         assert_eq!(queue_row(&db, ID, "explain-a").unwrap().prompt, "own");
+
+        // The card says so too, on its page and on the one that replaced it: it waits, and can still
+        // be unsent. A page's record holds no id.
+        let root = std::path::Path::new("/nonexistent");
+        let key = "#9".to_string();
+        let mut record = json!({"title": "Triage"});
+        write_entries(&mut record, &vec![(key.clone(), entry("explain-a"))]);
+        let shown = &live_in(root, Some(&db), ID, &record)[&key];
+        assert_eq!(shown["state"], "asked", "{shown}");
+        assert_eq!(shown["canUnsend"], true, "{shown}");
+        let mut carried = entry("explain-a");
+        carried.origin = ID.into();
+        write_entries(&mut record, &vec![(key.clone(), carried)]);
+        let shown = &live_in(root, Some(&db), NEW, &record)[&key];
+        assert_eq!(shown["state"], "asked", "{shown}");
+        // Once the chat took the row, the agent has it.
+        db.execute("DELETE FROM session_chat_queued_prompts", [])
+            .unwrap();
+        let shown = &live_in(root, Some(&db), NEW, &record)[&key];
+        assert_eq!(shown["state"], "working", "{shown}");
     }
 
     /// The old page never hears of an answer given on the one that replaced it.

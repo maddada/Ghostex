@@ -945,7 +945,7 @@ async fn submit_page_request(
             };
             crate::answer_sender_log::log_answer_submitted(&worker, &origin, kind, details);
         }
-        (outcome, super::card_pages::live(&worker, &record))
+        (outcome, super::card_pages::live(&worker, &page, &record))
     })
     .await;
     match done {

@@ -36,7 +36,8 @@ const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// Longer than the hosts take to give one up (8 s).
 const LOST_AFTER_IDLE: Duration = Duration::from_secs(20);
 /// The same where less is known: no transcript to read yet, or a running session whose host does
-/// not answer (it reconnects within seconds after a gxserver restart).
+/// not answer (it reconnects within seconds after a gxserver restart, and a dead one is started
+/// again within half a minute).
 const LOST_AFTER_IDLE_UNSURE: Duration = Duration::from_secs(90);
 const METADATA_KEY: &str = "nativeSendsUnrecorded";
 const MAX_WATCHED: usize = 200;
@@ -58,8 +59,26 @@ struct WatchedSend {
 
 #[derive(Default)]
 struct Followed {
-    idle_since: Option<Instant>,
+    /// Since when the agent has been as it is now, [`Agent::Busy`] left out.
+    idle_since: Option<(Agent, Instant)>,
     transcript: ThreadTranscriptPath,
+}
+
+impl Followed {
+    /// How long the agent has been `agent` without a break.
+    ///
+    /// CDXC:SessionChat 2026-12-30 WHY: The self-heal puts a chat whose host died to sleep before it
+    /// starts it again. The time it had been silent counted for the sleep too, so what the host held
+    /// was called Not sent a moment before it was brought back.
+    fn idle_for(&mut self, agent: Agent) -> Duration {
+        match self.idle_since {
+            Some((was, since)) if was == agent => since.elapsed(),
+            _ => {
+                self.idle_since = Some((agent, Instant::now()));
+                Duration::ZERO
+            }
+        }
+    }
 }
 
 fn watched() -> &'static Mutex<Vec<WatchedSend>> {
@@ -219,13 +238,18 @@ enum Agent {
     /// It works, waits for the user, or its host still holds messages it follows itself.
     Busy,
     Idle,
-    /// The session says it runs, but its host does not answer.
+    /// The session says it runs, but its host does not answer, or its terminal is gone and nobody
+    /// put it to sleep: the self-heal is about to start it again.
     Silent,
 }
 
 fn agent_now(session: &Value, project_id: &str, session_id: &str) -> Agent {
     if crate::presentation::effective_lifecycle_state(session) != "running" {
-        return Agent::Idle;
+        return if session["lifecycleState"] == "running" {
+            Agent::Silent
+        } else {
+            Agent::Idle
+        };
     }
     match crate::acp::channel::channel_state(project_id, session_id) {
         Some(host) => host_now(&host),
@@ -319,7 +343,7 @@ fn look(state: &AppState, sends: Vec<WatchedSend>, followed: &mut HashMap<String
             follow.idle_since = None;
             continue;
         }
-        let idle_for = follow.idle_since.get_or_insert_with(Instant::now).elapsed();
+        let idle_for = follow.idle_for(agent);
         if !is_lost(found, agent, idle_for)
             || recorded(&session, &send, &mut Default::default()) == Some(true)
         {

@@ -116,7 +116,7 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
             .ok()
             .and_then(|db| super::user_actions::resolve_page_target(&db, &server_id, &record))
             .map(|t| t.to_json());
-        let card_pages = super::card_pages::live(&worker, &record);
+        let card_pages = super::card_pages::live(&worker, &id, &record);
         (
             Some(record),
             target,
