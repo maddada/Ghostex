@@ -1,5 +1,8 @@
 //! The kit's phone fit: every published page holds up on a phone (360–430px) whatever its own CSS
 //! does, the way the theme makes every page follow light and dark.
+//! Whenever you change `FIT_STYLE` or `FIT_SCRIPT`, bump `KIT_REV` in
+//! `server/src/visual_pages/builtin.rs` so relayed pages from older connected computers pick up
+//! the change even within the same release version.
 //!
 //! The style narrows the template's gutters on a small screen, keeps the phone's browser from
 //! inflating text, lets pictures shrink to the column (a tap opens them full size in the phone's
@@ -74,7 +77,7 @@ html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))
 :where(gx-page,gx-questions,html:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen])))) :where(h2){margin-top:18px;font-size:20px}
 .gx-lede{font-size:16px}
 gx-question{padding:12px 12px 12px}
-.gx-choice{gap:10px;padding:10px 32px 10px 10px}
+.gx-choice{gap:10px;padding:10px}
 .gx-send{gap:8px;padding:10px 12px}
 .gx-ask-changes,.gx-send-button{padding:0 10px}
 [data-question][data-choice]:not(h1,h2,h3,h4,h5,h6,[data-gx-solo]){padding:10px}
@@ -114,7 +117,7 @@ function name(e){var s=e.tagName.toLowerCase(),c=typeof e.className==="string"?e
 function said(e){var t=(e.textContent||"").replace(/\s+/g," ").trim();return t.length>40?t.slice(0,39)+"…":t;}
 function entry(e){return{element:name(e),text:said(e)};}
 /* The kit's own parts already fit; only the page's own markup is fitted. */
-function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-change-drawer,.gx-theme-switch,#gx-tip,#gx-who,#gx-who-shade,#gx-used,#gx-layout-notice,#gx-answered,.gx-outside-bar,.gx-seg,.gx-tally,.gx-tally-room"));}
+function kitOwned(e){return !!(e.closest&&e.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-change-drawer,.gx-notes-drawer,.gx-theme-switch,#gx-tip,#gx-who,#gx-who-shade,#gx-used,#gx-layout-notice,#gx-answered,.gx-outside-bar,.gx-seg,.gx-tally,.gx-tally-room"));}
 function undo(){
   Array.prototype.forEach.call(document.querySelectorAll("["+MARK+"]"),function(e){
     if(e.getAttribute(MARK)==="wrap"){var child=e.firstElementChild;if(child)e.replaceWith(child);else e.remove();return;}

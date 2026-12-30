@@ -194,7 +194,7 @@ they ask for one.
    guide promises is
    missing from the playbook, say so: a coordinator only learns it from there.
    Threads on another computer need that computer connected in Settings >
-   Devices > Computers this machine connects to with Agent access on (`ghostex computers` lists
+   Devices with Agents can use it on (`ghostex computers` lists
    them) and Ghostex 10.44 or later on both computers.
 
    To check a connection, open Settings > Devices, or run

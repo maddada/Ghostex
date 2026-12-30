@@ -216,6 +216,17 @@ fn shown(setting: &str, value: Option<&Value>) -> String {
     describe_transfer_value(setting, value.or(default.as_ref()))
 }
 
+/// The marks of the lists in an answer of `/api/previewSettingsSync`. A yes sends them back as
+/// `seen`, so gxserver knows which list was shown. `counted`: the categories the yes is about.
+pub fn preview_marks(answer: &Value, counted: impl Fn(&Value) -> bool) -> Vec<String> {
+    let categories = answer["categories"].as_array();
+    let categories = categories.into_iter().flatten();
+    std::iter::once(answer)
+        .chain(categories.filter(|category| counted(category)))
+        .filter_map(|part| part["mark"].as_str().map(str::to_string))
+        .collect()
+}
+
 /// A changed setting as a person reads it: its title, what it is and what it becomes. A setting
 /// that hides something is told by what it hides ("VS Code view: off → on"), and a list or a set
 /// of shortcuts, which reads the same for both, by whose it is.

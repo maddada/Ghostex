@@ -99,6 +99,11 @@ async fn agent_mid_turn(
                     .unwrap_or(0)
                     == 0
                     && st.get("childExited").and_then(Value::as_bool) != Some(true)
+                    && st
+                        .get("authError")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .is_none_or(str::is_empty)
             });
     }
     let dialog_on_screen = crate::session_chat_send::capture_session_terminal_text(zmx_name)

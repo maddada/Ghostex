@@ -184,6 +184,19 @@ pub(crate) fn with_nothing_saved(message: &str, carried_more: bool) -> String {
     }
 }
 
+/// The Sync switches of `patch` that only the user turns on: while a main computer is set, one of
+/// them changes settings on every computer (settings_sync/for_the_user.rs).
+pub(crate) fn sync_switches_refused(
+    state: &crate::server::AppState,
+    patch: &Map<String, Value>,
+    caller_is_user: bool,
+) -> Vec<String> {
+    if caller_is_user {
+        return Vec::new();
+    }
+    crate::settings_sync::switches_turned_on(state, patch)
+}
+
 /// The refusal's words for a settings patch of `sent` keys of which `keys` were refused: what
 /// wasn't changed and where the user changes it.
 pub(crate) fn refusal_message(keys: &[String], sent: usize) -> String {
@@ -191,6 +204,19 @@ pub(crate) fn refusal_message(keys: &[String], sent: usize) -> String {
 }
 
 fn refused_words(keys: &[String]) -> String {
+    let (sync, others): (Vec<String>, Vec<String>) = keys.iter().cloned().partition(|key| {
+        ghostex_gx_core::settings_sync::SYNC_CATEGORIES
+            .iter()
+            .any(|category| category.setting_key == key)
+    });
+    if !sync.is_empty() {
+        let refusal = crate::settings_sync::SWITCH_REFUSAL;
+        return if others.is_empty() {
+            refusal.to_string()
+        } else {
+            format!("{refusal} {}", refused_words(&others))
+        };
+    }
     if !keys.is_empty()
         && keys.iter().all(|key| {
             ghostex_settings_catalog::help::VOICE_READ_OUT_SETTINGS.contains(&key.as_str())

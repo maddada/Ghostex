@@ -79,7 +79,7 @@ pub(super) fn more_options_button(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(label),
+                        .child(ghostex_i18n::tr(label)),
                 )
                 .child(
                     div()
@@ -90,7 +90,7 @@ pub(super) fn more_options_button(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(summary.into()),
+                        .child(tr_text(summary)),
                 ),
         )
         .child(
@@ -138,7 +138,7 @@ pub(super) fn subhead(
                 .text_color(hsla(p.foreground))
                 .child(step.to_string())
         }))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -368,7 +368,7 @@ pub(super) fn colourfulness_slider(
             .line_height(px(18.57))
             .text_color(hsla(p.muted))
             .whitespace_nowrap()
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     let slider = step_slider(
         page,

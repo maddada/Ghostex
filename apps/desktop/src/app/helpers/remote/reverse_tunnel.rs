@@ -2,10 +2,11 @@
 // computer leading to this computer's gxserver, so the agents there can reach this one.
 
 use std::io::{BufRead, BufReader};
-use std::process::{Child, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
+
+use ghostex_paths::lasting_program::{LastingChild, Stream};
 
 use crate::app::helpers::remote::ssh_connection_share::*;
 use crate::app::helpers::remote::ssh_exec::*;
@@ -22,7 +23,7 @@ const REVERSE_TUNNEL_PORT_WAIT: Duration = Duration::from_secs(20);
 pub(crate) struct GpuiRemoteReverseTunnel {
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master (GitHub #496).
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Option<LastingChild>,
     /// The port on the connected computer's loopback that leads back here.
     pub(crate) remote_port: u16,
     /// This computer's way-back listener the forward lands on (gxserver's `peerPort`).
@@ -110,15 +111,11 @@ pub(crate) fn gpui_open_remote_reverse_tunnel(
     ]);
     arguments.extend(target_arguments);
     let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    command.args(arguments);
     if let Some(environment) = gpui_remote_ssh_askpass_environment(askpass.as_ref()) {
         command.envs(environment);
     }
-    let mut child = gpui_spawn_remote_process(&mut command).ok()?;
+    let mut child = gpui_spawn_remote_tunnel(&mut command, Stream::Piped).ok()?;
     gpui_record_remote_tunnel(child.id(), forward.as_str());
     let stderr = child.stderr.take()?;
     let (sender, receiver) = mpsc::channel();

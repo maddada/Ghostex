@@ -105,6 +105,10 @@ const OTHER_ACTORS: &[&str] = &[
     "collabGuest",
 ];
 
+/// An agent on Skip permissions started a terminal with a command (agents/own_terminal.rs). The
+/// user sees that terminal in the sidebar, so it is logged without a bell.
+pub(crate) const AGENT_TERMINAL: &str = "terminal.agentOpen";
+
 /// CDXC:Browser 2026-11-26 DECISION:
 /// User (Q4999, #762): an agent's background Browser open goes into the security log quietly, with
 /// no bell and no phone; its uploads into a page's file field are logged the same way (security
@@ -115,6 +119,7 @@ const QUIET_AGENT_ACTIONS: &[&str] = &[
     "browser.agentOpen",
     "browser.backgroundOpen",
     "browser.upload",
+    AGENT_TERMINAL,
 ];
 
 /// Whether `action` is an agent's browser action that is logged without a bell.

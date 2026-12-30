@@ -638,27 +638,123 @@ pub fn session_chat_transcript_agent_id(agent: Option<&str>) -> Option<&'static 
     }
 }
 
+/// Whether decoding a transcript saves inline base64 pictures to `<data>/i/`.
+///
+/// CDXC:SessionChat 2026-12-29 DECISION:
+/// GitHub #2871: inline tool screenshots and Claude pasted images are saved to `<data>/i/` only
+/// when a chat is actually opened (desktop, web, phone, second computer, or Collab guest), never
+/// by background readers (coordinator sweeps, inbox scans, search indexing, CLI reads, or peer
+/// relays). Existing files in `<data>/i/` are never deleted and remain readable on every computer
+/// and phone version.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DecodePictures {
+    /// Default for all internal/background readers: never write `<data>/i/` files and skip disk
+    /// probes for inline transcript pictures.
+    #[default]
+    Skip,
+    /// Read-only path checks (such as Collab image access): emit paths for pictures already kept
+    /// on disk in `<data>/i/`, never create new files.
+    ExistingOnly,
+    /// Opened chat viewer: reuse an existing `<data>/i/` file or write it once from inline base64.
+    Save,
+}
+
 pub type SessionChatLineDecoder = fn(&str, &str) -> Option<SessionChatMessage>;
 pub type SessionChatLifecycleDecoder = fn(&str, &str) -> Option<SessionChatTurnLifecycle>;
 
 pub fn session_chat_line_decoder(agent: SessionChatTranscriptAgent) -> SessionChatLineDecoder {
-    match agent {
-        SessionChatTranscriptAgent::Acp => decode_acp_transcript_line,
-        SessionChatTranscriptAgent::Antigravity => decode_antigravity_transcript_line,
-        SessionChatTranscriptAgent::Claude => decode_claude_transcript_line,
-        SessionChatTranscriptAgent::Codex => decode_codex_transcript_line,
-        SessionChatTranscriptAgent::CommandCode => decode_commandcode_transcript_line,
-        SessionChatTranscriptAgent::Copilot => decode_copilot_transcript_line,
-        SessionChatTranscriptAgent::Cursor => decode_cursor_transcript_line,
-        SessionChatTranscriptAgent::Empryo => decode_empryo_transcript_line,
-        SessionChatTranscriptAgent::Grok => decode_grok_transcript_line,
-        SessionChatTranscriptAgent::Hermes => decode_hermes_transcript_line,
-        SessionChatTranscriptAgent::Muse => crate::session_chat_muse::decode_line,
-        SessionChatTranscriptAgent::OpenCode => crate::session_chat_opencode::decode_line,
-        SessionChatTranscriptAgent::Pi => decode_pi_transcript_line,
-        SessionChatTranscriptAgent::Zcode => decode_zcode_transcript_line,
-        SessionChatTranscriptAgent::Freebuff => decode_freebuff_transcript_line,
-        SessionChatTranscriptAgent::Dsh => decode_dsh_transcript_line,
+    session_chat_line_decoder_with_pictures(agent, DecodePictures::Skip)
+}
+
+pub fn session_chat_line_decoder_with_pictures(
+    agent: SessionChatTranscriptAgent,
+    pictures: DecodePictures,
+) -> SessionChatLineDecoder {
+    match (agent, pictures) {
+        (SessionChatTranscriptAgent::Claude, DecodePictures::Save) => {
+            decode_claude_transcript_line_saving_pictures
+        }
+        (SessionChatTranscriptAgent::Claude, DecodePictures::ExistingOnly) => {
+            decode_claude_transcript_line_existing_pictures
+        }
+        (SessionChatTranscriptAgent::Codex, DecodePictures::Save) => {
+            decode_codex_transcript_line_saving_pictures
+        }
+        (SessionChatTranscriptAgent::Codex, DecodePictures::ExistingOnly) => {
+            decode_codex_transcript_line_existing_pictures
+        }
+        (SessionChatTranscriptAgent::CommandCode, DecodePictures::Save) => {
+            decode_commandcode_transcript_line_saving_pictures
+        }
+        (SessionChatTranscriptAgent::CommandCode, DecodePictures::ExistingOnly) => {
+            decode_commandcode_transcript_line_existing_pictures
+        }
+        (SessionChatTranscriptAgent::Pi, DecodePictures::Save) => {
+            decode_pi_transcript_line_saving_pictures
+        }
+        (SessionChatTranscriptAgent::Pi, DecodePictures::ExistingOnly) => {
+            decode_pi_transcript_line_existing_pictures
+        }
+        (SessionChatTranscriptAgent::Acp, _) => decode_acp_transcript_line,
+        (SessionChatTranscriptAgent::Antigravity, _) => decode_antigravity_transcript_line,
+        (SessionChatTranscriptAgent::Claude, DecodePictures::Skip) => decode_claude_transcript_line,
+        (SessionChatTranscriptAgent::Codex, DecodePictures::Skip) => decode_codex_transcript_line,
+        (SessionChatTranscriptAgent::CommandCode, DecodePictures::Skip) => {
+            decode_commandcode_transcript_line
+        }
+        (SessionChatTranscriptAgent::Copilot, _) => decode_copilot_transcript_line,
+        (SessionChatTranscriptAgent::Cursor, _) => decode_cursor_transcript_line,
+        (SessionChatTranscriptAgent::Empryo, _) => decode_empryo_transcript_line,
+        (SessionChatTranscriptAgent::Grok, _) => decode_grok_transcript_line,
+        (SessionChatTranscriptAgent::Hermes, _) => decode_hermes_transcript_line,
+        (SessionChatTranscriptAgent::Muse, _) => crate::session_chat_muse::decode_line,
+        (SessionChatTranscriptAgent::OpenCode, _) => crate::session_chat_opencode::decode_line,
+        (SessionChatTranscriptAgent::Pi, DecodePictures::Skip) => decode_pi_transcript_line,
+        (SessionChatTranscriptAgent::Zcode, _) => decode_zcode_transcript_line,
+        (SessionChatTranscriptAgent::Freebuff, _) => decode_freebuff_transcript_line,
+        (SessionChatTranscriptAgent::Dsh, _) => decode_dsh_transcript_line,
+    }
+}
+
+pub(crate) fn claude_decoder_pictures(decode: SessionChatLineDecoder) -> Option<DecodePictures> {
+    if std::ptr::fn_addr_eq(
+        decode,
+        decode_claude_transcript_line as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::Skip)
+    } else if std::ptr::fn_addr_eq(
+        decode,
+        decode_claude_transcript_line_existing_pictures as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::ExistingOnly)
+    } else if std::ptr::fn_addr_eq(
+        decode,
+        decode_claude_transcript_line_saving_pictures as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::Save)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn codex_decoder_pictures(decode: SessionChatLineDecoder) -> Option<DecodePictures> {
+    if std::ptr::fn_addr_eq(
+        decode,
+        decode_codex_transcript_line as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::Skip)
+    } else if std::ptr::fn_addr_eq(
+        decode,
+        decode_codex_transcript_line_existing_pictures as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::ExistingOnly)
+    } else if std::ptr::fn_addr_eq(
+        decode,
+        decode_codex_transcript_line_saving_pictures as SessionChatLineDecoder,
+    ) {
+        Some(DecodePictures::Save)
+    } else {
+        None
     }
 }
 
@@ -1044,15 +1140,26 @@ pub(crate) fn inline_picture_data(record: &Map<String, Value>) -> Option<&str> {
 /// CDXC:SessionChat 2026-11-20 WHY:
 /// An MCP screenshot (Claude's `mcp__cua-driver__get_window_state`, `mcp__chrome-devtools__take_screenshot`) or Codex's browser `js` screenshot came back inside the tool result, whose text alone reached the chat, so the picture the agent looked at never showed on any client. The same fix as Pi's (issue #680, `session_chat_decode_pi.rs`).
 /// SEE-ALSO: packages/gx-chat-core/src/transcript/presentation.rs `image_blocks` leaves out a result's copy of the file its call read, which the call's row already shows.
-pub(crate) fn tool_result_pictures(content: Option<&Value>) -> Vec<SessionChatBlock> {
+pub(crate) fn tool_result_pictures(
+    content: Option<&Value>,
+    pictures: DecodePictures,
+) -> Vec<SessionChatBlock> {
+    if pictures == DecodePictures::Skip {
+        return Vec::new();
+    }
     let Some(Value::Array(items)) = content else {
         return Vec::new();
+    };
+    let resolve = match pictures {
+        DecodePictures::Save => crate::session_chat_files::tool_picture_path,
+        DecodePictures::ExistingOnly => crate::session_chat_files::existing_tool_picture_path,
+        DecodePictures::Skip => return Vec::new(),
     };
     items
         .iter()
         .filter_map(Value::as_object)
         .filter_map(inline_picture_data)
-        .filter_map(crate::session_chat_files::tool_picture_path)
+        .filter_map(resolve)
         .map(|path| SessionChatBlock::ImageRef {
             path: Some(path.to_string_lossy().into_owned()),
             url: None,
@@ -1408,16 +1515,18 @@ pub(crate) fn decode_line_with_record(
     record: &Map<String, Value>,
     fallback_id: &str,
 ) -> Option<SessionChatMessage> {
-    if std::ptr::fn_addr_eq(
-        decode,
-        decode_claude_transcript_line as SessionChatLineDecoder,
-    ) {
-        crate::session_chat_decode_claude::decode_claude_transcript_record(record, fallback_id)
-    } else if std::ptr::fn_addr_eq(
-        decode,
-        decode_codex_transcript_line as SessionChatLineDecoder,
-    ) {
-        crate::session_chat_decode_codex::decode_codex_transcript_record(record, fallback_id)
+    if let Some(pictures) = claude_decoder_pictures(decode) {
+        crate::session_chat_decode_claude::decode_claude_transcript_record_with_pictures(
+            record,
+            fallback_id,
+            pictures,
+        )
+    } else if let Some(pictures) = codex_decoder_pictures(decode) {
+        crate::session_chat_decode_codex::decode_codex_transcript_record_with_pictures(
+            record,
+            fallback_id,
+            pictures,
+        )
     } else {
         decode(line, fallback_id)
     }
@@ -1474,14 +1583,12 @@ pub fn read_incremental_transcript_messages(
     if end <= state.offset {
         return Ok(Vec::new());
     }
-    let is_claude = std::ptr::fn_addr_eq(
-        decode,
-        decode_claude_transcript_line as SessionChatLineDecoder,
-    );
+    let is_claude = claude_decoder_pictures(decode).is_some();
     let mut messages: Vec<SessionChatMessage> = Vec::new();
     let mut absolute_offset = state.offset;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
     while absolute_offset < end {
+        crate::session_chat_one_read::keep_reading()?;
         let take = ((end - absolute_offset).min(TAIL_CHUNK_BYTES as u64)) as usize;
         read_exact_at(&file, &mut buffer[..take], absolute_offset)?;
         let mut segment_start = 0usize;

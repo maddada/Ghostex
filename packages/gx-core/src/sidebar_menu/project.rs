@@ -56,6 +56,7 @@ pub(super) fn looks_inactive(session: &SessionView) -> bool {
         && row.lifecycle_state == "running"
         && row.activity != "working"
         && row.activity != "attention"
+        && !row.finished_turn_held
         && !row.has_background_work
 }
 

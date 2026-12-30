@@ -90,7 +90,11 @@ fn up_to_message(
     last_agent_id: String,
 ) -> Result<JoinedChat, DomainStateError> {
     let now = chrono::Utc::now().timestamp_millis();
-    let mut part = super::current_part(session).map_err(leave::internal)?;
+    // Save inline pictures into `<data>/i/` before archiving the fork's history so tool
+    // screenshots and pasted image references survive in both the fork history and handover file.
+    let mut part =
+        super::current_part_with_pictures(session, crate::session_chat::DecodePictures::Save)
+            .map_err(leave::internal)?;
     // A chat that is itself a Codex fork: its divider stands under its own "Forked from" line, not
     // under the new chat's.
     part.retain(|row| !row.id.starts_with(FORK_BOUNDARY_MESSAGE_ID_PREFIX));

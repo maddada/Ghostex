@@ -65,6 +65,7 @@ pub fn read_session_chat_transcript(args: &[String]) -> CliResult<()> {
 
     let mut first = base.clone();
     first["limit"] = json!(options.limit.unwrap_or(PAGE_LIMIT));
+    first["omitPictures"] = json!(true);
     if options.detail && options.subagent.is_none() {
         // `detail` without a cursor is the daemon's verbatim tail.
         first["historyMode"] = json!("detail");
@@ -88,6 +89,7 @@ pub fn read_session_chat_transcript(args: &[String]) -> CliResult<()> {
             let mut request = base.clone();
             request["beforeOffset"] = json!(before);
             request["limit"] = json!(PAGE_LIMIT);
+            request["omitPictures"] = json!(true);
             if options.subagent.is_none() {
                 request["historyMode"] = json!(if options.detail { "detail" } else { "turns" });
             }

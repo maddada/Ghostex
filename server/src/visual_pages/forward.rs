@@ -221,17 +221,22 @@ fn local_file_path(file: &str) -> std::path::PathBuf {
     Path::new(file).to_path_buf()
 }
 
-/// `{title, html, questions, awaitsSeen, currentLayout}` for an HTML file here.
+/// `{title, html, questions, awaitsSeen, currentLayout}` for an HTML file here, or for a list of
+/// ready-made parts (parts/page.rs), which is drawn on the computer that has its pictures.
 fn read_file(file: &Path) -> Result<Value, String> {
     if !file.is_absolute() {
         return Err("Give the file's full path on that computer.".to_string());
     }
-    let is_html = file
+    let ending = file
         .extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "html" | "htm"));
-    if !is_html {
-        return Err(format!("{} is not an HTML file.", file.display()));
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if !matches!(ending.as_str(), "html" | "htm" | "json") {
+        return Err(format!(
+            "{} is neither a list of parts (.json) nor an HTML file.",
+            file.display()
+        ));
     }
     let metadata = fs::metadata(file)
         .map_err(|_| format!("Could not find {} on that computer.", file.display()))?;
@@ -246,6 +251,15 @@ fn read_file(file: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(file).map_err(|_| {
         "The page is not UTF-8 text. Save it as UTF-8 and run ghostex show again.".to_string()
     })?;
+    let source = if ending == "json" {
+        let spec = serde_json::from_str::<Value>(&source)
+            .ok()
+            .filter(super::parts::page::is_spec)
+            .ok_or_else(|| format!("{} is not a list of parts.", file.display()))?;
+        super::parts::page::build(&spec, file.parent().unwrap_or(Path::new("/")))?
+    } else {
+        source
+    };
     if let Some(refusal) = super::doubled_page_refusal(&source) {
         return Err(refusal);
     }

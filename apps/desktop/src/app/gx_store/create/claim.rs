@@ -22,6 +22,7 @@ use ghostex_gx_core::{
 use serde_json::{Value, json};
 
 use super::super::host::now_ms;
+use super::super::sidebar_lifecycle::close_local_session;
 use super::start::Landed;
 use crate::GhostexGpuiApp;
 
@@ -524,42 +525,48 @@ impl GhostexGpuiApp {
         self.gx_store_close_discarded_session_in_background(&made, cx);
     }
 
-    fn gx_store_close_discarded_session_in_background(
+    /// Closes a session whose row is hidden already: its tab was closed before it was made. When
+    /// that fails the row comes back, so it doesn't run on unseen.
+    pub(crate) fn gx_store_close_discarded_session_in_background(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,
     ) {
-        match &session.machine {
-            MachineId::Local => {
-                let params = json!({
-                    "action": "close",
-                    "closeSource": "desktop.tabCloseBeforeCreate",
-                    "projectId": session.project_id,
-                    "reason": "closeTerminal",
-                    "sessionId": session.session_id,
+        let session = session.clone();
+        let mut params = json!({
+            "closeSource": "desktop.tabCloseBeforeCreate",
+            "projectId": session.project_id,
+            "reason": "closeTerminal",
+            "sessionId": session.session_id,
+        });
+        let MachineId::Remote(machine_id) = &session.machine else {
+            params["action"] = json!("close");
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = close_local_session(params).await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.gx_store_take_back_close(&session, false, true, &error, cx);
+                    });
+                }
+            })
+            .detach();
+            return;
+        };
+        let reached = self.gpui_remote_gxserver_chat_target(machine_id).is_some();
+        let task = self.start_gpui_remote_sidebar_rpc(
+            machine_id,
+            "/api/killSession",
+            Some(params),
+            std::time::Duration::from_secs(15),
+            crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode::Awaited,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.gx_store_take_back_close(&session, false, reached, &error, cx);
                 });
-                cx.spawn(async move |_, _| {
-                    let _ = super::super::gx_rpc(None, "/api/transitionSession", params).await;
-                })
-                .detach();
             }
-            MachineId::Remote(machine_id) => {
-                let params = json!({
-                    "closeSource": "desktop.tabCloseBeforeCreate",
-                    "projectId": session.project_id,
-                    "reason": "closeTerminal",
-                    "sessionId": session.session_id,
-                });
-                let task = self.start_gpui_remote_sidebar_rpc(
-                    machine_id,
-                    "/api/killSession",
-                    Some(params),
-                    std::time::Duration::from_secs(15),
-                    crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode::FireAndForget,
-                    cx,
-                );
-                task.detach();
-            }
-        }
+        })
+        .detach();
     }
 }

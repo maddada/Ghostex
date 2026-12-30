@@ -196,12 +196,12 @@ impl MediaGenPage {
             .collect()
     }
 
-    pub(super) fn first_spec(&self, cx: &App) -> Option<String> {
+    pub(super) fn first_spec(&self) -> Option<String> {
         if self.typed_model.is_some() {
             return self.typed_model.clone();
         }
         if self.kind == GenKind::Audio {
-            return self.active_sound_model(cx).map(|model| model.spec.clone());
+            return self.active_sound_model().map(|model| model.spec.clone());
         }
         self.selected_model
             .clone()
@@ -231,16 +231,21 @@ impl MediaGenPage {
         if model.included_in_plan {
             return tr("In your plan").to_string();
         }
+        if model.price_is_a_guess {
+            return tr("Price unknown").to_string();
+        }
         match self.kind {
             GenKind::Video => format!(
                 "~{}",
                 money(model.est_for_video(self.video_duration, self.video_resolution))
             ),
-            GenKind::Audio => self
-                .sound_price_text(model, cx)
-                .replace(" per 1,000 characters", " / 1,000 letters")
-                .replace("about ", "~")
-                .replace(" per ", " / "),
+            GenKind::Audio => {
+                let price = self.sound_price_text(model, cx).replace("about ", "~");
+                match price.strip_suffix(" per 1,000 characters") {
+                    Some(price) => tr_args("{price} / 1,000 letters", &[("price", price)]),
+                    None => price.replace(" per ", " / "),
+                }
+            }
             GenKind::Image | GenKind::Edit => match model.est_cost_usd {
                 Some(usd) => format!("~{}", money(usd * f64::from(count))),
                 None => model.price_label.clone(),
@@ -262,11 +267,38 @@ impl MediaGenPage {
 
     /// The price of what would be made now.
     pub(super) fn price_now(&self, cx: &App) -> Option<String> {
-        let spec = self.first_spec(cx)?;
+        let spec = self.first_spec()?;
         Some(match self.model_of(&spec) {
             Some(model) => self.price_of(model, self.count_now(), cx),
             None => tr("Price unknown").to_string(),
         })
+    }
+
+    /// Whether what would be made now takes today's spending past the user's limit. Their own press is
+    /// never held to it, so the page says it before.
+    ///
+    /// CDXC:MediaGen 2026-12-30 DECISION: User, asked whether Media Gen should warn before their own press passes today's spending limit: "Show the line".
+    fn passes_today(&self, cx: &App) -> bool {
+        let Some(spec) = self.first_spec() else {
+            return false;
+        };
+        let model = self.model_of(&spec);
+        if model.is_some_and(|model| model.included_in_plan) {
+            return false;
+        }
+        let known = model.filter(|model| !model.price_is_a_guess);
+        let usd = known.and_then(|model| match self.kind {
+            GenKind::Video => Some(model.est_for_video(self.video_duration, self.video_resolution)),
+            GenKind::Audio => self.sound_usd(model, cx),
+            GenKind::Image | GenKind::Edit => model
+                .est_cost_usd
+                .map(|usd| usd * f64::from(self.count_now())),
+        });
+        match usd {
+            Some(usd) => usd > 0.0 && self.today_spend_usd + usd > self.daily_cap_usd + 1e-6,
+            // Not known, but it costs something.
+            None => self.today_spend_usd >= self.daily_cap_usd,
+        }
     }
 
     pub(super) fn toggle_menu(
@@ -284,6 +316,10 @@ impl MediaGenPage {
         }
         if opens && menu == BarMenu::Model {
             self.bar.finds_chosen.set(true);
+            // A list can only scroll once it has been drawn, so the first opening draws twice.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            });
             self.bar.search.update(cx, |search, cx| {
                 search.set_value("", window, cx);
                 search.focus(window, cx);
@@ -657,6 +693,7 @@ impl MediaGenPage {
     /// What went wrong, what waits, and the question about a price above the limits.
     pub(super) fn bar_notes(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut notes = Vec::new();
+        let mut question = None;
         if self.kind == GenKind::Audio {
             if !self.sound_ready {
                 notes.push(
@@ -670,8 +707,24 @@ impl MediaGenPage {
                         .into_any_element(),
                 );
             }
-            notes.extend(self.render_price_question(p, cx));
+            question = self.render_price_question(p, cx);
         }
+        // The question says it too.
+        if question.is_none() && !self.generating && self.passes_today(cx) {
+            let limit = format!("${:.2}", self.daily_cap_usd);
+            notes.push(
+                div()
+                    .px(px(4.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(p.destructive))
+                    .child(tr_args(
+                        "This goes past today's limit of {limit}.",
+                        &[("limit", &limit)],
+                    ))
+                    .into_any_element(),
+            );
+        }
+        notes.extend(question);
         if let Some((ok, words)) = self.banner.clone() {
             notes.push(
                 div()

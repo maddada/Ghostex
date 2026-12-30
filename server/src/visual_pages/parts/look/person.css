@@ -1,0 +1,1 @@
+.gx-p-person{display:flex;align-items:center;gap:12px;min-width:0}.gx-p-person img{flex:none;width:40px!important;height:40px!important;max-width:none!important;margin:0!important;border-radius:50%!important;border:0!important}.gx-p-person>div{min-width:0;line-height:1.4}.gx-p-person b{color:var(--gx-fg)}.gx-p-person small{display:block;color:var(--gx-muted);font-size:13px}

@@ -563,7 +563,7 @@ fn picker_input(state: &Entity<InputState>, width: f32, label: &'static str) -> 
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0xd4d4d4))
                 .text_center()
-                .child(label),
+                .child(crate::app::window::native_modal_kit::tr_text(label)),
         )
         .into_any_element()
 }

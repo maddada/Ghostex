@@ -89,6 +89,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatAnswersWaitForIdle",
             "chatQueueWhileWorking",
             "chatInboxReplyArrow",
+            "chatAnswerTap",
             "markedHandoversStyle",
             "markedHandoversEmoji",
             "markedHandoversHeadingStrength",
@@ -121,7 +122,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatUserMessageStyle",
             "chatMessageSpacing",
             "chatVariedWorkingWords",
-            "chatQuietViewCalm",
             "chatTypeToReply",
             "sessionChatFileEditPreviews",
             "chatAgentReplyBubble",
@@ -345,7 +345,7 @@ pub const PAGES: &[PageFlags] = &[
         ],
     },
     PageFlags {
-        page: "remote",
+        page: "easyConnect",
         keys: &[
             "easyConnectRelay",
             "servedPorts",

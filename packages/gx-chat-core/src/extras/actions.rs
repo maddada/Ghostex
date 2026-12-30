@@ -145,7 +145,7 @@ pub fn handle_with_ids(
             text(action, "pageId"),
             next_request_id,
         ),
-        // Live page submit lifecycle (Send to agent, Submit, Seen/Archive) from floating
+        // Live page submit lifecycle (Send, Seen/Archive) from floating
         // page window, Catch up embedded page, Files view, web, or phone.
         ActionKind::PageSubmitPending => {
             let page_id = text(action, "pageId").trim().to_ascii_lowercase();
@@ -183,6 +183,15 @@ pub fn handle_with_ids(
             }
             super::inbox_catch_up::pages::over(state, &page_id, false);
             let panels = &mut state.extras.panels;
+            // Some of its questions were left for later: the page waits on the reader again.
+            if flag(action, "leftOpen") {
+                panels.pending_page_submits.remove(&page_id);
+                panels.answered_page_ids.remove(&page_id);
+                panels.page_question_counts.remove(&page_id);
+                state.core.request_publish();
+                state.core.request_render();
+                return Vec::new();
+            }
             if let Some(entry) = panels.pending_page_submits.get_mut(&page_id) {
                 entry.in_flight = false;
                 entry.settled = true;

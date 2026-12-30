@@ -31,7 +31,7 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Valu
         let mut answer = answer.borrow_mut();
         let answer = answer.get_or_insert_with(|| read(state));
         Some(Ok(match path {
-            "/api/readMediaGen" => answer.clone(),
+            "/api/readMediaGen" | "/api/readMediaGenShape" => answer.clone(),
             "/api/setMediaGenConfig" => {
                 change_config(&mut answer["config"], params);
                 if let Some(folder) = params.get("outputDir") {

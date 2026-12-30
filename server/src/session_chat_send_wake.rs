@@ -186,12 +186,22 @@ fn wake_refusal(outcome: WakeOutcome) -> DomainStateError {
     }
 }
 
+/// Prefix stamped on held rows when [`MAX_FAILED_HELD_MESSAGE_WAKES`] consecutive wakes failed.
+pub(crate) const WAKE_RETRIES_EXHAUSTED_PREFIX: &str = "The session could not be started after ";
+/// Prefix stamped on held rows when a wake was blocked (e.g. missing folder).
+pub(crate) const WAKE_BLOCKED_PREFIX: &str = "The session cannot be woken: ";
+/// Prefix stamped on held rows retired after waiting over [`STARTUP_SEND_WAKE_MAX_AGE_HOURS`].
+pub(crate) const WAKE_STALE_RETIRE_PREFIX: &str = "It waited more than ";
+
 /// CDXC:SessionChat 2026-10-29 DECISION:
 /// User: "a chat session's terminal was sleeping, and i answered inline html fully then sent to agent. but nothing happened. it stayed sleeping and my answer wasn't sent (until i woke that terminal up manually by switching to terminal and clicking resume). pls fix this and other similar cases". Every way of sending to a sleeping session wakes it and delivers, not only Enter in the chat (2026-09-25 decision above): answers from a page or a ```questions form, a queued message, `ghostex agents send --queue`, Send now and Retry on a row. Those go into the chat queue as ordinary rows, and the queue scheduler left an ordinary row in a sleeping session waiting for a stop that never came; only a startup send woke it. Now the scheduler turns the head row of a sleeping session into a startup send (drawn in the transcript as on its way) and wakes the session; the row goes out once the woken agent's input box is up, and a wake that cannot succeed marks it Not sent with the reason, keeping its text for Retry. A queue delivery that finds the daemon gone wakes it the same way (`queued_delivery_wake_refusal`), and Retry wakes at once (`wake_for_retried_message`). Rows older than `STARTUP_SEND_WAKE_MAX_AGE_HOURS` (2026-10-12 WHY below) and the rows of a closed session do not wake it on their own; Retry still does.
 /// SEE-ALSO: session_chat_queue_runtime/scheduler.rs (the sleeping-session branch), session_chat_queue_runtime/send.rs (queue deliveries), session_chat_queue_runtime/endpoints.rs (Retry).
-pub(crate) fn wakes_sleeping_session_for(created_at: &str) -> bool {
+pub(crate) fn prompt_wakes_sleeping_session(
+    prompt: &crate::session_chat_queue::SessionChatQueuedPrompt,
+) -> bool {
     let cutoff = chrono::Utc::now() - chrono::Duration::hours(STARTUP_SEND_WAKE_MAX_AGE_HOURS);
-    chrono::DateTime::parse_from_rfc3339(created_at).is_ok_and(|created| created >= cutoff)
+    crate::session_chat_wake_recovery::prompt_wake_freshness(prompt)
+        .is_some_and(|fresh| fresh >= cutoff)
 }
 
 /// A queued row's delivery (the scheduler, Send now, a Slack request) that finds the session's zmx
@@ -259,7 +269,7 @@ pub(crate) fn wake_for_retried_message(
                 &project_id,
                 &session_id,
                 &prompt_id,
-                &format!("The session cannot be woken: {reason}."),
+                &format!("{WAKE_BLOCKED_PREFIX}{reason}."),
             );
         }
     });
@@ -528,7 +538,7 @@ pub(crate) fn wake_session_holding_startup_send(
             return;
         };
         let reason = match outcome {
-            WakeOutcome::Blocked(reason) => format!("The session cannot be woken: {reason}."),
+            WakeOutcome::Blocked(reason) => format!("{WAKE_BLOCKED_PREFIX}{reason}."),
             WakeOutcome::Failed(detail) => {
                 if !held_wake_failures_exhausted(&project_id, &session_id) {
                     return;
@@ -546,7 +556,7 @@ pub(crate) fn wake_session_holding_startup_send(
                     &session_id,
                     &held,
                     &format!(
-                        "The session could not be started after {MAX_FAILED_HELD_MESSAGE_WAKES} tries: {detail}"
+                        "{WAKE_RETRIES_EXHAUSTED_PREFIX}{MAX_FAILED_HELD_MESSAGE_WAKES} tries: {detail}"
                     ),
                     None,
                     true,
@@ -641,9 +651,7 @@ fn hold_queued_head_for_wake(
                 &db, project_id, session_id,
             )
             .deliverable_head()
-            .is_some_and(|head| {
-                head.id == prompt_id && wakes_sleeping_session_for(&head.created_at)
-            })
+            .is_some_and(|head| head.id == prompt_id && prompt_wakes_sleeping_session(head))
     });
     if !may_wake
         || !crate::session_chat_queue::hold_queued_prompt_for_wake(
@@ -678,7 +686,7 @@ fn waiting_message_ids(state: &AppState, project_id: &str, session_id: &str) -> 
         .collect()
 }
 
-fn forget_held_wake_failures(project_id: &str, session_id: &str) {
+pub(crate) fn forget_held_wake_failures(project_id: &str, session_id: &str) {
     FAILED_HELD_WAKES
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -687,9 +695,10 @@ fn forget_held_wake_failures(project_id: &str, session_id: &str) {
 
 /// CDXC:SessionChat 2026-10-12 WHY:
 /// A held message wakes its session only while it is younger than this. On the day the wake retry above was added, the user's machine held 6 messages on closed sessions, 58 to 666 hours old (test pings, briefs to threads long since finished), and the first gxserver start would have woken all six agents and typed each stale message into them. A day still covers a machine that was off overnight; an older message is marked Not sent with the reason below, which tells an agent sender through the queue's undelivered report, and the user can still Retry it from the chat. This only gates waking: a held message in a session that is already up keeps waiting for its input box (2026-10-11 decision above).
-const STARTUP_SEND_WAKE_MAX_AGE_HOURS: i64 = 24;
+pub(crate) const STARTUP_SEND_WAKE_MAX_AGE_HOURS: i64 = 24;
 
-/// Whether the held message `prompt_id` is younger than `STARTUP_SEND_WAKE_MAX_AGE_HOURS`.
+/// Whether the held message `prompt_id` is younger than `STARTUP_SEND_WAKE_MAX_AGE_HOURS`
+/// (measuring from the fresher of `createdAt` and `updatedAt`, so Retry refreshes the window).
 fn held_message_young_enough(
     state: &AppState,
     project_id: &str,
@@ -705,8 +714,8 @@ fn held_message_young_enough(
         .iter()
         .any(|prompt| {
             prompt.id == prompt_id
-                && chrono::DateTime::parse_from_rfc3339(&prompt.created_at)
-                    .is_ok_and(|created| created >= cutoff)
+                && crate::session_chat_wake_recovery::prompt_wake_freshness(prompt)
+                    .is_some_and(|fresh| fresh >= cutoff)
         })
 }
 
@@ -724,8 +733,8 @@ fn retire_stale_startup_sends(state: &AppState, project_id: &str, session_id: &s
     .filter(|prompt| {
         prompt.startup_send
             && prompt.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
-            && chrono::DateTime::parse_from_rfc3339(&prompt.created_at)
-                .is_ok_and(|created| created < cutoff)
+            && crate::session_chat_wake_recovery::prompt_wake_freshness(prompt)
+                .is_some_and(|fresh| fresh < cutoff)
     })
     .map(|prompt| prompt.id)
     .collect();
@@ -736,7 +745,7 @@ fn retire_stale_startup_sends(state: &AppState, project_id: &str, session_id: &s
         session_id,
         &stale,
         &format!(
-            "It waited more than {STARTUP_SEND_WAKE_MAX_AGE_HOURS} hours for the session to wake, so Ghostex stopped waking the session for it. Send it again if it is still needed."
+            "{WAKE_STALE_RETIRE_PREFIX}{STARTUP_SEND_WAKE_MAX_AGE_HOURS} hours for the session to wake, so Ghostex stopped waking the session for it. Send it again if it is still needed."
         ),
         None,
         true,
@@ -1047,7 +1056,7 @@ fn starting(message: &str) -> DomainStateError {
     }
 }
 
-async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
+pub(crate) async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
     #[cfg(test)]
     if let Some(missing) = stand_in::missing(state, session_id) {
         return missing;
@@ -1258,6 +1267,11 @@ pub(crate) fn queue_startup_send(
     queue_startup_send_with_reason(state, endpoint_path, request_id, params, target, text, None)
 }
 
+struct StartupQueueOptions<'a> {
+    reason: Option<&'a str>,
+    rewind_failure_gen_before_send: Option<u64>,
+}
+
 pub(crate) fn queue_startup_send_with_reason(
     state: &AppState,
     endpoint_path: String,
@@ -1267,19 +1281,100 @@ pub(crate) fn queue_startup_send_with_reason(
     text: &str,
     queued_reason: Option<&str>,
 ) -> RoutedResponse {
+    queue_startup_send_inner(
+        state,
+        endpoint_path,
+        request_id,
+        params,
+        target,
+        text,
+        StartupQueueOptions {
+            reason: queued_reason,
+            rewind_failure_gen_before_send: None,
+        },
+    )
+}
+
+/// Same as `queue_startup_send_with_reason` for a composer send held because a rewind was in
+/// flight: if that rewind failed late between the send refusal and this insert, pauses the queued
+/// row BEFORE broadcasting/kicking the scheduler so it can never be sent into the un-rewound chat.
+pub(crate) fn queue_startup_send_for_rewind(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    params: &Map<String, Value>,
+    target: &SessionChatSendTarget,
+    text: &str,
+    rewind_failure_gen_before_send: u64,
+) -> RoutedResponse {
+    queue_startup_send_inner(
+        state,
+        endpoint_path,
+        request_id,
+        params,
+        target,
+        text,
+        StartupQueueOptions {
+            reason: Some("agentBusy"),
+            rewind_failure_gen_before_send: Some(rewind_failure_gen_before_send),
+        },
+    )
+}
+
+fn pause_if_late_rewind_failed(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+    expected_gen: Option<u64>,
+) {
+    let Some(expected_gen) = expected_gen else {
+        return;
+    };
+    if crate::session_chat_rewind::native::late_failure_generation(
+        &target.project_id,
+        &target.session_id,
+    ) == expected_gen
+    {
+        return;
+    }
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        if let Ok(paused) = crate::session_chat_queue::pause_queued_prompts_for_session(
+            &db,
+            &target.project_id,
+            &target.session_id,
+        ) {
+            if paused > 0 {
+                crate::session_chat_rewind::native::note_late_failure_paused(
+                    &target.project_id,
+                    &target.session_id,
+                );
+            }
+        }
+    }
+}
+
+fn queue_startup_send_inner(
+    state: &AppState,
+    endpoint_path: String,
+    request_id: String,
+    params: &Map<String, Value>,
+    target: &SessionChatSendTarget,
+    text: &str,
+    options: StartupQueueOptions<'_>,
+) -> RoutedResponse {
     // CDXC:SessionChat 2026-11-10 WHY: an agent that resends a message while the first copy still
     // waits for the starting agent (GitHub #531: a coordinator whose send printed no status) gets the
     // held copy back instead of a second one. The chat box (a `draftVersion`) is left alone: a
     // person may mean to send the same words twice.
     if params.get("draftVersion").is_none_or(Value::is_null) {
         if let Some(held) = held_startup_send_with_text(state, target, text) {
+            pause_if_late_rewind_failed(state, target, options.rewind_failure_gen_before_send);
             let mut payload = json!({
                 "queued": true,
                 "textBytes": text.len(),
                 "queuedPromptId": held,
                 "alreadyHeld": true,
             });
-            if let Some(reason) = queued_reason {
+            if let Some(reason) = options.reason {
                 payload["queuedReason"] = json!(reason);
             }
             return routed_json(
@@ -1291,13 +1386,19 @@ pub(crate) fn queue_startup_send_with_reason(
     }
     let mut startup_params = params.clone();
     startup_params.insert("startupSend".to_string(), json!(true));
-    match crate::session_chat_queue::handle_session_chat_queue_endpoint(
-        &state.paths,
-        state.metadata.server_id.as_str(),
-        "/api/queueSessionChatPrompt",
-        &startup_params,
+    match crate::session_chat_queue::with_pause_if_late_rewind_after(
+        options.rewind_failure_gen_before_send,
+        || {
+            crate::session_chat_queue::handle_session_chat_queue_endpoint(
+                &state.paths,
+                state.metadata.server_id.as_str(),
+                "/api/queueSessionChatPrompt",
+                &startup_params,
+            )
+        },
     ) {
         Ok(result) => {
+            pause_if_late_rewind_failed(state, target, options.rewind_failure_gen_before_send);
             crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 state,
                 &target.project_id,
@@ -1308,7 +1409,7 @@ pub(crate) fn queue_startup_send_with_reason(
                 "textBytes": text.len(),
                 "queuedPromptId": result.value.pointer("/prompt/id"),
             });
-            if let Some(reason) = queued_reason {
+            if let Some(reason) = options.reason {
                 payload["queuedReason"] = json!(reason);
             }
             routed_json(

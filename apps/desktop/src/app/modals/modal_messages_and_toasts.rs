@@ -66,9 +66,8 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        // A native GPUI modal has no toast layer, and the React host's toast
-        // dies with its window; after a native modal closes, its outcome goes
-        // to the bottom-center app toast window instead of being dropped.
+        // The React host's toast dies with its window; what a native modal did goes to the app's
+        // toasts, which Settings draws itself while it is open (window/toast/placement.rs).
         // The onboarding draws app toasts in its own toast, above its buttons
         // (`GpuiOnboardingWindow::receive_app_toast`).
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
@@ -106,8 +105,37 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
-        let id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        self.raise_gpui_workspace_action_toast(None, level, title, description, cx);
+    }
+
+    /// A workspace toast that takes the place of the one on the screen that says `words` already.
+    pub(crate) fn dispatch_gpui_workspace_action_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut shown = self.app_toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_workspace_action_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_workspace_action_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", self.app_toast_id_counter)
+        });
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,
@@ -412,6 +440,8 @@ impl GhostexGpuiApp {
             serde_json::json!({ "pid": std::process::id() }),
         );
         self.islands_name_unused_drafts(cx);
+        #[cfg(not(ghostex_web))]
+        self.save_open_reading_for_restart(cx);
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();

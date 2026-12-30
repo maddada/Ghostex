@@ -183,10 +183,11 @@ pub(crate) fn forget_sent(project_id: &str, session_id: &str) {
 }
 
 /// The agent whose own sign-in this chat's card can run, by its sign-in id (agent_sign_in.rs), or
-/// `None`: a chat on a saved account or a hub signs in from Settings > Accounts, and other agents
-/// have no sign-in command.
-fn sign_in_agent(
+/// `None`: a chat bound to a saved account (or removed saved account) or a hub signs in from
+/// Settings > Accounts, and other agents have no sign-in command.
+fn sign_in_agent_in(
     repository: &DomainRepository<'_>,
+    home: &std::path::Path,
     project: &Value,
     session: &Value,
 ) -> Option<&'static str> {
@@ -195,23 +196,30 @@ fn sign_in_agent(
         // A Native chat in Antigravity's private profile signs in on its own Settings row.
         "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
-        "grok" => return Some("grok"),
+        // Signed in from its own card unless the chat runs on an account of Settings > Accounts.
+        "grok" => crate::accounts::model::Provider::Grok,
         "claude" => crate::accounts::model::Provider::Claude,
         "codex" => crate::accounts::model::Provider::Codex,
         _ => return None,
     };
-    let on_hub = session["runtimeSettings"]["accountId"]
+    let has_account_id = session["runtimeSettings"]["accountId"]
         .as_str()
-        .is_some_and(|id| id.starts_with(crate::accounts::hub::launch::ACCOUNT_PREFIX));
-    if on_hub
-        || crate::session_chat_account_sign_in::session_account(repository.db, provider, session)
-            .is_some()
+        .is_some_and(|id| !id.is_empty());
+    if has_account_id
+        || crate::session_chat_account_sign_in::session_account_in(
+            repository.db,
+            provider,
+            session,
+            home,
+        )
+        .is_some()
     {
         return None;
     }
     Some(match provider {
         crate::accounts::model::Provider::Claude => "claude",
         crate::accounts::model::Provider::Codex => "codex",
+        crate::accounts::model::Provider::Grok => "grok",
     })
 }
 
@@ -278,7 +286,18 @@ pub(crate) fn decorate(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) -> bool {
-    if claude_first_run(repository, project_id, session_id, notice) {
+    let home = crate::resume_lookup::home_dir();
+    decorate_in(repository, &home, project_id, session_id, notice)
+}
+
+pub(crate) fn decorate_in(
+    repository: &DomainRepository<'_>,
+    home: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+    notice: &mut SessionChatTerminalNotice,
+) -> bool {
+    if claude_first_run(repository, home, project_id, session_id, notice) {
         return true;
     }
     if notice.kind != SESSION_CHAT_NOTICE_LOGIN_EXPIRED
@@ -314,7 +333,7 @@ pub(crate) fn decorate(
     }) {
         return false;
     }
-    let Some(agent) = sign_in_agent(repository, &project, &session) else {
+    let Some(agent) = sign_in_agent_in(repository, home, &project, &session) else {
         if native {
             if let Some(family) = manual_family(&session) {
                 word_manual_card(notice, &family, startup.is_some());
@@ -366,6 +385,7 @@ fn current_wait(project_id: &str, session_id: &str) -> Option<Wait> {
 /// its default row (session_chat_claude_text_style.rs).
 fn claude_first_run(
     repository: &DomainRepository<'_>,
+    home: &std::path::Path,
     project_id: &str,
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
@@ -391,7 +411,7 @@ fn claude_first_run(
         return false;
     };
     if crate::acp::session_is_acp(&session)
-        || sign_in_agent(repository, &project, &session) != Some("claude")
+        || sign_in_agent_in(repository, home, &project, &session) != Some("claude")
     {
         return false;
     }
@@ -685,7 +705,7 @@ fn read_chat(
     let project = repository
         .get_project(project_id)?
         .ok_or_else(|| invalid("This chat's project no longer exists."))?;
-    sign_in_agent(&repository, &project, &session)
+    sign_in_agent_in(&repository, &state.paths.home_dir, &project, &session)
         .ok_or_else(|| invalid("This chat signs in from Settings > Accounts, not from here."))
 }
 
@@ -1251,6 +1271,20 @@ async fn finish(
     let restarted = crate::session_chat_queue_runtime::cycle_session(state, project_id, session_id)
         .await
         .is_ok();
+    if restarted && !retried {
+        let owned = state.clone();
+        let (p, s) = (project_id.to_string(), session_id.to_string());
+        let cleared = tokio::task::spawn_blocking(move || {
+            crate::accounts::login_expired::clear_hold(&owned, &p, &s)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(false);
+        if cleared {
+            crate::session_chat_queue_runtime::kick_session_chat_queue();
+        }
+    }
     let resend = resend.filter(|sent| {
         restarted
             && sent.at.elapsed() < RESEND_WITHIN

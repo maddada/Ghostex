@@ -283,6 +283,14 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     // scripts/build-macos-app.sh.
     super::shell::append_chromium_feature(command_line, "disable-features", "NativeNotifications");
 
+    // CDXC:CefRuntime 2026-12-30 WHY: Chromium's own DNS client sends its queries straight to the
+    // network's DNS server, usually the router, and its update service does so with every start.
+    // On macOS 26 the first start after an update then often asked "Allow Ghostex to find devices on
+    // local networks?" though nobody had connected or opened anything. macOS's own resolver asks
+    // for names instead, which needs no permission. Pages, the update service and Widevine work as
+    // before; only the extra HTTPS records are no longer read.
+    super::shell::append_chromium_feature(command_line, "disable-features", "AsyncDns");
+
     /*
     Chromium's MacAppCodeSignClone is a Chrome-updater safeguard: every browser
     launch APFS-clones the complete app bundle under /private/var/folders/.../X

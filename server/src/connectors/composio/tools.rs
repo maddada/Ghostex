@@ -144,11 +144,11 @@ fn list_due(paths: &GxserverPaths, workspace: &str) -> bool {
 /// The workspace's Composio tools while signed in: `{ name, description, inputSchema }`. Lists
 /// them first when this process hasn't yet.
 pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
-    if !account::signed_in(paths, workspace) {
-        return Vec::new();
-    }
     if list_due(paths, workspace) {
         let _ = refresh(paths, workspace);
+    }
+    if !account::signed_in(paths, workspace) {
+        return Vec::new();
     }
     with_live(paths, workspace, |live| {
         live.tools
@@ -171,6 +171,20 @@ pub(crate) fn mcp_tools(paths: &GxserverPaths, workspace: &str) -> Vec<Value> {
             })
             .collect()
     })
+}
+
+/// One more try at a list that failed; `true` once there is nothing left to try. [`refresh`]
+/// announces the tools itself.
+pub(crate) fn retry_list(paths: &GxserverPaths, workspace: &str) -> bool {
+    if !list_missing(paths, workspace) {
+        return true;
+    }
+    list_due(paths, workspace) && refresh(paths, workspace).is_ok()
+}
+
+/// Signed in, and Composio hasn't given its tools since gxserver started.
+pub(crate) fn list_missing(paths: &GxserverPaths, workspace: &str) -> bool {
+    account::signed_in(paths, workspace) && !with_live(paths, workspace, |live| live.listed)
 }
 
 /// The workspace's app list for Settings: connected apps first, then the suggestions.

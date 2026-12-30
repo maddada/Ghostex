@@ -83,6 +83,7 @@ pub(super) async fn route_chat_http(
                 // counts as the user's own (Q216): this computer's app, the owner's paired phones,
                 // and the owner's other desktop over an SSH tunnel, whose chat card hides them.
                 caller.is_users_own_caller(),
+                crate::session_chat_read::caller_may_save_pictures(&caller),
             )
             .await;
             if cut {
@@ -128,6 +129,14 @@ pub(super) async fn route_chat_http(
         "/api/readVoiceAgent" => {
             crate::voice_agent::handle_read_voice_agent_http(&state, endpoint.path, request_id)
                 .await
+        }
+        "/api/readVoiceAgentShape" => {
+            crate::voice_agent::handle_read_voice_agent_shape_http(
+                &state,
+                endpoint.path,
+                request_id,
+            )
+            .await
         }
         "/api/voiceAgentClip" => {
             crate::voice_agent::handle_voice_agent_clip_http(
@@ -182,6 +191,7 @@ pub(super) async fn route_chat_http(
         "/api/readDictateSettings"
         | "/api/setDictateSettings"
         | "/api/readDictateEngine"
+        | "/api/readDictateShape"
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => {
             crate::voice_agent::handle_dictate_http(&state, endpoint.path, request_id, &body_json)

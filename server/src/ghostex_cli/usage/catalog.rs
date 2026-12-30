@@ -56,9 +56,34 @@ pub fn command_usage(command_name: &str) -> String {
     if command_name == "page" {
         text.push_str(PAGE_HELP);
     }
+    if command_name == "show" {
+        text.push_str(SHOW_HELP);
+    }
     text.push_str("\nEveryday commands: ghostex --help  (all commands: ghostex --help --all)");
     text
 }
+
+const SHOW_HELP: &str = "
+Publishes a Live page as a chat card. page.json is a list of ready-made parts, which Ghostex
+draws first (ghostex visual parts); file.html is a page written by hand. Both are checked
+across six screen sizes.
+
+Options:
+  --title <text>             Override the page's <title>.
+  --replaces <page>          Retire an older Live page (id, /visual/<id> URL, or HTML path) and
+                             carry its draft picks over (repeatable).
+  --about <page>#<card>      The card (Q12) of another Live page this page explains, when the user
+                             asked for it there: the card then links to it.
+  --purpose <word>           Label a Finished card's button: request, approved-design, preview,
+                             or report. Leave out for other pages.
+  --keep-local               For a worker of a lead (such as a sub-lead): keep the page in this
+                             chat instead of forwarding it to the lead. Refused for threads of a
+                             coordinator, whose pages always go to their coordinator's Inbox.
+  --browser                  Legacy hint for older Ghostex apps to open in a browser.
+  --allow-broken --reason \"<why>\"
+                             Rare emergency escape hatch when the layout check fails.
+  --json                     Print the result as JSON.
+";
 
 const PAGE_HELP: &str = "
 Examples:
@@ -370,6 +395,10 @@ pub fn usage() -> String {
             "Connect a new Claude account or reconnect a saved cswap account",
         ),
         format_help_command(
+            "account-login grok [--account NUMBER]",
+            "Connect another Grok Build account or sign in to a saved one again",
+        ),
+        format_help_command(
             "autopilot [status|on|off|log|project|session|...]",
             "Supervise sessions while away and inspect Autopilot's decision log",
         ),
@@ -552,7 +581,7 @@ pub fn usage() -> String {
     // User: keep `ghostex web` working, but hide it from the main --help listing while the web app is not shipped.
     let visuals_and_browser = [
         format_help_command(
-            "show <file.html> [--title text] [--replaces page] [--purpose ...]",
+            "show <page.json|file.html> [--title text] [--replaces page] [--purpose ...] [--keep-local]",
             "Check and publish a Live page as a chat card (ghostex show --help)",
         ),
         format_help_command(

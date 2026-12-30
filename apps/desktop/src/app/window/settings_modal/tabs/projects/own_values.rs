@@ -2,14 +2,15 @@
 //! in its new worktrees, its extra docs folder and, while Beads is on, its ticket key and Beads
 //! folder. A repository's own setup file (`/api/projectFile`) is a third place the worktree command
 //! can come from.
+use super::super::super::fields::{Wait, keep_answer, last_answer};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
-use super::ProjectsTab;
 use super::items::ProjectItem;
 use super::value_row::{
     EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, first_line, page_action,
-    row_button, save_button, value_row,
+    row_button, save_button, to_come, value_row, value_row_to_come,
 };
+use super::{PAGE, ProjectsTab};
 use gpui::{AnyElement, Context, SharedString, Window};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -208,6 +209,10 @@ fn setup_file(answer: &Value) -> Option<SetupFile> {
     })
 }
 
+fn setup_file_key(project_id: &str) -> String {
+    format!("setupFile:{project_id}")
+}
+
 /// "Save for Ghostex", or "Save for this project" when the name is too long for a button.
 pub(super) fn save_for_project_label(project: &ProjectItem) -> SharedString {
     if project.name.is_empty() || project.name.chars().count() > LONGEST_NAME {
@@ -297,15 +302,19 @@ impl ProjectsTab {
         });
     }
 
-    /// Reads whether the project's folder has a setup file, once per project.
+    /// Reads whether the project's folder has a setup file, once per project each time the page
+    /// opens. What it said the last time shows until then.
     pub(super) fn read_setup_file(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if !self.store.read(cx).request().gxserver_rpc_available
-            || self.setup_files.contains_key(project_id)
+            || !self.setup_files_asked.insert(project_id.to_string())
         {
             return;
         }
+        self.setup_files_wait = Wait::begin(cx);
         let id = project_id.to_string();
-        self.setup_files.insert(id.clone(), None);
+        if let Some(file) = last_answer(PAGE, None, &setup_file_key(&id)) {
+            self.setup_files.insert(id.clone(), file);
+        }
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -314,10 +323,18 @@ impl ProjectsTab {
             FILE_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
-                    if let Ok(answer) = result {
-                        tab.setup_files.insert(id, setup_file(&answer));
-                        cx.notify();
+                    tab.setup_files_read.insert(id.clone());
+                    match result {
+                        Ok(answer) => {
+                            let file = setup_file(&answer);
+                            keep_answer(PAGE, None, &setup_file_key(&id), file.clone());
+                            tab.setup_files.insert(id, file);
+                        }
+                        Err(_) => {
+                            tab.setup_files.insert(id, None);
+                        }
                     }
+                    cx.notify();
                 });
             },
             cx,
@@ -352,6 +369,12 @@ impl ProjectsTab {
                 p, project, several, value, &key, own, shared, &file, window, cx,
             );
         }
+        // Until the setup file is read it may still change the value of a project without its own,
+        // and whether there is something to go back to.
+        let unread = value == OwnValue::WorktreeCommand
+            && self.setup_files_asked.contains(&project.project_id)
+            && !self.setup_files.contains_key(&project.project_id)
+            && (own.is_empty() || shared.is_empty());
         let from_file = file.as_ref().filter(|file| file.trusted && own.is_empty());
         let (shown, state) = if !own.is_empty() {
             (own.clone(), several.then_some(ValueState::OnlyHere))
@@ -382,16 +405,20 @@ impl ProjectsTab {
         if !own.is_empty() {
             let project = project.clone();
             let falls_back = !shared.is_empty() || file.as_ref().is_some_and(|file| file.trusted);
-            controls.push(row_button(
+            let back = row_button(
                 p,
                 format!("{key}-put-back"),
                 if falls_back { "Put back" } else { "Remove" },
                 false,
                 move |tab, _window, cx| tab.save_own_value(&project, value, "", cx),
                 cx,
-            ));
+            );
+            controls.push(if unread { to_come(p, back) } else { back });
         }
-        controls.push({
+        // An earlier visit's file is only shown.
+        let read = from_file.is_none() || self.setup_files_read.contains(&project.project_id);
+        let waiting = self.setup_files_wait.off(read, false, cx);
+        let change = {
             let (key, seed) = (key.clone(), shown.clone());
             row_button(
                 p,
@@ -401,23 +428,27 @@ impl ProjectsTab {
                 } else {
                     "Change"
                 },
-                false,
+                waiting,
                 move |tab, _window, cx| tab.open_text(&key, seed.clone(), cx),
                 cx,
             )
-        });
-        value_row(
-            p,
-            ValueRow {
-                key: key.into(),
-                label: value.label().into(),
-                help: Some(value.help().into()),
-                value: line,
-                full,
-                state,
-                controls,
-            },
-        )
+        };
+        let coming = unread && own.is_empty();
+        controls.push(if coming { to_come(p, change) } else { change });
+        let row = ValueRow {
+            key: key.into(),
+            label: value.label().into(),
+            help: Some(value.help().into()),
+            value: line,
+            full,
+            state,
+            controls,
+        };
+        if coming {
+            value_row_to_come(p, row, None)
+        } else {
+            value_row(p, row)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -24,30 +24,30 @@ impl VoiceAgentTab {
         &mut self,
         p: &SettingsPalette,
         name: &str,
+        own_provider: &str,
         search: &TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<PageBlock> {
-        let (Some(provider_id), Some(status)) =
-            (self.remote_provider.clone(), self.remote_status.clone())
-        else {
-            let (text, failed) = match &self.read_error {
-                Some(error) => (
-                    format!("Couldn't read the voice agent on {name}: {error}"),
-                    true,
-                ),
-                None => (format!("Reading the voice agent on {name}…"), false),
-            };
-            let line = div()
-                .px(px(16.0))
-                .py(px(12.0))
-                .text_size(px(12.5))
-                .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                .child(text)
-                .into_any_element();
-            return settings_section(p, "Provider and voice", None, None, vec![line])
-                .map(|section| vec![PageBlock::section("provider", section)])
-                .unwrap_or_default();
+        // Until that computer answered, its rows are skeletons, laid out for this one's provider.
+        let coming = self.unread();
+        let (provider_id, status) = if coming {
+            let levels: serde_json::Map<String, serde_json::Value> = READ_OUT_FIELDS
+                .iter()
+                .map(|(_, field)| (field.to_string(), json!("")))
+                .collect();
+            let likely = json!({
+                "voices": { "xai": "", "openai": "" },
+                "speed": 1.0,
+                "waitForReply": false,
+                "readOut": levels,
+            });
+            (own_provider.to_string(), likely)
+        } else {
+            (
+                self.remote_provider.clone().unwrap_or_default(),
+                self.remote_status.clone().unwrap_or_default(),
+            )
         };
         let key_provider = if provider_id == "openai" {
             Provider::OpenAi
@@ -64,24 +64,27 @@ impl VoiceAgentTab {
             || search.row_visible("provider", PROVIDER)
         {
             let description = match key_provider {
-                Provider::Xai => format!(
-                    "Get one at console.x.ai under API Keys. It is kept on {name}, and its Dictation uses it too when that engine is xAI."
+                Provider::Xai => ghostex_i18n::tr_args(
+                    "Get one at console.x.ai under API Keys. It is kept on {name}, and its Dictation uses it too when that engine is xAI.",
+                    &[("name", &name)],
                 ),
-                Provider::OpenAi if self.chatgpt_signin_available => format!(
-                    "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on {name}. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI."
+                Provider::OpenAi if self.chatgpt_signin_available => ghostex_i18n::tr_args(
+                    "Get one at platform.openai.com under API keys, or use the ChatGPT sign-in Codex has on {name}. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI.",
+                    &[("name", &name)],
                 ),
-                Provider::OpenAi => format!(
-                    "Get one at platform.openai.com under API keys. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI."
+                Provider::OpenAi => ghostex_i18n::tr_args(
+                    "Get one at platform.openai.com under API keys. It is kept on {name}, and its Dictation uses it too when that engine is OpenAI.",
+                    &[("name", &name)],
                 ),
             };
-            if let Some(row) = self.key_row(
-                p,
-                key_provider,
-                key_provider.row_key(),
-                &description,
-                window,
-                cx,
-            ) {
+            let hint = KeyHint {
+                text: &description,
+                longer: None,
+                likely: coming,
+            };
+            if let Some(row) =
+                self.key_row(p, key_provider, key_provider.row_key(), hint, window, cx)
+            {
                 rows.push(row);
             }
         }
@@ -192,7 +195,10 @@ impl VoiceAgentTab {
             rows.push(setting_row(
                 p,
                 WAIT_FOR_REPLY,
-                RowSpec::new(title).description(subtitle).dependent(),
+                RowSpec::new(title)
+                    .description(subtitle)
+                    .dependent()
+                    .coming(coming),
                 None,
                 control,
                 cx,
@@ -211,8 +217,9 @@ impl VoiceAgentTab {
                     RowCardTone::Error,
                     "Couldn't change the setting",
                 )
-                .body(format!(
-                    "{name} didn't save it. Change it again to try once more."
+                .body(ghostex_i18n::tr_args(
+                    "{name} didn't save it. Change it again to try once more.",
+                    &[("name", &name)],
                 ))
                 .detail(Some(error))
                 .render(p),
@@ -222,7 +229,13 @@ impl VoiceAgentTab {
         if let Some(section) = settings_section(
             p,
             "Provider and voice",
-            Some(format!("Calls to the voice agent on {name} use these settings.").into()),
+            Some(
+                ghostex_i18n::tr_args(
+                    "Calls to the voice agent on {name} use these settings.",
+                    &[("name", &name)],
+                )
+                .into(),
+            ),
             None,
             rows,
         ) {
@@ -291,7 +304,13 @@ impl VoiceAgentTab {
             .into_iter()
             .filter(|option| offered.is_none_or(|offered| offered.contains(&option.value.as_str())))
             .collect();
-        let spec = RowSpec::new(title).description(subtitle);
+        let coming = self.unread();
+        let spec = if coming && matches!(key, XAI_VOICE | OPENAI_VOICE) {
+            // Its name says which provider it is.
+            RowSpec::coming_row(2)
+        } else {
+            RowSpec::new(title).description(subtitle).coming(coming)
+        };
         Some(select_field(
             self,
             p,
@@ -318,7 +337,8 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (title, subtitle, options) = Self::catalog_row(PROVIDER)?;
-        if !self.provider_choice {
+        let coming = self.unread();
+        if !self.provider_choice && !coming {
             let label = options
                 .iter()
                 .find(|option| option.value == provider_id)
@@ -332,9 +352,7 @@ impl VoiceAgentTab {
             return Some(setting_row(
                 p,
                 PROVIDER,
-                RowSpec::new(title).description(format!(
-                    "Update Ghostex on {name} (Settings > Devices) to change its provider from here."
-                )),
+                RowSpec::new(title).description(ghostex_i18n::tr_args("Update Ghostex on {name} (Settings > Devices) to change its provider from here.", &[("name", &name)])),
                 None,
                 control,
                 cx,
@@ -344,7 +362,7 @@ impl VoiceAgentTab {
             self,
             p,
             PROVIDER,
-            RowSpec::new(title).description(subtitle),
+            RowSpec::new(title).description(subtitle).coming(coming),
             None,
             &options,
             provider_id,
@@ -365,29 +383,19 @@ impl VoiceAgentTab {
         if self.remote_busy {
             return;
         }
-        let machine = self.keys_machine.clone();
-        let target = machine.clone();
         self.remote_busy = true;
         self.remote_note = None;
-        let page = cx.entity().downgrade();
-        store_machine_gxserver_rpc(
-            &self.store,
-            target.as_deref(),
+        self.save(
             "/api/setVoiceAgentSettings",
             params,
             READ_TIMEOUT,
-            move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    if page.keys_machine != machine {
-                        return;
-                    }
-                    page.remote_busy = false;
-                    if let Err(error) = result {
-                        page.remote_note = Some(error);
-                    }
-                    page.read_status(cx);
-                    cx.notify();
-                });
+            None,
+            |page, result, cx| {
+                page.remote_busy = false;
+                if let Err(error) = result {
+                    page.remote_note = Some(error);
+                }
+                page.read_status(cx);
             },
             cx,
         );

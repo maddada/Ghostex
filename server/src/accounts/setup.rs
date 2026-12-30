@@ -52,8 +52,27 @@ pub(crate) fn cancel_all(state: &AppState) {
     }
 }
 
+/// Whether a Settings or chat-card sign-in for `account_id` (or currently saving a sign-in for its
+/// provider) is in flight, so the recovery pass leaves running chats on that account to that
+/// sign-in's own restart.
+pub(crate) fn active_for_account(state: &AppState, account_id: &str, provider: Provider) -> bool {
+    state.accounts.setup_jobs.lock().is_ok_and(|jobs| {
+        jobs.values().any(|job| {
+            job.lock().is_ok_and(|job| {
+                let status = job.view["status"].as_str();
+                if matches!(status, Some("signingIn" | "saving"))
+                    && job.view["accountId"].as_str() == Some(account_id)
+                {
+                    return true;
+                }
+                status == Some("saving") && job.view["provider"] == json!(provider)
+            })
+        })
+    })
+}
+
 fn response(jobs: Vec<Value>) -> Value {
-    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"setupJobs":jobs})
+    json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{},"grok":{}},"defaultAccounts":{},"newSessionAccounts":{},"setupJobs":jobs})
 }
 fn field<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, DomainStateError> {
     params
@@ -130,6 +149,13 @@ pub(crate) fn dispatch(
         let email = email.or(synced_email.as_deref());
         // Both providers sign in through `ghostex account-login`, which reports to a result file:
         // Claude saves with cswap, Codex with xswap (ghostex_cli/account_login*.rs).
+        if provider == Provider::Grok
+            && helpers::executable(&state.paths.home_dir, provider.helper()).is_none()
+        {
+            return Err(DomainStateError::bad_request(
+                "Install Grok Build in Settings > Agents first.",
+            ));
+        }
         if helpers::executable(&state.paths.home_dir, provider.helper()).is_none() {
             return Err(DomainStateError::bad_request(format!(
                 "Install {} in Settings > Accounts first.",
@@ -158,16 +184,7 @@ pub(crate) fn dispatch(
             .prefix("ghostex-account-login-")
             .tempdir()
             .map_err(store::error)?;
-        command.args([
-            "account-login",
-            if provider == Provider::Claude {
-                "claude"
-            } else {
-                "codex"
-            },
-            "--json",
-            "--result-file",
-        ]);
+        command.args(["account-login", provider.id(), "--json", "--result-file"]);
         command.arg(result_dir.path().join(RESULT_FILE));
         if let Some(selector) = selector {
             // Claude's CLI pre-fills the browser with the saved account's own email.
@@ -193,8 +210,14 @@ pub(crate) fn dispatch(
                 Provider::Claude => command.env("BROWSER", "true"),
                 // Codex's own login opens its page with `$BROWSER` too, and prints the link.
                 Provider::Codex if codex_browser => command.env("BROWSER", "true"),
-                Provider::Codex => command.arg("--device-auth"),
+                Provider::Codex | Provider::Grok => command.arg("--device-auth"),
             }
+        }
+        if let Some(account) = selected.filter(|_| provider == Provider::Grok) {
+            command.env(
+                crate::ghostex_cli::account_login_grok::SAVED_IDENTITY_ENV,
+                &account.identity,
+            );
         }
         if provider == Provider::Codex {
             let stop_codex = params.get("stopCodex").and_then(Value::as_bool) == Some(true);
@@ -275,6 +298,11 @@ pub(crate) fn dispatch(
             }
             drop(pair.master);
             let transcript = output.join().unwrap_or_default();
+            if provider == Provider::Claude {
+                // Cancel ends it wherever it is.
+                super::replaced_login::clear_left(&state.paths.home_dir);
+                super::default_login::forget_auth_status();
+            }
             let report = serde_json::from_slice::<Value>(
                 &std::fs::read(result_dir.path().join(RESULT_FILE)).unwrap_or_default(),
             )
@@ -598,6 +626,8 @@ fn read_output(mut reader: Box<dyn Read + Send>, job: Arc<Mutex<SetupJob>>) -> S
                                     | "auth.openai.com"
                                     | "chatgpt.com"
                                     | "auth0.openai.com"
+                                    | "auth.x.ai"
+                                    | "accounts.x.ai"
                             )
                         ) {
                             job.view["url"] = json!(url.as_str());

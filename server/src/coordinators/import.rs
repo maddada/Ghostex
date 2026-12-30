@@ -644,6 +644,9 @@ pub(crate) fn run_coordinator_import(
     options: &ImportOptions,
 ) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
     if options.dry_run {
+        if let Ok(Some(source_session)) = repository.get_session(&source_key.0, &source_key.1) {
+            crate::session_chat_open_questions::refresh_live_transcript(&source_session);
+        }
         let (result, old_note, moved_remote, _) = run_coordinator_import_in_transaction(
             state, db, repository, source_key, dest_key, options, None, None,
         )?;
@@ -713,6 +716,11 @@ pub(crate) fn run_coordinator_import_in_transaction(
         return Err(DomainStateError::bad_request(
             "Source and destination coordinators are the same session.",
         ));
+    }
+    if !options.dry_run {
+        for key in [source_key, dest_key] {
+            crate::coordinator_move::refuse_away(db, key)?;
+        }
     }
     let source_coord = read_coordinator(db, &source_key.0, &source_key.1)?.ok_or_else(|| {
         DomainStateError::not_found(format!(

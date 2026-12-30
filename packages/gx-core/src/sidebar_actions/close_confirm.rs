@@ -117,6 +117,12 @@ fn open_thread_counts(core: &Core, coordinator: &SessionKey) -> (usize, usize) {
     (open, done)
 }
 
+/// How many workers a coordinator has open on its own computer, without the Done ones.
+pub fn coordinator_open_workers(core: &Core, coordinator: &SessionKey) -> usize {
+    let (open, done) = open_thread_counts(core, coordinator);
+    open - done
+}
+
 fn is_open_done_thread(row: &PresentationSession) -> bool {
     row.coordinator_thread_state.as_deref() == Some("done")
         && row.lifecycle_state != LifecycleState::Stopped

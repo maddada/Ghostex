@@ -134,6 +134,7 @@ impl GhostexGpuiApp {
         if let Some(gone) = self.app_toast_times.sync(&self.app_toasts, &stacks) {
             self.hold_app_toasts(gone, false, cx);
         }
+        self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
     }
 
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
@@ -189,7 +190,7 @@ impl GhostexGpuiApp {
             chats.extend(self.native_chat_views.values().cloned());
         }
         ToastPlacement {
-            main: self.app_toast_view.clone(),
+            main: self.toasts_for_main_window(&self.app_toast_view),
             beside,
             chats,
         }
