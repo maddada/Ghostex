@@ -13249,5 +13249,10 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Чат GBot нельзя удалить. Вместо этого удалите самого GBot.",
   "Autopilot's own chat can't be deleted.": "Чат Автопилота нельзя удалить.",
   "Delete a side chat in the Side chats of its chat.": "Удалите боковой чат в боковых чатах его чата.",
-  "If it disappears, Undo brings it back.": "Если он исчезнет, «Отменить» вернёт его."
+  "If it disappears, Undo brings it back.": "Если он исчезнет, «Отменить» вернёт его.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Локальный агент передаёт части работы в облако Claude и проверяет их здесь.",
+  "Move pane": "Переместить панель",
+  "Updates in the chat": "Сообщения о ходе работы в чате",
+  "Could not reach this account's computer to refresh usage.": "Не удалось связаться с компьютером этого аккаунта, чтобы обновить использование.",
+  "Could not refresh this account's usage right now.": "Сейчас не удалось обновить использование этого аккаунта."
 }

@@ -13252,5 +13252,10 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "无法删除 GBot 的聊天。请改为移除该 GBot。",
   "Autopilot's own chat can't be deleted.": "无法删除自动驾驶自己的聊天。",
   "Delete a side chat in the Side chats of its chat.": "请在所属聊天的侧边聊天中删除侧边聊天。",
-  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。"
+  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "本地智能体把部分工作交给 Claude 的云端，并在这里检查。",
+  "Move pane": "移动窗格",
+  "Updates in the chat": "聊天中的进度更新",
+  "Could not reach this account's computer to refresh usage.": "无法连接此账户的电脑来刷新用量。",
+  "Could not refresh this account's usage right now.": "目前无法刷新此账户的用量。"
 }

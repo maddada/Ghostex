@@ -13247,5 +13247,10 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "El chat de un GBot no se puede eliminar. Quita el GBot en su lugar.",
   "Autopilot's own chat can't be deleted.": "El chat del Piloto automático no se puede eliminar.",
   "Delete a side chat in the Side chats of its chat.": "Elimina un chat lateral en los chats laterales de su chat.",
-  "If it disappears, Undo brings it back.": "Si desaparece, Deshacer lo recupera."
+  "If it disappears, Undo brings it back.": "Si desaparece, Deshacer lo recupera.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Un agente local pasa partes del trabajo a la nube de Claude y las comprueba aquí.",
+  "Move pane": "Mover panel",
+  "Updates in the chat": "Novedades en el chat",
+  "Could not reach this account's computer to refresh usage.": "No se pudo conectar con el equipo de esta cuenta para actualizar el uso.",
+  "Could not refresh this account's usage right now.": "No se pudo actualizar el uso de esta cuenta en este momento."
 }

@@ -13250,5 +13250,10 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "GBot のチャットは削除できません。代わりに GBot を削除してください。",
   "Autopilot's own chat can't be deleted.": "オートパイロットのチャットは削除できません。",
   "Delete a side chat in the Side chats of its chat.": "サイドチャットは、元のチャットのサイドチャットから削除してください。",
-  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。"
+  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "ローカルのエージェントが作業の一部を Claude のクラウドに任せ、ここで確認します。",
+  "Move pane": "ペインを移動",
+  "Updates in the chat": "チャットでの途中経過",
+  "Could not reach this account's computer to refresh usage.": "使用量を更新するために、このアカウントのコンピューターに到達できませんでした。",
+  "Could not refresh this account's usage right now.": "現在、このアカウントの使用量を更新できませんでした。"
 }

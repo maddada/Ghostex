@@ -13245,5 +13245,10 @@
   "A GBot's chat can't be deleted. Remove the GBot instead.": "Chat GBot tidak dapat dihapus. Hapus GBot-nya saja.",
   "Autopilot's own chat can't be deleted.": "Chat milik Autopilot tidak dapat dihapus.",
   "Delete a side chat in the Side chats of its chat.": "Hapus chat samping di Chat Samping pada chat-nya.",
-  "If it disappears, Undo brings it back.": "Jika hilang, Urungkan akan mengembalikannya."
+  "If it disappears, Undo brings it back.": "Jika hilang, Urungkan akan mengembalikannya.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Agen lokal menyerahkan sebagian pekerjaan ke cloud Claude dan memeriksanya di sini.",
+  "Move pane": "Pindahkan panel",
+  "Updates in the chat": "Kabar perkembangan di chat",
+  "Could not reach this account's computer to refresh usage.": "Tidak dapat menjangkau komputer akun ini untuk menyegarkan penggunaan.",
+  "Could not refresh this account's usage right now.": "Tidak dapat menyegarkan penggunaan akun ini saat ini."
 }
