@@ -1,0 +1,303 @@
+//! The apps' calls. A path never comes from the caller except in `saveToLibrary`, which the app
+//! that just saved the file makes on its own computer.
+//!
+//! CDXC:Library 2026-12-30 DECISION:
+//! Who may (Fable's review of W1578): the user's own apps do everything here. An agent may read the list, except in a chat an outsider writes in (a GBot API chat, one shared with a guest). Guests, extensions and other computers' agents get nothing. Opening a file goes through the calls that exist (`readSessionChatImage`, `openSessionFileLink`, `browserLink`, `/visual/<id>`) with their own checks; there is no route here that hands out a file.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use ghostex_paths::agents_folder::{AGENTS_FOLDER_NAME, AGENTS_FOLDER_SETTING};
+use serde_json::{json, Map, Value};
+
+use super::index::Index;
+use super::listing::{self, Asked};
+use super::worker::{self, Job};
+use super::{actions, copying, place, small_pictures};
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::paths::GxserverPaths;
+use crate::protocol::rpc_success;
+use crate::security::Principal;
+use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
+
+const READ: &str = "/api/readLibrary";
+const READ_ITEMS: &str = "/api/readLibraryItems";
+const READ_PICTURES: &str = "/api/readLibraryPictures";
+const READ_FOLDER: &str = "/api/readAgentsFolder";
+const RENAME: &str = "/api/renameLibraryItem";
+const DELETE: &str = "/api/deleteLibraryItems";
+const SAVE: &str = "/api/saveToLibrary";
+
+pub(crate) const LIBRARY_ENDPOINTS: [&str; 7] = [
+    READ,
+    READ_ITEMS,
+    READ_PICTURES,
+    READ_FOLDER,
+    RENAME,
+    DELETE,
+    SAVE,
+];
+/// Deleted with one press at most.
+const MOST_DELETED: usize = 500;
+
+pub(crate) fn is_library_endpoint(path: &str) -> bool {
+    LIBRARY_ENDPOINTS.contains(&path)
+}
+
+fn refused(message: &str) -> DomainStateError {
+    DomainStateError {
+        code: "forbidden",
+        message: message.to_string(),
+    }
+}
+
+/// Whether `caller` may read the list. BLOCKING for an agent.
+fn may_list(state: &AppState, caller: &Principal) -> bool {
+    match caller {
+        Principal::Owner { .. } | Principal::Device { .. } | Principal::LocalAgent => true,
+        Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => {
+            !crate::gbots::is_api_chat_session(state, project_id, session_id)
+                && crate::collab_shim::registry::for_chat(project_id, session_id).is_none()
+        }
+        Principal::Peer { .. }
+        | Principal::Guest { .. }
+        | Principal::Extension { .. }
+        | Principal::Anonymous => false,
+    }
+}
+
+pub(crate) async fn handle_library_http(
+    state: Arc<AppState>,
+    path: &str,
+    body_json: Value,
+    request_id: String,
+    caller: &Principal,
+) -> RoutedResponse {
+    let endpoint = path.to_string();
+    let caller = caller.clone();
+    let params = body_json.get("params").cloned().unwrap_or(json!({}));
+    let answer = {
+        let endpoint = endpoint.clone();
+        tokio::task::spawn_blocking(move || answer(&state, &endpoint, &params, &caller)).await
+    };
+    let answer = answer.unwrap_or_else(|_| {
+        Err(DomainStateError {
+            code: "internalError",
+            message: "Couldn't read the Library.".to_string(),
+        })
+    });
+    match answer {
+        Ok(value) => routed_json(
+            Some(endpoint),
+            StatusCode::OK,
+            rpc_success(request_id, value),
+        ),
+        Err(error) => domain_error_response(endpoint, request_id, error),
+    }
+}
+
+fn answer(
+    state: &AppState,
+    endpoint: &str,
+    params: &Value,
+    caller: &Principal,
+) -> Result<Value, DomainStateError> {
+    let changes = [RENAME, DELETE, SAVE].contains(&endpoint);
+    if changes && !caller.is_users_own_caller() {
+        return Err(refused(
+            "Only you can change what is in your Agents folder.",
+        ));
+    }
+    if !changes && !may_list(state, caller) {
+        return Err(refused("This chat can't read the Library."));
+    }
+    let paths = &state.paths;
+    match endpoint {
+        READ_FOLDER => return Ok(folder_answer(state, params)),
+        SAVE => {
+            let path = params
+                .get("path")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| {
+                    DomainStateError::bad_request("saveToLibrary requires a full path.")
+                })?;
+            worker::send(Job::Saved {
+                path,
+                source: "capture",
+            });
+            return Ok(json!({ "accepted": true }));
+        }
+        READ => worker::send(Job::Look),
+        _ => {}
+    }
+    let asked = Asked::from(params);
+    let failed = |error: rusqlite::Error| DomainStateError {
+        code: "internalError",
+        message: format!("Couldn't read the Library: {error}"),
+    };
+    let Some(index) = Index::open(paths, false) else {
+        // Nothing came in yet.
+        return match endpoint {
+            READ => Ok(with_frame(
+                json!({ "groups": [], "kinds": {}, "projects": [], "mediaCount": 0, "items": [] }),
+                paths,
+                None,
+            )),
+            READ_ITEMS => Ok(json!({ "items": [] })),
+            READ_PICTURES => Ok(json!({ "pictures": {} })),
+            _ => Err(DomainStateError::bad_request(
+                "This file isn't in the Library any more.",
+            )),
+        };
+    };
+    let number = |key: &str| params.get(key).and_then(Value::as_u64).unwrap_or(0) as usize;
+    let ids: Vec<i64> = params
+        .get("ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .collect();
+    match endpoint {
+        READ => {
+            let mut list = listing::read(&index, &asked).map_err(failed)?;
+            mark_open_pages(&mut list, paths);
+            list["visualBase"] = json!(format!(
+                "http://127.0.0.1:{}{}",
+                state.metadata.port,
+                crate::visual_pages::VISUAL_PAGE_ROUTE_PREFIX
+            ));
+            Ok(with_frame(list, paths, Some(&index)))
+        }
+        READ_ITEMS => {
+            let key = params
+                .get("groupKey")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let mut part = listing::read_items(
+                &index,
+                &asked,
+                key,
+                number("offset"),
+                number("limit").max(1),
+            )
+            .map_err(failed)?;
+            mark_open_pages(&mut part, paths);
+            Ok(part)
+        }
+        READ_PICTURES => Ok(json!({ "pictures": small_pictures::read(paths, &index, &ids) })),
+        RENAME => {
+            let id = params.get("id").and_then(Value::as_i64).unwrap_or_default();
+            let name = params
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let item =
+                actions::rename(paths, &index, id, name).map_err(DomainStateError::bad_request)?;
+            Ok(json!({ "item": item.json() }))
+        }
+        DELETE => {
+            let keep_files = params.get("keepFiles").and_then(Value::as_bool) == Some(true);
+            let mut deleted = Vec::new();
+            let mut problems = Map::new();
+            for id in ids.into_iter().take(MOST_DELETED) {
+                let done = if keep_files {
+                    actions::take_out(&index, id)
+                } else {
+                    actions::delete(paths, &index, id)
+                };
+                match done {
+                    Ok(()) => deleted.push(id),
+                    Err(problem) => {
+                        problems.insert(id.to_string(), json!(problem));
+                    }
+                }
+            }
+            Ok(json!({ "deleted": deleted, "problems": problems }))
+        }
+        _ => Err(DomainStateError::bad_request("Unknown Library call.")),
+    }
+}
+
+/// Marks the Live pages that are still there as pages, with their answers; of the others only the
+/// file is left.
+fn mark_open_pages(list: &mut Value, paths: &GxserverPaths) {
+    for item in list["items"].as_array_mut().into_iter().flatten() {
+        let open = item["pageId"].as_str().is_some_and(|id| {
+            !crate::visual_pages::is_page_retired(&paths.root_dir, id)
+                && crate::visual_pages::read_import_page_record(&paths.root_dir, id).is_some()
+        });
+        if open {
+            item["pageOpen"] = json!(true);
+        }
+    }
+}
+
+/// The list with what stands around it: the folder, how far the old files are, what waits.
+fn with_frame(mut list: Value, paths: &GxserverPaths, index: Option<&Index>) -> Value {
+    let root = place::root(paths);
+    let progress = worker::progress();
+    list["folder"] = json!(root.to_string_lossy());
+    list["folderIsDefault"] = json!(root == paths.home_dir.join(AGENTS_FOLDER_NAME));
+    list["oldFiles"] = json!({ "done": progress.done, "left": progress.left });
+    let (count, bytes) = index.map(Index::waiting_size).unwrap_or_default();
+    if count > 0 {
+        list["waiting"] = json!({
+            "count": count,
+            "bytes": bytes,
+            "freeBytes": copying::free_bytes(&root),
+        });
+    }
+    if place::is_left_aside() {
+        list["folderLeftAside"] = json!(true);
+    }
+    let trouble = index
+        .and_then(|index| index.state("folderTrouble"))
+        .filter(|trouble| !trouble.is_empty());
+    if let Some(trouble) = trouble {
+        list["folderTrouble"] = json!(trouble);
+    }
+    list
+}
+
+/// Which folder it is, and with `folder`, whether that one could be it: asked by Settings before
+/// it saves one.
+fn folder_answer(state: &AppState, params: &Value) -> Value {
+    let paths = &state.paths;
+    let root = place::root(paths);
+    let mut answer = json!({
+        "folder": root.to_string_lossy(),
+        "isDefault": root == paths.home_dir.join(AGENTS_FOLDER_NAME),
+        "setting": AGENTS_FOLDER_SETTING,
+    });
+    let asked = params
+        .get("folder")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty());
+    if let Some(asked) = asked {
+        let folder = ghostex_paths::agents_folder::agents_folder(&paths.home_dir, Some(asked));
+        let named = Path::new(asked).is_absolute() || asked.starts_with('~');
+        let problem = if named {
+            place::refusal(paths, &folder).or_else(|| {
+                let db = crate::storage::open_gxserver_database(paths).ok()?;
+                let projects = DomainRepository::new(&db, state.metadata.server_id.as_str())
+                    .list_projects_without_session_history()
+                    .ok()?;
+                place::project_refusal(&folder, &paths.home_dir, &projects)
+            })
+        } else {
+            Some("Give the folder's full path.")
+        };
+        answer["asked"] = json!(folder.to_string_lossy());
+        answer["problem"] = json!(problem);
+    }
+    answer
+}

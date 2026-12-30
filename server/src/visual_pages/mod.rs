@@ -101,8 +101,8 @@ pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub use exported::EXPORT_VISUAL_PAGE_ENDPOINT;
 pub(crate) use exported::{
-    download as download_exported_page, handle_export_http as handle_export_visual_page_http,
-    is_export_route,
+    download as download_exported_page, exported_page,
+    handle_export_http as handle_export_visual_page_http, is_export_route,
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
@@ -185,6 +185,7 @@ pub(crate) use take_back::{
     handle_http as handle_take_back_visual_page_answers_http, taken_back_pages,
     TAKE_BACK_ENDPOINT as TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
+pub(crate) use thumbnail::stored_picture;
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,
@@ -200,6 +201,7 @@ pub(crate) use user_actions::{
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub(crate) use videos::film_picture;
 pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
     carry_videos, check_page_video, check_shared_video, is_video_check_route, is_video_route,

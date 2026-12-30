@@ -551,6 +551,16 @@ pub(crate) fn scan_transcript(
         scan.missed_rows |= !all_read || end.is_err();
         scan.place.seam = seam(&file, read_to).filter(|_| lasting);
         scan.place.rewind = rewind;
+        // The Library takes in what the new rows show, so nobody reads the transcript for it again.
+        crate::library::note_new_rows(crate::library::NewRows {
+            transcript: path.to_path_buf(),
+            from: scan.read_to,
+            to: read_to,
+            all_read: all_read && end.is_ok(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+            rows,
+        });
         (scan.read_to, scan.len, scan.modified) = (read_to, len, modified);
         known = Some(scan);
     }

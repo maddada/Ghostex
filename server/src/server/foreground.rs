@@ -677,6 +677,8 @@ pub async fn run_gxserver_foreground(
     storage_cleanup_sweep::start_storage_cleanup_sweep(state.clone());
     // Whether this computer is in use and how much room it has (free_computers/).
     crate::free_computers::start(state.clone());
+    // What agents make, in one folder of the user's and on one page (library/).
+    crate::library::start(state.clone());
     // The Storage page's cleanups and low-space notice (storage_extension/).
     crate::storage_extension::start(state.clone());
     sidebar_spaces_switch::start_sidebar_spaces_switch_watch(state.clone());

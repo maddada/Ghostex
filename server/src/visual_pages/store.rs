@@ -86,24 +86,25 @@ fn thumbnail_page_id(file_name: &str) -> Option<&str> {
     })
 }
 
-/// Hands every stored page's record to `each`, for a one-time count (achievements/past.rs).
+/// Hands every stored page's id and record to `each`: a one-time count (achievements/past.rs), and
+/// the Library's look for pages it doesn't have (library/pages.rs).
 pub(crate) fn each_page_record(
     gxserver_state_dir: &Path,
-    mut each: impl FnMut(&serde_json::Value),
+    mut each: impl FnMut(&str, &serde_json::Value),
 ) {
     let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.strip_suffix(".json").is_some_and(is_page_id) {
+        let Some(id) = name.strip_suffix(".json").filter(|id| is_page_id(id)) else {
             continue;
-        }
+        };
         if let Some(record) = fs::read(entry.path())
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         {
-            each(&record);
+            each(id, &record);
         }
     }
 }

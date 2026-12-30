@@ -74,6 +74,22 @@ fn existing_fallback_thumbnail_path(
     png.is_file().then_some(png)
 }
 
+/// The stored picture of page `id`, for the Library's list. `None` while Broadcast mode is on, as
+/// for every other reader ([`broadcasting`]).
+pub(crate) fn stored_picture(
+    paths: &crate::paths::GxserverPaths,
+    id: &str,
+) -> Option<std::path::PathBuf> {
+    if crate::session_chat_notice::screenshot_mode_on_at(paths) {
+        return None;
+    }
+    existing_fallback_thumbnail_path(&paths.root_dir, id).or_else(|| {
+        ["light", "dark"]
+            .iter()
+            .find_map(|theme| existing_themed_thumbnail_path(&paths.root_dir, id, theme))
+    })
+}
+
 fn existing_themed_thumbnail_path(
     gxserver_state_dir: &Path,
     id: &str,

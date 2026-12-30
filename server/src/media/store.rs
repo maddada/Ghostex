@@ -293,6 +293,9 @@ pub fn save_generation(paths: &GxserverPaths, item: &MediaGeneration) -> Result<
         ],
     )
     .map_err(|e| format!("Couldn't save generation record: {e}"))?;
+    if item.status == "completed" {
+        crate::library::note_media(&item.id);
+    }
     Ok(())
 }
 
@@ -408,6 +411,26 @@ pub fn list_history(
     Ok(items)
 }
 
+/// The ids of every finished result, newest first. Empty when nothing was ever made.
+pub(crate) fn completed_ids(paths: &GxserverPaths) -> Result<Vec<String>, String> {
+    if !gallery_db_path(paths).exists() {
+        return Ok(Vec::new());
+    }
+    let conn = open_db(paths)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id FROM media_generations
+             WHERE status = 'completed' AND file_path IS NOT NULL ORDER BY created_at_ms DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let ids = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .collect();
+    Ok(ids)
+}
+
 pub fn get_generation(paths: &GxserverPaths, id: &str) -> Result<Option<MediaGeneration>, String> {
     let conn = open_db(paths)?;
     let sql = format!("{SELECT_COLS} WHERE id = ?1");
@@ -443,6 +466,7 @@ pub fn delete_generation(paths: &GxserverPaths, id: &str) -> Result<bool, String
         tx.commit()
     })();
     removed.map_err(|e| format!("Couldn't delete generation record: {e}"))?;
+    crate::library::note_media_deleted(id);
     Ok(true)
 }
 

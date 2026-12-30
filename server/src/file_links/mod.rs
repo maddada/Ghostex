@@ -9,3 +9,8 @@ mod serve;
 
 pub(crate) use registry::{browser_file_link_path, file_link_path, folder_link_path, link_path};
 pub(crate) use serve::{serve, FILE_LINK_ROUTE_PREFIX};
+
+/// Whether `file` (a real, absolute path) is a place no link reads and nothing is copied from.
+pub(crate) fn is_protected_place(file: &std::path::Path) -> bool {
+    protected::is_protected(file)
+}

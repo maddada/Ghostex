@@ -20,7 +20,7 @@ pub(super) struct PastCounts {
 impl PastCounts {
     pub(super) fn read(db: &Connection, gxserver_state_dir: &Path) -> Self {
         let mut counts = Self::default();
-        crate::visual_pages::each_page_record(gxserver_state_dir, |record| counts.add(record));
+        crate::visual_pages::each_page_record(gxserver_state_dir, |_, record| counts.add(record));
         // A status whose `reviewWhy` is set went to the Inbox's Review section.
         counts.reviews = db
             .query_row(

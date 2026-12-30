@@ -21,6 +21,12 @@ pub(crate) use check::{
 pub(crate) use embed::{embed_media, MediaReport};
 pub(crate) use files::{is_video_route, serve_video};
 
+/// Writes one picture of the film at `film` to `output` (a JPEG), with what this computer has for it.
+pub(crate) fn film_picture(film: &std::path::Path, output: &std::path::Path) -> bool {
+    convert::Converter::here()
+        .is_some_and(|converter| converter.thumbnail(&film.to_string_lossy(), 0.5, output))
+}
+
 /// Whether a `src` on this element is a video or audio file rather than a picture.
 pub(super) fn is_media_element(name: &str) -> bool {
     matches!(name, "video" | "audio" | "source")

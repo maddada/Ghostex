@@ -170,10 +170,6 @@ pub fn browser_link_answer(
     target: Result<BrowserLinkTarget, String>,
     named: bool,
 ) -> Value {
-    let mut answer = json!({
-        "action": BROWSER_LINK_ACTION,
-        "requestId": request.request_id,
-    });
     let link = target.and_then(|target| match target {
         // A file in a hidden folder of the project (`.github/x.html`), which folder links never
         // serve, gets a link to that one file.
@@ -188,6 +184,18 @@ pub fn browser_link_answer(
         BrowserLinkTarget::Outside { .. } if !named => Err(BROWSER_LINK_NOT_NAMED.to_string()),
         BrowserLinkTarget::Outside { file, .. } => outside_link(&file),
     });
+    one_file_link_answer(request, link)
+}
+
+/// The answer that hands out `link`, or says why there is none.
+pub(crate) fn one_file_link_answer(
+    request: &BrowserLinkRequest,
+    link: Result<String, String>,
+) -> Value {
+    let mut answer = json!({
+        "action": BROWSER_LINK_ACTION,
+        "requestId": request.request_id,
+    });
     match link {
         Ok(link) => answer["linkPath"] = json!(link),
         Err(error) => answer["error"] = json!(error),
@@ -196,12 +204,14 @@ pub fn browser_link_answer(
 }
 
 /// A page gets its own folder when [`own_folder`] says it is one; everything else gets the one
-/// file.
+/// file, a page in the agents' folder too: other chats' files lie beside it.
 fn outside_link(file: &Path) -> Result<String, String> {
     let page = PAGE_EXTENSIONS.contains(&lowercase_extension(file).as_str());
     if let (true, Some(folder), Some(name)) = (page, file.parent(), file.file_name()) {
         let name = name.to_string_lossy();
-        if !name.starts_with('.') && own_folder(folder) {
+        let shared =
+            || crate::library::is_in_agents_folder(&crate::paths::get_gxserver_paths(None), folder);
+        if !name.starts_with('.') && own_folder(folder) && !shared() {
             return crate::file_links::folder_link_path(folder, &name);
         }
     }

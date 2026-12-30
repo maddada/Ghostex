@@ -40,7 +40,7 @@
 //! - [`computer`]: where a GBot's chats run (this computer, a connected computer or a Cloud Box)
 //!   and computer use there.
 //! - [`main_computer`]: the one computer every GBot lives on, and moving GBots there.
-//! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders to the Trash.
+//! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders and files to the Trash.
 //!
 //! CDXC:GBots 2026-11-08 DECISION:
 //! User: remove the previous GBots fully, "we are doing our own bots thing." The previous GBots, a downloaded runtime gxserver ran beside itself, is gone with its runtime download, transcript mirror, chat agent, Bots space source and settings; its bots and chats are not imported. Native GBots keep the name, the extension switch (`gbotsEnabled`), the `ghostex gbots` command and the `/api/gbots` route. Existing computers lose the old bots once, in retire.rs.
@@ -77,7 +77,7 @@ mod session;
 mod skill;
 mod sweep;
 mod team_file;
-mod trash;
+pub(crate) mod trash;
 mod user_start;
 
 /// The GBot playbook, which `ghostex gbots guide` prints.
