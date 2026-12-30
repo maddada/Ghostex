@@ -89,7 +89,7 @@ impl GhostexGpuiApp {
     ) {
         if !panel_action_allowed(action, &place.granted_permissions) {
             let needed = action.required_permission().unwrap_or_default();
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Extension not allowed",
                 &format!(
@@ -196,7 +196,7 @@ impl GhostexGpuiApp {
             let answer = gx_rpc(None, "/api/extensionPanelAction", params).await;
             if let Err(error) = answer {
                 let _ = app.update(cx, |app, cx| {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Panel didn't update",
                         &error.message,
@@ -226,7 +226,7 @@ impl GhostexGpuiApp {
     }
 
     fn native_panel_missing_project(&mut self, reference: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
             "Project not found",
             &format!("{reference} isn't a project on this computer. Add it with Add Project."),
@@ -360,7 +360,7 @@ impl GhostexGpuiApp {
             return;
         };
         let Some(coordinator) = self.project_coordinator_to_write_to(&project_id) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "No coordinator here",
                 &format!("{reference} has no coordinator. Start one in that project first."),
@@ -432,7 +432,7 @@ impl GhostexGpuiApp {
             Some(mode) => {
                 self.open_view_tab(mode, window, cx);
             }
-            None => self.dispatch_gpui_app_modal_toast(
+            None => self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "View not available",
                 &format!("{view} isn't a view Ghostex can open here."),
@@ -448,7 +448,7 @@ impl GhostexGpuiApp {
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "info",
             "Open it on the computer",
             &format!("The {view} view opens in the Ghostex app."),

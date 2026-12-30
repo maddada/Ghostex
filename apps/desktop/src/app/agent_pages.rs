@@ -34,6 +34,7 @@ impl GhostexGpuiApp {
             "agents-hub" => _ = self.show_takeover_page(TakeoverPage::AgentsHub, cx),
             "automations" => _ = self.show_takeover_page(TakeoverPage::AllAutomations, cx),
             "storage" => _ = self.show_takeover_page(TakeoverPage::Storage, cx),
+            "library" => _ = self.show_takeover_page(TakeoverPage::Library, cx),
             "media" => _ = self.show_takeover_page(TakeoverPage::MediaGen, cx),
             "achievements" => self.show_achievements_page(None, cx),
             "live-pages" => self.show_live_pages_place(cx),

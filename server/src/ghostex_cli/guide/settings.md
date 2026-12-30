@@ -966,9 +966,6 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Tool call lines** `chatToolCallLines` (boolean, default false): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.
 - **Coordinator control panel** `coordinatorControlPanelEnabled` (boolean, default false): Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.
 - **Bots mode** `gxAirEnabled` (boolean, default false): A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.
-- **Bots mode: big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = The ghost, icon = The icon.
-- **Bots mode: open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
-- **Bots mode: archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
 - **Turn off Debugging** `debuggingHidden` (boolean, default false): Leave the Debugging page out of Settings. On by default.
 - **Turn off the voice agent** `voiceAgentHidden` (boolean, default false): Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.
 - **Freefall** `freefallEnabled` (boolean, default false) [not agent-writable]: Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.
@@ -1058,6 +1055,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **New worktrees go in** `globalWorktreesFolder` (text, default (empty)): Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.
 - **New projects go in** `defaultProjectsFolder` (text, default (empty)): Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.
 - **Chats without a project start in** `noProjectChatsFolder` (text, default (empty)): Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.
+- **Files from agents go in** `agentsFolder` (text, default (empty)) [not agent-writable]: Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.
 - **Folders Files looks for docs in** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.
 ### Files
 
@@ -1315,6 +1313,13 @@ For Claude and Codex chats on this computer, from the next time each one starts.
 - **Anthropic API key** `freefallAnthropicKey` (Settings UI row without a settings key; use `ghostex settings open`): For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead.
 - **Gemini API key** `freefallGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
 - **OpenRouter API key** `freefallOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
+## Bots mode (tab `gxAir`)
+
+### Bots mode
+
+- **Big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = Ghost, icon = Icon.
+- **Open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): A button at the top of a page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
+- **Archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
 ## Storage (tab `storage`)
 
 ### Storage
