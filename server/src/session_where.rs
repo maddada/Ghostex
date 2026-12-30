@@ -302,20 +302,23 @@ fn counts_lock(key: &str) -> Arc<Mutex<()>> {
 /// by a watch already (`session_details/changes.rs`).
 #[cfg(any(windows, target_os = "macos"))]
 fn kept_counts(cwd: &str, key: &str, probe: impl FnOnce() -> Value) -> Value {
-    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Lookup};
+    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look, MAX_WATCH_START_WAIT};
     static KEPT: OnceLock<ChangeGatedCache<Value>> = OnceLock::new();
     let kept = KEPT.get_or_init(|| ChangeGatedCache::named("sessionWhere"));
-    match kept.lookup(key, Path::new(cwd), GitFolders::WithSharedRefs) {
-        Lookup::Kept(value) => value,
-        Lookup::Read(ticket) => {
-            let value = probe();
-            // A `git status` that failed or ran out of time is asked again.
-            if let Some(ticket) = ticket.filter(|_| !value["changedFiles"].is_null()) {
-                kept.remember(key, ticket, value.clone());
-            }
-            value
-        }
+    // `look_watched`: a folder too big to watch keeps an answer for 30 seconds, as long as the pill
+    // waits between two asks, so its counts could get a minute old. They are read each time there.
+    let ticket = match kept.look_watched(key, Path::new(cwd), GitFolders::WithSharedRefs) {
+        Look::Kept(value) => return value,
+        Look::Read(ticket) => Some(ticket),
+        Look::Start(claim) => claim.start_within(MAX_WATCH_START_WAIT),
+        Look::Starting => None,
+    };
+    let value = probe();
+    // A `git status` that failed or ran out of time is asked again.
+    if let Some(ticket) = ticket.filter(|_| !value["changedFiles"].is_null()) {
+        kept.remember(key, ticket, value.clone());
     }
+    value
 }
 
 /// Linux has no folder watch: every ask past [`COUNTS_FRESH_FOR`] reads.
