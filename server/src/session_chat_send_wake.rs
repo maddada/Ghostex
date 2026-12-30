@@ -1047,7 +1047,7 @@ fn starting(message: &str) -> DomainStateError {
     }
 }
 
-async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
+pub(crate) async fn provider_missing(state: &AppState, project_id: &str, session_id: &str) -> bool {
     #[cfg(test)]
     if let Some(missing) = stand_in::missing(state, session_id) {
         return missing;

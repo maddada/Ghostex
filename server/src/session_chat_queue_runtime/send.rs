@@ -1583,6 +1583,48 @@ async fn send_session_chat_message_to_agent(
         if wanted.as_ref().is_some_and(|wanted| !wanted()) {
             return Err(crate::accounts::continuation::not_ready_error());
         }
+        // CDXC:AgentProviders 2026-12-29 WHY:
+        // GitHub #3251: after a gxserver restart (or while option_cache holds a reading from before
+        // the last turn failed), `session_chat_option_cache` can be empty/stale while the live
+        // `acp-host` already holds `authError`. For a chat on the computer's own login (which has
+        // no saved-account `accountRecovery` row in SQLite), the scheduler saw `notice == None` on
+        // its first tick and fired waiting rows into the expired agent, dropping them. Probe the
+        // host's state before sending over ACP; if it reports `authError`, refresh option detection
+        // now and hold the message instead of sending into a dead login.
+        if crate::acp::channel::live(&target.project_id, &target.session_id, "state").is_some() {
+            let owned = state.clone();
+            let (pid, sid) = (target.project_id.clone(), target.session_id.clone());
+            let agent = terminal_agent.clone();
+            let auth_blocked = tokio::task::spawn_blocking(move || {
+                let has_auth_error = crate::acp::channel::channel_state(&pid, &sid)
+                    .and_then(|st| {
+                        st.get("authError")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .map(str::to_string)
+                    })
+                    .is_some_and(|err| !err.is_empty());
+                if !has_auth_error {
+                    return false;
+                }
+                let detector = crate::session_chat_options::SessionChatOptionDetector::new(&owned);
+                detector.detect_blocking(&pid, &sid, agent.as_deref(), true);
+                crate::session_chat_options::cached_session_chat_terminal_notice(&owned, &pid, &sid)
+                    .is_some_and(|notice| notice.sign_in_error())
+            })
+            .await
+            .unwrap_or(false);
+            if auth_blocked {
+                state
+                    .accounts
+                    .recovery
+                    .wake(&target.project_id, &target.session_id);
+                return Err(DomainStateError {
+                    code: crate::accounts::continuation::NOT_READY,
+                    message: "Sign in to send this.".to_string(),
+                });
+            }
+        }
         return match crate::acp::channel::send_while(
             &state.paths,
             &target,
