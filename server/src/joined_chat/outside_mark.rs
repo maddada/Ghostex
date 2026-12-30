@@ -66,9 +66,10 @@ fn is_left_over(session: &Value) -> bool {
     match agent.as_deref() {
         // Their conversations are in a database: the path is Ghostex's copy, outside the folder.
         None | Some("hermes" | "hermes-agent" | "opencode" | "zcode") => false,
-        // The mark may be theirs. A new conversation has no path, or no file, for a moment.
+        // The mark may be theirs. A new conversation has no path, or no file, for a moment, and a
+        // folder on a drive that is away can't say what is linked in it.
         Some("claude" | "codex") => match (path, home) {
-            (Some(path), Some(home)) => path.exists() && !is_in(path, home),
+            (Some(path), Some(home)) => path.exists() && home.exists() && !is_in(path, home),
             _ => false,
         },
         // No other agent's conversations are found outside Ghostex.
@@ -159,11 +160,11 @@ mod tests {
         assert!(!is_left_over(&moved));
         // Another agent's folder is never where Claude's conversation is.
         let elsewhere = tempfile::NamedTempFile::new().unwrap();
-        assert!(is_left_over(&chat(
-            "claude",
-            elsewhere.path().to_str(),
-            true
-        )));
+        let mut switched = chat("claude", elsewhere.path().to_str(), true);
+        assert!(!is_left_over(&switched));
+        let home = tempfile::tempdir().unwrap();
+        switched["runtimeSettings"][HOME] = json!(home.path());
+        assert!(is_left_over(&switched));
         let mirror = Some("/home/.local/state/ghostex/mirror/d.jsonl");
         assert!(!is_left_over(&chat("opencode", mirror, true)));
         let mut unrecorded = chat("antigravity", antigravity, false);
