@@ -287,6 +287,25 @@ pub fn insert_session_work(frame: &mut Map<String, Value>, project_id: &str, ses
     frame.insert("sessionWork".to_string(), value);
 }
 
+/// Digest of a session's cached `sessionWork` payload for `readSessionChat`'s long-poll
+/// fingerprint (`session_chat_read.rs`).
+pub(crate) fn session_work_fingerprint_digest(project_id: &str, session_id: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let Ok(cache) = cache().lock() else {
+        return 0;
+    };
+    let key = (project_id.to_string(), session_id.to_string());
+    let mut hasher = DefaultHasher::new();
+    let active = cache.enabled && !cache.excluded.contains(&key);
+    active.hash(&mut hasher);
+    if active {
+        if let Some(value) = cache.values.get(&key) {
+            crate::server::chat_frame_dedupe::digest(value).hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 /// The work of a session with no items yet: an empty Work panel, with its Topic line.
 fn empty_work() -> Value {
     json!({ "items": [], "asks": [], "counts": {}, "topic": null })
@@ -509,6 +528,11 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
         if let Err(error) = moved {
             eprintln!("[coordinators] could not move {table} to the restored session: {error}");
         }
+    }
+    if let Err(error) = super::step_lines::move_lines(db, from, to) {
+        eprintln!(
+            "[coordinators] could not move the chat's step lines to the restored session: {error}"
+        );
     }
     let mut topics = read_topics(db);
     if !topics.contains_key(&topic_record_key(to)) {

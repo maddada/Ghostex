@@ -277,7 +277,7 @@ pub fn rename_remote_session(
         if !ok {
             return Err(DomainStateError {
                 code: "forbidden",
-                message: "Only the owner, Ghostex AI (Chief), or this session's coordinator can rename it remotely.".to_string(),
+                message: "Only the owner, Ghostex AI, or this session's coordinator can rename it remotely.".to_string(),
             });
         }
     }

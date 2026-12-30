@@ -244,6 +244,7 @@ pub(crate) async fn create_worktree_session(
                 "branch": prepared.branch,
                 "sessionId": session_id,
                 "worktreePath": prepared.path,
+                crate::coordinators::KNOWS_WORKER_WORDS: true,
             });
             if read_only {
                 created["readOnly"] = json!(true);

@@ -62,7 +62,7 @@ fn authorize_chat_archive(
             return (
                 false,
                 None,
-                Some("Chief cannot archive user-opened chats or GBot API chats.".to_string()),
+                Some("Ghostex AI cannot archive user-opened chats or GBot API chats.".to_string()),
             );
         }
         let mut targets = vec![format!("project:{project_id}")];
@@ -76,14 +76,17 @@ fn authorize_chat_archive(
             false,
             None,
             Some(format!(
-                "No active owner archive grant for Chief on scope `{category}`. Ask the owner to run `ghostex cleanup grant --to chief --scope {category}`."
+                "No active owner archive grant for Ghostex AI on scope `{category}`. Ask the owner to run `ghostex cleanup grant --to chief --scope {category}`."
             )),
         );
     }
     (
         false,
         None,
-        Some("Only the owner or Chief with an owner-granted scope can archive chats.".to_string()),
+        Some(
+            "Only the owner or Ghostex AI with an owner-granted scope can archive chats."
+                .to_string(),
+        ),
     )
 }
 

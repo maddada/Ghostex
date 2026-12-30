@@ -54,6 +54,9 @@ pub(crate) fn start_coordinator_runtime(state: Arc<AppState>) {
                     deliver_active_send(&send_state, active).await;
                 });
             }
+            for look in output.looks {
+                tokio::spawn(scout::run_look(state.clone(), look));
+            }
             for answer in output.question_answers {
                 tokio::spawn(coordinators::deliver_worker_question_answer(
                     (*state).clone(),
@@ -176,6 +179,9 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
             enqueue_active_send(&db, wake);
         }
     }
+    if coordinator_keys_valid {
+        output.looks = scout::due_looks(state, &db, &coordinator_keys, &mut sessions, sweep_now);
+    }
     output.active_sends = take_due_active_sends(&db);
     if coordinator_hygiene_sweep_due(sweep_now) {
         for (project_id, session_id) in run_coordinator_hygiene_sweep(&db, &repository) {
@@ -199,6 +205,8 @@ pub(super) fn tick(state: &Arc<AppState>, memory: &Mutex<SupervisorMemory>) -> T
     {
         sessions.invalidate_all();
     }
+    // The one-line updates that are due go into the coordinators' chats with the panels below.
+    coordinators::write_due_lines(&db);
     // CDXC:Coordinators 2026-11-06 WHY: the Workers rows and the board are built after the
     // supervisor's verdicts for this tick are published (coordinators/live.rs), so a thread's
     // state reaches the board on the tick it changed, from the same reading its reports use.

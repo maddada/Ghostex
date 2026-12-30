@@ -736,6 +736,7 @@ pub(crate) fn handle_needs_you_request_with_window(
                 Ok((record, note))
             })?;
             changed(state, db, repository, &owner.0, &owner.1, &record);
+            crate::coordinators::note_answer_line(db, &owner, &note.id, &note.title);
             if !note.review_why.is_empty() {
                 crate::achievements::note(state, "for-your-eyes");
             }
@@ -2112,6 +2113,13 @@ fn status_seen(
     let now = crate::coordinators::now_iso();
     let why = text(params, "text");
     if record.set_status_seen(&id, (!restore).then_some(now.as_str()), &why) {
+        if !restore && params.get("approved") == Some(&json!(true)) {
+            if let Some(note) = (record.statuses.iter_mut())
+                .find(|note| note.id.eq_ignore_ascii_case(&id) && !note.is_suggestion())
+            {
+                note.answer = "Approved".to_string();
+            }
+        }
         store::write(db, &project_id, &session_id, &record)?;
         changed(state, db, repository, &project_id, &session_id, &record);
         if restore {

@@ -547,6 +547,7 @@ async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
     let me = panel.agent(&panel.coordinator);
     let user = panel.state.auth_token.clone();
     panel.set(&me, "cloud-subworkers", "on").await.expect("set");
+    panel.set(&user, "updates-in-chat", "off").await.expect("set");
     let stored = || {
         let db = crate::storage::open_gxserver_database(&panel.state.paths).expect("db");
         let row: String = db
@@ -562,7 +563,10 @@ async fn the_cloud_switch_stays_out_of_config_and_survives_a_save_without_it() {
         serde_json::from_str::<Value>(&row).expect("json")
     };
     assert_eq!(stored()["cloudSubworkers"], true);
-    assert!(stored()["config"].get("cloudSubworkers").is_none());
+    assert_eq!(stored()["stepLines"], false);
+    for key in ["cloudSubworkers", "stepLines"] {
+        assert!(stored()["config"].get(key).is_none(), "{key}");
+    }
 
     let view = panel.call(&user, "read", json!({})).await.expect("read");
     let mut draft = view["draft"].clone();

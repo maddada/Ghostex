@@ -1010,14 +1010,17 @@ pub(crate) fn write(
 ) -> Result<bool, DomainStateError> {
     let save = |db: &rusqlite::Connection, record: &NeedsYouRecord| {
         let value = serde_json::to_string(record).unwrap_or_else(|_| "{}".to_string());
-        db.execute(
+        let changed = db.execute(
             &format!(
                 "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{RUNTIME_KEY}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
             ),
             rusqlite::params![project_id, session_id, value],
         )
         .map(|changed| changed > 0)
-        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        crate::inbox_deliveries::note_statuses(db, (project_id, session_id), &record.statuses)
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+        Ok::<bool, DomainStateError>(changed)
     };
     crate::session_chat_queue::with_write_tx(db, |db| {
         let kept = super::suggestion_queue::with_entries(db, (project_id, session_id), record)?;

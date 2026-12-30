@@ -31,7 +31,7 @@ const TELL_COORDINATOR_AFTER_MS: i64 = 10 * 60_000;
 /// How long a message is worth delivering: a wake is about now, a scope holds until it changes.
 const WAKE_KEPT_MS: i64 = 24 * 60 * 60_000;
 const SCOPE_KEPT_MS: i64 = 7 * WAKE_KEPT_MS;
-/// The check for items nobody works on says it anew every half hour.
+/// The check for items nobody works on and the scout say it anew every half hour.
 const REPEATING_WAKE_KEPT_MS: i64 = 30 * 60_000;
 
 /// One wake or worker scope update, sent on the supervisor loop's next tick.
@@ -222,7 +222,12 @@ pub(super) fn take_due_active_sends(db: &rusqlite::Connection) -> Vec<PendingAct
         }
         let kept_for = match kept.send.scope_sync {
             Some(_) => SCOPE_KEPT_MS,
-            None if kept.send.request_id.starts_with("pipeline-unowned:") => REPEATING_WAKE_KEPT_MS,
+            None if ["pipeline-unowned:", "scout:"]
+                .iter()
+                .any(|kind| kept.send.request_id.starts_with(kind)) =>
+            {
+                REPEATING_WAKE_KEPT_MS
+            }
             None => WAKE_KEPT_MS,
         };
         if now - kept.queued_at_ms > kept_for

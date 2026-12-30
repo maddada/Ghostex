@@ -53,6 +53,9 @@ pub(crate) struct Config {
     /// Its workers may use Claude cloud subworkers without being told each time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_subworkers: Option<bool>,
+    /// Ghostex's own one-line updates in the coordinator's chat (step_lines.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_lines: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
     _fresh_chat_rollover: serde::de::IgnoredAny,
@@ -219,6 +222,7 @@ pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
         serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
             .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
     config.cloud_subworkers = row["cloudSubworkers"].as_bool();
+    config.step_lines = row["stepLines"].as_bool().or(config.step_lines);
     Ok(config)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
@@ -300,9 +304,13 @@ fn write_config(
     first_request: &str,
 ) -> Result<()> {
     // Beside `config`: 15.0 refuses a whole `config` that holds a key it doesn't know.
-    let cloud_subworkers = config.cloud_subworkers;
+    let beside = [
+        ("cloudSubworkers", config.cloud_subworkers),
+        ("stepLines", config.step_lines),
+    ];
     let config = Config {
         cloud_subworkers: None,
+        step_lines: None,
         ..config.clone()
     };
     let mut payload = json!({
@@ -310,8 +318,10 @@ fn write_config(
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
-    if let Some(on) = cloud_subworkers {
-        payload["cloudSubworkers"] = json!(on);
+    for (key, on) in beside {
+        if let Some(on) = on {
+            payload[key] = json!(on);
+        }
     }
     write_metadata(db, &storage(k), &payload)
 }
@@ -715,6 +725,7 @@ pub(crate) fn handle(
                         work_items: custom.work_items,
                         inbox_and_pages: custom.inbox_and_pages,
                         owns_ticket: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
+                        tells: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
                     },
                     "[Task]",
                 );
@@ -740,8 +751,9 @@ pub(crate) fn handle(
                 )?
                 .config;
                 c.profile = name.into();
-                // As in `write_config`: 15.0 could not read a profile that holds it.
+                // As in `write_config`: 15.0 could not read a profile that holds them.
                 c.cloud_subworkers = None;
+                c.step_lines = None;
                 profiles[name] = json!(c);
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));

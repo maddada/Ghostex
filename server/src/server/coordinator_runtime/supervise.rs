@@ -110,6 +110,7 @@ pub(super) fn supervise(
         .retain(|key, _| open_keys.contains(key));
     memory.stalls.retain(|key, _| open_keys.contains(key));
     memory.idle_waits.retain(|key, _| open_keys.contains(key));
+    memory.long_tasks.retain(|key, _| open_keys.contains(key));
     memory
         .activity_read_at
         .retain(|key, _| open_keys.contains(key));
@@ -134,6 +135,9 @@ pub(super) fn supervise(
         now,
         &now_iso,
     );
+    memory
+        .compactions
+        .hold_for_the_user(coordinator_keys, sessions, now);
     let mut live: HashMap<SessionKey, coordinators::ThreadLive> = HashMap::new();
     let mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>> =
         std::collections::BTreeMap::new();
@@ -171,6 +175,9 @@ pub(super) fn supervise(
     let mut coordinator_alive: HashMap<SessionKey, bool> = HashMap::new();
     let mut projects: HashMap<String, Option<Value>> = HashMap::new();
     let mut names: Option<HashMap<String, String>> = None;
+    // What the workers told their coordinators, and which of them know how (worker_words.rs).
+    let mut words = coordinators::words_now(db, now);
+    let mut told: Option<HashSet<SessionKey>> = None;
     for mut thread in open {
         let coordinator_key = thread.coordinator_key();
         let alive = *coordinator_alive
@@ -425,12 +432,31 @@ pub(super) fn supervise(
                 if !thread.observed_working {
                     let _ = set_thread_observed_working(db, &thread.project_id, &thread.session_id);
                 }
-                memory
+                let stalled = memory
                     .stalls
                     .entry(key.clone())
                     .or_insert_with(|| coordinators::StallWatch::resumed(&session, now))
                     .observe(&session, now)
-                    .map(|due| ReportKind::Stalled { due })
+                    .map(|due| ReportKind::Stalled { due });
+                let too_much = memory
+                    .long_tasks
+                    .entry(key.clone())
+                    .or_insert_with(|| coordinators::LongTaskWatch::new(now))
+                    .observe(now, || {
+                        if !coordinators::is_coordinator_v2(db, &coordinator_key) {
+                            return None;
+                        }
+                        let files = coordinators::files_changed(&key, &session);
+                        coordinators::parts_left(
+                            db,
+                            &coordinator_key,
+                            "",
+                            &key,
+                            &thread.task,
+                            files,
+                        )
+                    });
+                stalled.or(too_much.map(|due| ReportKind::LongTask { due }))
             }
             ThreadState::Waiting => {
                 memory.not_working_since.remove(&key);
@@ -493,15 +519,39 @@ pub(super) fn supervise(
             }
             ThreadState::Finished | ThreadState::Sleeping if thread.observed_working => {
                 let since = *memory.not_working_since.entry(key.clone()).or_insert(now);
-                (now - since >= FINISH_STABILITY_MS).then_some(ReportKind::Finished {
+                // Ghostex is still trying to get past a refused request: one report once that
+                // worked or it stopped (accounts/refused_request.rs).
+                (now - since >= FINISH_STABILITY_MS
+                    && !crate::accounts::refused_request::recovery_pending(&session))
+                .then_some(ReportKind::Finished {
                     cut_off: state_now == ThreadState::Sleeping && turn_open,
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
                 let resting = !turn_open
                     && crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &key);
-                idle_wait_report(db, memory, &thread, &session, turn_open, resting, now).or_else(
-                    || {
+                let without_a_word = words
+                    .overdue
+                    .get(&key)
+                    .copied()
+                    .filter(|_| {
+                        // A chat Ghostex is compacting or retrying can't answer, and one whose
+                        // cloud subworkers work has nothing to say yet.
+                        !resting
+                            && !crate::accounts::refused_request::recovery_pending(&session)
+                            && !crate::owner_asks::waits_for_user(&session)
+                            && !coordinators::task_wait::active(&session)
+                            && crate::presentation::session_background_work_detected_at(&session)
+                                .is_none()
+                    })
+                    .map(|overdue| ReportKind::WithoutAWord { overdue });
+                if without_a_word.is_some() {
+                    without_a_word
+                } else {
+                    idle_wait_report(
+                        db, memory, &thread, &session, turn_open, resting, &mut told, now,
+                    )
+                    .or_else(|| {
                         if resting {
                             return None;
                         }
@@ -557,8 +607,8 @@ pub(super) fn supervise(
                             return None;
                         }
                         Some(ReportKind::HeldIdleFlush)
-                    },
-                )
+                    })
+                }
             }
             _ => None,
         };
@@ -567,6 +617,9 @@ pub(super) fn supervise(
             key.clone(),
             coordinators::ThreadLive {
                 working: state_now == ThreadState::Working,
+                waits_for: matches!(state_now, ThreadState::Finished | ThreadState::Sleeping)
+                    .then(|| words.waits.remove(&key))
+                    .flatten(),
                 activity: (state_now == ThreadState::Working)
                     .then(|| {
                         turn.and_then(|turn| turn.last_words.clone().or(turn.started_by.clone()))

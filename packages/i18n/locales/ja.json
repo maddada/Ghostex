@@ -1,4 +1,5 @@
 {
+  "Update Settings": "アップデート設定",
   " Skipped: {names}.": " スキップ: {names}。",
   " · {newer} available": " · {newer} を利用できます",
   " · {newer} held back by mise": " · {newer} は mise が保留中",
@@ -7272,7 +7273,7 @@
   "Opens this agent's card in Agent Sync, with every skill it has and Fix for what's missing.": "エージェント同期でこのエージェントのカードを開きます。持っているすべてのスキルと、足りないものの「修復」が表示されます。",
   "Opens this agent.": "このエージェントを開きます。",
   "Opens this computer's screen in its own window.": "このコンピューターの画面を専用のウィンドウで開きます。",
-  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.": "このバージョンの Ghostex で新しくなったことを、このコンピューターで表示します。画像、短いまとめ、すべての変更履歴があり、矢印で前のバージョンも見られます。アップデート後、Flow では同じウィンドウが一度だけ自動で開きます。Classic、Air、Web では代わりに青い「新着情報」ボタンが出ます。",
+  "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.": "このバージョンの Ghostex で新しくなったことを、このコンピューターで表示します。画像、短いまとめ、すべての変更履歴があり、矢印で前のバージョンも見られます。アップデート後、Flow では同じウィンドウが一度だけ自動で開きます。Classic とボットモードでは代わりに青い「新着情報」ボタンが出ます。",
   "Opens while this computer is off. It is served from the public GitHub repository for your Live pages, so don't use this for private content.": "このコンピューターの電源が切れていても開けます。Live ページ用の公開 GitHub リポジトリから配信されるため、非公開の内容には使わないでください。",
   "Opens while this computer is off. We'll create a public GitHub repository for your Live pages and serve them from there, so don't use this for private content.": "このコンピューターの電源が切れていても開けます。Live ページ用の公開 GitHub リポジトリを作成し、そこから配信するため、非公開の内容には使わないでください。",
   "Opens your projects and serves your phone and other computers": "プロジェクトを開き、スマートフォンや他のコンピューターとつなぎます",
