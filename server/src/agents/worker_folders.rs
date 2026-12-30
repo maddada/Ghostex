@@ -48,11 +48,15 @@ pub(crate) fn starts_worker(
         }
         // Another computer's agent: its create says whose worker the session is.
         Principal::Peer { .. } => {
+            let runtime = params.get("runtimeSettings");
             let named = |key: &str| {
-                params.contains_key(key)
-                    || params
-                        .get("runtimeSettings")
-                        .is_some_and(|settings| settings.get(key).is_some())
+                [
+                    params.get(key),
+                    runtime.and_then(|settings| settings.get(key)),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|opener| opener.as_str().is_some_and(|text| !text.trim().is_empty()))
             };
             named(REMOTE_SUBWORKER_KEY)
                 || named(crate::coordinators::REMOTE_COORDINATOR_THREAD_KEY)
@@ -74,6 +78,37 @@ fn is_marked(project: &Value) -> bool {
 pub(crate) fn is_worker_folder(project: &Value) -> bool {
     let chosen = |key: &str| project.get(key) == Some(&Value::Bool(true));
     is_marked(project) && !chosen("isPinned") && !chosen("isFavorite")
+}
+
+/// Marks the session folder just made for a chat in `parent` (worktree_ops/multi_repo.rs) when that
+/// project is marked: it holds the same worker, and one without the mark would keep the empty
+/// parent in the lists. A chat of the user's took the parent's mark before (`note_create`).
+pub(crate) fn mark_like_parent(
+    state: &AppState,
+    parent_id: &str,
+    project: &Value,
+) -> Result<(), DomainStateError> {
+    let db =
+        crate::storage::open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+            code: "internalError",
+            message: format!("SQLite gxserver state error: {error}"),
+        })?;
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let parent = repository.get_project_without_session_history(parent_id)?;
+    if !parent.as_ref().is_some_and(is_marked) || is_marked(project) {
+        return Ok(());
+    }
+    let mut launch = project["launchSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    launch.insert(ADDED_BY_AGENT_KEY.into(), json!(true));
+    let mut update = Map::new();
+    update.insert("projectId".into(), project["projectId"].clone());
+    update.insert("launchSettings".into(), Value::Object(launch));
+    repository.update_project(&update)?;
+    let project_id = project["projectId"].as_str().unwrap_or_default();
+    schedule_presentation_project_delta(state, &db, &repository, project_id, "projectUpdated")
 }
 
 /// Takes the mark off `project` once the user added its folder.

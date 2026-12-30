@@ -164,10 +164,10 @@ pub(super) async fn route_sessions_http(
                 crate::no_project::place_home_cwd(&target, &mut params);
                 let params = &params;
                 crate::gbots::refuse_bot_project_create(&target, params)?;
+                let created_session = repository.create_session(params, false)?;
                 crate::agents::worker_folders::note_create(
                     &state, db, repository, &caller, params, &target,
                 )?;
-                let created_session = repository.create_session(params, false)?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
                 let session = crate::agents::own_terminal::note_opener(repository, &caller, session)?;
                 let project_id = value_text(&session, "projectId")?;

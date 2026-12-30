@@ -265,8 +265,10 @@ pub(super) async fn route_projects_http(
                 output.
                 */
                 let project_id = read_project_id(params)?;
-                let project = repository.restore_recent_project(&project_id)?;
-                let project = crate::agents::worker_folders::keep_as_project(repository, project)?;
+                let mut project = repository.restore_recent_project(&project_id)?;
+                if caller.is_users_own_caller() {
+                    project = crate::agents::worker_folders::keep_as_project(repository, project)?;
+                }
                 invalidate_places_cache(&state.paths);
                 schedule_presentation_project_delta(
                     &state,
