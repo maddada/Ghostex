@@ -118,12 +118,11 @@ impl GhostexGpuiApp {
             MoveCoordinatorCommand::Move { machine_id, stop } => {
                 app.move_coordinator_to(machine_id, stop, cx)
             }
-            MoveCoordinatorCommand::Crew { machine_id, on } => {
-                app.move_coordinator_crew(machine_id, on, cx)
-            }
-            MoveCoordinatorCommand::Worker { id, goes } => {
-                app.move_coordinator_worker(id, goes, cx)
-            }
+            MoveCoordinatorCommand::Crew {
+                machine_id,
+                on,
+                days,
+            } => app.move_coordinator_crew(machine_id, on, days, cx),
             MoveCoordinatorCommand::StartHere => app.start_coordinator_here(cx),
             MoveCoordinatorCommand::Cancel => {
                 app.release_native_app_modal_window(GpuiAppModalKind::MoveCoordinator, cx)

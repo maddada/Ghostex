@@ -89,6 +89,14 @@ impl Asked {
         self.0.get(name) == Some(&Value::Bool(true))
     }
 
+    fn days(&self, name: &str) -> Option<u32> {
+        self.0
+            .get(name)
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|value| *value > 0)
+    }
+
     fn take(&mut self, name: &str) -> Value {
         self.0.remove(name).unwrap_or_default()
     }
@@ -120,7 +128,8 @@ async fn step(state: &Arc<AppState>, params: Map<String, Value>) -> Result<Value
         "crewLook" => match asked.yes("one") {
             true => crew_leaving::look(state, asked.key()?).await,
             false => {
-                let all = crew_leaving::look_at_all(state, asked.key()?).await?;
+                let all =
+                    crew_leaving::look_at_all(state, asked.key()?, asked.days("days")).await?;
                 Ok(json!({ "workers": all }))
             }
         },

@@ -532,3 +532,74 @@ fn only_a_worker_that_waits_for_an_approval_stays_for_it() {
     }));
     assert_eq!(shop.stays(), "it waits for your approval");
 }
+
+#[test]
+fn crew_look_with_days_only_returns_recent_and_running_workers() {
+    let shop = Shop::new();
+    let add_worker = |title: &str| {
+        let key = shop.old.chat(
+            title,
+            json!({ "agentName": "claude", "agentSessionPath": shop.said }),
+        );
+        link_thread(
+            &shop.old.db(),
+            &key.0,
+            &key.1,
+            &shop.lead.0,
+            &shop.lead.1,
+            title,
+        )
+        .expect("linked");
+        key
+    };
+    let old_worker = add_worker("Old worker");
+    let busy_worker = add_worker("Busy worker");
+    let recent_at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
+    let ten_days_ago = (chrono::Utc::now() - chrono::Duration::days(10)).to_rfc3339();
+    let set_last_active = |key: &Key, at: &str| {
+        shop.old
+            .db()
+            .execute(
+                "UPDATE sessions SET lastActiveAt = ?3 WHERE projectId = ?1 AND sessionId = ?2",
+                rusqlite::params![&key.0, &key.1, at],
+            )
+            .expect("stamped");
+    };
+    set_last_active(&shop.worker, &recent_at);
+    set_last_active(&old_worker, &ten_days_ago);
+    set_last_active(&busy_worker, &ten_days_ago);
+    let mut runtime = session(&shop.old, &busy_worker)["runtimeSettings"].clone();
+    runtime["agentActivity"] = json!({ "activity": "working", "agentName": "claude" });
+    DomainRepository::new(&shop.old.db(), shop.old.id())
+        .update_session(&params(json!({
+            "projectId": busy_worker.0, "sessionId": busy_worker.1,
+            "lifecycleState": "running", "runtimeSettings": runtime,
+        })))
+        .expect("working");
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let ids = |days: Option<u32>| -> Vec<String> {
+        let mut list: Vec<String> = rt
+            .block_on(crew_leaving::look_at_all(
+                &shop.old.state,
+                shop.lead.clone(),
+                days,
+            ))
+            .expect("looked")
+            .into_iter()
+            .filter_map(|row| row["sessionId"].as_str().map(str::to_string))
+            .collect();
+        list.sort();
+        list
+    };
+    let mut expected_recent = vec![shop.worker.1.clone(), busy_worker.1.clone()];
+    expected_recent.sort();
+    assert_eq!(ids(Some(3)), expected_recent);
+    let mut expected_all = vec![
+        shop.worker.1.clone(),
+        old_worker.1.clone(),
+        busy_worker.1.clone(),
+    ];
+    expected_all.sort();
+    assert_eq!(ids(Some(14)), expected_all);
+    assert_eq!(ids(None), expected_all);
+}

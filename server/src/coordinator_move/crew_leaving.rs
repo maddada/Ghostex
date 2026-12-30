@@ -437,9 +437,42 @@ pub(super) async fn look(state: &Arc<AppState>, key: Key) -> Result<Value> {
     Ok(look)
 }
 
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Whether a worker is working now or ran at or after `cutoff_ms`.
+fn ran_since(row: &Value, cutoff_ms: i64) -> bool {
+    if row["runtimeSettings"]["agentActivity"]["activity"].as_str() == Some("working") {
+        return true;
+    }
+    let stamp = row["lastActiveAt"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .or_else(|| {
+            row["updatedAt"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+        })
+        .or_else(|| {
+            row["createdAt"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+        });
+    stamp
+        .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        .is_some_and(|at| at.timestamp_millis() >= cutoff_ms)
+}
+
 /// The open workers on this computer of the coordinator `coordinator`, for the window.
-pub(super) async fn look_at_all(state: &Arc<AppState>, coordinator: Key) -> Result<Vec<Value>> {
+/// When `since_days` is set, filters to workers that are working now or ran in the past
+/// `since_days` days before reading transcripts or git state.
+pub(super) async fn look_at_all(
+    state: &Arc<AppState>,
+    coordinator: Key,
+    since_days: Option<u32>,
+) -> Result<Vec<Value>> {
     let worker = state.clone();
+    let cutoff =
+        since_days.map(|days| now_ms().saturating_sub(i64::from(days).saturating_mul(DAY_MS)));
     let open = switch::blocking(move || {
         let db = switch::open(&worker)?;
         let open = coordinators::list_open_threads_for(&db, &coordinator.0, &coordinator.1)?;
@@ -451,6 +484,7 @@ pub(super) async fn look_at_all(state: &Arc<AppState>, coordinator: Key) -> Resu
             // A closed one has nothing left to do anywhere.
             keys.extend(
                 row.filter(|row| crate::presentation::effective_lifecycle_state(row) != "stopped")
+                    .filter(|row| cutoff.is_none_or(|cutoff| ran_since(row, cutoff)))
                     .map(|_| key),
             );
         }

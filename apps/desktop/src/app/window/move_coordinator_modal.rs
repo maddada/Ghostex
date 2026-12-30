@@ -12,27 +12,30 @@
 //! notice" (Q3589).
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
-//! User, on the page with this window (Q3690): "I want you to add a checkpoint checkbox here that
-//! says "Move all workers to the other machine," and it just moves them". Off until ticked. Each
-//! worker has a tick of its own then, says which of its background commands end, and one that can't
-//! go says why instead.
+//! User (Q3690, refined in Q3974): "Move all workers to the other machine" checkbox, off until
+//! ticked. Ticked, it does not list every worker ("this won't fit i have hundreds of workers"):
+//! instead it moves workers that ran in the past X days, defaulting to 3 days and editable by the
+//! user.
 use super::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, FontWeight,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use std::rc::Rc;
 
 pub(crate) const MOVE_COORDINATOR_MODAL_WIDTH: f32 = 440.0;
 /// First-frame height only; the window is resized to the measured layout on the first prepaint.
 pub(crate) const MOVE_COORDINATOR_MODAL_INITIAL_HEIGHT: f32 = 340.0;
+/// Default day window for "Move all workers".
+pub(crate) const DEFAULT_MOVE_CREW_DAYS: u32 = 3;
+const MAX_MOVE_CREW_DAYS: u32 = 365;
+const DAYS_DIGITS: usize = 3;
 /// The list scrolls above about five computers.
 const LIST_MAX_HEIGHT: f32 = 290.0;
-/// And the one of the workers above about six.
-const CREW_MAX_HEIGHT: f32 = 230.0;
 const CHECK_ICON: &str = "modals/settings/check.svg";
 
 /// One computer of the list.
@@ -46,26 +49,30 @@ pub(crate) struct MoveCoordinatorRow {
     pub(crate) usable: bool,
 }
 
-/// One open worker of the coordinator on the computer it leaves.
-#[derive(Clone)]
-pub(crate) struct MoveCoordinatorWorker {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    /// What ends with its move, or why it stays.
-    pub(crate) line: Option<String>,
-    pub(crate) can_go: bool,
-    pub(crate) ticked: bool,
-}
-
 /// "Move all workers to Studio PC".
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct MoveCoordinatorCrew {
     pub(crate) on: bool,
-    /// The computers are being asked which workers can go.
+    /// Workers that ran in the past `days` days (0 while empty or out of range).
+    pub(crate) days: u32,
+    /// The computers are being asked which recent workers can go.
     pub(crate) looking: bool,
     /// Why nobody knows, such as a lost connection.
     pub(crate) error: Option<String>,
-    pub(crate) workers: Vec<MoveCoordinatorWorker>,
+    /// One-line count of who moves and who stays.
+    pub(crate) summary: Option<String>,
+}
+
+impl Default for MoveCoordinatorCrew {
+    fn default() -> Self {
+        Self {
+            on: false,
+            days: DEFAULT_MOVE_CREW_DAYS,
+            looking: false,
+            error: None,
+            summary: None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -91,14 +98,11 @@ pub(crate) enum MoveCoordinatorCommand {
         machine_id: String,
         stop: bool,
     },
-    /// The computer that is picked now, and whether the workers go along.
+    /// The computer that is picked now, whether the workers go along, and the day window.
     Crew {
         machine_id: Option<String>,
         on: bool,
-    },
-    Worker {
-        id: String,
-        goes: bool,
+        days: u32,
     },
     /// The other computer won't come back.
     StartHere,
@@ -112,8 +116,10 @@ pub(crate) struct GpuiMoveCoordinatorModalWindow {
     host: MoveCoordinatorHost,
     state: MoveCoordinatorState,
     picked: Option<String>,
+    days_input: Entity<InputState>,
     fit: ModalFit,
     focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl GpuiMoveCoordinatorModalWindow {
@@ -124,6 +130,23 @@ impl GpuiMoveCoordinatorModalWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let initial_days = state
+            .crew
+            .as_ref()
+            .map(|crew| crew.days)
+            .filter(|days| *days > 0)
+            .unwrap_or(DEFAULT_MOVE_CREW_DAYS);
+        let days_input =
+            cx.new(|cx| InputState::new(window, cx).default_value(initial_days.to_string()));
+        let subscriptions = vec![cx.subscribe_in(
+            &days_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.days_typed(window, cx),
+                InputEvent::PressEnter { .. } => this.go(cx),
+                _ => {}
+            },
+        )];
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         Self {
@@ -131,8 +154,10 @@ impl GpuiMoveCoordinatorModalWindow {
             host,
             state,
             picked: None,
+            days_input,
             fit: ModalFit::new(),
             focus_handle,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -165,17 +190,66 @@ impl GpuiMoveCoordinatorModalWindow {
         cx.notify();
     }
 
-    /// Its list isn't there yet, so nobody has seen who goes.
+    /// Its recent workers haven't been checked yet, or the day count isn't valid.
     fn waits_for_crew(&self) -> bool {
-        (self.state.crew.as_ref()).is_some_and(|crew| crew.on && crew.looking)
+        (self.state.crew.as_ref()).is_some_and(|crew| crew.on && (crew.looking || crew.days == 0))
     }
 
-    /// Tells the host which computer is picked and whether the workers go along: who can go depends
-    /// on both.
+    fn parsed_days(&self, cx: &App) -> Option<u32> {
+        self.days_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|days| (1..=MAX_MOVE_CREW_DAYS).contains(days))
+    }
+
+    fn days_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.days_input.read(cx).value().to_string();
+        let digits: String = typed
+            .chars()
+            .filter(char::is_ascii_digit)
+            .take(DAYS_DIGITS)
+            .collect();
+        if digits != typed {
+            let end = digits.len();
+            self.days_input.update(cx, |input, cx| {
+                input.set_value(digits, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
+        }
+        if self.state.crew.as_ref().is_some_and(|crew| crew.on) {
+            self.say_crew(true, cx);
+        }
+        cx.notify();
+    }
+
+    /// Tells the host which computer is picked, whether recent workers go along, and the day range.
     fn say_crew(&mut self, on: bool, cx: &mut Context<Self>) {
         let machine_id = self.target().map(|row| row.machine_id.clone());
-        (self.host)(MoveCoordinatorCommand::Crew { machine_id, on }, cx);
+        let days = self.parsed_days(cx).unwrap_or(0);
+        (self.host)(
+            MoveCoordinatorCommand::Crew {
+                machine_id,
+                on,
+                days,
+            },
+            cx,
+        );
         cx.notify();
+    }
+
+    fn toggle_crew(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on && self.parsed_days(cx).is_none() {
+            let default = DEFAULT_MOVE_CREW_DAYS.to_string();
+            let end = default.len();
+            self.days_input.update(cx, |input, cx| {
+                input.set_value(default, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
+        }
+        self.say_crew(on, cx);
     }
 
     fn pick(&mut self, machine_id: String, cx: &mut Context<Self>) {
@@ -226,11 +300,12 @@ impl GpuiMoveCoordinatorModalWindow {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let editing_days = self.days_input.read(cx).focus_handle(cx).is_focused(window);
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
             "enter" if !event.is_held => self.go(cx),
-            "down" => self.step(true, cx),
-            "up" => self.step(false, cx),
+            "down" if !editing_days => self.step(true, cx),
+            "up" if !editing_days => self.step(false, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -323,64 +398,12 @@ impl GpuiMoveCoordinatorModalWindow {
             .into_any_element()
     }
 
-    fn worker(
+    fn crew(
         &self,
-        index: usize,
-        worker: &MoveCoordinatorWorker,
+        crew: &MoveCoordinatorCrew,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
-        let (id, goes) = (worker.id.clone(), !worker.ticked);
-        h_flex()
-            .id(("move-coordinator-worker", index))
-            .w_full()
-            .min_h(px(36.0))
-            .px(px(14.0))
-            .py(px(6.0))
-            .gap(px(12.0))
-            .items_center()
-            .when(index > 0, |v| v.border_t_1().border_color(hsla(p.hairline)))
-            .when(worker.can_go, |v| {
-                v.role(gpui::Role::CheckBox)
-                    .aria_label(SharedString::from(worker.title.clone()))
-                    .aria_toggled(a11y_toggled(worker.ticked))
-            })
-            .when(worker.can_go && !self.state.busy, |v| {
-                v.cursor_pointer()
-                    .hover(|v| v.bg(hsla(p.raised)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        (this.host)(MoveCoordinatorCommand::Worker { id, goes }, cx);
-                    }))
-            })
-            .child(match worker.can_go {
-                true => self.tick(worker.ticked),
-                false => div().flex_none().size(px(16.0)).into_any_element(),
-            })
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .child(
-                        div()
-                            .truncate()
-                            .when(!worker.can_go, |v| v.text_color(hsla(p.muted)))
-                            .child(SharedString::from(worker.title.clone())),
-                    )
-                    .children(worker.line.clone().map(|line| {
-                        div()
-                            .text_size(px(12.5))
-                            .line_height(px(17.0))
-                            .text_color(hsla(p.muted))
-                            .child(line)
-                    })),
-            )
-            .into_any_element()
-    }
-
-    fn crew(&self, crew: &MoveCoordinatorCrew, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let on = crew.on;
         let label = match self.target() {
@@ -398,8 +421,9 @@ impl GpuiMoveCoordinatorModalWindow {
                 .gap(px(8.0))
                 .items_center()
                 .when(!self.state.busy, |v| {
-                    v.cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.say_crew(!on, cx)))
+                    v.cursor_pointer().on_click(
+                        cx.listener(move |this, _, window, cx| this.toggle_crew(!on, window, cx)),
+                    )
                 })
                 .child(self.tick(on))
                 .child(div().text_size(px(13.0)).line_height(px(20.0)).child(label)),
@@ -407,33 +431,47 @@ impl GpuiMoveCoordinatorModalWindow {
         if !on {
             return whole.into_any_element();
         }
-        whole = whole.child(modal_hint(
-            &p,
-            "Running workers stop, go on there and are told. Their background commands end.",
-        ));
+        let parsed = self.parsed_days(cx);
+        let invalid = parsed.is_none();
+        whole = whole.child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .child(tr_text("Ran in the past"))
+                .child(div().w(px(58.0)).flex_none().child(modal_text_input_marked(
+                    &p,
+                    &self.days_input,
+                    self.state.busy,
+                    invalid,
+                    window,
+                    cx,
+                )))
+                .child(tr_text(if parsed == Some(1) { "day" } else { "days" })),
+        );
+        if invalid {
+            return whole
+                .child(modal_error(&p, "Enter 1 to 365 days."))
+                .into_any_element();
+        }
         if let Some(error) = crew.error.clone() {
             return whole.child(modal_error(&p, error)).into_any_element();
         }
         if crew.looking {
             return whole
-                .child(modal_hint(&p, "Checking which workers can go…"))
+                .child(modal_hint(&p, "Checking recent workers…"))
                 .into_any_element();
         }
-        let workers: Vec<AnyElement> = (crew.workers.iter().enumerate())
-            .map(|(index, worker)| self.worker(index, worker, cx))
-            .collect();
+        if let Some(summary) = crew.summary.clone() {
+            whole = whole.child(modal_hint(&p, summary));
+        }
         whole
-            .child(
-                v_flex()
-                    .id("move-coordinator-workers")
-                    .w_full()
-                    .max_h(px(CREW_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .rounded(px(MODAL_RADIUS_SECTION))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .children(workers),
-            )
+            .child(modal_hint(
+                &p,
+                "Running workers stop, go on there and are told. Their background commands end.",
+            ))
             .into_any_element()
     }
 
@@ -459,7 +497,7 @@ impl GpuiMoveCoordinatorModalWindow {
 }
 
 impl Render for GpuiMoveCoordinatorModalWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let rows: Vec<AnyElement> = (self.state.rows.iter().enumerate())
             .map(|(index, row)| self.row(index, row, cx))
@@ -489,7 +527,7 @@ impl Render for GpuiMoveCoordinatorModalWindow {
                 .child(self.fact("Stays here", self.state.stays.clone())),
         );
         if let Some(crew) = self.state.crew.clone() {
-            body = body.child(self.crew(&crew, cx));
+            body = body.child(self.crew(&crew, window, cx));
         }
         if let Some(stops) = self.state.stops.clone() {
             body = body.child(modal_hint(&p, stops));

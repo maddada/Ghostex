@@ -1,8 +1,6 @@
-//! "Move all workers" in the Move Coordinator window: which of the coordinator's workers can go to
-//! the picked computer, which the user left ticked, and bringing them once the coordinator is there
+//! "Move all workers" in the Move Coordinator window: which of the coordinator's recent workers
+//! can go to the picked computer, and bringing them once the coordinator is there
 //! (coordinator_carry.rs `bring_crew`).
-
-use std::collections::HashSet;
 
 use ghostex_gx_core::{MachineId, RowWork, SessionKey};
 use ghostex_i18n::{tr, tr_args};
@@ -11,62 +9,49 @@ use serde_json::{Value, json};
 use super::coordinator_carry::{Between, CrewWent, Follower, Lead, Side, crew_there, why};
 use super::coordinator_move::{ask_step, machine_of, not_connected};
 use crate::GhostexGpuiApp;
-use crate::app::window::{MoveCoordinatorCrew, MoveCoordinatorWorker};
+use crate::app::window::{DEFAULT_MOVE_CREW_DAYS, MoveCoordinatorCrew};
 
 /// What the window knows of the workers.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Crew {
     on: bool,
     picked: Option<String>,
-    /// Counts the looks, so an answer for a computer that isn't picked any more is dropped.
+    /// Workers that ran in the past `days` days (0 while the input is empty or out of range).
+    days: u32,
+    /// Counts the looks, so an answer for a computer or day range that isn't picked any more is
+    /// dropped.
     look: u64,
     looking: bool,
     error: Option<String>,
     workers: Vec<Seen>,
-    /// The ones the user took out.
-    left_out: HashSet<String>,
+}
+
+impl Default for Crew {
+    fn default() -> Self {
+        Self {
+            on: false,
+            picked: None,
+            days: DEFAULT_MOVE_CREW_DAYS,
+            look: 0,
+            looking: false,
+            error: None,
+            workers: Vec::new(),
+        }
+    }
 }
 
 /// A worker as both computers see it.
 #[derive(Clone)]
 struct Seen {
     follower: Follower,
-    ends: Vec<String>,
-    works: bool,
     stays: Option<String>,
 }
 
-impl Seen {
-    fn id(&self) -> String {
-        format!("{}:{}", self.follower.project_id, self.follower.session_id)
-    }
-
-    fn line(&self) -> Option<String> {
-        if let Some(why) = &self.stays {
-            return Some(tr_args("Stays here: {why}.", &[("why", why)]));
-        }
-        if !self.ends.is_empty() {
-            return Some(tr_args("Ends: {jobs}", &[("jobs", &self.ends.join(", "))]));
-        }
-        self.works.then(|| tr("Running").to_string())
-    }
-}
-
-fn texts(value: &Value) -> Vec<String> {
-    let texts = value.as_array().into_iter().flatten();
-    let texts = texts.filter_map(Value::as_str);
-    texts.map(str::to_string).collect()
-}
-
 impl Crew {
-    fn is_left_out(&self, seen: &Seen) -> bool {
-        self.left_out.contains(&seen.id())
-    }
-
-    /// The ones that go.
+    /// The recent workers that can go.
     pub(super) fn followers(&self) -> Vec<Follower> {
-        let goes = |seen: &&Seen| seen.stays.is_none() && !self.is_left_out(seen);
-        match self.on && !self.looking && self.error.is_none() {
+        let goes = |seen: &&Seen| seen.stays.is_none();
+        match self.on && !self.looking && self.error.is_none() && self.days > 0 {
             true => (self.workers.iter().filter(goes))
                 .map(|seen| seen.follower.clone())
                 .collect(),
@@ -74,19 +59,53 @@ impl Crew {
         }
     }
 
-    pub(super) fn drawn(&self) -> MoveCoordinatorCrew {
-        let worker = |seen: &Seen| MoveCoordinatorWorker {
-            id: seen.id(),
-            title: seen.follower.title.clone(),
-            line: seen.line(),
-            can_go: seen.stays.is_none(),
-            ticked: seen.stays.is_none() && !self.is_left_out(seen),
+    fn summary(&self) -> Option<String> {
+        if !self.on || self.looking || self.error.is_some() || self.days == 0 {
+            return None;
+        }
+        let go = self
+            .workers
+            .iter()
+            .filter(|seen| seen.stays.is_none())
+            .count();
+        let stay = self.workers.len().saturating_sub(go);
+        let text = match (go, stay) {
+            (0, 0) if self.days == 1 => tr("No workers ran in the past day.").to_string(),
+            (0, 0) => tr_args(
+                "No workers ran in the past {days} days.",
+                &[("days", &self.days.to_string())],
+            ),
+            (0, 1) => tr("1 recent worker can't move safely and will stay.").to_string(),
+            (0, stay) => tr_args(
+                "{count} recent workers can't move safely and will stay.",
+                &[("count", &stay.to_string())],
+            ),
+            (1, 0) => tr("1 worker will move.").to_string(),
+            (go, 0) => tr_args("{count} workers will move.", &[("count", &go.to_string())]),
+            (1, 1) => tr("1 worker will move; 1 can't move safely and will stay.").to_string(),
+            (1, stay) => tr_args(
+                "1 worker will move; {stay} can't move safely and will stay.",
+                &[("stay", &stay.to_string())],
+            ),
+            (go, 1) => tr_args(
+                "{go} workers will move; 1 can't move safely and will stay.",
+                &[("go", &go.to_string())],
+            ),
+            (go, stay) => tr_args(
+                "{go} workers will move; {stay} can't move safely and will stay.",
+                &[("go", &go.to_string()), ("stay", &stay.to_string())],
+            ),
         };
+        Some(text)
+    }
+
+    pub(super) fn drawn(&self) -> MoveCoordinatorCrew {
         MoveCoordinatorCrew {
             on: self.on,
+            days: self.days,
             looking: self.looking,
             error: self.error.clone(),
-            workers: self.workers.iter().map(worker).collect(),
+            summary: self.summary(),
         }
     }
 }
@@ -129,56 +148,44 @@ pub(super) fn went(coordinator: &str, computer: &str, went: &CrewWent) -> (Strin
 }
 
 impl GhostexGpuiApp {
-    /// Another computer is picked, or the box was ticked or unticked.
+    /// Another computer is picked, the box was ticked or unticked, or the day window changed.
     pub(super) fn move_coordinator_crew(
         &mut self,
         machine_id: Option<String>,
         on: bool,
+        days: u32,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(about) = self.gx_store.coordinator_move.as_mut() else {
             return;
         };
         let crew = &mut about.crew;
-        let same = crew.on == on && crew.picked == machine_id;
+        let same = crew.on == on && crew.picked == machine_id && crew.days == days;
         if same && crew.error.is_none() {
             return;
         }
         crew.on = on;
         crew.picked = machine_id.clone();
+        crew.days = days;
         crew.look += 1;
         crew.error = None;
         crew.looking = false;
         crew.workers.clear();
         let (session, look) = (about.session.clone(), crew.look);
-        // Without a computer there is nothing to ask yet.
-        if let (true, Some(machine_id)) = (on, machine_id) {
+        // Without a computer or a valid day count there is nothing to ask yet.
+        if let (true, Some(machine_id)) = (on && days > 0, machine_id) {
             about.crew.looking = true;
-            self.look_at_crew(session, machine_of(&machine_id), look, cx);
+            self.look_at_crew(session, machine_of(&machine_id), days, look, cx);
         }
         self.refresh_move_coordinator(cx);
     }
 
-    pub(super) fn move_coordinator_worker(
-        &mut self,
-        id: String,
-        goes: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if let Some(about) = self.gx_store.coordinator_move.as_mut() {
-            match goes {
-                true => about.crew.left_out.remove(&id),
-                false => about.crew.left_out.insert(id),
-            };
-            self.refresh_move_coordinator(cx);
-        }
-    }
-
-    /// Asks both computers about each worker. Nothing stops.
+    /// Asks both computers about recent workers. Nothing stops.
     fn look_at_crew(
         &mut self,
         session: SessionKey,
         machine: MachineId,
+        days: u32,
         look: u64,
         cx: &mut gpui::Context<Self>,
     ) {
@@ -198,6 +205,7 @@ impl GhostexGpuiApp {
                 let step = json!({
                     "action": "crewLook",
                     "projectId": session.project_id, "sessionId": session.session_id,
+                    "days": days,
                 });
                 let looks = ask_step(old, step)
                     .await
@@ -255,8 +263,6 @@ impl GhostexGpuiApp {
         Seen {
             stays: (look["stays"].as_str().map(str::to_string))
                 .or_else(|| to_project.is_none().then(gone)),
-            ends: texts(&look["ends"]),
-            works: look["works"] == true,
             follower: Follower {
                 project_id: text("projectId"),
                 session_id: text("sessionId"),
@@ -354,14 +360,12 @@ mod tests {
                 title: title.into(),
                 to_project: "P1".into(),
             },
-            ends: Vec::new(),
-            works: false,
             stays: stays.map(str::to_string),
         }
     }
 
     #[test]
-    fn only_ticked_workers_that_can_go_follow() {
+    fn recent_workers_that_can_go_follow_and_summarize_counts() {
         let mut crew = Crew {
             on: true,
             workers: vec![
@@ -371,39 +375,36 @@ mod tests {
             ],
             ..Crew::default()
         };
+        assert_eq!(crew.days, 3);
         let names = |crew: &Crew| -> Vec<String> {
             let followers = crew.followers().into_iter();
             followers.map(|it| it.title).collect()
         };
         assert_eq!(names(&crew), ["Paint", "Oil"]);
-        crew.left_out.insert("P1:Oil".into());
-        assert_eq!(names(&crew), ["Paint"]);
-        let drawn = crew.drawn();
-        let ticks: Vec<bool> = drawn.workers.iter().map(|it| it.ticked).collect();
-        assert_eq!(ticks, [true, false, false]);
         assert_eq!(
-            drawn.workers[1].line.as_deref(),
-            Some("Stays here: a rebase is open.")
+            crew.drawn().summary.as_deref(),
+            Some("2 workers will move; 1 can't move safely and will stay.")
         );
-        // Unticked, or while nobody knows yet, none goes.
+        // Empty/invalid day window, looking, or unticked sends no workers.
+        crew.days = 0;
+        assert!(names(&crew).is_empty());
+        assert_eq!(crew.drawn().summary, None);
+        crew.days = 3;
         crew.looking = true;
         assert!(names(&crew).is_empty());
         crew.looking = false;
+        crew.workers.clear();
+        assert_eq!(
+            crew.drawn().summary.as_deref(),
+            Some("No workers ran in the past 3 days.")
+        );
+        crew.days = 1;
+        assert_eq!(
+            crew.drawn().summary.as_deref(),
+            Some("No workers ran in the past day.")
+        );
         crew.on = false;
         assert!(names(&crew).is_empty());
-    }
-
-    #[test]
-    fn a_worker_says_which_commands_end() {
-        let mut worker = seen("Paint", None);
-        assert_eq!(worker.line(), None);
-        worker.works = true;
-        assert_eq!(worker.line().as_deref(), Some("Running"));
-        worker.ends = vec!["npm run dev".into(), "tail -f log".into()];
-        assert_eq!(
-            worker.line().as_deref(),
-            Some("Ends: npm run dev, tail -f log")
-        );
     }
 
     #[test]
