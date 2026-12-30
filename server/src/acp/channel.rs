@@ -3340,3 +3340,29 @@ pub(crate) async fn execute_switch_to_acp(
         "family": family,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_start_removes_only_its_own_sessions_unread_secret_files() {
+        let auth_dir = tempfile::tempdir().unwrap();
+        let write = |session| {
+            write_one_shot_channel_secret_file(
+                auth_dir.path(),
+                "main",
+                Some("gxs_a"),
+                "P1",
+                session,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let unread = [write("G1"), write("G1")];
+        let other = write("G10");
+        remove_unread_channel_secret_files(auth_dir.path(), "P1", "G1");
+        assert!(unread.iter().all(|file| !file.exists()));
+        assert!(other.exists());
+    }
+}

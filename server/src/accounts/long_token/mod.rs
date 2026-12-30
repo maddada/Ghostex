@@ -112,6 +112,7 @@ pub(crate) fn start(state: Arc<AppState>) {
     }
     tokens::load(&state.paths);
     usage::load(&state.paths, db.as_deref());
+    super::live_usage::load_refusals(&state.paths, db.as_deref());
     night_cover::start(state.clone(), db.as_deref());
     send::start(state);
 }

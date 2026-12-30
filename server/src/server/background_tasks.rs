@@ -537,6 +537,7 @@ pub(crate) fn spawn_session_lifecycle_sweep_task(
                 {
                     log_session_lifecycle_sweep_failure(&pass_state, &error.message);
                 }
+                crate::visual_pages::return_forgotten_change_requests(&pass_state);
                 /*
                 CDXC:Drafts 2026-10-23 WHY:
                 Draft recovery pruning (closed and deleted sessions, 20 checkpoints per draft;

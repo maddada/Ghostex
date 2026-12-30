@@ -362,6 +362,11 @@ pub(crate) fn start(
         crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
     }
     endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
+    super::live_usage::session_account_changed(
+        &project_id,
+        &session_id,
+        plan.account_settings["accountId"].as_str(),
+    );
     let cwd = session["cwd"].as_str().map(str::to_string).or_else(|| {
         repository
             .get_project(&project_id)
@@ -608,6 +613,11 @@ async fn finish(
             else {
                 return;
             };
+            super::live_usage::session_account_changed(
+                &project_id,
+                &session_id,
+                account_settings["accountId"].as_str(),
+            );
             if let Some(since) = account_settings["accountSuppressedUsageNoticeAt"]
                 .as_str()
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())

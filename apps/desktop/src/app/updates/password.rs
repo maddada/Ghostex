@@ -395,7 +395,7 @@ impl GhostexGpuiApp {
             } else {
                 format!("On {computer}. New sessions use the new versions.")
             };
-            self.gx_store_create_toast("success", &title, Some(&description), cx);
+            self.dispatch_gpui_workspace_action_toast("success", &title, &description, cx);
         }
     }
 }

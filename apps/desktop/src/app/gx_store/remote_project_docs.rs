@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
             return;
         }
         let why = format!("{why} It's back as it was.");
-        self.dispatch_gpui_app_modal_toast("error", "Couldn't change the groups", &why, cx);
+        self.dispatch_gpui_sidebar_toast("error", "Couldn't change the groups", &why, cx);
     }
 
     /// The counters, for the periodic summary in `sidebar_remote.rs`.
