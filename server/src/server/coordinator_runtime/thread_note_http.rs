@@ -159,6 +159,23 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         QueuedNoteThread::Remote(key) => coordinators::remote_words_key(key),
         QueuedNoteThread::Local(key) => key.clone(),
     };
+    // One that waited on another computer may come after its turn's end was settled.
+    let late_from = match &note_thread {
+        QueuedNoteThread::Remote(key) if params.get("late") == Some(&json!(true)) => {
+            Some(key.clone())
+        }
+        _ => None,
+    };
+    let said = move |db: &rusqlite::Connection, thread: &SessionKey, kind, note: &str| {
+        coordinators::note_word(db, thread, kind, note, wait_ms, now_ms())?;
+        if let Some(key) = &late_from {
+            if coordinators::read_remote_thread(db, key)?.is_none_or(|t| !t.observed_working) {
+                coordinators::note_word_was_late(db, thread);
+            }
+        }
+        Ok::<_, DomainStateError>(())
+    };
+    let note_wait = said.clone();
     // A wait is said once it is noted, every other word once it was sent or queued (below).
     let wait_word = kind.filter(|kind| !kind.wakes());
     let db_words_key = words_key.clone();
@@ -181,7 +198,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
                 &db_session,
             )?;
             if let Some(kind) = wait_word {
-                coordinators::note_word(&db, &db_words_key, kind, &db_note, wait_ms, now_ms())?;
+                note_wait(&db, &db_words_key, kind, &db_note)?;
             }
             return Ok(prepared);
         }
@@ -236,7 +253,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             &db_note,
         )?;
         if let Some(kind) = wait_word {
-            coordinators::note_word(&db, &db_words_key, kind, &db_note, wait_ms, now_ms())?;
+            note_wait(&db, &db_words_key, kind, &db_note)?;
         }
         let coordinator_ref = crate::ids::create_global_session_ref(
             db_state.metadata.server_id.as_str(),
@@ -368,7 +385,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     // What a worker whose message did not go out can do: the end of its turn is reported then.
     const END_YOUR_TURN: &str = "Try again in a minute, or end your turn with it as your final message: Ghostex then passes that on.";
     if hold == NoteHold::Full {
-        settle_word(state, words_key, kind, &note, false).await;
+        not_said(state, words_key, kind).await;
         let instead = if kind.is_some() {
             END_YOUR_TURN
         } else {
@@ -384,7 +401,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         if let Err(error) =
             send_to_coordinator(state, &coordinator_key, &message, &send_request_id).await
         {
-            settle_word(state, words_key, kind, &note, false).await;
+            not_said(state, words_key, kind).await;
             let mut message = format!(
                 "Recorded the note, but could not deliver it to the coordinator: {}",
                 error.trim()
@@ -398,7 +415,14 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             });
         }
     }
-    settle_word(state, words_key, kind, &note, true).await;
+    if let Some(kind) = kind {
+        let (word_state, word_note) = (state.clone(), note.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&word_state.paths).ok()?;
+            said(&db, &words_key, kind, &word_note).ok()
+        })
+        .await;
+    }
 
     routed_json(
         Some(endpoint_path),
@@ -416,24 +440,16 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     )
 }
 
-/// Counts a worker's message as said once it was sent or queued. One that was not makes the end of
-/// its turn reach the coordinator instead (coordinators/worker_words.rs).
-async fn settle_word(
-    state: &Arc<AppState>,
-    thread: SessionKey,
-    kind: Option<coordinators::WordKind>,
-    note: &str,
-    sent: bool,
-) {
-    let Some(kind) = kind else { return };
-    let (state, note) = (state.clone(), note.to_string());
+/// A worker's message that was neither sent nor queued: the end of its turn reaches the coordinator
+/// instead (coordinators/worker_words.rs).
+async fn not_said(state: &Arc<AppState>, thread: SessionKey, kind: Option<coordinators::WordKind>) {
+    if kind.is_none() {
+        return;
+    }
+    let state = state.clone();
     let _ = tokio::task::spawn_blocking(move || {
         let db = open_gxserver_database(&state.paths).ok()?;
-        if sent {
-            coordinators::note_word(&db, &thread, kind, &note, None, now_ms()).ok()
-        } else {
-            coordinators::note_unsent_word(&db, &thread).ok()
-        }
+        coordinators::note_unsent_word(&db, &thread).ok()
     })
     .await;
 }

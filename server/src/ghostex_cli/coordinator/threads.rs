@@ -1520,6 +1520,8 @@ pub(super) fn tell(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&result);
     } else if kind == WordKind::Waiting {
         println!("Noted under In progress. Nobody is woken; end your turn and carry on when it is there.");
+    } else if result.get("waitsForComputer").and_then(Value::as_bool) == Some(true) {
+        println!("Your coordinator can't take it right now. Ghostex keeps it for a day and sends it as soon as it can. End your turn; the answer comes to you as a message.");
     } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
         println!("Your coordinator is busy and gets it right after. End your turn; the answer comes to you as a message.");
     } else {

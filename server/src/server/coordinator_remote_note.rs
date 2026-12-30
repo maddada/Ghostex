@@ -244,6 +244,9 @@ pub(super) fn send_unsent_words(state: &AppState) {
             continue;
         }
         let day_over = now - entry["at"].as_i64().unwrap_or(0) >= UNSENT_FOR_MS;
+        let mut body = body.clone();
+        body["late"] = json!(true);
+        let body = &body;
         let dropped = match send_to_its_computer(state, project_id, session_id, body).map(Sent::of)
         {
             Some(Sent::Taken(_)) => None,

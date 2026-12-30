@@ -267,6 +267,12 @@ pub fn note_word(
     })
 }
 
+/// The worker's newest word came after the end of its turn was settled: it must not stand for a
+/// later turn.
+pub fn note_word_was_late(db: &Connection, thread: &SessionKey) {
+    let _ = change(db, thread, |words| words.word = None);
+}
+
 /// The worker's message could not be delivered.
 pub fn note_unsent_word(db: &Connection, thread: &SessionKey) -> Result<(), DomainStateError> {
     change(db, thread, |words| {
