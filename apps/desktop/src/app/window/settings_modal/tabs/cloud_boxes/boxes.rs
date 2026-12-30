@@ -112,6 +112,7 @@ impl CloudBoxesTab {
                     };
                     match result {
                         Ok(answer) if answer["ok"] != false => {
+                            page.show_changed_box(&name, action);
                             page.toast("success", &format!("{name} {done}"), "", cx)
                         }
                         Ok(answer) => page.toast(
@@ -131,6 +132,20 @@ impl CloudBoxesTab {
             },
             cx,
         );
+    }
+
+    /// What a `stop` or `destroy` that worked did shows at once: the list that says so too can take
+    /// AgentBox many seconds.
+    fn show_changed_box(&mut self, name: &str, action: &str) {
+        let Some(boxes) = self.boxes.as_mut() else {
+            return;
+        };
+        if action == "destroy" {
+            boxes.retain(|row| row.name != name);
+        } else if let Some(row) = boxes.iter_mut().find(|row| row.name == name) {
+            row.state = Some("stopped".to_string());
+        }
+        self.remember_answers();
     }
 
     pub(super) fn boxes_section(

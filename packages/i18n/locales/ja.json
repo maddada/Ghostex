@@ -9654,6 +9654,8 @@
  "This message is too long to send at once. Split it into smaller parts, or attach it as a file.": "このメッセージは長すぎて一度に送信できません。小さく分けるか、ファイルとして添付してください。",
  "To sign in, press the sign-in button on the card above the chat box.": "サインインするには、チャット欄の上のカードにあるサインインボタンを押してください。",
  "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.": "メッセージはエージェントの入力欄に入っていますが、送信されていません。ターミナル表示から送信してください。",
+ "{computer} isn't connected right now. Try again once it is.": "{computer} は現在接続されていません。接続されたらもう一度お試しください。",
+ "The other computer": "もう一方のコンピューター",
  "{computer} isn't connected": "{computer} は接続されていません",
  "{computer} was offline for a day.": "{computer} は 1 日オフラインでした。",
  "{cost} of ${limit}": "{cost} of ${limit}",
@@ -10058,6 +10060,9 @@
  "Couldn't put the terminal to sleep": "ターミナルをスリープできませんでした",
  "Couldn't wake the chat": "チャットを起こせませんでした",
  "Couldn't wake the terminal": "ターミナルを起こせませんでした",
+ "Couldn't close {count} chats": "{count} 件のチャットを閉じられませんでした",
+ "Couldn't close {count} terminals": "{count} 件のターミナルを閉じられませんでした",
+ "They're back in the sidebar. Try again, or restart Ghostex if it keeps happening.": "サイドバーに戻っています。もう一度お試しください。繰り返し起きる場合は Ghostex を再起動してください。",
  "Couldn't close the chat": "チャットを閉じられませんでした",
  "Couldn't close the terminal": "ターミナルを閉じられませんでした",
  "Couldn't reload the chat": "チャットを再読み込みできませんでした",
@@ -11110,5 +11115,6 @@
  "Reuse prompt": "テキストを再利用",
  "Saved in your pictures, videos and sounds.": "画像、動画、サウンドに保存しました。",
  "{price} / 1,000 letters": "{price} / 1,000文字",
- "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。"
+ "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "コンピューターに接続できません。電源が入っているか確認してください。入っている場合は、「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Ghostex をオンにしてください。"
 }

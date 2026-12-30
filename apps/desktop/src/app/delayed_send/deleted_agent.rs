@@ -6,6 +6,7 @@
 //! and the agents' order then. Undo runs them one after the other and puts the agent back beside
 //! its neighbour in the order there is now, so what was dragged meanwhile stays.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,6 +19,11 @@ use crate::app::helpers::sidebar::metadata_write_builders::gpui_sidebar_agent_me
 use crate::app::helpers::sidebar::sidebar_defaults_types::{
     GpuiSidebarAgentMetadataWrite, GpuiSidebarMetadataWriteKind,
 };
+
+thread_local! {
+    /// The order each delete since the start knew ([`DeletedAgent::order`]).
+    static ORDERS: RefCell<Vec<Vec<String>>> = RefCell::default();
+}
 
 /// An agent that is being deleted, and what brings it back.
 #[derive(Clone)]
@@ -78,6 +84,19 @@ fn ids(list: &Value, id: impl Fn(&Value) -> Option<&str>) -> Vec<String> {
         .collect()
 }
 
+/// `order` with the agents that were deleted already when it was read, each where it stood: two
+/// that stood together are neighbours still, whichever comes back first. The newest order counts.
+fn with_the_deleted(mut order: Vec<String>, others: &[Vec<String>]) -> Vec<String> {
+    for other in others.iter().rev() {
+        for id in other {
+            if !order.contains(id) {
+                order = put_back(order, id, other);
+            }
+        }
+    }
+    order
+}
+
 /// `now` with `agent` right after the one that stood before it in `former`: the nearest that is
 /// still there, or else on top.
 fn put_back(mut now: Vec<String>, agent: &str, former: &[String]) -> Vec<String> {
@@ -96,6 +115,7 @@ impl GhostexGpuiApp {
     /// The agent is gone: its row goes too, and the notice offers it back.
     pub(super) fn agent_was_deleted(&mut self, agent: DeletedAgent, cx: &mut gpui::Context<Self>) {
         self.agent_list_changed(cx);
+        ORDERS.with_borrow_mut(|orders| orders.push(agent.order.clone()));
         let title = ghostex_i18n::tr_args("{name} deleted", &[("name", &agent.name)]);
         let app = cx.weak_entity();
         // Raised here, not by the page's `toast_with_undo`: the delete is known to have worked.
@@ -113,7 +133,11 @@ impl GhostexGpuiApp {
         );
     }
 
-    fn bring_agent_back(&mut self, agent: DeletedAgent, cx: &mut gpui::Context<Self>) {
+    fn bring_agent_back(&mut self, mut agent: DeletedAgent, cx: &mut gpui::Context<Self>) {
+        // An older gxserver doesn't say the whole order (`bring_back`).
+        if agent.order.contains(&agent.agent_id) {
+            agent.order = ORDERS.with_borrow(|orders| with_the_deleted(agent.order, orders));
+        }
         let active_project_id = self.gpui_app_modal_active_project_id();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -142,7 +166,7 @@ impl GhostexGpuiApp {
 
 #[cfg(test)]
 mod tests {
-    use super::put_back;
+    use super::{put_back, with_the_deleted};
 
     #[test]
     fn a_deleted_agent_comes_back_beside_its_neighbour_and_leaves_the_rest_as_it_is_now() {
@@ -157,5 +181,22 @@ mod tests {
         assert_eq!(back("acdx", "abxcd"), "axcd");
         assert_eq!(back("abcx", "xabc"), "xabc");
         assert_eq!(back("cdx", "abxcd"), "xcd");
+    }
+
+    #[test]
+    fn two_deleted_neighbours_stand_as_before_whichever_comes_back_first() {
+        let order = |ids: &str| -> Vec<String> { ids.chars().map(String::from).collect() };
+        // "r" and "n" stood together: the second delete no longer knew the first agent.
+        for (r, n) in [("crnx", "cnx"), ("crx", "crnx")] {
+            let known = [order(r), order(n)];
+            for first in ["r", "n"] {
+                let mut now = order("cx");
+                for id in [first, if first == "r" { "n" } else { "r" }] {
+                    let own = if id == "r" { r } else { n };
+                    now = put_back(now, id, &with_the_deleted(order(own), &known));
+                }
+                assert_eq!(now.concat(), "crnx", "{r} {n}, {first} first");
+            }
+        }
     }
 }

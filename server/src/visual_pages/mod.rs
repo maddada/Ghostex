@@ -89,6 +89,8 @@ pub(crate) use cards::{
 };
 pub(crate) use claude_copy::handle_send_page_to_claude_http;
 pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
+#[cfg(test)]
+pub(crate) use delivery::thread_target_session_for_test;
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
@@ -188,6 +190,8 @@ pub(crate) use thumbnail::{
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
+#[cfg(test)]
+pub(crate) use user_actions::resolve_page_target;
 pub(crate) use user_actions::{
     active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
     handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,

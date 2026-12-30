@@ -993,11 +993,14 @@ pub fn resolve_gxserver_server_target(flags: &Flags, params: &Value) -> CliResul
     CDXC:RemoteMachines 2026-11-03 WHY:
     `--computer <name>` and a session ref of a connected computer go to this computer's own gxserver, which relays them over the connection the desktop app already has (connected_computers/relay.rs). The CLI never holds the other computer's token, and every verb that reaches gxserver through here works on the other computer unchanged.
     */
-    if let Some(wanted) = flags
-        .text("computer")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value != "true")
-    {
+    if flags.contains("computer") {
+        let wanted = flags
+            .text("computer")
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty() && value != "true")
+            .ok_or_else(|| {
+                CliError::Other("--computer requires a computer name or server id.".to_string())
+            })?;
         if server != "local" {
             return Err(CliError::Other(
                 "Use --computer or --server, not both.".to_string(),

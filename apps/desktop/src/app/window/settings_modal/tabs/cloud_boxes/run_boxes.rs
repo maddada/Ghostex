@@ -59,7 +59,7 @@ impl CloudBoxesTab {
         );
     }
 
-    fn change_run_box(
+    pub(super) fn change_run_box(
         &mut self,
         box_id: String,
         action: &'static str,
@@ -78,13 +78,28 @@ impl CloudBoxesTab {
             CHANGE_TIMEOUT,
             move |page, result, cx| {
                 page.cloud.busy.remove(&box_id);
-                if let Err(error) = result {
-                    page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx);
+                match result {
+                    Ok(_) => page.show_changed_run_box(&box_id, action),
+                    Err(error) => page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx),
                 }
                 page.read_after_change("runs", cx);
             },
             cx,
         );
+    }
+
+    /// What a `runStop` or `runDrop` that worked did shows at once, before the next read.
+    fn show_changed_run_box(&mut self, id: &str, action: &str) {
+        let Some(boxes) = self.cloud.run_boxes.as_mut() else {
+            return;
+        };
+        if action == "runDrop" {
+            boxes.retain(|row| row.id != id);
+        } else if let Some(row) = boxes.iter_mut().find(|row| row.id == id) {
+            // When it goes to sleep, the read says.
+            row.state = CloudRunBoxState::Awake;
+            row.run_id = None;
+        }
     }
 
     pub(super) fn run_box_row(

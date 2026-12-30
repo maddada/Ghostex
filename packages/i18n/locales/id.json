@@ -9650,6 +9650,8 @@
  "This message is too long to send at once. Split it into smaller parts, or attach it as a file.": "Pesan ini terlalu panjang untuk dikirim sekaligus. Bagi menjadi beberapa bagian, atau lampirkan sebagai file.",
  "To sign in, press the sign-in button on the card above the chat box.": "Untuk masuk, tekan tombol masuk di kartu di atas kotak chat.",
  "Your message is typed in the agent's input box but wasn't sent. Send it from Terminal view.": "Pesan Anda sudah diketik di kotak input agen tetapi tidak terkirim. Kirim dari tampilan terminal.",
+ "{computer} isn't connected right now. Try again once it is.": "{computer} sedang tidak terhubung. Coba lagi setelah terhubung.",
+ "The other computer": "Komputer lain",
  "{computer} isn't connected": "{computer} tidak terhubung",
  "{computer} was offline for a day.": "{computer} offline selama sehari.",
  "{cost} of ${limit}": "{cost} dari ${limit}",
@@ -10055,6 +10057,9 @@
  "Couldn't put the terminal to sleep": "Tidak dapat menidurkan terminal",
  "Couldn't wake the chat": "Tidak dapat membangunkan chat",
  "Couldn't wake the terminal": "Tidak dapat membangunkan terminal",
+ "Couldn't close {count} chats": "Tidak dapat menutup {count} chat",
+ "Couldn't close {count} terminals": "Tidak dapat menutup {count} terminal",
+ "They're back in the sidebar. Try again, or restart Ghostex if it keeps happening.": "Semuanya kembali ada di bilah sisi. Coba lagi, atau mulai ulang Ghostex jika terus terjadi.",
  "Couldn't close the chat": "Tidak dapat menutup chat",
  "Couldn't close the terminal": "Tidak dapat menutup terminal",
  "Couldn't reload the chat": "Tidak dapat memuat ulang chat",
@@ -11105,5 +11110,6 @@
  "Reuse prompt": "Pakai lagi teksnya",
  "Saved in your pictures, videos and sounds.": "Disimpan di gambar, video, dan suara Anda.",
  "{price} / 1,000 letters": "{price} / 1.000 huruf",
- "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}."
+ "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}.",
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal."
 }

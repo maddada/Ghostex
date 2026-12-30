@@ -18,8 +18,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    keep_answer, reorder_handle, reorder_order, reorder_row, reorder_scroll_container,
-    settings_icon, settings_section, switch_control, waiting_bar, wrapped_tooltip_text,
+    reorder_handle, reorder_order, reorder_row, reorder_scroll_container, settings_icon,
+    settings_section, switch_control, waiting_bar, wrapped_tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -32,7 +32,6 @@ use super::row_controls::{
     ROW_CONTROL_GAP, ROW_MODEL_WIDTH, ROW_MODEL_WIDTH_LEAST, ROW_PERMISSION_WIDTH,
 };
 use super::status::RowProblem;
-use super::still;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -84,7 +83,7 @@ pub(super) struct RowLayout {
 impl RowLayout {
     /// The model takes its whole width where the name, the row's button (`button`) and what the
     /// agent may do leave it; they move below the name only where its least width has no room
-    /// either. `list` is `None` until the list was drawn once.
+    /// either.
     fn new(list: Option<gpui::Pixels>, button: f32, permission: f32) -> Self {
         let layout = |narrow, model| Self {
             list,
@@ -347,7 +346,6 @@ impl AgentsTab {
                     };
                     // The rows are measured at their real width before an answer comes.
                     if width.replace(Some(now)) != Some(now) {
-                        keep_answer(still::PAGE, None, still::LIST_WIDTH, now);
                         let page = page.clone();
                         cx.defer(move |cx| {
                             let _ = page.update(cx, |_, cx| cx.notify());
@@ -607,7 +605,7 @@ impl AgentsTab {
             });
             reorder_handle(p, LIST, index, name.clone(), grip.into_any_element())
         };
-        let row_status = self.render_row_status(p, agent, status, loading, window, cx);
+        let row_status = self.render_row_status(p, agent, status, loading, cx);
         let mut has_model = false;
         let pickers = agent.enabled.then(|| {
             // Side by side on a line of their own, else under their column names.

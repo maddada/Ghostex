@@ -1062,6 +1062,7 @@ impl GhostexGpuiApp {
         if !checks.open {
             return;
         }
+        checks.removed = true;
         checks.notice = Some(if more.is_empty() {
             title
         } else {

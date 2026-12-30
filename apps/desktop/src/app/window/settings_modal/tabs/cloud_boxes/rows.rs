@@ -186,7 +186,7 @@ pub(super) fn try_again_words(
         .underline()
         .cursor_pointer()
         .child(words)
-        .on_click(cx.listener(|page, _, _, cx| page.load_cloud_all(cx)))
+        .on_click(cx.listener(|page, _, _, cx| page.refresh_all(cx)))
         .into_any_element()
 }
 

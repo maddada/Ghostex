@@ -18,11 +18,21 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             return super::agent_controls::computers(verb, &args[1..])
         }
         Some("check") => return super::device_checks::run(&args[1..]),
-        Some("add") => return super::server_links_cli::add(&args[1..]),
-        Some("remove") => return super::server_links_cli::remove(&args[1..]),
-        Some("access") => return super::server_links_cli::access(&args[1..]),
+        Some("add") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers add")?;
+            return super::server_links_cli::add(&args[1..]);
+        }
+        Some("remove") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers remove")?;
+            return super::server_links_cli::remove(&args[1..]);
+        }
+        Some("access") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers access")?;
+            return super::server_links_cli::access(&args[1..]);
+        }
         _ => {}
     }
+    super::computers::refuse_other_computer(args, "ghostex computers")?;
     let json = args.iter().any(|arg| arg == "--json");
     let local = super::rpc::resolve_local_gxserver_target()?;
     let computers = connected_computers(&local);

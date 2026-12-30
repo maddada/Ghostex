@@ -50,10 +50,11 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{RowTier, should_show_section};
 use super::super::store::{SettingsStore, SettingsStoreEvent};
+use super::extensions::cards::page_column_width;
 use super::{machine_picker, windows_link_notice};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Window, div,
+    Pixels, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use serde_json::json;
@@ -268,7 +269,7 @@ impl AgentsTab {
             open_agent: None,
             program_details: false,
             list_scroll: Default::default(),
-            list_width: Rc::new(Cell::new(None)),
+            list_width: Rc::new(Cell::new(Some(px(page_column_width(window))))),
             open_menu: None,
             search_opens_claude: false,
             search_opens_pi: false,
