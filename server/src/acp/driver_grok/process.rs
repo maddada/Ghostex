@@ -361,6 +361,7 @@ pub(super) fn spawn_and_initialize_grok(
     {
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
         s.spawned_launch_mode = launch_mode;
+        s.child_pid = child.id();
         s.child_exited = false;
         s.fatal_error = None;
         apply_grok_session_metadata(&mut s, &session_result);

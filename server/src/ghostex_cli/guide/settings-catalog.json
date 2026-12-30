@@ -9241,18 +9241,6 @@
       "agentWritable": true
     },
     {
-      "key": "grokWebLogins",
-      "title": "Grok Bot logins",
-      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.",
-      "tab": "grokWeb",
-      "tabTitle": "Grok Bot Embed",
-      "section": "grokWeb",
-      "sectionTitle": "Grok Bot",
-      "type": "json",
-      "default": [],
-      "agentWritable": false
-    },
-    {
       "key": "sidebarTheme",
       "title": "Ghostex uses",
       "subtitle": "Dark shows the Dark setup, Light the Light setup, and Auto follows your computer's light or dark mode.",
@@ -11899,6 +11887,18 @@
       "section": "accounts",
       "sectionTitle": "Configuration",
       "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "grokWebLogins",
+      "title": "Grok Bot logins",
+      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.",
+      "tab": "accounts",
+      "tabTitle": "Accounts",
+      "section": "accounts",
+      "sectionTitle": "Configuration",
+      "type": "json",
+      "default": [],
       "agentWritable": false
     },
     {

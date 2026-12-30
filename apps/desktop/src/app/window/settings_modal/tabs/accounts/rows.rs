@@ -477,7 +477,9 @@ impl AccountsTab {
             quiet.push(tr_text("Usage only").to_string());
         } else if !account.user_disabled() && !account.eligible() {
             quiet.push(
-                tr_text(if account.rigid() {
+                tr_text(if account.provider() == "grok" {
+                    "Manual"
+                } else if account.rigid() {
                     "Manual (rigid)"
                 } else {
                     "Manual (flexible)"
