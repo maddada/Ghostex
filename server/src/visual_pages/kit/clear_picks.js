@@ -1,7 +1,7 @@
 /* "Clear picks": takes picks off the page, so the reader sends only their own words or their own picks.
    CDXC:LivePages 2026-12-30 DECISION: User: "sometimes I don't want the recommended answers at all anywhere. I want to just go to the bottom and write an essay about what I want", then on the page "Live pages: deselect the recommended answers" (Q3709), instead of a row in the ⋯ menu ("we already have too many options there"): "below the "Anything else" text box ... it says "Clear picks". When I click on "Clear picks", it should show two buttons appear there to the right of this: "Everything", "Suggested"", and "when I click on "3 suggested", whatever, I will need to see "Clear Everything" or "Suggested", because sometimes I want to keep my own picks". So the same two stand under the box and in the list the bar's count opens (kit/question_list.js).
    Everything takes every pick off. Suggested takes off only what the page picked and the reader never touched. Words the reader typed, menus (they always have a value) and cards that went on their own stay. Undo gives a question its pick back unless it has a new one.
-   `host` is what setup.js lends: `questions`, `open(q)` whether its picks can change now, `closed()` a page that takes no answers any more, `mine(q,on)` whether an answer is the reader's own, `taken()` and `retake(kept)` whose answers the owner took from a shared page, `changed()` brings the page's other parts up to date. */
+   `host` is what setup.js lends: `questions`, `open(q)` whether its picks can change now, `closed()` a page that takes no answers any more, `mine(q,on)` whether an answer is the reader's own, `taken()` a copy of whose answers the owner took from a shared page, by question key, `retake(records)` puts some of those back, `changed()` brings the page's other parts up to date. */
 function clearPicks(host){
   var lines=[],toast=null;
   function picked(q){return q.choices.some(function(c){return c.on();});}
@@ -10,13 +10,14 @@ function clearPicks(host){
   function put(q,pick){var a=own(q);a[q.key]=pick;q.restore(a);}
   function drop(){if(!toast)return;clearTimeout(toast.timer);toast.node.remove();toast=null;}
   function clear(all){
-    var kept=host.taken(),was=found(all).map(function(q){return{q:q,pick:own(q)[q.key],mine:host.mine(q)};});if(!was.length)return;
+    var kept=host.taken(),was=found(all).map(function(q){var a=own(q);return{q:q,pick:a[q.key],all:JSON.stringify(a),mine:host.mine(q),from:kept[q.key]};});if(!was.length)return;
     was.forEach(function(w){put(w.q,SKIPPED);});host.changed();
     say(was.length===1?"1 pick cleared":was.length+" picks cleared",function(){
       drop();
-      var back=was.filter(function(w){return host.open(w.q)&&!picked(w.q);});
-      back.forEach(function(w){put(w.q,w.pick);host.mine(w.q,w.mine);});
-      if(back.length===was.length)host.retake(kept);
+      var from={},back=was.filter(function(w){return host.open(w.q)&&!picked(w.q);});
+      /* A note written since is the reader's own work, so that answer stays theirs. */
+      back.forEach(function(w){put(w.q,w.pick);host.mine(w.q,w.mine||JSON.stringify(own(w.q))!==w.all);if(w.from)from[w.q.key]=w.from;});
+      host.retake(from);
       host.changed();
     });
   }

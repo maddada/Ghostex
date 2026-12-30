@@ -39,6 +39,8 @@ function setup(root){
   function answerOf(q){var out={};q.collect(out);return JSON.stringify(out);}
   function opened(){var kept=ghostex.__draft&&ghostex.__draft("touched");listed=Array.isArray(kept);questions.forEach(function(q){q.last=answerOf(q);q.mine=q.last!==q.suggested||listed&&kept.indexOf(q.key)>=0;});if(typeof tallied==="function")tallied();}
   function touched(){var more=!listed;questions.forEach(function(q){var now=answerOf(q);if(now===q.last)return;q.last=now;if(!q.mine)q.mine=more=true;});if(more&&window.ghostex&&ghostex.__saveDraft){listed=true;ghostex.__saveDraft("touched",questions.filter(function(q){return q.mine;}).map(function(q){return q.key;}));}}
+  /* A copy: the draft holds the very object kit/people.js goes on changing. */
+  function takenNow(){return JSON.parse(JSON.stringify(window.ghostex&&ghostex.__draft&&ghostex.__draft("taken")||{}));}
   /* Whether an answer is the reader's own; with `on`, sets it for an answer that was put there for them. */
   function ownMark(q,on){
     if(on===undefined)return !!q.mine;
@@ -273,7 +275,12 @@ function setup(root){
     var tallied=function(){reached=-1;questions.forEach(function(q,i){if(q.mine)reached=i;});if(allAsked)allAsked.sync();if(clear)clear.sync();if(waiting()){barText(sendCount,"");sendCount.classList.remove("gx-all");return;}var sent=one&&one.count();if(sent){barText(sendCount,sent.long,sent.short);sendCount.classList.toggle("gx-all",sent.all);return;}var given=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}),mine=over()?given.length:given.filter(function(q){return questions.indexOf(q)<=reached;}).length;barText(sendCount,countText(mine,given.length-mine),mine+"/"+questions.length);sendCount.classList.toggle("gx-all",mine===questions.length);};
     clear=clearPicks({questions:questions,closed:function(){return over()||!!window.__gxReadOnly;},changed:function(){allPills();changed();},mine:ownMark,
       open:function(q){return !over()&&!waiting()&&!window.__gxReadOnly&&!(one&&one.isSent(q));},
-      taken:function(){return ghostex.__draft&&ghostex.__draft("taken")||null;},retake:function(kept){if(kept&&folk&&ghostex.__saveDraft){ghostex.__saveDraft("taken",kept);folk.load();}}});
+      taken:takenNow,retake:function(records){
+        if(!folk||!Object.keys(records).length)return;
+        /* What was taken for other questions since stays, and so do the notes this question has now. */
+        var now=takenNow();Object.keys(records).forEach(function(k){if(now[k])records[k].notes=now[k].notes;now[k]=records[k];});
+        ghostex.__saveDraft("taken",now);folk.load();
+      }});
     if(clear.any){var room=notesCard||last&&last.text&&last.el;if(room)room.append(clear.under());}
     if(questions.length>1||clear.any)allAsked=questionList(questions,{place:place,count:sendCount,panels:panels,foot:clear.any?clear.foot:null,
       suggested:function(q){return questions.indexOf(q)>reached;},sent:function(q){return !previewState&&!!(one&&one.isSent(q));},closed:over,waiting:waiting,went:stepTo});
