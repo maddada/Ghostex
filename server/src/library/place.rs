@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use ghostex_paths::agents_folder::{
-    agents_folder, may_be_agents_folder, safe_name, AGENTS_FOLDER_NAME, AGENTS_FOLDER_SETTING,
-    NO_PROJECT_FOLDER_NAME,
+    agents_folder, may_be_agents_folder, safe_name, AgentsFolderKind, AGENTS_FOLDER_NAME,
+    AGENTS_FOLDER_SETTING, NO_PROJECT_FOLDER_NAME,
 };
 use serde_json::Value;
 
