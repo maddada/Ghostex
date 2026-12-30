@@ -313,6 +313,11 @@ fn can_wait(state: &ChatState, action: &UserAction, attaching: bool) -> bool {
     {
         return false;
     }
+    // Stash puts the message straight into the queue paused; it never sends to the agent, so it
+    // does not wait out Unsend.
+    if action.kind == ActionKind::Queue && flag(action, "paused") {
+        return false;
+    }
     !images.is_empty()
         || attaching
         || action.kind == ActionKind::Compact

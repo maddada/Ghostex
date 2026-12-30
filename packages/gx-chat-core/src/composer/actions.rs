@@ -773,7 +773,19 @@ pub(super) fn submit_now(
         }
     }
     let interrupt = action.param("interrupt") == Some(&Value::Bool(true));
+    let start_paused =
+        action.kind == ActionKind::Queue && action.param("paused") == Some(&Value::Bool(true));
+    if start_paused && !state.session.queue_paused {
+        state
+            .core
+            .fail("Update Ghostex on this computer to stash messages.", None);
+        return vec![crate::composer::send::submission_failed(
+            SubmissionMode::Queue,
+            text_param(action),
+        )];
+    }
     let mode = match action.kind {
+        ActionKind::Queue if start_paused => SubmissionMode::Queue,
         ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
             SubmissionMode::Queue
         }
@@ -792,7 +804,7 @@ pub(super) fn submit_now(
         }
         _ => SubmissionMode::Send,
     };
-    let effects = crate::composer::send::begin_named(
+    let effects = crate::composer::send::begin_with_pause(
         state,
         context,
         mode,
@@ -805,6 +817,7 @@ pub(super) fn submit_now(
             .and_then(Value::as_u64)
             .map(|caret| caret as usize),
         named,
+        start_paused,
     );
     // The first message has left the box: the worktree tray goes now, not when the agent
     // gets it (CDXC:Worktrees 2026-11-02 in menus/draft_worktree.rs). A send refused on
@@ -1288,17 +1301,19 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         {
             return Vec::new();
         }
-        // The composer takes the text back, but the row's pictures are the queue's own copies,
-        // which the removal deletes.
-        let carries_images = state.session.queue_prompts.as_deref().is_some_and(|queue| {
-            queue.iter().any(|row| {
-                row.get("id").and_then(Value::as_str) == Some(prompt_id)
-                    && row
-                        .get("imagePaths")
-                        .and_then(Value::as_array)
-                        .is_some_and(|paths| !paths.is_empty())
-            })
-        });
+        // On an older gxserver that deletes queued image copies on remove, Editing a row carrying
+        // `imagePaths` would lose the pictures. Newer gxservers (`queue_paused`) copy them into
+        // `i/returned/<promptId>` and return their paths so `queue_edit::advance` restores them.
+        let carries_images = !state.session.queue_paused
+            && state.session.queue_prompts.as_deref().is_some_and(|queue| {
+                queue.iter().any(|row| {
+                    row.get("id").and_then(Value::as_str) == Some(prompt_id)
+                        && row
+                            .get("imagePaths")
+                            .and_then(Value::as_array)
+                            .is_some_and(|paths| !paths.is_empty())
+                })
+            });
         if carries_images {
             state.core.fail(PICTURES_NOT_EDITED, None);
             return Vec::new();

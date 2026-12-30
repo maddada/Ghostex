@@ -294,6 +294,9 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
     folded.result.state.quote_pills = side
         .quote_pills
         .or_else(|| previous_side.and_then(|state| state.quote_pills));
+    folded.result.state.queue_paused = side
+        .queue_paused
+        .or_else(|| previous_side.and_then(|state| state.queue_paused));
     folded.result.state.switch_to_native_queued = side
         .switch_to_native_queued
         .or_else(|| previous_side.and_then(|state| state.switch_to_native_queued));
