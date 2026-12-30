@@ -104,6 +104,8 @@ impl AgentsTab {
         let inherits = follows_every_agent(agent);
         let mode = permission_mode(agent).to_string();
         let save_agent = agent.clone();
+        let fixed = !supports_accept_all(&agent.agent_id, agent.icon.as_deref());
+        let waits = self.list_waits();
         settings_select_described(
             self,
             p,
@@ -111,8 +113,12 @@ impl AgentsTab {
             &permission_mode_options(&agent.agent_id, agent.icon.as_deref(), &every_agent),
             &mode,
             Some(width),
-            !supports_accept_all(&agent.agent_id, agent.icon.as_deref()),
-            Some("Ghostex can't change this for this agent.".into()),
+            fixed || waits.is_some(),
+            if fixed {
+                Some("Ghostex can't change this for this agent.".into())
+            } else {
+                waits
+            },
             inherits.then(|| SharedString::from(every_agent.clone())),
             move |page: &mut Self, value, _window, cx| page.save_agent_mode(&save_agent, value, cx),
             window,

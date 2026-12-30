@@ -771,7 +771,7 @@ fn title_width(view: &gpui::Entity<GpuiAppToastWindow>, window: &Window, cx: &Ap
     // The card's padding and border, the dot with its gap, the button with its.
     let around = GPUI_APP_TOAST_HORIZONTAL_PADDING * 2.0 + 2.0;
     let around = around + GPUI_APP_TOAST_DOT_SIZE + 10.0 + 10.0 + 19.0;
-    titles.fold(px(0.0), Pixels::max) + px(around) + text("Undo", 12.0) + px(1.0)
+    titles.fold(px(0.0), Pixels::max) + px(around) + text(ghostex_i18n::tr("Undo"), 12.0) + px(1.0)
 }
 
 /// CDXC:AppModal 2026-12-29 WHY:
@@ -804,7 +804,14 @@ impl GhostexGpuiApp {
         if stack.is_some() {
             cx.notify();
         }
-        let Some(settings) = self.settings_over_toasts() else {
+        let settings = self.settings_over_toasts();
+        if let Some(stack) = stack.clone() {
+            let over_settings = settings.is_some();
+            cx.defer(move |cx| {
+                stack.update(cx, |stack, cx| stack.drawn_by_settings(over_settings, cx))
+            });
+        }
+        let Some(settings) = settings else {
             return;
         };
         let notices = stack.map(|stack| -> SettingsNotices {
@@ -837,9 +844,23 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(level, &title, &description, cx);
             return;
         }
+        self.show_settings_undo("settings-undo", level, title, description, undo, cx);
+    }
+
+    /// The same under an `id` of its own: it stands beside the others instead of taking the last
+    /// one's place, so that one can still be undone.
+    pub(crate) fn show_settings_undo(
+        &mut self,
+        id: &str,
+        level: &str,
+        title: String,
+        description: String,
+        undo: Option<NoticeUndo>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         self.upsert_gpui_app_toast(
             GpuiAppToast {
-                id: "settings-undo".to_string(),
+                id: id.to_string(),
                 level: GpuiAppToastLevel::from_raw(Some(level)),
                 title,
                 description: (!description.is_empty()).then_some(description),
@@ -878,9 +899,21 @@ impl GpuiAppToastWindow {
                 hovered_toast_id: None,
                 hovered_switch_button: None,
                 above: Default::default(),
+                over_settings: false,
             }));
         }
         cx.notify();
+    }
+
+    /// Says which window draws the stack from now on. The one it leaves never tells that the pointer
+    /// left its card, which would stay for good in the other one.
+    pub(super) fn drawn_by_settings(&mut self, over_settings: bool, cx: &mut gpui::Context<Self>) {
+        if std::mem::replace(&mut self.over_settings, over_settings) == over_settings {
+            return;
+        }
+        if let Some(hovered) = self.hovered_toast_id.clone() {
+            self.set_hovered_toast(&hovered, false, cx);
+        }
     }
 
     /// The chats a toast in this stack came from (an Inbox Undo), newest first.

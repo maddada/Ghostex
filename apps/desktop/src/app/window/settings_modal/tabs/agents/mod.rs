@@ -23,6 +23,7 @@ mod groups;
 mod hooks_card;
 mod idle_compaction;
 mod inline_input;
+mod kept_list;
 pub(crate) mod logos;
 mod memory;
 mod menus;
@@ -49,10 +50,11 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{RowTier, should_show_section};
 use super::super::store::{SettingsStore, SettingsStoreEvent};
+use super::extensions::cards::page_column_width;
 use super::{machine_picker, windows_link_notice};
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Pixels, Render, SharedString, Styled as _, Window, div,
+    Pixels, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::input::InputState;
 use serde_json::json;
@@ -143,6 +145,11 @@ pub(crate) struct AgentsTab {
     roster_seq: u64,
     /// gxserver answered on this visit, with a roster or without one.
     roster_answered: bool,
+    /// `roster` was read on this visit; until then it is what was known last (kept_list.rs).
+    roster_fresh: bool,
+    /// Its answer takes long or failed, so what waits for it is dimmed.
+    roster_late: bool,
+    roster_reading: bool,
     /// The `hud.agents` the roster was read against; a change re-reads it.
     roster_hud_signature: Option<String>,
     /// Switches flipped here whose write has not come back yet.
@@ -158,6 +165,8 @@ pub(crate) struct AgentsTab {
     inline_inputs: HashMap<SharedString, Entity<InputState>>,
     /// Inline inputs whose text was saved and has not come back from gxserver yet.
     inline_committed: HashMap<SharedString, String>,
+    /// The saved value of each of these inputs, as it was drawn last.
+    inline_saved: HashMap<SharedString, String>,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
     /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
@@ -260,7 +269,7 @@ impl AgentsTab {
             open_agent: None,
             program_details: false,
             list_scroll: Default::default(),
-            list_width: Rc::new(Cell::new(None)),
+            list_width: Rc::new(Cell::new(Some(px(page_column_width(window))))),
             open_menu: None,
             search_opens_claude: false,
             search_opens_pi: false,
@@ -273,6 +282,9 @@ impl AgentsTab {
             agent_model_pins: HashMap::new(),
             roster_seq: 0,
             roster_answered: false,
+            roster_fresh: false,
+            roster_late: false,
+            roster_reading: false,
             roster_hud_signature: None,
             pending_enabled: HashMap::new(),
             pending_modes: HashMap::new(),
@@ -280,6 +292,7 @@ impl AgentsTab {
             hook_after_cli: HashSet::new(),
             inline_inputs: HashMap::new(),
             inline_committed: HashMap::new(),
+            inline_saved: HashMap::new(),
             memory: Default::default(),
             skills: Default::default(),
             confirming_uninstall_hooks: false,
@@ -335,6 +348,7 @@ impl AgentsTab {
             self.turn_on.clear();
             self.inline_inputs.clear();
             self.inline_committed.clear();
+            self.inline_saved.clear();
             self.confirming_uninstall_hooks = false;
             self.compact_sizes_open = false;
             // The next visit reads everything again and starts with the last answers (`recall`).
@@ -366,6 +380,7 @@ impl AgentsTab {
                 page.cli_list_refresh(cx);
                 page.default_agent_refresh(cx);
                 page.roster_refresh(cx);
+                page.watch_kept_list(cx);
                 machine_picker::request_machine_states(&page.store, cx);
             });
         })
@@ -393,6 +408,7 @@ impl AgentsTab {
             self.request_hook_status(cx);
         } else {
             self.roster_refresh(cx);
+            self.watch_kept_list(cx);
         }
     }
 

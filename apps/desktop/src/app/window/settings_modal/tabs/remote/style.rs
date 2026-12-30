@@ -4,7 +4,7 @@
 //! small switch, compact buttons and inputs).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    RowSpec, editor_row, icon, settings_icon, settings_section, settings_switch, tooltip_text,
+    Off, RowSpec, editor_row, icon, settings_icon, settings_section, settings_switch, tooltip_text,
     wrapped_tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
@@ -349,11 +349,13 @@ pub(super) fn compact_button<V: 'static>(
     height: f32,
     text_size: f32,
     color: Option<Rgba>,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let id: SharedString = id.into();
     let label: SharedString = label.into();
     let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
@@ -389,7 +391,7 @@ pub(super) fn compact_button<V: 'static>(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, on_click)
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .children(leading)
         .child(label)
@@ -741,7 +743,7 @@ pub(super) fn row_button<V: 'static>(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     busy: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     reason: Option<SharedString>,
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
@@ -764,7 +766,7 @@ pub(super) fn row_button<V: 'static>(
         32.0,
         14.0,
         None,
-        disabled || busy,
+        disabled.into().or(busy),
         reason,
         on_click,
         cx,

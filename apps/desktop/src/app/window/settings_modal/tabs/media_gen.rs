@@ -11,6 +11,8 @@ mod opened;
 mod plan_sign_in;
 mod services;
 mod snapshot;
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests;
 
 use super::super::super::native_modal_kit::{NoticeAction, NoticeCard, bind_press};
 use super::super::computer_title::names_computers;
@@ -26,11 +28,13 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::HoldsUnsavedInput;
+use super::extensions::cards::page_column_width;
 use super::extensions::place::{extension_place, open_place};
 use cost::wrapped_row;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::input::InputState;
 use gpui_component::v_flex;
@@ -67,6 +71,8 @@ pub(crate) struct MediaGenTab {
     fields: FieldStates,
     media: Option<Snapshot>,
     read_error: Option<String>,
+    /// `media` is this visit's own answer, not what an earlier one knew.
+    fresh: bool,
     /// Counts the reads, so an answer that a newer read overtook is dropped.
     reads: u64,
     /// What the page keeps until it is opened again.
@@ -144,6 +150,7 @@ impl MediaGenTab {
             let active = store.read(cx).active_tab() == SettingsTabId::MediaGen;
             if active && !page.was_active {
                 page.opened = None;
+                page.fresh = false;
                 page.reload(cx);
             }
             page.was_active = active;
@@ -162,6 +169,7 @@ impl MediaGenTab {
             fields: FieldStates::default(),
             media: last_answer(ANSWERS, None, "media"),
             read_error: None,
+            fresh: false,
             reads: 0,
             opened: None,
             acted: false,
@@ -169,9 +177,7 @@ impl MediaGenTab {
             sign_in: None,
             menus: Default::default(),
             more_menu: None,
-            table_width: Rc::new(Cell::new(
-                last_answer(ANSWERS, None, "table-width").unwrap_or(f32::MAX),
-            )),
+            table_width: Rc::new(Cell::new(page_column_width(window) - models::CARD_BORDERS)),
             was_active: true,
             preview_applied: false,
         };
@@ -240,6 +246,7 @@ impl MediaGenTab {
                 self.settle_parts(&media, checked_sign_in);
                 keep_answer(ANSWERS, None, "media", media.clone());
                 self.media = Some(media);
+                self.fresh = true;
                 self.read_error = None;
             }
             Err(error) if !checked_sign_in => self.read_error = Some(error),
@@ -250,6 +257,8 @@ impl MediaGenTab {
 
     /// Shows the change right away. What gxserver answers after it stands, also when it said no.
     fn change_config(&mut self, patch: Value, cx: &mut Context<Self>) {
+        // An answer that is still on its way is from before this: it would take the change back.
+        self.reads += 1;
         if let Some(media) = &mut self.media {
             media.change(&patch);
             if let Some(opened) = &mut self.opened {
@@ -489,6 +498,13 @@ impl MediaGenTab {
         );
         // What was known stays. That the service stopped answering is said under it.
         if self.read_error.is_some() {
+            if !self.fresh {
+                for block in &mut blocks {
+                    let shown =
+                        std::mem::replace(&mut block.element, gpui::Empty.into_any_element());
+                    block.element = only_shown(shown);
+                }
+            }
             blocks.push(PageBlock {
                 margin_top: 12.0,
                 ..PageBlock::plain(self.no_answer(p, cx))
@@ -525,6 +541,17 @@ impl MediaGenTab {
             _ => {}
         }
     }
+}
+
+/// What an earlier visit knew, while gxserver doesn't answer: to look at, not to change.
+fn only_shown(element: AnyElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .opacity(0.6)
+        .child(element)
+        .child(div().absolute().inset_0().occlude())
+        .into_any_element()
 }
 
 impl Render for MediaGenTab {

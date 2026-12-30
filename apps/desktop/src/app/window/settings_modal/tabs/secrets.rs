@@ -15,9 +15,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, card_inset, keep_answer,
-    last_answer, setting_row, settings_button, settings_icon_button, settings_list_item,
-    settings_note_row, settings_section, settings_section_heading, settings_text_input,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, card_inset,
+    keep_answer, last_answer, setting_row, settings_button, settings_icon_button,
+    settings_list_item, settings_note_row, settings_section, settings_section_heading,
+    settings_text_input,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -76,6 +77,10 @@ pub(crate) struct SecretsTab {
     fields: FieldStates,
     /// `None` until the first read answered.
     providers: Option<Vec<ProviderRow>>,
+    /// `providers` is this visit's own answer; until then their buttons wait.
+    own_answer: bool,
+    /// Since when that is waited for.
+    wait: Wait,
     cli_installed: bool,
     read_error: Option<String>,
     add_open: bool,
@@ -136,6 +141,8 @@ impl SecretsTab {
             store,
             fields: FieldStates::default(),
             providers,
+            own_answer: false,
+            wait: Wait::begin(cx),
             cli_installed,
             read_error: None,
             add_open: false,
@@ -153,6 +160,11 @@ impl SecretsTab {
         };
         tab.read(cx);
         tab
+    }
+
+    /// Whether what acts on the accounts is off, while this visit hasn't read them.
+    fn unread(&self, cx: &App) -> Off {
+        (self.wait).off(self.own_answer, self.read_error.is_some(), cx)
     }
 
     /// Follows the computer picker; another computer's accounts are read from its Ghostex.
@@ -287,8 +299,15 @@ impl SecretsTab {
                                 (providers.clone(), page.cli_installed),
                             );
                             page.providers = Some(providers);
+                            page.own_answer = true;
                         }
-                        Err(error) => page.read_error = Some(error),
+                        Err(error) => {
+                            // Known accounts make way for the error: they may be old.
+                            if !page.own_answer {
+                                page.providers = None;
+                            }
+                            page.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
@@ -450,7 +469,7 @@ impl SecretsTab {
                 24.0,
                 ButtonVariant::Ghost,
                 Some("Remove".into()),
-                false,
+                self.unread(cx),
                 move |page: &mut Self, _window, cx| page.remove(id.clone(), cx),
                 cx,
             );
@@ -662,7 +681,7 @@ impl SecretsTab {
                 label,
                 None,
                 ButtonVariant::Outline,
-                self.check_busy,
+                self.unread(cx).or(self.check_busy),
                 None,
                 move |page: &mut Self, _window, cx| page.check(id.clone(), cx),
                 cx,

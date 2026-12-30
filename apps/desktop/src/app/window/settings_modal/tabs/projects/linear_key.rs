@@ -41,6 +41,10 @@ pub(super) struct LinearKeys {
     pub(super) came_late: bool,
     /// `linearKeys` from `/api/readWorkModeStatus`.
     keys: Option<Value>,
+    /// This visit's own reads answered: `keys`, and `names_read` the workspace names, which say
+    /// where a shared key goes. Until then what an earlier visit knew is only drawn.
+    own_keys: bool,
+    names_read: bool,
     /// Workspace names by id, from `/api/readWorkspaces`.
     workspace_names: HashMap<String, String>,
     /// The projects whose key Linear is checking.
@@ -63,6 +67,18 @@ impl LinearKeys {
 
     pub(super) fn unread(&self) -> bool {
         self.keys.is_none()
+    }
+
+    /// Takes a read of the keys. Known ones make way when this visit never could read them.
+    fn take_keys(&mut self, keys: Option<Value>) {
+        self.reading = false;
+        if keys.is_some() {
+            self.own_keys = true;
+            self.keys = keys;
+        } else if !self.own_keys {
+            self.keys = None;
+        }
+        self.failed = self.keys.is_none();
     }
 }
 
@@ -117,7 +133,7 @@ impl ProjectsTab {
     pub(super) fn read_linear_keys(&mut self, cx: &mut Context<Self>) {
         self.linear.requested = true;
         if !self.store.read(cx).request().gxserver_rpc_available {
-            self.linear.failed = self.linear.keys.is_none();
+            self.linear.take_keys(None);
             return;
         }
         self.linear.reading = true;
@@ -129,16 +145,14 @@ impl ProjectsTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
-                    tab.linear.reading = false;
                     // Which keys exist, never the keys.
                     let keys = result
                         .ok()
                         .and_then(|result| result.get("linearKeys").cloned());
-                    if let Some(keys) = keys {
+                    if let Some(keys) = &keys {
                         keep_answer(PAGE, None, "linearKeys", keys.clone());
-                        tab.linear.keys = Some(keys);
                     }
-                    tab.linear.failed = tab.linear.keys.is_none();
+                    tab.linear.take_keys(keys);
                     cx.notify();
                 });
             },
@@ -152,6 +166,12 @@ impl ProjectsTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |tab, cx| {
+                    if result.is_err() && !tab.linear.names_read {
+                        // Without names a project's own workspace counts.
+                        tab.linear.workspace_names.clear();
+                    }
+                    tab.linear.names_read = true;
+                    cx.notify();
                     if let Ok(result) = result {
                         let names: HashMap<String, String> = result
                             .pointer("/sidebarWorkspaces/workspaces")
@@ -165,7 +185,6 @@ impl ProjectsTab {
                             .collect();
                         keep_answer(PAGE, None, "workspaceNames", names.clone());
                         tab.linear.workspace_names = names;
-                        cx.notify();
                     }
                 });
             },
@@ -352,6 +371,8 @@ impl ProjectsTab {
             )
         };
         if self.linear.keys.is_some() {
+            let read = self.linear.own_keys && self.linear.names_read;
+            let waiting = self.wait.off(read, false, cx);
             if own {
                 let project_id = project_id.clone();
                 controls.push(row_button(
@@ -362,7 +383,7 @@ impl ProjectsTab {
                     } else {
                         "Remove"
                     },
-                    false,
+                    waiting,
                     move |tab, _window, cx| tab.remove_own_linear_key(project_id.clone(), cx),
                     cx,
                 ));
@@ -376,7 +397,7 @@ impl ProjectsTab {
                 } else {
                     "Add key"
                 },
-                false,
+                waiting,
                 move |tab, _window, cx| tab.open_text(&owner, String::new(), cx),
                 cx,
             ));
@@ -491,4 +512,28 @@ fn linear_account_label(result: &Value) -> Option<String> {
         Some(organization) => format!("{name} @ {organization}"),
         None => name.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LinearKeys;
+    use serde_json::json;
+
+    #[test]
+    fn known_keys_make_way_when_the_first_read_fails() {
+        let known = || LinearKeys {
+            keys: Some(json!({ "shared": true })),
+            ..Default::default()
+        };
+        let mut keys = known();
+        keys.take_keys(None);
+        assert!(keys.failed && keys.keys.is_none());
+
+        // What this visit read itself stays when a later read fails.
+        let mut keys = known();
+        keys.take_keys(Some(json!({ "shared": false })));
+        keys.take_keys(None);
+        assert!(keys.own_keys && !keys.failed);
+        assert_eq!(keys.keys, Some(json!({ "shared": false })));
+    }
 }

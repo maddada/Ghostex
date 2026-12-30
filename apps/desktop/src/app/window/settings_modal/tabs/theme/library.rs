@@ -82,6 +82,13 @@ pub(super) struct ThemeLibrary {
     width: Rc<Cell<f32>>,
 }
 
+impl ThemeLibrary {
+    /// The library in a card `card` wide.
+    pub(super) fn start_at_width(&self, card: f32) {
+        self.width.set(card - 2.0 * INSET);
+    }
+}
+
 /// What a card presses.
 #[derive(Clone)]
 enum CardAction {
@@ -389,10 +396,7 @@ impl ThemeTab {
             self.library.query.clone()
         };
         let light = self.store.read(cx).setup_light();
-        let width = match self.library.width.get() {
-            measured if measured > 1.0 => measured,
-            _ => 640.0,
-        };
+        let width = self.library.width.get();
         // Saved themes and the look from before trying are whole looks (both setups), so they are
         // read from the saved settings, not the setup on show.
         let raw = self.store.read(cx).raw_values();

@@ -2,7 +2,7 @@
 //! with Unmute (server/src/inbox_list/mutes.rs).
 
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, keep_answer, last_answer, setting_row, settings_button,
+    ButtonVariant, Off, RowSpec, Wait, keep_answer, last_answer, setting_row, settings_button,
     settings_section, unseen,
 };
 use super::super::super::page::PageBlock;
@@ -23,6 +23,10 @@ const FRESH_FOR: Duration = Duration::from_secs(3);
 #[derive(Default)]
 pub(super) struct MutedList {
     list: Option<Value>,
+    /// `list` is this visit's own answer; until then Unmute waits.
+    own_answer: bool,
+    /// Since when it waits.
+    wait: Wait,
     /// Reading or unmuting failed, in gxserver's words.
     problem: Option<String>,
     asked: Option<Instant>,
@@ -39,6 +43,9 @@ impl MutedList {
 
 fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
     page.muted.asking = true;
+    if page.muted.asked.is_none() {
+        page.muted.wait = Wait::begin(cx);
+    }
     page.muted.asked = Some(Instant::now());
     let this = cx.weak_entity();
     store_gxserver_rpc(
@@ -51,17 +58,31 @@ fn read(page: &mut GeneralTab, cx: &mut Context<GeneralTab>) {
                 page.muted.asking = false;
                 let changed = match result {
                     Ok(list) => {
+                        // Only the muted ones: the page draws no others.
+                        let projects: Vec<&Value> = list["projects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|project| project["muted"] == true)
+                            .collect();
                         let list = json!({
                             "mutedSpaces": list["mutedSpaces"],
-                            "projects": list["projects"],
+                            "projects": projects,
                         });
-                        let changed = page.muted.list.as_ref() != Some(&list);
+                        let changed =
+                            !page.muted.own_answer || page.muted.list.as_ref() != Some(&list);
+                        if !page.muted.own_answer {
+                            // It says that reading failed, which it no longer does.
+                            page.muted.problem = None;
+                            page.muted.own_answer = true;
+                        }
                         keep_answer("notifications", None, "muted", list.clone());
                         page.muted.list = Some(list);
                         changed
                     }
-                    // What was read before stays; without anything, the row says why.
-                    Err(problem) if page.muted.list.is_none() => {
+                    // What this visit read stays; without anything, the row says why.
+                    Err(problem) if !page.muted.own_answer => {
+                        page.muted.list = None;
                         page.muted.problem.replace(problem.clone()) != Some(problem)
                     }
                     Err(_) => false,
@@ -100,6 +121,7 @@ fn row(
     name: &str,
     note: String,
     params: Value,
+    waiting: Off,
     cx: &mut Context<GeneralTab>,
 ) -> AnyElement {
     let button = settings_button(
@@ -108,7 +130,7 @@ fn row(
         "Unmute",
         None,
         ButtonVariant::Outline,
-        false,
+        waiting,
         None,
         move |page: &mut GeneralTab, _, cx| unmute(page, params.clone(), cx),
         cx,
@@ -130,10 +152,12 @@ pub(super) fn muted_section(
     if old && !page.muted.asking {
         read(page, cx);
     }
-    if page.muted.list.is_none() {
+    if page.muted.list.is_none() && page.muted.problem.is_none() {
         page.muted.list = last_answer("notifications", None, "muted");
     }
     let known = page.muted.list.is_some();
+    let muted = &page.muted;
+    let waiting = (muted.wait).off(muted.own_answer, muted.problem.is_some(), cx);
     let list = page.muted.list.clone().unwrap_or_default();
     let mut rows = Vec::new();
     for space in list["mutedSpaces"].as_array().into_iter().flatten() {
@@ -152,6 +176,7 @@ pub(super) fn muted_section(
             space["name"].as_str().unwrap_or_default(),
             note,
             json!({ "op": "muteSpace", "spaceId": id, "muted": false }),
+            waiting,
             cx,
         ));
     }
@@ -166,6 +191,7 @@ pub(super) fn muted_section(
             project["name"].as_str().unwrap_or_default(),
             "Project".to_string(),
             json!({ "op": "mute", "projectId": id, "muted": false }),
+            waiting,
             cx,
         ));
     }

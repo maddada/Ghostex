@@ -112,11 +112,10 @@ impl CloudBoxesTab {
                 &[("error", error)],
             )
         });
-        // In the place of the rows that are missing. With rows from before, the line over them says it.
-        if self.cloud.providers.is_none()
-            && let Some(error) = failed.take()
-        {
-            let retry = settings_button(
+        // In the place of the rows that are missing. Rows from before wait for a read that works: the
+        // line over them says so, with the button beside it.
+        let mut retry = failed.is_some().then(|| {
+            settings_button(
                 p,
                 "cloud-providers-retry",
                 "Try Again",
@@ -126,10 +125,14 @@ impl CloudBoxesTab {
                 None,
                 |page: &mut Self, _window, cx| {
                     page.cloud.regroup = true;
-                    page.load_cloud_providers(cx);
+                    page.refresh_all(cx);
                 },
                 cx,
-            );
+            )
+        });
+        if self.cloud.providers.is_none()
+            && let Some(error) = failed.take()
+        {
             let id = "cloud-providers-error";
             rows.push(failed_row(
                 p,
@@ -137,7 +140,7 @@ impl CloudBoxesTab {
                 ICON_CLOUD,
                 "Services",
                 error,
-                Some(retry),
+                retry.take(),
             ));
         }
         let mut rest = Vec::new();
@@ -190,7 +193,18 @@ impl CloudBoxesTab {
                 "On your own accounts. They bill you, not Ghostex.",
             )
         };
-        let actions = self.prices_button(p, cx);
+        let all_prices = self.prices_button(p, cx);
+        let actions = match retry {
+            Some(retry) => Some(
+                h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(retry)
+                    .children(all_prices)
+                    .into_any_element(),
+            ),
+            None => all_prices,
+        };
         let description = failed.map_or_else(|| description.into(), SharedString::from);
         settings_section(p, title, Some(description), actions, rows)
             .map(IntoElement::into_any_element)
@@ -331,7 +345,11 @@ impl CloudBoxesTab {
     ) -> AnyElement {
         let line = (self.failed_line(id)).unwrap_or_else(|| self.provider_line(id, cx));
         let provider = self.cloud.provider(id).cloned();
-        let busy = self.cloud.busy.contains(id);
+        let held = self.cloud.held("providers");
+        let off = self
+            .cloud
+            .off("providers", cx)
+            .or(self.cloud.busy.contains(id));
         let form_open = matches!(&self.cloud.connect, Some((open, _)) if open == id);
         let state = provider.as_ref().map(|provider| provider.state.clone());
         let mut controls: Vec<AnyElement> = (self.cloud.about(id))
@@ -351,8 +369,8 @@ impl CloudBoxesTab {
                     "Connect…",
                     None,
                     ButtonVariant::Outline,
-                    busy,
-                    Some("Starting the sign-in…".into()),
+                    off,
+                    Some(held.unwrap_or("Starting the sign-in…").into()),
                     move |page: &mut Self, _window, cx| page.start_connect(id, cx),
                     cx,
                 ));
@@ -369,14 +387,14 @@ impl CloudBoxesTab {
                         MenuRow::action(words, move |page: &mut Self, cx| {
                             page.start_connect(id, cx)
                         })
-                        .enabled(!busy),
+                        .off(off),
                     );
                 }
                 menu.push(
                     MenuRow::action("Disconnect", move |page: &mut Self, cx| {
                         page.disconnect_provider(id, cx)
                     })
-                    .enabled(!busy)
+                    .off(off)
                     .group(),
                 );
                 controls.push(settings_more_menu(
@@ -429,6 +447,10 @@ impl CloudBoxesTab {
     /// The first step of connecting: the key form for a service that has nothing else, the email
     /// Boat asks for, or the service's sign-in page in the browser.
     pub(super) fn start_connect(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        // A notice's button: the services it goes to say what is missing.
+        if self.cloud.held("providers").is_some() {
+            return;
+        }
         if self.cloud.provider(id).is_some_and(connects_by_key) {
             self.open_connect_form(id, ConnectForm::Key, cx);
         } else if id == "boat" {
@@ -500,7 +522,7 @@ impl CloudBoxesTab {
                 self.air_picking = false;
                 self.cloud.regroup = true;
                 self.toast("success", &format!("{} connected", label_of(id)), "", cx);
-                self.load_cloud_providers(cx);
+                self.read_after_change("providers", cx);
                 self.load_cloud_spend(true, cx);
             }
             Ok(answer) if answer.state == CloudProviderConnectionState::Connecting => {
@@ -589,6 +611,7 @@ impl CloudBoxesTab {
                 }) {
                     Ok(answer) => {
                         page.cloud.providers = Some(answer.providers);
+                        page.cloud.overtake("providers");
                         page.cloud.regroup = true;
                     }
                     Err(error) => {

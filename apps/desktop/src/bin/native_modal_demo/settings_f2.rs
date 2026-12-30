@@ -53,6 +53,14 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
     {
         return Ok(answer);
     }
+    // Claude Code's and Codex's own memory, off in both.
+    if path == "/api/agentMemory" {
+        let off = json!({
+            "found": true, "on": false, "warning": false, "dismissed": false,
+            "folders": [], "projects": [], "errors": [],
+        });
+        return Ok(json!({ "agents": { "claude": off, "codex": off } }));
+    }
     // The Check button of an "Any ACP agent" form (`agents-editor-acp-checked`).
     if path == "/api/checkAcpCommand" {
         return Ok(json!({

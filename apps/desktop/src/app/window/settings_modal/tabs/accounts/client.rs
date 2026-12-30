@@ -6,7 +6,7 @@
 //!
 //! CDXC:AgentProviders 2026-11-13 DECISION:
 //! User (Q2779 B): "Settings › Accounts gets a computer switch, so the user can manage (sign in, reconnect, see usage of) another computer's saved accounts from this device." Every request goes to the machine the page's machine picker shows (`machine`): this computer's gxserver, or a connected remote machine's through its tunnel (`store_machine_gxserver_rpc`, allowed in remote_conn/settings_rpc.rs). A sign-in there runs on that machine and is asked for from this device (`fromAnotherDevice`, server/src/accounts/setup.rs), under an owner of its own, so that machine's own Settings never shows it as its sign-in.
-use super::super::super::fields::{keep_answer, last_answer};
+use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::data::AccountsState;
 use super::widgets::account_text;
@@ -64,6 +64,8 @@ pub(crate) struct AccountsClient {
     /// The open page has read the accounts itself; until then it draws the last answer, and `busy`
     /// holds every control: what was kept is only for drawing, also after a read that failed.
     pub(crate) answered: bool,
+    /// Since when the open page waits for that.
+    wait: Wait,
     poll: Option<Task<()>>,
     /// The remote machine whose accounts these are; `None` is this computer.
     machine: Option<String>,
@@ -86,6 +88,7 @@ impl AccountsClient {
             active: false,
             refresh_on_open,
             answered: false,
+            wait: Wait::default(),
             poll: None,
             machine: None,
         }
@@ -98,6 +101,19 @@ impl AccountsClient {
 
     pub(crate) fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Whether what is filled from the accounts is off, while this visit hasn't read them.
+    pub(crate) fn unread(&self, cx: &App) -> Off {
+        (self.wait).off(self.answered, !self.error.is_empty(), cx)
+    }
+
+    /// Whether the controls are off, as [`Self::busy`] holds them.
+    pub(crate) fn off(&self, cx: &App) -> Off {
+        match self.busy {
+            true => self.unread(cx).or(self.answered),
+            false => Off::No,
+        }
     }
 
     /// The page opened or closed.
@@ -140,6 +156,7 @@ impl AccountsClient {
             cx.notify();
             return;
         }
+        self.wait = Wait::begin(cx);
         let refresh = self.refresh_on_open;
         // The last reading first, so the page shows its accounts at once, then the read the page
         // opens with (see `cached_list` in server/src/accounts/endpoint.rs).

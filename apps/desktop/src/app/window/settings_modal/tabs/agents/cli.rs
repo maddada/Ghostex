@@ -9,8 +9,9 @@
 //! The row action and the page's controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, keep_answer, run_in_terminal_button,
-    settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
+    ButtonSize, ButtonVariant, MenuRow, Off, ROW_PADDING_X, Wait, keep_answer,
+    run_in_terminal_button, settings_button_sized, settings_icon, settings_list_item,
+    settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -387,6 +388,10 @@ impl CliJob {
 pub(super) struct CliModel {
     /// `useAgentCliList`: every catalog agent's state from one `list` read.
     pub(super) list: HashMap<String, CliState>,
+    /// `list` was read on this visit; until then it is what was known last.
+    fresh: bool,
+    /// Since when that is waited for.
+    wait: Wait,
     /// Why the last `list` read failed (a remote machine not connected, or too old to answer).
     pub(super) list_error: Option<String>,
     list_seq: u64,
@@ -790,6 +795,9 @@ impl AgentsTab {
         if !self.active || !self.cli_connected(cx) {
             return;
         }
+        if self.cli.list_seq == 0 {
+            self.cli.wait = Wait::begin(cx);
+        }
         self.cli.list_seq += 1;
         let seq = self.cli.list_seq;
         self.cli_request(
@@ -803,11 +811,16 @@ impl AgentsTab {
                     Ok(value) => value,
                     Err(error) => {
                         page.cli.list_error = Some(error);
+                        // What was known from the last visit may no longer be so.
+                        if !page.cli.fresh {
+                            page.cli.list.clear();
+                        }
                         cx.notify();
                         return;
                     }
                 };
                 page.cli.list_error = None;
+                page.cli.fresh = true;
                 page.cli.list = value
                     .get("agents")
                     .and_then(Value::as_array)
@@ -912,6 +925,7 @@ impl AgentsTab {
                 },
                 icons::DOWNLOAD,
                 title,
+                false,
                 move |page: &mut Self, _window, cx| page.cli_install(CliSlot::Row, &agent, cx),
                 cx,
             ));
@@ -932,6 +946,7 @@ impl AgentsTab {
                 "Add to PATH",
                 icons::DOWNLOAD,
                 title,
+                false,
                 move |page: &mut Self, _window, cx| {
                     page.cli_add_to_path(CliSlot::Row, &agent, true, cx)
                 },
@@ -943,6 +958,10 @@ impl AgentsTab {
         // A failed update is offered again even while nothing says which version is out.
         let update_failed = self.cli_update_failed(agent_id);
         let password_update = state.password_update();
+        // How it is updated may have changed since the last visit.
+        let job = self.cli.jobs.get(&(CliSlot::Row, agent_id.to_string()));
+        let known = self.cli.fresh || job.is_some_and(|job| job.state.is_some());
+        let waits = (self.cli.wait).off(known, self.cli.list_error.is_some(), cx);
         if !state.update_offered() && password_update.is_none() && !update_failed {
             return None;
         }
@@ -976,6 +995,7 @@ impl AgentsTab {
                 "Try again",
                 icons::REFRESH,
                 title,
+                waits,
                 move |page: &mut Self, _window, cx| match &password_update {
                     Some(command_id) => page.cli_update_with_password(command_id, cx),
                     None => page.cli_retry_update(&agent, cx),
@@ -996,6 +1016,7 @@ impl AgentsTab {
                 "Update"
             },
             title,
+            waits,
             move |page: &mut Self, _window, cx| match &password_update {
                 Some(command_id) => page.cli_update_with_password(command_id, cx),
                 None => page.cli_start(CliSlot::Row, &agent, "update", &detected, cx),
@@ -1154,6 +1175,7 @@ impl AgentsTab {
         let open = self.program_details;
         let mut menu = vec![
             MenuRow::action("Check again", move |page: &mut Self, cx| {
+                page.free_program_line();
                 page.cli_list_refresh(cx);
                 if page.program_details {
                     page.cli_refresh(CliSlot::Panel, &refresh_agent, cx);
@@ -1179,12 +1201,13 @@ impl AgentsTab {
             ));
         }
         let more = self.render_more_menu(p, &format!("program-{agent_id}"), "More", menu, cx);
+        let note = self.hold_program_line(p, note, state.is_some(), cx);
         let row = settings_list_item(
             p,
             None,
             None,
             title,
-            note.map(|note| div().child(tr_text(note)).into_any_element()),
+            note,
             Some(
                 h_flex()
                     .gap(px(10.0))
@@ -1838,10 +1861,12 @@ fn cli_icon_button(
     id: SharedString,
     label: &'static str,
     icon: AnyElement,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     h_flex()
         .id(id)
@@ -1867,9 +1892,7 @@ fn cli_icon_button(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, move |page, window, cx| {
-                    on_click(page, window, cx);
-                })
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(icon)
         .child(label)
@@ -1896,9 +1919,12 @@ fn cli_quiet_link(
     id: SharedString,
     label: &'static str,
     title: String,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     let label = ghostex_i18n::tr(label);
     h_flex()
@@ -1914,18 +1940,19 @@ fn cli_quiet_link(
         .border_1()
         .border_color(transparent())
         .bg(hsla(fills.rest))
-        .cursor_pointer()
         .text_size(px(12.5))
         .line_height(px(16.0))
         .text_color(hsla(p.foreground))
         .whitespace_nowrap()
-        .hover(move |this| this.bg(hsla(fills.hover)))
-        .active(move |this| this.bg(hsla(fills.pressed)))
+        .when(disabled, |this| this.opacity(0.5))
         .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
             this.tooltip(tip)
         })
-        .on_press(cx, move |page, window, cx| {
-            on_click(page, window, cx);
+        .when(!disabled, |this| {
+            this.cursor_pointer()
+                .hover(move |this| this.bg(hsla(fills.hover)))
+                .active(move |this| this.bg(hsla(fills.pressed)))
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(settings_icon(icons::REFRESH, 14.0, p.foreground))
         .child(label)
@@ -1944,12 +1971,14 @@ pub(super) fn update_button_width(window: &Window) -> f32 {
 }
 
 /// A filled `size='sm'` action with a `title` (the Kit tooltip stands in for the native one).
+#[allow(clippy::too_many_arguments)]
 fn cli_titled_button(
     p: &SettingsPalette,
     id: SharedString,
     label: &'static str,
     icon: &'static str,
     title: String,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
@@ -1960,6 +1989,6 @@ fn cli_titled_button(
         .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
             this.tooltip(tip)
         })
-        .child(cli_icon_button(p, id, label, icon, false, on_click, cx))
+        .child(cli_icon_button(p, id, label, icon, disabled, on_click, cx))
         .into_any_element()
 }

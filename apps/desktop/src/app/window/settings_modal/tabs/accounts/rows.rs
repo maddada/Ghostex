@@ -688,7 +688,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
-            self.client.read(cx).busy,
+            self.client.read(cx).off(cx),
             Some("Accounts are being updated.".into()),
             move |page: &mut Self, _window, cx| {
                 page.flows.remove(&format!("reconnect:{id}"));

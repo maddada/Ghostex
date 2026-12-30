@@ -8,7 +8,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonVariant, MenuRow, MoreMenu, checkbox_control, icon, keep_answer, last_answer,
+    ButtonVariant, MenuRow, MoreMenu, Off, Wait, checkbox_control, icon, keep_answer, last_answer,
     settings_button, settings_more_menu, settings_section, settings_select,
 };
 use super::super::super::model::SettingsTabId;
@@ -22,8 +22,8 @@ use super::value_row::{
 use super::{PAGE, ProjectsTab};
 use ghostex_gx_protocol::cloud_box::{
     CLOUD_BOXES_ROUTE, CloudBox, CloudBoxSize, CloudProvider, CloudProviderConnectionState,
-    CloudSnapshot, CloudSnapshotStatus, ListResult, ProjectCloudBoxSettings, ProvidersResult,
-    SizesResult, SnapshotsResult,
+    CloudSnapshot, CloudSnapshotStatus, ListResult, ProjectCloudBoxSettings, ProjectSettingsResult,
+    ProvidersResult, SizesResult, SnapshotsResult,
 };
 use gpui::{
     AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
@@ -37,15 +37,25 @@ use std::time::Duration;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Saving a snapshot asks the provider to start it; deleting one waits for the provider.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(90);
+const SAVE_FAILED: &str = "Couldn't save the cloud box settings";
 
 #[derive(Clone, Default)]
 pub(super) struct ProjectCloudBoxState {
     /// The project the data below belongs to; another project starts with its last known data.
     project_id: String,
     settings: Option<ProjectCloudBoxSettings>,
+    /// `settings` is this visit's own answer. What the last visit knew is only drawn: a save made
+    /// from it would put old values back.
+    own_answer: bool,
+    /// Since when this project's answers are waited for.
+    wait: Wait,
+    /// How often the settings were read here. Only the newest read's answer counts.
+    reads: u64,
     env_files: Vec<String>,
     settings_error: Option<String>,
     snapshots: Option<Vec<CloudSnapshot>>,
+    /// `snapshots` is this visit's own answer; their buttons wait for it.
+    own_snapshots: bool,
     snapshots_error: Option<String>,
     providers: Option<Vec<CloudProvider>>,
     sizes: Vec<CloudBoxSize>,
@@ -68,15 +78,81 @@ impl ProjectCloudBoxState {
         }
     }
 
+    /// Whether the rows can be changed: they show this visit's answer and no save is out.
+    fn may_change(&self) -> bool {
+        self.own_answer && !self.busy.contains("settings")
+    }
+
+    /// Whether the rows' controls are off, as [`Self::may_change`] says.
+    fn off(&self, cx: &App) -> Off {
+        let failed = self.settings_error.is_some();
+        let unread = self.wait.off(self.own_answer, failed, cx);
+        unread.or(self.busy.contains("settings"))
+    }
+
+    /// The settings to show. Known ones make way for the error when this visit couldn't read them.
+    fn shown_settings(&self) -> Option<&ProjectCloudBoxSettings> {
+        let failed = self.settings_error.is_some() && !self.own_answer;
+        self.settings.as_ref().filter(|_| !failed)
+    }
+
+    /// The settings are read again: nothing can be changed until the answer to this read.
+    fn start_read(&mut self) -> u64 {
+        self.busy.insert("reading".to_string());
+        self.own_answer = false;
+        self.reads += 1;
+        self.reads
+    }
+
+    fn take_read(&mut self, read: u64, result: Result<ProjectSettingsResult, String>) {
+        if read != self.reads {
+            return;
+        }
+        self.busy.remove("reading");
+        match result {
+            Ok(answer) => {
+                self.settings = Some(answer.settings);
+                self.env_files = answer.env_files;
+                self.settings_error = None;
+                self.own_answer = true;
+            }
+            Err(error) => self.settings_error = Some(error),
+        }
+    }
+
     /// Keeps what was read for the next time the page opens.
     fn keep(&self) {
         let known = Self {
+            own_answer: false,
+            own_snapshots: false,
+            // Update asks for one that runs now.
+            boxes: Vec::new(),
+            providers: self
+                .providers
+                .as_ref()
+                .map(|providers| providers.iter().map(drawn_of).collect()),
             settings_error: None,
             snapshots_error: None,
             busy: HashSet::new(),
             ..self.clone()
         };
         keep_answer(PAGE, None, &known_key(&self.project_id), known);
+    }
+}
+
+/// What the card draws of a connected service. Whose account it is stays out of what is kept.
+fn drawn_of(provider: &CloudProvider) -> CloudProvider {
+    CloudProvider {
+        account_label: None,
+        account_email: None,
+        org_id: None,
+        plan: None,
+        limits: None,
+        connected_at: None,
+        purpose: None,
+        unavailable_reason: None,
+        error: None,
+        ..provider.clone()
     }
 }
 
@@ -145,39 +221,24 @@ impl ProjectsTab {
     fn load_cloud_box(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if self.cloud_box.project_id != project_id {
             let known = last_answer(PAGE, None, &known_key(project_id));
+            let reads = self.cloud_box.reads;
             self.cloud_box = known.unwrap_or_else(|| ProjectCloudBoxState {
                 project_id: project_id.to_string(),
                 ..Default::default()
             });
+            // Counted on across projects: an answer to an earlier look at this one stays old.
+            self.cloud_box.reads = reads;
+            self.cloud_box.wait = Wait::begin(cx);
         }
-        self.cloud_box.busy.insert("reading".to_string());
+        let read = self.cloud_box.start_read();
         let id = project_id.to_string();
         self.cloud_rpc(
             "projectSettings",
             json!({ "projectId": id }),
             READ_TIMEOUT,
             move |page, result, _cx| {
-                if page.cloud_box.project_id != id {
-                    return;
-                }
-                page.cloud_box.busy.remove("reading");
-                match parse::<Value>(result) {
-                    Ok(answer) => {
-                        page.cloud_box.settings =
-                            serde_json::from_value(answer["settings"].clone()).ok();
-                        page.cloud_box.env_files = answer["envFiles"]
-                            .as_array()
-                            .map(|files| {
-                                files
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_string)
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        page.cloud_box.settings_error = None;
-                    }
-                    Err(error) => page.cloud_box.settings_error = Some(error),
+                if page.cloud_box.project_id == id {
+                    page.cloud_box.take_read(read, parse(result));
                 }
             },
             cx,
@@ -234,45 +295,107 @@ impl ProjectsTab {
                 match parse::<SnapshotsResult>(result) {
                     Ok(answer) => {
                         page.cloud_box.snapshots = Some(answer.snapshots);
+                        page.cloud_box.own_snapshots = true;
                         page.cloud_box.snapshots_error = None;
                     }
-                    Err(error) => page.cloud_box.snapshots_error = Some(error),
+                    Err(error) => {
+                        if !page.cloud_box.own_snapshots {
+                            page.cloud_box.snapshots = None;
+                        }
+                        page.cloud_box.snapshots_error = Some(error);
+                    }
                 }
             },
             cx,
         );
     }
 
-    /// Replaces the project's Cloud Box settings with `change` applied to the last read.
+    /// Makes `change` in the project's Cloud Box settings. gxserver replaces them as a whole, and
+    /// it changes them itself too (the snapshot in use, when an Update is done), so they are read
+    /// right before and only `change` differs in what is written.
     fn save_cloud_box_settings(
         &mut self,
-        change: impl FnOnce(&mut ProjectCloudBoxSettings),
+        change: impl Fn(&mut ProjectCloudBoxSettings) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut settings) = self.cloud_box.settings.clone() else {
+        if !self.cloud_box.may_change() {
+            return;
+        }
+        let Some(shown) = self.cloud_box.settings.as_mut() else {
             return;
         };
-        let saved = self.cloud_box.settings.clone();
-        change(&mut settings);
-        self.cloud_box.settings = Some(settings.clone());
+        let before = shown.clone();
+        change(shown);
         self.cloud_box.busy.insert("settings".to_string());
         let project_id = self.cloud_box.project_id.clone();
-        self.cloud_rpc(
-            "projectSettings",
-            json!({ "projectId": project_id, "settings": settings }),
+        let store = self.store.clone();
+        let this = cx.weak_entity();
+        let read = json!({ "action": "projectSettings", "projectId": project_id });
+        // Not through `cloud_rpc`: the change is written also when Settings closed meanwhile.
+        store_gxserver_rpc(
+            &self.store.clone(),
+            CLOUD_BOXES_ROUTE,
+            read.clone(),
             READ_TIMEOUT,
-            move |page, result, cx| {
-                page.cloud_box.busy.remove("settings");
-                if let Err(error) = parse::<Value>(result) {
-                    page.toast_error("Couldn't save the cloud box settings", &error, cx);
-                    if page.cloud_box.project_id == project_id {
-                        page.cloud_box.settings = saved;
-                        page.load_cloud_box(&project_id, cx);
+            move |result, cx: &mut App| {
+                let notices = store.clone();
+                let answered = move |result: Result<ProjectSettingsResult, String>,
+                                     cx: &mut App| {
+                    let error = result.as_ref().err().cloned();
+                    let on_page = this.update(cx, |page, cx| {
+                        match result {
+                            Ok(saved) if page.cloud_box.project_id == project_id => {
+                                page.cloud_box.busy.remove("settings");
+                                page.cloud_box.settings = Some(saved.settings);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                page.cloud_box_save_failed(&project_id, before, &error, cx)
+                            }
+                        }
+                        page.cloud_box.keep();
+                        cx.notify();
+                    });
+                    // Settings closed: the notice shows in the app's own window.
+                    if let (Err(_), Some(error)) = (on_page, error) {
+                        notices.update(cx, |store, cx| {
+                            store.toast("error", SAVE_FAILED, &error, cx)
+                        });
                     }
-                }
+                };
+                let mut newest = match parse::<ProjectSettingsResult>(result) {
+                    Ok(newest) => newest,
+                    Err(error) => return answered(Err(error), cx),
+                };
+                change(&mut newest.settings);
+                let mut write = read;
+                write["settings"] = json!(newest.settings);
+                store_gxserver_rpc(
+                    &store,
+                    CLOUD_BOXES_ROUTE,
+                    write,
+                    READ_TIMEOUT,
+                    move |result, cx: &mut App| answered(parse(result), cx),
+                    cx,
+                );
             },
             cx,
         );
+    }
+
+    fn cloud_box_save_failed(
+        &mut self,
+        project_id: &str,
+        before: ProjectCloudBoxSettings,
+        error: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.toast_error(SAVE_FAILED, error, cx);
+        if self.cloud_box.project_id == project_id {
+            self.cloud_box.busy.remove("settings");
+            self.cloud_box.settings = Some(before);
+            self.load_cloud_box(project_id, cx);
+        }
     }
 
     fn change_snapshot(
@@ -336,7 +459,7 @@ impl ProjectsTab {
                 ..Default::default()
             };
         }
-        let Some(settings) = self.cloud_box.settings.clone() else {
+        let Some(settings) = self.cloud_box.shown_settings().cloned() else {
             let row = self.cloud_box_failed_row(p, cx);
             return CloudBoxBlocks {
                 section: cloud_box_section(p, None, vec![row]),
@@ -551,6 +674,7 @@ impl ProjectsTab {
                 value: size.clone(),
             });
         }
+        let waiting = self.cloud_box.off(cx);
         let provider_select = settings_select(
             self,
             p,
@@ -558,11 +682,11 @@ impl ProjectsTab {
             &provider_options,
             &provider,
             Some(210.0),
-            false,
+            waiting,
             None,
             |page: &mut Self, value, _window, cx| {
                 page.save_cloud_box_settings(
-                    |settings| {
+                    move |settings| {
                         let next = (!value.is_empty()).then(|| {
                             ghostex_gx_protocol::cloud_box::CloudProviderId::from_wire(&value)
                         });
@@ -584,11 +708,11 @@ impl ProjectsTab {
             &size_options,
             &size,
             Some(220.0),
-            false,
+            waiting,
             None,
             |page: &mut Self, value, _window, cx| {
                 page.save_cloud_box_settings(
-                    |settings| settings.size = (!value.is_empty()).then_some(value),
+                    move |settings| settings.size = (!value.is_empty()).then(|| value.clone()),
                     cx,
                 )
             },
@@ -635,7 +759,7 @@ impl ProjectsTab {
                 },
             )
         };
-        // Snapshots that were read stay when a later read fails.
+        // Snapshots this visit read stay when a later read fails.
         let Some(snapshots) = self.cloud_box.snapshots.clone() else {
             let again = row_button(
                 p,
@@ -685,7 +809,10 @@ impl ProjectsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = snapshot.snapshot_id.clone();
-        let busy = self.cloud_box.busy.contains(&id);
+        let cloud = &self.cloud_box;
+        let failed = cloud.snapshots_error.is_some();
+        let unread = cloud.wait.off(cloud.own_snapshots, failed, cx);
+        let busy = unread.or(cloud.busy.contains(&id));
         let mut controls: Vec<AnyElement> = Vec::new();
         if snapshot.is_default {
             let reason: SharedString = if running_box.is_some() {
@@ -700,7 +827,7 @@ impl ProjectsTab {
                 "Update",
                 None,
                 ButtonVariant::Outline,
-                busy || running_box.is_none(),
+                busy.or(running_box.is_none()),
                 Some(reason),
                 move |page: &mut Self, _window, cx| {
                     if let Some(box_id) = running_box.clone() {
@@ -743,7 +870,7 @@ impl ProjectsTab {
                 )
             })
             .destructive()
-            .enabled(!busy)
+            .off(busy)
         };
         let key = format!("snapshot-{id}");
         controls.push(settings_more_menu(
@@ -805,7 +932,8 @@ impl ProjectsTab {
                 p,
                 format!("{key}-change"),
                 "Change",
-                false,
+                // The form starts from these lists and saves them whole.
+                self.cloud_box.off(cx),
                 move |page, _window, cx| {
                     page.file_drafts.insert(
                         project_id.clone(),
@@ -899,6 +1027,10 @@ impl ProjectsTab {
         let save = {
             let (key, project_id) = (key.clone(), project_id.clone());
             page_action(move |page, _window, cx| {
+                // Enter comes here too, also while the button waits.
+                if !page.cloud_box.may_change() {
+                    return;
+                }
                 let vars = key_names(&page.typed(&key).unwrap_or_default());
                 let files = page
                     .file_drafts
@@ -906,9 +1038,9 @@ impl ProjectsTab {
                     .map(|draft| draft.ticked)
                     .unwrap_or_default();
                 page.save_cloud_box_settings(
-                    |settings| {
-                        settings.secrets.files = files;
-                        settings.secrets.vars = vars;
+                    move |settings| {
+                        settings.secrets.files = files.clone();
+                        settings.secrets.vars = vars.clone();
                     },
                     cx,
                 );
@@ -927,7 +1059,7 @@ impl ProjectsTab {
             format!("{key}-save"),
             "Save",
             true,
-            false,
+            self.cloud_box.off(cx),
             save.clone(),
             cx,
         );
@@ -997,4 +1129,187 @@ fn key_names(typed: &str) -> Vec<String> {
         }
     }
     names
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    type Store = Entity<super::super::super::super::store::SettingsStore>;
+
+    /// The page at project P1, with its reads on their way: the settings' one first.
+    fn open(store: &Store, cx: &mut TestAppContext) -> Entity<ProjectsTab> {
+        let page = cx.update(|cx| cx.new(|cx| ProjectsTab::new(store.clone(), cx)));
+        page.update(cx, |page, cx| page.load_cloud_box("P1", cx));
+        page
+    }
+
+    fn answer(
+        host: &Rc<RefCell<Host>>,
+        index: usize,
+        result: Result<Value, String>,
+        cx: &mut TestAppContext,
+    ) {
+        let (_, reply) = host.borrow_mut().asked.remove(index);
+        let result = result.map(|settings| json!({ "projectId": "P1", "settings": settings }));
+        cx.update(|cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn pick_size(page: &Entity<ProjectsTab>, size: &'static str, cx: &mut TestAppContext) {
+        page.update(cx, |page, cx| {
+            page.save_cloud_box_settings(|settings| settings.size = Some(size.to_string()), cx)
+        });
+    }
+
+    fn sent(host: &Rc<RefCell<Host>>) -> Value {
+        host.borrow().sent.last().cloned().unwrap_or_default()
+    }
+
+    #[gpui::test]
+    fn a_save_changes_one_value_of_the_newest_settings(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(
+            &host,
+            0,
+            Ok(json!({ "snapshotId": "old", "size": "small" })),
+            cx,
+        );
+
+        pick_size(&page, "large", cx);
+        assert_eq!(sent(&host)["settings"], Value::Null, "it reads first");
+        let last = host.borrow().asked.len() - 1;
+        let newest = json!({
+            "snapshotId": "new",
+            "size": "small",
+            "secrets": { "files": [".env"], "vars": ["KEY"] },
+        });
+        answer(&host, last, Ok(newest), cx);
+        assert_eq!(
+            sent(&host)["settings"],
+            json!({
+                "snapshotId": "new",
+                "size": "large",
+                "secrets": { "files": [".env"], "vars": ["KEY"] },
+            })
+        );
+    }
+
+    #[gpui::test]
+    fn a_change_is_written_also_when_settings_closed_meanwhile(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(&host, 0, Ok(json!({ "size": "small" })), cx);
+        pick_size(&page, "large", cx);
+        drop(page);
+        cx.run_until_parked();
+        let last = host.borrow().asked.len() - 1;
+        answer(&host, last, Ok(json!({ "size": "small" })), cx);
+        assert_eq!(sent(&host)["settings"]["size"], "large");
+    }
+
+    #[gpui::test]
+    fn a_failed_save_is_said_also_when_settings_closed(cx: &mut TestAppContext) {
+        for read_works in [false, true] {
+            let (store, host) = settings(cx);
+            let page = open(&store, cx);
+            answer(&host, 0, Ok(json!({ "size": "small" })), cx);
+            pick_size(&page, "large", cx);
+            drop(page);
+            cx.run_until_parked();
+            let newest = |host: &Rc<RefCell<Host>>| host.borrow().asked.len() - 1;
+            if read_works {
+                answer(&host, newest(&host), Ok(json!({ "size": "small" })), cx);
+            }
+            answer(&host, newest(&host), Err("no answer".to_string()), cx);
+            assert_eq!(host.borrow().told, ["no answer"]);
+        }
+    }
+
+    #[gpui::test]
+    fn what_the_last_visit_knew_is_only_drawn(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let _first = open(&store, cx);
+        answer(&host, 0, Ok(json!({ "size": "small" })), cx);
+        host.borrow_mut().asked.clear();
+
+        let page = open(&store, cx);
+        let shown = |page: &ProjectsTab| page.cloud_box.shown_settings().cloned();
+        assert!(page.read_with(cx, |page, _| shown(page).is_some()));
+        let before = host.borrow().sent.len();
+        pick_size(&page, "large", cx);
+        assert_eq!(host.borrow().sent.len(), before, "nothing is saved from it");
+
+        answer(&host, 0, Err("no answer".to_string()), cx);
+        assert!(page.read_with(cx, |page, _| {
+            shown(page).is_none() && page.cloud_box.settings_error.is_some()
+        }));
+    }
+
+    #[gpui::test]
+    fn whose_account_it_is_is_not_kept(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        let page = open(&store, cx);
+        let provider = json!({
+            "id": "instabox", "label": "Instabox", "state": "connected",
+            "accountLabel": "Sam", "accountEmail": "sam@example.com", "orgId": "org-1",
+        });
+        page.update(cx, |page, _| {
+            page.cloud_box.providers = Some(vec![serde_json::from_value(provider).unwrap()]);
+            page.cloud_box.keep();
+        });
+        let known: ProjectCloudBoxState = last_answer(PAGE, None, &known_key("P1")).unwrap();
+        let kept = json!(known.providers.unwrap()[0]);
+        assert_eq!(kept["label"], "Instabox");
+        assert_eq!(kept["state"], "connected");
+        for private in ["accountLabel", "accountEmail", "orgId"] {
+            assert!(kept.get(private).is_none(), "{private} is kept");
+        }
+    }
+
+    #[gpui::test]
+    fn known_snapshots_make_way_when_they_cannot_be_read(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let answer_snapshots = |result: Result<Value, String>, cx: &mut TestAppContext| {
+            let (_, reply) = host.borrow_mut().asked.remove(1);
+            cx.update(|cx| reply(result, cx));
+            cx.run_until_parked();
+            host.borrow_mut().asked.clear();
+        };
+        let _first = open(&store, cx);
+        answer_snapshots(Ok(json!({ "snapshots": [] })), cx);
+
+        let page = open(&store, cx);
+        assert!(page.read_with(cx, |page, _| {
+            page.cloud_box.snapshots.is_some() && !page.cloud_box.own_snapshots
+        }));
+        answer_snapshots(Err("no answer".to_string()), cx);
+        assert!(page.read_with(cx, |page, _| page.cloud_box.snapshots.is_none()));
+    }
+
+    #[gpui::test]
+    fn the_answer_to_an_earlier_look_does_not_count(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        let one_look = host.borrow().asked.len();
+        for project in ["P2", "P1"] {
+            page.update(cx, |page, cx| page.load_cloud_box(project, cx));
+        }
+        answer(&host, 0, Ok(json!({ "size": "old" })), cx);
+        assert!(page.read_with(cx, |page, _| !page.cloud_box.may_change()));
+        answer(&host, 2 * one_look - 1, Ok(json!({ "size": "new" })), cx);
+        assert!(page.read_with(cx, |page, _| {
+            let size = page
+                .cloud_box
+                .settings
+                .as_ref()
+                .and_then(|now| now.size.clone());
+            page.cloud_box.may_change() && size.as_deref() == Some("new")
+        }));
+    }
 }

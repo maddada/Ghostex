@@ -128,10 +128,10 @@ fn the_kept_one_year_answer_is_held_until_this_visit_read_it(cx: &mut TestAppCon
     answer(&host, Ok(accounts("ready")), cx);
     answer(&host, Ok(accounts("ready")), cx);
     page.update(cx, |page, cx| page.read_year(cx));
-    assert!(page.read_with(cx, |page, _| page.year.held()));
+    assert!(page.read_with(cx, |page, cx| page.year.held(cx).locked()));
     answer(&host, Err("no answer".into()), cx);
-    page.read_with(cx, |page, _| {
-        assert!(page.year.held());
+    page.read_with(cx, |page, cx| {
+        assert!(page.year.held(cx).locked());
         assert_eq!(page.year.unread_reason().as_deref(), Some("no answer"));
     });
 
@@ -139,8 +139,8 @@ fn the_kept_one_year_answer_is_held_until_this_visit_read_it(cx: &mut TestAppCon
         page.ask_year(json!({ "operation": "longTokenWizard" }), cx)
     });
     answer(&host, Ok(json!({ "accounts": [], "computers": [] })), cx);
-    page.read_with(cx, |page, _| {
-        assert!(!page.year.held());
+    page.read_with(cx, |page, cx| {
+        assert!(!page.year.held(cx).locked());
         assert_eq!(page.year.unread_reason(), None);
     });
 }

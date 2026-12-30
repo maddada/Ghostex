@@ -1,7 +1,7 @@
 //! What the Cloud Boxes part of the page (Instabox, Boat, and the debug-only Local provider)
 //! reads from gxserver's `/api/cloudBoxes`, and the reads themselves. The shapes are
 //! `ghostex_gx_protocol::cloud_box`; a read that fails keeps the last answer and shows the error.
-use super::super::super::fields::{ListItemStatus, OpenMenu};
+use super::super::super::fields::{ListItemStatus, Off, OpenMenu, Wait};
 use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use super::rows::Line;
@@ -17,6 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 pub(super) const CLOUD_BOXES_ROUTE: &str = ghostex_gx_protocol::cloud_box::CLOUD_BOXES_ROUTE;
+/// The names of `/api/agentbox`'s two reads in [`CloudState::held`].
+pub(super) const AGENTBOX_STATUS: &str = "agentbox status";
+pub(super) const AGENTBOX_BOXES: &str = "agentbox list";
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// While a sign-in waits for the browser or a box is on its way, the page re-reads this often.
 const MOVING_INTERVAL: Duration = Duration::from_secs(3);
@@ -49,6 +52,7 @@ pub(super) struct CloudState {
     pub(super) boxes_error: Option<String>,
     /// The boxes agents run commands on.
     pub(super) run_boxes: Option<Vec<CloudRunBox>>,
+    pub(super) runs_error: Option<String>,
     /// The boxes that are asleep show under their fold.
     pub(super) asleep_open: bool,
     pub(super) logins: Option<Vec<CloudAgentLogin>>,
@@ -75,6 +79,13 @@ pub(super) struct CloudState {
     pub(super) more_menu: Option<OpenMenu>,
     /// Reads in flight, by action.
     pub(super) loading: HashSet<&'static str>,
+    /// Those of them that a change made here has overtaken: their answer can be from before it, so
+    /// it isn't used and another read follows.
+    pub(super) overtaken: HashSet<&'static str>,
+    /// The reads that answered on this visit, by name, and whether one of each worked.
+    pub(super) heard: HashMap<&'static str, bool>,
+    /// Since when this visit waits for them.
+    pub(super) wait: Wait,
     /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
     pub(super) unanswered: HashSet<&'static str>,
     /// A deep link's section, kept until the page is drawn.
@@ -135,6 +146,34 @@ impl CloudState {
             Some(MOVING_INTERVAL)
         } else {
             awake().then_some(AWAKE_INTERVAL)
+        }
+    }
+
+    /// Notes that this visit's own `read` answered.
+    pub(super) fn note_answer(&mut self, read: &'static str, worked: bool) {
+        *self.heard.entry(read).or_default() |= worked;
+    }
+
+    /// Why what the page shows of `read` can't be used yet: an earlier visit knew it, and this
+    /// one's own read is still out or failed. A button says it as the reason it is off.
+    pub(super) fn held(&self, read: &'static str) -> Option<&'static str> {
+        match self.heard.get(read) {
+            Some(true) => None,
+            Some(false) => Some("Last check failed"),
+            None => Some("Checking…"),
+        }
+    }
+
+    /// Whether what acts on `read` is off, as [`Self::held`] says why.
+    pub(super) fn off(&self, read: &'static str, cx: &App) -> Off {
+        let heard = self.heard.get(read).copied();
+        (self.wait).off(heard == Some(true), heard == Some(false), cx)
+    }
+
+    /// A change made here is done: `read`, if it is out, is from before it.
+    pub(super) fn overtake(&mut self, read: &'static str) {
+        if self.loading.contains(read) {
+            self.overtaken.insert(read);
         }
     }
 
@@ -236,13 +275,39 @@ impl CloudBoxesTab {
             action,
             params,
             READ_TIMEOUT,
-            move |page, result, _cx| {
+            move |page, result, cx| {
                 page.cloud.loading.remove(action);
+                if page.cloud.overtaken.remove(action) {
+                    page.read_again(action, cx);
+                    return;
+                }
                 page.cloud.unanswered.remove(action);
-                apply(&mut page.cloud, parse(result));
+                let result = parse(result);
+                page.cloud.note_answer(action, result.is_ok());
+                apply(&mut page.cloud, result);
             },
             cx,
         );
+    }
+
+    fn read_again(&mut self, read: &'static str, cx: &mut Context<Self>) {
+        match read {
+            "providers" | "sizes" => self.load_cloud_providers(cx),
+            "runLimit" => self.load_cloud_limit(cx),
+            "spend" => self.load_cloud_spend(false, cx),
+            "list" => self.load_cloud_boxes(false, cx),
+            "runs" => self.load_run_boxes(cx),
+            "agentLogins" => self.load_cloud_logins(cx),
+            _ => {}
+        }
+    }
+
+    /// Reads what a change made here has changed, after the read that may be out already.
+    pub(super) fn read_after_change(&mut self, read: &'static str, cx: &mut Context<Self>) {
+        self.cloud.overtake(read);
+        if !self.cloud.loading.contains(read) {
+            self.read_again(read, cx);
+        }
     }
 
     pub(super) fn load_cloud_providers(&mut self, cx: &mut Context<Self>) {

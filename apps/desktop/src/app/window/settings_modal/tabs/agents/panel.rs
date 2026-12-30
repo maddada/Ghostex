@@ -139,6 +139,9 @@ impl AgentsTab {
         mode: String,
         cx: &mut Context<Self>,
     ) {
+        let Some(agent) = self.row_to_save(&agent.agent_id, cx) else {
+            return;
+        };
         self.pending_modes
             .insert(agent.agent_id.clone(), mode.clone());
         self.settle_after_write(vec![agent.agent_id.clone()], cx);
@@ -156,15 +159,20 @@ impl AgentsTab {
         cx.notify();
     }
 
-    /// Saves a changed name, command or "Works like" type, keeping the permission mode.
+    /// Saves a changed name, command or "Works like" type, keeping the permission mode. False when
+    /// the list of this visit isn't there yet, so nothing was sent.
     fn save_agent_fields(
         &mut self,
-        agent: &AgentButton,
+        agent_id: &str,
         name: Option<String>,
         command: Option<String>,
         icon: Option<String>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        // A text box still holds the row it was made with, so the others are read here.
+        let Some(agent) = self.row_to_save(agent_id, cx) else {
+            return false;
+        };
         let mut message = json!({
             "agentId": agent.agent_id,
             "command": command.or_else(|| agent.command.clone()).unwrap_or_default(),
@@ -176,11 +184,16 @@ impl AgentsTab {
         }
         self.post(message, cx);
         cx.notify();
+        true
     }
 
-    /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again: its
-    /// row, off if it is off now, and its place in the list (app/delayed_send/deleted_agent.rs).
+    /// Deletes one of the user's own agents. `restore` is what the notice's Undo saves again, its
+    /// row and off if it is off now; `order` says beside whom it stood
+    /// (app/delayed_send/deleted_agent.rs).
     fn delete_agent(&mut self, agent: &AgentButton, cx: &mut Context<Self>) {
+        let Some(agent) = self.row_to_save(&agent.agent_id, cx) else {
+            return;
+        };
         let mut row = json!({
             "acceptAllMode": agent.accept_all_mode.as_deref().unwrap_or("inherit"),
             "agentId": agent.agent_id,
@@ -199,14 +212,12 @@ impl AgentsTab {
                 "type": "setSidebarAgentsEnabled",
             }));
         }
-        if let Some(roster) = &self.roster {
-            let order: Vec<&str> = roster.iter().map(|agent| agent.agent_id.as_str()).collect();
-            restore.push(json!({ "agentIds": order, "type": "syncSidebarAgentOrder" }));
-        }
+        let order = self.order_now(cx);
         self.post(
             json!({
                 "agentId": agent.agent_id,
                 "name": agent.name,
+                "order": order,
                 "restore": restore,
                 "type": "deleteSidebarAgent",
             }),
@@ -352,8 +363,9 @@ impl AgentsTab {
         // Name, Works like and Command: a custom agent is made of them; a built-in one's are for
         // power users.
         let mut start: Vec<AnyElement> = Vec::new();
+        let waits = self.list_waits();
         if agent.enabled {
-            let name_agent = agent.clone();
+            let name_agent = agent_id.clone();
             let name_input = self.inline_input(
                 p,
                 SharedString::from(format!("agent-name-{agent_id}")),
@@ -396,7 +408,7 @@ impl AgentsTab {
                     label: default.name.clone(),
                     icon: Some(default.icon.clone()),
                 }));
-                let works_agent = agent.clone();
+                let works_agent = agent_id.clone();
                 let works_like = self.dropdown(
                     p,
                     SharedString::from(format!("agent-works-like-{agent_id}")),
@@ -405,8 +417,8 @@ impl AgentsTab {
                     "",
                     true,
                     Some(SELECT_WIDTH),
-                    false,
-                    None,
+                    waits.is_some(),
+                    waits.clone(),
                     move |page, value, _window, cx| {
                         page.save_agent_fields(&works_agent, None, None, Some(value), cx);
                     },
@@ -424,7 +436,7 @@ impl AgentsTab {
                     cx,
                 ));
             }
-            let command_agent = agent.clone();
+            let command_agent = agent_id.clone();
             let antigravity = auto_permission_family(&agent.agent_id, agent.icon.as_deref())
                 == Some("antigravity");
             let dot_palette = *p;
@@ -811,14 +823,19 @@ impl AgentsTab {
         agent: &AgentButton,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Each row is made of the whole agent.
+        let known = self.list_is_current();
         let duplicate = agent.clone();
-        let mut rows = vec![MenuRow::action_in(
-            "Duplicate as your own agent",
-            move |page: &mut Self, window, cx| {
-                page.close_agent(cx);
-                page.open_editor_from(&duplicate, window, cx);
-            },
-        )];
+        let mut rows = vec![
+            MenuRow::action_in(
+                "Duplicate as your own agent",
+                move |page: &mut Self, window, cx| {
+                    page.close_agent(cx);
+                    page.open_editor_from(&duplicate, window, cx);
+                },
+            )
+            .enabled(known),
+        ];
         let customized = agent
             .default_name
             .as_ref()
@@ -829,10 +846,12 @@ impl AgentsTab {
             || agent.accept_all_mode.is_some();
         if agent.enabled && agent.is_default && customized {
             let reset = agent.clone();
-            rows.push(MenuRow::action(
-                "Reset to defaults",
-                move |page: &mut Self, cx| page.reset_agent(&reset, cx),
-            ));
+            rows.push(
+                MenuRow::action("Reset to defaults", move |page: &mut Self, cx| {
+                    page.reset_agent(&reset, cx)
+                })
+                .enabled(known),
+            );
         }
         if !agent.is_default {
             let deleted = agent.clone();
@@ -842,6 +861,7 @@ impl AgentsTab {
                     page.close_agent(cx);
                 })
                 .destructive()
+                .enabled(known)
                 .group(),
             );
         }

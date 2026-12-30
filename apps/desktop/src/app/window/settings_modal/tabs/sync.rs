@@ -9,9 +9,9 @@
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, keep_answer, last_answer,
-    reset_key, setting_row, settings_button, settings_list_item, settings_section, short_id,
-    static_note, switch_control, toggle_field_with,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, keep_answer,
+    last_answer, reset_key, setting_row, settings_button, settings_list_item, settings_section,
+    short_id, static_note, switch_control, toggle_field_with,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -59,6 +59,10 @@ pub(crate) struct SyncTab {
     status: Option<Value>,
     /// The calls so far: an answer to an older one is out of date and changes nothing.
     calls: u64,
+    /// `status` is this visit's own answer.
+    own_answer: bool,
+    /// Since when the page waits for a read; never begun while a change is under way.
+    wait: Wait,
     newest: Newest,
     /// Switches the user turned on before it was known whether there is a main computer: they wait
     /// for the newest call's answer ([`Self::turn_on_switches`]).
@@ -90,7 +94,14 @@ impl SyncTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Sync;
             if active && !page.was_active {
+                page.own_answer = false;
                 page.reload(cx);
+                page.wait = Wait::begin(cx);
+            }
+            if !active && page.was_active {
+                // What was pressed and still waits for an answer ends with the visit.
+                page.turn_on_once_read.clear();
+                page.turn_on.end();
             }
             page.was_active = active;
             cx.notify();
@@ -115,6 +126,8 @@ impl SyncTab {
             fields: FieldStates::default(),
             status: last_answer(PAGE, None, "status"),
             calls: 0,
+            own_answer: false,
+            wait: Wait::begin(cx),
             newest: Newest::OnItsWay,
             turn_on_once_read: Vec::new(),
             error: None,
@@ -134,6 +147,15 @@ impl SyncTab {
         self.store.read(cx).request().gxserver_rpc_available
     }
 
+    /// The lists' buttons wait: for an answer on its way, or since this visit has none yet. What an
+    /// earlier visit read is only drawn, also when this one's read failed.
+    fn waits(&self, cx: &App) -> Off {
+        let available = self.rpc_available(cx);
+        let answered = self.own_answer && !self.loading && available;
+        let failed = self.newest == Newest::Failed || !available;
+        self.wait.off(answered, failed, cx)
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.call(READ_PATH, json!({}), cx);
     }
@@ -144,12 +166,18 @@ impl SyncTab {
         let call = self.calls;
         if !self.rpc_available(cx) {
             self.newest = Newest::Failed;
+            self.loading = false;
             self.turn_on_once_read.clear();
             self.error = Some("Ghostex's background service is not reachable.".to_string());
             cx.notify();
             return;
         }
         self.newest = Newest::OnItsWay;
+        if path != READ_PATH {
+            self.wait = Wait::default();
+        } else if self.own_answer && !self.loading {
+            self.wait = Wait::begin(cx);
+        }
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
@@ -173,22 +201,25 @@ impl SyncTab {
                         }
                         return;
                     }
-                    page.loading = false;
                     match result {
                         Ok(result) if result.get("computers").is_some() => {
                             remember_followed_settings(&result, cx);
                             keep_answer(PAGE, None, "status", result.clone());
                             page.status = Some(result);
                             page.newest = Newest::Good;
+                            page.loading = false;
+                            page.own_answer = true;
                             page.error = None;
                             let waiting = std::mem::take(&mut page.turn_on_once_read);
                             if !waiting.is_empty() {
                                 page.turn_on_switches(waiting, cx);
                             }
                         }
+                        // A change is under way until the read after it.
                         Ok(_) => page.reload(cx),
                         Err(error) => {
                             page.newest = Newest::Failed;
+                            page.loading = false;
                             page.turn_on_once_read.clear();
                             page.error = Some(error);
                         }
@@ -328,7 +359,7 @@ impl SyncTab {
         let current = primary
             .map(|primary| text(primary, "serverId"))
             .unwrap_or_default();
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let select = computer_dropdown(
             p,
             "sync-primary-computer",
@@ -404,7 +435,7 @@ impl SyncTab {
     fn computers(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let status = self.status.clone()?;
         let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         for computer in list(&status, "computers") {
             let server_id = text(&computer, "serverId");
@@ -497,7 +528,7 @@ impl SyncTab {
     fn changes(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
         let status = self.status.clone()?;
         let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         for note in list(&status, "notes").into_iter().take(10) {
             let id = text(&note, "id");
@@ -510,7 +541,7 @@ impl SyncTab {
                 if undone { "Undone" } else { "Undo" },
                 None,
                 ButtonVariant::Outline,
-                disabled || undone,
+                disabled.or(undone),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.call("/api/undoSettingsSyncChange", json!({ "id": undo_id }), cx)
@@ -605,17 +636,15 @@ impl Render for SyncTab {
             )));
             return settings_page(&self.store, SettingsTabId::Sync, &p, blocks, cx);
         }
+        // The visit's first read doesn't lock Refresh before it takes long.
+        let reading = self.loading && self.waits(cx).dimmed();
         let refresh = settings_button(
             &p,
             "sync-reload",
-            if self.loading {
-                "Reading…"
-            } else {
-                "Refresh"
-            },
+            if reading { "Reading…" } else { "Refresh" },
             Some("modals/settings/refresh.svg"),
             ButtonVariant::Outline,
-            self.loading || !self.rpc_available(cx),
+            reading || !self.rpc_available(cx),
             None,
             |page: &mut Self, _window, cx| page.reload(cx),
             cx,
@@ -827,6 +856,8 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Host {
         pub(crate) asked: Vec<(String, GxserverRpcReply)>,
+        /// What every question was asked with, the answered ones too.
+        pub(crate) sent: Vec<Value>,
         pub(crate) saved: Vec<Value>,
         pub(crate) told: Vec<String>,
     }
@@ -836,7 +867,13 @@ pub(crate) mod tests {
         let host = Rc::new(RefCell::new(Host::default()));
         let seen = host.clone();
         let commands: SettingsModalHost = Rc::new(move |command, _| match command {
-            SettingsModalCommand::GxserverRpc { path, reply, .. } => {
+            SettingsModalCommand::GxserverRpc {
+                path,
+                params,
+                reply,
+                ..
+            } => {
+                seen.borrow_mut().sent.push(params);
                 seen.borrow_mut().asked.push((path, reply));
             }
             SettingsModalCommand::SavePatch { patch, .. } => {
@@ -934,6 +971,127 @@ pub(crate) mod tests {
         answer(&host, Ok(main), cx);
         assert_eq!(host.borrow().saved, Vec::<Value>::new());
         assert_eq!(host.borrow().asked[0].0, "/api/previewSettingsSync");
+    }
+
+    /// Presses a switch on Sync, leaves the page, then answers what was asked last.
+    fn press_and_leave(
+        first: Option<Value>,
+        then: Value,
+        cx: &mut TestAppContext,
+    ) -> Rc<RefCell<Host>> {
+        let (store, host) = settings(cx);
+        let show = |tab, cx: &mut TestAppContext| {
+            store.update(cx, |store, cx| store.set_active_tab(tab, cx));
+            cx.run_until_parked();
+        };
+        show(SettingsTabId::Sync, cx);
+        host.borrow_mut().asked.clear();
+        let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store.clone(), cx)));
+        cx.run_until_parked();
+        if let Some(first) = first {
+            answer(&host, Ok(first), cx);
+        }
+        turn_on(&page, &["syncAppearance"], cx);
+        let (_, reply) = host.borrow_mut().asked.pop().unwrap();
+        show(SettingsTabId::Secrets, cx);
+        host.borrow_mut().asked.clear();
+        cx.update(|cx| reply(Ok(then), cx));
+        cx.run_until_parked();
+        host
+    }
+
+    #[gpui::test]
+    fn leaving_the_page_ends_a_switch_that_still_waits(cx: &mut TestAppContext) {
+        let host = press_and_leave(None, no_main(), cx);
+        assert_eq!(host.borrow().saved, Vec::<Value>::new());
+
+        // The same for the question: nothing would change, so it would have been saved at once.
+        let nothing = json!({ "main": { "known": true }, "categories": [] });
+        let host = press_and_leave(Some(main()), nothing, cx);
+        let asked = &host.borrow().asked;
+        assert!(asked.iter().all(|ask| ask.0 != "/api/turnOnSettingsSync"));
+    }
+
+    #[gpui::test]
+    fn known_lists_wait_until_a_read_works(cx: &mut TestAppContext) {
+        let (page, host) = open(cx);
+        let waits =
+            |cx: &mut TestAppContext| page.read_with(cx, |page, cx| page.waits(cx).locked());
+        assert!(waits(cx));
+        answer(&host, Err("no answer".to_string()), cx);
+        assert!(waits(cx));
+        page.update(cx, |page, cx| page.reload(cx));
+        answer(&host, Ok(no_main()), cx);
+        assert!(!waits(cx));
+        // A later read that fails leaves this visit's own list usable.
+        page.update(cx, |page, cx| page.reload(cx));
+        answer(&host, Err("no answer".to_string()), cx);
+        assert!(!waits(cx));
+    }
+
+    /// The list of computers alone, so a sweep of clicks finds only its buttons.
+    struct Computers(Entity<SyncTab>);
+
+    impl Render for Computers {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |page, cx| {
+                let p = page.store.read(cx).palette();
+                div().w(px(480.0)).children(page.computers(&p, cx))
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_before_the_first_answer_sends_nothing(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let known = json!({
+            "computers": [
+                { "serverId": "a", "name": "Atlas", "thisComputer": true },
+                { "serverId": "b", "name": "Beta", "connected": true },
+            ],
+            "primary": null,
+        });
+        keep_answer(PAGE, None, "status", known.clone());
+        let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store, cx)));
+        let shown = page.clone();
+        let (_view, cx) = cx.add_window_view(|_, cx| {
+            cx.observe(&shown, |_, _, cx| cx.notify()).detach();
+            Computers(shown)
+        });
+        cx.run_until_parked();
+        let press_everything = |cx: &mut gpui::VisualTestContext| {
+            for y in (0..260).step_by(12) {
+                for x in (0..480).step_by(24) {
+                    let at = gpui::point(px(x as f32), px(y as f32));
+                    cx.simulate_click(at, gpui::Modifiers::default());
+                }
+            }
+            for key in ["enter", "space"] {
+                cx.update(|window, cx| window.focus_next(cx));
+                cx.simulate_keystrokes(key);
+            }
+        };
+        let sent = |host: &Rc<RefCell<Host>>| {
+            let asked: Vec<String> = host
+                .borrow()
+                .asked
+                .iter()
+                .map(|ask| ask.0.clone())
+                .collect();
+            asked
+        };
+        let waits = page.read_with(cx, |page, cx| page.waits(cx));
+        assert_eq!(waits, Off::Waits);
+        press_everything(cx);
+        assert_eq!(sent(&host), [READ_PATH]);
+
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|_, cx| reply(Ok(known), cx));
+        cx.run_until_parked();
+        assert_eq!(sent(&host), Vec::<String>::new());
+        press_everything(cx);
+        assert_eq!(sent(&host), ["/api/removeSettingsSyncComputer"]);
     }
 
     #[gpui::test]

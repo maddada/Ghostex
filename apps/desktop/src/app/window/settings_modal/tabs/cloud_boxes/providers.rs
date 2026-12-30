@@ -2,17 +2,18 @@
 //! steps it needs (Set Up for Docker, Log In and Prepare for a cloud, Check for a registered
 //! server), and the Add Server form that registers your own server over SSH.
 use super::super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, settings_button, settings_section,
+    ButtonVariant, FieldStates, ListItemStatus, Off, settings_button, settings_section,
     settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
+use super::cloud_state::AGENTBOX_STATUS;
 use super::model::{
     ProviderKind, ProviderRow, StatusSummary, provider_rows, valid_alias, valid_ssh_target,
 };
 use super::{CloudBoxesTab, info_row};
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div,
-    px,
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -86,6 +87,23 @@ fn provider_tooltip(row: &ProviderRow, extra: Option<String>) -> String {
 }
 
 impl CloudBoxesTab {
+    /// Whether agentbox's steps are off, and why.
+    pub(super) fn agentbox_blocked(
+        &self,
+        summary: &StatusSummary,
+        cx: &App,
+    ) -> (Off, Option<SharedString>) {
+        if summary.installed == Some(false) {
+            (Off::Yes, Some("Install agentbox first.".into()))
+        } else if !self.rpc_available(cx) {
+            let why = "Ghostex could not reach its server on this computer.";
+            (Off::Yes, Some(why.into()))
+        } else {
+            let why = self.cloud.held(AGENTBOX_STATUS).map(SharedString::from);
+            (self.cloud.off(AGENTBOX_STATUS, cx), why)
+        }
+    }
+
     pub(super) fn providers_section(
         &mut self,
         p: &SettingsPalette,
@@ -96,13 +114,7 @@ impl CloudBoxesTab {
     ) -> Option<AnyElement> {
         let rows = provider_rows(self.status.as_ref());
         // Steps need agentbox; until it is installed every button says so.
-        let blocked: Option<SharedString> = match summary.installed {
-            Some(false) => Some("Install agentbox first.".into()),
-            _ if !self.rpc_available(cx) => {
-                Some("Ghostex could not reach its server on this computer.".into())
-            }
-            _ => None,
-        };
+        let blocked = self.agentbox_blocked(summary, cx);
         let mut elements: Vec<AnyElement> = Vec::new();
         for row in &rows {
             let key = match row.kind {
@@ -116,7 +128,7 @@ impl CloudBoxesTab {
             }
             elements.push(self.provider_row(p, row, summary, blocked.clone(), cx));
             if row.kind == ProviderKind::RemoteDockerSetup && self.adding_server {
-                elements.push(self.server_form(p, blocked.is_some(), window, cx));
+                elements.push(self.server_form(p, blocked.0, window, cx));
             }
         }
         settings_section(
@@ -134,7 +146,7 @@ impl CloudBoxesTab {
         p: &SettingsPalette,
         row: &ProviderRow,
         summary: &StatusSummary,
-        blocked: Option<SharedString>,
+        (off, blocked): (Off, Option<SharedString>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (dot, state, extra) = provider_state(row, summary);
@@ -146,7 +158,6 @@ impl CloudBoxesTab {
         } else {
             ButtonVariant::Outline
         };
-        let disabled = blocked.is_some();
         let id = row.id.clone();
         let mut controls: Vec<AnyElement> = Vec::new();
         match row.kind {
@@ -157,7 +168,7 @@ impl CloudBoxesTab {
                     "Set Up",
                     Some(ICON_DOWNLOAD),
                     variant,
-                    disabled,
+                    off,
                     blocked.clone(),
                     move |page: &mut Self, _window, cx| {
                         page.run_terminal_command("setup", &[("provider", "docker")], cx)
@@ -177,7 +188,7 @@ impl CloudBoxesTab {
                     } else {
                         ButtonVariant::Outline
                     },
-                    disabled,
+                    off,
                     blocked.clone(),
                     move |page: &mut Self, _window, cx| {
                         page.run_terminal_command("login", &[("provider", login_id.as_str())], cx)
@@ -192,7 +203,7 @@ impl CloudBoxesTab {
                     "Prepare",
                     Some(ICON_BOX),
                     variant,
-                    disabled || needs_login,
+                    off.or(needs_login),
                     Some(blocked.clone().unwrap_or_else(|| "Log in first.".into())),
                     move |page: &mut Self, _window, cx| {
                         page.run_terminal_command(
@@ -212,7 +223,7 @@ impl CloudBoxesTab {
                     "Check",
                     Some(ICON_TERMINAL),
                     variant,
-                    disabled,
+                    off,
                     blocked.clone(),
                     move |page: &mut Self, _window, cx| {
                         page.run_terminal_command(
@@ -232,7 +243,7 @@ impl CloudBoxesTab {
                         "Add Server",
                         Some(ICON_PLUS),
                         ButtonVariant::Outline,
-                        disabled,
+                        off,
                         blocked.clone(),
                         |page: &mut Self, _window, cx| {
                             page.adding_server = true;
@@ -265,7 +276,7 @@ impl CloudBoxesTab {
     fn server_form(
         &mut self,
         p: &SettingsPalette,
-        blocked: bool,
+        blocked: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -336,8 +347,8 @@ impl CloudBoxesTab {
             "Add",
             Some(ICON_PLUS),
             ButtonVariant::Outline,
-            blocked || !alias_ok || !ssh_ok,
-            Some(if blocked {
+            blocked.or(!alias_ok || !ssh_ok),
+            Some(if blocked.locked() {
                 "Install agentbox first.".into()
             } else {
                 "Fill in a name and how SSH reaches the server.".into()

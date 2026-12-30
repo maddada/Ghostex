@@ -855,6 +855,16 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
         .parse::<f32>()
         .unwrap_or(base_height);
+    // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
+    // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
+    let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
+    settings_f1::prepare(&state, app_asked);
+    if settings_sync::gxserver_rpc_available()
+        && app_asked
+        && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
+    {
+        super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
+    }
     let (window, view) = super::open_settings_dialog_window(
         width,
         height,

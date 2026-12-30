@@ -4,10 +4,10 @@
 //! tabs/extensions/custom-view-cards.tsx (deleted 2026-10-01), sortable by drag).
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, ReorderOptions, SizedButtonSize, SizedButtonVariant, icon, is_long_value,
-    reorder_handle, reorder_options, reorder_order, reorder_row, settings_button,
-    settings_list_item, settings_section, settings_sized_button, settings_square_button,
-    short_version, small_switch_control, tooltip_text,
+    ButtonVariant, ReorderOptions, RoomSide, SizedButtonSize, SizedButtonVariant, icon,
+    is_long_value, reorder_handle, reorder_options, reorder_order, reorder_row, room_for,
+    settings_button, settings_list_item, settings_section, settings_sized_button,
+    settings_square_button, short_version, small_switch_control, tooltip_text,
 };
 use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
@@ -621,6 +621,7 @@ impl ExtensionsTab {
             let description = div()
                 .child(ghostex_i18n::tr("Extensions you installed, and Collab, which Ghostex downloads when you turn it on."))
                 .into_any_element();
+            let description = self.said_or_unread(p, description, cx);
             return plain_section(p, "", description, Some(from_folder), body);
         }
         let title = if self.store.read(cx).is_searching() {
@@ -628,7 +629,83 @@ impl ExtensionsTab {
         } else {
             ""
         };
+        let description = self.said_or_unread(p, description, cx);
         plain_section(p, title, description, None, body)
+    }
+
+    fn try_again_button(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        settings_sized_button(
+            p,
+            "extensions-try-again",
+            "Try again",
+            Some("modals/settings/refresh.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            if self.browser.catalog.is_some() {
+                SizedButtonSize::Xs
+            } else {
+                SizedButtonSize::Sm
+            },
+            self.browser.reading_again(),
+            None,
+            |page: &mut Self, _window, cx| page.try_again(cx),
+            cx,
+        )
+    }
+
+    /// What went wrong with something that was pressed here, or without any cards why there are
+    /// none.
+    pub(super) fn render_error(&self, p: &SettingsPalette) -> Option<AnyElement> {
+        let unread = (self.browser.read_error()).filter(|_| self.browser.catalog.is_none());
+        let error = self.browser.error.as_ref().or(unread)?;
+        Some(error_banner(p, error.clone()))
+    }
+
+    /// Why the cards couldn't be read again, in one line with Try again beside it; all of it in
+    /// the tooltip. `None` while they could, or when there are no cards.
+    pub(super) fn render_unread_line(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.browser.catalog.as_ref()?;
+        let error = self.browser.read_error()?.clone();
+        let error = SharedString::from(crate::app::screenshot_mode::masked_string(error));
+        let words = div()
+            .id("extensions-unread")
+            .min_w_0()
+            .truncate()
+            .text_color(hsla(p.destructive))
+            .tooltip(tooltip_text(error.clone()))
+            .child(tr_text(error));
+        // Higher than a line of text, but the line doesn't get higher by it.
+        let button = div()
+            .flex_shrink_0()
+            .my(px(-4.0))
+            .child(self.try_again_button(p, cx));
+        let line = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.0))
+            .child(words)
+            .child(button);
+        Some(line.into_any_element())
+    }
+
+    /// The grey line `said` that stands above the cards anyway, and in its room why they couldn't
+    /// be read again: that comes late and mustn't move them.
+    pub(super) fn said_or_unread(
+        &self,
+        p: &SettingsPalette,
+        said: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(unread) = self.render_unread_line(p, cx) else {
+            return said;
+        };
+        let said = div().w_full().min_w_0().child(said).into_any_element();
+        room_for(RoomSide::Start, Some(unread), vec![said]).into_any_element()
     }
 
     fn render_store_list(
@@ -638,9 +715,7 @@ impl ExtensionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut children: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.browser.error.clone() {
-            children.push(error_banner(p, error));
-        }
+        children.extend(self.render_error(p));
         children.extend(self.render_download_failure(p, cx));
         if self.browser.loading && self.browser.catalog.is_none() {
             children.push(empty_state(
@@ -650,22 +725,11 @@ impl ExtensionsTab {
                 "Reading the installed registry and extension catalog.",
                 None,
             ));
-        } else if let (Some(error), None) =
-            (self.browser.error.clone(), self.browser.catalog.as_ref())
-        {
-            let retry = settings_sized_button(
-                p,
-                "extensions-try-again",
-                "Try again",
-                Some("modals/settings/refresh.svg"),
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| page.load_browser(cx),
-                cx,
-            );
+        } else if let (Some(error), None) = (
+            self.browser.read_error().cloned(),
+            self.browser.catalog.as_ref(),
+        ) {
+            let retry = self.try_again_button(p, cx);
             children.push(empty_state(
                 p,
                 "modals/settings/puzzle.svg",
@@ -766,7 +830,7 @@ impl ExtensionsTab {
     ) -> AnyElement {
         let id = extension.id();
         let title = extension.title();
-        let pending = self.browser.pending.contains(&id);
+        let pending = self.browser.locked(&id);
         let key = extension_view_scope_key(&id);
         let icon_bytes = self.extension_icon(&id, &extension.icon(), cx);
         let has_source = self.has_transport(cx) && !extension.icon().is_empty();

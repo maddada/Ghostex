@@ -111,6 +111,11 @@ pub(crate) struct Checks {
     tile_order: std::cell::RefCell<Vec<String>>,
     /// The map, or its empty tiles, was drawn since the page opened (network.rs `held_back`).
     map_stands: std::cell::Cell<bool>,
+    /// The computers on the map that only another one knows, by their key and name. Their tiles stay
+    /// when that one stops naming them or doesn't answer.
+    from_others: std::cell::RefCell<Vec<(String, String)>>,
+    /// One was removed since the page opened, so the map may get smaller.
+    removed: bool,
     /// Whether the list had warnings when it was first drawn. Later ones come at its end.
     warned: std::cell::Cell<Option<bool>>,
     /// Devices opened then and knew nothing yet; none once the page is drawn.
@@ -168,6 +173,19 @@ fn note_proven_keys(asked: &[Option<String>], reports: &[(String, Result<Value, 
             note_key(machine, &server, &key);
         }
     }
+}
+
+/// The reports as the page may remember them: a computer's proof of its key is noted when it comes
+/// in ([`note_proven_keys`]), and nothing draws it.
+fn without_proofs(
+    mut reports: Vec<(String, Result<Value, String>)>,
+) -> Vec<(String, Result<Value, String>)> {
+    for (_, report) in &mut reports {
+        if let Ok(Value::Object(report)) = report {
+            report.remove("computerKey");
+        }
+    }
+    reports
 }
 
 impl Checks {
@@ -252,7 +270,7 @@ impl GhostexGpuiApp {
             #[cfg(not(ghostex_web))]
             uses: last.uses.known(),
             sources: last.sources,
-            reports: last.reports,
+            reports: without_proofs(last.reports),
             trouble: last.trouble,
             ..Default::default()
         };
@@ -987,6 +1005,16 @@ fn drop_saved(c: &mut Checks, id: &str) {
         devices.retain(|row| row["kind"] != "computer" || row["machineId"] != id);
     }
 }
+/// Takes what is remembered of computers that aren't `saved` any more off the page.
+#[cfg(not(ghostex_web))]
+fn drop_forgotten(c: &mut Checks, saved: &[Value]) {
+    let known: Vec<String> = c.sources.iter().flatten().cloned().collect();
+    for id in known {
+        if !saved.iter().any(|one| one["id"] == id.as_str()) {
+            drop_saved(c, &id);
+        }
+    }
+}
 fn local_id(id: &str) -> bool {
     id == ghostex_gx_core::LOCAL_MACHINE_ID
 }
@@ -1272,6 +1300,8 @@ impl GhostexGpuiApp {
             self.native_sidebar.checks.open = true;
             // CDXC:RemoteMachines 2026-12-15 DECISION: the user picked "Hide checks until something is wrong" (Q1625): Devices shows the computers and their settings, checks them quietly when it opens, and shows Check now and the evidence only when a connection fails. The saved computers are read first so the graph draws at once.
             let checks = &mut self.native_sidebar.checks;
+            #[cfg(not(ghostex_web))]
+            drop_forgotten(checks, &removal::saved());
             // What it knew the last time is drawn at once, and checked right away.
             let known = !checks.reports.is_empty() && {
                 let there = computers(checks);

@@ -15,7 +15,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    FieldStates, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
+    FieldStates, Off, ROW_MIN_HEIGHT, ROW_PADDING_X, RowSpec, SizedButtonSize, SizedButtonVariant,
     setting_row, settings_icon, settings_list_item, settings_section, settings_select,
     settings_sized_button, settings_text_input, settings_text_input_with_disabled, switch_control,
     tooltip_text,
@@ -220,7 +220,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let id = account.id();
         let provider: &'static str = if account.provider() == "claude" {
             "claude"
@@ -587,7 +587,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -715,7 +715,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -755,7 +755,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let provider: &'static str = if account.provider() == "claude" {
@@ -819,7 +819,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1001,7 +1001,7 @@ impl AccountsTab {
                     &indicator_input,
                     None,
                     false,
-                    !self.client.read(cx).answered,
+                    self.client.read(cx).unread(cx),
                     window,
                     cx,
                 )))
@@ -1018,7 +1018,7 @@ impl AccountsTab {
         account: &Account,
         accounts: &[Account],
         draft: &EditorDraft,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1075,7 +1075,7 @@ impl AccountsTab {
                 None,
                 SizedButtonVariant::Outline,
                 SizedButtonSize::Default,
-                busy || target.is_empty(),
+                busy.or(target.is_empty()),
                 None,
                 move |page: &mut Self, _window, cx| {
                     if page.client.read(cx).busy {
@@ -1133,7 +1133,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         account: &Account,
-        busy: bool,
+        busy: Off,
         hide: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {

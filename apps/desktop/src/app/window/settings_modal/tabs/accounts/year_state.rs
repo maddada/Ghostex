@@ -1,7 +1,7 @@
 //! What gxserver says about one-year Claude sign-ins (`longTokenWizard…` of `/api/agentAccounts`),
 //! how the page asks for it, and what the user picked but hasn't started yet. The screens are in
 //! `year_sign_in.rs`.
-use super::super::super::fields::{keep_answer, last_answer};
+use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AccountsTab;
 use super::client::PAGE;
@@ -10,7 +10,7 @@ use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
 };
-use gpui::{AppContext as _, Context};
+use gpui::{App, AppContext as _, Context};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -44,6 +44,8 @@ pub(crate) struct YearSignIn {
     answered: bool,
     /// This visit has read it itself: what an earlier one read is only drawn.
     read: bool,
+    /// Since when it waits for that.
+    wait: Wait,
     read_at: Option<Instant>,
     /// Computers are asked in the background, so what they said is only in the second answer.
     reads: u32,
@@ -77,8 +79,9 @@ impl YearSignIn {
     }
 
     /// The page opened again. An answer that isn't read again so soon still counts.
-    pub(super) fn visit(&mut self) {
+    pub(super) fn visit(&mut self, cx: &Context<AccountsTab>) {
         self.read &= self.just_read();
+        self.wait = Wait::begin(cx);
     }
 
     fn just_read(&self) -> bool {
@@ -87,8 +90,9 @@ impl YearSignIn {
     }
 
     /// Nothing can be pressed: a change is being saved, or this visit hasn't read it yet.
-    pub(super) fn held(&self) -> bool {
-        self.changing || !self.read
+    pub(super) fn held(&self, cx: &App) -> Off {
+        let unread = self.wait.off(self.read, self.failed.is_some(), cx);
+        unread.or(self.changing)
     }
 
     /// Why this visit could not read it, for the places that still show an earlier answer.

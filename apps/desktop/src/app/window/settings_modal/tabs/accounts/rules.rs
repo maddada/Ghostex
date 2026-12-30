@@ -4,8 +4,8 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row, settings_open_row,
-    settings_section, settings_select, switch_control,
+    Off, OpenRow, ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, RowSpec, setting_row,
+    settings_open_row, settings_section, settings_select, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
@@ -53,7 +53,7 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let hide = self.hide_emails(cx);
         let policy = data.defaults(provider);
         let mut rows: Vec<AnyElement> =
@@ -86,7 +86,7 @@ impl AccountsTab {
         p: &SettingsPalette,
         provider: &'static str,
         data: &AccountsState,
-        busy: bool,
+        busy: Off,
         hide: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -132,7 +132,7 @@ impl AccountsTab {
         p: &SettingsPalette,
         provider: &'static str,
         data: &AccountsState,
-        busy: bool,
+        busy: Off,
         hide: bool,
         width: f32,
         window: &mut Window,
@@ -225,7 +225,7 @@ impl AccountsTab {
         p: &SettingsPalette,
         provider: &'static str,
         policy: &Value,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
@@ -320,7 +320,7 @@ impl AccountsTab {
         p: &SettingsPalette,
         provider: &'static str,
         policy: &Value,
-        busy: bool,
+        busy: Off,
         width: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -395,7 +395,7 @@ impl AccountsTab {
         if agents.is_empty() {
             return None;
         }
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let hide = self.hide_emails(cx);
         let control_width = if columns_fit(window) {
             TABLE_CONTROL_WIDE

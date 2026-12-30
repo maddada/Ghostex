@@ -19,7 +19,7 @@ mod views;
 use super::super::super::native_modal_kit::*;
 use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
-    FieldStates, HasMoreMenu, OpenMenu, SettingsPage, push_power_user_flags,
+    FieldStates, HasMoreMenu, OpenMenu, SettingsPage, Wait, push_power_user_flags,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page, settings_sub_page};
@@ -80,6 +80,12 @@ pub(crate) struct ProjectsTab {
     setup_files: HashMap<String, Option<SetupFile>>,
     /// The projects whose setup file was asked for since the page opened.
     setup_files_asked: HashSet<String>,
+    /// The projects whose setup file this visit read itself; Change starts from its command.
+    setup_files_read: HashSet<String>,
+    /// Since when the newest of those is waited for.
+    setup_files_wait: Wait,
+    /// Since when the page waits for its first answers.
+    wait: Wait,
     linear: linear_key::LinearKeys,
     leads: leads::ProjectLeads,
     cloud_box: cloud_box::ProjectCloudBoxState,
@@ -107,6 +113,9 @@ impl ProjectsTab {
             save_number: 0,
             setup_files: HashMap::new(),
             setup_files_asked: HashSet::new(),
+            setup_files_read: HashSet::new(),
+            setup_files_wait: Wait::default(),
+            wait: Wait::begin(cx),
             linear: linear_key::LinearKeys::last_known(),
             leads: leads::ProjectLeads::last_known(),
             cloud_box: Default::default(),

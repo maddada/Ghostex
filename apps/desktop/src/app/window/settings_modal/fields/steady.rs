@@ -1,21 +1,25 @@
 //! What keeps a Settings page still while its answers come in: the room of what is still to come
 //! ([`room_for`], [`unseen`]), quiet stand-ins of the same size ([`waiting_bar`],
 //! [`waiting_card`]), and the last answers of this run of the app ([`keep_answer`],
-//! [`last_answer`]), so a page that opens again starts with what it knew.
+//! [`last_answer`]), so a page that opens again starts with what it knew. What waits for this
+//! visit's own answer is locked at once and dimmed only when that takes long ([`Wait`], [`Off`]).
 //!
 //! CDXC:Settings 2026-12-29 DECISION:
 //! User, on the Agents page: "only thing for this one and other pages pls make sure if loading finishes stuff doesn't shift / i see big shift in the table here due to versions coming later". So nothing a Settings page has drawn moves when an answer arrives: its room is there from the first frame, the last known value stays until the new one replaces it in place, and what can't be measured ahead comes at the end of the page.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use gpui::{
-    AnyElement, App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _, Window, div, px,
+    AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
+    Window, div, px,
 };
 use gpui_component::h_flex;
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
+use web_time::Instant;
 
 /// Where a [`room_for`] puts what it shows when its room is larger.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -129,6 +133,101 @@ pub(crate) fn last_answer<T: Clone + 'static>(
     LAST_ANSWERS.with(|answers| answers.borrow().get(&key)?.downcast_ref::<T>().cloned())
 }
 
+/// How long a control that waits looks as always.
+pub(crate) const LATE_AFTER: Duration = Duration::from_millis(300);
+
+/// Whether a control is off. The shared controls take it, or a plain yes or no.
+///
+/// CDXC:Settings 2026-12-30 WHY: this visit's own answer is usually there before anyone can click, and a control dimmed for that moment only blinked. So one that waits for it is locked at once and dimmed when the answer takes longer than [`LATE_AFTER`]. One that is off for another reason (busy, not available) is dimmed from its first frame, or it would blink the other way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Off {
+    #[default]
+    No,
+    /// Locked, and drawn as always.
+    Waits,
+    /// Locked and dimmed.
+    Yes,
+}
+
+impl From<bool> for Off {
+    fn from(off: bool) -> Self {
+        if off { Self::Yes } else { Self::No }
+    }
+}
+
+impl Off {
+    /// Nothing can be done with the control.
+    pub(crate) fn locked(self) -> bool {
+        self != Self::No
+    }
+
+    /// It shows that.
+    pub(crate) fn dimmed(self) -> bool {
+        self == Self::Yes
+    }
+
+    pub(crate) fn waits(self) -> bool {
+        self == Self::Waits
+    }
+
+    /// Off for both reasons: the one that dims it counts.
+    pub(crate) fn or(self, other: impl Into<Self>) -> Self {
+        self.max(other.into())
+    }
+
+    /// The press of a control that draws itself by [`Self::dimmed`] alone. While it waits, a press
+    /// does nothing, also not on the row behind the control.
+    pub(crate) fn press(self, press: BoundPress) -> BoundPress {
+        if self.waits() {
+            Rc::new(|_, app| app.stop_propagation())
+        } else {
+            press
+        }
+    }
+}
+
+/// Lies over a field that can't be used, so no click puts the text cursor in it.
+pub(crate) fn locked_cover() -> Div {
+    div().absolute().inset_0().occlude()
+}
+
+/// Since when a page waits for this visit's own answer: it was opened, or shows another computer
+/// or project now.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Wait {
+    since: Option<Instant>,
+}
+
+impl Wait {
+    /// Begins now. The page is drawn once more when the wait is late, also when no answer comes.
+    pub(crate) fn begin<V: 'static>(cx: &Context<V>) -> Self {
+        let since = cx.background_executor().now();
+        cx.spawn(async move |page, cx| {
+            loop {
+                let waited = cx.background_executor().now().duration_since(since);
+                let left = LATE_AFTER.saturating_sub(waited);
+                if left.is_zero() {
+                    break;
+                }
+                cx.background_executor().timer(left).await;
+            }
+            let _ = page.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        Self { since: Some(since) }
+    }
+
+    /// What waits for the answer: free once it was `answered`, dimmed at once when it `failed`.
+    pub(crate) fn off(self, answered: bool, failed: bool, cx: &App) -> Off {
+        if answered {
+            return Off::No;
+        }
+        let now = cx.background_executor().now();
+        let late = (self.since).is_none_or(|since| now.duration_since(since) >= LATE_AFTER);
+        if failed || late { Off::Yes } else { Off::Waits }
+    }
+}
+
 /// See [`unseen`].
 struct Unseen {
     /// Its place among the others of one [`room_for`].
@@ -188,5 +287,71 @@ impl Element for Unseen {
         _: &mut Window,
         _: &mut App,
     ) {
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use std::cell::Cell;
+
+    struct Page {
+        wait: Wait,
+        answered: bool,
+        failed: bool,
+    }
+
+    #[gpui::test]
+    fn what_waits_is_locked_at_once_and_dimmed_when_late(cx: &mut TestAppContext) {
+        let page = cx.new(|cx| Page {
+            wait: Wait::begin(cx),
+            answered: false,
+            failed: false,
+        });
+        let draws = Rc::new(Cell::new(0));
+        let drawn = draws.clone();
+        let _again = cx.update(|cx| cx.observe(&page, move |_, _| drawn.set(drawn.get() + 1)));
+        let off = |cx: &mut TestAppContext| {
+            cx.run_until_parked();
+            page.read_with(cx, |page, cx| page.wait.off(page.answered, page.failed, cx))
+        };
+        let pass = |ms, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+        };
+        assert_eq!(off(cx), Off::Waits);
+        assert!(Off::Waits.locked() && !Off::Waits.dimmed());
+        pass(290, cx);
+        assert_eq!((off(cx), draws.get()), (Off::Waits, 0));
+
+        // A failed read is dimmed at once, an answer frees it.
+        page.update(cx, |page, _| page.failed = true);
+        assert_eq!(off(cx), Off::Yes);
+        page.update(cx, |page, _| (page.failed, page.answered) = (false, true));
+        assert_eq!(off(cx), Off::No);
+
+        // Late: the page is drawn again though nothing answered, once.
+        page.update(cx, |page, _| page.answered = false);
+        pass(20, cx);
+        assert_eq!((off(cx), draws.get()), (Off::Yes, 1));
+        pass(3_600_000, cx);
+        assert_eq!((off(cx), draws.get()), (Off::Yes, 1));
+        page.update(cx, |page, _| page.answered = true);
+        assert_eq!(off(cx), Off::No);
+
+        // What never began to wait doesn't pretend to.
+        assert_eq!(
+            cx.update(|cx| Wait::default().off(false, false, cx)),
+            Off::Yes
+        );
+    }
+
+    #[test]
+    fn another_reason_dims_from_the_start() {
+        assert_eq!(Off::from(true), Off::Yes);
+        assert_eq!(Off::from(false), Off::No);
+        assert_eq!(Off::Waits.or(true), Off::Yes);
+        assert_eq!(Off::Waits.or(false), Off::Waits);
+        assert_eq!(Off::No.or(Off::Waits), Off::Waits);
     }
 }
