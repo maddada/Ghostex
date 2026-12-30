@@ -71,6 +71,7 @@ pub use layout::{
     ENTRIES as SESSION_MENU_ENTRIES, MORE as SESSION_MENU_MORE,
 };
 pub use menus::{FocusedSessionMenuAction, SidebarMenus};
+pub use navigation::GX_AIR_FOLD_MESSAGE_TYPE;
 pub use navigation::{
     more_menu_row_rail_key, new_session_menu, ADD_PROJECT_ACTION, ASK_FOR_PROJECT_ACTION,
     CHECK_OUT_FLOW_ACTION, CHECK_OUT_FLOW_LABEL, COLLAPSE_ALL_ICON, COMMANDS_ACTION,
