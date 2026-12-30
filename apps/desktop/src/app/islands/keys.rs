@@ -475,10 +475,13 @@ impl GhostexGpuiApp {
         // From the key press that opened the pane on, which the window follows a frame later. Until
         // then Enter would send what stands in the chat from before.
         let moves_next = self.keyboard_moves_next();
+        let caps_lock = window.capslock().on;
         let takes = match moves_next {
             true if overview => false,
-            true => self.island_takes_key(event) || self.island_keeps_key(event, window, cx),
-            false => free && !overview && self.island_types_ahead(event),
+            true => {
+                self.island_takes_key(event, caps_lock) || self.island_keeps_key(event, window, cx)
+            }
+            false => free && !overview && self.island_types_ahead(event, caps_lock),
         };
         if takes {
             return true;

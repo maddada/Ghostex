@@ -91,6 +91,8 @@ impl GhostexGpuiApp {
             if !self.agents_chat_mode_sessions.insert(session_id) {
                 continue;
             }
+            self.pending_terminal_wake_input
+                .discard(GpuiEngineTerminalEventTarget::Agents(session_id));
             switched.push(session_id);
             /*
             CDXC:Drafts 2026-08-18:

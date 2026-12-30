@@ -2034,6 +2034,82 @@ impl TerminalView {
         self.after_send_input(cx);
     }
 
+    /// Replays a keystroke that arrived while this terminal was still waking or before its view
+    /// was painted focused. Unlike `handle_key_down`, never defers to AppKit's `insertText:`
+    /// (`awaiting_text_key`) because no platform text-input callback will follow a replayed event.
+    pub fn replay_buffered_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        caps_lock: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = &keystroke.modifiers;
+        if closes_window_on_windows(keystroke) || self.input_suppressed {
+            return false;
+        }
+        if let Some(input) = terminal_line_editing_input(keystroke) {
+            let _ = if input == b"\x15" {
+                self.model.write_line_clear()
+            } else {
+                self.model.write_input(input)
+            };
+            self.after_send_input(cx);
+            return true;
+        }
+        if let Some(input) = terminal_word_navigation_input(keystroke) {
+            let _ = self.model.write_input(input);
+            self.after_send_input(cx);
+            return true;
+        }
+        // Windows AltGr arrives as Ctrl+Alt with `prefer_character_input = true`; write the
+        // resolved character directly instead of encoding a Ctrl+Alt chord.
+        if event.prefer_character_input
+            && modifiers.control
+            && modifiers.alt
+            && !modifiers.platform
+            && !modifiers.function
+            && let Some(text) = keystroke_text(keystroke)
+        {
+            let _ = self.model.write_input(text.as_bytes());
+            self.after_send_input(cx);
+            return true;
+        }
+        // Option-generated symbols on macOS when Option is not acting as Alt.
+        if modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.function
+            && !self.model.option_sends_alt()
+            && let Some(text) = keystroke_text(keystroke)
+        {
+            let _ = self.model.write_input(text.as_bytes());
+            self.after_send_input(cx);
+            return true;
+        }
+        let option_as_alt_translation = modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && !modifiers.function
+            && self.model.option_sends_alt();
+        let input = terminal_key_press_input(
+            keystroke,
+            caps_lock,
+            option_as_alt_translation,
+            if event.is_held {
+                VtKeyAction::Repeat
+            } else {
+                VtKeyAction::Press
+            },
+            false,
+        );
+        let accepted = self.model.send_key(&input);
+        if accepted {
+            self.after_send_input(cx);
+        }
+        accepted
+    }
+
     /// Host-initiated paste (app-level Cmd+V routing): honors bracketed
     /// paste mode like the element's own clipboard shortcut. Returns whether
     /// the bytes actually reached the pty, so a caller that is holding the

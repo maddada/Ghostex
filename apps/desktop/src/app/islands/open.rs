@@ -157,7 +157,13 @@ impl GhostexGpuiApp {
         }
         let waited = self.island_gives_place(&session);
         let waited = waited.filter(|_| open.is_none());
-        if let Some(pane) = waited {
+        if let Some((pane, terminal_input)) = waited {
+            if kind == ContentKind::Terminal && !terminal_input.is_empty() {
+                self.pending_terminal_wake_input.push_items(
+                    crate::app::helpers::project::terminal_state_types::GpuiEngineTerminalEventTarget::Agents(shell_id(content.id)),
+                    terminal_input,
+                );
+            }
             self.island_is_now(pane, content, session.clone(), cx);
         }
         let first = stage.read(cx).scene.lanes.list().is_empty();

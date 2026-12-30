@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{ProjectKey, SessionKey};
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, Focusable as _, KeyDownEvent, Window};
 
 use crate::GhostexGpuiApp;
 use crate::app::model::{ShellKeyboardOwner, TerminalSessionId};
@@ -123,7 +123,7 @@ impl GhostexGpuiApp {
         if !left.is_some_and(|(its, at)| its == popup && at.elapsed() < COMES_WITHIN) {
             return false;
         }
-        let taken = self.island_takes_key(event) || self.hands_key_to_main(event, cx);
+        let taken = self.island_takes_key(event, false) || self.hands_key_to_main(event, cx);
         if taken {
             // One go of typing stays together, also on a desktop that lets no window come forward.
             self.islands.left_popup = Some((popup, Instant::now()));
@@ -155,22 +155,49 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Keeps a key for the chat in front, which the keyboard moves to with the next frame, while
-    /// the box of another one still has it.
+    /// Keeps a key for the chat or terminal in front, which the keyboard moves to with the next
+    /// frame, while another pane's composer or terminal still holds GPUI focus.
     pub(super) fn island_keeps_key(
         &mut self,
         event: &KeyDownEvent,
         window: &Window,
         cx: &Context<Self>,
     ) -> bool {
-        let Some(front) = self.chat_that_gets_keys() else {
-            return false;
+        if let Some(front) = self.chat_that_gets_keys() {
+            let in_another_chat = self.island_chat_views_by_shell().any(|(chat, view)| {
+                let input = view.read(cx).composer_focus_handle(cx);
+                chat != front && input.is_some_and(|input| input.is_focused(window))
+            });
+            let in_a_terminal = self
+                .island_terminal_records()
+                .any(|record| record.view.read(cx).focus_handle(cx).is_focused(window));
+            return (in_another_chat || in_a_terminal) && self.keeps_key_for(front, event);
+        }
+        let target = match self.shell_keyboard_owner() {
+            ShellKeyboardOwner::TerminalMounting(target)
+            | ShellKeyboardOwner::EngineTerminal { target, .. } => target,
+            _ => return false,
         };
-        let in_another = self.island_chat_views_by_shell().any(|(chat, view)| {
-            let input = view.read(cx).composer_focus_handle(cx);
-            chat != front && input.is_some_and(|input| input.is_focused(window))
-        });
-        in_another && self.keeps_key_for(front, event)
+        if self.main_window_text_field_owns_focus(window, cx)
+            || self.native_sidebar_stop_focused(window)
+            || self.in_window_popup_has_keyboard(window, cx)
+        {
+            return false;
+        }
+        let focused_in_target_terminal = self
+            .gpui_engine_terminal_view_for_target(target)
+            .is_some_and(|view| view.read(cx).focus_handle(cx).is_focused(window));
+        if focused_in_target_terminal {
+            return false;
+        }
+        let in_another_pane = self.island_chat_views_by_shell().any(|(_, view)| {
+            view.read(cx)
+                .composer_focus_handle(cx)
+                .is_some_and(|input| input.is_focused(window))
+        }) || self
+            .island_terminal_records()
+            .any(|record| record.view.read(cx).focus_handle(cx).is_focused(window));
+        in_another_pane && self.buffer_pending_terminal_key_down(target, event, window, true)
     }
 
     /// Keeps a key for `chat`. Enter goes nowhere: it would send what stands in the box that still

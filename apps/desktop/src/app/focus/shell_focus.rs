@@ -412,6 +412,18 @@ impl GhostexGpuiApp {
         {
             return false;
         }
+        // When focus is moving to a waking or live terminal on the next frame, do not let the
+        // outgoing chat composer steal a paste meant for that terminal.
+        if self.keyboard_moves_next()
+            && !self.main_window_text_field_owns_focus(window, cx)
+            && !self.native_sidebar_stop_focused(window)
+            && matches!(
+                self.shell_keyboard_owner(),
+                ShellKeyboardOwner::TerminalMounting(_) | ShellKeyboardOwner::EngineTerminal { .. }
+            )
+        {
+            return false;
+        }
         cx.propagate();
         true
     }

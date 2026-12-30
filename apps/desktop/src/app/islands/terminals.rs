@@ -286,7 +286,9 @@ impl GhostexGpuiApp {
                 session_id: Some(shell),
             },
             Attachment::Idle if terminal.sleeps() => ShellKeyboardOwner::Nothing,
-            Attachment::Idle | Attachment::Asking(_) => ShellKeyboardOwner::TerminalMounting,
+            Attachment::Idle | Attachment::Asking(_) => {
+                ShellKeyboardOwner::TerminalMounting(GpuiEngineTerminalEventTarget::Agents(shell))
+            }
             Attachment::Ended => ShellKeyboardOwner::Nothing,
         }
     }
@@ -450,6 +452,8 @@ impl GhostexGpuiApp {
             let Some(terminal) = self.islands.terminals.remove(&id) else {
                 continue;
             };
+            self.pending_terminal_wake_input
+                .discard(GpuiEngineTerminalEventTarget::Agents(shell_id(id)));
             self.forget_island_terminal_sayings(id);
             let zmx_client = terminal.is_zmx_client();
             if let Attachment::Live(record) = terminal.state {
@@ -642,12 +646,18 @@ impl GhostexGpuiApp {
             if !matches!(terminal.state, Attachment::Idle) || terminal.recipe.is_some() {
                 terminal.forget(Attachment::Idle);
             }
+            self.pending_terminal_wake_input
+                .discard(GpuiEngineTerminalEventTarget::Agents(shell));
         } else if ended {
             terminal.forget(if restarting {
                 Attachment::Idle
             } else {
                 Attachment::Ended
             });
+            if !restarting {
+                self.pending_terminal_wake_input
+                    .discard(GpuiEngineTerminalEventTarget::Agents(shell));
+            }
         }
         if let Some(record) = terminal.record() {
             let view = record.view.clone();
@@ -787,6 +797,8 @@ impl GhostexGpuiApp {
                 terminal.waking = false;
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                self.pending_terminal_wake_input
+                    .discard(GpuiEngineTerminalEventTarget::Agents(shell_id(id)));
                 self.island_terminal_refused(id, &error, cx);
             }
         }
@@ -847,10 +859,18 @@ impl GhostexGpuiApp {
             return;
         };
         match record {
-            Some(record) => terminal.state = Attachment::Live(record),
+            Some(record) => {
+                terminal.state = Attachment::Live(record);
+                let target = GpuiEngineTerminalEventTarget::Agents(shell);
+                if self.focused_island_terminal() == Some(shell) {
+                    self.flush_pending_terminal_wake_input(target, cx);
+                }
+            }
             None => {
                 terminal.starting = false;
                 terminal.forget(Attachment::Ended);
+                self.pending_terminal_wake_input
+                    .discard(GpuiEngineTerminalEventTarget::Agents(shell));
                 let error = GpuiGxserverRpcError::from("Its process did not start.".to_string());
                 self.island_terminal_refused(id, &error, cx);
             }

@@ -36,8 +36,109 @@ impl GhostexGpuiApp {
         CDXC:Clipboard 2026-06-27-10:28:
         Direct GPUI terminal paste uses the same runtime-only previewable-image setting as macOS before targeting the focused mounted Ghostty surface. Disabled keeps explicit-string-only behavior; enabled converts only validated image file references or raw image bytes into Markdown before any terminal insertion.
         */
-        if self.focused_terminal_is_still_mounting() {
-            self.report_terminal_paste_failure(TerminalPasteFailure::TerminalStarting, cx);
+        if let ShellKeyboardOwner::TerminalMounting(target) = self.shell_keyboard_owner() {
+            let is_factory_droid = self.focused_terminal_is_factory_droid();
+            let read = gpui_read_clipboard(cx, "terminalPaste");
+            cx.spawn(async move |this, cx| {
+                let item = read.await;
+                this.update(cx, |this, cx| {
+                    let Some(item) = item else {
+                        this.report_terminal_paste_failure(
+                            TerminalPasteFailure::ClipboardUnreadable,
+                            cx,
+                        );
+                        return;
+                    };
+                    match this.shell_keyboard_owner() {
+                        ShellKeyboardOwner::TerminalMounting(current) if current == target => {
+                            let paste_previewable_images_enabled =
+                                shared_settings::shared_sidebar_settings_snapshot()
+                                    .terminal_paste_previewable_images();
+                            let Some(text) = terminal_clipboard_paste_text(
+                                &item,
+                                paste_previewable_images_enabled,
+                                is_factory_droid,
+                            ) else {
+                                this.report_terminal_paste_failure(
+                                    terminal_clipboard_without_text_failure(
+                                        &item,
+                                        paste_previewable_images_enabled,
+                                    ),
+                                    cx,
+                                );
+                                return;
+                            };
+                            this.pending_terminal_wake_input.push_paste(target, text);
+                        }
+                        ShellKeyboardOwner::EngineTerminal {
+                            target: current, ..
+                        } if current == target => {
+                            this.flush_pending_terminal_wake_input(target, cx);
+                            this.paste_clipboard_item_into_focused_terminal(&item, cx);
+                        }
+                        _ => {
+                            this.report_terminal_paste_failure(
+                                TerminalPasteFailure::FocusMoved,
+                                cx,
+                            );
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return true;
+        }
+        if let Some(pane) = self.focused_waiting_island_terminal_pane() {
+            let read = gpui_read_clipboard(cx, "terminalPaste");
+            cx.spawn(async move |this, cx| {
+                let item = read.await;
+                this.update(cx, |this, cx| {
+                    let Some(item) = item else {
+                        this.report_terminal_paste_failure(
+                            TerminalPasteFailure::ClipboardUnreadable,
+                            cx,
+                        );
+                        return;
+                    };
+                    let paste_previewable_images_enabled =
+                        shared_settings::shared_sidebar_settings_snapshot()
+                            .terminal_paste_previewable_images();
+                    let Some(text) = terminal_clipboard_paste_text(
+                        &item,
+                        paste_previewable_images_enabled,
+                        false,
+                    ) else {
+                        this.report_terminal_paste_failure(
+                            terminal_clipboard_without_text_failure(
+                                &item,
+                                paste_previewable_images_enabled,
+                            ),
+                            cx,
+                        );
+                        return;
+                    };
+                    if !this.buffer_waiting_island_terminal_paste(pane, text.clone()) {
+                        match this.shell_keyboard_owner() {
+                            ShellKeyboardOwner::TerminalMounting(target) => {
+                                this.pending_terminal_wake_input.push_paste(target, text);
+                            }
+                            ShellKeyboardOwner::EngineTerminal { target, .. } => {
+                                this.flush_pending_terminal_wake_input(target, cx);
+                                this.paste_text_into_focused_terminal_surface(&text, cx);
+                            }
+                            _ => {
+                                this.report_terminal_paste_failure(
+                                    TerminalPasteFailure::FocusMoved,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
             return true;
         }
         let Some(target) = self.terminal_paste_target() else {
@@ -71,7 +172,7 @@ impl GhostexGpuiApp {
     fn focused_terminal_is_still_mounting(&self) -> bool {
         matches!(
             self.shell_keyboard_owner(),
-            ShellKeyboardOwner::TerminalMounting
+            ShellKeyboardOwner::TerminalMounting(_)
         )
     }
 
@@ -354,7 +455,9 @@ impl GhostexGpuiApp {
     ) -> bool {
         // GPUI-engine terminals get real paste semantics (bracketed-paste
         // aware, unsafe bytes stripped) instead of ghostty text insertion.
-        if let Some(view) = self.focused_gpui_engine_terminal_view() {
+        if let ShellKeyboardOwner::EngineTerminal { target, view, .. } = self.shell_keyboard_owner()
+        {
+            self.flush_pending_terminal_wake_input(target, cx);
             let paste_protection = shared_settings::shared_sidebar_settings_snapshot()
                 .terminal_clipboard_paste_protection();
             if paste_protection
@@ -390,7 +493,7 @@ impl GhostexGpuiApp {
 
     /// Asks before a paste that could run commands, in a native app-modal window
     /// (window/terminal_paste_confirm_modal.rs) so CEF views cannot cover it.
-    fn open_terminal_paste_confirmation_modal(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn open_terminal_paste_confirmation_modal(&mut self, cx: &mut gpui::Context<Self>) {
         let palette = self.gpui_native_dialog_palette();
         let host = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_terminal_paste_confirmation_modal_command(command, cx);

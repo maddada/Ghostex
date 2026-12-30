@@ -703,6 +703,9 @@ pub struct GhostexGpuiApp {
             Vec<crate::app::native_chat::state::PendingChatTypedKey>,
         ),
     >,
+    /// Keystrokes and pastes typed while a waking or mounting terminal does not yet have a live
+    /// `TerminalView`, drained in FIFO order once it attaches (`terminal_input/pending_wake_input.rs`).
+    pub(crate) pending_terminal_wake_input: crate::app::terminal_input::PendingTerminalInputQueue,
     /// The Storybook page whose page bridge Annotate's Send is heard on (`app/storybook.rs`).
     pub(crate) storybook_annotation_bridges: Vec<gpui::WeakEntity<CefSurface>>,
     /// Chat-to-terminal drafts waiting for the exact terminal owner to remount.

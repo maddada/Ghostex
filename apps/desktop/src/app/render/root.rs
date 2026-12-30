@@ -458,16 +458,37 @@ impl Render for GhostexGpuiApp {
                         },
                     );
                 }
-                let Some(terminal) = this.focused_gpui_engine_terminal_view() else {
+                if focused.is_none_or(|focused| focused == this.root_action_focus_handle)
+                    && let ShellKeyboardOwner::TerminalMounting(target) =
+                        this.shell_keyboard_owner()
+                    && this.buffer_pending_terminal_key_down(target, event, window, false)
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                let ShellKeyboardOwner::EngineTerminal {
+                    target,
+                    view: terminal,
+                    ..
+                } = this.shell_keyboard_owner()
+                else {
                     return;
                 };
                 if !this.root_letter_is_for_terminal(&terminal, window, cx) {
                     return;
                 }
-                let Some(text) = committed_terminal_text_from_key_down_event(event) else {
-                    return;
-                };
-                if this.send_text_to_focused_terminal_surface(text, cx) {
+                this.flush_pending_terminal_wake_input(target, cx);
+                if crate::app::terminal_input::should_buffer_terminal_key_down(event, false)
+                    && terminal.update(cx, |view, cx| {
+                        view.replay_buffered_key_down(event, window.capslock().on, cx)
+                    })
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if let Some(text) = committed_terminal_text_from_key_down_event(event)
+                    && this.send_text_to_focused_terminal_surface(text, cx)
+                {
                     window.prevent_default();
                     cx.stop_propagation();
                 }

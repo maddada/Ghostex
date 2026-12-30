@@ -311,6 +311,13 @@ impl GhostexGpuiApp {
                 ) {
                     self.agents_gpui_engine_terminals
                         .insert(slot_id.session_id, record);
+                    let target = GpuiEngineTerminalEventTarget::Agents(slot_id.session_id);
+                    if matches!(
+                        self.shell_keyboard_owner(),
+                        ShellKeyboardOwner::EngineTerminal { target: current, .. } if current == target
+                    ) {
+                        self.flush_pending_terminal_wake_input(target, cx);
+                    }
                     cx.notify();
                 } else if self.disconnect_local_terminal_viewer(slot_id.session_id, cx) {
                     continue;
@@ -481,8 +488,17 @@ impl GhostexGpuiApp {
             ) {
                 self.agents_gpui_engine_terminals
                     .insert(plan.shell_session_id, record);
+                let target = GpuiEngineTerminalEventTarget::Agents(plan.shell_session_id);
+                if matches!(
+                    self.shell_keyboard_owner(),
+                    ShellKeyboardOwner::EngineTerminal { target: current, .. } if current == target
+                ) {
+                    self.flush_pending_terminal_wake_input(target, cx);
+                }
                 AgentsTerminalStartupResult::Ready { completion_intent }
             } else {
+                self.pending_terminal_wake_input
+                    .discard(GpuiEngineTerminalEventTarget::Agents(plan.shell_session_id));
                 AgentsTerminalStartupResult::Failed { completion_intent }
             };
             if self.apply_agents_terminal_startup_result(result) {
@@ -689,6 +705,13 @@ impl GhostexGpuiApp {
                 );
                 self.command_gpui_engine_terminals
                     .insert(slot_id.session_id, record);
+                let target = GpuiEngineTerminalEventTarget::Command(slot_id.session_id);
+                if matches!(
+                    self.shell_keyboard_owner(),
+                    ShellKeyboardOwner::EngineTerminal { target: current, .. } if current == target
+                ) {
+                    self.flush_pending_terminal_wake_input(target, cx);
+                }
                 cx.notify();
             } else if self
                 .command_pane
@@ -829,6 +852,7 @@ impl GhostexGpuiApp {
         let mut model = match spawn_result {
             Ok(model) => model,
             Err(error) => {
+                self.pending_terminal_wake_input.discard(target);
                 let os_error = error
                     .chain()
                     .find_map(|cause| cause.downcast_ref::<std::io::Error>())

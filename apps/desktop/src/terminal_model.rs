@@ -50,6 +50,8 @@ use std::{
     thread,
     time::Duration,
 };
+#[cfg(any(windows, test))]
+use std::{sync::Condvar, time::Instant};
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
@@ -453,12 +455,32 @@ impl TerminalModel {
                 )
                 .ok()
             });
+        #[cfg(windows)]
+        let wmx_attach_ready = zmx_control
+            .as_ref()
+            .map(zmx_control::ZmxControl::ready_signal);
         let writer_pending_input = Arc::clone(&pending_input);
         let writer_events = Arc::clone(&events);
         thread::Builder::new()
             .name("ghostex-terminal-pty-write".into())
             .spawn(move || {
+                #[cfg(windows)]
+                let mut waited_for_wmx_attach = wmx_attach_ready.is_none();
                 while let Ok(Some(request)) = write_rx.recv() {
+                    // CDXC:Zmx 2026-12-30 WHY:
+                    // On Windows, a local wmx viewer starts PowerShell first and only later invokes
+                    // `wmx attach` (which enables ENABLE_VIRTUAL_TERMINAL_INPUT and connects its
+                    // control pipe). Early keystrokes written into ConPTY before `wmx attach` runs
+                    // can be lost or mangled while PowerShell initializes in cooked console mode.
+                    // Wait once for the control pipe to connect (bounded fallback) before writing
+                    // the first PTY bytes; subsequent writes flow straight through.
+                    #[cfg(windows)]
+                    if !waited_for_wmx_attach {
+                        waited_for_wmx_attach = true;
+                        if let Some(ready) = &wmx_attach_ready {
+                            wait_for_ready_signal(ready, WMX_ATTACH_INPUT_READY_TIMEOUT);
+                        }
+                    }
                     if pty_writer.write_all(&request.bytes).is_ok() {
                         let _ = pty_writer.flush();
                     }
@@ -1408,6 +1430,56 @@ fn scroll_terminal_delta(terminal: &mut ghostty_vt::VtTerminal, mut delta: i128)
         let step = delta.clamp(-(isize::MAX as i128), isize::MAX as i128) as isize;
         terminal.scroll_viewport(VtScrollViewport::Delta(step));
         delta -= step as i128;
+    }
+}
+
+/// Bounded fallback wait for `wmx attach` to open its control pipe on Windows before writing the
+/// first PTY input bytes (normal connect takes <1 s once PowerShell starts `wmx attach`).
+#[cfg(windows)]
+const WMX_ATTACH_INPUT_READY_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(any(windows, test))]
+fn wait_for_ready_signal(ready: &(Mutex<bool>, Condvar), timeout: Duration) -> bool {
+    let (lock, condvar) = ready;
+    let deadline = Instant::now() + timeout;
+    let mut is_ready = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while !*is_ready {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if remaining.is_zero() {
+            return false;
+        }
+        let (guard, result) = condvar
+            .wait_timeout(is_ready, remaining)
+            .unwrap_or_else(|e| e.into_inner());
+        is_ready = guard;
+        if result.timed_out() && !*is_ready {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod ready_signal_tests {
+    use super::*;
+
+    #[test]
+    fn ready_signal_wakes_immediately_when_signaled_and_times_out_when_unready() {
+        let signal = Arc::new((Mutex::new(false), Condvar::new()));
+        assert!(!wait_for_ready_signal(&signal, Duration::from_millis(15)));
+
+        let waiter = Arc::clone(&signal);
+        let handle = thread::spawn(move || wait_for_ready_signal(&waiter, Duration::from_secs(2)));
+        thread::sleep(Duration::from_millis(15));
+        {
+            let (lock, condvar) = &*signal;
+            *lock.lock().unwrap() = true;
+            condvar.notify_all();
+        }
+        assert!(handle.join().unwrap());
+        assert!(wait_for_ready_signal(&signal, Duration::from_millis(1)));
     }
 }
 
