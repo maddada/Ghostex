@@ -432,23 +432,21 @@ pub(super) fn lines_value(db: &Connection, key: &SessionKey) -> Value {
         .collect()
 }
 
-/// Takes the lines along when a coordinator goes on in another session.
+/// Takes the lines along when a coordinator goes on in another session, those that wait too. What
+/// that session has already stays.
 pub(super) fn move_lines(
     db: &Connection,
     from: &SessionKey,
     to: &SessionKey,
 ) -> Result<(), DomainStateError> {
     in_write_transaction(db, |db| {
-        let shown = read_metadata(db, &shown_key(from))?;
-        if shown.get("lines").is_none() || !read_shown(db, to).is_empty() {
-            return Ok(());
+        for key_of in [shown_key, pending_key] {
+            db.execute(
+                "UPDATE OR IGNORE metadata SET key = ?2 WHERE key = ?1",
+                [key_of(from), key_of(to)],
+            )
+            .map_err(sql_error)?;
         }
-        write_metadata(db, &shown_key(to), &shown)?;
-        db.execute(
-            "DELETE FROM metadata WHERE key IN (?1, ?2)",
-            [shown_key(from), pending_key(from)],
-        )
-        .map_err(sql_error)?;
         Ok(())
     })
 }
@@ -547,5 +545,28 @@ mod tests {
         ] {
             assert_eq!(plain_words(shorthand), "", "{shorthand}");
         }
+    }
+
+    #[test]
+    fn a_line_that_waits_goes_along_into_another_session() {
+        let mut db = Connection::open_in_memory().expect("db");
+        crate::storage::run_gxserver_migrations(&mut db).expect("migrations");
+        let key = |id: &str| -> SessionKey { ("P1".to_string(), id.to_string()) };
+        let (from, to) = (key("G1"), key("G2"));
+        let waits = vec![row(Kind::Result, "W1", "It is green.", 9)];
+        write_pending(&db, &from, &waits).expect("waits");
+
+        move_lines(&db, &from, &to).expect("moved");
+        assert_eq!(
+            waiting(&db).expect("waiting"),
+            [(to.clone(), waits.clone())]
+        );
+
+        // What the other session has already stays.
+        write_pending(&db, &from, &[]).expect("none");
+        let other = vec![row(Kind::Result, "W2", "It is blue.", 10)];
+        write_pending(&db, &from, &other).expect("waits");
+        move_lines(&db, &from, &to).expect("moved");
+        assert!(waiting(&db).expect("waiting").contains(&(to, waits)));
     }
 }
