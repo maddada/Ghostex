@@ -1088,7 +1088,7 @@ const WORDS_BACK: &str = "wordsBack";
 /// The failed jobs a later Send made up for, until `drop_failed_words` removed them.
 const WORDS_OVER: &str = "wordsOver";
 /// The Sends of that kind the page took, by the id each try of one press carries.
-const SEND_IDS: &str = "sendIds";
+pub(super) const SEND_IDS: &str = "sendIds";
 const REMEMBERED_SENDS: usize = 20;
 
 pub(super) fn has_sent_words(record: &Value) -> bool {

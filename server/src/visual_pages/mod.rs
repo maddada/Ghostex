@@ -210,9 +210,9 @@ pub(crate) use thumbnail::{
 #[cfg(test)]
 pub(crate) use user_actions::resolve_page_target;
 pub(crate) use user_actions::{
-    active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
-    handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,
-    hydrate_page_resource_entry, is_request_changes_route, resume_pending_withdrawals,
+    active_change_request_titles_for_coordinator, handle_request_changes_http,
+    handle_undo_withdraw_http, handle_withdraw_http, hydrate_page_resource_entry,
+    is_request_changes_route, resume_pending_withdrawals, return_forgotten_change_requests,
     strip_page_action_envelopes, submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
