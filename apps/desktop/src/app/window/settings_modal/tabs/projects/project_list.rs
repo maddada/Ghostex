@@ -257,10 +257,12 @@ impl ProjectsTab {
     ) -> AnyElement {
         let id = format!("projects-list-{}", project.project_id);
         let changes = self.changes(projects, project, custom_views, beads_on);
-        let line = if !changes.is_empty() {
-            changes
-                .iter()
-                .map(|change| change.name())
+        // Not one of the changes counted beside it: Put back leaves a cloud box alone.
+        let cloud_box = (self.has_own_cloud_box(project, parent, cx))
+            .then(|| ghostex_i18n::tr("Cloud box").to_string());
+        let line = if !changes.is_empty() || cloud_box.is_some() {
+            (changes.iter().map(|change| change.name()))
+                .chain(cloud_box)
                 .collect::<Vec<_>>()
                 .join(", ")
         } else if let Some(parent) = parent {

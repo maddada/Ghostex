@@ -20,7 +20,71 @@ use super::{
 
 /// A content-addressed, immutable copy. A temporary recording can disappear as soon as
 /// show returns. Never keep a symlink, or use a public URL based on a guessable filename.
-pub(super) fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
+pub(super) fn snapshot(reader: impl Read) -> Result<PathBuf, String> {
+    store(
+        reader,
+        recording_kind,
+        "Use a recording in MP4, MOV, WebM or Ogg format.",
+    )
+}
+
+/// [`snapshot`] of whatever a page keeps beside itself: a recording or a picture.
+pub(super) fn snapshot_any(reader: impl Read) -> Result<PathBuf, String> {
+    store(
+        reader,
+        |first| recording_kind(first).or_else(|| picture_kind(first)),
+        "This is neither a recording nor a picture.",
+    )
+}
+
+/// Keeps a picture beside the page and returns its address. An SVG is refused: opened by its
+/// address it would be a document of Ghostex's own origin, which may run scripts.
+pub(in crate::visual_pages) fn keep_picture(bytes: &[u8]) -> Result<String, String> {
+    let file = store(bytes, picture_kind, "not a picture that can be kept")?;
+    files::stream_link(&file).ok_or_else(|| "it could not be kept".to_string())
+}
+
+fn picture_kind(first: &[u8]) -> Option<&'static str> {
+    if first.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if first.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if first.starts_with(b"GIF8") {
+        Some("gif")
+    } else if first.starts_with(b"RIFF") && first.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else if first.get(4..8) == Some(b"ftyp")
+        && matches!(first.get(8..12), Some(b"avif" | b"avis" | b"mif1"))
+    {
+        Some("avif")
+    } else {
+        None
+    }
+}
+
+fn recording_kind(first: &[u8]) -> Option<&'static str> {
+    if picture_kind(first).is_some() {
+        None
+    } else if first.get(4..8) == Some(b"ftyp") {
+        Some(if first.get(8..12) == Some(b"qt  ") {
+            "mov"
+        } else {
+            "mp4"
+        })
+    } else if first.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        Some("webm")
+    } else if first.starts_with(b"OggS") {
+        Some("ogv")
+    } else {
+        None
+    }
+}
+
+fn store(
+    mut reader: impl Read,
+    kind: impl Fn(&[u8]) -> Option<&'static str>,
+    refusal: &str,
+) -> Result<PathBuf, String> {
     let dir = files::records_dir().join("clips");
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
@@ -38,19 +102,7 @@ pub(super) fn snapshot(mut reader: impl Read) -> Result<PathBuf, String> {
         digest.update(&buffer[..n]);
         temp.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
     }
-    let ext = if first.get(4..8) == Some(b"ftyp") {
-        if first.get(8..12) == Some(b"qt  ") {
-            "mov"
-        } else {
-            "mp4"
-        }
-    } else if first.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
-        "webm"
-    } else if first.starts_with(b"OggS") {
-        "ogv"
-    } else {
-        return Err("Use a recording in MP4, MOV, WebM or Ogg format.".into());
-    };
+    let ext = kind(&first).ok_or(refusal)?;
     let dest = dir.join(format!("{}.{ext}", hex::encode(digest.finalize())));
     if let Err(err) = temp.persist_noclobber(&dest) {
         if err.error.kind() != std::io::ErrorKind::AlreadyExists {

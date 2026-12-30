@@ -1,5 +1,6 @@
 pub mod account_login;
 pub mod account_login_codex;
+pub mod account_login_grok;
 pub mod actions;
 #[path = "agents/shared.rs"]
 pub mod agents;
@@ -42,6 +43,7 @@ pub mod usage;
 pub(crate) use visual_options::check_output;
 pub mod visual_choice_mix;
 pub mod visual_options;
+pub mod visual_page_build;
 pub mod visual_page_check;
 pub mod visual_page_fill;
 pub mod visual_page_media;

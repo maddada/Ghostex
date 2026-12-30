@@ -15,11 +15,14 @@
 //! SEE-ALSO: server/src/server/route_http/workspaces.rs, server/src/work_mode/credentials.rs,
 //! apps/desktop/src/app/workspace_browser.rs (`clear_workspace_browser_signins`).
 mod claude_accounts;
+mod coming;
 mod drafts;
 mod flow_steps;
 mod instructions;
 mod jira;
+pub(crate) mod shape;
 mod slack_flow;
+mod still;
 mod team;
 mod tracker;
 
@@ -27,8 +30,9 @@ use super::super::catalog::SettingOption;
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, FieldStates, RowSpec, SettingsPage,
-    computer_dropdown, setting_row, settings_button, settings_icon, settings_section,
-    settings_segmented, settings_text_input, static_note, switch_control,
+    coming_rows, computer_dropdown, hold_link, rows_are_coming, say_unread, setting_row,
+    settings_button, settings_icon, settings_section, settings_section_named, settings_segmented,
+    settings_text_input, skeleton, static_note, switch_control, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -46,6 +50,7 @@ use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
+use still::Read;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 /// Checking a Linear key is a call to Linear.
@@ -53,6 +58,8 @@ const LINEAR_KEY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a typed name waits before it is saved.
 const NAME_SAVE_DELAY: Duration = Duration::from_millis(600);
 const DEFAULT_WORKSPACE_ID: &str = "personal";
+/// The list of the workspaces themselves, for `SettingsStore::remember_rows`.
+pub(crate) const WORKSPACES: &str = "workspaces/list";
 
 /// The workspace colors offered (the Spaces palette).
 const WORKSPACE_COLORS: [&str; 12] = [
@@ -81,6 +88,7 @@ pub(crate) struct WorkspacesTab {
     /// The saved Claude accounts with their detected `claude.ai` connectors.
     claude_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     codex_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
+    grok_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
@@ -105,6 +113,8 @@ pub(crate) struct WorkspacesTab {
     flow_steps: HashMap<String, flow_steps::FlowStepsState>,
     /// Each workspace's primary tracker (Linear or GitHub).
     trackers: HashMap<String, tracker::TrackerState>,
+    /// Which of these answers are this visit's own.
+    reads: still::Reads,
 }
 
 impl SettingsPage for WorkspacesTab {
@@ -115,6 +125,34 @@ impl SettingsPage for WorkspacesTab {
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
     }
+}
+
+/// The workspaces of `/api/readWorkspaces`' answer, in their order.
+fn ordered(state: Option<&Value>) -> Vec<Value> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    state
+        .get("order")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| state.get("workspaces")?.get(id).cloned())
+        .collect()
+}
+
+/// Whether a workspace has a Linear key, by `linearKeys` of `/api/readWorkModeStatus`.
+fn linear_key_in(keys: Option<&Value>, workspace_id: &str) -> bool {
+    let Some(keys) = keys else {
+        return false;
+    };
+    if workspace_id == DEFAULT_WORKSPACE_ID {
+        return keys.get("shared").and_then(Value::as_bool) == Some(true);
+    }
+    keys.get("workspaces")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
 }
 
 impl WorkspacesTab {
@@ -134,7 +172,8 @@ impl WorkspacesTab {
             let _ = page.update(cx, |page, cx| page.reload(cx));
         })
         .detach();
-        Self {
+        let known = store.read(cx).request().sidebar_workspaces.clone();
+        let mut page = Self {
             store,
             shown,
             fields: FieldStates::default(),
@@ -145,6 +184,7 @@ impl WorkspacesTab {
             saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
             codex_accounts: Vec::new(),
+            grok_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
             instructions_failed: false,
@@ -159,7 +199,10 @@ impl WorkspacesTab {
             slack_flows: HashMap::new(),
             flow_steps: HashMap::new(),
             trackers: HashMap::new(),
-        }
+            reads: still::Reads::begin(cx),
+        };
+        page.start_with_the_last_answers(known);
+        page
     }
 
     fn rpc_available(&self, cx: &App) -> bool {
@@ -186,18 +229,24 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
+                    let worked = result.is_ok();
                     match result {
                         Ok(result) => {
                             page.workspaces = result.get("sidebarWorkspaces").cloned();
                             page.error = None;
+                            page.read_each_workspace(cx);
                         }
                         Err(error) => page.error = Some(error),
                     }
+                    page.read_ended(Read::Workspaces, "", worked);
                     cx.notify();
                 });
             },
             cx,
         );
+        // Those the app or an earlier visit knows don't wait for that answer.
+        self.ask_failed_again(cx);
+        self.read_each_workspace(cx);
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &self.store.clone(),
@@ -206,11 +255,16 @@ impl WorkspacesTab {
             RPC_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if let Ok(result) = result {
-                        page.linear_keys = result.get("linearKeys").cloned();
-                        page.jira = result.get("jira").cloned();
-                        cx.notify();
+                    let worked = result.is_ok();
+                    match result {
+                        Ok(result) => {
+                            page.linear_keys = result.get("linearKeys").cloned();
+                            page.jira = result.get("jira").cloned();
+                        }
+                        Err(error) => page.reads.failed_because(Read::Status, error),
                     }
+                    page.read_ended(Read::Status, "", worked);
+                    cx.notify();
                 });
             },
             cx,
@@ -334,7 +388,7 @@ impl WorkspacesTab {
                                 "workspace-linear-{workspace_id}"
                             )));
                             // A workspace that never picked a tracker follows its Linear key.
-                            page.trackers.clear();
+                            page.reads.ask_again(Read::Tracker);
                         }
                         Err(error) => {
                             page.toast("error", "Couldn't save the Linear key", &error, cx)
@@ -349,7 +403,7 @@ impl WorkspacesTab {
 
     fn remove_linear_key(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         self.key_accounts.remove(&workspace_id);
-        self.trackers.clear();
+        self.reads.ask_again(Read::Tracker);
         self.write(
             "/api/setLinearApiKey",
             json!({ "workspaceId": workspace_id, "apiKey": "" }),
@@ -366,35 +420,22 @@ impl WorkspacesTab {
     }
 
     fn ordered_workspaces(&self) -> Vec<Value> {
-        let Some(state) = self.workspaces.as_ref() else {
-            return Vec::new();
-        };
-        state
-            .get("order")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter_map(|id| state.get("workspaces")?.get(id).cloned())
-            .collect()
+        ordered(self.workspaces.as_ref())
     }
 
     fn has_linear_key(&self, workspace_id: &str) -> bool {
-        let Some(keys) = self.linear_keys.as_ref() else {
-            return false;
-        };
-        if workspace_id == DEFAULT_WORKSPACE_ID {
-            return keys.get("shared").and_then(Value::as_bool) == Some(true);
-        }
-        keys.get("workspaces")
-            .and_then(Value::as_array)
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
+        linear_key_in(self.linear_keys.as_ref(), workspace_id)
     }
 
+    /// The card of the workspace at `at`. What is still to come of it is a skeleton: until
+    /// `together` everything of this computer's other answers, and all of it while the workspace
+    /// is only a likely one.
     fn workspace_section(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace: &Value,
+        together: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -402,7 +443,8 @@ impl WorkspacesTab {
         let name = text(workspace, "name");
         let color = text(workspace, "color");
         let kind = text(workspace, "kind");
-        let is_default = workspace_id == DEFAULT_WORKSPACE_ID;
+        let is_default =
+            workspace_id == DEFAULT_WORKSPACE_ID || workspace[coming::LIKELY_DEFAULT] == true;
         let mut rows: Vec<AnyElement> = Vec::new();
 
         // Name.
@@ -539,36 +581,81 @@ impl WorkspacesTab {
 
         // Show another workspace's Spaces in this one's Spaces row.
         rows.extend(self.show_spaces_rows(p, workspace, cx));
+        let mut rows = self.hold(&[Read::Workspaces], &workspace_id, rows, cx);
+        let title = if name.is_empty() {
+            workspace_id.clone()
+        } else {
+            shown_workspace_name(&workspace_id, &name)
+        };
+        let what = if kind == "work" {
+            "Work workspace"
+        } else {
+            "Personal workspace"
+        };
 
         // Primary tracker (and the GitHub Projects scope while `gh` lacks it).
-        rows.extend(self.tracker_rows(p, &workspace_id, cx));
+        let answered = |tracker: &tracker::TrackerState| tracker.answered();
+        if together && self.trackers.get(&workspace_id).is_some_and(answered) {
+            let tracker = self.tracker_rows(p, &workspace_id, cx);
+            self.remember(at, "tracker", tracker.len(), cx);
+            rows.extend(self.hold(
+                &[Read::Workspaces, Read::Tracker],
+                &workspace_id,
+                tracker,
+                cx,
+            ));
+        } else {
+            rows.extend(self.coming_tracker_rows(p, at, cx));
+        }
 
-        // Linear API key.
-        rows.push(self.linear_key_row(p, &workspace_id, is_default, window, cx));
-
-        // Jira sign-in: site, email and API token.
-        rows.push(self.jira_row(p, &workspace_id, window, cx));
+        // Linear API key, then the Jira sign-in: site, email and API token.
+        let known = together && self.knows(Read::Status);
+        let keys = [
+            self.linear_key_row(p, at, &workspace_id, is_default, known, window, cx),
+            self.jira_row(p, at, &workspace_id, known, window, cx),
+        ];
+        rows.extend(self.hold(&[Read::Workspaces, Read::Status], &workspace_id, keys, cx));
 
         // Workspace computer (shown when remote computers are saved or this workspace lives on
         // another computer). Instructions, accounts and connectors live only on that one
         // computer's gxserver with no multi-machine sync.
-        if let Some(row) = self.workspace_computer_row(p, workspace, window, cx) {
-            rows.push(row);
-        }
+        let computer = self.workspace_computer_row(p, workspace, window, cx);
+        rows.extend(self.hold(&[Read::Workspaces], &workspace_id, computer, cx));
 
         let home_machine_id = text(workspace, "homeMachineId");
         if home_machine_id.trim().is_empty() {
             // Agent instructions (file-backed Markdown, local to this computer).
-            rows.push(self.agent_instructions_row(p, &workspace_id, &name, window, cx));
+            rows.push(self.agent_instructions_row(p, at, &workspace_id, &name, window, cx));
 
             // Claude accounts (multi-account) and per-account claude.ai connectors + guide.
-            rows.extend(self.claude_accounts_rows(p, workspace, cx));
-            rows.extend(self.codex_accounts_row(p, workspace, cx));
+            let accounts = if together && self.knows(Read::Accounts) {
+                self.remember_accounts(at, workspace, cx);
+                self.accounts_rows(p, workspace, cx)
+            } else {
+                self.coming_accounts_rows(p, at, workspace, cx)
+            };
+            rows.extend(self.hold(
+                &[Read::Workspaces, Read::Accounts],
+                &workspace_id,
+                accounts,
+                cx,
+            ));
         } else {
-            rows.push(self.remote_workspace_local_only_row(p, workspace, cx));
+            let elsewhere = self.remote_workspace_local_only_row(p, workspace, cx);
+            rows.extend(self.hold(&[Read::Workspaces], &workspace_id, [elsewhere], cx));
         }
 
-        rows.extend(self.connection_rows(p, &workspace_id, window, cx));
+        // A Work workspace's team rows: Convex, Slack and the team's Linear key.
+        if kind == "work" && self.team_answered(&workspace_id) {
+            let team = self.team_rows(p, &workspace_id, &name, window, cx);
+            let count = self.team.get(&workspace_id).and_then(coming::team_rows_of);
+            if let Some(count) = count {
+                self.remember(at, "team", count, cx);
+            }
+            rows.extend(self.hold(&[Read::Workspaces, Read::Team], &workspace_id, team, cx));
+        } else if kind == "work" {
+            rows.extend(self.coming_team_rows(p, at, &name, window, cx));
+        }
 
         // Browser sign-ins and site permissions, while the built-in browser is installed
         // (CDXC:CefRuntime 2026-12-08 in tabs/general/web_runtime.rs).
@@ -638,7 +725,7 @@ impl WorkspacesTab {
         if !is_default {
             let confirming = self.confirm_delete.as_deref() == Some(workspace_id.as_str());
             let target = workspace_id.clone();
-            rows.push(setting_row(
+            let delete = setting_row(
                 p,
                 format!("workspace-delete-{workspace_id}"),
                 RowSpec::new("Delete workspace").description(if confirming {
@@ -672,26 +759,97 @@ impl WorkspacesTab {
                     cx,
                 ),
                 cx,
-            ));
+            );
+            rows.extend(self.hold(&[Read::Workspaces], &workspace_id, [delete], cx));
         }
 
-        let title = if name.is_empty() {
-            workspace_id.clone()
-        } else {
-            name
-        };
-        settings_section(
-            p,
-            title,
-            Some(SharedString::from(if kind == "work" {
-                "Work workspace"
-            } else {
-                "Personal workspace"
-            })),
-            None,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        if rows_are_coming() {
+            let blank = || SharedString::from("\u{a0}");
+            let section = settings_section(p, blank(), Some(blank()), None, rows)?;
+            return Some(coming::heading_comes(p, at, section.into_any_element()));
+        }
+        settings_section_named(p, title, Some(what.into()), None, rows)
+            .map(IntoElement::into_any_element)
+    }
+
+    fn team_answered(&self, workspace_id: &str) -> bool {
+        let team = self.team.get(workspace_id);
+        team.is_some_and(team::TeamConnectionState::answered)
+    }
+
+    /// The cards of all workspaces, or their skeletons while not even the workspaces are known.
+    fn cards(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
+        let together = self.card_stands(cx);
+        if let Some(known) = &self.workspaces {
+            let count = known["order"].as_array().map_or(0, Vec::len);
+            self.store
+                .update(cx, |store, cx| store.remember_rows(WORKSPACES, count, cx));
+            return self.workspace_blocks(p, together, window, cx);
+        }
+        // Only for this drawing.
+        self.workspaces = Some(self.likely_workspaces(cx));
+        let blocks = coming_rows(|| self.workspace_blocks(p, false, window, cx));
+        self.workspaces = None;
+        blocks
+    }
+
+    /// Every workspace's card, and a Work one's Team flow and steps below it.
+    fn workspace_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        together: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<PageBlock> {
+        let mut blocks = Vec::new();
+        for (at, workspace) in self.ordered_workspaces().into_iter().enumerate() {
+            let id = text(&workspace, "workspaceId");
+            let name = text(&workspace, "name");
+            let work = text(&workspace, "kind") == "work";
+            let anchor = format!("workspace-{id}");
+            if !rows_are_coming() {
+                self.remember(at, "work", usize::from(work), cx);
+            }
+            if let Some(section) = self.workspace_section(p, at, &workspace, together, window, cx) {
+                blocks.push(PageBlock::section(anchor.clone(), section));
+            }
+            if !work {
+                continue;
+            }
+            let flow = self.slack_flows.get(&id).filter(|flow| flow.answered());
+            let flow = match flow.map(slack_flow::SlackFlowState::channels) {
+                Some(channels) if self.team_answered(&id) => {
+                    self.remember(at, "channels", channels, cx);
+                    let flow = self.slack_flow_section(p, at, &id, &name, window, cx);
+                    self.hold(&[Read::Team, Read::SlackFlow], &id, flow, cx)
+                }
+                _ => Vec::from_iter(self.coming_slack_flow(p, at, &id, &name, window, cx)),
+            };
+            for section in flow {
+                blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
+            }
+            let steps = self.flow_steps.get(&id).filter(|steps| steps.answered());
+            // Steps that only stand in for the team's own don't count.
+            let steps = match steps.map(flow_steps::FlowStepsState::saved_steps) {
+                Some(count) => {
+                    if let Some(count) = count {
+                        self.remember(at, "steps", count, cx);
+                    }
+                    let steps = self.flow_steps_section(p, &id, &name, window, cx);
+                    self.hold(&[Read::Steps], &id, steps, cx)
+                }
+                None => Vec::from_iter(self.coming_flow_steps(p, at, &id, &name, window, cx)),
+            };
+            for section in steps {
+                blocks.push(PageBlock::section(format!("{anchor}-flow-steps"), section));
+            }
+        }
+        blocks
     }
 
     fn workspace_computer_row(
@@ -837,7 +995,7 @@ impl WorkspacesTab {
                                     .text_color(super::super::super::native_modal_kit::hsla(
                                         p.foreground,
                                     ))
-                                    .child(format!("Lives on {machine_label}")),
+                                    .child(ghostex_i18n::tr_args("Lives on {computer}", &[("computer", &machine_label)])),
                             ),
                     )
                     .child(
@@ -845,9 +1003,7 @@ impl WorkspacesTab {
                             .text_size(px(11.5))
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
-                            .child(format!(
-                                "This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {machine_label}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {machine_label} to edit them."
-                            )),
+                            .child(ghostex_i18n::tr_args("This workspace's instructions file, Claude and Codex accounts and claude.ai connectors live on {computer}'s Ghostex service and are not synced across computers. Open Settings > Workspaces on {computer} to edit them.", &[("computer", &machine_label)])),
                     ),
             )
             .child(settings_button(
@@ -874,7 +1030,10 @@ impl WorkspacesTab {
             p,
             format!("workspace-remote-note-{workspace_id}"),
             RowSpec::new("Instructions & Claude connectors")
-                .readout(format!("On {machine_label}"))
+                .readout(ghostex_i18n::tr_args(
+                    "On {computer}",
+                    &[("computer", &machine_label)],
+                ))
                 .wide(),
             None,
             card.into_any_element(),
@@ -914,7 +1073,7 @@ impl WorkspacesTab {
                 name => name,
             };
             let on = shown.contains(&other_id);
-            let title = format!("Show {other_name}'s Spaces");
+            let title = ghostex_i18n::tr_args("Show {name}'s Spaces", &[("name", &other_name)]);
             let target = workspace_id.clone();
             let current = shown.clone();
             let toggled = other_id.clone();
@@ -939,12 +1098,18 @@ impl WorkspacesTab {
                 cx,
             )
             .into_any_element();
+            let spec = if rows_are_coming() {
+                RowSpec::coming_row(rows.len())
+            } else {
+                RowSpec::new(title).description(ghostex_i18n::tr_args(
+                    "Mixes {name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {name}'s accounts and sign-ins.",
+                    &[("name", &other_name)],
+                ))
+            };
             rows.push(setting_row(
                 p,
                 format!("workspace-show-spaces-{workspace_id}-{other_id}"),
-                RowSpec::new(title).description(format!(
-                    "Mixes {other_name}'s Spaces in with yours in the Spaces row: drag them anywhere, swipe to them, and the workspace switch hides. Their sessions keep {other_name}'s accounts and sign-ins."
-                )),
+                spec,
                 None,
                 control,
                 cx,
@@ -953,11 +1118,16 @@ impl WorkspacesTab {
         rows
     }
 
+    /// The field for the workspace's Linear key. Whether one is saved, which its explanation and
+    /// Remove depend on, may not be `known` yet.
+    #[allow(clippy::too_many_arguments)]
     fn linear_key_row(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace_id: &str,
         is_default: bool,
+        known: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -988,13 +1158,21 @@ impl WorkspacesTab {
             window,
             cx,
         );
-        let configured = self.has_linear_key(workspace_id);
+        let configured = if known {
+            let saved = self.has_linear_key(workspace_id);
+            self.remember(at, "linear", usize::from(saved), cx);
+            saved
+        } else {
+            self.last_rows(at, "linear", 0, cx) > 0
+        };
         let saving = self.saving_keys.contains(workspace_id);
         let status = if saving {
             "Checking the key with Linear…".to_string()
         } else if configured {
             match self.key_accounts.get(workspace_id) {
-                Some(account) => format!("Saved · {account}"),
+                Some(account) => {
+                    ghostex_i18n::tr_args("Saved · {account}", &[("account", &account)])
+                }
                 None => "Saved. Paste a new key to replace it.".to_string(),
             }
         } else if is_default {
@@ -1031,7 +1209,7 @@ impl WorkspacesTab {
                 cx,
             ))
             .when(configured && !saving, |row| {
-                row.child(settings_button(
+                let remove = settings_button(
                     p,
                     SharedString::from(format!("workspace-linear-remove-{workspace_id}")),
                     "Remove",
@@ -1043,33 +1221,25 @@ impl WorkspacesTab {
                         page.remove_linear_key(remove_workspace.clone(), cx)
                     },
                     cx,
-                ))
+                );
+                row.child(if known {
+                    remove
+                } else {
+                    skeleton(p, remove).into_any_element()
+                })
             });
         setting_row(
             p,
             input_id,
-            RowSpec::new("Linear API key").description(status),
+            if known {
+                RowSpec::new("Linear API key").description(status)
+            } else {
+                RowSpec::new("Linear API key")
+            },
             None,
             control.into_any_element(),
             cx,
         )
-    }
-
-    /// A Work workspace's team rows: Convex, Slack and the team's Linear key.
-    fn connection_rows(
-        &mut self,
-        p: &SettingsPalette,
-        workspace_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(workspace) = self.workspace(workspace_id).cloned() else {
-            return Vec::new();
-        };
-        if text(&workspace, "kind") != "work" {
-            return Vec::new();
-        }
-        self.team_rows(p, workspace_id, &text(&workspace, "name"), window, cx)
     }
 
     fn create_workspace(&mut self, cx: &mut Context<Self>) {
@@ -1142,28 +1312,23 @@ impl Render for WorkspacesTab {
                 |page: &mut Self, _window, cx| page.reload(cx),
                 cx,
             )));
-        } else if let Some(error) = self.error.clone() {
-            blocks.push(PageBlock::plain(static_note(&p, error, true)));
+        } else if let Some(error) = self.unread() {
+            let again = self.reading_again();
+            let try_again = |page: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                page.read_again(cx);
+            };
+            let line = unread_line(&p, "workspaces-unread", &error, again, try_again, cx);
+            say_unread(line, cx);
         }
         // What follows needs the service to save: dimmed while it does not answer.
         let first_control_block = blocks.len();
-        for workspace in self.ordered_workspaces() {
-            let anchor = format!("workspace-{}", text(&workspace, "workspaceId"));
-            if let Some(section) = self.workspace_section(&p, &workspace, window, cx) {
-                blocks.push(PageBlock::section(anchor.clone(), section));
-            }
-            if text(&workspace, "kind") == "work" {
-                let workspace_id = text(&workspace, "workspaceId");
-                let name = text(&workspace, "name");
-                if let Some(section) = self.slack_flow_section(&p, &workspace_id, &name, window, cx)
-                {
-                    blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
-                }
-                if let Some(section) = self.flow_steps_section(&p, &workspace_id, &name, window, cx)
-                {
-                    blocks.push(PageBlock::section(format!("{anchor}-flow-steps"), section));
-                }
-            }
+        let stands = self.rest_stands(cx);
+        let tracker = self
+            .store
+            .update(cx, |store, _| store.tracker(SettingsTabId::Workspaces));
+        hold_link(&tracker, &mut self.reads.linked, stands);
+        if self.workspaces.is_some() || !unreachable {
+            blocks.extend(self.cards(&p, window, cx));
         }
         if unreachable {
             for block in &mut blocks[first_control_block..] {
@@ -1172,6 +1337,15 @@ impl Render for WorkspacesTab {
             }
         }
         settings_page(&self.store, SettingsTabId::Workspaces, &p, blocks, cx)
+    }
+}
+
+/// A workspace's name as Settings shows it. The first workspace is called "Personal" by Ghostex
+/// until the user gives it another name, so that word is said in the app's language.
+pub(super) fn shown_workspace_name(id: &str, name: &str) -> String {
+    match (id, name) {
+        ("personal", "Personal") => ghostex_i18n::tr(name).to_string(),
+        _ => name.to_string(),
     }
 }
 

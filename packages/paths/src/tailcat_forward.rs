@@ -14,7 +14,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex,
@@ -23,9 +23,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::lasting_program::{leave_reader_after, LastingChild};
+#[cfg(not(unix))]
+use crate::lasting_program::{LastingProgram, Stream};
+
 const FORWARD_HOST: &str = "127.0.0.1";
 /// Maximum wait for the loopback wake-on-stop self-connect that unblocks `accept_loop`.
 const ACCEPT_WAKE_TIMEOUT: Duration = Duration::from_millis(100);
+/// How long an ended client's output is still read. It writes nothing more, so a reader left
+/// behind after that can't report an old port.
+const READER_WAIT: Duration = Duration::from_secs(1);
 /// Bounded kernel poll wait inside `accept_loop` so shutdown always completes even if a wake
 /// self-connect cannot reach the listener, while incoming connections still wake in 0 ms.
 const ACCEPT_POLL_TIMEOUT: Duration = Duration::from_millis(250);
@@ -625,7 +632,7 @@ fn run_client_once(
     }
     shared.client.1.notify_all();
     if let Some(reader) = reader {
-        let _ = reader.join();
+        leave_reader_after(reader, READER_WAIT);
     }
     // The connections it carried end with it; a stopped link's are drained by `stop`.
     if reason != ClientEnd::Stopped {
@@ -728,7 +735,7 @@ fn default_route_interface(route: &str) -> Option<String> {
 }
 
 /// `tailcat [--key=<file>] forward --bind=127.0.0.1 <address> 0:<port>`, tied to this process.
-fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<Child> {
+fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<LastingChild> {
     let mut arguments: Vec<std::ffi::OsString> = Vec::new();
     if let Some(key) = key {
         arguments.push(format!("--key={}", key.display()).into());
@@ -759,13 +766,15 @@ fn spawn_client(spec: &ForwardSpec, key: Option<PathBuf>) -> std::io::Result<Chi
     #[cfg(not(unix))]
     {
         let mut command = background_command(&spec.binary_path);
-        command
-            .args(arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        command.args(arguments);
         apply_tailcat_link_environment(&mut command);
-        let child = command.spawn()?;
+        let child = LastingProgram {
+            stdin: Stream::Nowhere,
+            stdout: Stream::Nowhere,
+            stderr: Stream::Piped,
+            own_ctrl_c_group: false,
+        }
+        .spawn(&mut command)?;
         #[cfg(windows)]
         end_with_this_process(&child);
         Ok(child)
@@ -794,8 +803,7 @@ exit "$status""#;
 /// CDXC:RemotePairing 2026-11-10 WHY:
 /// The coordinator's brief for dependable device connections: "a Windows helper ends with its owner". Until now only macOS and Linux tied the helper to its owner (the lifeline above), so on Windows a Ghostex that crashed or was ended from Task Manager, or a `ghostex` command killed by a timeout, left its tailcat client running with its key, and the next client with that key was starved by it. The helper joins a job with kill-on-close whose only handle this process holds and never closes: when this process ends in any way, Windows closes the handle and ends the job's members. gxserver has ended its other helpers this way since 2026-10-24 (`end_with_server` in server/src/platform/process.rs, GitHub #289). The handle is not inheritable, so the helper itself cannot keep the job alive. A helper that could not join (the job could not be made) runs as before.
 #[cfg(windows)]
-pub fn end_with_this_process(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
+pub fn end_with_this_process(child: &impl std::os::windows::io::AsRawHandle) {
     use std::sync::OnceLock;
     use windows_sys::Win32::{
         Foundation::CloseHandle,
@@ -834,7 +842,7 @@ pub fn end_with_this_process(child: &Child) {
     }
 }
 
-fn end_child(child: &mut Child) {
+fn end_child(child: &mut LastingChild) {
     kill_pid(child.id());
     let _ = child.kill();
     let _ = child.wait();

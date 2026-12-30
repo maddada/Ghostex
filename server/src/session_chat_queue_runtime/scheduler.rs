@@ -675,6 +675,11 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             let snapshot = read_session_chat_queue_snapshot_with(db, project_id, session_id);
             let head = snapshot.deliverable_head();
+            if crate::session_chat_queue_hold::held(project_id, session_id) {
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, asleep_wait_reason(Some(&session)))
+                });
+            }
             return match not_running_head(lifecycle.as_deref(), head) {
                 NotRunningHead::CheckWake(id) => {
                     if self.composer_holds.wake_check_due(key, id, now) {

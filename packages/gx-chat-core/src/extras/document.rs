@@ -176,6 +176,8 @@ pub fn document_with_board(
     // settle in the dock too (`dock_approvals`).
     into.approval_in_dock = crate::extras::dock_approvals::in_dock(state);
     into.inbox_reply_in_chat = state.core.inbox_reply_in_chat;
+    into.answers_go_in_chat = crate::questions::box_answers::label_says_so(state);
+    into.answers_in_box = (*state.composer.in_box).clone();
     into.agent_message_bubbles = crate::extras::agent_message_bubbles::is_worker_thread(
         &state.transcript_view.session_directory,
         &state.identity.project_id,

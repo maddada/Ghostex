@@ -300,6 +300,13 @@ House style, from 10.7.0 through 10.9.1:
   an item for it ("Linux gets everything from 10.7.0 in this release").
 - Don't show the section to the user first: write it, commit it, and release.
 
+A release with something new to show also gets `whats-new/X.Y.Z/` (pictures, one
+sentence for each, up to five lines of summary), which the What's New window shows
+after the update. `whats-new/README.md` has the format and the picture rules. It
+has to be in before the tag: each build carries the words, and the app fetches the
+pictures from the tag. A release with only fixes needs none; the window then shows
+its changelog.
+
 Before the prepare commit, make sure generated files are current and the
 typecheck passes. Run it after the section is in `CHANGELOG.md`, never
 before: its format check (oxfmt) wants a blank line after each `###` heading,
@@ -322,10 +329,10 @@ is line endings, it is a Windows artifact: restore that file and say so in the
 report (unverified whether Windows output is byte-identical to macOS output).
 
 Then set `"version": "X.Y.Z"` in `package.json`, and commit and push only
-these two files. This commit is the release point:
+these two files (and `whats-new/X.Y.Z/`, when there is one). This commit is the release point:
 
 ```bash
-git add package.json CHANGELOG.md
+git add package.json CHANGELOG.md whats-new
 git commit -m "chore: prepare X.Y.Z" -m "Co-Authored-By: <the attribution line from your instructions>"
 git pull --rebase && git push origin main
 git rev-parse HEAD        # record: the release point
@@ -410,6 +417,25 @@ concurrency group, so it never queues behind a real release. Example:
 the `release-linux-cef-component-arm64` artifact through
 `GHOSTEX_ON_DEMAND_BASE_URL` (`<base>/<downloadTag>/<asset>`), because the CEF
 asset is not on the components repository until a real run publishes it.
+
+`--hold-publish` is for a release somebody has to look at before anybody gets it. The run builds,
+signs and notarizes everything as usual and uploads the app's on-demand components, then every
+publish stage is skipped: no tag, no release, no Sparkle entry on main, no store, no AUR. Each
+platform's artifact is there as soon as its own build ends, so the Mac can be looked at while Windows
+still builds. When the looks are good and the whole run is green (publishing doesn't check `gates` and
+`linux_check` again), publish exactly those files, one stage after the other:
+
+```sh
+bun run release:actions:publish -- X.Y.Z --source-run-id <run> --stage android
+```
+
+Then `macos`, `linux`, `linux-arm64`, `windows-x64` and `windows-arm64`. Android goes first because it
+creates the release with the tag on exactly the commit the files were built from; `macos` as the first
+stage would put the tag on its own Sparkle commit. The macos stage moves main, so pull before the next
+stage. Use the script, not the form on GitHub, whose defaults are a prerelease without Sparkle. Nothing
+else goes onto main from the start of the held run until the last stage is done. The artifacts expire,
+so don't leave a held run lying. The phone's update that ends a normal run is skipped too; send it with
+the OTA-only release. A `--build-only` run can never be published.
 
 The tag is created at the dispatched commit, which is HEAD at dispatch and not
 necessarily the prepare commit (v10.9.0 is at 9f8d3bb6e, two commits after

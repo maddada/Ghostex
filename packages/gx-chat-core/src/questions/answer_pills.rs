@@ -31,6 +31,7 @@
 use serde_json::Value;
 
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
+use crate::composer::review_comments::{percent_decode, percent_encode};
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 
@@ -38,6 +39,10 @@ use crate::state::{ChatContext, ChatState};
 pub const ANSWERING: &str = "answering:";
 /// A pill whose words are about a whole form or page, whose questions stay open.
 pub const REGARDING: &str = "regarding:";
+/// A pill that holds a question card's answers (`questions/box_answers.rs`): its payload is the
+/// answers message the card's Send answers sends, which takes the pill's place on the way to the
+/// agent ([`expand_cards`]).
+pub const CARD: &str = "ghostex-answers:";
 
 /// What a pill's link names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +53,17 @@ pub struct AnswerPill {
     pub settles: bool,
     /// A Live page's pill (`regarding:page:<id>`): the page's id; `tags` is empty then.
     pub page: Option<String>,
+    /// A question card's pill: the answers it holds; `tags` is empty then.
+    pub card: Option<CardAnswers>,
+}
+
+/// What a question card's pill holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardAnswers {
+    /// The form's id.
+    pub page_id: String,
+    /// The answers message the pill stands for.
+    pub message: String,
 }
 
 impl AnswerPill {
@@ -78,6 +94,16 @@ fn tag_ok(tag: &str) -> bool {
 /// The pill a link names, `None` for any other link.
 pub fn parse_href(href: &str) -> Option<AnswerPill> {
     let href = href.trim();
+    if let Some(payload) = href.strip_prefix(CARD) {
+        let message = percent_decode(payload)?;
+        let page_id = crate::transcript::page_answers::parse_page_answers(&message)?.page_id;
+        return Some(AnswerPill {
+            tags: Vec::new(),
+            settles: false,
+            page: None,
+            card: Some(CardAnswers { page_id, message }),
+        });
+    }
     let (rest, settles) = match href.strip_prefix(ANSWERING) {
         Some(rest) => (rest, true),
         None => (href.strip_prefix(REGARDING)?, false),
@@ -88,6 +114,7 @@ pub fn parse_href(href: &str) -> Option<AnswerPill> {
                 tags: Vec::new(),
                 settles: false,
                 page: Some(id),
+                card: None,
             });
         }
     }
@@ -97,6 +124,7 @@ pub fn parse_href(href: &str) -> Option<AnswerPill> {
         tags,
         settles,
         page: None,
+        card: None,
     })
 }
 
@@ -141,9 +169,58 @@ pub fn pill(name: &str, tags: &str, settles: bool) -> Option<String> {
     ))
 }
 
-/// The pills in `text` with the words each one carries: from the end of the pill to the next pill
-/// or the end of the text, trimmed.
-pub fn answers_in(text: &str) -> Vec<(AnswerPill, String)> {
+/// The pill of a question card named `name` that holds `message`, its answers message, with a space
+/// after it.
+pub fn card_pill(name: &str, message: &str) -> String {
+    let name = name
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(['[', ']'], "");
+    let name = if name.is_empty() { "Answers" } else { &name };
+    format!("[{name}]({CARD}{}) ", percent_encode(message))
+}
+
+/// `text` with every question card's pill as the answers message it holds; `None` when it has none.
+///
+/// The cards come first, each with the words after its pill under it, then the rest as it stands:
+/// the words after a question's own pill run to the next pill, so an answers message left behind
+/// one would read as part of that question's answer.
+pub fn expand_cards(text: &str) -> Option<String> {
+    if !text.contains(CARD) {
+        return None;
+    }
+    let spans = pill_spans(text);
+    let (mut cards, mut rest) = (Vec::new(), String::new());
+    let mut cursor = 0;
+    for (index, span) in spans.iter().enumerate() {
+        let Some(card) = &span.pill.card else {
+            continue;
+        };
+        rest.push_str(&text[cursor..span.start]);
+        cursor = spans.get(index + 1).map_or(text.len(), |next| next.start);
+        cards.push(card.message.trim());
+        cards.push(text[span.end..cursor].trim());
+    }
+    if cards.is_empty() {
+        return None;
+    }
+    rest.push_str(&text[cursor..]);
+    cards.push(rest.trim());
+    cards.retain(|part| !part.is_empty());
+    Some(cards.join("\n"))
+}
+
+/// A pill in a text and the bytes it takes there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PillSpan {
+    pub start: usize,
+    pub end: usize,
+    pub pill: AnswerPill,
+}
+
+/// The pills in `text`, in order.
+pub fn pill_spans(text: &str) -> Vec<PillSpan> {
     // UTF-16 offset to byte offset.
     let mut bytes = Vec::with_capacity(text.len() + 1);
     for (byte, character) in text.char_indices() {
@@ -153,25 +230,32 @@ pub fn answers_in(text: &str) -> Vec<(AnswerPill, String)> {
     }
     bytes.push(text.len());
     let at = |units: usize| bytes.get(units).copied().unwrap_or(text.len());
-    let pills: Vec<(usize, usize, AnswerPill)> = composer_references(text)
+    composer_references(text)
         .into_iter()
         .filter(|reference| reference.kind == ReferenceKind::Answer)
         .filter_map(|reference| {
-            Some((
-                at(reference.start),
-                at(reference.end),
-                parse_href(&reference.path)?,
-            ))
+            Some(PillSpan {
+                start: at(reference.start),
+                end: at(reference.end),
+                pill: parse_href(&reference.path)?,
+            })
         })
-        .collect();
+        .collect()
+}
+
+/// The pills in `text` with the words each one carries: from the end of the pill to the next pill
+/// or the end of the text, trimmed.
+pub fn answers_in(text: &str) -> Vec<(AnswerPill, String)> {
+    let pills = pill_spans(text);
     pills
         .iter()
         .enumerate()
-        .map(|(index, (_, end, pill))| {
-            let next = pills
-                .get(index + 1)
-                .map_or(text.len(), |(start, _, _)| *start);
-            (pill.clone(), text[*end..next.max(*end)].trim().to_string())
+        .map(|(index, span)| {
+            let next = pills.get(index + 1).map_or(text.len(), |next| next.start);
+            (
+                span.pill.clone(),
+                text[span.end..next.max(span.end)].trim().to_string(),
+            )
         })
         .collect()
 }
@@ -192,6 +276,9 @@ pub fn tooltip(label: &str, href: &str, states: &Value) -> String {
     let Some(pill) = parse_href(href) else {
         return format!("Your answer to: {}", label.trim());
     };
+    if let Some(card) = &pill.card {
+        return card_tooltip(label, card);
+    }
     let title = format!(
         "{}: {}",
         if pill.settles {
@@ -226,6 +313,30 @@ pub fn tooltip(label: &str, href: &str, states: &Value) -> String {
         .collect::<Vec<_>>()
         .join(" · ");
     format!("{title}\n{line}")
+}
+
+/// The hover of a question card's pill: the card, then each question with its answer.
+fn card_tooltip(label: &str, card: &CardAnswers) -> String {
+    let mut lines = vec![format!("Your answers to: {}", label.trim())];
+    let answers = crate::transcript::page_answers::parse_page_answers(&card.message)
+        .map(|answers| answers.answers);
+    let words = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        Value::Array(several) => several
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    };
+    for (question, answer) in answers.iter().filter_map(Value::as_object).flatten() {
+        let answer = words(answer);
+        if !answer.is_empty() {
+            let question = crate::transcript::open_questions::strip_leading_tag(question);
+            lines.push(format!("{question}: {answer}"));
+        }
+    }
+    lines.join("\n")
 }
 
 /// A question state's words in the hover.

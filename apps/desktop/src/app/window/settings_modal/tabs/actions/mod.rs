@@ -277,7 +277,14 @@ fn ghost_hover(p: &SettingsPalette) -> gpui::Rgba {
 /// `settings_note_row` in fields/row.rs), its sentence and what to do about it on one line,
 /// instead of a centered title and description of its own.
 fn empty_state(p: &SettingsPalette, title: &str, description: &str) -> AnyElement {
-    settings_note_row(p, format!("{title}. {description}"))
+    settings_note_row(
+        p,
+        format!(
+            "{}. {}",
+            ghostex_i18n::tr(title),
+            ghostex_i18n::tr(description)
+        ),
+    )
 }
 
 impl ActionsTab {
@@ -505,7 +512,7 @@ fn unconfigured_note(p: &SettingsPalette) -> AnyElement {
         )
         .child(
             div().min_w_0().child(
-                "Set frequently used terminal or browser commands here so you can run them with one click or a hotkey.",
+                ghostex_i18n::tr("Set frequently used terminal or browser commands here so you can run them with one click or a hotkey."),
             ),
         )
         .into_any_element()

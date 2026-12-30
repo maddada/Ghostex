@@ -63,6 +63,7 @@ pub(super) fn not_movable(db: &Connection, session: &Value, key: &Key) -> Result
             "This coordinator is compacting. Try again in a moment.",
         ));
     }
+    computer::not_going_back(key)?;
     if crate::presentation::effective_lifecycle_state(session) == "stopped" {
         return Err(refuse("This coordinator is closed. Open it again first."));
     }

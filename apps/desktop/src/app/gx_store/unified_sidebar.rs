@@ -812,6 +812,18 @@ impl UnifiedSidebarHost {
             .flat_map(|lane| lane.model.built_groups())
     }
 
+    /// The projects the user hid, alone or with their project group; none while Show Hidden is on.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn hidden_machine_groups(&self) -> HashSet<&str> {
+        let hidden = self.lanes.values().flat_map(|lane| {
+            let alone = lane.model.left_out().iter();
+            let alone = alone.map(|group| group.core.group_id.as_str());
+            let grouped = &lane.model.view().hidden_collection_group_ids;
+            alone.chain(grouped.iter().map(String::as_str))
+        });
+        hidden.collect()
+    }
+
     /// Whether any machine lane currently lists `group_id`.
     #[cfg(not(ghostex_web))]
     pub(crate) fn has_machine_group(&self, group_id: &str) -> bool {

@@ -10,7 +10,7 @@ use std::{path::Path, process::Command};
 /// account with the running gxserver itself (GitHub #1311).
 pub(crate) const MANAGED_ENV: &str = "GHOSTEX_ACCOUNT_LOGIN_MANAGED";
 
-const HELP: &str = "Usage: ghostex account-login claude [--account NUMBER] [--email EMAIL] [--json] [--result-file PATH]\n       ghostex account-login codex [--account NUMBER] [--email EMAIL] [--device-auth] [--json] [--result-file PATH]\n\nclaude: sign in with a separate Claude profile and save it with cswap.\nWithout --account, saves the account you choose in the browser; --email pre-fills it and requires that account.\nWith --account, reconnects only that saved account.\n--result-file writes the saved account, or the reason the login failed, to PATH as JSON.";
+const HELP: &str = "Usage: ghostex account-login claude [--account NUMBER] [--email EMAIL] [--json] [--result-file PATH]\n       ghostex account-login codex [--account NUMBER] [--email EMAIL] [--device-auth] [--json] [--result-file PATH]\n       ghostex account-login grok [--account NUMBER] [--email EMAIL] [--device-auth] [--json] [--result-file PATH]\n\nclaude: sign in with a separate Claude profile and save it with cswap.\nWithout --account, saves the account you choose in the browser; --email pre-fills it and requires that account.\nWith --account, reconnects only that saved account.\n--result-file writes the saved account, or the reason the login failed, to PATH as JSON.";
 
 /// CDXC:AgentProviders 2026-10-28 WHY:
 /// Settings read the login's result from its terminal screen, and on Windows ConPTY can drop a process's last output when it exits, so a saved account was reported as "Login did not complete" with only the `{` of the result left on screen (#347). The result now also goes to a file gxserver names; the terminal stays for the person watching.
@@ -27,15 +27,15 @@ pub fn run(args: &[String]) -> CliResult<()> {
         .filter(|(index, _)| result_index.is_none_or(|at| *index != at && *index != at + 1))
         .map(|(_, arg)| arg.clone())
         .collect();
-    let provider = if rest.first().map(String::as_str) == Some("codex") {
-        "codex"
-    } else {
-        "claude"
+    let provider = match rest.first().map(String::as_str) {
+        Some("codex") => "codex",
+        Some("grok") => "grok",
+        _ => "claude",
     };
-    let result = if provider == "codex" {
-        super::account_login_codex::login(&rest)
-    } else {
-        login(&rest).map_err(|error| LoginFailure::plain(error.to_string()))
+    let result = match provider {
+        "codex" => super::account_login_codex::login(&rest),
+        "grok" => super::account_login_grok::login(&rest),
+        _ => login(&rest).map_err(|error| LoginFailure::plain(error.to_string())),
     };
     if let Ok(Some(saved)) = &result {
         if std::env::var_os(MANAGED_ENV).is_none() {

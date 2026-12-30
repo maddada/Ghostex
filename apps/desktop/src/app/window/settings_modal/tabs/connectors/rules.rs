@@ -8,7 +8,7 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, settings_button, settings_icon_button, settings_list_item, settings_note_row,
-    settings_section, settings_segmented, switch_control, toggle_from_row,
+    settings_section, settings_section_named, settings_segmented, switch_control, toggle_from_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
@@ -44,12 +44,15 @@ const NOTHING_YET: &str = "Nothing yet. When a card asks in a chat, Always allow
 /// "2 tools allowed", "Everything, and 1 tool with its own rule": what a workspace set for an app.
 fn summary(app: &Value) -> String {
     let count = list(app, "tools").len();
-    let tools = if count == 1 { "tool" } else { "tools" };
     match (flag(app, "everything"), count) {
-        (true, 0) => "everything".to_string(),
-        (true, 1) => "everything, and 1 tool with its own rule".to_string(),
-        (true, _) => format!("everything, and {count} tools with their own rules"),
-        _ => format!("{count} {tools}"),
+        (true, 0) => ghostex_i18n::tr("everything").to_string(),
+        (true, 1) => ghostex_i18n::tr("everything, and 1 tool with its own rule").to_string(),
+        (true, _) => ghostex_i18n::tr_args(
+            "everything, and {count} tools with their own rules",
+            &[("count", &count.to_string())],
+        ),
+        (false, 1) => ghostex_i18n::tr("1 tool").to_string(),
+        _ => ghostex_i18n::tr_args("{count} tools", &[("count", &count.to_string())]),
     }
 }
 
@@ -135,9 +138,9 @@ impl ConnectorsTab {
         if apps.is_empty() {
             rows.push(settings_note_row(p, NOTHING_YET));
         }
-        if let Some(section) = settings_section(
+        if let Some(section) = settings_section_named(
             p,
-            self.titled(workspace, "When agents change something"),
+            self.titled(workspace, ghostex_i18n::tr("When agents change something")),
             Some("Calls that only read never ask.".into()),
             None,
             rows,
@@ -170,7 +173,8 @@ impl ConnectorsTab {
             .iter()
             .filter(|app| is_service(workspace, app, service))
             .filter_map(|app| {
-                let section = self.app_rules_section(p, &id, app, title.to_string(), cx)?;
+                let section =
+                    self.app_rules_section(p, &id, app, ghostex_i18n::tr(title).to_string(), cx)?;
                 Some((format!("app-rules-{}", text(app, "key")), section))
             })
             .collect();
@@ -256,10 +260,13 @@ impl ConnectorsTab {
                 cx,
             )
         });
-        settings_section(
+        settings_section_named(
             p,
             title,
-            Some(format!("Through {}", text(app, "through")).into()),
+            Some(
+                ghostex_i18n::tr_args("Through {source}", &[("source", &text(app, "through"))])
+                    .into(),
+            ),
             take_back,
             rows,
         )

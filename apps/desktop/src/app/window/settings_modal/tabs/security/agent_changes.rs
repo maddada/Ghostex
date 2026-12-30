@@ -3,11 +3,12 @@
 //! same list in its Permissions page and `ghostex changes` prints it.
 
 use super::super::super::fields::{
-    ButtonVariant, FoldFrame, FoldRow, settings_button, settings_fold_row, settings_list_item,
-    settings_note_row,
+    ButtonVariant, FoldFrame, FoldRow, Wait, keep_answer, last_answer, settings_button,
+    settings_fold_row, settings_list_item, settings_note_row,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
+use super::super::permissions::PAGE;
 use super::{CALL_TIMEOUT, SecurityTab, when};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, div};
 use serde_json::{Value, json};
@@ -25,6 +26,10 @@ const READ_ALL: usize = 500;
 pub(super) struct AgentChanges {
     /// `None` until read, and on a gxserver that keeps no list.
     rows: Option<Vec<Value>>,
+    /// Whether a read of this visit worked, once one ended. Until one did, `rows` are the last
+    /// visit's, and Undo waits.
+    read: Option<bool>,
+    wait: Wait,
     all_shown: bool,
     /// The change an Undo is running for.
     undoing: Option<i64>,
@@ -35,7 +40,31 @@ pub(super) struct AgentChanges {
     undone: u64,
 }
 
+/// What this page draws of a change, without the values it changed.
+fn change_to_keep(change: &Value) -> Value {
+    const DRAWN: [&str; 8] = [
+        "id",
+        "title",
+        "detail",
+        "who",
+        "atMs",
+        "undoneAtMs",
+        "undoneBy",
+        "canUndo",
+    ];
+    let drawn = |key: &str| Some((key.to_string(), change.get(key)?.clone()));
+    Value::Object(DRAWN.into_iter().filter_map(drawn).collect())
+}
+
 impl AgentChanges {
+    pub(super) fn of_the_last_visit(cx: &Context<SecurityTab>) -> Self {
+        Self {
+            wait: Wait::begin(cx),
+            rows: last_answer(PAGE, None, "changes"),
+            ..Self::default()
+        }
+    }
+
     /// Shows `change` as it is now, ahead of the list being read again.
     fn replace(&mut self, change: &Value) {
         let row = self
@@ -50,6 +79,11 @@ impl AgentChanges {
 }
 
 impl SecurityTab {
+    /// How high the list is, is known, or it couldn't be read.
+    pub(in super::super) fn knows_the_changes(&self) -> bool {
+        self.changes.read.is_some() || self.changes.rows.is_some()
+    }
+
     pub(super) fn reload_agent_changes(&mut self, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let undone = self.changes.undone;
@@ -68,9 +102,15 @@ impl SecurityTab {
                     if page.changes.undone != undone {
                         return;
                     }
+                    page.changes.read = Some(result.is_ok() || page.changes.read == Some(true));
                     match result {
                         Ok(answer) => {
                             page.changes.rows = answer["changes"].as_array().cloned();
+                            if let Some(rows) = &page.changes.rows {
+                                let kept: Vec<Value> =
+                                    rows.iter().take(READ).map(change_to_keep).collect();
+                                keep_answer(PAGE, None, "changes", kept);
+                            }
                             page.changes.unread = None;
                         }
                         // An older gxserver keeps no list.
@@ -216,7 +256,13 @@ impl SecurityTab {
                 if running { "Undoing\u{2026}" } else { "Undo" },
                 None,
                 ButtonVariant::Outline,
-                self.changes.undoing.is_some(),
+                (self.changes.wait)
+                    .off(
+                        self.changes.read == Some(true),
+                        self.changes.read.is_some(),
+                        cx,
+                    )
+                    .or(self.changes.undoing.is_some()),
                 None,
                 move |page: &mut Self, _window, cx| page.undo_agent_change(id, cx),
                 cx,

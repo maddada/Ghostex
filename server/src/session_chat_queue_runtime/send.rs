@@ -1109,6 +1109,8 @@ async fn send_session_chat_message_locked(
     leading_note: Option<&str>,
 ) -> std::result::Result<usize, DomainStateError> {
     let started = chrono::Utc::now().timestamp_millis();
+    note_send_over_unread_answer(state, project_id, session_id, text, source);
+    let handing = crate::joined_chat::handed_over::Handing::begin();
     let sent = Box::pin(send_session_chat_message_to_agent(
         state,
         project_id,
@@ -1120,14 +1122,36 @@ async fn send_session_chat_message_locked(
         interrupt,
         riders,
         leading_note,
+        &handing,
     ))
     .await;
     if sent.is_err() {
         crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
         let key = (project_id.to_string(), session_id.to_string());
-        crate::joined_chat::handed_over::forget(&key, started);
+        crate::joined_chat::handed_over::forget(&key, &handing);
     }
     sent
+}
+
+/// Before the send, because the turn it starts can report itself before the send is answered.
+fn note_send_over_unread_answer(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+    source: SessionChatMessageSource,
+) {
+    let users = users_own_words(state, project_id, session_id, text, source);
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let session = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(project_id, session_id);
+    if let Ok(Some(session)) = session {
+        if let Some(seen) = crate::coordinators::note_send(&db, &session, text, users) {
+            crate::notification_feed::producer::read_event_rows(state, &seen);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1143,6 +1167,7 @@ async fn send_session_chat_message_to_agent(
     interrupt: bool,
     riders: &[String],
     leading_note: Option<&str>,
+    handing: &crate::joined_chat::handed_over::Handing,
 ) -> std::result::Result<usize, DomainStateError> {
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -1483,7 +1508,13 @@ async fn send_session_chat_message_to_agent(
             | SessionChatMessageSource::ManualQueue
     ) {
         let words = [as_written, &without_notes, text];
-        crate::joined_chat::handed_over::note(&target.session, words, image_paths, send_began_ms);
+        crate::joined_chat::handed_over::note(
+            handing,
+            &target.session,
+            words,
+            image_paths,
+            send_began_ms,
+        );
     }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).

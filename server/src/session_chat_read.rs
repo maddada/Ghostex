@@ -182,7 +182,7 @@ pub(crate) fn resolve_session_chat_read_state(
         .unwrap_or_default();
     let uses_own_login = project
         .as_ref()
-        .and_then(|project| crate::accounts::launch::provider(project, &session))
+        .and_then(|project| crate::accounts::launch::account_provider(project, &session))
         .is_some_and(|provider| {
             crate::accounts::launch::session_uses_own_login(provider, &session)
         });
@@ -817,6 +817,13 @@ pub(crate) async fn handle_read_session_chat_http(
     result.insert(
         "inboxReplyInChat".to_string(),
         json!(settings.get("chatInboxReplyArrow").and_then(Value::as_str) == Some("chat")),
+    );
+    // Tapping an answer rides every read too: the phone follows the computer's value, and only a
+    // gxserver that writes it queues what stood in the chat box already paused, so with an older one
+    // a tapped answer is sent (gx-chat-core `questions/box_answers.rs`).
+    result.insert(
+        "answerTapInChat".to_string(),
+        json!(settings.get("chatAnswerTap").and_then(Value::as_str) == Some("chat")),
     );
     // Picking a model rides every read too, so the phone's model picker makes a pick the default
     // or keeps it to this chat as the computer's does. Older phones ignore the field.

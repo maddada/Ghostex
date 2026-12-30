@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 /// `.extension-card-grid { gap: 0.625rem }`.
-const GRID_GAP: f32 = 10.0;
+pub(crate) const GRID_GAP: f32 = 10.0;
 /// A card's main row: its icon tile, the name line and one line of description, always this tall
 /// (CDXC:Extensions 2026-11-11 "same height" in `grid_card`).
 pub(crate) const CARD_ROW_HEIGHT: f32 = 40.0;
@@ -81,13 +81,14 @@ pub(crate) fn grid_columns(width: f32) -> usize {
     if width <= 420.0 { 1 } else { 2 }
 }
 
-/// The width of the page column the grids fill: the page column, or less in a narrow window
-/// (the Settings body's 16px padding and gap around the dual navigation rail, and the page's 20px
-/// gutters).
 /// The Extensions page's cards (Built-in, Installed, Store, Sharing and the user's own views)
 /// stand one to a row (CDXC:Extensions 2026-11-11 in `grid_card`).
 pub(crate) const EXTENSION_LIST_COLUMNS: usize = 1;
 
+/// The width of the page column: what a page beside its group's list fills, or less in a narrow
+/// window (the Settings body's 16px padding and gap around the dual navigation rail, and the page's
+/// 20px gutters). Known before the page is drawn: one that measures itself starts from it, or its
+/// first picture is laid out for another width and the page jumps.
 pub(crate) fn page_column_width(window: &Window) -> f32 {
     let viewport = f32::from(window.viewport_size().width);
     let area = viewport
@@ -200,7 +201,7 @@ pub(crate) fn card_group_with_note(
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(p.muted))
-                .child(label.into())
+                .child(crate::app::window::native_modal_kit::tr_text(label))
                 .children(
                     note.map(|note| div().text_color(hsla(css_fade(p.muted, 0.7))).child(note)),
                 ),
@@ -369,11 +370,14 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             })
             .children(spec.actions)
     });
-    let tooltip = [spec.description.to_string(), spec.meta.to_string()]
-        .into_iter()
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let tooltip = [
+        ghostex_i18n::tr(&spec.description).to_string(),
+        spec.meta.to_string(),
+    ]
+    .into_iter()
+    .filter(|text| !text.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
     let line = spec
         .status
         .clone()
@@ -393,7 +397,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(color))
-            .child(text)
+            .child(crate::app::window::native_modal_kit::tr_text(text))
     };
     // One line tall: in a narrow card what doesn't fit beside the name goes to a second line, which
     // is cut off, so the badge gives way and never the name.
@@ -426,7 +430,10 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .when_some(link_open.clone(), |this, open| {
                     keep_press(this, true)
                         .role(gpui::Role::Link)
-                        .aria_label(SharedString::from(format!("{} details", spec.title)))
+                        .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                            "{title} details",
+                            &[("title", &spec.title)],
+                        )))
                         .cursor_pointer()
                         .hover(|this| this.underline())
                         .on_click(move |event, window, cx| {
@@ -447,7 +454,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .text_size(px(11.0))
                 .line_height(px(14.0))
                 .text_color(hsla(p.muted))
-                .child(badge)
+                .child(crate::app::window::native_modal_kit::tr_text(badge))
         }))
         .children(spec.scope_summary.map(|summary| {
             div()
@@ -463,7 +470,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .text_size(px(11.5))
                 .line_height(px(15.0))
                 .text_color(hsla(p.foreground_alpha(0.8)))
-                .child(summary)
+                .child(crate::app::window::native_modal_kit::tr_text(summary))
         }))
         .children(spec.source_url.map(|url| {
             github_source_button(p, format!("extension-card-github-{}", spec.id), url, 14.0)
@@ -581,7 +588,7 @@ fn details_button(
     keep_press(div(), true)
         .id(SharedString::from(format!("extension-card-details-{id}")))
         .role(gpui::Role::Button)
-        .aria_label("Details")
+        .aria_label(crate::app::window::native_modal_kit::tr_text("Details"))
         .flex_shrink_0()
         .size(px(24.0))
         .flex()
@@ -623,7 +630,7 @@ pub(crate) fn card_option_row(
         .when_some(control.toggle, |row, press| {
             row.switch_row_press(switch_row_wash(p.foreground), false, press)
         })
-        .child(label)
+        .child(crate::app::window::native_modal_kit::tr_text(label))
         .child(control.element)
         .into_any_element()
 }
@@ -635,7 +642,7 @@ pub(crate) fn card_status(p: &SettingsPalette, text: impl Into<SharedString>) ->
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -707,7 +714,7 @@ pub(crate) fn empty_state(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(p.foreground))
-                .child(title.into()),
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
         )
         .child(
             div()
@@ -716,7 +723,7 @@ pub(crate) fn empty_state(
                 .text_size(px(13.0))
                 .line_height(px(21.13))
                 .text_color(hsla(p.muted))
-                .child(description.into()),
+                .child(crate::app::window::native_modal_kit::tr_text(description)),
         )
         .children(action.map(|action| div().mt(px(8.0)).child(action)))
         .into_any_element()
@@ -775,6 +782,6 @@ pub(crate) fn section_label(p: &SettingsPalette, text: impl Into<SharedString>) 
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }

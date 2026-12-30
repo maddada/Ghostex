@@ -15,6 +15,20 @@ impl GhostexGpuiApp {
     /// Called once the app entity exists.
     pub(crate) fn initialize_ghostex_capture(&mut self, cx: &mut Context<Self>) {
         self.ghostex_capture.saved = persistence::load();
+        #[cfg(target_os = "linux")]
+        {
+            super::placement::name_kept_screens(&mut self.ghostex_capture.saved, cx);
+            let mut changes = crate::linux_hyprland::usable_areas::watch_monitors();
+            cx.spawn(async move |this, cx| {
+                while changes.next().await.is_some() {
+                    let placed = this.update(cx, |app, cx| app.replace_ghostex_capture_icon(cx));
+                    if placed.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let snapshot = shared_settings::shared_sidebar_settings_snapshot();
         self.ghostex_capture_settings_changed(&snapshot, cx);
     }
