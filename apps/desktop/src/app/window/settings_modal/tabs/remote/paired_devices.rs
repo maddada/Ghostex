@@ -277,7 +277,9 @@ fn paired_row(
                 .gap(px(8.0))
                 .px(px(20.0))
                 .pb(px(12.0))
-                .child(div().flex_1().flex_basis(px(260.0)).child(detail(
+                // Without `min_w_0` it takes the width of the sentence on one line and runs out of the
+                // row at its left end.
+                .child(div().flex_1().flex_basis(px(260.0)).min_w_0().child(detail(
                     t,
                     what_stops(device, &name),
                     true,
