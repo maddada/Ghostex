@@ -57,6 +57,7 @@ fn has_a_thread_of_its_own(endpoint: &str) -> bool {
 }
 
 /// Starts `call`, a chat's request to `endpoint`, and gives its answer to whoever awaits the result.
+/// `before_message`: a message goes out only once this is answered (gx_chat/saves.rs).
 ///
 /// CDXC:SessionChat 2026-12-30 WHY:
 /// A call here blocks its thread until it is answered: up to 60 s when a computer is silent, and up
@@ -67,10 +68,11 @@ fn has_a_thread_of_its_own(endpoint: &str) -> bool {
 /// nothing.
 pub(super) fn start(
     endpoint: &str,
+    before_message: bool,
     background: &gpui::BackgroundExecutor,
     call: impl Future<Output = Result<Value, Value>> + Send + 'static,
 ) -> LocalBoxFuture<'static, Result<Value, Value>> {
-    if !has_a_thread_of_its_own(endpoint) {
+    if !before_message && !has_a_thread_of_its_own(endpoint) {
         return background.spawn(call).boxed_local();
     }
     match on_its_own_thread(call) {

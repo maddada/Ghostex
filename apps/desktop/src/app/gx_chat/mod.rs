@@ -82,6 +82,7 @@ pub(crate) use read_aloud::{
     read_aloud_voice_conversation,
 };
 #[cfg(not(ghostex_web))]
+pub(crate) use saves::SAVE_BEFORE_MESSAGE;
 pub(crate) use transport::current_model_catalog_value;
 pub(crate) use transport::{
     current_model_catalog, model_favorites, toggle_model_favorite, write_model_favorites,

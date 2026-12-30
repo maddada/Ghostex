@@ -2664,6 +2664,9 @@ impl NativeChatView {
         let diagnostic_session = format!("{}:{}", config.project_id, config.session_id);
         params.insert("projectId".into(), config.project_id.into());
         params.insert("sessionId".into(), config.session_id.into());
+        let before_message = params
+            .remove(crate::app::gx_chat::SAVE_BEFORE_MESSAGE)
+            .is_some();
         let params = Value::Object(params);
         let id = request["id"].clone();
         // A message's own call to gxserver: when it left after Enter and how long it took go in
@@ -2719,7 +2722,7 @@ impl NativeChatView {
             };
             super::rpc::request(remote, &endpoint, &params).await
         };
-        let task = super::rpc::start(&started_as, cx.background_executor(), call);
+        let task = super::rpc::start(&started_as, before_message, cx.background_executor(), call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {

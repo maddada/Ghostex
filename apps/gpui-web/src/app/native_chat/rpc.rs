@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 /// them run the same way (the desktop's file gives some a thread of their own).
 pub(super) fn start(
     _endpoint: &str,
+    _before_message: bool,
     background: &gpui::BackgroundExecutor,
     call: impl Future<Output = Result<Value, Value>> + Send + 'static,
 ) -> gpui::Task<Result<Value, Value>> {
