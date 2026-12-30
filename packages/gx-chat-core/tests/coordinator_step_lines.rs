@@ -64,9 +64,10 @@ fn chat() -> Vec<Arc<ChatMessage>> {
 #[test]
 fn each_line_sits_at_its_time() {
     let mut state = coordinator(chat(), &[(30_000, "**Lake page:** half done.")]);
+    // The "ok" to a report is never drawn (`session/appended_notes.rs`).
     assert_eq!(
         ids(&compose(&state, None, false)),
-        ["asked", "started", "step-line:430000", "report", "ack"]
+        ["asked", "started", "step-line:430000", "report"]
     );
     // A line that comes while the chat is open, then a row after it.
     compose_cached(&mut state, None, false);
@@ -91,8 +92,10 @@ fn each_line_sits_at_its_time() {
     assert_eq!(ids(&compose(&later, None, false)), ["report", "ack"]);
 }
 
-/// The rows the chat draws, each with whether a quiet line holds it, and those lines' words.
-fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<(String, bool)>, Vec<String>) {
+/// The ids of the messages in view under Quiet View, in the order they are drawn, and the words of
+/// its lines. A line's last row can be a finished turn, whose reply and kept rows stay in view
+/// after the line (`QuietTail`).
+fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<String>, Vec<String>) {
     let mut state = coordinator(rows, lines);
     ghostex_gx_chat_core::transcript::quiet_view::apply_settings(&mut state, Default::default());
     state.messages.composed = compose(&state, None, false);
@@ -103,18 +106,52 @@ fn quiet(rows: Vec<Arc<ChatMessage>>, lines: &[(i64, &str)]) -> (Vec<(String, bo
     ghostex_gx_chat_core::transcript::rows::refresh(&mut state, &context);
     let doc = assemble_with(&state, &context, &mut AssembleCache::default());
     let folds = doc.quiet_view.expect("Quiet View").stretches;
-    let drawn = ghostex_gx_chat_core::transcript::rows::rows(&state, &context)
+    let id = |row: &Value| {
+        let id = row["id"].as_str().expect("a row's id");
+        id.replace(&T0.to_string()[..7], "")
+    };
+    let mut seen = Vec::new();
+    for (at, item) in ghostex_gx_chat_core::transcript::rows::rows(&state, &context)
         .iter()
         .enumerate()
-        .map(|(at, item)| {
-            let folded = folds
-                .iter()
-                .any(|line| (line.start..line.end).contains(&at));
-            let item = serde_json::to_value(item).expect("an item");
-            (item.to_string(), folded)
-        })
-        .collect();
-    (drawn, folds.iter().map(|line| line.text.clone()).collect())
+    {
+        let item = serde_json::to_value(item).expect("an item");
+        let line = folds
+            .iter()
+            .find(|line| (line.start..line.end).contains(&at));
+        if item["message"].is_object() {
+            if line.is_none() {
+                seen.push(id(&item["message"]));
+            }
+            continue;
+        }
+        // A finished turn by itself, or several drawn as one row.
+        let turns = match item["turns"].as_array() {
+            Some(turns) => turns.clone(),
+            None => vec![item],
+        };
+        for (place, turn) in turns.iter().enumerate() {
+            let kept = line.map(|line| {
+                line.tail
+                    .as_ref()
+                    .filter(|tail| tail.row == at)
+                    .and_then(|tail| tail.turns.iter().find(|it| it.turn == place))
+            });
+            for row in turn["artifacts"].as_array().into_iter().flatten() {
+                let shown = kept.is_none_or(|tail| {
+                    tail.is_some_and(|tail| tail.artifacts.iter().any(|id| row["id"] == **id))
+                });
+                if shown {
+                    seen.push(id(row));
+                }
+            }
+            let reply = &turn["finalMessage"];
+            if reply.is_object() && kept.is_none_or(|tail| tail.is_some_and(|tail| tail.reply)) {
+                seen.push(id(reply));
+            }
+        }
+    }
+    (seen, folds.iter().map(|line| line.text.clone()).collect())
 }
 
 #[test]
@@ -122,20 +159,10 @@ fn a_line_stays_in_view_between_the_reports_that_fold() {
     let mut rows = chat();
     rows.push(row("second", "user", REPORT, 120_000));
     rows.push(row("second-ack", "assistant", "ok", 122_000));
-    let (drawn, folds) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
-    let folded = |words: &str| {
-        let found: Vec<bool> = drawn
-            .iter()
-            .filter(|(item, _)| item.contains(words))
-            .map(|(_, folded)| *folded)
-            .collect();
-        assert!(!found.is_empty(), "{words} is not drawn");
-        found.into_iter().all(|folded| folded)
-    };
-    assert!(!folded("half done"));
-    assert!(!folded("Started: the lake page."));
-    assert!(folded(REPORT));
-    assert_eq!(folds.len(), 2, "one line before it, one after: {folds:?}");
+    let (seen, lines) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
+    assert_eq!(seen, ["asked", "started", "step-line:490000"], "{lines:?}");
+    let reports = lines.iter().filter(|line| line.contains("report")).count();
+    assert_eq!(reports, 2, "one before the update, one after: {lines:?}");
 }
 
 #[test]
@@ -151,13 +178,6 @@ fn a_line_is_no_answer_to_the_user() {
             60_000,
         ),
     ];
-    let (drawn, _) = quiet(rows, &[(30_000, "**Lake page:** half done.")]);
-    for words in ["half done", "path and light"] {
-        assert!(
-            drawn
-                .iter()
-                .any(|(item, folded)| item.contains(words) && !folded),
-            "{words} is not in view"
-        );
-    }
+    let (seen, lines) = quiet(rows, &[(30_000, "**Lake page:** half done.")]);
+    assert_eq!(seen, ["asked", "step-line:430000", "answer"], "{lines:?}");
 }
