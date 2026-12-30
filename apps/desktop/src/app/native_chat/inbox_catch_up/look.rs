@@ -251,7 +251,7 @@ pub(crate) struct CatchUpLook {
     /// The window is too low for the room a card usually has around it (low_room.rs).
     pub(crate) low: bool,
     /// Where the card's text and its answers are scrolled to.
-    text: ReadOn,
+    pub(crate) text: ReadOn,
     answers: ReadOn,
 }
 
