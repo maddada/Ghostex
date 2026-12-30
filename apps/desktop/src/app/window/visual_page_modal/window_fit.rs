@@ -27,8 +27,6 @@ use super::{GpuiVisualPageModalWindow, frame};
 mod desktop;
 
 #[cfg(target_os = "linux")]
-pub(super) use desktop::stand_on_its_screen;
-#[cfg(target_os = "linux")]
 pub(crate) use desktop::stand_where_left;
 use desktop::{Desktop, Screen};
 

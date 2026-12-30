@@ -120,6 +120,15 @@ pub(crate) fn detected_scale() -> Option<DetectedScale> {
     Some(detected)
 }
 
+/// The scale the app takes from Hyprland now, which is that of the monitor whose window is in use.
+/// `None` when it has one scale everywhere: a fixed one, or another desktop's.
+pub(crate) fn scale_of_monitor_in_use() -> Option<f32> {
+    let detected = detected_scale()?;
+    (detected.fixed.is_none() && detected.source == ScaleSource::Hyprland)
+        .then_some(detected.automatic)
+        .flatten()
+}
+
 /// Records the scale Automatic gives after the desktop changed it while Ghostex runs.
 pub(crate) fn note_live_automatic_scale(scale: f32) {
     *LIVE_AUTOMATIC_SCALE
