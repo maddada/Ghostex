@@ -127,7 +127,8 @@ async fn both_generations_get_their_answers() {
     let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
     let old = [("mcp-protocol-version", "2025-06-18")];
     let (_, body) = rig.post(&old, list).await;
-    assert_eq!(body["result"]["tools"][0]["name"], "list_projects");
+    let tools = body["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|tool| tool["name"] == "list_projects"));
     assert_eq!(body["result"]["resultType"], Value::Null);
 }
 

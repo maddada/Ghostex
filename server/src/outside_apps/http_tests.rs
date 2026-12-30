@@ -166,7 +166,7 @@ async fn only_the_app_and_a_paired_phone_open_or_connect() {
         found,
         json!({
             "name": "Claude", "returnHost": "claude.ai", "unusualHost": false,
-            "kind": "claude", "level": "send", "projects": ["P1"],
+            "kind": "claude", "level": "send", "projects": ["P1"], "computers": [],
         })
     );
     rig.ask(&phone(), opening[6].clone()).await.unwrap();
