@@ -1,9 +1,10 @@
 //! Keeps the page still while its answers come in (CDXC:Settings 2026-12-29 in fields/steady.rs).
-//! Up to eight reads feed one workspace's card, a team's over the network, and each row above the
-//! last one moves the rest. So on the first visit the first card starts with what
-//! `/api/readWorkspaces` alone fills, and everything from Primary tracker on comes together, once
-//! every read ended or after [`WAITS_FOR`]. Opened again, all of it stands from the last answers,
-//! and each part waits for this visit's own: many saves here send a whole list.
+//! Up to eight reads feed one workspace's card, a team's over the network. The workspaces
+//! themselves are known to the app, so on the first visit their first rows stand at once, and what
+//! the other reads bring is a skeleton of its size (coming.rs). What this computer answers comes
+//! together ([`WorkspacesTab::card_stands`]), a team's own answers when they are there. Opened
+//! again, all of it stands from the last answers. Each part waits for this visit's own before it
+//! can be used: many saves here send a whole list.
 use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::*;
 
@@ -45,9 +46,15 @@ pub(crate) struct Reads {
     kept: HashSet<ReadOf>,
     /// Each workspace's own reads that were started.
     started: HashSet<ReadOf>,
+    /// Why one of the reads for all workspaces failed the last time.
+    why: HashMap<Read, String>,
+    /// All of it is being read again after a failure.
+    again: bool,
     /// [`WAITS_FOR`] is over, and what isn't there yet is no longer waited for.
     waited: bool,
-    /// Everything is drawn, from now until the page closes.
+    /// What this computer answers is drawn, from now until the page closes.
+    card: bool,
+    /// All the rest is known too.
     stands: bool,
     /// The section a link opened the page at, while it isn't drawn yet.
     pub(super) linked: Option<String>,
@@ -70,9 +77,24 @@ impl Reads {
     }
 }
 
+impl Reads {
+    pub(super) fn failed_because(&mut self, read: Read, error: String) {
+        self.why.insert(read, error);
+    }
+
+    /// Each workspace's `read` starts once more with the page's next reload, and its last answer
+    /// stands until then.
+    pub(super) fn ask_again(&mut self, read: Read) {
+        self.started.retain(|(started, _)| *started != read);
+    }
+}
+
 impl WorkspacesTab {
     /// `read` ended. Once it worked, what is drawn of it is this visit's own answer.
     pub(super) fn read_ended(&mut self, read: Read, workspace_id: &str, worked: bool) {
+        if read == Read::Workspaces {
+            self.reads.again = false;
+        }
         *self
             .reads
             .ended
@@ -85,7 +107,7 @@ impl WorkspacesTab {
         }
     }
 
-    /// `read` failed: these rows say so, which the last visit's answer would hide.
+    /// `read` failed: the last visit's answer gives way to the skeletons, and the page says why.
     fn say_why(&mut self, read: Read, id: &str) {
         match read {
             Read::Tracker => self.trackers.entry(id.to_string()).or_default().forget(),
@@ -125,8 +147,9 @@ impl WorkspacesTab {
         }
     }
 
-    /// The page opens with what it knew the last time, and reads it again.
-    pub(super) fn start_with_the_last_answers(&mut self) {
+    /// The page opens with what it knew the last time, or with the workspaces as the `app` knows
+    /// them, and reads it all again.
+    pub(super) fn start_with_the_last_answers(&mut self, app: Option<Value>) {
         fn last<T: Clone + 'static>(reads: &mut Reads, read: Read, id: &str) -> Option<T> {
             let of = read_of(read, id);
             let answer = last_answer(PAGE, None, &format!("{read:?} {}", of.1))?;
@@ -135,6 +158,10 @@ impl WorkspacesTab {
         }
         let reads = &mut self.reads;
         self.workspaces = last::<Option<Value>>(reads, Read::Workspaces, "").flatten();
+        if self.workspaces.is_none() && app.is_some() {
+            self.workspaces = app;
+            reads.kept.insert(read_of(Read::Workspaces, ""));
+        }
         if let Some((keys, jira)) = last(reads, Read::Status, "") {
             (self.linear_keys, self.jira) = (keys, jira);
         }
@@ -159,8 +186,7 @@ impl WorkspacesTab {
         }
     }
 
-    /// Each workspace's own reads, once a visit: its rows, which start them too, aren't drawn yet
-    /// or stand from an earlier answer.
+    /// Each workspace's own reads, once a visit, as soon as it is known.
     pub(super) fn read_each_workspace(&mut self, cx: &mut Context<Self>) {
         for workspace in self.ordered_workspaces() {
             let id = text(&workspace, "workspaceId");
@@ -168,17 +194,107 @@ impl WorkspacesTab {
                 self.load_tracker(id.clone(), cx);
             }
             // Also later, when a Personal one becomes a Work one.
-            if text(&workspace, "kind") == "work"
-                && self.reads.started.insert(read_of(Read::Team, &id))
-            {
+            if text(&workspace, "kind") != "work" {
+                continue;
+            }
+            if self.reads.started.insert(read_of(Read::Team, &id)) {
                 self.load_team(id.clone(), cx);
+            }
+            if self.reads.started.insert(read_of(Read::Steps, &id)) {
                 self.load_flow_steps(id, cx);
             }
         }
     }
 
-    /// Whether what stands from Primary tracker on is drawn: every read that makes some of it
-    /// higher ended, now or on an earlier visit, or it was waited for long enough.
+    /// Whether `read`, one for all workspaces, is answered: now or on an earlier visit.
+    pub(super) fn knows(&self, read: Read) -> bool {
+        let read = read_of(read, "");
+        self.reads.kept.contains(&read) || self.reads.ended.get(&read) == Some(&true)
+    }
+
+    /// Why the first of the reads failed that hasn't worked on this visit, for the page's head.
+    /// The instructions say it in their own row.
+    pub(super) fn unread(&self) -> Option<String> {
+        let failed = |read, id: &str| self.reads.ended.get(&read_of(read, id)) == Some(&false);
+        if let Some(error) = &self.error {
+            return Some(error.clone());
+        }
+        for read in [Read::Status, Read::Accounts] {
+            if failed(read, "") {
+                return self.reads.why.get(&read).cloned();
+            }
+        }
+        self.ordered_workspaces().iter().find_map(|workspace| {
+            let id = text(workspace, "workspaceId");
+            let errors = [
+                (Read::Tracker, self.trackers.get(&id).map(|it| &it.error)),
+                (Read::Team, self.team.get(&id).map(|it| &it.error)),
+                (
+                    Read::SlackFlow,
+                    self.slack_flows.get(&id).map(|it| &it.error),
+                ),
+                (Read::Steps, self.flow_steps.get(&id).map(|it| &it.error)),
+            ];
+            let mut errors = errors.into_iter();
+            errors.find_map(|(read, error)| error?.clone().filter(|_| failed(read, &id)))
+        })
+    }
+
+    /// Try again. The reason stays until an answer comes.
+    pub(super) fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.reads.again = true;
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Each workspace's own reads that haven't worked yet belong to a reload too.
+    pub(super) fn ask_failed_again(&mut self, cx: &mut Context<Self>) {
+        let ended = &self.reads.ended;
+        let failed = |read: &ReadOf| ended.get(read) == Some(&false);
+        self.reads.started.retain(|read| !failed(read));
+        let flows = ended.keys().filter(|read| read.0 == Read::SlackFlow);
+        let flows: Vec<String> = (flows.filter(|read| failed(read)))
+            .map(|(_, id)| id.clone())
+            .collect();
+        for id in flows {
+            self.load_slack_flow(id, cx);
+        }
+    }
+
+    pub(super) fn reading_again(&self) -> bool {
+        self.reads.again
+            || self.reloading_accounts
+            || self.trackers.values().any(|it| it.loading)
+            || self.team.values().any(|it| it.loading)
+            || self.slack_flows.values().any(|it| it.loading)
+            || self.flow_steps.values().any(|it| it.loading)
+    }
+
+    /// Every one of `reads` ended, now or on an earlier visit, or it was waited for long enough.
+    fn no_longer_waits_for(&self, mut reads: impl Iterator<Item = ReadOf>, cx: &App) -> bool {
+        let of = &self.reads;
+        of.waited
+            || !self.rpc_available(cx)
+            || reads.all(|read| of.ended.contains_key(&read) || of.kept.contains(&read))
+    }
+
+    /// Whether the trackers, keys and accounts are drawn. They come together, so a card that has
+    /// more or fewer rows than the last time changes only once.
+    pub(super) fn card_stands(&mut self, cx: &App) -> bool {
+        if !self.reads.card {
+            let for_all =
+                [Read::Workspaces, Read::Status, Read::Accounts].map(|it| read_of(it, ""));
+            let trackers = self.ordered_workspaces().into_iter().map(|workspace| {
+                let id = text(&workspace, "workspaceId");
+                read_of(Read::Tracker, &id)
+            });
+            self.reads.card = self.no_longer_waits_for(for_all.into_iter().chain(trackers), cx);
+        }
+        self.reads.card
+    }
+
+    /// Whether nothing on the page is still to come that a link could lead to: every read that adds
+    /// some of it ended, now or on an earlier visit, or it was waited for long enough.
     pub(super) fn rest_stands(&mut self, cx: &App) -> bool {
         if !self.reads.stands {
             let mut makes_it_higher: Vec<ReadOf> = [
@@ -200,12 +316,7 @@ impl WorkspacesTab {
                     }
                 }
             }
-            let reads = &self.reads;
-            self.reads.stands = reads.waited
-                || !self.rpc_available(cx)
-                || makes_it_higher
-                    .iter()
-                    .all(|read| reads.ended.contains_key(read) || reads.kept.contains(read));
+            self.reads.stands = self.no_longer_waits_for(makes_it_higher.into_iter(), cx);
         }
         self.reads.stands
     }
@@ -276,6 +387,11 @@ mod tests {
         cx.run_until_parked();
     }
 
+    fn asked(host: &Shared, path: &str) -> usize {
+        let host = host.borrow();
+        host.asked.iter().filter(|(asked, _)| asked == path).count()
+    }
+
     fn stands(page: &Entity<WorkspacesTab>, cx: &mut TestAppContext) -> bool {
         page.update(cx, |page, cx| page.rest_stands(cx))
     }
@@ -339,7 +455,7 @@ mod tests {
             assert!(!page.waits_for(Read::Workspaces, "") && !page.waits_for(Read::Steps, "shop"));
             assert!(page.waits_for(Read::SlackFlow, "shop"));
         });
-        // A read that fails is said in its own row.
+        // A read that fails is said at the head of the page.
         answer(
             &host,
             "/api/readSlackFlowSettings",
@@ -377,5 +493,155 @@ mod tests {
         cx.executor().advance_clock(WAITS_FOR);
         cx.run_until_parked();
         assert!(stands(&slow, cx));
+    }
+
+    #[gpui::test]
+    fn the_first_visit_begins_with_the_workspaces_the_app_knows(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let known = workspaces()["sidebarWorkspaces"].clone();
+        store.update(cx, |store, _| {
+            store.request_mut().sidebar_workspaces = Some(known);
+        });
+        let page = open(&store, cx);
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.ordered_workspaces().len(), 2);
+            // Nothing can be saved over what may have changed since.
+            assert!(page.waits_for(Read::Workspaces, ""));
+        });
+        // Their own reads don't wait for that answer, and none starts twice.
+        assert_eq!(asked(&host, "/api/readWorkTracker"), 2);
+        assert_eq!(asked(&host, "/api/readTeamSyncStatus"), 1);
+        answer(&host, "/api/readWorkspaces", Ok(workspaces()), cx);
+        assert_eq!(asked(&host, "/api/readWorkTracker"), 2);
+        page.read_with(cx, |page, _| assert!(!page.waits_for(Read::Workspaces, "")));
+    }
+
+    #[gpui::test]
+    fn a_failed_read_is_said_once_and_read_again_alone(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(&host, "/api/readWorkspaces", Ok(workspaces()), cx);
+        page.read_with(cx, |page, _| assert_eq!(page.unread(), None));
+        let failed = Err("no answer".to_string());
+        answer(&host, "/api/readWorkTracker", failed, cx);
+        page.read_with(cx, |page, _| {
+            // Its skeleton stays, and the reason stands at the head of the page.
+            assert!(!page.trackers["personal"].answered());
+            assert_eq!(page.unread().as_deref(), Some("no answer"));
+        });
+
+        host.borrow_mut().asked.clear();
+        page.update(cx, |page, cx| page.read_again(cx));
+        cx.run_until_parked();
+        assert_eq!(asked(&host, "/api/readWorkTracker"), 1);
+        assert_eq!(asked(&host, "/api/readTeamSyncStatus"), 0);
+        page.read_with(cx, |page, _| {
+            assert!(page.reading_again() && page.unread().is_some());
+        });
+        let tracker = json!({ "tracker": "github" });
+        answer(&host, "/api/readWorkTracker", Ok(tracker), cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.trackers["personal"].answered());
+            assert_eq!(page.unread(), None);
+        });
+    }
+
+    /// A page with everything on it: two Claude accounts and a Codex one, long instructions, and a
+    /// team that the user owns.
+    fn answer_a_full_page(host: &Shared, cx: &mut TestAppContext) {
+        answer(host, "/api/readWorkspaces", Ok(workspaces()), cx);
+        let keys = json!({ "linearKeys": { "shared": true, "workspaces": [] } });
+        answer(host, "/api/readWorkModeStatus", Ok(keys), cx);
+        let account = |id: &str, provider: &str, seen: bool| {
+            json!({
+                "id": id, "provider": provider, "registered": true, "selector": "1", "name": id,
+                "claudeAiConnectors": { "detected": seen, "slack": seen, "linear": seen },
+            })
+        };
+        let accounts = json!({ "accounts": [
+            account("ada", "claude", true),
+            account("bob", "claude", false),
+            account("cy", "codex", false),
+        ] });
+        answer(host, "/api/agentAccounts", Ok(accounts), cx);
+        let lines = |count: usize| vec!["Be kind."; count].join("\n");
+        let instructions = json!({ "workspaces": {
+            "personal": { "content": "", "path": "/tmp/personal.md" },
+            "shop": { "content": lines(8), "path": "/tmp/shop.md" },
+        } });
+        answer(host, "/api/readWorkspaceInstructions", Ok(instructions), cx);
+        let personal = json!({ "tracker": "linear" });
+        answer(host, "/api/readWorkTracker", Ok(personal), cx);
+        let shop = json!({
+            "tracker": "github", "githubProjects": { "access": "missingScope" },
+        });
+        answer(host, "/api/readWorkTracker", Ok(shop), cx);
+        let team = json!({ "connections": [{ "teamName": "Shop", "team": {
+            "me": { "name": "Ada", "role": "owner" },
+            "secrets": { "slackBotToken": true, "slackSigningSecret": true, "linearApiKey": true },
+        } }] });
+        answer(host, "/api/readTeamSyncStatus", Ok(team), cx);
+        let step = |id: &str| json!({ "id": id, "label": id, "rule": { "kind": "ticketExists" } });
+        let steps = json!({ "steps": [step("a"), step("b"), step("c")], "team": true });
+        answer(host, "/api/readTeamFlow", Ok(steps), cx);
+        let flow = json!({
+            "canEdit": true,
+            "channelRepos": [{ "channelId": "C1" }, { "channelId": "C2" }],
+            "instructions": lines(9),
+        });
+        answer(host, "/api/readSlackFlowSettings", Ok(flow), cx);
+    }
+
+    /// How high each card and section is, so wide that no words wrap.
+    fn heights(
+        page: &Entity<WorkspacesTab>,
+        window: &mut gpui::VisualTestContext,
+    ) -> Vec<gpui::Pixels> {
+        let heights = Rc::new(RefCell::new(Vec::new()));
+        let (seen, page) = (heights.clone(), page.clone());
+        let space = gpui::size(px(2400.0), px(20_000.0));
+        window.draw(gpui::Point::default(), space, move |window, cx| {
+            let cards = page.update(cx, |page, cx| {
+                let p = page.store.read(cx).palette();
+                page.cards(&p, window, cx)
+            });
+            gpui_component::v_flex()
+                .w_full()
+                .children(cards.into_iter().map(|card| card.element))
+                .on_children_prepainted(move |cards, _, _| {
+                    *seen.borrow_mut() = cards.iter().map(|card| card.size.height).collect();
+                })
+        });
+        heights.take()
+    }
+
+    #[gpui::test]
+    fn a_skeleton_is_as_high_as_what_takes_its_place(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer_a_full_page(&host, cx);
+        assert!(stands(&page, cx));
+        let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+        // A text box knows its lines once it was drawn.
+        heights(&page, window);
+        let real = heights(&page, window);
+        // Two workspaces, a Team flow and its steps.
+        assert_eq!(real.len(), 4);
+
+        // The app's next start, and nothing has answered: first without its workspaces.
+        super::super::super::super::fields::forget_answers();
+        let nothing = open(&store, window);
+        nothing.read_with(window, |page, _| assert!(page.workspaces.is_none()));
+        heights(&nothing, window);
+        assert_eq!(heights(&nothing, window), real);
+        let known = workspaces()["sidebarWorkspaces"].clone();
+        store.update(window, |store, _| {
+            store.request_mut().sidebar_workspaces = Some(known);
+        });
+        let first_visit = open(&store, window);
+        first_visit.read_with(window, |page, _| assert!(page.workspaces.is_some()));
+        heights(&first_visit, window);
+        assert_eq!(heights(&first_visit, window), real);
     }
 }

@@ -759,6 +759,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The workspace of the window that opened Settings, `None` for the default workspace (filled in
     /// by the host, never by the open message): Settings > Browser's sign-in rows act on it.
     pub(crate) window_workspace_id: Option<String>,
+    /// This computer's workspaces as the sidebar knows them (`sidebarWorkspaces`): Workspaces draws
+    /// them until its own answer comes (filled in by the host).
+    pub(crate) sidebar_workspaces: Option<Value>,
     /// Opens the Pick Color dialog of this colour setting (the preview binary's `pick-color`
     /// state, and the host where it has no system colour panel; no open message carries it).
     pub(crate) open_color_picker: Option<String>,
@@ -884,6 +887,7 @@ impl SettingsOpenRequest {
             initial_project_id: optional_text(message, "initialProjectId")
                 .filter(|id| !id.trim().is_empty()),
             window_workspace_id: None,
+            sidebar_workspaces: None,
             open_color_picker: None,
             open_select: None,
             gxserver_rpc_available: false,

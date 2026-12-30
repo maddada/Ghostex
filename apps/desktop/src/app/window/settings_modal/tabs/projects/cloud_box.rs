@@ -553,6 +553,33 @@ impl ProjectsTab {
         }
     }
 
+    /// Whether something was picked or saved for `project`'s cloud boxes. Saving a snapshot gives it
+    /// to every worktree too: one that only has what `parent` has has none of its own.
+    pub(super) fn has_own_cloud_box(
+        &self,
+        project: &ProjectItem,
+        parent: Option<&ProjectItem>,
+        cx: &App,
+    ) -> bool {
+        let store = self.store.read(cx);
+        if !store.built_in_extension_on(ghostex_settings_catalog::built_in_extensions::CLOUD_BOXES)
+        {
+            return false;
+        }
+        let saved = |project: &ProjectItem| {
+            // A change made on its page a moment ago isn't in the app's list of projects yet.
+            let read = (self.cloud_box.settings.as_ref()).filter(|_| {
+                self.cloud_box.own_answer && self.cloud_box.project_id == project.project_id
+            });
+            ProjectCloudBoxSettings {
+                remember: None,
+                ..read.unwrap_or(&project.cloud_box).clone()
+            }
+        };
+        let own = saved(project);
+        own.picked() && parent.is_none_or(|parent| saved(parent) != own)
+    }
+
     /// How many rows the group most likely has: as many as the last time, else what the services
     /// connected in Settings > Cloud Boxes make of a project without a snapshot.
     fn cloud_box_rows_to_come(&self, project_id: &str, cx: &App) -> usize {
@@ -1449,6 +1476,32 @@ mod tests {
         store.update(cx, |store, cx| store.set_cloud_services_on(&["boat"], cx));
         assert_eq!(rows("P2", cx), ROWS_WITH_ONE_SNAPSHOT);
         assert_eq!(rows("P1", cx), 4);
+    }
+
+    #[gpui::test]
+    fn a_project_with_its_own_cloud_box_is_told_from_the_others(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        let page = open(&store, cx);
+        let project = |id: &str, saved: Value| ProjectItem {
+            project_id: id.to_string(),
+            cloud_box: serde_json::from_value(saved).unwrap(),
+            ..Default::default()
+        };
+        let plain = project("P2", json!({ "remember": "cloud" }));
+        let shop = project("P3", json!({ "provider": "boat", "snapshotId": "one" }));
+        let same = project("P4", json!({ "provider": "boat", "snapshotId": "one" }));
+        let large = project("P5", json!({ "provider": "boat", "size": "large" }));
+        let own = |project: &ProjectItem, parent: Option<&ProjectItem>, cx: &TestAppContext| {
+            page.read_with(cx, |page, cx| page.has_own_cloud_box(project, parent, cx))
+        };
+        assert!(!own(&shop, None, cx), "Cloud Boxes is off");
+        store.update(cx, |store, cx| {
+            store.update_setting("cloudBoxesEnabled", json!(true), cx)
+        });
+        assert!(own(&shop, None, cx));
+        assert!(!own(&plain, None, cx));
+        assert!(!own(&same, Some(&shop), cx), "it has its project's");
+        assert!(own(&large, Some(&shop), cx));
     }
 
     #[gpui::test]

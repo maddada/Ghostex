@@ -15,6 +15,7 @@ use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_machine_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
+use super::steady::waiting_bar;
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
     MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_choice_spoken,
@@ -117,6 +118,7 @@ pub(crate) struct ModelPickerField {
     /// another computer picked, tabs/machine_picker.rs).
     machine: Option<String>,
     label: String,
+    label_coming: bool,
     icon: Option<String>,
     show_extra: bool,
     no_agent_hint: Option<&'static str>,
@@ -224,6 +226,7 @@ impl ModelPickerField {
             params: json!({}),
             machine: None,
             label: String::new(),
+            label_coming: false,
             icon: None,
             show_extra: true,
             no_agent_hint: None,
@@ -232,6 +235,11 @@ impl ModelPickerField {
             trigger: Rc::new(Cell::new(None)),
             open: None,
         }
+    }
+
+    /// The label is still to come: the button is there, with a quiet bar for its words.
+    pub(crate) fn wait_for_label(&mut self, waits: bool) {
+        self.label_coming = waits;
     }
 
     /// Guidance when Favorites has no agent tab to point to.
@@ -1630,7 +1638,10 @@ impl Render for ModelPickerField {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(label),
+                    .child(match self.label_coming {
+                        true => waiting_bar(&p, 124.0, 20.0).into_any_element(),
+                        false => label.into_any_element(),
+                    }),
             )
             .child(settings_icon(icon::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
         let popover = open

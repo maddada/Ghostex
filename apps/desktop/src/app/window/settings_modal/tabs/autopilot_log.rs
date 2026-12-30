@@ -3,11 +3,11 @@
 use super::super::fields::{
     ButtonVariant, ListItemStatus, open_log_dialog, settings_button, settings_list_item,
     settings_log_dialog, settings_log_row, settings_log_row_coming, settings_section, skeleton,
-    skeleton_item,
+    skeleton_item, waiting_words,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
-use super::autopilot::{AutopilotTab, LOG_PAGE, list, padded_text, text, when};
+use super::autopilot::{AutopilotTab, LOG_PAGE, PARKED, list, padded_text, text, when};
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, Styled as _, Window,
     div, px,
@@ -112,7 +112,21 @@ impl AutopilotTab {
                 rows.push(coming_parked_row(p, index));
             }
         }
-        for parked in list(summary, "parked").into_iter().take(5) {
+        for parked in list(summary, "parked").into_iter().take(PARKED) {
+            let note = |note: &str| {
+                div().child(crate::app::screenshot_mode::masked_string(format!(
+                    "{note} · {}",
+                    when(parked["at"].as_str())
+                )))
+            };
+            // What an earlier visit knew has only the length of its note.
+            let note = match parked["noteLength"].as_u64() {
+                Some(length) => {
+                    let likely = "note ".repeat((length / 5).min(200) as usize);
+                    waiting_words(p, note(&likely), 280.0, 18.2)
+                }
+                None => note(&text(&parked, "note")),
+            };
             rows.push(settings_list_item(
                 p,
                 Some(ListItemStatus::Warning),
@@ -123,15 +137,7 @@ impl AutopilotTab {
                     text(&parked, "title"),
                     text(&parked, "project")
                 )),
-                Some(
-                    div()
-                        .child(crate::app::screenshot_mode::masked_string(format!(
-                            "{} · {}",
-                            text(&parked, "note"),
-                            when(parked["at"].as_str())
-                        )))
-                        .into_any_element(),
-                ),
+                Some(note.into_any_element()),
                 None,
             ));
         }
@@ -186,11 +192,14 @@ impl AutopilotTab {
             }
             None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
-        let row = settings_log_row(p, id, label, summary, open, cx);
+        // Only a read that failed or is late holds it: the dialog waits for the entries itself.
+        let off = self.holds(cx).dimmed();
+        let row = settings_log_row(p, id, label, summary, off, open, cx);
         settings_section(p, "Log", None, None, vec![row])
     }
 
-    /// Every decision, newest first: the session, what Autopilot saw, what it did, and when.
+    /// Every decision, newest first: the session, what Autopilot saw, what it did, and when. Opened
+    /// before this visit's own answer, it shows with it.
     pub(super) fn log_dialog(
         &mut self,
         p: &SettingsPalette,
@@ -198,7 +207,7 @@ impl AutopilotTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let handle = self.log_dialog.clone()?;
-        let view = self.view.as_ref()?;
+        let view = self.view.as_ref().filter(|_| self.fresh)?;
         let log = std::sync::Arc::new(list(view, "log"));
         let count = log.len().max(1);
         let more = (log.len() as u64 >= self.log_limit).then(|| {

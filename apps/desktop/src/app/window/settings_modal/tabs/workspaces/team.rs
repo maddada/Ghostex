@@ -14,8 +14,8 @@
 //! SEE-ALSO: server/src/team_sync/operations.rs, server/src/ghostex_cli/team_slack.rs,
 //! packages/team-sync/convex/teams.ts (`info.secrets`).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, run_in_terminal_button_with_args, setting_row, settings_button,
-    switch_control,
+    ButtonVariant, RowSpec, rows_are_coming, run_in_terminal_button_with_args, setting_row,
+    settings_button, switch_control,
 };
 use super::super::super::store::{store_copy_to_clipboard, store_gxserver_rpc};
 use super::*;
@@ -26,17 +26,35 @@ pub(super) const TEAM_TIMEOUT: Duration = Duration::from_secs(30);
 /// What Settings knows about one workspace's team.
 #[derive(Clone, Default)]
 pub(crate) struct TeamConnectionState {
-    loading: bool,
+    pub(super) loading: bool,
     loaded: bool,
     /// The connection summary (with `team`, or `teamError` when the team did not answer); `None`
     /// when the workspace is not connected.
     connection: Option<Value>,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     busy: bool,
     confirm_leave: bool,
 }
 
 impl TeamConnectionState {
+    /// Its rows stand in for the ones still to come.
+    pub(super) fn likely(connected: bool, owner: bool) -> Self {
+        let connection = json!({ "team": {
+            "me": { "role": if owner { "owner" } else { "member" } },
+            "secrets": { "slackBotToken": true, "slackSigningSecret": true, "linearApiKey": true },
+        } });
+        Self {
+            loaded: true,
+            connection: connected.then_some(connection),
+            ..Self::default()
+        }
+    }
+
+    /// Whether it is known if the workspace has a team: a read that failed doesn't say so.
+    pub(super) fn answered(&self) -> bool {
+        self.loaded && (self.error.is_none() || self.connected())
+    }
+
     /// Without the team's address, which the page doesn't draw.
     pub(super) fn to_keep(&self) -> Self {
         let mut connection = self.connection.clone();
@@ -72,7 +90,7 @@ impl TeamConnectionState {
             .pointer(&format!("/team/me/{key}"))
     }
 
-    fn is_owner(&self) -> bool {
+    pub(super) fn is_owner(&self) -> bool {
         self.me("role").and_then(Value::as_str) == Some("owner")
     }
 
@@ -102,15 +120,6 @@ pub(super) fn team_command(verb: &str, workspace_name: &str) -> String {
 }
 
 impl WorkspacesTab {
-    /// Reads the workspace's team once, the first time its rows show.
-    pub(super) fn ensure_team_loaded(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        let state = self.team.entry(workspace_id.to_string()).or_default();
-        if state.loaded || state.loading {
-            return;
-        }
-        self.load_team(workspace_id.to_string(), cx);
-    }
-
     pub(super) fn load_team(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             return;
@@ -380,35 +389,13 @@ impl WorkspacesTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        self.ensure_team_loaded(workspace_id, cx);
         let mut rows = Vec::new();
-        let (loaded, connected, busy, error) = {
+        let (answered, connected, busy) = {
             let state = self.team.entry(workspace_id.to_string()).or_default();
-            (
-                state.loaded,
-                state.connected(),
-                state.busy,
-                state.error.clone(),
-            )
+            (state.answered(), state.connected(), state.busy)
         };
-        if !loaded {
-            rows.push(setting_row(
-                p,
-                format!("team-convex-{workspace_id}"),
-                RowSpec::new("Team (Convex)")
-                    .readout(if error.is_some() {
-                        "Couldn't read the team"
-                    } else {
-                        "Checking…"
-                    })
-                    .description(match error {
-                        Some(error) => format!("Couldn't read the team: {error}"),
-                        None => "Checking your team…".to_string(),
-                    }),
-                None,
-                div().into_any_element(),
-                cx,
-            ));
+        // Until then its skeletons stand here (coming.rs).
+        if !answered {
             return rows;
         }
         if !connected {
@@ -589,10 +576,12 @@ impl WorkspacesTab {
             .map(str::to_string)
             .chain([member.clone(), team_name.clone()])
             .collect();
-        crate::app::broadcast_known_values::contribute(
-            "team",
-            crate::app::broadcast_known_values::values(member_names.iter().map(String::as_str)),
-        );
+        if !rows_are_coming() {
+            crate::app::broadcast_known_values::contribute(
+                "team",
+                crate::app::broadcast_known_values::values(member_names.iter().map(String::as_str)),
+            );
+        }
         let (team_name, member) = if crate::app::screenshot_mode::screenshot_mode_on() {
             (String::new(), String::new())
         } else {

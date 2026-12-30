@@ -68,6 +68,16 @@ impl AgentsTab {
         self.roster_refresh_with(Vec::new(), cx);
     }
 
+    /// An agent may have changed somewhere. One read at a time: what changes while one runs is in
+    /// the one after it, so many changes in a row never keep the list away.
+    pub(super) fn roster_changed(&mut self, cx: &mut Context<Self>) {
+        if self.roster_reading {
+            self.roster_again = true;
+        } else {
+            self.roster_refresh(cx);
+        }
+    }
+
     /// `settle`: the agents of a write that had time to land; their switches and What it may do
     /// show what gxserver stored afterwards (a write that failed snaps back).
     fn roster_refresh_with(&mut self, settle: Vec<String>, cx: &mut Context<Self>) {
@@ -77,6 +87,7 @@ impl AgentsTab {
         self.roster_seq += 1;
         let seq = self.roster_seq;
         self.roster_reading = true;
+        self.roster_again = false;
         self.roster_hud_signature = Some(self.hud_agents_signature(cx));
         let hud = self.store.read(cx).hud().cloned();
         let weak = cx.entity().downgrade();
@@ -131,6 +142,9 @@ impl AgentsTab {
                         page.roster = None;
                         page.roster_unread = false;
                         cx.notify();
+                    }
+                    if std::mem::take(&mut page.roster_again) {
+                        page.roster_refresh(cx);
                     }
                 });
             },

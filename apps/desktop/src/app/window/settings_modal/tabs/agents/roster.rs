@@ -829,3 +829,80 @@ pub(super) fn custom_tag(p: &SettingsPalette, agent: &AgentButton) -> Option<Any
             .into_any_element()
     })
 }
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::super::model::{GxserverRpcReply, SettingsTabId};
+    use super::super::super::sync::tests::{Host, settings};
+    use super::AgentsTab;
+    use gpui::{AppContext as _, TestAppContext};
+    use serde_json::json;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const READ: &str = "/api/readSidebarHud";
+
+    fn reads(host: &Rc<RefCell<Host>>) -> usize {
+        let host = host.borrow();
+        host.asked.iter().filter(|(path, _)| path == READ).count()
+    }
+
+    fn oldest_read(host: &Rc<RefCell<Host>>) -> GxserverRpcReply {
+        let mut host = host.borrow_mut();
+        let at = host.asked.iter().position(|(path, _)| path == READ);
+        host.asked.remove(at.expect("the list was asked for")).1
+    }
+
+    /// No list of new chats has it, so only the notice that something changed brings it.
+    #[gpui::test]
+    fn an_own_agent_no_new_chat_offers_gets_its_row_and_the_reason(cx: &mut TestAppContext) {
+        use ghostex_settings_catalog::agents_in_terminal;
+        let (store, host) = settings(cx);
+        store.update(cx, |store, cx| {
+            store.update_setting(agents_in_terminal::KEY, json!("rarely"), cx);
+            store.set_active_tab(SettingsTabId::Agents, cx);
+        });
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| cx.new(|cx| AgentsTab::new(store.clone(), window, cx)));
+        cx.run_until_parked();
+        let claude = json!({
+            "agentId": "claude", "name": "Claude", "enabled": true, "isDefault": true,
+        });
+        let own = json!({
+            "agentId": "custom-1", "name": "Notes", "command": "notes", "enabled": true,
+            "terminalOnly": true,
+        });
+        let before = json!({ "agentRoster": [claude.clone()] });
+        let after = json!({ "agentRoster": [claude, own] });
+        let first = oldest_read(&host);
+        cx.update(|_, cx| first(Ok(before.clone()), cx));
+        cx.run_until_parked();
+        assert_eq!(reads(&host), 0);
+
+        // Two changes: the second one while the list is being read.
+        let changed = json!({ "type": "agentRosterChanged" });
+        for _ in 0..2 {
+            store.update(cx, |store, cx| {
+                store.receive_host_payload(changed.clone(), cx)
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(reads(&host), 1);
+        let second = oldest_read(&host);
+        cx.update(|_, cx| second(Ok(before), cx));
+        cx.run_until_parked();
+        assert_eq!(reads(&host), 1);
+        let third = oldest_read(&host);
+        cx.update(|_, cx| third(Ok(after), cx));
+        cx.run_until_parked();
+        assert_eq!(reads(&host), 0);
+
+        page.update(cx, |page, cx| {
+            let agents = page.ordered_agents(cx);
+            let own = agents.iter().find(|agent| agent.agent_id == "custom-1");
+            let note = page.row_note(own.expect("it has a row"), "custom-1", cx);
+            let parts: Vec<&str> = note.iter().map(|(part, _)| *part).collect();
+            assert_eq!(parts, ["hidden"]);
+        });
+    }
+}

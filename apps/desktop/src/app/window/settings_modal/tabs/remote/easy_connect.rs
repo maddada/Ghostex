@@ -71,10 +71,8 @@ fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement 
         .bg(hsla(t.card(0.40)))
         .child(
             div()
+                .w_full()
                 .text_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(t.muted))

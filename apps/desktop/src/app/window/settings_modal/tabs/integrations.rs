@@ -465,7 +465,7 @@ impl IntegrationsTab {
             coming: missing,
             copied: None,
             copied_task: None,
-            managed: tools::ManagedToolsState::default(),
+            managed: tools::ManagedToolsState::last_known(None, cx),
             _mac_permissions: None,
             shown_machine: None,
             shown_machine_name: None,
@@ -489,7 +489,7 @@ impl IntegrationsTab {
         }
         self.shown_machine = machine;
         self.remote = remote_machine::RemoteIntegrations::last_known(self.shown_machine.as_deref());
-        self.managed = tools::ManagedToolsState::default();
+        self.managed = tools::ManagedToolsState::last_known(self.shown_machine.as_deref(), cx);
         self.load_remote_integrations(cx);
         self.load_managed_tools(cx);
         true

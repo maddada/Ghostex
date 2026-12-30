@@ -97,7 +97,7 @@ pub(super) fn network(
         });
         let known = sid.and_then(|id| servers.get(id).copied());
         let stale = checks.stale || checks.reports[*i].1.as_ref().is_ok_and(expired_report);
-        let (status, color) = state_label(r, stale);
+        let (status, color) = app.state_of(*i, r, stale);
         let b = known.or(matches).unwrap_or_else(|| {
             nodes.push(MeshNode {
                 name: device_name(r).to_owned(),
