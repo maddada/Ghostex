@@ -133,8 +133,55 @@ impl Drop for Active {
     }
 }
 
-/// A job on its way to a chat, by page and job id: the chat, and when the user sent it.
-type Line = HashMap<(String, String), (String, i64)>;
+/// A job on its way to a chat.
+struct Place {
+    chat: String,
+    /// When the user sent it.
+    sent_at_ms: i64,
+    /// Since when one try has been running; empty between two tries.
+    trying_since: Option<Instant>,
+}
+
+/// The jobs on their way, by page and job id.
+type Line = HashMap<(String, String), Place>;
+
+/// A single try takes seconds. One that hangs longer than this (a chat that never takes its text)
+/// holds up nobody any more.
+const HANGS: Duration = Duration::from_secs(120);
+
+fn hangs(place: &Place, now: Instant) -> bool {
+    (place.trying_since).is_some_and(|since| now.saturating_duration_since(since) > HANGS)
+}
+
+fn take_place(me: &(String, String), chat: String, sent_at_ms: i64) {
+    let mut line = line().lock().unwrap();
+    let place = line.entry(me.clone()).or_insert(Place {
+        chat: String::new(),
+        sent_at_ms,
+        trying_since: None,
+    });
+    place.chat = chat;
+    place.sent_at_ms = sent_at_ms;
+}
+
+/// Notes that a try begins or is over; one that goes on keeps its first moment.
+fn note_try(me: &(String, String), running: bool) {
+    if let Some(place) = line().lock().unwrap().get_mut(me) {
+        place.trying_since = running.then(|| place.trying_since.unwrap_or_else(Instant::now));
+    }
+}
+
+/// Whether a later job still waits for `other`: one without a worker (its page could not be written)
+/// or one that hangs holds up nobody.
+fn holds_up(other: &(String, String)) -> bool {
+    if !active().lock().unwrap().contains(other) {
+        return false;
+    }
+    let line = line().lock().unwrap();
+    !line
+        .get(other)
+        .is_some_and(|place| hangs(place, Instant::now()))
+}
 
 /// CDXC:LivePages 2026-12-30 DECISION:
 /// PM, after two Sends to a chat out of reach arrived as "b, a": messages from pages reach the agent
@@ -182,7 +229,9 @@ fn earlier_sends(
         });
     let elsewhere = line
         .iter()
-        .filter(|(other, (to, at))| other.0 != me.0 && *to == chat && before(*at, other))
+        .filter(|(other, place)| {
+            other.0 != me.0 && place.chat == chat && before(place.sent_at_ms, other)
+        })
         .map(|(other, _)| other.clone());
     here.chain(elsewhere).collect()
 }
@@ -237,7 +286,7 @@ pub(crate) fn resume(state: Arc<AppState>) {
         let mut jobs: Vec<(i64, (String, String), String)> = jobs;
         jobs.sort();
         for (sent_at, me, chat) in jobs {
-            line().lock().unwrap().insert(me.clone(), (chat, sent_at));
+            take_place(&me, chat, sent_at);
             start(state.clone(), me.0, me.1);
         }
     });
@@ -305,8 +354,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
             return;
         }
         if holds_the_line(&key, &job) {
-            let place = (chat_of(&record), job.sent_at_ms);
-            line().lock().unwrap().insert(guard.0.clone(), place);
+            take_place(&guard.0, chat_of(&record), job.sent_at_ms);
         } else {
             line().lock().unwrap().remove(&guard.0);
         }
@@ -316,20 +364,22 @@ async fn run(state: Arc<AppState>, guard: Active) {
             continue;
         }
         if job.held {
+            note_try(&guard.0, true);
             end_unsend_window(&state, &id, &key).await;
             continue;
         }
+        note_try(&guard.0, false);
         let earlier = earlier_sends(&record, &guard.0, job.sent_at_ms, &line().lock().unwrap());
-        // One without a worker (its page could not be written) holds up nobody.
-        let is_going = |other: &(String, String)| active().lock().unwrap().contains(other);
-        if earlier.iter().any(is_going) {
-            while earlier.iter().any(is_going) {
+        if earlier.iter().any(holds_up) {
+            while earlier.iter().any(holds_up) {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
             continue;
         }
+        note_try(&guard.0, true);
         let started = Instant::now();
         let result = attempt(&state, &id, &key, &record, job).await;
+        note_try(&guard.0, false);
         let (saving, page_id, delivery_id) = (state.clone(), id.clone(), key.clone());
         let saved = tokio::task::spawn_blocking(move || {
             let saved =
@@ -1179,12 +1229,46 @@ mod order_tests {
     #[test]
     fn sends_from_another_page_count_only_for_the_same_chat() {
         let record = json!({"sessionRef": "S:P:G", "answerDeliveries": {"card-b": sent(5)}});
+        let place = |chat: &str, sent_at_ms: i64| Place {
+            chat: chat.to_string(),
+            sent_at_ms,
+            trying_since: None,
+        };
         let line = Line::from([
-            (me(OTHER, "owner"), ("S:P:G".to_string(), 3)),
-            (me(OTHER, "card-later"), ("S:P:G".to_string(), 7)),
-            (me(OTHER, "card-else"), ("S:P:H".to_string(), 1)),
-            (me(PAGE, "card-b"), ("S:P:G".to_string(), 5)),
+            (me(OTHER, "owner"), place("S:P:G", 3)),
+            (me(OTHER, "card-later"), place("S:P:G", 7)),
+            (me(OTHER, "card-else"), place("S:P:H", 1)),
+            (me(PAGE, "card-b"), place("S:P:G", 5)),
         ]);
         assert_eq!(waits_for(&record, "card-b", 5, &line), ["owner"]);
+    }
+
+    /// A chat that never takes its text must not hold up what was sent later for good.
+    #[test]
+    fn a_try_that_hangs_holds_up_nobody_but_the_pause_between_two_tries_does() {
+        let now = Instant::now();
+        let mut place = Place {
+            chat: "S:P:G".to_string(),
+            sent_at_ms: 1,
+            trying_since: Some(now),
+        };
+        assert!(!hangs(&place, now + HANGS));
+        assert!(hangs(&place, now + HANGS + Duration::from_secs(1)));
+        place.trying_since = None;
+        assert!(!hangs(&place, now + HANGS * 10));
+    }
+
+    #[test]
+    fn a_job_without_a_worker_holds_up_nobody() {
+        let job = me(PAGE, "card-nobody-works-on");
+        take_place(&job, "S:P:G".into(), 1);
+        assert!(!holds_up(&job));
+        active().lock().unwrap().insert(job.clone());
+        assert!(holds_up(&job));
+        note_try(&job, true);
+        assert!(holds_up(&job));
+        drop(Active(job.clone()));
+        assert!(!holds_up(&job));
+        assert!(!line().lock().unwrap().contains_key(&job));
     }
 }
