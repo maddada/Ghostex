@@ -747,8 +747,8 @@ pub(crate) struct GpuiAppToastWindow {
     above: std::cell::Cell<Option<gpui::EntityId>>,
     /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
     over_settings: bool,
-    /// The window that drew the stack last.
-    drawn_in: Option<gpui::WindowId>,
+    /// The window that drew the stack last, and whether in the sidebar ([`Self::note_place`]).
+    drawn_in: Option<(gpui::WindowId, bool)>,
     /// The toasts opened to their whole text, the last opened one at the end.
     open: Vec<String>,
     /// The toasts that hid text when they were drawn closed, and which line has the arrow: the last
@@ -838,7 +838,8 @@ impl GpuiAppToastWindow {
                 }
                 let here = Some(Window::window_handle(window).window_id());
                 let closed = view.update(cx, |this, cx| {
-                    let last = (this.drawn_in == here).then(|| this.open.last().cloned());
+                    let last = (this.drawn_in.map(|(window, _)| window) == here)
+                        .then(|| this.open.last().cloned());
                     let last = last.flatten();
                     if let Some(id) = &last {
                         this.set_open(id, false, cx);
@@ -889,6 +890,15 @@ impl GpuiAppToastWindow {
         }
         self.tell_hold(cx);
         cx.notify();
+    }
+
+    /// The stack is drawn at `place`. When it went there from another window (Settings opened or
+    /// closed over it), or from beside the rail into the sidebar or back, no leave comes from the
+    /// old place; a pointer that is on a toast in the new one says so itself.
+    fn note_place(&mut self, place: (gpui::WindowId, bool), cx: &mut gpui::Context<Self>) {
+        if self.drawn_in.replace(place) != Some(place) && self.hovered_toast_id.take().is_some() {
+            self.tell_hold(cx);
+        }
     }
 
     /// Uses compact sidebar toast styling (tighter height, description hidden until clicked, Undo
@@ -1037,9 +1047,10 @@ impl GpuiAppToastWindow {
     ) -> AnyElement {
         let toast_id = toast_id.to_string();
         let ring = crate::app::window::native_modal_kit::ui_focus_ring_inset(chrome_ink());
+        let label = if open { "Show less" } else { "Show more" };
         text_press(format!("ghostex-gpui-app-toast-open-{toast_id}"), light)
             .role(gpui::Role::Button)
-            .aria_label(if open { "Show less" } else { "Show more" })
+            .aria_label(ghostex_i18n::tr(label).to_owned())
             .aria_expanded(open)
             .when_some(self.keyboard.texts.get(&toast_id), |press, text| {
                 press.track_focus(text)
@@ -1164,15 +1175,8 @@ pub(crate) use super::round_close_button::{
 
 impl Render for GpuiAppToastWindow {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        // The stack went to another window (Settings opened or closed over it): no leave comes from
-        // the old one.
-        let drawn_in = Some(Window::window_handle(window).window_id());
-        if self.drawn_in != drawn_in {
-            self.drawn_in = drawn_in;
-            if self.hovered_toast_id.take().is_some() {
-                self.tell_hold(cx);
-            }
-        }
+        let here = Window::window_handle(window).window_id();
+        self.note_place((here, self.compact_sidebar.get()), cx);
         for id in self.cut.keys().chain(&self.open) {
             if !self.keyboard.texts.contains_key(id) {
                 let text = cx.focus_handle().tab_index(0).tab_stop(true);
@@ -1589,5 +1593,17 @@ mod repeat_tests {
         assert!(hovered(true, cx));
         assert!(!hovered(false, cx), "Settings closed");
         assert!(!hovered(true, cx), "Settings opened");
+        let hovered = |window: u64, in_sidebar: bool, cx: &mut gpui::TestAppContext| {
+            stack.update(cx, |stack, cx| {
+                stack.set_hovered_toast("a", true, cx);
+                stack.note_place((window.into(), in_sidebar), cx);
+                stack.hovered_toast_id.is_some()
+            })
+        };
+        hovered(1, false, cx);
+        assert!(hovered(1, false, cx));
+        assert!(!hovered(1, true, cx), "from the rail into the sidebar");
+        assert!(!hovered(1, false, cx), "and back");
+        assert!(!hovered(2, false, cx), "into another window");
     }
 }

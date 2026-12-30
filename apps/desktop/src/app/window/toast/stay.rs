@@ -25,6 +25,9 @@ pub(crate) struct ToastTimes {
     held: Option<(EntityId, Instant)>,
     /// The toasts opened to their whole text, and since when: they stay until they are closed.
     open: HashMap<String, Instant>,
+    /// Which toast came after which: a toast's epoch also changes with its timer.
+    came: HashMap<String, u64>,
+    last_came: u64,
 }
 
 impl ToastTimes {
@@ -61,7 +64,7 @@ impl ToastTimes {
         self.set_clocks(toasts);
         // Oldest first, so the new epochs keep the toasts' ages.
         let mut by_age: Vec<_> = toasts.iter_mut().collect();
-        by_age.sort_by_key(|toast| toast.epoch);
+        by_age.sort_by_key(|toast| self.came(toast));
         (by_age.into_iter())
             .filter(|toast| !self.open.contains_key(&toast.id))
             .filter_map(|toast| self.rest(toast, since, last_epoch))
@@ -137,11 +140,12 @@ impl ToastTimes {
 
     /// Puts the new `toast` in its stack. `sidebar` has the ids of the sidebar's.
     pub(crate) fn insert(
-        &self,
+        &mut self,
         toasts: &mut Vec<GpuiAppToast>,
         toast: GpuiAppToast,
         sidebar: &HashSet<String>,
     ) {
+        self.note_came(&toast);
         if self.is_held() {
             toasts.insert(0, toast);
         } else {
@@ -156,7 +160,17 @@ impl ToastTimes {
         if shown.title != toast.title {
             self.open.remove(&toast.id);
         }
+        self.note_came(&toast);
         *shown = toast;
+    }
+
+    fn note_came(&mut self, toast: &GpuiAppToast) {
+        self.last_came += 1;
+        self.came.insert(toast.id.clone(), self.last_came);
+    }
+
+    fn came(&self, toast: &GpuiAppToast) -> u64 {
+        self.came.get(&toast.id).copied().unwrap_or_default()
     }
 
     /// Forgets the times of toasts that are gone. Answers the stack the pointer was on when it is
@@ -170,12 +184,15 @@ impl ToastTimes {
             .retain(|id, _| toasts.iter().any(|toast| toast.id == *id));
         self.open
             .retain(|id, _| toasts.iter().any(|toast| toast.id == *id));
+        self.came
+            .retain(|id, _| toasts.iter().any(|toast| toast.id == *id));
         self.set_clocks(toasts);
         let (stack, _) = self.held?;
         (!stacks.contains(&Some(stack))).then_some(stack)
     }
 
-    /// The oldest toasts over the limit of their stack leave, but none that is open.
+    /// The oldest toasts over the limit of their stack leave, but none that is open and not
+    /// the one that just came.
     fn trim(&self, toasts: &mut Vec<GpuiAppToast>, sidebar: &HashSet<String>) {
         for (in_sidebar, most) in [
             (false, GPUI_APP_TOAST_MAX_VISIBLE),
@@ -185,9 +202,11 @@ impl ToastTimes {
                 let stack: Vec<_> = (0..toasts.len())
                     .filter(|at| sidebar.contains(&toasts[*at].id) == in_sidebar)
                     .collect();
+                let newest = (stack.iter().copied()).max_by_key(|at| self.came(&toasts[*at]));
                 let oldest = (stack.iter().copied())
+                    .filter(|at| Some(*at) != newest)
                     .filter(|at| !self.open.contains_key(&toasts[*at].id))
-                    .min_by_key(|at| toasts[*at].epoch);
+                    .min_by_key(|at| self.came(&toasts[*at]));
                 match oldest {
                     Some(oldest) if stack.len() > most => toasts.remove(oldest),
                     _ => break,
@@ -331,7 +350,7 @@ mod tests {
     fn each_stack_has_its_own_limit() {
         let mut toasts: Vec<_> = (1..=7).map(|at| toast(&at.to_string(), at)).collect();
         let sidebar: HashSet<_> = ["1", "3", "5"].map(String::from).into();
-        let times = started(&toasts, 0);
+        let mut times = started(&toasts, 0);
         times.insert(&mut toasts, toast("new", 8), &sidebar);
         let ids: Vec<_> = toasts.iter().map(|toast| toast.id.as_str()).collect();
         assert_eq!(ids, ["1", "3", "4", "5", "6", "7", "new"]);
@@ -339,6 +358,36 @@ mod tests {
         times.insert(&mut toasts, toast("side", 9), &sidebar);
         let ids: Vec<_> = toasts.iter().map(|toast| toast.id.as_str()).collect();
         assert_eq!(ids, ["3", "4", "5", "6", "7", "new", "side"]);
+    }
+
+    #[test]
+    fn the_newest_toast_and_a_running_undo_are_not_the_first_to_go() {
+        let none = HashSet::new();
+        let mut toasts = Vec::new();
+        let mut times = ToastTimes::default();
+        for at in 1..=3 {
+            times.insert(&mut toasts, toast(&at.to_string(), at), &none);
+        }
+        let second = Duration::from_secs(1);
+        let sent = undo("sent", 4, UndoClock::running(second * 8, second * 5));
+        times.insert(&mut toasts, sent, &none);
+        for toast in &toasts {
+            times.start(&(toast.id.clone(), toast.epoch, 8_000));
+        }
+        // The others get new epochs, the Undo keeps its own timer.
+        times.hold(stack());
+        times.release(stack(), &mut toasts, &none, &mut 4);
+        times.insert(&mut toasts, toast("new", 9), &none);
+        let ids = |toasts: &[GpuiAppToast]| {
+            let ids: Vec<_> = toasts.iter().map(|toast| toast.id.clone()).collect();
+            ids.join(" ")
+        };
+        assert_eq!(ids(&toasts), "2 3 sent new");
+        for id in ["2", "3", "sent", "new"] {
+            times.set_open(id, true, &mut toasts, &mut 9);
+        }
+        times.insert(&mut toasts, toast("newest", 10), &none);
+        assert_eq!(ids(&toasts), "2 3 sent new newest");
     }
 
     #[test]
