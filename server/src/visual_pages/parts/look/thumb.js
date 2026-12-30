@@ -28,4 +28,6 @@ if(window.ResizeObserver){var o=new ResizeObserver(place);o.observe(box);[].slic
 place();
 /* `still`: the page itself is about to scroll it, which is no reason to show the bar. */
 return box._thumb={place:place,still:function(){quiet=performance.now()+600}}}})();
+/* A computer with a touch screen can say it has no mouse, so the first one that moves counts. */
+addEventListener("pointermove",function seen(e){if(e.pointerType!=="mouse")return;removeEventListener("pointermove",seen);document.documentElement.classList.add("gx-has-mouse")},{passive:true});
 (function(){function all(){[].slice.call(document.querySelectorAll("[data-gx-hair]")).forEach(function(b){window.gxHair(b).place()})}all();addEventListener("load",all)})();

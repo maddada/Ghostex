@@ -139,7 +139,10 @@ impl<'a> Draw<'a> {
         let part = find(name).ok_or_else(|| unknown(name))?;
         // The kit doesn't run inside a drawing, so what needs it would only look right. A recording
         // there is out of reach of the steps that take recordings in and send them along.
-        let needs_page = part.js.iter().any(|js| ![THUMB_JS, REPLY_JS].contains(js));
+        let needs_page = part
+            .js
+            .iter()
+            .any(|js| ![THUMB_JS, REPLY_JS, pictures::TALL_JS].contains(js));
         if self.shown && (needs_page || matches!(name, "tabs" | "example" | "video")) {
             return Err(format!("\"{name}\" can't be inside a \"try\"."));
         }

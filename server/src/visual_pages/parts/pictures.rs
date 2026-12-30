@@ -7,6 +7,7 @@ use super::{
     THUMB_CSS, THUMB_JS,
 };
 
+pub(super) const TALL_JS: &str = include_str!("look/tall.js");
 const PAIR_CSS: &str = include_str!("look/before_after.css");
 
 pub(super) const PARTS: &[Part] = &[
@@ -14,10 +15,10 @@ pub(super) const PARTS: &[Part] = &[
         name: "picture",
         group: "Pictures",
         what: "One picture. For two of the same thing use before_after, for more a gallery.",
-        fields: "\"picture\" (a file, or an https address), \"alt\" (what it shows, for a reader who can't see it), \"caption\", \"wide\" (true: wider than the text) and \"width\" (pixels, to show it smaller).",
+        fields: "\"picture\" (a file, or an https address), \"alt\" (what it shows, for a reader who can't see it), \"caption\", \"wide\" (true: wider than the text), \"width\" (pixels, to show it smaller), \"height\" (pixels: a taller picture, such as a whole screen, scrolls inside) and \"at\" (0 to 100: how far down it is opened then, in percent).",
         example: r#"{"picture": "example.png", "alt": "The list with the pin button", "caption": "The pin button in the list"}"#,
         css: &[],
-        js: &[],
+        js: &[TALL_JS],
         draw: picture,
     },
     Part {
@@ -110,12 +111,29 @@ fn picture(draw: &mut Draw, value: &Value) -> Drawn {
     let alt = field(value, "alt")
         .or_else(|| field(value, "caption"))
         .unwrap_or_default();
+    let mut image = picture.img(&alt);
+    if let Some(height) = value.get("height") {
+        let height = height
+            .as_u64()
+            .filter(|height| (80..=4000).contains(height))
+            .ok_or("\"height\" is a number of pixels, such as 340.")?;
+        let at = match value.get("at") {
+            None => 0.0,
+            Some(at) => at
+                .as_f64()
+                .filter(|at| (0.0..=100.0).contains(at))
+                .ok_or("\"at\" is a number from 0 to 100.")?,
+        };
+        draw.style(include_str!("look/tall.css"));
+        image = format!(
+            "<div class=\"gx-p-tall\" style=\"max-height:{height}px\" data-at=\"{at}\" tabindex=\"0\" role=\"group\" aria-label=\"Picture, scrolls\">{image}</div>"
+        );
+    }
     Ok(banded(
         value,
         format!(
-            "<figure class=\"gx-figure\"{} data-gx-no-pick>{}{}</figure>",
+            "<figure class=\"gx-figure\"{} data-gx-no-pick>{image}{}</figure>",
             narrow(value)?,
-            picture.img(&alt),
             caption(value)
         ),
     ))

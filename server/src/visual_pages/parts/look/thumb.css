@@ -6,4 +6,4 @@
 .gx-hair>div{position:absolute;bottom:2px;height:3px;border-radius:99px;background:rgba(255,255,255,.4);box-shadow:0 0 0 .5px rgba(0,0,0,.3);transition:height .3s ease-out,background-color .3s ease-out}
 .gx-hair.gx-hair-near>div{height:8px;background:rgba(255,255,255,.6)}
 html[data-gx-theme=light] .gx-hair>div{background:rgba(0,0,0,.32);box-shadow:none}html[data-gx-theme=light] .gx-hair.gx-hair-near>div{background:rgba(0,0,0,.5)}
-@media (hover:none){.gx-hair{pointer-events:none}}
+@media (hover:none){html:not(.gx-has-mouse) .gx-hair{pointer-events:none}}

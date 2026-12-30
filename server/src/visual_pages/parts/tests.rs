@@ -474,6 +474,23 @@ fn a_question_can_fold_what_only_some_want_and_show_any_part() {
         .contains("<details class=\"gx-p-details\"><summary>Details</summary><table>"));
 }
 
+/// A test round shows its findings in groups, each with a whole screen that scrolls in its frame.
+#[test]
+fn rows_have_groups_and_a_tall_picture_opens_at_its_place() {
+    let folder = folder();
+    let html = page::build(
+        &spec(json!([{ "rows": { "ask": "Which do we fix?", "multiple": true, "choices": [
+            { "title": "One", "group": "Serious", "parts": [{ "picture": { "picture": "example.png", "height": 340, "at": 87.5 } }] },
+            { "title": "Two", "group": "Serious" },
+            { "title": "Three", "group": "Small" }
+        ] } }])),
+        folder.path(),
+    )
+    .unwrap();
+    assert_eq!(html.matches("<h3 class=\"gx-p-group\">").count(), 2);
+    assert!(html.contains("style=\"max-height:340px\" data-at=\"87.5\""));
+}
+
 #[test]
 fn a_part_can_be_wide_and_have_a_line_below_it() {
     let folder = folder();

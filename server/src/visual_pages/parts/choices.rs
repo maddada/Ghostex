@@ -35,7 +35,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "rows",
         group: "Choices",
         what: "A longer list to pick from, one line each.",
-        fields: "\"ask\", \"multiple\", \"note\", \"details\" and \"name\" as in \"question\", and \"choices\": a list of {\"title\", \"what\", \"tag\" and \"tone\" (as in \"cards\"), \"parts\", \"details\", \"recommended\", \"value\"}.",
+        fields: "\"ask\", \"multiple\", \"note\", \"details\" and \"name\" as in \"question\", and \"choices\": a list of {\"title\", \"what\", \"tag\" and \"tone\" (as in \"cards\"), \"group\" (a heading above the first of its rows, such as \"Serious\"), \"parts\", \"details\", \"recommended\", \"value\"}.",
         example: r#"{"ask": "Which one?", "choices": [{"title": "Small", "what": "2 € a month, 10 GB"}, {"title": "Medium", "what": "4 € a month, 50 GB", "recommended": true}, {"title": "Large", "what": "9 € a month, 200 GB"}]}"#,
         css: &[include_str!("look/rows.css"), INSIDE_CSS, TAG_CSS],
         js: &[],
@@ -341,7 +341,15 @@ fn rows(draw: &mut Draw, value: &Value) -> Drawn {
     let question = read(draw, value)?;
     list(value.get("choices").unwrap_or(&Value::Null), "choices")?;
     let mut html = String::new();
+    let mut last = None;
     for choice in &question.choices {
+        let group = field(choice.written, "group");
+        if group != last {
+            if let Some(group) = &group {
+                html.push_str(&format!("<h3 class=\"gx-p-group\">{}</h3>", esc(group)));
+            }
+            last = group;
+        }
         let word = match field(choice.written, "tag") {
             Some(word) => tag(&word, field(choice.written, "tone").as_deref())?,
             None => String::new(),
