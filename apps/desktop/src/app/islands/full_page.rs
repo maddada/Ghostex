@@ -368,8 +368,8 @@ impl GhostexGpuiApp {
         Some(true)
     }
 
-    /// Whether the user can see the pane of this view, now or once the strip is at rest: the slice
-    /// of one that is next to what is in view doesn't count.
+    /// Whether the user can see the pane of this view, now or once the strip is at rest: one that is
+    /// partly past the edge doesn't count.
     pub(crate) fn islands_view_on_screen(
         &self,
         mode: TitlebarMode,

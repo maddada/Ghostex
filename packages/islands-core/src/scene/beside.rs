@@ -91,8 +91,8 @@ impl Scene {
         }
     }
 
-    /// Whether `content` can be seen where the strip comes to rest: its tab is in front, and more of
-    /// it shows than the slice that every neighbour out of view leaves.
+    /// Whether `content` can be seen where the strip comes to rest: its tab is in front, and all of
+    /// it shows, or as much as the window has room for.
     pub fn in_view(&self, content: ContentId) -> bool {
         let Some(lane) = self.lanes.current() else {
             return false;
@@ -107,7 +107,7 @@ impl Scene {
         strip.layout.rect(tile.id).is_some_and(|rect| {
             let from = rect.x.max(strip.cam.target);
             let to = (rect.x + rect.w).min(strip.cam.target + self.view.w);
-            to - from > PEEK + 1.0
+            to - from > rect.w.min(self.view.w) - 1.0
         })
     }
 
