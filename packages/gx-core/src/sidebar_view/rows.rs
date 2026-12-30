@@ -513,6 +513,7 @@ pub(crate) fn session_row(
             .row_work(&key)
             .filter(|work| !work.is_done(lifecycle_state)),
         menu_facts: SessionMenuFacts {
+            is_side_chat: session.side_chat_parent_session_id.is_some(),
             agent_name: session
                 .agent_name
                 .clone()

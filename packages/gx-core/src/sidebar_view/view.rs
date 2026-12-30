@@ -1480,6 +1480,8 @@ pub struct SessionMenuFacts {
     /// A remote row publishes whether its machine can do these; a local daemon row always can.
     pub can_schedule_delayed_send: bool,
     pub can_toggle_close_after_done: bool,
+    /// Its main session's Side chats pill lists it; the session lists do not.
+    pub is_side_chat: bool,
 }
 
 /// The daemon's or the host's Delayed Send, as the row shows it.

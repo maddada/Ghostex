@@ -984,6 +984,8 @@ fn make_coordinator_rows(
         && !in_box
         && !row.is_draft
         && !row.is_coordinator
+        // No session list shows a side chat, so its crown and its threads would be nowhere to see.
+        && !row.menu_facts.is_side_chat
         && row.coordinator_parent.is_none()
         && row
             .agent_icon
