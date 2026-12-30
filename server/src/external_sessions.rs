@@ -18,10 +18,9 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-static SCANNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-
 #[derive(Default)]
 struct ScanActivity {
+    scanned: HashSet<PathBuf>,
     active: HashSet<PathBuf>,
     pending_refresh: HashSet<PathBuf>,
 }
@@ -38,7 +37,11 @@ impl Drop for ScanningGuard {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 activity.active.remove(&path);
-                activity.pending_refresh.remove(&path);
+                // If an explicit refresh or bot-sync rescan arrived while this scan failed, clear
+                // `scanned` so the next `discover()` runs it instead of skipping on an older mark.
+                if activity.pending_refresh.remove(&path) {
+                    activity.scanned.remove(&path);
+                }
             }
         }
     }
@@ -77,10 +80,13 @@ fn error(error: impl std::fmt::Display) -> DomainStateError {
 /// Makes the next discovery scan again. Bot sync calls it after adding a bot project: a scan that
 /// ran before the project existed skipped that bot's conversations and marked the store scanned.
 pub(crate) fn rescan_on_next_discovery(paths: &GxserverPaths) {
-    if let Some(scanned) = SCANNED.get() {
-        if let Ok(mut scanned) = scanned.lock() {
-            scanned.remove(&paths.state_db_file);
-        }
+    let mut activity = SCAN_ACTIVITY
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    activity.scanned.remove(&paths.state_db_file);
+    if activity.active.contains(&paths.state_db_file) {
+        activity.pending_refresh.insert(paths.state_db_file.clone());
     }
 }
 
@@ -118,23 +124,17 @@ pub(crate) fn discover(
         .isolated_agent_home_dir
         .as_ref()
         .unwrap_or(&paths.home_dir);
-    if !refresh
-        && SCANNED
-            .get_or_init(Default::default)
-            .lock()
-            .map_err(error)?
-            .contains(&paths.state_db_file)
-    {
-        return Ok(());
-    }
-    // Never hold `SCANNED` across disk walks or OpenCode pagination: if another scan for this
-    // database is already running, record an explicit refresh for one follow-up pass and return
-    // immediately so listing closed sessions does not stall.
+    // Never hold `SCAN_ACTIVITY` across disk walks or OpenCode pagination: if another scan for
+    // this database is already running, record an explicit refresh for one follow-up pass and
+    // return immediately so listing closed sessions does not stall.
     {
         let mut activity = SCAN_ACTIVITY
             .get_or_init(Default::default)
             .lock()
             .map_err(error)?;
+        if !refresh && activity.scanned.contains(&paths.state_db_file) {
+            return Ok(());
+        }
         if !activity.active.insert(paths.state_db_file.clone()) {
             if refresh {
                 activity.pending_refresh.insert(paths.state_db_file.clone());
@@ -153,6 +153,7 @@ pub(crate) fn discover(
         if activity.pending_refresh.remove(&paths.state_db_file) {
             continue;
         }
+        activity.scanned.insert(paths.state_db_file.clone());
         activity.active.remove(&paths.state_db_file);
         guard.0 = None;
         return Ok(());
@@ -188,11 +189,6 @@ fn discover_once(
         if cache.save(true).is_ok() {
             let _ = clear_legacy_state_db_scan_cache(db);
         }
-        SCANNED
-            .get_or_init(Default::default)
-            .lock()
-            .map_err(error)?
-            .insert(paths.state_db_file.clone());
         return Ok(());
     }
     if !conversations.is_empty() {
@@ -310,11 +306,6 @@ fn discover_once(
     if cache.save(true).is_ok() {
         let _ = clear_legacy_state_db_scan_cache(db);
     }
-    SCANNED
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(error)?
-        .insert(paths.state_db_file.clone());
     Ok(())
 }
 
