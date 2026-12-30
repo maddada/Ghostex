@@ -111,7 +111,7 @@ type StopCheckFn = fn(&StopCheckContext<'_>) -> Option<String>;
 
 /// Ordered Stop checks for coordinators and their threads. Extend this list to add new Stop-time
 /// checks (for example, pages published with `ghostex show` that were not pasted into the reply).
-const STOP_CHECKS: &[StopCheckFn] = &[check_long_reply_without_page];
+const STOP_CHECKS: &[StopCheckFn] = &[check_long_reply_without_page, check_stopped_without_a_word];
 
 #[derive(Clone, Debug)]
 struct BlockedTurn {
@@ -359,6 +359,57 @@ fn is_long_reply_for(reply: &str, role: StopRole, v2: bool, checks: &super::Proj
             false,
         ),
     }
+}
+
+/// Checks that a worker of a Coordinator v2 does not stop without telling its coordinator anything
+/// (worker_words.rs). Agents without a Stop hook get the same question as a message when their turn
+/// has ended (server/coordinator_runtime/deliver.rs).
+fn check_stopped_without_a_word(ctx: &StopCheckContext<'_>) -> Option<String> {
+    if ctx.role != StopRole::Thread {
+        return None;
+    }
+    let thread = (ctx.project_id.to_string(), ctx.session_id.to_string());
+    let coordinator = v2_coordinator_key_for(ctx.db, ctx.project_id, ctx.session_id, ctx.role)?;
+    if !super::thread_was_told(ctx.db, &thread, super::TELL_COMMAND)
+        || super::peek_thread_finished_or_asked(&thread)
+        || crate::owner_asks::waits_for_user(ctx.session)
+        || super::task_wait::active(ctx.session)
+    {
+        return None;
+    }
+    let repository = DomainRepository::new(ctx.db, ctx.state.metadata.server_id.as_str());
+    let heals = super::control::config(ctx.db, &coordinator)
+        .ok()
+        .and_then(|config| config.auto_heal)
+        .unwrap_or_else(|| {
+            super::coordinator_auto_heal_enabled(&ctx.state.paths, &repository, &coordinator.0)
+        });
+    if !heals || answers_the_user(ctx.session) {
+        return None;
+    }
+    super::ask_before_stop(ctx.db, &thread, chrono::Utc::now().timestamp_millis())
+        .unwrap_or(false)
+        .then(|| super::ASK_FOR_A_WORD.to_string())
+}
+
+/// Whether the newest prompt of the turn is the user's own message in this chat.
+fn answers_the_user(session: &Value) -> bool {
+    super::drift::transcript_tail(session)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter(|message| {
+            message.role == crate::session_chat::SessionChatRole::User && !message.queued
+        })
+        .find_map(|message| {
+            message.blocks.iter().find_map(|block| match block {
+                crate::session_chat::SessionChatBlock::Text { text } if !text.trim().is_empty() => {
+                    Some(super::is_users_own_prompt(text))
+                }
+                _ => None,
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// Checks whether a coordinator or thread reply is long with no Live page attached.

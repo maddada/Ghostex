@@ -6,6 +6,11 @@ use super::*;
 /// after a push (`ghostex coordinator note "<commit> <one line>"`), recording it on the thread row
 /// (for `coordinator status`) and waking/delivering it to the coordinator immediately while
 /// keeping `agents send` and raw writes refused (`coordinators/thread_messages.rs`).
+///
+/// With a `kind` it is the worker's own message (`ghostex coordinator tell`,
+/// coordinators/worker_words.rs): a question, being stuck, something to start or a result wakes the
+/// coordinator, a wait does not. An older gxserver knows no `kind` and takes it as a note, which
+/// `wake: true` still delivers.
 pub(crate) async fn handle_send_coordinator_thread_note_http(
     state: &Arc<AppState>,
     caller: &crate::security::Principal,
@@ -69,10 +74,26 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             "Give a short one-line note (e.g. \"<commit> <what landed>\").",
         ));
     };
-    if note.chars().count() > coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS {
+    let kind = match param("kind") {
+        None => None,
+        Some(word) => match coordinators::WordKind::parse(&word) {
+            Some(kind) => Some(kind),
+            None => {
+                return fail(DomainStateError::bad_request(
+                    "The kind is question, stuck, start, waiting or done.",
+                ));
+            }
+        },
+    };
+    let wait_ms = params.get("waitMs").and_then(Value::as_i64);
+    let longest = if kind.is_some() {
+        coordinators::WORKER_WORD_MAX_CHARS
+    } else {
+        coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS
+    };
+    if note.chars().count() > longest {
         return fail(DomainStateError::bad_request(format!(
-            "Keep the note to one line under {} characters.",
-            coordinators::COORDINATOR_THREAD_NOTE_MAX_CHARS
+            "Keep it under {longest} characters."
         )));
     }
     // A thread a coordinator on another computer started sends its note there; a connected
@@ -89,7 +110,11 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             &project_id,
             &session_id,
             &note,
-            forward_wake,
+            super::coordinator_remote_note::NoteWord {
+                wake: forward_wake,
+                kind,
+                wait_ms,
+            },
         )
         .await
         {
@@ -121,13 +146,25 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         })?;
         let repository = DomainRepository::new(&db, db_state.metadata.server_id.as_str());
         if let Some(server_id) = &peer_server {
-            return super::coordinator_remote_note::prepare_peer_note(
+            let prepared = super::coordinator_remote_note::prepare_peer_note(
                 &db,
                 &repository,
                 server_id,
                 &db_project,
                 &db_session,
-            );
+            )?;
+            if let Some(kind) = kind {
+                let key = (server_id.clone(), db_project.clone(), db_session.clone());
+                coordinators::note_word(
+                    &db,
+                    &coordinators::remote_words_key(&key),
+                    kind,
+                    &db_note,
+                    wait_ms,
+                    now_ms(),
+                )?;
+            }
+            return Ok(prepared);
         }
         let thread =
             coordinators::read_thread(&db, &db_project, &db_session)?.ok_or_else(|| {
@@ -179,6 +216,9 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
             &thread.session_id,
             &db_note,
         )?;
+        if let Some(kind) = kind {
+            coordinators::note_word(&db, &thread.key(), kind, &db_note, wait_ms, now_ms())?;
+        }
         let coordinator_ref = crate::ids::create_global_session_ref(
             db_state.metadata.server_id.as_str(),
             &coordinator_key.0,
@@ -206,13 +246,23 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     let coord_is_v2 = open_gxserver_database(&state.paths)
         .map(|db| coordinators::is_coordinator_v2(&db, &coordinator_key))
         .unwrap_or(false);
-    let wake = !coord_is_v2 || params.get("wake").and_then(Value::as_bool) == Some(true);
+    let wake = match kind {
+        Some(kind) => kind.wakes(),
+        None => !coord_is_v2 || params.get("wake").and_then(Value::as_bool) == Some(true),
+    };
     if !wake {
         let sync_state = state.clone();
         let sync_coord = coordinator_key.clone();
         let sync_thread = (project_id.clone(), session_id.clone());
+        let sync_peer = match &note_thread {
+            QueuedNoteThread::Remote(key) => Some(key.0.clone()),
+            QueuedNoteThread::Local(_) => None,
+        };
         let sync_title = sender.title.clone();
-        let sync_note = note.clone();
+        let sync_note = match kind {
+            Some(coordinators::WordKind::Waiting) => format!("Waiting: {note}"),
+            _ => note.clone(),
+        };
         let _ = tokio::task::spawn_blocking(move || {
             if let Ok(db) = open_gxserver_database(&sync_state.paths) {
                 if let Ok(items) = coordinators::list_work_items(&db, &sync_coord) {
@@ -221,7 +271,14 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
                         .filter(|it| {
                             it.dropped_at.is_none()
                                 && it.finished_at.is_none()
-                                && it.has_thread(&sync_thread.0, &sync_thread.1)
+                                && match &sync_peer {
+                                    Some(server_id) => it.threads.iter().any(|worker| {
+                                        worker.server_id.eq_ignore_ascii_case(server_id)
+                                            && worker.project_id == sync_thread.0
+                                            && worker.session_id == sync_thread.1
+                                    }),
+                                    None => it.has_thread(&sync_thread.0, &sync_thread.1),
+                                }
                         })
                         .max_by(|a, b| a.updated_at.cmp(&b.updated_at))
                     {
@@ -271,15 +328,26 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         );
     }
 
-    let body_text = coordinators::note_report_body(&note);
+    let body_text = match kind {
+        Some(kind) => coordinators::word_report_body(kind, &note),
+        None => coordinators::note_report_body(&note),
+    };
     let message = agent_message(&sender, &body_text);
-    let send_request_id = Uuid::new_v4().to_string();
-    let hold = enqueue_note_if_holding(
-        &coordinator_key,
-        note_thread,
-        message.clone(),
-        send_request_id.clone(),
-    );
+    // A message that waited for this computer names its send, so it is never written twice.
+    let send_request_id = param("sendId")
+        .filter(|id| kind.is_some() && Uuid::parse_str(id).is_ok())
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    // A question or a worker that is stuck gets through at once, as an urgent report does.
+    let hold = if kind.is_some_and(coordinators::WordKind::is_urgent) {
+        NoteHold::NotHolding
+    } else {
+        enqueue_note_if_holding(
+            &coordinator_key,
+            note_thread,
+            message.clone(),
+            send_request_id.clone(),
+        )
+    };
     if hold == NoteHold::Full {
         return fail(DomainStateError {
             code: "tooManyNotes",

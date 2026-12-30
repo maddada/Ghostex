@@ -25,6 +25,13 @@ const FOLDED_PREFIXES: &[&str] = &[
 /// the whole message; otherwise the first starts it, the last ends it (an empty last: one line, whose end varies), and the ones
 /// between stand inside it.
 const NOTICES: &[&[&str]] = &[
+    // What the workers are doing (`server/src/server/coordinator_runtime/scout.rs`).
+    &["Ghostex scout: ", "If nothing needs to change, reply only ok."],
+    // Asked of a worker that stopped without a word (`server/src/coordinators/worker_words.rs`).
+    &[
+        "Ghostex: you stopped without telling your coordinator anything.",
+        "Nobody reads your final message by itself.",
+    ],
     &[
         "Ghostex active pipeline check: open item(s) have no active owner:",
         "close the item, or park/wait it explicitly.",

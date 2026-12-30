@@ -139,6 +139,11 @@ pub(super) enum ReportKind {
     SelfHeal {
         report: crate::session_self_heal::HealReport,
     },
+    /// A worker that sits idle without a word (coordinators/worker_words.rs): its wait is over and it
+    /// is asked, or it was asked and did not answer.
+    WithoutAWord {
+        overdue: coordinators::Overdue,
+    },
     /// Held in-between update(s) flushed because the thread stayed idle with no follow-up turn
     /// (GitHub #809, coordinators/held_reports.rs).
     HeldIdleFlush,
@@ -187,6 +192,8 @@ pub(super) struct TickOutput {
     pub(super) active_sends: Vec<PendingActiveSend>,
     /// Inbox answers to workers' question cards (coordinators/worker_question_ping.rs).
     pub(super) question_answers: Vec<coordinators::QuestionAnswerDelivery>,
+    /// Coordinators whose workers a scout looks at now (scout.rs).
+    pub(super) looks: Vec<scout::Look>,
 }
 
 pub(in crate::server) fn now_ms() -> i64 {

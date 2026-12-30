@@ -50,6 +50,8 @@ USAGE
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
   ghostex coordinator note "<commit> <one line>" [--wake] [--json]
+  ghostex coordinator tell question|stuck|start|waiting|done "<one or two sentences>"
+                              [--for <30m|2h>] [--json]
   ghostex coordinator next-tag [--json] [--coordinator <ref>]
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
   ghostex coordinator resolve <thread-ref> [--keep-open] [--force] [--json]
@@ -396,6 +398,12 @@ THREADS
   silently on v2 coordinators (updating its attached item's In progress line
   and queuing into the coordinator's passive digest); pass --wake to wake the
   coordinator right away (v1 coordinators always receive it right away).
+  tell, run inside a thread, is its own message to its coordinator, because
+  the end of a turn wakes nobody: question, stuck, start (something the
+  coordinator should start) and done wake it; waiting only shows under
+  In progress until its time is over (--for, one hour by default, 12h at
+  most). A thread with a work item finishes with `item done` instead of
+  tell done, and a decision for the user goes to `ghostex needs-you add`.
   `ghostex agents send <thread-ref> "<text>"` sends a thread a follow-up;
   `ghostex read-session-chat <thread-ref> --last 2 --format text` reads it.
   `ghostex agents create` run by a coordinator also links the new session;

@@ -639,7 +639,11 @@ pub fn handle_coordinator_endpoint(
                 // What the thread starts with, so a later change reaches it (thread_rules.rs).
                 // On a cross-coordinator move, keep the prior snapshot so the adopting coordinator's
                 // next message delivers any standing-instruction diff.
-                super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+                let briefed = params
+                    .get(STARTED_BY_COORDINATOR_KEY)
+                    .and_then(Value::as_bool)
+                    == Some(true);
+                super::record_thread_rules(db, &thread_key, &coordinator_key, briefed)?;
             }
             super::keep_thread_under_coordinator(
                 repository,

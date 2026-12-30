@@ -266,7 +266,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let custom_obj = &coordinator["customization"];
     let owns_ticket =
         remote_server_id.is_none() && agents::text(coordinator, "version").trim().starts_with('2');
-    let build_brief = |task: &str| {
+    let build_brief = |task: &str, tells: bool| {
         crate::coordinators::thread_brief_with_custom(
             &BriefContext {
                 goal: agents::text(coordinator, "goal"),
@@ -279,11 +279,13 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
                 inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
                 owns_ticket,
+                tells,
             },
             task,
         )
     };
-    let brief = build_brief(&task);
+    let on_v2 = agents::text(coordinator, "version").trim().starts_with('2');
+    let brief = build_brief(&task, on_v2);
     let mut sender_row = coordinator_row.clone();
     agents::resolve_names(std::slice::from_mut(&mut sender_row), &local_flags);
     let message = agent_message(&sender(&sender_row), &brief);
@@ -443,7 +445,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 "link": true,
                 "title": title,
                 "task": task.trim(),
-                "message": message,
+                // Linked without this command's help, so its turns' ends are reported as before.
+                "message": agent_message(&sender(&sender_row), &build_brief(&task, false)),
                 "modelLine": model_line,
                 "sendRequestId": brief_send_id,
                 "readOnly": read_only,
@@ -496,7 +499,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     };
     let worktree = parsed.flags.truthy("worktree");
     launch.check(&local_flags, remote_server_id.as_deref(), &flags, &create)?;
-    let (session_id, branch, worktree_path, created_project) = if worktree {
+    let (session_id, branch, worktree_path, created_project, knows_words) = if worktree {
         if let Some(base) = flag_text(&parsed.flags, "baseBranch") {
             create["baseBranch"] = json!(base);
         }
@@ -532,6 +535,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             Some(agents::text(&created, "branch").to_string()),
             Some(agents::text(&created, "worktreePath").to_string()),
             agents::text(&created, "projectId").to_string(),
+            created[crate::coordinators::KNOWS_WORKER_WORDS] == true,
         )
     } else {
         // A plain thread on another computer names its coordinator the same way, in the session's
@@ -568,8 +572,12 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             None,
             None,
             agents::text(&created["session"], "projectId").to_string(),
+            created[crate::coordinators::KNOWS_WORKER_WORDS] == true,
         )
     };
+    // A worker elsewhere is told to write to its coordinator only when that computer's Ghostex knows
+    // the command (coordinators/worker_words.rs); from an older one its turns' ends are reported.
+    let tells = on_v2 && (remote_server_id.is_none() || knows_words);
     // The project the session was created in: the one gxserver added for `--path`, or, for a
     // worktree of a project with several repos or submodules, the worktree project gxserver
     // registered for its folder (worktree_ops/multi_repo.rs `register_worktree_session_folder`).
@@ -626,6 +634,9 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
                 "pageAsk": flag_text(&parsed.flags, "pageAsk"),
             });
             body[crate::coordinators::STARTED_BY_COORDINATOR_KEY] = json!(true);
+            if tells {
+                body["tells"] = json!(true);
+            }
             if let Some(ref item_ref) = explicit_item {
                 body["item"] = json!(item_ref);
             }
@@ -700,9 +711,10 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let message = match auto_item_ref.as_deref() {
         Some(item_ref) => {
             let tagged_task = format!("{}\n\nYour work item: {item_ref}.", task.trim_end());
-            let updated_brief = build_brief(&tagged_task);
+            let updated_brief = build_brief(&tagged_task, tells);
             agent_message(&sender(&sender_row), &updated_brief)
         }
+        None if tells != on_v2 => agent_message(&sender(&sender_row), &build_brief(&task, tells)),
         None => message,
     };
     // The new thread may read where its brief came from (a thread on this computer only: the
@@ -1465,6 +1477,67 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+/// `tell` is a worker's own message to its coordinator (coordinators/worker_words.rs).
+pub(super) fn tell(parsed: &ParsedArgs) -> CliResult<()> {
+    use crate::coordinators::WordKind;
+    const USAGE: &str = "Usage: ghostex coordinator tell question|stuck|start|waiting|done \"<one or two sentences>\" [--for <30m|2h>] [--json]";
+    let usage = || CliError::Other(USAGE.into());
+    let (kind, words) = parsed.rest.split_first().ok_or_else(usage)?;
+    let kind = WordKind::parse(kind).ok_or_else(usage)?;
+    let text = words.join(" ");
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(usage());
+    }
+    let wait_ms = match flag_text(&parsed.flags, "for") {
+        None => None,
+        Some(_) if kind != WordKind::Waiting => {
+            return Err(CliError::Other("--for goes with `tell waiting`.".into()))
+        }
+        Some(time) => Some(wait_length_ms(&time).ok_or_else(|| {
+            CliError::Other("--for takes minutes or hours, such as 30m or 2h (12h at most).".into())
+        })?),
+    };
+    let caller = agents::caller()?;
+    let global_ref = agents::text(&caller, "globalRef").to_string();
+    let flags = agents::inventory_flags(&server_flags(&parsed.flags), &global_ref)?;
+    let mut body = json!({
+        "projectId": caller["projectId"],
+        "sessionId": caller["sessionId"],
+        "note": text,
+        "kind": kind.as_str(),
+    });
+    if kind.wakes() {
+        body["wake"] = json!(true);
+    }
+    if let Some(wait_ms) = wait_ms {
+        body["waitMs"] = json!(wait_ms);
+    }
+    let result = call_gxserver_rpc("/api/sendCoordinatorThreadNote", &body, &flags)?;
+    if parsed.flags.truthy("json") {
+        print_json(&result);
+    } else if kind == WordKind::Waiting {
+        println!("Noted under In progress. Nobody is woken; end your turn and carry on when it is there.");
+    } else if result.get("queued").and_then(Value::as_bool) == Some(true) {
+        println!("Your coordinator is busy and gets it right after. End your turn; the answer comes to you as a message.");
+    } else {
+        println!("Sent to your coordinator. End your turn if you need the answer to go on; it comes to you as a message.");
+    }
+    Ok(())
+}
+
+fn wait_length_ms(time: &str) -> Option<i64> {
+    let time = time.trim();
+    let minutes = match time.strip_suffix('h') {
+        Some(hours) => hours.parse::<i64>().ok()?.checked_mul(60)?,
+        None => time.strip_suffix('m')?.parse::<i64>().ok()?,
+    };
+    (minutes > 0)
+        .then(|| minutes.checked_mul(60_000))
+        .flatten()
+        .filter(|ms| *ms <= crate::coordinators::MAX_WAIT_MS)
 }
 
 /// A read-only preview and a real launch must resolve the same manual overrides and shared picks.

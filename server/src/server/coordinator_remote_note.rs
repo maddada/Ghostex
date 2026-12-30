@@ -17,6 +17,10 @@
 //! here cannot relay one either (connected_computers/relay.rs `relay_forwards`). It works when the
 //! thread's computer can reach the coordinator's (connected both ways); otherwise the thread is told
 //! to put the note in its final report, which the coordinator's supervisor reads there.
+//!
+//! A worker's own message (`coordinator tell`, coordinators/worker_words.rs) goes the same way, but
+//! is not handed back when the coordinator's computer is out of reach: it waits here
+//! (`keep_unsent_word`) and goes out once that computer answers, for up to a day.
 //! SEE-ALSO: server/coordinator_runtime/thread_note_http.rs (`handle_send_coordinator_thread_note_http`),
 //! connected_computers/scope.rs.
 
@@ -39,6 +43,15 @@ fn remote_coordinator_of(state: &AppState, project_id: &str, session_id: &str) -
     coordinators::remote_coordinator_of_session(&session)
 }
 
+/// How a note is meant: its wake, and the kind and wait of a worker's own message
+/// (coordinators/worker_words.rs).
+#[derive(Clone, Copy)]
+pub(super) struct NoteWord {
+    pub(super) wake: bool,
+    pub(super) kind: Option<coordinators::WordKind>,
+    pub(super) wait_ms: Option<i64>,
+}
+
 /// On the thread's computer: sends the note of such a thread to its coordinator's computer and
 /// answers that computer's answer. `None` for every other session, whose note is handled here.
 pub(super) async fn forward_to_remote_coordinator(
@@ -46,7 +59,7 @@ pub(super) async fn forward_to_remote_coordinator(
     project_id: &str,
     session_id: &str,
     note: &str,
-    wake: bool,
+    word: NoteWord,
 ) -> Option<std::result::Result<Value, DomainStateError>> {
     let state = state.clone();
     let (project_id, session_id, note) = (
@@ -55,29 +68,157 @@ pub(super) async fn forward_to_remote_coordinator(
         note.to_string(),
     );
     tokio::task::spawn_blocking(move || {
-        let coordinator_ref = remote_coordinator_of(&state, &project_id, &session_id)?;
-        let server_id = coordinator_ref.split(':').next().unwrap_or_default();
-        let Some(computer) = crate::connected_computers::find(server_id)
-            .filter(|computer| computer.agent_access && computer.waiting.is_none())
-        else {
-            return Some(Err(DomainStateError {
-                code: "computerNotConnected",
-                message: "Your coordinator is on another computer that this one can't reach now, so the note was not sent. Put it in your final report instead: Ghostex passes that on.".to_string(),
-            }));
-        };
+        remote_coordinator_of(&state, &project_id, &session_id)?;
         let mut body = json!({ "projectId": project_id, "sessionId": session_id, "note": note });
-        if wake {
+        if word.wake {
             body["wake"] = json!(true);
         }
-        Some(crate::gbots::call_computer(
-            &computer,
-            coordinators::THREAD_NOTE_ENDPOINT,
-            body,
-        ))
+        if let Some(kind) = word.kind {
+            body["kind"] = json!(kind.as_str());
+        }
+        if let Some(wait_ms) = word.wait_ms {
+            body["waitMs"] = json!(wait_ms);
+        }
+        if word.kind.is_some() {
+            // The same send at every try, so one that did arrive is never written twice.
+            body["sendId"] = json!(Uuid::new_v4().to_string());
+        }
+        let answer = send_to_its_computer(&state, &project_id, &session_id, &body)?;
+        match answer {
+            Err(error) if word.kind.is_some() && error.code == OUT_OF_REACH => {
+                Some(keep_unsent_word(&state, body).map(|()| {
+                    json!({ "ok": true, "note": note, "queued": true, "waitsForComputer": true })
+                }))
+            }
+            answer => Some(answer),
+        }
     })
     .await
     .ok()
     .flatten()
+}
+
+/// The error that says the coordinator's computer did not take the call now, as
+/// `gbots::call_computer` says it too.
+const OUT_OF_REACH: &str = "computerNotConnected";
+
+/// BLOCKING. `None` when the session has no coordinator on another computer any more.
+fn send_to_its_computer(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    body: &Value,
+) -> Option<std::result::Result<Value, DomainStateError>> {
+    let coordinator_ref = remote_coordinator_of(state, project_id, session_id)?;
+    let server_id = coordinator_ref.split(':').next().unwrap_or_default();
+    let Some(computer) = crate::connected_computers::find(server_id)
+        .filter(|computer| computer.agent_access && computer.waiting.is_none())
+    else {
+        return Some(Err(DomainStateError {
+            code: OUT_OF_REACH,
+            message: "Your coordinator is on another computer that this one can't reach now, so the note was not sent. Put it in your final report instead: Ghostex passes that on.".to_string(),
+        }));
+    };
+    Some(crate::gbots::call_computer(
+        &computer,
+        coordinators::THREAD_NOTE_ENDPOINT,
+        body.clone(),
+    ))
+}
+
+/// Workers' messages waiting here for their coordinator's computer, oldest first.
+const UNSENT_KEY: &str = "coordinators.unsentWorkerWords.v1";
+const MAX_UNSENT: usize = 100;
+const UNSENT_FOR_MS: i64 = 24 * 60 * 60_000;
+static UNSENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn read_unsent(db: &rusqlite::Connection) -> Vec<Value> {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [UNSENT_KEY],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str(&text).ok())
+    .unwrap_or_default()
+}
+
+fn write_unsent(
+    db: &rusqlite::Connection,
+    unsent: &[Value],
+) -> std::result::Result<(), DomainStateError> {
+    db.execute(
+        "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+        rusqlite::params![
+            UNSENT_KEY,
+            json!(unsent).to_string(),
+            coordinators::now_iso()
+        ],
+    )
+    .map(|_| ())
+    .map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("The message could not be kept: {error}"),
+    })
+}
+
+fn keep_unsent_word(state: &AppState, body: Value) -> std::result::Result<(), DomainStateError> {
+    let _changing = UNSENT.lock().unwrap_or_else(|error| error.into_inner());
+    let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("SQLite gxserver state error: {error}"),
+    })?;
+    let mut unsent = read_unsent(&db);
+    if unsent.len() >= MAX_UNSENT {
+        return Err(DomainStateError {
+            code: "tooManyNotes",
+            message: "Your coordinator's computer is out of reach and many messages wait for it already, so this one was not kept. Put it in your final report.".to_string(),
+        });
+    }
+    unsent.push(json!({ "at": super::coordinator_runtime::now_ms(), "body": body }));
+    write_unsent(&db, &unsent)
+}
+
+/// BLOCKING. Sends the messages that wait for their coordinator's computer; one it refuses, or that
+/// is a day old, is dropped.
+pub(super) fn send_unsent_words(state: &AppState) {
+    let Ok(db) = open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let waiting = read_unsent(&db);
+    if waiting.is_empty() {
+        return;
+    }
+    let now = super::coordinator_runtime::now_ms();
+    let mut away: HashSet<String> = HashSet::new();
+    let mut gone: Vec<Value> = Vec::new();
+    for entry in waiting {
+        let body = &entry["body"];
+        let (project_id, session_id) = (
+            body["projectId"].as_str().unwrap_or_default(),
+            body["sessionId"].as_str().unwrap_or_default(),
+        );
+        // One that could not go keeps the later ones of its worker behind it, in order.
+        if away.contains(session_id) {
+            continue;
+        }
+        let answer = send_to_its_computer(state, project_id, session_id, body);
+        let waits = matches!(&answer, Some(Err(error)) if error.code == OUT_OF_REACH)
+            && now - entry["at"].as_i64().unwrap_or(0) < UNSENT_FOR_MS;
+        if waits {
+            away.insert(session_id.to_string());
+        } else {
+            gone.push(body["sendId"].clone());
+        }
+    }
+    if gone.is_empty() {
+        return;
+    }
+    let _changing = UNSENT.lock().unwrap_or_else(|error| error.into_inner());
+    let mut unsent = read_unsent(&db);
+    unsent.retain(|entry| !gone.contains(&entry["body"]["sendId"]));
+    let _ = write_unsent(&db, &unsent);
 }
 
 /// On the coordinator's computer: the coordinator, sender, time and coordinator ref of a note the
