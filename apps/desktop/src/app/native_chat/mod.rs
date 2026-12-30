@@ -94,6 +94,7 @@ pub(crate) use ask_card::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 pub(crate) use inbox_catch_up::look as card_deck;
 pub(crate) use inbox_catch_up::low_room;
 pub(crate) use inbox_catch_up::seats;
+mod inbox_delivery_card;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;

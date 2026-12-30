@@ -275,6 +275,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .secret_lines
         .clone()
         .or_else(|| previous_side.and_then(|state| state.secret_lines.clone()));
+    folded.result.state.inbox_deliveries = side
+        .inbox_deliveries
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.inbox_deliveries.clone()));
 
     folded.result.state.unavailable_modes = side
         .unavailable_modes

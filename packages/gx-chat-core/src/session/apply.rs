@@ -104,6 +104,7 @@ pub fn apply_state_frame(
     if let Some(lines) = frame.state.secret_lines.clone() {
         state.session.secret_lines = Some(lines);
     }
+    take_inbox_deliveries(state, frame.state.inbox_deliveries.as_ref());
     if let Some(modes) = frame.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -913,6 +914,7 @@ pub fn apply_authoritative(
     if let Some(lines) = result.state.secret_lines.clone() {
         state.session.secret_lines = Some(lines);
     }
+    take_inbox_deliveries(state, result.state.inbox_deliveries.as_ref());
     if let Some(modes) = result.state.unavailable_modes.clone() {
         state.session.unavailable_modes = modes;
     }
@@ -1080,6 +1082,18 @@ pub fn apply_authoritative(
             state.messages.load_earlier_request = None;
             state.messages.boundary_attempt = None;
             state.messages.loading_earlier = false;
+        }
+    }
+}
+
+/// The deliveries are shared with every composition, so an unchanged list keeps its pointer.
+fn take_inbox_deliveries(
+    state: &mut ChatState,
+    deliveries: Option<&Vec<ghostex_gx_protocol::InboxDelivery>>,
+) {
+    if let Some(deliveries) = deliveries {
+        if *state.session.inbox_deliveries != *deliveries {
+            state.session.inbox_deliveries = std::sync::Arc::new(deliveries.clone());
         }
     }
 }

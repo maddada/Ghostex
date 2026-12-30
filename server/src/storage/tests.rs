@@ -30,7 +30,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
     let journal_mode: String = db
         .query_row("PRAGMA journal_mode", [], |row| row.get(0))
         .expect("journal_mode");
-    assert_eq!(user_version, 122);
+    assert_eq!(user_version, 123);
     assert_eq!(foreign_keys, 1);
     assert_eq!(journal_mode, "wal");
     assert_eq!(
@@ -85,6 +85,7 @@ fn initializes_sqlite_with_current_migrations_and_schema_layout() {
             "idx_session_chat_queued_prompts_session".to_string(),
             "idx_session_handovers_from".to_string(),
             "idx_session_handovers_to".to_string(),
+            "idx_session_inbox_deliveries_session".to_string(),
             "idx_session_secret_lines_session".to_string(),
             "idx_sessions_lifecycle_updated".to_string(),
             "idx_sessions_presentation_kept".to_string(),

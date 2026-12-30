@@ -115,6 +115,9 @@ pub struct SessionState {
     /// How this chat's secret requests ended (`secretLines`, `transcript/secret_lines.rs`), oldest
     /// first; `None` from a gxserver that does not send them, whose chats keep the closed cards.
     pub secret_lines: Option<Vec<ghostex_gx_protocol::SecretLine>>,
+    /// What this chat's threads sent to its Inbox (`inboxDeliveries`,
+    /// `transcript/inbox_deliveries.rs`), oldest first.
+    pub inbox_deliveries: std::sync::Arc<Vec<ghostex_gx_protocol::InboxDelivery>>,
     /// The transcript family, for example `claude` or `codex`.
     pub agent: Option<String>,
     pub agent_session_id: Option<String>,
@@ -315,6 +318,7 @@ impl Default for SessionState {
             forked_at: None,
             agent_restarted_at: Vec::new(),
             secret_lines: None,
+            inbox_deliveries: Default::default(),
             agent: None,
             agent_session_id: None,
             session_agent_id: None,

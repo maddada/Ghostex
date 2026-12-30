@@ -345,6 +345,12 @@ pub(crate) mod tests {
                 outcome: ghostex_gx_protocol::SecretLineOutcome::Saved,
                 at_ms: number,
             }]),
+            inbox_deliveries: Some(vec![ghostex_gx_protocol::InboxDelivery {
+                id: format!("S {tag}"),
+                title: tag.into(),
+                at_ms: number,
+                ..Default::default()
+            }]),
             unavailable_modes: Some(vec![UnavailableMode {
                 value: "plan".into(),
                 why: tag.into(),
