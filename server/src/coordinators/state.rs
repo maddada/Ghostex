@@ -231,12 +231,6 @@ pub fn classify_thread_session(
     if thread_prompt(session).is_some() {
         return ThreadState::Waiting;
     }
-    // Its hooks left it in attention for an approval that was answered since: Claude tells of one that
-    // was allowed when the command ends, and of any other never.
-    let answered = answered_since_it_rang(session);
-    if answered == Some(true) {
-        return ThreadState::Working;
-    }
     // A Stop hook's attention is a finished turn; any other attention (a permission, a bell, an
     // "Action Required" title) is the agent waiting for someone.
     // CDXC:Coordinators 2026-11-22 DECISION (Q4463):
@@ -245,7 +239,6 @@ pub fn classify_thread_session(
     // real question or permission prompt. Real Antigravity prompts (`session_chat_antigravity_permission.rs`,
     // folder trust, `ask_question`) are caught above before reaching this fallback.
     if activity == "attention"
-        && answered.is_none()
         && !matches!(
             attention_source(session).as_deref(),
             Some(
@@ -259,7 +252,13 @@ pub fn classify_thread_session(
         // server/coordinator_remote_runtime.rs).
         && !crate::acp::session_is_non_cli(session)
     {
-        return ThreadState::Waiting;
+        // Or its hooks left it there for an approval that was answered since: Claude tells of one that
+        // was allowed when the command ends, and of any other never.
+        match answered_since_it_rang(session) {
+            Some(true) => return ThreadState::Working,
+            Some(false) => {}
+            None => return ThreadState::Waiting,
+        }
     }
     // A thread whose brief has not run yet is starting, not finished: its agent is still coming
     // up, or its first message is waiting for the input box. A session that has worked did run:
