@@ -85,9 +85,9 @@ pub(super) fn may_be_a_race(refusal: &str) -> bool {
     .contains(&refusal)
 }
 
-/// The refusal for a press the page's own document did not get (another site's frame took it).
+/// The refusal for a press the page's own document did not get.
 pub(super) const PRESS_WENT_ELSEWHERE: &str =
-    "The press did not reach the element (another site's frame took it)";
+    "The page did not take the press (a frame from another site may have)";
 /// The refusal for an element that was already being pressed before the press.
 pub(super) const ALREADY_PRESSED: &str = "The element was already being pressed";
 /// The refusal for a select whose list was already open before the press.
