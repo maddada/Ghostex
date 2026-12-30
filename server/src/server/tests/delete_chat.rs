@@ -196,6 +196,25 @@ impl Home {
         .unwrap();
         crate::agents::standing_role::write_standing_role(&db, &self.key(chat), "Gardener", None)
             .unwrap();
+        // What the user typed and never sent, and what they sent.
+        for row in [
+            "session_chat_drafts (projectId, sessionId, content, originClientId, updatedAt, draftId, revision) VALUES (?1, ?2, 'Also the red ones', 'c', '1', 'd', 2)",
+            "session_chat_draft_versions (projectId, sessionId, draftId, revision, content, originClientId, updatedAt) VALUES (?1, ?2, 'd', 2, 'Also the red ones', 'c', '1')",
+            "session_chat_draft_recovery (projectId, sessionId, draftId, revision, content, updatedAt) VALUES (?1, ?2, 'd', 1, 'Also the', '1')",
+            "session_chat_draft_handoffs (id, projectId, sessionId, content, draftId, revision, direction, updatedAt) VALUES ('h-' || ?2, ?1, ?2, 'Also', 'd', 1, 'chat', '1')",
+            "session_chat_delivered_drafts (id, projectId, sessionId, content, deliveredAt) VALUES ('s-' || ?2, ?1, ?2, 'Later', '1')",
+            "session_chat_first_messages (projectId, sessionId, text, state, createdAt, updatedAt) VALUES (?1, ?2, 'Plant roses', 'waiting', '1', '1')",
+            "session_chat_resources (projectId, sessionId, entriesJson, pagesJson, entryCount, updatedAt) VALUES (?1, ?2, '[]', '[]', 0, '1')",
+        ] {
+            db.execute(&format!("INSERT INTO {row}"), params![key.0, key.1])
+                .unwrap();
+        }
+        crate::session_chat_send::sender_mark::note_user_send(
+            &self.state.paths,
+            &self.project,
+            chat,
+            "Plant roses",
+        );
     }
 }
 

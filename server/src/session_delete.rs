@@ -230,11 +230,47 @@ fn forget(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
     Ok(())
 }
 
-/// The chat is gone, with everything outside the database too. Until then its mark stays, so a
-/// restart finishes the rest.
+/// Where a chat's words are kept beside its row: what the user typed and never sent, what was sent,
+/// and the files and pages it showed.
+///
+/// CDXC:Sessions 2026-12-31 WHY: `/api/removeSession` leaves them, and the prompt history lists
+/// every draft in there, so an unsent text would come up again after its chat was deleted (GitHub
+/// #3529). The user's note is not among them: it belongs to the agent's conversation, which stays
+/// (domain/repository/session_notes.rs).
+const WORDS: &[&str] = &[
+    "session_chat_drafts",
+    "session_chat_draft_versions",
+    "session_chat_draft_recovery",
+    "session_chat_draft_handoffs",
+    "session_chat_delivered_drafts",
+    "session_chat_first_messages",
+    "session_chat_send_requests",
+    "session_chat_user_sends",
+    "session_chat_resources",
+];
+
+fn forget_words(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
+    for table in WORDS {
+        // One of them is only made with the first message (session_chat_send/sender_mark.rs).
+        if db.table_exists(None, *table).map_err(sql_error)? {
+            db.execute(
+                &format!("DELETE FROM {table} WHERE projectId = ?1 AND sessionId = ?2"),
+                [&key.0, &key.1],
+            )
+            .map_err(sql_error)?;
+        }
+    }
+    Ok(())
+}
+
+/// The chat is gone, with everything outside the database too. Its words go with its mark, which
+/// stays until then, so a restart finishes the rest.
 pub(crate) fn removed(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
     let _changing = changing();
-    forget(db, key)?;
+    with_write_tx(db, |db| {
+        forget_words(db, key)?;
+        forget(db, key)
+    })?;
     keep(key, None);
     Ok(())
 }
