@@ -297,12 +297,9 @@ impl NativeChatView {
             return buttons;
         }
         // The answer that waits in the chat box, not sent yet (gx-chat-core
-        // `questions/box_answers.rs`). An Inbox row's answers are sent, so none is marked there.
+        // `questions/box_answers.rs`).
         let in_box = answers
             .iter()
-            .filter(|answer| {
-                answer["command"][ghostex_gx_chat_core::extras::inbox_undo::PARAM].is_null()
-            })
             .find_map(|answer| answer["command"]["ask"].as_str())
             .and_then(|tag| self.snapshot["answersInBox"][tag.to_ascii_uppercase()].as_str())
             .and_then(|words| super::inline_answers::in_box_choice(Some(&answers.to_vec()), words));

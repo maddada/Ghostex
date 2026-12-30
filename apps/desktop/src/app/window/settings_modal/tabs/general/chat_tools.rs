@@ -138,7 +138,7 @@ fn chat_section(
         let spec = g.spec(
             "chatAnswerTap",
             "Tapping an answer",
-            "What tapping an answer in a chat does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals are always sent right away. The phone follows this too.",
+            "What tapping an answer in a chat or its Inbox does: send it right away, or put it in the chat box, where you can add words and send several answers together. What you were writing waits in the queue, paused, and comes back once the answers are sent. A tapped answer goes straight to the worker who asked. From the chat box it goes to the coordinator first, which uses more tokens. Approvals, and answers in Catch up and the sidebar's Inbox, are always sent right away. The phone follows this too.",
         );
         rows.extend(page.segmented(
             g,

@@ -233,7 +233,7 @@ fn question_rows_of(
                 json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
             };
             let base = json!({
-                "key": format!("dock-questions:{}", asker.id),
+                "key": format!("{}{}", crate::questions::box_answers::FORM_ROW, asker.id),
                 "status": "needs",
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
                 "age": crate::transcript::message_time::age_label(now_ms, at),
@@ -285,7 +285,8 @@ fn question_rows_of(
                     .map(|(index, choice)| json!({
                         "label": choice.label,
                         "recommended": choice.recommended,
-                        "command": { "type": "inlineAnswer", "form": asker.id, "choice": index },
+                        // `ask` names the question for the mark on an answer that waits in the chat box.
+                        "command": { "type": "inlineAnswer", "form": asker.id, "choice": index, "ask": question.tag },
                     }))
                     .collect::<Vec<_>>());
                 row["reply"] = json!({

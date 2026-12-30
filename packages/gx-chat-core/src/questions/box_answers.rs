@@ -134,15 +134,21 @@ pub fn applies(state: &ChatState) -> bool {
         && !crate::composer::page_box::is_page_box(state)
 }
 
-/// Takes an answer tapped in the chat for the chat box. `None` for every other action, for one
-/// pressed on a row of the Inbox (its commands carry `inbox_undo::PARAM`), and when the setting is
-/// off: those run as they always did.
+/// Takes an answer tapped in the chat, or on a row of its Inbox, for the chat box. `None` for every
+/// other action and when the setting is off: those run as they always did. The Inbox of every
+/// project never comes here (`headless/inbox_turn.rs`): the chat a row is from isn't in view there.
 pub fn take(
     state: &mut ChatState,
     action: &UserAction,
     context: &ChatContext,
 ) -> Option<Vec<Effect>> {
-    if !applies(state) || action.param(crate::extras::inbox_undo::PARAM).is_some() {
+    if !applies(state) {
+        return None;
+    }
+    // Words written beside the ticked answers come from a Reply box, whose Send sends: it has a
+    // button of its own for the chat box.
+    let note = action.param("note").and_then(Value::as_str);
+    if note.is_some_and(|note| !note.trim().is_empty()) {
         return None;
     }
     let answer = match action.kind {
@@ -172,6 +178,39 @@ pub(crate) fn waiting_in_box<'a>(state: &'a ChatState, form: &QuestionForm) -> O
                 .get(&question.tag.to_ascii_uppercase())
         })
         .or_else(|| state.composer.in_box.get(&form.id))
+}
+
+/// What an Inbox row says in its time's place while its answer waits in the chat box.
+const NOT_SENT: &str = "Not sent yet";
+/// The key of a question's or form's row, before its form id.
+pub(crate) const FORM_ROW: &str = "dock-questions:";
+
+/// Marks the rows of the Inbox whose answer waits in the chat box: they stay until it is sent.
+pub(crate) fn mark_rows(state: &ChatState, rows: &mut [Value]) {
+    let in_box = &*state.composer.in_box;
+    if in_box.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut().filter(|row| row["settled"] != true) {
+        let field = |value: &Value, name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (tag, form) = (field(&row["reply"], "tag"), field(&row["reply"], "form"));
+        let key = field(row, "key");
+        let card = key.strip_prefix(FORM_ROW).unwrap_or_default();
+        // An older question whose tag was used again keeps its own row as it is.
+        let own = !tag.is_empty()
+            && in_box.contains_key(&tag.to_ascii_uppercase())
+            && (form.is_empty() || inline_answers::tag_means(state, &tag, &form));
+        if own || (!card.is_empty() && in_box.contains_key(card)) {
+            row["inBox"] = json!(true);
+            row["age"] = json!(NOT_SENT);
+        }
+    }
 }
 
 /// One of a one-click question's answers.
@@ -1123,17 +1162,101 @@ mod tests {
     }
 
     #[test]
-    fn an_older_gxserver_and_a_row_of_the_inbox_send_the_answer() {
+    fn an_older_gxserver_sends_the_answer() {
         let (mut state, _) = tapped_yes();
         let id = state.transcript_view.question_forms[0].id.clone();
+        state.core.answer_tap_supported = false;
+        assert!(take(&mut state, &tap(&id), &ChatContext::default()).is_none());
+    }
+
+    #[test]
+    fn a_row_of_the_inbox_goes_into_the_box_and_says_so() {
+        let (mut state, _) = tapped_yes();
+        let id = state.transcript_view.question_forms[0].id.clone();
+        state.questions.box_answers = Default::default();
         let mut from_inbox = tap(&id);
         from_inbox.params.insert(
             crate::extras::inbox_undo::PARAM.to_string(),
-            json!("form:1"),
+            json!("dock-questions:1"),
         );
-        assert!(take(&mut state, &from_inbox, &ChatContext::default()).is_none());
-        state.core.answer_tap_supported = false;
-        assert!(take(&mut state, &tap(&id), &ChatContext::default()).is_none());
+        // Whole dispatch: nothing holds it behind an Undo on the way.
+        state.core.controller_started = true;
+        let context = ChatContext {
+            undo_ms: Some(5_000),
+            ..Default::default()
+        };
+        let effects = crate::dispatch::dispatch(&mut state, &from_inbox, &context);
+        assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::SendRpc {
+                    method: ChatRpcMethod::ReadNativeComposer,
+                    ..
+                }
+            )),
+            "{effects:?}"
+        );
+        assert!(state.extras.panels.inbox_catch_up.held.is_empty());
+
+        state.composer.in_box = crate::state::Stamped::new(in_box(&format!("{PILL}Yes")));
+        let row = |tag: &str| json!({ "key": "dock-questions:x", "age": "now", "reply": { "tag": tag, "form": id } });
+        let mut rows = [row("Q9"), row("Q10")];
+        mark_rows(&state, &mut rows);
+        assert_eq!(
+            (&rows[0]["age"], &rows[0]["inBox"]),
+            (&json!(NOT_SENT), &json!(true))
+        );
+        assert_eq!(rows[1]["age"], "now");
+    }
+
+    /// A chat with an open ask that takes several answers.
+    fn asks_for_several() -> ChatState {
+        let (mut state, _) = tapped_yes();
+        state.questions.box_answers = Default::default();
+        state.session.coordinator_threads = Some(
+            json!({ "work": { "items": [{ "ref": "W5", "asks": [{
+                "tag": "Q12", "text": "Which ones?", "open": true, "takesNote": true,
+                "answers": [{ "label": "macOS" }, { "label": "Windows" }],
+            }] }] } })
+            .into(),
+        )
+        .into();
+        state
+    }
+
+    fn ticked(note: &str) -> UserAction {
+        action(
+            ActionKind::CoordinatorBoardAnswer,
+            json!({
+                "key": "work-ask:W5:Q12", "item": "W5", "ask": "Q12",
+                "picks": ["macOS", "Windows"], "note": note,
+            }),
+        )
+    }
+
+    #[test]
+    fn words_written_beside_ticked_answers_are_sent_not_dropped() {
+        // Ticks alone wait in the chat box, all of them.
+        let mut state = asks_for_several();
+        let taken = take(&mut state, &ticked(""), &ChatContext::default());
+        assert!(taken.is_some());
+        assert_eq!(
+            state.questions.box_answers.waiting[0].words,
+            "macOS, Windows"
+        );
+        // With words from the Reply box, both go out as that box's Send always sent them.
+        let mut state = asks_for_several();
+        state.core.controller_started = true;
+        let words = "but Linux first";
+        let context = ChatContext::default();
+        assert!(take(&mut state, &ticked(words), &context).is_none());
+        let effects = crate::dispatch::dispatch(&mut state, &ticked(words), &context);
+        let sent = effects.iter().any(|effect| {
+            matches!(effect, Effect::SendRpc { params, .. }
+                if params.to_string().contains(words) && params.to_string().contains("Windows"))
+        });
+        assert!(sent, "{effects:?}");
+        assert!(state.questions.box_answers.waiting.is_empty());
     }
 
     #[test]

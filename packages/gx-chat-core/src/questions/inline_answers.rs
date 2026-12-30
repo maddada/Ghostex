@@ -903,7 +903,7 @@ pub(crate) fn project_copies(
 
 /// Whether what names `tag` means the one-click form `id`: a copy of the newest question with that
 /// tag. An older question whose tag was used again after its answer (issue #579) keeps its own.
-fn tag_means(state: &ChatState, tag: &str, id: &str) -> bool {
+pub(super) fn tag_means(state: &ChatState, tag: &str, id: &str) -> bool {
     newest_for_tag(state, tag)
         .is_some_and(|newest| copies(state, &newest).iter().any(|copy| copy == id))
 }
