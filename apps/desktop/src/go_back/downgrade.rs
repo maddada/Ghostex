@@ -382,14 +382,7 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
     }
     let started = Instant::now();
     let deadline = started + Duration::from_secs(10);
-    let list_timeout = Duration::from_millis(1500);
-    let Ok(result) =
-        crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
-            "/api/listSessions",
-            &serde_json::json!({ "includeStopped": false, "slim": true }),
-            list_timeout,
-        )
-    else {
+    let Some(result) = list_running_sessions() else {
         return;
     };
     let sessions = collect_running_native_sessions(&result);
@@ -434,6 +427,53 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
     }
 }
 
+/// None when gxserver doesn't answer.
+fn list_running_sessions() -> Option<serde_json::Value> {
+    crate::app::helpers::board_gxserver::gxserver_health_and_daemon::gpui_gxserver_rpc_result(
+        "/api/listSessions",
+        &serde_json::json!({ "includeStopped": false, "slim": true }),
+        Duration::from_millis(1500),
+    )
+    .ok()
+}
+
+/// How many Native chats are in the middle of an answer, which going to sleep would stop.
+/// Blocking, at most 1.5 seconds; 0 when gxserver doesn't answer.
+pub(crate) fn working_native_chats() -> usize {
+    list_running_sessions().map_or(0, |list| count_working_native_chats(&list))
+}
+
+fn count_working_native_chats(list_result: &serde_json::Value) -> usize {
+    let sessions = list_result
+        .get("sessions")
+        .and_then(serde_json::Value::as_array);
+    sessions
+        .into_iter()
+        .flatten()
+        .filter(|session| {
+            is_running_native(session)
+                && session
+                    .pointer("/runtimeSettings/agentActivity/activity")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("working")
+        })
+        .count()
+}
+
+fn is_running_native(session: &serde_json::Value) -> bool {
+    let setting = |key: &str| {
+        session
+            .pointer(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    session
+        .get("lifecycleState")
+        .and_then(serde_json::Value::as_str)
+        == Some("running")
+        && (setting("/runtimeSettings/nonCliMode") || setting("/runtimeSettings/acpMode"))
+}
+
 fn collect_running_native_sessions(list_result: &serde_json::Value) -> Vec<(String, String)> {
     let Some(sessions) = list_result
         .get("sessions")
@@ -443,21 +483,7 @@ fn collect_running_native_sessions(list_result: &serde_json::Value) -> Vec<(Stri
     };
     sessions
         .iter()
-        .filter(|session| {
-            let lifecycle = session
-                .get("lifecycleState")
-                .and_then(serde_json::Value::as_str);
-            let is_native = session
-                .pointer("/runtimeSettings/nonCliMode")
-                .and_then(serde_json::Value::as_bool)
-                .or_else(|| {
-                    session
-                        .pointer("/runtimeSettings/acpMode")
-                        .and_then(serde_json::Value::as_bool)
-                })
-                == Some(true);
-            lifecycle == Some("running") && is_native
-        })
+        .filter(|session| is_running_native(session))
         .filter_map(|session| {
             let project_id = session.get("projectId")?.as_str()?.trim();
             let session_id = session.get("sessionId")?.as_str()?.trim();
@@ -892,6 +918,23 @@ mod tests {
 
     #[test]
     fn collects_only_running_native_sessions_for_pre_15_1_downgrade() {
+        let row = |native: serde_json::Value, state: &str, activity: &str| {
+            serde_json::json!({
+                "projectId": "P1", "sessionId": "G1", "lifecycleState": state,
+                "runtimeSettings": { "nonCliMode": native, "agentActivity": { "activity": activity } },
+            })
+        };
+        let list = serde_json::json!({ "sessions": [
+            row(true.into(), "running", "working"),
+            row(true.into(), "running", "idle"),
+            row(true.into(), "sleeping", "working"),
+            row(false.into(), "running", "working"),
+            row(serde_json::Value::Null, "running", "working"),
+        ] });
+        assert_eq!(count_working_native_chats(&list), 1);
+        assert_eq!(collect_running_native_sessions(&list).len(), 2);
+        assert_eq!(count_working_native_chats(&serde_json::json!({})), 0);
+
         assert!(native_chats_sleep_for("15.0.2"));
         assert!(native_chats_sleep_for("14.3.0"));
         assert!(!native_chats_sleep_for("15.1.0"));
