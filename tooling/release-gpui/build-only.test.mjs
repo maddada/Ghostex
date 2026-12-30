@@ -59,6 +59,26 @@ function envSecretNames(envObj) {
   return found;
 }
 
+describe('release-gpui.yml hold_publish', () => {
+  test('a held run skips every job that calls a publish workflow, and is held only when asked', () => {
+    const { jobs, on } = loadWorkflow('.github/workflows/release-gpui.yml');
+    expect(on.workflow_dispatch.inputs.hold_publish.default).toBe(false);
+    const publishing = Object.entries(jobs).filter(([, job]) => /-publish\.yml$/u.test(String(job.uses ?? '')));
+    expect(publishing.map(([name]) => name).sort()).toEqual([
+      'publish_android',
+      'publish_linux',
+      'publish_linux_arm64',
+      'publish_macos',
+      'publish_ota',
+      'publish_windows_arm64',
+      'publish_windows_x64',
+    ]);
+    for (const [name, job] of publishing) {
+      expect(String(job.if), `jobs.${name}`).toMatch(/&&\s*!inputs\.hold_publish\s*&&/u);
+    }
+  });
+});
+
 describe('release-gpui.yml build_only hard publishing boundary', () => {
   const orchestrator = loadWorkflow('.github/workflows/release-gpui.yml');
   const jobs = orchestrator.jobs;
