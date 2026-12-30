@@ -610,9 +610,14 @@ stage_gpui_ghostex_microphone_driver() {
 	fi
 
 	echo "Building bundled GhostexMicrophone.driver for $GHOSTEX_MACOS_ARCH" >&2
-	bash "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh" \
-		--out "$GHOSTEX_MICROPHONE_DRIVER_DEST" \
-		--arch "$GHOSTEX_MACOS_ARCH"
+	microphone_args=(--out "$GHOSTEX_MICROPHONE_DRIVER_DEST" --arch "$GHOSTEX_MACOS_ARCH")
+	# The driver test dlopens the built plug-in. On Apple Silicon that test process
+	# is arm64, so an x86_64 plug-in cannot load. Native arm64 and native Intel
+	# builds still run the test. sysctl sees the physical CPU even under Rosetta.
+	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" && "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" == "1" ]]; then
+		microphone_args+=(--no-test)
+	fi
+	bash "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh" "${microphone_args[@]}"
 
 	if [[ ! -x "$driver_executable" ]]; then
 		echo "Packaged GhostexMicrophone.driver is missing or not executable: $driver_executable" >&2

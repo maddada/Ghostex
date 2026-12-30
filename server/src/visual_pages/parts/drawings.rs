@@ -69,7 +69,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "example",
         group: "Drawings",
         what: "A working example that follows the answers on the page (`ghostex visual guide forms`).",
-        fields: "\"html\", \"script\" (code, or the path of a .js file) and \"screens\" (names of its screens). For a drawing that only shows something use \"canvas\" or \"try\".",
+        fields: "\"html\", \"script\" (code, or the path of a .js file) and \"screens\" (names of its screens). Its Restart button shows once the script has `ghostex.example.onRestart(…)`, its screens once it has `onScreen`. For a drawing that only shows something use \"canvas\" or \"try\".",
         example: r#"{"html": "<p id=\"said\">Nothing pressed yet</p>", "script": "document.getElementById('said').textContent='Ready';"}"#,
         css: &[],
         js: &[],

@@ -157,6 +157,40 @@ pub fn inbox_digest(key: &SessionKey) -> u64 {
     hasher.finish()
 }
 
+/// Digest of a coordinator's panel summary plus any live relayed-card / Autopilot overlay, for
+/// `readSessionChat`'s long-poll fingerprint (`session_chat_read.rs`); 0 when the session has no
+/// panel.
+pub fn panel_fingerprint_digest(key: &SessionKey) -> u64 {
+    let Ok(panels) = panels().lock() else {
+        return 0;
+    };
+    let Some(panel) = panels.get(key) else {
+        return 0;
+    };
+    let mut hasher = DefaultHasher::new();
+    panel.summary_digest.hash(&mut hasher);
+    for card in open_cards(&panel.summary) {
+        if let Some(since) = super::relay::since(card) {
+            1u8.hash(&mut hasher);
+            hash_json_value(&card["key"], &mut hasher);
+            hash_json_value(&since.ended, &mut hasher);
+            if let Some(next) = since.next.as_ref() {
+                hash_json_value(next, &mut hasher);
+            }
+            since.waits.hash(&mut hasher);
+        }
+        if let Some(line) = crate::autopilot::relayed_card_line(
+            card["projectId"].as_str().unwrap_or_default(),
+            card["sessionId"].as_str().unwrap_or_default(),
+        ) {
+            2u8.hash(&mut hasher);
+            hash_json_value(&card["key"], &mut hasher);
+            hash_json_value(&line, &mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 /// The relayed cards a panel lists as open.
 fn open_cards(summary: &Value) -> impl Iterator<Item = &Value> {
     ["approvals", "relayedWaits"]
@@ -379,7 +413,7 @@ fn with_current_cards(value: &mut Value) {
         let rows = value.pointer_mut(list).and_then(Value::as_array_mut);
         rows.into_iter().flatten()
     }
-    let mut go_on = Vec::new();
+    let mut go_on = HashMap::new();
     let mut asked = Vec::new();
     for list in ["/approvals", "/relayedWaits"] {
         for card in rows(value, list).filter(|card| card["status"] == "open") {
@@ -387,7 +421,7 @@ fn with_current_cards(value: &mut Value) {
                 continue;
             };
             if !since.waits {
-                go_on.push(super::relay::thread_key(card));
+                go_on.insert(super::relay::thread_key(card), since.turn_is_over);
             }
             asked.extend(since.next);
             *card = since.ended;
@@ -408,11 +442,11 @@ fn with_current_cards(value: &mut Value) {
         return;
     }
     let goes_on = |thread: &mut Value| {
-        let goes_on = go_on.contains(&super::relay::thread_key(thread));
-        if let Some(thread) = thread.as_object_mut().filter(|_| goes_on) {
-            super::relay::goes_on(thread);
+        let turn_is_over = go_on.get(&super::relay::thread_key(thread));
+        if let (Some(thread), Some(over)) = (thread.as_object_mut(), turn_is_over) {
+            super::relay::goes_on(thread, *over);
         }
-        goes_on
+        turn_is_over.is_some()
     };
     for thread in rows(value, "/threads") {
         goes_on(thread);
@@ -420,10 +454,11 @@ fn with_current_cards(value: &mut Value) {
     // As `derive` in work.rs has it once the pass has run: left as Needs you with nobody waiting,
     // the line of work would offer Done for what still runs.
     for item in rows(value, "/work/items") {
-        let mut owner = None;
+        let (mut follows, mut at_work) = (false, None);
         for thread in rows(item, "/threads") {
-            if goes_on(thread) {
-                owner = Some(json!({
+            follows |= goes_on(thread);
+            if at_work.is_none() && thread["state"] == "working" {
+                at_work = Some(json!({
                     "kind": "thread", "label": thread["title"], "ref": thread["sessionId"],
                 }));
             }
@@ -435,9 +470,10 @@ fn with_current_cards(value: &mut Value) {
         };
         let waits_on_user = asks("asks", |ask| ask["open"] == true)
             || asks("threads", super::work::thread_wait_needs_user);
-        if let Some(owner) = owner.filter(|_| item["status"] == "needs" && !waits_on_user) {
+        if follows && item["status"] == "needs" && !waits_on_user {
             item["status"] = json!("moving");
-            item["owner"] = owner;
+            item["owner"] =
+                at_work.unwrap_or_else(|| json!({ "kind": "coordinator", "label": "Coordinator" }));
         }
     }
 }

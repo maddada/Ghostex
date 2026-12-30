@@ -298,6 +298,8 @@ mod update_available_demo;
 // The top bar's Updates button and list: `app` holds the stand-ins its rows file reads.
 #[path = "native_modal_demo/updates_menu_app.rs"]
 mod app;
+#[path = "../app/window/release_notice.rs"]
+mod release_notice;
 /// The Resources pop-up, drawn from the app's own titlebar_panels/resources.rs.
 #[path = "native_modal_demo/resources_popup.rs"]
 mod resources_popup_demo;

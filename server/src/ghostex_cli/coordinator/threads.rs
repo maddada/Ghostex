@@ -343,6 +343,11 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             create["projectPath"] = json!(folder);
         }
     }
+    // What Ghostex AI starts stays in its own project, also on another computer
+    // (agents/worker_folders.rs `starts_worker`).
+    if coordinator_row["isChief"] == true {
+        create[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
+    }
     for field in ["agentModel", "agentEffort"] {
         if let Some(v) = pick.get(field) {
             create[field] = v.clone();

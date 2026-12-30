@@ -135,6 +135,8 @@ pub(crate) const SIDEBAR_MENU_CALLOUT_ROW_HEIGHT: f32 = 64.0;
 pub(crate) const SIDEBAR_MENU_PRIMARY_ROW_HEIGHT: f32 = 40.0;
 pub(crate) const SIDEBAR_MENU_HEADING_HEIGHT: f32 = 24.0;
 pub(crate) const SIDEBAR_MENU_SEPARATOR_HEIGHT: f32 = 13.0;
+/// Under the rows below the scrolling ones (`foot`), before the zoom.
+pub(crate) const SIDEBAR_MENU_FOOT_PADDING: f32 = 6.0;
 /// The narrowest a quick row's button gets, before the zoom (gx-core's quick_fit.rs decides
 /// which tiles fit at this width).
 pub(crate) const QUICK_BUTTON_MIN_WIDTH: f32 = ghostex_gx_core::quick_tiles::QUICK_TILE_MIN_WIDTH;
@@ -502,6 +504,15 @@ impl SidebarMenuPanel {
             SIDEBAR_MENU_TWO_LINE_ROW_HEIGHT
         } else {
             SIDEBAR_MENU_ROW_HEIGHT
+        }
+    }
+
+    /// What the rows below the scrolling ones add to the panel's height besides their own.
+    pub(crate) fn foot_padding(&self) -> f32 {
+        if self.items.iter().any(|item| item["foot"] == true) {
+            SIDEBAR_MENU_FOOT_PADDING
+        } else {
+            0.0
         }
     }
 
@@ -1039,6 +1050,32 @@ impl SidebarMenuPanel {
         }
     }
 
+    /// How tall the panel is with every row in sight: as measured, or an estimate before the first
+    /// layout.
+    pub(crate) fn wanted_height(&self, width: Pixels, scale: f32) -> Pixels {
+        if let Some(height) = self.measured_height {
+            return height;
+        }
+        if self.is_agent_launcher() {
+            super::agent_launcher_menu::estimated_height(&self.items, width, scale)
+        } else {
+            gpui::px(
+                (14.0
+                    + self
+                        .search
+                        .as_ref()
+                        .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT)
+                    + self.foot_padding()
+                    + self
+                        .items
+                        .iter()
+                        .map(|item| self.item_height(item))
+                        .sum::<f32>())
+                    * scale,
+            )
+        }
+    }
+
     /// CDXC:AgentLauncher 2026-09-19 DECISION:
     /// User: the GPUI Select Agent menu and its account page must fit every account without cutting off the last row, like the React sidebar.
     /// The panel takes the measured height of its rows; the per-row estimate only places the first frame, because two-line account rows and wrapped hints outgrow any fixed row height.
@@ -1073,23 +1110,7 @@ impl SidebarMenuPanel {
             sidebar
         };
         let width = fitted_width.min((sidebar.size.width - side * 2.0).max(gpui::px(0.0)));
-        let estimate = if launcher {
-            super::agent_launcher_menu::estimated_height(&self.items, width, scale)
-        } else {
-            gpui::px(
-                (14.0
-                    + self
-                        .search
-                        .as_ref()
-                        .map_or(0.0, |_| SIDEBAR_MENU_SEARCH_HEIGHT)
-                    + self
-                        .items
-                        .iter()
-                        .map(|item| self.item_height(item))
-                        .sum::<f32>())
-                    * scale,
-            )
-        };
+        let wanted = self.wanted_height(width, scale);
         if let SidebarMenuPlacement::Beside {
             parent,
             row,
@@ -1099,10 +1120,7 @@ impl SidebarMenuPanel {
         {
             // Beside the menu the panel has its own width and the room's height to fit in, not
             // the sidebar's.
-            let height = self
-                .measured_height
-                .unwrap_or(estimate)
-                .min((room.size.height - margin * 2.0).max(gpui::px(0.0)));
+            let height = wanted.min((room.size.height - margin * 2.0).max(gpui::px(0.0)));
             if let Some(origin) = submenu_origin_beside(
                 parent,
                 row,
@@ -1125,10 +1143,7 @@ impl SidebarMenuPanel {
                 };
             }
         }
-        let height = self
-            .measured_height
-            .unwrap_or(estimate)
-            .min((sidebar.size.height - margin * 2.0).max(gpui::px(0.0)));
+        let height = wanted.min((sidebar.size.height - margin * 2.0).max(gpui::px(0.0)));
         if let SidebarMenuPlacement::Attached {
             owner,
             from,

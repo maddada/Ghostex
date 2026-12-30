@@ -157,6 +157,10 @@ pub fn side_state_moves_with_folded(
             .as_ref()
             .is_some_and(|lines| session.secret_lines.as_ref() != Some(lines))
         || side
+            .inbox_deliveries
+            .as_ref()
+            .is_some_and(|deliveries| *session.inbox_deliveries != *deliveries)
+        || side
             .unavailable_modes
             .as_ref()
             .is_some_and(|modes| &session.unavailable_modes != modes)

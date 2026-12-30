@@ -197,6 +197,8 @@ pub struct ComposeKey {
     pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
+    /// What this coordinator's threads sent to the Inbox, which has rows here (`inbox_deliveries.rs`).
+    pub inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
@@ -292,6 +294,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
+        inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
@@ -355,6 +358,8 @@ pub struct TranscriptPartKey {
     pub below_coordinator_minimum: bool,
     pub autopilot: AutopilotRunsKey,
     pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
+    /// What this coordinator's threads sent to the Inbox, which has rows here (`inbox_deliveries.rs`).
+    pub inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
@@ -476,6 +481,7 @@ fn compose_after(
         ),
         autopilot: AutopilotRunsKey::of(state),
         published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
+        inbox_deliveries: crate::transcript::inbox_deliveries::InboxDeliveriesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
@@ -507,6 +513,14 @@ fn compose_after(
             && !crate::transcript::model_change::any_change(&boundaried[*from..])
             && part.key.autopilot == key.autopilot
             && part.key.published_pages == key.published_pages
+            && part.key.inbox_deliveries == key.inbox_deliveries
+            // New rows go after every delivery, none of which waits for the chat's first row.
+            && key.inbox_deliveries.last_at().is_none_or(|last| {
+                part.len > 0
+                    && boundaried[*from..]
+                        .iter()
+                        .all(|message| message.timestamp.is_none_or(|at| at > last))
+            })
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
             // The ready line waits for the user's first message.
@@ -591,6 +605,7 @@ fn compose_after(
         (None, None) => {
             let transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
                 crate::transcript::forked_from::with_forked_from_row(
+                    crate::transcript::inbox_deliveries::with_inbox_delivery_rows(
                     crate::transcript::published_pages::with_published_page_rows(
                         crate::transcript::autopilot_runs::with_autopilot_rows(
                             crate::transcript::secret_lines::with_secret_line_rows(
@@ -610,6 +625,9 @@ fn compose_after(
                             key.autopilot.switch,
                         ),
                         &key.published_pages,
+                    ),
+                    &key.inbox_deliveries,
+                    &key.published_pages,
                     ),
                     key.forked_from.as_ref(),
                 ),

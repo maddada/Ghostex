@@ -122,6 +122,7 @@ pub fn carry_coordinator_in_transaction(
     // chat would lose them.
     crate::secret_requests::carry_lines_to_restored_session(transaction, from, to)
         .map_err(sql_error)?;
+    crate::inbox_deliveries::carry_to_restored_session(transaction, from, to).map_err(sql_error)?;
     Ok(coordinator_moved)
 }
 

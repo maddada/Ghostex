@@ -1540,4 +1540,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0122_session_chat_queue_comes_back",
         sql: include_str!("migrations/0122_session_chat_queue_comes_back.sql"),
     },
+    Migration {
+        id: "0123_session_inbox_deliveries",
+        sql: include_str!("migrations/0123_session_inbox_deliveries.sql"),
+    },
 ];

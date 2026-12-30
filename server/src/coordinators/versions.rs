@@ -216,7 +216,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     CoordinatorRelease {
         version: "2.29",
         instructions: "f8730c2cc6b4c001",
-        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Chief and restore archived chats. Disk review is read-only.",
+        changes: "- **Coordinator handoffs.** Register a stable role address, prepare a v2 lead on the same host and review the transfer receipt. Resume after reconnecting peers. The successor acknowledges before commit unless the owner explicitly overrides.\n- **Chat archives.** Preview protected work, grant scoped archive access to Ghostex AI and restore archived chats. Disk review is read-only.",
     },
     CoordinatorRelease {
         version: "2.30",
@@ -345,7 +345,12 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.55",
-        instructions: "3e5f880af483b08d",
+        instructions: "da27e3dd9e11deb1",
+        changes: "- **A ready pull request asks by itself:** once a pull request the user may merge is ready, the finished item or status that links it becomes a ping marked **Merge?** with **Merge** and **Not yet**. Link it and don't ask a second time. Their answer arrives as a message: **Merge** means go ahead, merge it or pass it on to the thread that did the work; after **Not yet**, leave it open and ask again only when something changed. Add `--look-only` to `item done`, `coordinator answer` or `needs-you status` when someone else merges it or it isn't time yet.\n- **Review is only for looking:** its button says **Seen**, no longer **Approve**, and is no yes to anything.",
+    },
+    CoordinatorRelease {
+        version: "2.56",
+        instructions: "7d9b4bb34658703f",
         changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
     },
 ];

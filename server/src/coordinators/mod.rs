@@ -44,6 +44,7 @@ mod last_line;
 mod later_hygiene;
 mod launch_env;
 mod left_over_points;
+mod left_workers;
 mod link_purpose;
 mod live;
 mod main_coordinator;
@@ -167,6 +168,7 @@ pub(crate) use last_line::gx_air_on;
 pub use later_hygiene::*;
 pub use launch_env::*;
 pub use left_over_points::*;
+pub(crate) use left_workers::rows_placed_by;
 pub use link_purpose::*;
 pub use live::*;
 pub use main_coordinator::*;
@@ -218,6 +220,7 @@ pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
 pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
+pub(crate) use session_work::session_work_fingerprint_digest;
 pub use session_work::{
     carry_session_work, forget_remote_threads, insert_session_work, read_topic,
     session_work_summary, take_summary_changes, work_items_extension_on, write_topic,

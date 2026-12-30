@@ -389,6 +389,10 @@ pub(crate) fn mobile_session_list_with_preview(
                         {
                             project_map.insert("isNoProject".to_string(), json!(true));
                         }
+                        // A folder only an agent's worker made a project (server/src/agents/worker_folders.rs): additive too.
+                        if crate::agents::worker_folders::is_worker_folder(project) {
+                            project_map.insert("addedByAgent".to_string(), json!(true));
+                        }
                         // A GBot's project: its look while GBots are on, and always the mark that keeps it out of the projects list (server/src/gbots/presentation.rs).
                         insert_present(&mut project_map, "gbotsBot", project.get("gbotsBot"));
                         insert_present(
@@ -1137,6 +1141,8 @@ fn to_mobile_session_summary(session: &Value) -> Value {
         "coordinatorSessionId",
         &[s("coordinatorSessionId")],
     );
+    // That coordinator only stands in for the worker's own, closed one (coordinators/left_workers.rs).
+    insert_js(&mut map, "coordinatorStandsIn", &[s("coordinatorStandsIn")]);
     insert_js(
         &mut map,
         "coordinatorThreadState",

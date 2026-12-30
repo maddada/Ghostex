@@ -304,6 +304,9 @@ pub(crate) struct NativeChatView {
     /// True while an opened Quiet View Working line's rows render (`line.running`): running
     /// thoughts sit in `SINGLE_LINE_CARD.shell` like plain tool-call groups (`thinking_card.rs`).
     pub(super) quiet_working: bool,
+    /// True while a row a thread sent renders under its "From" line (inbox_delivery_card.rs): the
+    /// line has the time, and an answered page takes one small row.
+    pub(super) delivered_row: bool,
     /// How the finished turn row an opened Quiet View line is drawing right now looks there
     /// (gx-chat-core `QuietTurnLook`); the turn's row takes it, so nothing nested in it sees it.
     pub(super) quiet_turn: Option<ghostex_gx_chat_core::transcript::quiet_view::QuietTurnLook>,
@@ -359,6 +362,12 @@ pub(crate) struct NativeChatView {
     /// Its document stands still (`set_document_paused`).
     pub(crate) document_paused: bool,
     pub(crate) main_window: Option<gpui::AnyWindowHandle>,
+    /// `main_window` is minimized or fully covered (`child_window.rs`).
+    #[cfg(not(ghostex_web))]
+    pub(super) window_covered: bool,
+    /// Follows `main_window`'s visibility for `window_covered`.
+    #[cfg(not(ghostex_web))]
+    pub(super) window_visibility: Option<gpui::Subscription>,
     /// The native view of `main_window`, which the chat's own child windows attach to and are placed in.
     pub(super) drawn_native_view: Option<*mut std::ffi::c_void>,
     /// What Catch up's Live page is made in, in that window. Linux names one here only: its child windows are placed without a parent.
@@ -493,6 +502,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_reference_task: Option<gpui::Task<()>>,
     /// A quote pill pressed in the chat box, which a drag moves (quote_pill_drag.rs).
     pub(super) quote_drag: Option<super::quote_pill_drag::QuoteDrag>,
+    /// A queued message being dragged to another place (queue_drag.rs).
+    pub(super) queue_drag: super::queue_drag::QueueDrag,
     /// Path of the image pill under the pointer.
     pub(super) composer_image_hover: Option<String>,
     /// Image the caret last sat against, so a caret move repaints the thumbnails only when it matters.
@@ -838,6 +849,15 @@ pub(crate) struct NativeChatView {
 impl EventEmitter<NativeChatEvent> for NativeChatView {}
 
 impl NativeChatView {
+    /// Whether this chat currently has an open floating card, question modal, secret request, or
+    /// Catch up panel on screen.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_card_or_question(&self) -> bool {
+        self.board.dock_modal.is_some()
+            || self.inbox_catch_up().is_object()
+            || self.secret_request_open()
+    }
+
     pub(crate) fn new(config: NativeChatConfig, cx: &mut Context<Self>) -> Self {
         super::fonts::register(cx);
         super::keyboard::register(cx);
@@ -1078,6 +1098,7 @@ impl NativeChatView {
             hide_file_changes: false,
             quiet_steps: false,
             quiet_boxed: false,
+            delivered_row: false,
             quiet_working: false,
             quiet_turn: None,
             quiet_card_header: false,
@@ -1106,6 +1127,10 @@ impl NativeChatView {
             pictured: false,
             document_paused: false,
             main_window: None,
+            #[cfg(not(ghostex_web))]
+            window_covered: false,
+            #[cfg(not(ghostex_web))]
+            window_visibility: None,
             drawn_native_view: None,
             drawn_page_parent: None,
             drawn_window_size: gpui::Size::default(),
@@ -1172,6 +1197,7 @@ impl NativeChatView {
             composer_reference_click: 0,
             composer_reference_task: None,
             quote_drag: None,
+            queue_drag: Default::default(),
             composer_image_hover: None,
             composer_caret_image: None,
             async_answer_input: None,
@@ -1804,6 +1830,8 @@ impl NativeChatView {
         self.retarget_send_watch();
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         if let Some(action) = submission {
             runtime.call("action", vec![action]);
         }
@@ -2196,9 +2224,10 @@ impl NativeChatView {
                     || drawn["secretRequests"] != self.snapshot["secretRequests"]));
         if board_changed {
             self.note_work_button(cx);
-            if self.board.docked {
-                gpui::App::notify(cx, self.board_dock_host.entity_id());
-            }
+        }
+        // The docked panel lists the Inbox too.
+        if (board_changed || dock_changed) && self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
         }
         if saw_drained
             && (dock_changed || self.snapshot["workDock"].is_object())

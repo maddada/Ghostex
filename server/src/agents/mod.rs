@@ -56,6 +56,7 @@ pub mod terminal_title;
 mod tests;
 pub mod title_reconcile;
 pub mod turn_create_cap;
+pub(crate) mod worker_folders;
 pub mod zcode_titles;
 
 pub(crate) use accept_all::*;

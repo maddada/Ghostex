@@ -416,14 +416,14 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 ### Updates
 
 - **Update all** `updatesUpdateAll` (Settings UI row without a settings key; use `ghostex settings open`): Updates everything the shown machine lists that has an update (Update all computers, at the top, updates every connected computer): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.
-- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
+- **Auto-update** `updatesAutoUpdate` (Settings UI row without a settings key; use `ghostex settings open`): A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.
 - **Check now** `updatesCheckNow` (Settings UI row without a settings key; use `ghostex settings open`): Checks everything for a newer version now (Ghostex, agents, tools and extensions), whatever Checking for updates says.
 ### Up to date
 
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.
 ### This version
 
-- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog. The same window opens from the blue What's New button that is right of the Update button after an update, until you click it once.
+- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.
 - **Downgrade** `updatesDowngrade` (Settings UI row without a settings key; use `ghostex settings open`): Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.
 ### Release notes
 
@@ -486,7 +486,6 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
-- **coordinatorBoardCollapsedColumns** `coordinatorBoardCollapsedColumns` (text, default done) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **customSidebarTitlebarLightBackgroundColor** `customSidebarTitlebarLightBackgroundColor` (text, default #f4f4f5) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowOpensWindows** `flowOpensWindows` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowWayBackShown** `flowWayBackShown` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
@@ -564,7 +563,6 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 ## Agent Permissions (tab `permissions`)
 
 ### How much agents may do
@@ -687,7 +685,7 @@ Turn it off to keep that list to the chats you started in Codex. New ones, coord
 
 New, and off until you turn it on. A chat changes over the next time it starts, also when you turn this off again. Terminal-based chats and chats in your home folder always keep their own. Only on Linux.
 - **Default model** `agentDefaultModels` (structured value; change it in Settings, not with `ghostex settings set`): Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.
-- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.
+- **Default effort** `agentDefaultEfforts` (structured value; change it in Settings, not with `ghostex settings set`): The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.
 - **Opens as** `preferredAgentInterfaceOverrides` (structured value; change it in Settings, not with `ghostex settings set`): Default view per agent. Agents that support Ghostex's Chat View are marked with a chat bubble and can open in Chat or Terminal regardless of the global Default Agent View. Inherit keeps following that global setting.
 ### For every agent
 
@@ -937,6 +935,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Low memory and disk warnings** `computerLoadWarnings` (Settings UI row without a settings key; use `ghostex settings open`): Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.
 - **Bots mode** `gxAir` (Settings UI row without a settings key; use `ghostex settings open`): A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.
 - **Tool call lines** `toolCallLines` (Settings UI row without a settings key; use `ghostex settings open`): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.
+- **Coordinator control panel** `coordinatorControlPanel` (Settings UI row without a settings key; use `ghostex settings open`): Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.
 - **Hide Bots** `botsHidden` (boolean, default true): Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.
 - **GBots** `gbotsEnabled` (boolean, default false): Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).
 - **Hide Bot automations** `botAutomationsHidden` (boolean, default true): Stop offering Bot automations, the Automations row in the Bots sidebar that opens a feed of every Hermes cron run. Hidden by default; needs Bots.
@@ -963,10 +962,8 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Low memory and disk warnings** `computerLoadWarningsEnabled` (boolean, default false): Turn low memory and disk warnings on or off: the notice in the sidebar, the bell and on your phone when this computer is low on memory or almost out of disk space. The Resources popup works either way. Beta, off by default.
 - **Quick Compact** `backgroundCompactionEnabled` (boolean, default true): Turn Quick Compact on or off. Compacting takes seconds instead of a minute, because Claude and Codex prepare for it while you work. This uses some of your plan's usage. On by default.
 - **Tool call lines** `chatToolCallLines` (boolean, default false): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Normal keeps them shut. Off keeps the tool rows. Beta, off by default.
+- **Coordinator control panel** `coordinatorControlPanelEnabled` (boolean, default false): Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.
 - **Bots mode** `gxAirEnabled` (boolean, default false): A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.
-- **Bots mode: big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = The ghost, icon = The icon.
-- **Bots mode: open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
-- **Bots mode: archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
 - **Turn off Debugging** `debuggingHidden` (boolean, default false): Leave the Debugging page out of Settings. On by default.
 - **Turn off the voice agent** `voiceAgentHidden` (boolean, default false): Turn off the voice agent everywhere: the headset at the top of the window and its arrow menu, voice calls about one session, the Settings > Voice Agent page and the voice agent hotkeys, on this computer and in the phone app connected to it. A call that is running ends. Dictate keeps working, and the xAI and OpenAI keys stay on Settings > Dictation. On by default; your voice settings are kept.
 - **Freefall** `freefallEnabled` (boolean, default false) [not agent-writable]: Turn Freefall on or off: its button on the rail and the Freefall page in Settings. Say what you want done on your computer and Freefall watches the screen and clicks and types for you. On Linux it needs Hyprland or sway. By Walid Boulanouar, MIT license. Off by default; your Freefall settings are kept while it is off.
@@ -1056,6 +1053,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **New worktrees go in** `globalWorktreesFolder` (text, default (empty)): Each project gets its own folder in it, for example to keep worktrees on a second disk. With none, new worktrees are made beside the project. The ones you have stay where they are.
 - **New projects go in** `defaultProjectsFolder` (text, default (empty)): Add Project opens here, and new projects are made here. With none, it suggests the folder your current project is in, and remembers where you make your first new project.
 - **Chats without a project start in** `noProjectChatsFolder` (text, default (empty)): Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.
+- **Files from agents go in** `agentsFolder` (text, default (empty)) [not agent-writable]: Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.
 - **Folders Files looks for docs in** `docsFolders` (Settings UI row without a settings key; use `ghostex settings open`): The Files view always looks in docs, artifacts, ai and tmp, also one folder down, and for Markdown, HTML and Excalidraw files at the top of the project. Add more folders of your projects here, with commas between them.
 ### Files
 
@@ -1313,6 +1311,13 @@ For Claude and Codex chats on this computer, from the next time each one starts.
 - **Anthropic API key** `freefallAnthropicKey` (Settings UI row without a settings key; use `ghostex settings open`): For Anthropic models. Kept encrypted on this computer and never shown again. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead.
 - **Gemini API key** `freefallGeminiKey` (Settings UI row without a settings key; use `ghostex settings open`): For Gemini models and Gemini Live. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
 - **OpenRouter API key** `freefallOpenrouterKey` (Settings UI row without a settings key; use `ghostex settings open`): One key for many models through OpenRouter. Kept encrypted on this computer and never shown again. A 1Password op:// reference works too.
+## Bots mode (tab `gxAir`)
+
+### Bots mode
+
+- **Big picture** `gxAirShowBig` (one of ghost | icon; default ghost): Each project has a ghost and an icon. This picks the big one, for all projects. Option labels: ghost = Ghost, icon = Icon.
+- **Open Live pages** `gxAirOpenPages` (one of popup | beside; default popup): A button at the top of a page moves it from one to the other. Option labels: popup = Popup, beside = Beside the chat.
+- **Archive quiet projects** `gxAirArchiveAfter` (one of 1 | 3 | 7 | 14 | 30 | never; default 3): How long after your last message a project goes under Archived. Option labels: 1 = After 1 day, 3 = After 3 days, 7 = After 7 days, 14 = After 14 days, 30 = After 30 days, never = Never.
 ## Storage (tab `storage`)
 
 ### Storage

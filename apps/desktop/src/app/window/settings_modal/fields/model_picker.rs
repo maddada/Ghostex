@@ -1,6 +1,6 @@
 //! The new session's model picker as a Settings control: a button with the pick's agent logo,
 //! model and effort that opens the picker under it (agent tabs, search on a long list, starred
-//! rows, Legacy models, Reasoning and Context Window, the key reminder). gxserver projects what
+//! rows, Legacy models, the effort slider and Context Window, the ⓘ with the keys). gxserver projects what
 //! it shows (gx-chat-core `menus/picker/standalone.rs`) and answers a pick; the page that owns the
 //! row saves it. Settings > Autopilot's supervisor rows (tabs/autopilot/supervisor_picker.rs),
 //! Settings > Background model (tabs/background_model.rs) and Settings > Coordinators' Thread
@@ -19,8 +19,10 @@ use super::row::{CONTROL_HEIGHT, settings_icon};
 use super::steady::waiting_bar;
 use crate::app::helpers::ThrottledAnimationExt as _;
 use crate::app::window::native_modal_kit::{
-    MODAL_RADIUS_CONTROL, SideListPlace, capture_child_bounds, hsla, side_list_choice_spoken,
-    side_list_choice_words, side_list_divider, side_list_intro, side_list_place,
+    EffortDrag, EffortLook, EffortStep, HelpIcon, HelpKey, HelpLook, MODAL_RADIUS_CONTROL,
+    SideListPlace, capture_child_bounds, effort_slider, hsla, icons_and_keys,
+    icons_and_keys_spoken, side_list_choice_spoken, side_list_choice_words, side_list_divider,
+    side_list_intro, side_list_place,
 };
 use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
@@ -50,7 +52,6 @@ const BAR_HEIGHT: f32 = 40.0;
 const SEARCH_HEIGHT: f32 = 36.0;
 const LIST_HEIGHT: f32 = 216.0;
 const TRAIT_ROW_HEIGHT: f32 = 30.0;
-const HINTS_HEIGHT: f32 = 26.0;
 pub(crate) const MODEL_PICKER_BUTTON_WIDTH: f32 = 240.0;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Reading an agent's list from its CLI opens its own picker in a hidden terminal.
@@ -92,8 +93,12 @@ struct OpenPicker {
     tab: Option<String>,
     legacy_open: bool,
     active: usize,
+    /// A key put the highlight on `active`. Until then no row has it while the saved model isn't
+    /// drawn (the core's `ownHidden`), so the slider stays that model's.
+    reached: bool,
     browsed_effort: Option<String>,
     flyout: Option<usize>,
+    effort_drag: Entity<EffortDrag>,
     search: Entity<InputState>,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -187,6 +192,12 @@ fn selected_row(menu: &Value) -> usize {
         .unwrap_or(0)
 }
 
+impl OpenPicker {
+    fn highlighted(&self) -> Option<usize> {
+        (self.reached || self.menu["ownHidden"] != true).then_some(self.active)
+    }
+}
+
 /// The level Left or Right moves `row` to from `current` (the chat picker's `step_effort`).
 fn step_effort(row: &Value, current: &str, forward: bool) -> Option<String> {
     let efforts = row["efforts"]
@@ -194,10 +205,27 @@ fn step_effort(row: &Value, current: &str, forward: bool) -> Option<String> {
         .filter(|efforts| !efforts.is_empty())?;
     let value = |index: usize| efforts.get(index)?["value"].as_str().map(str::to_owned);
     match efforts.iter().position(|entry| entry["value"] == current) {
-        None => value(if forward { 0 } else { efforts.len() - 1 }),
+        None => value(0),
         Some(index) if forward => value(index + 1),
         Some(index) => index.checked_sub(1).and_then(value),
     }
+}
+
+/// The level the saved model's own setting shows: one held here (on its way, or moved by the keys)
+/// comes before the one it still has.
+fn setting_level(choices: &Value, held: Option<&str>) -> String {
+    let list = choices.as_array();
+    list.into_iter()
+        .flatten()
+        .find(|choice| held.is_some() && choice["value"].as_str() == held)
+        .or_else(|| {
+            list.into_iter()
+                .flatten()
+                .find(|choice| choice["selected"] == true)
+        })
+        .and_then(|choice| choice["value"].as_str())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn offers_effort(row: &Value, effort: &str) -> bool {
@@ -306,8 +334,10 @@ impl ModelPickerField {
             tab: None,
             legacy_open: false,
             active: 0,
+            reached: false,
             browsed_effort: None,
             flyout: None,
+            effort_drag: EffortDrag::new(cx),
             search,
             focus,
             scroll: ScrollHandle::new(),
@@ -347,6 +377,7 @@ impl ModelPickerField {
             return;
         };
         let moved = answer["menu"]["tab"] != picker.menu["tab"];
+        let own_shown = picker.highlighted().is_none() && answer["menu"]["ownHidden"] != true;
         picker.menu = answer["menu"].clone();
         picker.extra_selected = self
             .config
@@ -356,8 +387,11 @@ impl ModelPickerField {
         if picker.tab.is_none() {
             picker.tab = picker.menu["tab"].as_str().map(str::to_owned);
         }
-        if moved {
+        if moved || own_shown {
             picker.active = selected_row(&picker.menu);
+            picker.reached = false;
+        }
+        if moved {
             picker.browsed_effort = None;
         }
         let count = rows(&picker.menu).len();
@@ -539,7 +573,13 @@ impl ModelPickerField {
                     }
                     cx.emit(ModelPickerEvent::Picked(answer));
                 }
-                Err(error) => cx.emit(ModelPickerEvent::Failed(error)),
+                Err(error) => {
+                    // The knob goes back to the level that is really saved.
+                    if let Some(picker) = page.open.as_mut() {
+                        picker.browsed_effort = None;
+                    }
+                    cx.emit(ModelPickerEvent::Failed(error));
+                }
             },
             cx,
         );
@@ -577,6 +617,10 @@ impl ModelPickerField {
         match event.keystroke.key.as_str() {
             "escape" => {
                 cx.stop_propagation();
+                if EffortDrag::cancel(&picker.effort_drag, cx) {
+                    cx.notify();
+                    return;
+                }
                 if picker.flyout.take().is_none() {
                     self.close_picker(cx);
                 }
@@ -584,16 +628,37 @@ impl ModelPickerField {
             "up" | "down" if count > 0 => {
                 cx.stop_propagation();
                 let forward = event.keystroke.key == "down";
-                picker.active = if forward {
+                picker.active = if picker.highlighted().is_none() {
+                    0
+                } else if forward {
                     (picker.active + 1).min(count - 1)
                 } else {
                     picker.active.saturating_sub(1)
                 };
+                picker.reached = true;
                 picker.browsed_effort = None;
                 picker.scroll.scroll_to_item(picker.active);
             }
+            // The saved model isn't drawn: its own level moves, and no row is reached.
+            "left" | "right" if picker.highlighted().is_none() => {
+                cx.stop_propagation();
+                if let Some(setting) = traits(&picker.menu)
+                    .iter()
+                    .find(|setting| setting["id"] == "effort")
+                {
+                    let choices = &setting["choices"];
+                    let current = setting_level(choices, picker.browsed_effort.as_deref());
+                    let levels = json!({ "efforts": choices });
+                    if let Some(next) =
+                        step_effort(&levels, &current, event.keystroke.key == "right")
+                    {
+                        picker.browsed_effort = Some(next);
+                    }
+                }
+            }
             "left" | "right" if count > 0 => {
                 cx.stop_propagation();
+                picker.reached = true;
                 let row = &rows(&picker.menu)[picker.active];
                 let current = picker
                     .browsed_effort
@@ -601,6 +666,16 @@ impl ModelPickerField {
                     .unwrap_or_else(|| row["effort"].as_str().unwrap_or_default().to_owned());
                 if let Some(next) = step_effort(row, &current, event.keystroke.key == "right") {
                     picker.browsed_effort = Some(next);
+                }
+            }
+            "enter" if picker.highlighted().is_none() => {
+                cx.stop_propagation();
+                if let Some(level) = picker.browsed_effort.clone() {
+                    self.pick(
+                        json!({ "trait": { "id": "effort", "value": level } }),
+                        true,
+                        cx,
+                    );
                 }
             }
             "enter" if count > 0 => {
@@ -802,8 +877,7 @@ impl ModelPickerField {
                         .child(error)
                 }))
                 .child(self.render_rows(&menu, &tones, light, cx))
-                .child(self.render_traits(&menu, place, &tones, cx))
-                .child(self.render_hints(&menu, &tones));
+                .child(self.render_bottom_line(&menu, &tones, window, cx));
         } else {
             card = card.child(
                 div()
@@ -856,7 +930,7 @@ impl ModelPickerField {
                     // Above the footer buttons, so the one it belongs to stays in view.
                     SideListPlace::Over => flyout
                         .right(px(FLYOUT_GAP))
-                        .bottom(px(HINTS_HEIGHT + TRAIT_ROW_HEIGHT + 10.0 + FLYOUT_GAP)),
+                        .bottom(px(TRAIT_ROW_HEIGHT + 10.0 + FLYOUT_GAP)),
                 })
             });
         deferred(
@@ -1065,6 +1139,7 @@ impl ModelPickerField {
         let favorite = row["favorite"] == true;
         let key = row["key"].as_str().unwrap_or_default().to_owned();
         let star_hover = tones.ink(0.08);
+        let row_hover = tones.ink(0.05);
         let body = div()
             .flex_1()
             .min_w_0()
@@ -1103,15 +1178,12 @@ impl ModelPickerField {
             .when(selected, |item| item.bg(tones.ink(0.11)))
             .when(active && !selected, |item| item.bg(tones.ink(0.05)))
             .cursor_pointer()
-            .on_mouse_move(cx.listener(move |page, _, _, cx| {
-                if let Some(picker) = page.open.as_mut()
-                    && picker.active != index
-                {
-                    picker.active = index;
-                    picker.browsed_effort = None;
-                    cx.notify();
-                }
-            }))
+            // Pointing only tints a row, as in the chat's picker. It used to move the highlight, and
+            // the way down to the slider crosses other rows: the level was then held for the last one
+            // crossed, and never saved for the model in use.
+            .when(!selected, |item| {
+                item.hover(move |style| style.bg(row_hover))
+            })
             .on_click(cx.listener(move |page, _, _, cx| page.pick_row(index, false, cx)))
             .child(body)
             .child(
@@ -1207,7 +1279,7 @@ impl ModelPickerField {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
-        let active = picker.active;
+        let active = picker.highlighted();
         let all = rows(menu);
         let mut list = div()
             .id("model-picker-list")
@@ -1230,7 +1302,7 @@ impl ModelPickerField {
             {
                 list = list.child(self.render_legacy_toggle(legacy, tones, cx));
             }
-            list = list.child(self.render_row(index, row, index == active, tones, light, cx));
+            list = list.child(self.render_row(index, row, Some(index) == active, tones, light, cx));
         }
         if fold_at == Some(all.len())
             && let Some(legacy) = legacy.as_ref()
@@ -1272,235 +1344,202 @@ impl ModelPickerField {
             .into_any_element()
     }
 
-    /// Reasoning (following the highlighted row and the level Left and Right moved to) and
-    /// Context Window.
-    ///
-    /// CDXC:ModelPicker 2026-12-15 DECISION:
-    /// User (Q1634, Q1635, Q1647) picked Option A ("Adaptive labeled row") for the bottom
-    /// reasoning/controls tray: 1 control renders as a full-width labeled menu row (icon + label on
-    /// the left, value + chevron on the right), 2 controls render as two flat labeled halves with a
-    /// short vertical separator line between them (no boxed frames), and 3+ controls keep the
-    /// compact centered icon + value bar. Tooltips never repeat a visible label. Mirrors
-    /// `native_chat/option_menu/model_menu/render.rs` and Phone `ModelMenuTray.tsx`.
-    fn render_traits(
+    /// The highlighted row's level: where Left, Right or the slider put it, else its own.
+    fn shown_effort(&self, menu: &Value) -> Option<(Value, String)> {
+        let picker = self.open.as_ref()?;
+        let row = rows(menu).get(picker.highlighted()?)?;
+        let level = picker
+            .browsed_effort
+            .clone()
+            .filter(|level| offers_effort(row, level))
+            .or_else(|| row["effort"].as_str().map(str::to_owned))?;
+        offers_effort(row, &level).then(|| (row["efforts"].clone(), level))
+    }
+
+    /// The slider was let go: the model in use takes the level at once, another highlighted model
+    /// takes it along when it is picked.
+    fn set_effort(&mut self, value: String, cx: &mut Context<Self>) {
+        let Some(picker) = self.open.as_mut() else {
+            return;
+        };
+        let in_use = picker
+            .highlighted()
+            .and_then(|index| rows(&picker.menu).get(index))
+            .is_none_or(|row| row["selected"] == true);
+        picker.browsed_effort = Some(value.clone());
+        if in_use {
+            self.pick(
+                json!({ "trait": { "id": "effort", "value": value } }),
+                false,
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// The effort slider (following the highlighted row) with the other settings, Context Window
+    /// mostly, as small buttons and the ⓘ with the keys: the chat picker's bottom line
+    /// (CDXC:ModelPicker 2026-12-30 in native_chat/option_menu/model_menu/bottom_line.rs).
+    fn render_bottom_line(
         &self,
         menu: &Value,
-        place: SideListPlace,
         tones: &Tones,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(picker) = self.open.as_ref() else {
             return div().into_any_element();
         };
         let list = traits(menu);
-        let count = list.len();
-        let is_single = count == 1;
-        let is_dual = count == 2;
-        let mut tray = div()
+        let setting = list.iter().find(|setting| setting["id"] == "effort");
+        let (choices, level) = self.shown_effort(menu).unwrap_or_else(|| {
+            let on_another = picker
+                .highlighted()
+                .and_then(|index| rows(menu).get(index))
+                .is_some_and(|row| row["selected"] != true);
+            let choices = setting
+                .filter(|_| !on_another)
+                .map_or(Value::Null, |setting| setting["choices"].clone());
+            let level = setting_level(&choices, picker.browsed_effort.as_deref());
+            (choices, level)
+        });
+        let steps = EffortStep::from_choices(&choices);
+        let current = steps.iter().position(|step| step.value == level);
+        let values: Vec<String> = steps.iter().map(|step| step.value.clone()).collect();
+        let page = cx.weak_entity();
+        let slider = effort_slider(
+            SharedString::from(format!("{}-effort", self.config.id)),
+            steps,
+            current,
+            ghostex_i18n::tr("Default"),
+            &picker.effort_drag,
+            EffortLook {
+                text: tones.text,
+                muted: tones.muted,
+                ink: tones.ink(1.0),
+                scale: 1.0,
+                disabled: false,
+                takes_focus: false,
+            },
+            Rc::new(move |index, _, _, cx| {
+                let Some(value) = values.get(index).cloned() else {
+                    return;
+                };
+                let _ = page.update(cx, |page, cx| page.set_effort(value, cx));
+            }),
+            window,
+            cx,
+        );
+        let mut line = div()
             .flex_shrink_0()
+            .h(px(TRAIT_ROW_HEIGHT + 10.0))
             .border_t_1()
             .border_color(tones.ink(0.08))
-            .p(px(4.0))
+            .pl(px(12.0))
+            .pr(px(6.0))
             .flex()
             .items_center()
-            .gap(px(4.0));
-        let row = rows(menu).get(picker.active);
+            .gap(px(3.0))
+            .text_size(px(12.0))
+            .child(slider);
+        let hover = tones.ink(0.08);
         for (index, setting) in list.iter().enumerate() {
-            if is_dual && index == 1 {
-                tray = tray.child(
-                    div()
-                        .flex_shrink_0()
-                        .w(px(1.0))
-                        .h(px(14.0))
-                        .bg(tones.ink(0.12)),
-                );
+            if setting["id"] == "effort" {
+                continue;
             }
-            let effort = setting["id"] == "effort";
-            // While the cursor rests on another row or Left and Right moved the level, Reasoning
-            // shows that row's level, as the chat picker's does.
-            let browsed = effort
-                .then(|| {
-                    let row = row
-                        .filter(|row| row["selected"] != true || picker.browsed_effort.is_some())?;
-                    let level = picker
-                        .browsed_effort
-                        .clone()
-                        .filter(|level| offers_effort(row, level))
-                        .or_else(|| row["effort"].as_str().map(str::to_owned))?;
-                    row["efforts"]
-                        .as_array()?
-                        .iter()
-                        .find(|entry| entry["value"] == level.as_str())
-                        .and_then(|entry| entry["label"].as_str().map(str::to_owned))
-                })
-                .flatten();
-            let value = browsed.unwrap_or_else(|| {
-                setting["valueLabel"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned()
-            });
+            let label = setting["label"].as_str().unwrap_or_default().to_owned();
+            let value = setting["valueLabel"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             let disabled = setting["disabled"] == true;
             let lit = picker.flyout == Some(index);
-            let label = setting["label"].as_str().unwrap_or_default().to_owned();
-            let short_label = if effort {
-                "Reasoning".to_string()
-            } else if setting["id"] == "context" || label.eq_ignore_ascii_case("Context Window") {
-                "Context".to_string()
-            } else {
-                label.clone()
-            };
-            let glyph = if effort {
-                "titlebar/brain.svg"
-            } else {
-                "titlebar/chart-bar.svg"
-            };
-            let hover = tones.ink(0.06);
-            let base = div()
-                .id(("model-picker-setting", index))
-                .role(gpui::Role::MenuItem)
-                .aria_label(format!("{label}: {value}"))
-                .aria_expanded(lit)
-                .h(px(TRAIT_ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .rounded(px(ITEM_RADIUS))
-                .opacity(if disabled { 0.42 } else { 1.0 })
-                .when(is_dual, |button| {
-                    button
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(8.0))
-                        .justify_between()
-                        .gap(px(4.0))
-                        .text_size(px(11.5))
-                        .when(lit, |button| button.bg(tones.ink(0.11)))
-                })
-                .when(is_single, |button| {
-                    button
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(8.0))
-                        .justify_between()
-                        .gap(px(8.0))
-                        .text_size(px(12.0))
-                        .when(lit, |button| button.bg(tones.ink(0.11)))
-                })
-                .when(!is_single && !is_dual, |button| {
-                    button
-                        .flex_auto()
-                        .flex_shrink_0()
-                        .px(px(6.0))
-                        .justify_center()
-                        .gap(px(6.0))
-                        .text_size(px(12.0))
-                        .when(lit, |button| button.bg(tones.ink(0.11)))
-                })
-                .when(!disabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(move |style| style.bg(hover))
-                        .on_click(cx.listener(move |page, _, _, cx| {
-                            if let Some(picker) = page.open.as_mut() {
-                                picker.flyout = (picker.flyout != Some(index)).then_some(index);
-                            }
-                            cx.notify();
-                        }))
-                })
-                // Tooltips never repeat a visible label: 1-2 controls display their label on the row.
-                .when(!is_single && !is_dual, |button| {
-                    let tip_label = ghostex_i18n::tr(&label).to_owned();
-                    button.tooltip(move |window, cx| {
-                        crate::app::screenshot_mode::tooltip(tip_label.clone()).build(window, cx)
+            line = line.child(
+                div()
+                    .id(("model-picker-setting", index))
+                    .role(gpui::Role::MenuItem)
+                    .aria_label(format!("{label}: {value}"))
+                    .aria_expanded(lit)
+                    .flex_shrink_0()
+                    .h(px(26.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(ITEM_RADIUS))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .opacity(if disabled { 0.42 } else { 1.0 })
+                    .when(lit, |button| button.bg(tones.ink(0.11)))
+                    .when(!disabled, |button| {
+                        button
+                            .cursor_pointer()
+                            .when(!lit, |button| button.hover(move |style| style.bg(hover)))
+                            .on_click(cx.listener(move |page, _, _, cx| {
+                                if let Some(picker) = page.open.as_mut() {
+                                    picker.flyout = (picker.flyout != Some(index)).then_some(index);
+                                }
+                                cx.notify();
+                            }))
                     })
-                });
-            let button =
-                if is_single {
-                    base.child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                svg()
-                                    .path(glyph)
-                                    .size(px(14.0))
-                                    .flex_shrink_0()
-                                    .text_color(tones.muted),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(tones.muted)
-                                    .child(ghostex_i18n::tr(&label).to_owned()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(tones.text)
-                                    .child(value),
-                            )
-                            .when(!disabled, |right| {
-                                right.child(
-                                    svg()
-                                        .path(place.chevron())
-                                        .size(px(12.0))
-                                        .flex_shrink_0()
-                                        .text_color(tones.muted),
-                                )
-                            }),
-                    )
-                } else if is_dual {
-                    base.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(
-                                svg()
-                                    .path(glyph)
-                                    .size(px(13.0))
-                                    .flex_shrink_0()
-                                    .text_color(tones.muted),
-                            )
-                            .child(
-                                div().min_w_0().truncate().text_color(tones.muted).child(
-                                    crate::app::window::native_modal_kit::tr_text(short_label),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(tones.text)
-                            .child(value),
-                    )
-                } else {
-                    base.child(
-                        svg()
-                            .path(glyph)
-                            .size(px(14.0))
-                            .flex_shrink_0()
-                            .text_color(tones.muted),
-                    )
-                    .child(div().truncate().child(value))
-                };
-            tray = tray.child(button);
+                    .tooltip(move |window, cx| {
+                        crate::app::screenshot_mode::tooltip(ghostex_i18n::tr(&label).to_owned())
+                            .build(window, cx)
+                    })
+                    .child(value),
+            );
         }
-        tray.into_any_element()
+        line.child(self.render_help(menu, tones)).into_any_element()
+    }
+
+    /// The ⓘ at the end of the line: the card's icons, then its keys (`icons_and_keys`).
+    fn render_help(&self, menu: &Value, tones: &Tones) -> AnyElement {
+        let mut icons = vec![HelpIcon::new(
+            "titlebar/star.svg",
+            ghostex_i18n::tr("Favorite"),
+        )];
+        if menu["refresh"].is_object() {
+            icons.push(HelpIcon::new(
+                "titlebar/refresh.svg",
+                ghostex_i18n::tr("Fetch models"),
+            ));
+        }
+        if menu["addAgent"] == true {
+            icons.push(HelpIcon::new(
+                "titlebar/plus.svg",
+                ghostex_i18n::tr("Add agents"),
+            ));
+        }
+        let keys = vec![
+            HelpKey::new(&["up", "down"], ghostex_i18n::tr("Model")),
+            HelpKey::new(&["left", "right"], ghostex_i18n::tr("Effort")),
+            HelpKey::new(&["enter"], ghostex_i18n::tr("Use it")),
+        ];
+        let look = HelpLook {
+            text: tones.text,
+            muted: tones.muted,
+            ink: tones.ink(1.0),
+            scale: 1.0,
+            mac: cfg!(target_os = "macos"),
+        };
+        let hover = tones.ink(0.08);
+        div()
+            .id(SharedString::from(format!("{}-help", self.config.id)))
+            .aria_label(icons_and_keys_spoken(&icons, &keys, look.mac))
+            .flex_shrink_0()
+            .size(px(26.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(ITEM_RADIUS))
+            .hover(move |style| style.bg(hover))
+            .tooltip(icons_and_keys(icons, keys, look))
+            .child(
+                svg()
+                    .path("titlebar/info-circle.svg")
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(tones.muted),
+            )
+            .into_any_element()
     }
 
     /// A footer button's side list: its values, the current one checked. `side_list_place`
@@ -1569,42 +1608,6 @@ impl ModelPickerField {
                 );
         }
         list.into_any_element()
-    }
-
-    fn render_hints(&self, menu: &Value, tones: &Tones) -> AnyElement {
-        let levels = self
-            .open
-            .as_ref()
-            .and_then(|picker| rows(menu).get(picker.active))
-            .is_some_and(|row| row["efforts"].as_array().is_some_and(|e| !e.is_empty()));
-        let mut hints = vec![("↑↓", "Move")];
-        if levels {
-            hints.push(("←→", "Reasoning"));
-        }
-        hints.push(("Enter", "Pick"));
-        hints.push(("Esc", "Close"));
-        div()
-            .flex_shrink_0()
-            .h(px(HINTS_HEIGHT))
-            .px(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .border_t_1()
-            .border_color(tones.ink(0.08))
-            .text_size(px(11.0))
-            .text_color(tones.muted)
-            .children(hints.into_iter().map(|(keys, what)| {
-                gpui_component::h_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .child(crate::hotkey_label::key_cap_label(keys)),
-                    )
-                    .child(what)
-            }))
-            .into_any_element()
     }
 }
 

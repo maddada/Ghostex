@@ -226,6 +226,18 @@ impl NativeChatView {
             },
             None => self.item_content(item, items.get(index + 1), main, &p, window, cx),
         };
+        let content = match main.then(|| self.quiet_day(index)).flatten() {
+            Some(day) => div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .gap(px(p.row_gap() * s))
+                .child(super::quiet_view::day_heading(day, &p))
+                .child(content)
+                .into_any_element(),
+            None => content,
+        };
         let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
         self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
@@ -424,6 +436,16 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // What a thread sent to the Inbox stands under the line that names the thread.
+        let sender = &message["delivered"]["card"];
+        if sender.is_object() && !self.delivered_row {
+            let key = format!("delivered:{}", text(message, "id"));
+            let line = self.bubble_sender_line(&key, Some("From"), sender, p, cx);
+            self.delivered_row = true;
+            let row = self.message_row_open(message, p, window, cx);
+            self.delivered_row = false;
+            return super::inbox_delivery_card::under_sender_line(line, row);
+        }
         // Under Quiet View an answers card is its own shut line, opening onto the card
         // (quiet_view.rs).
         if !self.in_subagent

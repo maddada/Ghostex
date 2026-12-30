@@ -193,6 +193,15 @@ pub fn rows_split(
             "holds": item["holds"] == true,
         });
         row["showInChat"] = show_in_chat(turns, at, &key);
+        // A question whether to merge comes from the thread that sent its status (gxserver
+        // `merge_asks.rs`), as `inbox_sender` names it.
+        if let Some((project, session)) = text(item, "threadRef").split_once(':') {
+            row["asker"] = json!({
+                "projectId": project,
+                "sessionId": session,
+                "title": text(item, "thread"),
+            });
+        }
         // If a to-do (e.g. from an older server) links a Live page that is not already open in
         // Pings, expose the floating card's native "Open Live page" button in its footer
         // (CDXC:Coordinators 2026-12-15 DECISION on G6vgz.Q1609).
@@ -324,8 +333,12 @@ pub fn answered_rows(
                 // A to-do's open row is a checkbox (`row_mark`), with or without answers.
                 "askKind": "todo",
                 // Back under Pings (or Blocked, for one that holds its thread), unread
-                // (`reopen`).
-                "markUnread": { "type": "markInboxUnread", "todoTag": tag },
+                // (`reopen`). Not one whose agent was told to merge (gxserver `merge_asks.rs`).
+                "markUnread": if item["staysDone"] == true {
+                    Value::Null
+                } else {
+                    json!({ "type": "markInboxUnread", "todoTag": tag })
+                },
                 // Its read-only view says "Dismissed 5m ago" where an answer's says "Answered".
                 "settledWord": if dismissed { "Dismissed" } else { "" },
                 "title": text(item, "title"),

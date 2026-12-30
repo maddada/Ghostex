@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::action::{ActionKind, UserAction};
 use crate::composer::links::{classify_link_href, file_position_from_href, LinkTarget};
-use crate::composer::queue::{is_queue_row_busy, move_queue_row};
+use crate::composer::queue::{is_queue_row_busy, move_queue_row, queue_drop_place, queue_row_kind};
 use crate::composer::queue_press::{self, QueueMutation, QueuePress};
 use crate::composer::reference_pills::{composer_references, ReferenceKind};
 use crate::composer::references::{insert_path_references, remove_reference};
@@ -26,7 +26,7 @@ use crate::wire::ChatRpcMethod;
 
 /// Handles one action family d owns.
 pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
-    // A row still waiting for gxserver's answer has no id gxserver knows.
+    // A row still waiting for gxserver's answer has no id gxserver knows, and its buttons work.
     if matches!(
         action.kind,
         ActionKind::RetryQueue
@@ -40,7 +40,8 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         .filter_map(Value::as_str)
         .any(|id| id.starts_with(crate::composer::document::QUEUEING_PROMPT_ID_PREFIX))
     {
-        return crate::extras::suggestion_queue::press(state, action, context);
+        return crate::composer::queue_early::press(state, action, context)
+            .unwrap_or_else(|| crate::extras::suggestion_queue::press(state, action, context));
     }
     match action.kind {
         ActionKind::CompleteComposerCommand => complete_command(state),
@@ -222,6 +223,13 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 None,
             );
             show_press(state, effects, |_| queue_press::retry(prompt_id))
+        }
+        ActionKind::PauseQueue
+            if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
+        {
+            let paused = action.param("paused").and_then(Value::as_bool) == Some(true);
+            let row = string_param(action, "promptId");
+            crate::composer::unsend::pause(state, context, row, paused)
         }
         ActionKind::PauseQueue => {
             let prompt_id = string_param(action, "promptId");
@@ -769,6 +777,8 @@ pub(super) fn submit_now(
         ActionKind::Queue if !crate::questions::model_switch::is_open(state) => {
             SubmissionMode::Queue
         }
+        // Paused while it waited out its Unsend: it goes to the queue, never to the agent.
+        _ if crate::composer::queue_early::holds(state, named.as_deref()) => SubmissionMode::Queue,
         ActionKind::Compact => SubmissionMode::Compact,
         _ if !interrupt
             && action.param("sendNow") != Some(&Value::Bool(true))
@@ -1198,6 +1208,10 @@ fn insert_attachments(action: &UserAction) -> Vec<Effect> {
     }]
 }
 
+/// The chat box takes the text back, but the row's pictures are the queue's own copies.
+pub(super) const PICTURES_NOT_EDITED: &str =
+    "A message with pictures cannot be edited while it waits. Delete it and send it again.";
+
 fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
     let prompt_id = string_param(action, "promptId");
     // Remove on a message that was not sent (`composer/delivery.rs`), or Edit as the phone sends
@@ -1270,7 +1284,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         // One edit at a time: the one under way holds the only copy of its message.
         if !document.capabilities.can_edit
             || is_queue_row_busy(&row_state)
-            || state.composer.queue_edit.is_some()
+            || crate::composer::queue_early::editing(state)
         {
             return Vec::new();
         }
@@ -1286,10 +1300,7 @@ fn remove_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             })
         });
         if carries_images {
-            state.core.fail(
-                "A message with pictures cannot be edited while it waits. Delete it and send it again.",
-                None,
-            );
+            state.core.fail(PICTURES_NOT_EDITED, None);
             return Vec::new();
         }
         edit = Some(row_text);
@@ -1385,6 +1396,13 @@ fn move_queue(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         return Vec::new();
     };
     if is_queue_row_busy(&prompts[from].state) {
+        return Vec::new();
+    }
+    let kinds: Vec<_> = (prompts.iter())
+        .map(|prompt| queue_row_kind(&prompt.id, prompt.paused.value() == Some(&true)))
+        .collect();
+    let to = queue_drop_place(&kinds, from, to);
+    if to == from {
         return Vec::new();
     }
     let order: Vec<String> = move_queue_row(&prompts, from as isize, to as isize)

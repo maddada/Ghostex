@@ -1352,7 +1352,8 @@ pub(crate) async fn submit_request_changes_http(
         }
     };
     if parsed["discard"] == true {
-        super::change_send::discard(&state, id).await;
+        let up_to = parsed.get("at").and_then(Value::as_i64);
+        super::change_send::discard(&state, id, up_to).await;
         return json_page_reply(StatusCode::OK, json!({"ok": true}));
     }
     let change_id = super::change_send::change_id(parsed.get("changeId"));
@@ -1576,12 +1577,9 @@ fn prepare_change_request_sync(
     if let Some(named) = named_sections_line(dir, id, note) {
         message = message.replacen("\nPublish the new version with: ", &named, 1);
     }
-    if existing.get("changeUnsent").is_some() {
-        super::change_send::forget_unsent(state, id);
-    }
-
     let req_ms = now_ms();
     let req_iso = now_rfc3339();
+    let mut cleared_unsent = None;
     let updated = update_record(dir, id, |record| {
         if !super::change_send::still_wanted(record)
             || super::change_send::already_taken(record, change_id)
@@ -1603,7 +1601,7 @@ fn prepare_change_request_sync(
             "targetState": target_state,
             "computerName": target.computer_name,
         });
-        super::change_send::add_job(record, req_ms, change_id, note, message);
+        cleared_unsent = super::change_send::add_job(record, req_ms, change_id, note, message);
         Some(record.clone())
     });
     let Some(updated) = updated else {
@@ -1612,6 +1610,9 @@ fn prepare_change_request_sync(
             .and_then(|record| taken(&record))
             .ok_or_else(|| conflict("Could not record the change request on this page."));
     };
+    if let Some(words) = cleared_unsent.as_ref() {
+        super::change_send::clear_unsent_notices(state, id, words);
+    }
     note_active_change_request(dir, id, req_ms);
     crate::achievements::note(state, "second-draft");
 
@@ -1787,7 +1788,7 @@ fn format_change_request_message(
         "\nKeep the picks above where the new page asks the same question."
     };
     format!(
-        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\n</ghostex-page-change>",
+        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\nThe page waits on you until then. In your reply, say what became of each thing they asked for, and leave none out.\n</ghostex-page-change>",
         escape_attr(title),
     )
 }
@@ -1887,27 +1888,58 @@ pub(super) async fn deliver_change_once(
     Ok(())
 }
 
-/// Auto-clears stuck `Updating` (`changeRequest`) state on pages whose target session finished a
-/// turn after `requestedAtMs` without publishing a replacement (mirrors `coming_pages.rs`
-/// `"stopped"` handling so `In progress` never stays stuck forever).
+/// Whether the agent works now, its subagents included. Not one that sleeps or crashed with
+/// "working" still on its record, nor one that only left a command running in the background.
+fn is_at_work(session: &Value) -> bool {
+    let id = |key: &str| session[key].as_str().unwrap_or_default();
+    let now = now_rfc3339();
+    crate::presentation::effective_lifecycle_state(session) == "running"
+        && crate::session_self_heal::attention_detail(id("projectId"), id("sessionId")).is_none()
+        && crate::presentation::presentation_activity(session, &now) == "working"
+        && !crate::presentation::working_only_in_background(session, &now)
+}
+
+/// When the agent last began or ended a turn (epoch ms), 0 when nothing says.
+fn last_worked_ms(session: &Value) -> i64 {
+    [
+        "/lastActiveAt",
+        "/runtimeSettings/agentActivity/lastMeaningfulActivityAt",
+    ]
+    .into_iter()
+    .filter_map(|at| session.pointer(at)?.as_str())
+    .filter_map(crate::session_status::parse_iso_ms)
+    .max()
+    .unwrap_or(0)
+}
+
+/// How long the agent may rest without a new version before the page waits on the user again.
+const CHANGE_FORGOTTEN_AFTER_MS: i64 = 60 * 60_000;
+
+/// How often a pass notes on the request that its agent is at work (`workedAtMs`): the end of a
+/// subagent, or of a turn cut off by sleep, leaves no time on the session.
+const CHANGE_WORK_NOTED_EVERY_MS: i64 = 5 * 60_000;
+
+/// Brings a page back to the user whose agent has rested for an hour since they asked for changes
+/// and published no new version. Runs with the session lifecycle sweep.
 ///
-/// Uses the in-memory active `changeRequest` index so turn ends do zero directory walks and zero
+/// CDXC:LivePages 2026-12-30 WHY:
+/// The page stays with the agent until the new version is there, whatever else the agent finishes meanwhile. The end of any turn used to bring it back, also of one that ended before the agent had read the request, so the user was asked again while the agent was at work on their change, and wrote it twice. An agent that has not worked for an hour has forgotten the request.
+///
+/// Uses the in-memory active `changeRequest` index, so a pass does zero directory walks and zero
 /// file reads when no change request is active (the common case).
-pub(crate) fn clear_stale_change_requests_for_session(
-    state: &AppState,
-    project_id: &str,
-    session_id: &str,
-    latest_assistant_ms: Option<i64>,
-) {
-    let Some(assistant_ms) = latest_assistant_ms else {
-        return;
-    };
+pub(crate) fn return_forgotten_change_requests(state: &AppState) {
     let dir = &state.paths.root_dir;
     let candidates = active_change_request_candidates(dir);
     if candidates.is_empty() {
         return;
     }
-    let target_ref = format!("{}:{project_id}:{session_id}", state.metadata.server_id);
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let here = format!("{}:", state.metadata.server_id);
+    let forgotten_after = crate::coordinators::test_scaled(CHANGE_FORGOTTEN_AFTER_MS);
+    let noted_every = crate::coordinators::test_scaled(CHANGE_WORK_NOTED_EVERY_MS);
     let now = now_ms();
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
     for (stem, tracked_ms) in candidates {
@@ -1923,17 +1955,46 @@ pub(crate) fn clear_stale_change_requests_for_session(
             forget_active_change_request(dir, &stem, Some(tracked_ms));
             continue;
         };
-        if cr.get("targetRef").and_then(Value::as_str) != Some(target_ref.as_str()) {
-            continue;
-        }
         if cr.get("targetState").and_then(Value::as_str) == Some("waiting_computer") {
             continue;
         }
         let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
-        if req_ms <= 0 || assistant_ms <= req_ms || now < req_ms + 5_000 {
+        if req_ms <= 0 {
             continue;
         }
-        // The agent finished something else: it has not been told of this one yet.
+        let target = cr
+            .get("targetRef")
+            .and_then(Value::as_str)
+            .filter(|reference| reference.starts_with(&here))
+            .map(crate::agent_hooks::probing::parse_global_session_ref);
+        let Some((Some(project_id), Some(session_id))) = target else {
+            continue;
+        };
+        let Ok(session) = repo.get_session(&project_id, &session_id) else {
+            continue;
+        };
+        let worked_ms = cr.get("workedAtMs").and_then(Value::as_i64).unwrap_or(0);
+        if session.as_ref().is_some_and(is_at_work) {
+            if now >= worked_ms + noted_every {
+                update_record(dir, &stem, |rec| {
+                    let request = rec.get_mut("changeRequest")?;
+                    if request["requestedAtMs"].as_i64() != Some(req_ms) {
+                        return None;
+                    }
+                    request["workedAtMs"] = json!(now);
+                    Some(())
+                });
+            }
+            continue;
+        }
+        let rests_since = session
+            .map_or(0, |session| last_worked_ms(&session))
+            .max(worked_ms)
+            .max(req_ms);
+        if now < rests_since + forgotten_after {
+            continue;
+        }
+        // It has not been told of this one yet.
         if super::change_send::is_on_its_way(&record, req_ms) {
             continue;
         }
@@ -1945,6 +2006,9 @@ pub(crate) fn clear_stale_change_requests_for_session(
                 return None;
             }
             rec.as_object_mut()?.remove("changeRequest");
+            // The page was asked for changes, but an open tab sends the same words with the same id
+            // again, and they must go out this time.
+            rec["changeIds"] = json!([req_ms.to_string()]);
             Some(rec.clone())
         });
         if let Some(rec) = cleared {
@@ -1953,12 +2017,10 @@ pub(crate) fn clear_stale_change_requests_for_session(
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or("Live page");
-            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                for chat in chats_for_page(&db, &stem, &rec) {
-                    crate::coordinators::drop_page_update(&db, &chat, title);
-                    if !cleared_chats.contains(&chat) {
-                        cleared_chats.push(chat);
-                    }
+            for chat in chats_for_page(&db, &stem, &rec) {
+                crate::coordinators::drop_page_update(&db, &chat, title);
+                if !cleared_chats.contains(&chat) {
+                    cleared_chats.push(chat);
                 }
             }
         }

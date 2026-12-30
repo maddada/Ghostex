@@ -9,24 +9,28 @@ use crate::*;
 mod card;
 mod placement;
 mod switch_request;
+mod undo_clock;
 
 pub(crate) use card::{
     PressableToast, StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, pressable_toast,
     standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
-    behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
-    toast_title_line, toast_word,
+    behind_divider, one_line, sidebar_toast_expand_button, sidebar_toast_left_column,
+    sidebar_toast_row, toast_countdown, toast_detail_line, toast_dot, toast_row, toast_surface,
+    toast_surface_compact, toast_title_line, toast_undo_icon_button, toast_word,
 };
 
-pub(crate) use placement::{
-    BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker, note_sidebar_row,
-};
+pub(crate) use undo_clock::UndoClock;
+
+pub(crate) use placement::{BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker};
 
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_BOTTOM_MARGIN: f32 = 47.0;
 pub(crate) const GPUI_APP_TOAST_MAX_VISIBLE: usize = 4;
+/// How many sidebar toasts stack above the bottom of the sidebar at once.
+pub(crate) const GPUI_SIDEBAR_TOAST_MAX_VISIBLE: usize = 3;
 /// The time of a plain toast, which `popUpSeconds` in Settings replaces (`GpuiAppToast::shown_ms`).
 pub(crate) const GPUI_APP_TOAST_DEFAULT_DURATION_MS: u64 = 8_000;
 pub(crate) const GPUI_APP_TOAST_CLOSE_SIZE: f32 =
@@ -176,18 +180,12 @@ pub(crate) struct GpuiChatUndoToast {
     /// An Undo that is not a chat's: the chat list's (native_sidebar/undo.rs). Run instead of the
     /// chat's command; `chat` is then an invalid handle and `command` names the Undo.
     pub(crate) run: Option<std::rc::Rc<dyn Fn(&mut gpui::App)>>,
+    /// The time it has. It starts when its toast is raised; `UndoClock::on_time` where it is too late
+    /// once that is over.
+    pub(crate) clock: UndoClock,
 }
 
 impl GpuiChatUndoToast {
-    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
-    /// the toast doesn't wait for the pointer.
-    pub(crate) fn ends_on_time(&self) -> bool {
-        ["undoPageSend", "undoCaptureSend", "undoInboxAnswer"]
-            .iter()
-            .any(|own| self.command[own].is_string())
-            || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
-    }
-
     pub(crate) fn run(&self, cx: &mut gpui::App) {
         if let Some(run) = &self.run {
             run(cx);
@@ -235,11 +233,16 @@ pub(crate) fn gpui_chat_undo_toast_from_bridge_message(
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .map(str::to_string);
+    let clock = match message["chatUndoEndsOnTime"] == true {
+        true => UndoClock::on_time(),
+        false => UndoClock::default(),
+    };
     toast.action = Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
         chat,
         command: command.clone(),
         label,
         run: None,
+        clock,
     })));
     Some(toast)
 }
@@ -534,6 +537,24 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
+    /// The clock of a toast with Undo, which closes with it. `None` for one that stays, and for one
+    /// whose button says something else (Move, Copy link).
+    pub(crate) fn undo_clock(&self) -> Option<&UndoClock> {
+        match &self.action {
+            Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                (!self.persistent && undo.label.is_none()).then_some(&undo.clock)
+            }
+            _ => None,
+        }
+    }
+
+    /// Its Undo's time starts: it is being shown.
+    pub(crate) fn start_undo_clock(&self) {
+        if let Some(clock) = self.undo_clock() {
+            clock.start(std::time::Duration::from_millis(self.shown_ms()));
+        }
+    }
+
     /// How long the toast stays: a plain one as long as Settings > Interface says (`popUpSeconds`),
     /// one raised for a multiple of the default for that multiple of it. A toast with an action
     /// (Undo, a switch request) or any other time keeps its own. Read when the toast is raised, so
@@ -719,10 +740,18 @@ pub(crate) struct GpuiAppToastWindow {
     above: std::cell::Cell<Option<gpui::EntityId>>,
     /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
     over_settings: bool,
+    /// Compact sidebar presentation: tighter padding, description hidden until clicked to expand,
+    /// and Undo rendered as an icon button directly below the status dot (CDXC:AppModal 2026-12-30
+    /// DECISION).
+    compact_sidebar: std::cell::Cell<bool>,
+    /// Sidebar toast `(id, epoch)` pairs currently expanded by click to reveal hidden details or
+    /// an overflowed title. Keying on `epoch` ensures an in-place replacement starts collapsed.
+    expanded_toast_ids: std::collections::HashSet<(String, u64)>,
 }
 
 impl GpuiAppToastWindow {
     pub(crate) fn set_toasts(&mut self, toasts: Vec<GpuiAppToast>, cx: &mut gpui::Context<Self>) {
+        self.let_undo_clocks_run();
         self.toasts = toasts;
         if self.hovered_toast_id.as_ref().is_some_and(|hovered_id| {
             !self
@@ -732,6 +761,11 @@ impl GpuiAppToastWindow {
         }) {
             self.hovered_toast_id = None;
         }
+        self.expanded_toast_ids.retain(|(id, epoch)| {
+            self.toasts
+                .iter()
+                .any(|toast| toast.id == *id && toast.epoch == *epoch)
+        });
         if !self
             .toasts
             .iter()
@@ -739,7 +773,25 @@ impl GpuiAppToastWindow {
         {
             self.hovered_switch_button = None;
         }
+        // One that took the place of the toast under the pointer.
+        self.hold_undo_clocks();
         cx.notify();
+    }
+
+    /// A toast that goes while the pointer is on it leaves its clock running: Cmd+Z goes by it too.
+    fn let_undo_clocks_run(&self) {
+        for clock in self.toasts.iter().filter_map(GpuiAppToast::undo_clock) {
+            clock.hold(false);
+        }
+    }
+
+    /// The countdown of the toast under the pointer stands still, and the others' run.
+    fn hold_undo_clocks(&self) {
+        for toast in &self.toasts {
+            if let Some(clock) = toast.undo_clock() {
+                clock.hold(self.hovered_toast_id.as_ref() == Some(&toast.id));
+            }
+        }
     }
 
     fn set_hovered_toast(&mut self, toast_id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
@@ -762,6 +814,7 @@ impl GpuiAppToastWindow {
         if hovered {
             if self.hovered_toast_id.as_deref() != Some(toast_id) {
                 self.hovered_toast_id = Some(toast_id.to_string());
+                self.hold_undo_clocks();
                 if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
                     let app = self.app.clone();
                     cx.defer(move |cx| {
@@ -776,6 +829,7 @@ impl GpuiAppToastWindow {
         }
         if self.hovered_toast_id.as_deref() == Some(toast_id) {
             self.hovered_toast_id = None;
+            self.hold_undo_clocks();
             if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
                 self.hovered_switch_button = None;
                 let app = self.app.clone();
@@ -789,10 +843,22 @@ impl GpuiAppToastWindow {
         }
     }
 
-    /// The Undo at the end of a chat's Undo toast (`GpuiChatUndoToast`): runs the chat's undo and
-    /// closes the toast. The word alone behind a thin divider, washed on hover (CDXC:AppModal
-    /// 2026-12-22 on `GpuiAppToastColors::resolve`).
-    fn render_chat_undo_button(
+    /// Uses compact sidebar toast styling (tighter height, description hidden until clicked, Undo
+    /// icon button below the status dot) when `compact` is true.
+    pub(crate) fn set_compact_sidebar(&self, compact: bool) {
+        self.compact_sidebar.set(compact);
+    }
+
+    fn toggle_expanded_toast(&mut self, toast_id: &str, epoch: u64, cx: &mut gpui::Context<Self>) {
+        let key = (toast_id.to_string(), epoch);
+        if !self.expanded_toast_ids.remove(&key) {
+            self.expanded_toast_ids.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Compact Undo icon button inside sidebar toasts, in the status dot's place under the pointer.
+    fn render_chat_undo_icon(
         &self,
         toast_id: String,
         undo: GpuiChatUndoToast,
@@ -802,8 +868,14 @@ impl GpuiAppToastWindow {
     ) -> AnyElement {
         let app = self.app.clone();
         let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
+        let tip = label.clone();
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
-        let word = toast_word(gpui::SharedString::from(id), label, colors, light)
+        toast_undo_icon_button(gpui::SharedString::from(id), colors, light)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -822,8 +894,42 @@ impl GpuiAppToastWindow {
                         app.remove_gpui_app_toast(&toast_id, cx);
                     });
                 });
-            }));
-        behind_divider(word, colors)
+            }))
+            .into_any_element()
+    }
+
+    /// The Undo button's clickable word for a chat or collapsed-rail Undo toast (`GpuiChatUndoToast`).
+    fn render_chat_undo_word(
+        &self,
+        toast_id: String,
+        undo: GpuiChatUndoToast,
+        colors: &GpuiAppToastColors,
+        light: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let app = self.app.clone();
+        let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
+        let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
+        toast_word(gpui::SharedString::from(id), label, colors, light)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .on_click(cx.listener(move |_this, _event, _window, cx| {
+                cx.stop_propagation();
+                let app = app.clone();
+                let undo = undo.clone();
+                let toast_id = toast_id.clone();
+                cx.defer(move |cx| {
+                    undo.run(cx);
+                    let _ = app.update(cx, |app, cx| {
+                        app.remove_gpui_app_toast(&toast_id, cx);
+                    });
+                });
+            }))
     }
 
     /// A part someone waits for: its mark on a card no larger than itself.
@@ -1027,14 +1133,27 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
-                // Beside a button they get one line each, ending in …, until the toast is hovered.
-                let has_button = matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
-                let line = |line: gpui::Div| match (hovered, has_button) {
+                let compact_sidebar = self.compact_sidebar.get();
+                let toast_epoch = toast.epoch;
+                let title_text =
+                    crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(&toast.title));
+                let compact_expandable = compact_sidebar
+                    && (description.is_some()
+                        || title_text.contains('\n')
+                        || title_text.chars().count() > 44);
+                let expanded = compact_expandable
+                    && self
+                        .expanded_toast_ids
+                        .contains(&(toast.id.clone(), toast_epoch));
+                let has_inline_button = !compact_sidebar
+                    && matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
+                let line = |line: gpui::Div| match (hovered, has_inline_button) {
                     (true, _) => line,
                     (false, true) => one_line(line),
                     // Only a raw error is longer, which would reach past the window's top.
                     (false, false) => line.text_ellipsis().line_clamp(GPUI_APP_TOAST_MAX_LINES),
                 };
+                let ink: Hsla = if light { gpui::black() } else { gpui::white() };
                 div()
                     .id(format!("ghostex-gpui-app-toast-wrapper-{toast_id}"))
                     .relative()
@@ -1051,47 +1170,168 @@ impl Render for GpuiAppToastWindow {
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_toast_id, *hovered, cx);
                     }))
-                    .child(toast_surface(&colors, light, frosted).map(|card| {
-                        if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
-                            card.child(
-                                self.render_switch_request_toast_content(
-                                    toast, sr, &colors, light, cx,
-                                ),
+                    .child(
+                        if compact_sidebar {
+                            toast_surface_compact(&colors, light, frosted).when(
+                                compact_expandable && hovered,
+                                |card| {
+                                    card.border_color(ink.opacity(if light { 0.24 } else { 0.28 }))
+                                },
                             )
-                            .child(Self::render_switch_request_countdown_bar(toast, sr, light))
                         } else {
-                            let undo = match &toast.action {
-                                Some(GpuiAppToastAction::ChatUndo(undo)) => {
-                                    Some(self.render_chat_undo_button(
-                                        toast.id.clone(),
-                                        (**undo).clone(),
+                            toast_surface(&colors, light, frosted)
+                        }
+                        .map(|card| {
+                            if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
+                                card.child(self.render_switch_request_toast_content(
+                                    toast, sr, &colors, light, cx,
+                                ))
+                                .child(Self::render_switch_request_countdown_bar(toast, sr, light))
+                            } else if compact_sidebar {
+                                let undo_icon = match &toast.action {
+                                    Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                                        Some(self.render_chat_undo_icon(
+                                            toast.id.clone(),
+                                            (**undo).clone(),
+                                            &colors,
+                                            light,
+                                            cx,
+                                        ))
+                                    }
+                                    _ => None,
+                                };
+                                let left = sidebar_toast_left_column(indicator, undo_icon, hovered);
+                                let title_div = toast_title_line(&colors);
+                                let title = if expanded {
+                                    title_div
+                                } else {
+                                    title_div.text_ellipsis().line_clamp(2)
+                                }
+                                .child(title_text);
+                                let detail =
+                                    expanded
+                                        .then_some(description)
+                                        .flatten()
+                                        .map(|description| {
+                                            toast_detail_line(&colors)
+                                                .text_ellipsis()
+                                                .line_clamp(GPUI_APP_TOAST_MAX_LINES)
+                                                .child(description)
+                                        });
+                                let expand_label = if expanded {
+                                    ghostex_i18n::tr("Hide details").to_owned()
+                                } else {
+                                    ghostex_i18n::tr("Show details").to_owned()
+                                };
+                                let expand_button = compact_expandable.then(|| {
+                                    let expand_id = toast.id.clone();
+                                    let tip = expand_label.clone();
+                                    sidebar_toast_expand_button(
+                                        format!("ghostex-gpui-app-toast-expand-{}", toast.id),
+                                        expanded,
+                                        hovered,
                                         &colors,
                                         light,
-                                        cx,
-                                    ))
-                                }
-                                _ => None,
-                            };
-                            let title = line(toast_title_line(&colors)).child(
-                                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
-                                    &toast.title,
-                                )),
-                            );
-                            let detail = description.map(|description| {
-                                let detail = toast_detail_line(&colors);
-                                let detail = if truncate_description_from_start && !hovered {
-                                    detail
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis_start()
+                                    )
+                                    .role(gpui::Role::Button)
+                                    .aria_label(expand_label.clone())
+                                    .aria_expanded(expanded)
+                                    .tooltip(move |window, cx| {
+                                        crate::app::screenshot_mode::tooltip(tip.clone())
+                                            .build(window, cx)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            |_this, _event: &MouseDownEvent, window, cx| {
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    )
+                                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_expanded_toast(&expand_id, toast_epoch, cx);
+                                    }))
+                                    .into_any_element()
+                                });
+                                let row = sidebar_toast_row(left, title, detail, expand_button);
+                                if compact_expandable {
+                                    let expand_id = toast.id.clone();
+                                    let body_tip = expand_label;
+                                    card.child(
+                                        div()
+                                            .id(format!("ghostex-gpui-app-toast-body-{}", toast.id))
+                                            .w_full()
+                                            .cursor_pointer()
+                                            .tooltip(move |window, cx| {
+                                                crate::app::screenshot_mode::tooltip(
+                                                    body_tip.clone(),
+                                                )
+                                                .build(window, cx)
+                                            })
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    |_this, _event: &MouseDownEvent, window, cx| {
+                                                        window.prevent_default();
+                                                        cx.stop_propagation();
+                                                    },
+                                                ),
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, _event, _window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.toggle_expanded_toast(
+                                                        &expand_id,
+                                                        toast_epoch,
+                                                        cx,
+                                                    );
+                                                },
+                                            ))
+                                            .child(row),
+                                    )
                                 } else {
-                                    line(detail)
+                                    card.child(row)
+                                }
+                            } else {
+                                let inline_action = match &toast.action {
+                                    Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                                        Some(behind_divider(
+                                            self.render_chat_undo_word(
+                                                toast.id.clone(),
+                                                (**undo).clone(),
+                                                &colors,
+                                                light,
+                                                cx,
+                                            ),
+                                            &colors,
+                                        ))
+                                    }
+                                    _ => None,
                                 };
-                                detail.child(description)
-                            });
-                            card.child(toast_row(indicator, title, detail, undo))
-                        }
-                    }))
+                                let title = line(toast_title_line(&colors)).child(title_text);
+                                let detail = description.map(|description| {
+                                    let detail = toast_detail_line(&colors);
+                                    let detail = if truncate_description_from_start && !hovered {
+                                        detail
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis_start()
+                                    } else {
+                                        line(detail)
+                                    };
+                                    detail.child(description)
+                                });
+                                card.child(toast_row(indicator, title, detail, inline_action))
+                            }
+                        })
+                        .children(
+                            toast
+                                .undo_clock()
+                                .map(|clock| toast_countdown(clock, light, compact_sidebar)),
+                        ),
+                    )
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
                     })
@@ -1273,6 +1513,8 @@ mod repeat_tests {
                 hovered_switch_button: None,
                 above: Default::default(),
                 over_settings: true,
+                compact_sidebar: Default::default(),
+                expanded_toast_ids: Default::default(),
             })
         });
         let hovered = |over_settings: bool, cx: &mut gpui::TestAppContext| {

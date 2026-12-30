@@ -6,6 +6,7 @@ pub(crate) mod session_details;
 pub(crate) mod state;
 pub(crate) mod transcript;
 
+mod account_bar;
 mod account_switch_card;
 mod account_switch_card_view;
 pub(crate) mod actions;
@@ -93,6 +94,7 @@ pub(crate) use ask_card::{RECOMMENDED_STAR_ROOM, recommended_corner_star};
 pub(crate) use inbox_catch_up::look as card_deck;
 pub(crate) use inbox_catch_up::low_room;
 pub(crate) use inbox_catch_up::seats;
+mod inbox_delivery_card;
 mod inbox_hold;
 mod inbox_pings;
 mod inbox_statuses;
@@ -104,7 +106,7 @@ pub(crate) use row_rest::{
     AGE_WIDTH, mark_text, pointer_can_hover, rating_mark, rating_of, repeat_mark, rest_mark,
     without_rating,
 };
-pub(crate) use suggestion_queue::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON};
+pub(crate) use suggestion_queue::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, queue_answer_icon};
 pub(crate) use tone_card::secret_lock_color;
 pub(crate) use work_cards::dock_row_mark;
 pub(crate) mod indicator_overlay;
@@ -133,6 +135,7 @@ mod question_form;
 pub(crate) mod question_steps;
 mod questions_list;
 pub(crate) mod queue;
+mod queue_drag;
 mod queued_prompt_panel;
 mod quiet_view;
 mod quiet_view_hold;

@@ -260,6 +260,9 @@ impl TailcatRuntime {
             inner.paths.get_or_insert_with(|| paths.clone());
         }
         if !state.enabled {
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.pairing_open_until = None;
+            }
             self.stop_because("turnedOff");
             self.set_last_error(TailcatLane::Public, None);
             self.set_last_error(TailcatLane::Relay, None);
@@ -281,6 +284,20 @@ impl TailcatRuntime {
             );
             return;
         };
+        let saved = super::door::saved_client_keys(&state.allowed_client_keys);
+        /*
+        CDXC:RemotePairing 2026-12-30 DECISION:
+        User (GitHub #3459, Q3966): when Easy Connect is on with no paired devices and no pairing window open, stay in standby with no `tailcat serve` helpers running and no relay reachability probes. An empty allow-list admits nobody anyway (`--allow=none`), so holding two live relay tunnels open 24/7 only adds background traffic and retry noise during outages. Helpers wake as soon as a pairing window opens (`hold_pairing_window_open`) or a paired device key is saved, and return to standby when the window closes without a pairing or the last device is removed.
+        */
+        if saved.is_empty() && !self.pairing_window_open() {
+            if let Ok(mut inner) = self.inner.lock() {
+                inner.relay_host = state.relay.relay_host();
+            }
+            self.stop_because("noPairedDevices");
+            self.set_last_error(TailcatLane::Public, None);
+            self.set_last_error(TailcatLane::Relay, None);
+            return;
+        }
         let key_file = tailcat_key_file(paths);
         if let Err(error) = ensure_tailcat_key_file(&binary_path, &key_file) {
             self.stop_because("keyMissing");
@@ -299,7 +316,6 @@ impl TailcatRuntime {
             );
             return;
         }
-        let saved = super::door::saved_client_keys(&state.allowed_client_keys);
         self.reconcile_main_lane(
             TailcatServeSpec {
                 lane: TailcatLane::Public,
@@ -598,7 +614,19 @@ impl TailcatRuntime {
         }
         if let Ok(mut inner) = self.inner.lock() {
             inner.admission = Default::default();
+            inner.relay_reachable = None;
         }
+    }
+
+    /// Whether Easy Connect is intentionally idle in unpaired standby (enabled with a helper
+    /// installed and no paired devices, so no `tailcat serve` helper is expected to be running).
+    pub(crate) fn is_in_standby(&self, paths: &GxserverPaths, state: &TailcatState) -> bool {
+        let snapshot = self.snapshot();
+        state.enabled
+            && !snapshot.running
+            && snapshot.last_error.is_none()
+            && super::door::saved_client_keys(&state.allowed_client_keys).is_empty()
+            && resolve_host_tailcat_binary(paths).is_some()
     }
 
     fn begin_stop_lane(
@@ -775,6 +803,14 @@ impl TailcatRuntime {
 /// How often a running relay helper's relay is checked (`relay_probe.rs`).
 const RELAY_PROBE_INTERVAL: Duration = Duration::from_secs(60);
 
+/*
+CDXC:RemotePairing 2026-12-30 DECISION:
+User (GitHub #3459, Q3966): skip the 60-second relay reachability probe while `network_status` already knows this computer is offline, so Easy Connect does not issue useless failing HTTPS requests during outages. As soon as `network_status` reports back online, wake within a second and probe right away instead of waiting out the rest of the 60-second sleep.
+*/
+fn should_probe_relay_now() -> bool {
+    !crate::network_status::is_offline()
+}
+
 /// Checks the second helper's relay while that helper's generation is current.
 fn watch_relay_reachability(runtime: TailcatRuntime, generation: u64, key_file: PathBuf) {
     let Some(node) = super::relay_probe::read_key_relay_node(&key_file) else {
@@ -782,24 +818,30 @@ fn watch_relay_reachability(runtime: TailcatRuntime, generation: u64, key_file: 
     };
     let mut last: Option<bool> = None;
     while runtime.is_current_generation(TailcatLane::Relay, generation) {
-        let reachable = super::relay_probe::probe_relay(&node);
-        if last != Some(reachable) {
-            eprintln!(
-                "[gxserver] Easy Connect relay {} is {}",
-                node.host,
-                if reachable {
-                    "reachable"
-                } else {
-                    "not reachable"
-                }
-            );
-            last = Some(reachable);
+        let skipped_while_offline = !should_probe_relay_now();
+        if !skipped_while_offline {
+            let reachable = super::relay_probe::probe_relay(&node);
+            if last != Some(reachable) {
+                eprintln!(
+                    "[gxserver] Easy Connect relay {} is {}",
+                    node.host,
+                    if reachable {
+                        "reachable"
+                    } else {
+                        "not reachable"
+                    }
+                );
+                last = Some(reachable);
+            }
+            runtime.set_relay_reachable(generation, node.host.clone(), reachable);
         }
-        runtime.set_relay_reachable(generation, node.host.clone(), reachable);
         let deadline = Instant::now() + RELAY_PROBE_INTERVAL;
         while Instant::now() < deadline {
             if !runtime.is_current_generation(TailcatLane::Relay, generation) {
                 return;
+            }
+            if skipped_while_offline && should_probe_relay_now() {
+                break;
             }
             thread::sleep(Duration::from_secs(1));
         }
@@ -1120,4 +1162,166 @@ pub(super) fn terminate_process_group(child: &mut Child) {
 
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{initialize_gxserver_storage, open_gxserver_database};
+    use crate::tailcat::status::{apply_tailcat_state_update, read_tailcat_status_payload};
+
+    struct RuntimeGuard(TailcatRuntime);
+    impl Drop for RuntimeGuard {
+        fn drop(&mut self) {
+            self.0.stop();
+        }
+    }
+
+    fn wait_until(timeout: Duration, mut check: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if check() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        check()
+    }
+
+    #[test]
+    fn relay_reachability_probe_skips_while_offline() {
+        assert!(should_probe_relay_now());
+        {
+            let _offline = crate::network_status::simulate_offline(1);
+            assert!(!should_probe_relay_now());
+        }
+        assert!(should_probe_relay_now());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unpaired_easy_connect_stays_in_standby_and_wakes_for_pairing_and_paired_devices() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        initialize_gxserver_storage(&paths).expect("storage");
+        let db = open_gxserver_database(&paths).expect("database");
+        let guard = RuntimeGuard(TailcatRuntime::new());
+        let runtime = &guard.0;
+
+        // Turning Easy Connect on with zero paired devices stays in standby: no helpers start.
+        let record = apply_tailcat_state_update(
+            &paths,
+            &db,
+            runtime,
+            TailcatStateUpdate::SetEnabled { enabled: true },
+        )
+        .expect("enable");
+        let status = read_tailcat_status_payload(&paths, &db, runtime);
+        assert!(status.enabled);
+        assert!(!status.running);
+        assert!(!status.relay.running);
+        assert_eq!(
+            status.relay.host.as_deref(),
+            Some(GHOSTEX_EASY_CONNECT_RELAY_HOST)
+        );
+        assert_eq!(status.last_error, None);
+
+        assert!(runtime.is_in_standby(&paths, &record.state));
+
+        // Opening the pairing window wakes Public, Relay, and Door from standby.
+        runtime.hold_pairing_window_open(&paths, &record.state, Duration::from_millis(1500));
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let snap = runtime.snapshot();
+                let door_running = runtime
+                    .inner
+                    .lock()
+                    .ok()
+                    .is_some_and(|mut inner| inner.lane(TailcatLane::Door).running);
+                snap.running && snap.relay.running && door_running
+            }),
+            "pairing window should wake Public, Relay, and Door helpers"
+        );
+
+        // When the pairing window closes with no paired devices, all helpers return to standby.
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let snap = runtime.snapshot();
+                let door_running = runtime
+                    .inner
+                    .lock()
+                    .ok()
+                    .is_some_and(|mut inner| inner.lane(TailcatLane::Door).running);
+                !snap.running && !snap.relay.running && !door_running
+            }),
+            "helpers should stop and return to standby after an unpaired window closes"
+        );
+
+        // Adding a paired device key starts Public and Relay without needing a pairing window.
+        let key = format!("nodekey:{}", "a".repeat(64));
+        apply_tailcat_state_update(
+            &paths,
+            &db,
+            runtime,
+            TailcatStateUpdate::SetAllowedClientKeys {
+                allowed_client_keys: vec![key],
+            },
+        )
+        .expect("add device key");
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let snap = runtime.snapshot();
+                snap.running && snap.relay.running
+            }),
+            "adding a paired device should start Public and Relay helpers"
+        );
+
+        // Removing the last paired device returns Easy Connect to standby and clears stale relay reachability.
+        if let Ok(mut inner) = runtime.inner.lock() {
+            inner.relay_reachable = Some((GHOSTEX_EASY_CONNECT_RELAY_HOST.to_string(), false));
+        }
+        apply_tailcat_state_update(
+            &paths,
+            &db,
+            runtime,
+            TailcatStateUpdate::SetAllowedClientKeys {
+                allowed_client_keys: Vec::new(),
+            },
+        )
+        .expect("remove last device key");
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let snap = runtime.snapshot();
+                !snap.running && !snap.relay.running
+            }),
+            "removing the last paired device should return Easy Connect to standby"
+        );
+        assert_eq!(runtime.snapshot().relay_reachable, None);
+    }
+
+    #[test]
+    fn wait_for_public_address_does_not_block_on_missing_relay_token() {
+        let runtime = TailcatRuntime::new();
+        let dummy_spec = |lane| TailcatServeSpec {
+            lane,
+            addr_file: PathBuf::from("/tmp/unused"),
+            allowed_client_keys: Vec::new(),
+            binary_path: PathBuf::from("/tmp/unused"),
+            key_file: PathBuf::from("/tmp/unused"),
+            ports: vec![22],
+        };
+        {
+            let mut inner = runtime.inner.lock().unwrap();
+            inner.public.spec = Some(dummy_spec(TailcatLane::Public));
+            inner.public.token = Some("tcPUBLIC".to_string());
+            inner.relay.spec = Some(dummy_spec(TailcatLane::Relay));
+            inner.relay.token = None;
+        }
+        let started = Instant::now();
+        runtime.wait_for_public_address(Duration::from_secs(2));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "wait_for_public_address should return immediately when Public has a token"
+        );
+    }
 }

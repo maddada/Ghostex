@@ -363,6 +363,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("defaultProjectsFolder", J::Str("")),
     // Empty keeps No project chats starting in the home folder, as before the setting existed.
     ("noProjectChatsFolder", J::Str("")),
+    // Empty is ~/Agents (packages/paths/src/agents_folder.rs).
+    ("agentsFolder", J::Str("")),
     // CDXC:Git 2026-05-15-14:33:
     // Project-header git stats should hide the changed-file count by default and
     // show only added/removed line counts. Users can opt back into the file
@@ -886,15 +888,13 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-13 SEE-ALSO: `chatQuietViewExpandLast`'s user decisions are in packages/gx-chat-core/src/transcript/quiet_view.rs.
     // CDXC:Coordinators 2026-12-27 SEE-ALSO: every new coordinator starts on v2; `coordinatorUseV2` is retired and ignored (the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs).
     ("coordinatorContinueWorkersAfterRestart", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-30 SEE-ALSO: Coordinator control panel UI button gate, off by default (the user decision is in packages/settings-catalog/src/data/official_extensions.rs and apps/desktop/src/app/native_chat/first_message_card.rs).
+    ("coordinatorControlPanelEnabled", J::Bool(false)),
     // CDXC:Coordinators 2026-12-24 SEE-ALSO: finished workers close by themselves unless this is turned off; the user decision is in server/src/coordinators/finished_workers.rs.
     ("closeFinishedWorkers", J::Bool(true)),
     // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
     ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewExpandLast", J::Bool(false)),
-    // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board/ in gx-chat-core).
-    ("coordinatorBoardView", J::Str("list")),
-    // CDXC:Coordinators 2026-11-10 DECISION: the board's columns view collapses any column to its strip; Finished today starts collapsed (apps/desktop/src/app/native_chat/coordinator_board/columns.rs `board_columns_body`).
-    ("coordinatorBoardCollapsedColumns", J::Str("done")),
     // CDXC:AgentGuide 2026-11-02 DECISION: User (Q1066): the short Ghostex note goes to every agent session Ghostex starts, "on by default (with a setting to turn it off)".
     ("agentGhostexNote", J::Bool(true)),
     // CDXC:AgentProviders 2026-11-20 SEE-ALSO: Lean Codex workers, off by default (server/src/agents/codex_lean.rs).

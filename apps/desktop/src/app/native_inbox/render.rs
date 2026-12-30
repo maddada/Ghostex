@@ -85,6 +85,7 @@ impl InboxPage {
         }
         let going = run.is_some();
         h_flex()
+            .id("inbox-top-bar")
             .flex_shrink_0()
             .w_full()
             .h(self.top_height())
@@ -93,6 +94,9 @@ impl InboxPage {
             .gap(at(9.0))
             .border_b_1()
             .border_color(hsla(p.hairline))
+            .when(self.in_flow.is_some(), |bar| {
+                crate::app::render::window_drag_region::window_drag_region(bar)
+            })
             .child(icon_at("titlebar/inbox.svg", 16.0, p.muted))
             .child(
                 div()
@@ -472,7 +476,7 @@ impl InboxPage {
                 cx.stop_propagation();
                 let project = Some(clear.clone());
                 this.with_app(cx, move |app, cx| {
-                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, &[], cx)
                 });
             })))
         })
@@ -808,11 +812,12 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let app = self.app.upgrade()?;
-        let (what, title, can) = {
+        let (what, title, can, clock) = {
             let app = app.read(cx);
             let (held, can) = app.gx_store.inbox.held()?;
             let (what, title) = held.words.split_once('\n').unwrap_or((&held.words, ""));
-            (what.to_string(), title.to_string(), can)
+            let clock = app.gx_store.inbox.undo_clock(held.id());
+            (what.to_string(), title.to_string(), can, clock)
         };
         let undo = can.then(|| {
             let press = cx.listener(|this, _: &(), _, cx| {
@@ -820,6 +825,7 @@ impl InboxPage {
             });
             StandingUndo {
                 key: None,
+                clock,
                 press: Box::new(move |window, cx| press(&(), window, cx)),
             }
         });

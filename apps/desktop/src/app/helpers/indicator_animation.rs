@@ -255,6 +255,7 @@ pub(crate) struct ThrottledAnimation<E> {
     max_cycles: Option<u32>,
     pause_before: Option<f32>,
     pause_after: Option<f32>,
+    countdown: Option<Duration>,
     last_progress: f32,
     finished: bool,
     element: Option<E>,
@@ -282,6 +283,7 @@ pub(crate) trait ThrottledAnimationExt: Sized {
             max_cycles: None,
             pause_before: None,
             pause_after: None,
+            countdown: None,
             last_progress: 0.0,
             finished: false,
             element: Some(self),
@@ -336,6 +338,14 @@ impl<E> ThrottledAnimation<E> {
     /// ticking through identical frames.
     pub(crate) fn pause_after(mut self, threshold: f32) -> Self {
         self.pause_after = Some(threshold);
+        self
+    }
+
+    /// For what shows the time that is left rather than the phase. With Reduce Motion it is
+    /// still drawn again at every whole second, or its number would stand still; once no time is
+    /// left it asks for no more frames.
+    pub(crate) fn counting_down(mut self, left: Duration) -> Self {
+        self.countdown = Some(left);
         self
     }
 }
@@ -464,6 +474,17 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
         cx: &mut App,
     ) -> Self::PrepaintState {
         element.prepaint(window, cx);
+        if let Some(left) = self.countdown {
+            if left.is_zero() || !bounds.intersects(&window.content_mask().bounds) {
+                return;
+            }
+            if cx.reduce_motion() {
+                // Past the whole second, where the number changes.
+                let wait = Duration::from_nanos(left.subsec_nanos().into());
+                request_indicator_frame_after(wait + Duration::from_millis(2), window, cx);
+                return;
+            }
+        }
         if !self.finished
             && !cx.reduce_motion()
             && window.is_window_active()

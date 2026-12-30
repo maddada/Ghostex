@@ -23,7 +23,7 @@ use super::{
     approval_text, cards, composer, coordinator_board, disclosure_motion, fonts, inbox_blocked,
     inbox_hold, inbox_pings, inbox_statuses, inter_agent_message, link_words, new_session_welcome,
     option_menu, pills_strip, recent_panel, rich_markdown, row_click, run_command, state,
-    sticky_section, work_actions, work_cards, working_card,
+    sticky_section, work_actions, work_cards,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -41,6 +41,7 @@ mod dock_lists;
 mod fold_all;
 mod header;
 mod look;
+mod panel_inbox;
 mod recent;
 mod row;
 mod row_parts;

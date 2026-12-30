@@ -353,6 +353,11 @@ pub struct PresentationProject {
     /// (server/src/no_project/project.rs). Absent for every other project and from an older daemon.
     #[serde(default, skip_serializing_if = "is_false")]
     pub is_no_project: bool,
+    /// Only an agent's worker made this folder a project (server/src/agents/worker_folders.rs):
+    /// listed while it holds a chat of its own. Absent for every other project and from an older
+    /// daemon.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub added_by_agent: bool,
     /// On the home project: the server id of the main computer (Settings > Sync), whose Ghostex AI
     /// the sidebar's one row opens. Absent while none is picked and from an older daemon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1481,6 +1486,10 @@ pub struct PresentationSession {
     pub coordinator_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coordinator_session_id: Option<String>,
+    /// The coordinator above stands in for the thread's own one, which is closed: the row goes
+    /// under it, but closing it leaves the thread open (server/src/coordinators/left_workers.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub coordinator_stands_in: bool,
     /// `waiting`, `working`, `finished`, `sleeping`, `closed` or `done`; an unknown value reads as
     /// `finished`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

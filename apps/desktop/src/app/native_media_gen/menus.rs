@@ -12,8 +12,8 @@ use gpui_component::input::Input;
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use serde_json::json;
 
-use super::bar::{Act, BarMenu, SHAPES, act, name_and_source};
-use super::model::{GenKind, MediaGenPage, ModelOption};
+use super::bar::{Act, BarMenu, SHAPES, act, kind_icon, name_and_source};
+use super::model::{GalleryFilter, GenKind, MediaGenPage, ModelOption};
 use crate::app::gx_store::gx_rpc;
 use crate::app::window::native_modal_kit::{
     ModalPalette, UI_RADIUS_PANEL, UI_RADIUS_SMALL, hsla, modal_icon,
@@ -30,6 +30,7 @@ impl MediaGenPage {
         let trigger = self.bar.anchors[menu as usize].get();
         let view = window.viewport_size();
         let (width, card) = match menu {
+            BarMenu::Kind => (185.0, self.kind_menu(p, cx)),
             BarMenu::Model => {
                 let wide = if self.kind == GenKind::Audio {
                     490.0_f32
@@ -527,15 +528,48 @@ impl MediaGenPage {
         .detach();
     }
 
+    fn kind_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+        let kinds = [
+            GenKind::Image,
+            GenKind::Edit,
+            GenKind::Video,
+            GenKind::Audio,
+        ];
+        let rows = kinds
+            .into_iter()
+            .map(|kind| {
+                self.row(
+                    p,
+                    format!("mg-kind-{}", kind.id()),
+                    Some(modal_icon(kind_icon(kind), 14.0, p.muted).into_any_element()),
+                    kind.label(),
+                    None,
+                    self.kind == kind,
+                    act(move |this, _, cx| {
+                        if this.kind != kind {
+                            this.set_kind(kind, cx);
+                        }
+                        if this.filter != GalleryFilter::All {
+                            this.set_filter(kind.filter(), cx);
+                        }
+                        this.close_menu(cx);
+                    }),
+                    cx,
+                )
+            })
+            .collect();
+        self.rows("mg-kinds", rows)
+    }
+
     /// The gallery's own pictures first, then a file.
     fn source_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = h_flex().flex_wrap().gap(px(6.0)).p(px(8.0));
         let mut any = false;
         for item in &self.bar.sources {
-            let (Some(thumb), Some(path)) = (self.thumbs.get(&item.id), item.file_path.clone())
-            else {
+            let Some(path) = item.file_path.clone() else {
                 continue;
             };
+            let thumb = self.thumbs.get(&item.id).cloned();
             any = true;
             let outline = hsla(p.foreground);
             grid = grid.child(
@@ -546,14 +580,24 @@ impl MediaGenPage {
                     .size(px(64.0))
                     .rounded(px(6.0))
                     .overflow_hidden()
+                    .bg(hsla(p.raised))
                     .border_1()
                     .border_color(hsla(p.hairline))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
                     .hover(move |style| style.border_color(outline))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.set_source(&path, window, cx)),
                     )
-                    .child(img(thumb.clone()).size_full().object_fit(ObjectFit::Cover)),
+                    .child(match thumb {
+                        Some(thumb) => img(thumb)
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                        None => modal_icon("titlebar/photo.svg", 18.0, p.muted).into_any_element(),
+                    }),
             );
         }
         let mut menu = v_flex().min_h_0();

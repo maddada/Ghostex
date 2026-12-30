@@ -112,7 +112,8 @@ Commands:
                         version, the phase and progress of an install, and the auto switch
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
-                        restart Ghostex there; sessions and their agents keep running.
+                        restart Ghostex there; sessions and their agents keep running,
+                        but in native Windows running terminals and agents end.
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working
@@ -1078,7 +1079,7 @@ did it.
 pub fn needs_you_usage() -> String {
     r#"Usage:
   ghostex needs-you add "<what to do>" [--detail <text>] [--command <command>] [--window <id|app>] [--answer <label>]... [--recommended <label>] [--answer-detail "<label>=<text>"]... [--free-text] [--session <alias|id|title>]
-  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--checkpoint] [--session <alias|id|title>]
+  ghostex needs-you status "<what happened>" [--detail <markdown>] [--link <url|label=url>] [--availability <text>] [--review "<what to check>"] [--look-only] [--checkpoint] [--session <alias|id|title>]
   ghostex needs-you answer "<subject>: <short answer>" --detail <markdown> [--link <url|label=url>] [--review "<what to check>"] [--session <alias|id|title>]
   ghostex needs-you suggest "<what is wrong, one line>" --priority <P0|P1|P2|P3> --type "<save time|bug|risk|save usage|clean up|idea>" [--detail <what happened>] [--see <how to see it again>] [--cost <what it cost>]
   ghostex needs-you suggest S<n> --same <ref> | --belongs <ref> | --new ["<what is different now>"]
@@ -1136,10 +1137,14 @@ goes to the coordinator's Inbox, named by the thread.
 --review "<what to check>": the user should look at this one, not only read it. It waits under Review
 in the Inbox, above Finished, with your words on its card; say in one or two sentences what to look
 at and where. A Live page that asks nothing, a report with pictures and work whose pull request
-is not merged go there by themselves, so leave the flag out for those. The user's Approve arrives as
-a message and means go ahead: merge what was waiting. Leave it out for plain news.
-A yes you wait for before a merge is never a status: ask it with needs-you add "Merge <the thing>?"
---answer "Merge it" --answer "Not yet", and its row says Merge?.
+is not merged go there by themselves, so leave the flag out for those. The user marks it Seen, which
+is no yes to anything. Leave it out for plain news.
+A pull request the user may merge asks by itself: once it is ready (open, no draft, no
+failing checks, no changes asked for), the status or finished item that links it becomes a ping
+"Merge?" with Merge and Not yet, and the answer reaches you as a message. So link it and don't ask a second time. --look-only: this
+one asks for no merge, because someone else merges it or it isn't time yet. Any other yes you wait
+for is a question too, never a status: needs-you add "Merge <the thing>?" --answer "Merge it"
+--answer "Not yet", and its row says Merge?.
 suggest: something you came across that is worth fixing but is not your task. It goes quietly under
 Suggestions in the Inbox (from a thread, its coordinator's Inbox) and nothing starts until the user
 presses Queue it, so don't fix it yourself. When a task is done, two at most, the worst ones; most

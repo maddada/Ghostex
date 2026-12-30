@@ -76,7 +76,7 @@ pub struct ModelMenuTraitChoice {
     /// through.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_plan: Option<bool>,
-    /// What the Reasoning list says beside a level.
+    /// What the slider's tooltip says about a level.
     #[serde(flatten)]
     pub guide: EffortGuide,
 }
@@ -174,8 +174,9 @@ fn unavailable(id: &str, label: &str, value_label: &str) -> ModelMenuTrait {
 /// User: Reasoning, Context Window and Fast Mode are three buttons along the bottom of the
 /// picker, each an icon beside its value (brain, chart bars, bolt); clicking Fast or the Context
 /// Window toggles it, since it usually has only two values. This supersedes the full-width footer
-/// rows that each opened a side list; only a button with more than two values, such as Reasoning,
-/// still opens one.
+/// rows that each opened a side list; only a button with more than two values still opens one.
+/// Since 2026-12-30 Reasoning is a slider and Fast a plain bolt on its line (CDXC:ModelPicker
+/// 2026-12-30 in the desktop's model_menu/bottom_line.rs).
 fn as_button(mut trait_row: ModelMenuTrait) -> ModelMenuTrait {
     let next = if trait_row.choices.len() <= 2 {
         trait_row
@@ -290,7 +291,7 @@ impl ModelMenuTrait {
         self
     }
 
-    /// The Reasoning button's list with what `agent`'s levels say (`effort_guide.rs`).
+    /// The effort slider's levels with what `agent`'s levels say (`effort_guide.rs`).
     fn with_effort_guide(mut self, agent: &str) -> Self {
         self.intro = effort_intro(agent);
         for choice in &mut self.choices {

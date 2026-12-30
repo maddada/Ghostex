@@ -117,7 +117,7 @@ fn forbidden(msg: impl Into<String>) -> DomainStateError {
 fn require_real_owner(caller: &Principal, action: &str) -> Result<String, DomainStateError> {
     if !caller.is_users_own_caller() {
         return Err(forbidden(format!(
-            "Only you at your own device can {action}. Agents and Chiefs cannot grant or widen cleanup scope."
+            "Only you at your own device can {action}. Agents and Ghostex AI cannot grant or widen cleanup scope."
         )));
     }
     Ok(match caller {

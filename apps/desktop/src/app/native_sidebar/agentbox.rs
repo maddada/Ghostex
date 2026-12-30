@@ -195,7 +195,7 @@ impl GhostexGpuiApp {
                         Ok(_) if target == "web" => "This box has no web app to open. Add an agentbox.yaml with services.web.expose.port to start one.".to_owned(),
                         Ok(_) => "This box has no screen to open.".to_owned(),
                     };
-                    this.dispatch_gpui_workspace_action_toast("warning", title, &description, cx);
+                    this.dispatch_gpui_sidebar_toast("warning", title, &description, cx);
                     return;
                 };
                 this.defer_in_main_window(cx, move |this, window, cx| {
@@ -227,7 +227,7 @@ impl GhostexGpuiApp {
             "destroy" => ("Destroying", "Box destroyed", "Could not destroy the box"),
             _ => ("Stopping", "Box stopped", "Could not stop the box"),
         };
-        self.dispatch_gpui_workspace_action_toast("info", &format!("{busy} {box_name}…"), "", cx);
+        self.dispatch_gpui_sidebar_toast("info", &format!("{busy} {box_name}…"), "", cx);
         let params = json!({
             "action": action,
             "projectId": session.project_id,
@@ -237,7 +237,7 @@ impl GhostexGpuiApp {
             let answer = gx_rpc_with_timeout(None, "/api/agentbox", params, BOX_CALL_TIMEOUT).await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(value) if value["ok"] != false => {
-                    this.dispatch_gpui_workspace_action_toast("success", done, &box_name, cx);
+                    this.dispatch_gpui_sidebar_toast("success", done, &box_name, cx);
                 }
                 Ok(value) => {
                     let output = value["output"]
@@ -245,15 +245,10 @@ impl GhostexGpuiApp {
                         .unwrap_or_default()
                         .trim()
                         .to_owned();
-                    this.dispatch_gpui_workspace_action_toast("warning", failed, &output, cx);
+                    this.dispatch_gpui_sidebar_toast("warning", failed, &output, cx);
                 }
                 Err(error) => {
-                    this.dispatch_gpui_workspace_action_toast(
-                        "warning",
-                        failed,
-                        &error.message,
-                        cx,
-                    );
+                    this.dispatch_gpui_sidebar_toast("warning", failed, &error.message, cx);
                 }
             });
         })

@@ -78,6 +78,9 @@ impl GhostexGpuiApp {
             return;
         }
 
+        if matches!(kind, GpuiTitlebarPopupKind::HeaderMore) && self.header_more_has_commit() {
+            self.git_refresh_for_header_menu(cx);
+        }
         if let GpuiTitlebarPopupKind::AccountUsage(id) = kind
             && self.titlebar_accounts.iter().any(|row| {
                 row["titlebarKey"] == id.as_str()
@@ -593,6 +596,8 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.refresh_header_more_commit_row(window, cx);
+        self.refresh_island_button_menu(cx);
         if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Git) {
             return;
         }

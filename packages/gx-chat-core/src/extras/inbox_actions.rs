@@ -100,7 +100,7 @@ pub(super) fn press(
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
-            // Review's Approve and Approve all (extras/inbox_review.rs).
+            // Review's Merge (extras/inbox_review.rs).
             let approve = flag(action, "approve");
             let (mut effects, pages) = if approve {
                 crate::questions::later::mark_approved(state, &refs)
