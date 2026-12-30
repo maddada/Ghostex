@@ -110,19 +110,21 @@ pub fn run(hello: &Hello, action: &Action) {
             )
             .is_ok_and(|result| result.get("shown").and_then(Value::as_bool) != Some(false))
         }),
-        Action::Update => {
-            // There the app opens its update window, which has to be in front (`atThisComputer`,
-            // server/src/app_update/http.rs).
-            if cfg!(windows) {
-                open_app(hello);
-            }
-            call(
-                hello,
-                "/api/appUpdateInstall",
-                json!({ "atThisComputer": true }),
-            )
-            .is_ok()
+        // The app opens its update window there, which has to be in front (`atThisComputer`,
+        // server/src/app_update/http.rs). The server answers without the app too, so only an answer
+        // that has the app counts.
+        Action::Update if cfg!(windows) => {
+            open_app(hello);
+            with_app_open(hello, Duration::from_secs(30), || {
+                call(
+                    hello,
+                    "/api/appUpdateInstall",
+                    json!({ "atThisComputer": true }),
+                )
+                .is_ok_and(|result| result["status"]["appConnected"] == true)
+            })
         }
+        Action::Update => call(hello, "/api/appUpdateInstall", json!({})).is_ok(),
         Action::StartAtLogin(on) => with_app_open(hello, Duration::from_secs(30), || {
             quiet_command(&hello.ghostex)
                 .args([
