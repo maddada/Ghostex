@@ -181,7 +181,7 @@ pub(super) fn install_pill(
                 .child(name.clone()),
         );
     if installing {
-        let step = text(item, "progress").unwrap_or("Installing…").to_string();
+        let step = ghostex_i18n::tr(text(item, "progress").unwrap_or("Installing…")).to_string();
         return full_value_tooltip(
             pill.child(spinner(p, &format!("updates-installing-{id}"), 12.0)),
             format!("{name}: {step}"),
@@ -189,10 +189,10 @@ pub(super) fn install_pill(
         .into_any_element();
     }
     let hover = p.foreground_alpha(0.08);
-    let tooltip = match text(item, "note") {
-        Some(note) => format!("Install {name}\n{note}"),
-        None => format!("Install {name}"),
-    };
+    let mut tooltip = ghostex_i18n::tr_args("Install {name}", &[("name", &name)]);
+    if let Some(note) = text(item, "note") {
+        tooltip = format!("{tooltip}\n{}", ghostex_i18n::tr(note));
+    }
     full_value_tooltip(
         pill.cursor_pointer()
             .hover(move |this| this.bg(hsla(hover))),
@@ -498,9 +498,8 @@ impl UpdatesTab {
                 .into_any_element();
         }
         let line = if updating {
-            text(item, "progress")
-                .map(str::to_string)
-                .or(Some("Updating…".to_string()))
+            let step = text(item, "progress").unwrap_or("Updating…");
+            Some(ghostex_i18n::tr(step).to_string())
         } else if let Some(linux) = linux
             .as_ref()
             .filter(|linux| !(linux.password && linux.failed))
@@ -597,7 +596,7 @@ impl UpdatesTab {
             let auto_switch = small_switch_control(
                 p,
                 SharedString::from(format!("updates-auto-{id}")),
-                format!("Update {name} automatically"),
+                ghostex_i18n::tr_args("Update {name} automatically", &[("name", &name)]),
                 checked,
                 false,
                 None,
