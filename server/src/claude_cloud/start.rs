@@ -211,6 +211,8 @@ fn start_inner(
         false => prompt,
     };
     let login = remote::login_for(&state.paths.home_dir, &db, &record);
+    let one_year =
+        super::accounts::one_year_refusal(&db, text(&record.raw, "accountId").as_deref());
     let runner = runner_for(state, &db, &record)?;
     record.state = CloudState::Starting;
     record.error = None;
@@ -237,8 +239,10 @@ fn start_inner(
         .clone()
         .filter(|_| record.raw.get("onBranch").and_then(Value::as_bool) == Some(true));
     let model = text(&record.raw, "model");
-    let started =
-        super::github_access::check(login, record.repo.as_deref(), subworker).and_then(|()| {
+    let started = one_year
+        .map_or(Ok(()), Err)
+        .and_then(|()| super::github_access::check(login, record.repo.as_deref(), subworker))
+        .and_then(|()| {
             runner.start(&CloudStartRequest {
                 repo_dir: Path::new(&repo_dir),
                 prompt: &prompt,
