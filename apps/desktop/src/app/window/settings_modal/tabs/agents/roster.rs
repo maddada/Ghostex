@@ -313,8 +313,10 @@ impl AgentsTab {
             }
             rows.push(list.into_any_element());
         }
-        // The dropdowns' column names, over them while they sit on the row.
-        let columns = (!layout.narrow && agents.iter().any(|agent| agent.enabled)).then(|| {
+        // The dropdowns' column names, over them while they sit on the row. Not before the list's
+        // width is known: too narrow for them, they took a line of their own and it jumped up.
+        let on_the_row = layout.list.is_some() && !layout.narrow;
+        let columns = (on_the_row && agents.iter().any(|agent| agent.enabled)).then(|| {
             let column = |label: &'static str, width: f32| {
                 div()
                     .w(px(width))
