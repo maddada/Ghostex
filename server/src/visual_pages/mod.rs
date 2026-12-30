@@ -29,6 +29,8 @@ mod forward;
 mod gone;
 mod guards;
 mod guest;
+#[cfg(test)]
+mod hand_over_tests;
 mod held;
 mod images;
 mod import;
