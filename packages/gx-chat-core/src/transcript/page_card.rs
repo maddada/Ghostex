@@ -83,7 +83,13 @@ pub fn parse_page_card(text: &str) -> Option<PageChange> {
         (&sent, &empty)
     };
     let cards = card_names(now);
-    let count = if asks_page { 1 } else { cards.len().max(1) };
+    // The reader's words beside the cards (`notes="2"`) are no cards.
+    let notes = attribute(head, "notes").and_then(|notes| notes.parse::<usize>().ok());
+    let count = match notes {
+        _ if asks_page => 1,
+        Some(notes) => cards.len().saturating_sub(notes),
+        None => cards.len().max(1),
+    };
     Some(PageChange {
         page_id,
         title,
@@ -196,6 +202,9 @@ pub(super) fn cards_label(title: &str, cards: &[&SentCards]) -> String {
             format!("Asked for Live pages about {count} cards from {page}")
         };
     }
+    if count == 0 {
+        return format!("Your notes on {page}");
+    }
     if cards.iter().all(|cards| cards.changed) {
         return if count == 1 {
             format!("Change to a card from {page}")
@@ -221,6 +230,31 @@ mod tests {
             "<ghostex-page-card page=\"{id}\" title=\"Triage\" tags=\"Q12\" open=\"4\" asks=\"live-page\" ask=\"explain-a\">\n{{\"Live page about this card\": \"A page goes on\"{more}}}\nThe user wants a Live page about this card.\nThe card:\n{{\"text\": \"not shown\"}}\n</ghostex-page-card>"
         ))
         .expect("read")
+    }
+
+    #[test]
+    fn notes_sent_along_are_shown_and_not_counted_as_cards() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let read = |body: &str, notes: usize| {
+            parse_page_card(&format!(
+                "<ghostex-page-card page=\"{id}\" title=\"Triage\" open=\"1\" notes=\"{notes}\">\n{body}\n</ghostex-page-card>"
+            ))
+            .expect("read")
+        };
+        let both = read(
+            "{\"#1\": \"Yes\", \"Additional notes\": \"be quick\", \"Note on #2, no answer yet\": \"why?\"}",
+            2,
+        );
+        assert!(both.note.contains("be quick") && both.note.contains("why?"));
+        assert_eq!(
+            page_change_label(&[both]),
+            "1 card from \u{201c}Triage\u{201d}, sent on its own"
+        );
+        let only = read("{\"Additional notes\": \"be quick\"}", 1);
+        assert_eq!(
+            page_change_label(&[only]),
+            "Your notes on \u{201c}Triage\u{201d}"
+        );
     }
 
     #[test]

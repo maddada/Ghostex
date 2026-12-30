@@ -1065,7 +1065,7 @@ function question(qe,index,used,changed){
     button.type="button";button.setAttribute("role",multiple?"checkbox":"radio");button.setAttribute("aria-checked","false");
 
     nodes.forEach(function(node){body.append(node);});
-    button.append(el("span","gx-mark"),body,el("span","gx-letter",letter));if(recommended)button.append(star());list.append(button);
+    button.append(el("span","gx-mark"),body);if(recommended)button.append(star());button.append(el("span","gx-letter",letter));list.append(button);
     var c={button:button,value:value,label:label,letter:letter,recommended:!!recommended,picked:!!picked,on:function(){return button.getAttribute("aria-checked")==="true";},set:function(v){button.setAttribute("aria-checked",v?"true":"false");syncNotePlaceholder();}};
     /* A pick toggles; one of N replaces the pick. */
     button.addEventListener("click",function(){legacyOther=false;var on=!c.on(),left=on&&!multiple?choices.filter(function(o){return o.on();})[0]:null,at=left&&pieceAt(left.button);if(on)choices.forEach(function(o){if(!multiple||o.exclusive||c.exclusive)o.set(false);});c.set(on);if(at)slide(left.button,button,at);notify();});

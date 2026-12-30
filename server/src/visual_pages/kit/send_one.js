@@ -27,11 +27,13 @@ function sendOne(questions,host){
   });
   folds.forEach(place.add);
   /* "Live page" beside it (kit/card_page.js); null where there is none. */
-  var pages=cardPages({titleOf:titleOf,own:own,button:button,draw:function(){place.keep(draw,{still:true});},look:function(){wait=0;look();}});
+  var pages=cardPages({titleOf:titleOf,own:own,draw:function(){place.keep(draw);},fold:foldAsked,look:function(){wait=0;look();}});
   function own(q){var out={};q.collect(out);return out;}
   function flat(v){return v&&typeof v==="object"&&!Array.isArray(v)?"{"+Object.keys(v).sort().map(function(k){return JSON.stringify(k)+":"+flat(v[k]);}).join()+"}":JSON.stringify(v);}
   /* A pick, words, or only a note on one of its rows. */
   function has(q){return q.el.classList.contains("gx-has-answer")||Object.keys(own(q)).some(function(k){return k!==q.key;});}
+  function isAsked(fold){return !!pages&&!previewing&&!closed&&!!pages.at(fold)&&!fold.qs.some(function(q){return !!cards[q.key];});}
+  function foldsOf(unit){return folds.filter(function(f){return f.unit===unit;});}
   function isSent(q){return !!cards[q.key]&&!reopened[q.key];}
   function edited(q){return !!reopened[q.key]&&!!cards[q.key]&&flat(own(q))!==flat(cards[q.key].answers);}
   function sentCount(){return questions.filter(function(q){return !!cards[q.key];}).length;}
@@ -63,17 +65,45 @@ function sendOne(questions,host){
   function secondsLeft(fold){var at=Math.max.apply(null,fold.qs.map(function(q){return until[q.key]||0;}));return at?Math.ceil((at-Date.now())/1000):null;}
   /* Ghostex takes a moment to answer now and then; a card that waits longer for it says so. */
   function stateOf(card,left){return card.state!=="held"?card.state:card.sending&&(Date.now()-card.atMs>1200||left<=0)?"sending":left!=null&&left<=0?"sent":"held";}
+  function lineOf(fold){if(!fold.line){fold.line=el("div","gx-one-line");fold.node.insertBefore(fold.line,fold.node.firstChild);}return fold.line;}
+  function turn(fold){place.keep(function(){fold.open=!fold.open;draw();},{at:place.edge(fold.node,"top")});}
+  /* The card's name and what went, or how to fold it again; a press shows the card and hides it. */
+  function whatOf(fold,went){
+    var what=el("button","gx-one-what");what.type="button";what.setAttribute("aria-expanded",fold.open?"true":"false");
+    if(fold.open)what.append(el("span",null,"Hide the card"));
+    else{what.setAttribute("data-gx-tip","Show the card");what.append(el("b",null,titleOf(fold)),el("span",null,went));}
+    what.addEventListener("click",function(){turn(fold);});return what;
+  }
+  /* The line of a card the reader asked a Live page about (kit/card_page.js). Its question is still open, so the card shown under it takes answers. */
+  function drawAsked(fold){
+    var line=lineOf(fold),p=pages.at(fold),error=pages.error(fold)||(p.state==="failed"?p.failure:""),sig=JSON.stringify([p,error,fold.open,pages.off()]);
+    if(line.__gxSig===sig)return;
+    var had=line.contains(document.activeElement)?document.activeElement.className:"",how=pages.state(p),what=whatOf(fold,"Live page"),side=el("div","gx-one-side"),shown=el("span","gx-one-state gx-one-"+how[0]),act=null;
+    line.__gxSig=sig;line.__gxState="";line.textContent="";
+    shown.append(el("span",null,how[1]));shown.setAttribute("role","status");side.append(shown);
+    if(p.state==="ready"){var a=link(p.url,"Open");if(p.title)a.setAttribute("data-gx-tip",p.title);side.append(a);}
+    if(p.state==="failed"||p.late){act=button("","Ask again",function(){pages.ask(fold);});act.disabled=pages.off();}
+    else if(p.state==="asked"&&p.canUnsend)act=button("gx-one-go","Unsend",function(){pages.unsend(fold);});
+    else if(!fold.open)act=button("","Answer",function(){turn(fold);});
+    if(act){act.classList.add("gx-one-act");side.append(act);}
+    line.append(what,side);if(error)line.append(el("p","gx-one-error",error));
+    if(had)focusOn(/gx-one-what/.test(had)||!act||act.disabled?what:act);
+  }
+  /* A press on "Live page" folds the card as a sent one, and Unsend opens it the same way. */
+  function foldAsked(fold,back){
+    var before=fold.node.getBoundingClientRect(),a=document.activeElement,mine=a===document.body||!a||fold.node.contains(a);
+    pressedAt=performance.now();if(!back)fold.open=false;
+    var moved=place.keep(draw,back?backAgain(fold):{show:fold});
+    if(!back)rememberFold(fold,before,moved);
+    if(mine)focusOn(back?fold.foot&&fold.foot.querySelector(".gx-one-page"):fold.line.querySelector(".gx-one-act"));
+  }
   function drawLine(fold,card){
     var line=fold.line,state=stateOf(card,secondsLeft(fold)),left=state==="held"||state==="sending"?Math.max(0,secondsLeft(fold)||0):null,had=line&&line.contains(document.activeElement)?document.activeElement.className:"";
     var about=pages&&pages.ready(fold),sig=JSON.stringify([state,card.answers,card.thread,card.link,card.text,card.failure,fold.open,closed,fold.unit.busy,fold.unit.error,about]);
-    if(!line){line=fold.line=el("div","gx-one-line");fold.node.insertBefore(line,fold.node.firstChild);}
+    line=lineOf(fold);
     if(line.__gxSig===sig)return;
     line.__gxSig=sig;line.__gxState=state;line.textContent="";
-    var what=el("button","gx-one-what"),side=el("div","gx-one-side"),shown=el("span","gx-one-state gx-one-"+state,ONE_STATES[state]||ONE_STATES.sent);
-    what.type="button";what.setAttribute("aria-expanded",fold.open?"true":"false");
-    if(fold.open)what.append(el("span",null,"Hide the card"));
-    else{what.setAttribute("data-gx-tip","Show the card");what.append(el("b",null,titleOf(fold)),el("span",null,words(fold)));}
-    what.addEventListener("click",function(){place.keep(function(){fold.open=!fold.open;draw();},{at:place.edge(fold.node,"top")});});
+    var what=whatOf(fold,words(fold)),side=el("div","gx-one-side"),shown=el("span","gx-one-state gx-one-"+state,ONE_STATES[state]||ONE_STATES.sent);
     side.append(shown);shown.setAttribute("role","status");
     if(state==="working"&&card.thread)side.append(link(card.thread.url,card.thread.title||"Open the thread"));
     if(state==="finished"||state==="left"){
@@ -102,19 +132,18 @@ function sendOne(questions,host){
     foot.hidden=!show;
     /* A press sends the whole group, so say which of it still needs an answer once this one has its own. */
     var blank=!change&&fold.qs.every(has)?unit.qs.filter(function(q){return !has(q);})[0]:null;
-    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key,pages&&!change&&pages.sig(fold)]);
+    var sig=JSON.stringify([change,unit.error,!!blank&&blank.key,pages&&!change?[!!pages.at(fold),pages.error(fold),pages.tip()]:null]);
     if(foot.__gxSig!==sig){
       var had=foot.contains(document.activeElement)&&document.activeElement.classList.contains("gx-one-page");
       foot.__gxSig=sig;foot.textContent="";
-      var n=unit.qs.length,said=unit.error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
-      var part=pages&&!change?pages.part(fold):null,acts=el("div","gx-one-acts");
-      if(said){var say=el("span",unit.error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
-      if(part&&part.said){var how=el("span","gx-one-said gx-one-state gx-one-"+(part.error?"failed gx-one-error":part.state));how.append(el("span",null,part.said));how.setAttribute("role","status");foot.append(how);}
-      if(part&&part.button)acts.append(part.button);
+      var n=unit.qs.length,offer=!!pages&&!change&&!pages.at(fold),error=unit.error||(offer?pages.error(fold):""),said=error||(change?"Already sent. The agent will be told what changed.":blank?"These go together. Answer \u201c"+questionText(blank)+"\u201d too.":"");
+      var acts=el("div","gx-one-acts");
+      if(said){var say=el("span",error?"gx-one-said gx-one-error":"gx-one-said",said);say.setAttribute("role","status");foot.append(say);}
+      if(offer){var ask=button("gx-one-page","Live page",function(){pages.ask(fold);});ask.prepend(oneIcon("page"));ask.setAttribute("data-gx-tip",pages.tip());ask.__gxOff=pages.off();acts.append(ask);}
       if(change)acts.append(button("",n>1?"Keep both as sent":"Keep as sent",function(){keep(fold);}));
-      var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){if(whole&&!change)host.send();else press(fold,change?"change":"send");});
+      var go=button("gx-one-go",change?"Send the change":n===1?"Send this one":n===2?"Send both":"Send all "+n,function(){if(whole&&!change){unit.sure=true;host.send();unit.sure=false;}else press(fold,change?"change":"send");});
       if(!change)go.setAttribute("data-gx-tip",whole?(n>1?"These go together. ":"")+"Nothing else is left on this page.":n===1?"Sends only this card. The rest stays open.":"These go together. The rest stays open.");
-      go.classList.add("gx-one-act");acts.append(go);foot.append(acts);
+      go.prepend(oneIcon("send"));go.classList.add("gx-one-act");acts.append(go);foot.append(acts);
       if(change&&n>2)foot.querySelector(".gx-one-b").textContent="Keep all as sent";
       if(had)focusOn(foot.querySelector(".gx-one-page")||foot.querySelector(".gx-one-b"));
     }
@@ -122,12 +151,12 @@ function sendOne(questions,host){
   }
   function draw(){
     folds.forEach(function(fold){
-      var card=cardOf(fold),folded=!previewing&&!!card&&fold.qs.every(isSent),look=!folded?"open":fold.open?"both":"line";
-      if(folded){drawLine(fold,card);if(look==="both"&&fold.foot)fold.foot.hidden=true;}else{fold.open=false;drawFoot(fold);}
+      var card=cardOf(fold),sent=!previewing&&!!card&&fold.qs.every(isSent),asked=!sent&&isAsked(fold),folded=sent||asked,look=!folded?"open":fold.open?"both":"line";
+      if(sent){drawLine(fold,card);if(look==="both"&&fold.foot)fold.foot.hidden=true;}else{if(asked)drawAsked(fold);else fold.open=false;drawFoot(fold);}
       if(fold.line)fold.line.hidden=!folded;
       fold.node.classList.toggle("gx-one-sent",folded);fold.node.classList.toggle("gx-one-folded",look==="line");
       /* A card that folds now keeps the look it had until it is gone from sight; what went is put in place then. */
-      if(!folded)fold.late=null;else if(look==="line"&&(fold.look==="open"||fold.late))fold.late=function(){seal(fold);host.redraw();if(fold.saves){fold.saves=false;host.save();}};else seal(fold);
+      if(!sent)fold.late=null;else if(look==="line"&&(fold.look==="open"||fold.late))fold.late=function(){seal(fold);host.redraw();if(fold.saves){fold.saves=false;host.save();}};else seal(fold);
       fold.look=look;
     });
     var held=!closed&&Object.keys(cards).some(function(k){return cards[k].state==="held";});
@@ -240,6 +269,18 @@ function sendOne(questions,host){
     var see=place.sight(fold.node),side=before.top<see.top?"bottom":"top";
     fold.back=moved&&{side:side,from:before[side],scroll:moved.scroll,s:moved.s};
   }
+  /* A card the reader asked a Live page about, with nothing on it but what the page suggested (a note is no pick): it is not answered yet. */
+  function undecided(q){
+    var picks=own(q),was={};try{was=JSON.parse(q.suggested)||{};}catch(e){}
+    if(!has(q))return true;
+    return was[q.key]!=null&&flat(picks[q.key])===flat(was[q.key])&&(!q.mine||Object.keys(picks).some(function(k){return k!==q.key;}));
+  }
+  function waitsForPage(unit){return foldsOf(unit).some(function(f){return isAsked(f)&&f.qs.some(undecided);});}
+  /* The questions the page's Send leaves open: such cards, and what goes together with them. The rest goes as ever and the page closes; Ghostex keeps it open for these (cards.rs `send_but`). `sure` is that card's own "Send this one", where it is all the page asks. */
+  function waiting(){
+    if(units.some(function(u){return u.sure;}))return[];
+    var out=[];units.filter(waitsForPage).forEach(function(u){u.qs.forEach(function(q){if(!cards[q.key])out.push(q.key);});});return out;
+  }
   function press(fold,op){
     /* Not a script's click (`pressed` in theme.rs). */
     if(api.__pressed&&!api.__pressed())return;
@@ -251,13 +292,13 @@ function sendOne(questions,host){
     unit.qs.forEach(function(q){given[q.key]=own(q);shown[q.key]={state:"held",answers:given[q.key],atMs:now,changed:op==="change",sending:true};if(op==="change"){earlier[q.key]=cards[q.key];delete reopened[q.key];}});
     /* Cards sent within the same seconds go together, so a new one starts the wait again for all of them. */
     Object.keys(cards).filter(function(k){return cards[k].state==="held";}).concat(Object.keys(shown)).forEach(function(k){until[k]=now+ONE_HOLD;});told={};
-    pressedAt=performance.now();
+    pressedAt=performance.now();foldsOf(unit).forEach(function(f){f.open=false;});
     var sent=ask({op:op,unit:unit,body:{op:op,cards:given},cards:shown,
       first:last?function(){return host.saved().then(function(ok){if(!ok)throw new Error("Your notes aren't saved yet. Try again in a moment.");});}:null,
       good:function(){keepReopened();host.save();},
       bad:function(message){
         if(pressedAgain(unit))return null;
-        unit.error=message;if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
+        unit.error=message;foldsOf(unit).forEach(function(f){f.open=isAsked(f);});if(op==="change")unit.qs.forEach(function(q){if(known[q.key])reopened[q.key]=true;});keepReopened();
         if(!seen(fold)){host.say(name+" was not sent. "+message);return null;}
         return Object.assign(backAgain(fold),{focus:fold});
       }},{show:fold,focus:fold});
@@ -268,14 +309,14 @@ function sendOne(questions,host){
     var unit=fold.unit,shown={};
     /* An unsent change is open again as it was typed; the agent still has the earlier one. */
     unit.qs.forEach(function(q){var c=cards[q.key];shown[q.key]=c&&c.changed?earlier[q.key]||{state:"sent",answers:{},atMs:0}:null;if(shown[q.key])reopened[q.key]=true;});
-    unit.error="";
+    unit.error="";foldsOf(unit).forEach(function(f){f.open=true;});
     ask({op:"unsend",unit:unit,body:{op:"unsend",keys:unit.qs.map(function(q){return q.key;})},cards:shown,
       good:function(next){unit.qs.forEach(function(q){if(next[q.key])reopened[q.key]=true;});keepReopened();},
       bad:function(message){
         if(pressedAgain(unit))return null;
         /* A card that holds something else than what was sent stays open, or that edit would be gone: typed since, or a change that failed just before this. During a preview the page shows someone else's answers. */
         if(!previewing)unit.qs.forEach(function(q){if(cards[q.key]&&flat(own(q))!==flat(cards[q.key].answers))reopened[q.key]=true;else delete reopened[q.key];});
-        keepReopened();
+        keepReopened();foldsOf(unit).forEach(function(f){f.open=false;});
         if(unit.qs.some(function(q){return !!known[q.key];})&&!(unit.error&&unit.qs.some(edited)))unit.error=message;
         return{show:fold};
       }
@@ -302,12 +343,14 @@ function sendOne(questions,host){
   document.addEventListener("gx-page-meta",function(){if(api.sentCards!==undefined&&states(api.sentCards)!==states(known))look();});
   document.addEventListener("visibilitychange",function(){if(document.visibilityState!=="hidden"&&(Object.keys(cards).length||pages&&pages.waits())){wait=0;look();}});
   return{
-    isSent:isSent,
+    isSent:isSent,waiting:waiting,
+    /* Folded to its line: sent, or waiting for a Live page about it. */
+    isShut:function(q){return isSent(q)||folds.some(function(f){return f.look==="line"&&f.qs.indexOf(q)>=0;});},
     /* How many questions are still open once some were sent, else null. */
     left:function(){var n=sentCount();return n?questions.length-n:null;},
     count:function(){var n=sentCount(),N=questions.length;return n?{long:n===N||closed?"All "+N+" sent":n+" sent \u00b7 "+(N-n)+" left",short:(closed?N:n)+"/"+N,all:n===N||closed}:null;},
     /* Follows a pick or a note on an open card. */
-    sync:function(){folds.forEach(function(f){if(f.look==="open")f.unit.error="";});draw();},
+    sync:function(){folds.forEach(function(f){if(f.look==="open"||isAsked(f))f.unit.error="";});draw();},
     /* The page's answers were just put in place (the page opened, a newer draft came, a preview ended): sent cards go back to what went. */
     start:function(){
       var kept=api.__draft("reopened");reopened={};

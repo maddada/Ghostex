@@ -27,6 +27,14 @@
 //! question, or a group that is the whole page) it is the page's own Send (kit/send_one.js), which
 //! takes the words in "Anything else?" along; the route refuses such a card. Supersedes Q2373.
 //!
+//! CDXC:LivePages 2026-12-30 WHY:
+//! A card whose Live page was asked for (card_pages.rs) and that holds only the suggested answer is
+//! not answered: the reader said they don't know yet. The page's Send closes the page as ever and
+//! names such questions in `open`; `send_but` then takes the other answers as cards, and the page is
+//! open in the Inbox with only those left. Everything the reader typed goes along at once, a note on
+//! such a card too, marked as a note: the user was annoyed by words that got lost and by a page that
+//! stayed in view after Send. An answer the reader picked there themselves goes with the page.
+//!
 //! CDXC:LivePages 2026-12-28 DECISION:
 //! User: "If I have 5 seconds' undo, I should see a toast for 5 seconds so I can undo what I just did on a live page or on something like this." A card waits as long as Unsend is set to (Settings > Chat), not always five seconds, and not at all while that is off. Submit waits too (held.rs).
 //!
@@ -290,7 +298,7 @@ fn group_of<'a>(
 }
 
 /// How a question is named to the agent: its tag, else its key in quotes.
-fn name_of(key: &str, tag: &str) -> String {
+pub(super) fn name_of(key: &str, tag: &str) -> String {
     if tag.is_empty() || tag.contains(char::is_whitespace) {
         format!("\"{}\"", key.replace('"', "'"))
     } else {
@@ -337,16 +345,54 @@ fn pretty(value: &Value) -> String {
 
 /// What the agent is told about the page's other cards.
 fn others_line(sent_now: usize, open: usize) -> String {
-    let sent = if sent_now == 1 {
-        "The user sent only this card.".to_string()
-    } else {
-        format!("The user sent only these {sent_now} cards.")
+    let sent = match sent_now {
+        0 => "The user sent only these notes.".to_string(),
+        1 => "The user sent only this card.".to_string(),
+        _ => format!("The user sent only these {sent_now} cards."),
     };
     match open {
         0 => "Every question on the page is sent now.".to_string(),
         1 => format!("{sent} The other question on the page is still open: don't act on it, and don't retire or replace the page."),
         _ => format!("{sent} The other {open} questions on the page are still open: don't act on them, and don't retire or replace the page."),
     }
+}
+
+/// The questions the user wants explained first (card_pages.rs), all of them that go together, so the
+/// agent doesn't start on half an answer.
+fn waiting_line(waiting: &[String]) -> String {
+    match waiting {
+        [] => String::new(),
+        [one] => format!("\nAsked for a Live page, no answer yet: {one}."),
+        _ => format!(
+            "\nAsked for a Live page, no answer yet: {}. Don't start on part of them.",
+            waiting.join(", ")
+        ),
+    }
+}
+
+/// The unsent questions among `keys`, each with what goes together with it, in the page's order.
+fn unsent_with_groups<'a>(
+    record: &Value,
+    keys: &[String],
+    questions: &'a [PageQuestion],
+) -> Vec<&'a PageQuestion> {
+    let all: HashSet<&str> = questions
+        .iter()
+        .filter(|question| keys.contains(&question.key))
+        .flat_map(|question| group_of(question, questions))
+        .map(|question| question.key.as_str())
+        .collect();
+    questions
+        .iter()
+        .filter(|question| all.contains(question.key.as_str()) && !is_sent(record, &question.key))
+        .collect()
+}
+
+fn names_of(questions: &[&PageQuestion]) -> Vec<String> {
+    questions
+        .iter()
+        .map(|question| name_of(&question.key, question.tag.trim()))
+        .collect()
 }
 
 /// How the agent shows on the card what happens with it; nothing for an agent on another computer,
@@ -370,6 +416,7 @@ fn message_for(
     title: &str,
     batch: &[&(String, SentCard)],
     open: usize,
+    waiting: &[String],
     reports: bool,
 ) -> String {
     let title = escape_attribute(title);
@@ -384,10 +431,11 @@ fn message_for(
             .flat_map(|(_, card)| card.answers.clone())
             .collect();
         blocks.push(format!(
-            "<ghostex-page-card page=\"{id}\" title=\"{title}\"{} open=\"{open}\">\n{}\n{}{}\n</ghostex-page-card>",
+            "<ghostex-page-card page=\"{id}\" title=\"{title}\"{} open=\"{open}\">\n{}\n{}{}{}\n</ghostex-page-card>",
             tags_attribute(&fresh),
             pretty(&Value::Object(answers)),
             others_line(fresh.len(), open),
+            waiting_line(waiting),
             report_line(id, &fresh, reports),
         ));
     }
@@ -436,7 +484,13 @@ pub(super) fn page_title(record: &Value) -> &str {
 
 /// Rebuilds the message of a held batch from the cards in it now, or drops the batch when no card
 /// is left in it.
-fn rebuild_batch(record: &mut Value, id: &str, batch: &str, total: usize, server_id: &str) {
+fn rebuild_batch(
+    record: &mut Value,
+    id: &str,
+    batch: &str,
+    questions: &[PageQuestion],
+    server_id: &str,
+) {
     let cards = cards_in(record);
     let mine: Vec<&(String, SentCard)> = cards
         .iter()
@@ -452,7 +506,12 @@ fn rebuild_batch(record: &mut Value, id: &str, batch: &str, total: usize, server
         id,
         page_title(record),
         &mine,
-        total.saturating_sub(cards.len()),
+        questions.len().saturating_sub(cards.len()),
+        &names_of(&unsent_with_groups(
+            record,
+            &super::card_pages::asked_keys(record),
+            questions,
+        )),
         agent_reports_here(record, server_id),
     );
     record["answerDeliveries"][batch]["message"] = json!(message);
@@ -658,7 +717,7 @@ fn hold(
     job.held = true;
     job.next_at = now + unsend_ms;
     record["answerDeliveries"][&batch] = json!(job);
-    rebuild_batch(record, id, &batch, questions.len(), server_id);
+    rebuild_batch(record, id, &batch, questions, server_id);
     let message = record["answerDeliveries"][&batch]["message"]
         .as_str()
         .unwrap_or_default();
@@ -710,7 +769,7 @@ fn unsend(
     }
     write_cards(record, &kept);
     for batch in batches {
-        rebuild_batch(record, id, &batch, questions.len(), server_id);
+        rebuild_batch(record, id, &batch, questions, server_id);
     }
     Ok(())
 }
@@ -960,7 +1019,7 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
             record,
             id,
             batch,
-            questions.len(),
+            &questions,
             state.metadata.server_id.as_str(),
         );
         job.message = record["answerDeliveries"][batch]["message"]
@@ -985,12 +1044,13 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
         if !last {
             return Some(None);
         }
-        let answers = Value::Object(
+        let mut answers = Value::Object(
             cards
                 .iter()
                 .flat_map(|(_, card)| card.answers.clone())
                 .collect(),
         );
+        keep_sent_words(record, &questions, &mut answers);
         record["answers"] = answers.clone();
         record["answeredAt"] =
             json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
@@ -1009,6 +1069,252 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
             None => Claim::Ready,
             Some(_) => Claim::Failed,
         },
+    }
+}
+
+/// Under which key the record keeps the words that went with a Send that left cards open, by answer
+/// key, so that none of them goes twice.
+const SENT_WORDS: &str = "sentWords";
+/// The Sends of that kind the page took, by the id each try of one press carries.
+const SEND_IDS: &str = "sendIds";
+const REMEMBERED_SENDS: usize = 20;
+
+/// The page's Send while the questions in `open` wait for their Live page: every other answer goes as
+/// a card (a question without one as skipped), with all the reader typed, and the page stays open.
+/// Answers the job to start, none when all of it went before; `None` when nothing stays open, so that
+/// the page is answered as a whole.
+pub(super) fn send_but(
+    record: &mut Value,
+    id: &str,
+    answers: &Value,
+    open: &[String],
+    send_id: Option<&str>,
+    questions: &[PageQuestion],
+    server_id: &str,
+    taken: Option<&Value>,
+) -> Result<Option<Option<String>>, Refusal> {
+    let mut taken_ids = record[SEND_IDS].as_array().cloned().unwrap_or_default();
+    // The reply to an earlier try got lost. Said before anything else: the card may have been
+    // answered since, and this must not answer the page as a whole then.
+    if send_id.is_some_and(|id| taken_ids.iter().any(|known| known.as_str() == Some(id))) {
+        return Ok(Some(None));
+    }
+    let stay = unsent_with_groups(record, open, questions);
+    let Some(given) = answers.as_object().filter(|_| !stay.is_empty()) else {
+        return Ok(None);
+    };
+    check_page(record)?;
+    let stays = |key: &str| stay.iter().any(|question| question.key == key);
+    let own = |question: &PageQuestion| -> Map<String, Value> {
+        given
+            .iter()
+            .filter(|(key, value)| belongs_to(key, &question.key) && !value.is_null())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    };
+    let taken = super::taken::Taken::read(taken, record);
+    let batch = format!("{BATCH_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    let now = now_ms();
+    let mut cards = cards_in(record);
+    for question in questions {
+        if stays(&question.key) || is_sent(record, &question.key) {
+            continue;
+        }
+        let mut answers = own(question);
+        if !says_something(&answers) {
+            answers.insert(
+                question.key.clone(),
+                json!(ghostex_gx_visual::questions::SKIPPED),
+            );
+        }
+        let card = SentCard {
+            tag: question.tag.trim().to_string(),
+            title: question.title.clone(),
+            answers,
+            from: taken.on(&question.key).to_string(),
+            at_ms: now,
+            batch: batch.clone(),
+            ..SentCard::default()
+        };
+        cards.push((question.key.clone(), card));
+    }
+    let order = |key: &str| questions.iter().position(|question| question.key == key);
+    cards.sort_by_key(|(key, _)| order(key).unwrap_or(usize::MAX));
+
+    // What was typed: beside the cards, and on the ones that stay open.
+    let mut words = Map::new();
+    let mut shown = Map::new();
+    let mut left = Map::new();
+    let suffix = ghostex_gx_visual::questions::NOTE_SUFFIX;
+    for (key, value) in given {
+        let question = questions
+            .iter()
+            .find(|question| belongs_to(key, &question.key));
+        let text = value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty() && *text != ghostex_gx_visual::questions::SKIPPED);
+        let name = match question {
+            Some(question) if stays(&question.key) => {
+                left.insert(key.clone(), value.clone());
+                match key.strip_suffix(suffix) {
+                    Some(owner) => format!("Note on {owner}, no answer yet"),
+                    None if question.text => format!("Typed on {key}, no answer yet"),
+                    None => continue,
+                }
+            }
+            Some(_) => continue,
+            None => key.clone(),
+        };
+        let Some(text) = text else { continue };
+        if record[SENT_WORDS][key].as_str() != Some(text) {
+            words.insert(key.clone(), json!(text));
+            shown.insert(name, json!(text));
+        }
+    }
+    let mine: Vec<&(String, SentCard)> = cards
+        .iter()
+        .filter(|(_, card)| card.batch == batch)
+        .collect();
+    let job = (!mine.is_empty() || !shown.is_empty()).then(|| {
+        let mut said: Map<String, Value> = mine
+            .iter()
+            .flat_map(|(_, card)| card.answers.clone())
+            .collect();
+        let notes = shown.len();
+        said.extend(shown);
+        let marks = if notes == 0 {
+            String::new()
+        } else {
+            format!(" notes=\"{notes}\"")
+        };
+        let open = questions.len().saturating_sub(cards.len());
+        let typed = if words.keys().any(|key| key.ends_with(suffix) || order(key).is_some()) {
+            "\nWhat they typed on those is a note, not an answer."
+        } else {
+            ""
+        };
+        format!(
+            "<ghostex-page-card page=\"{id}\" title=\"{}\"{} open=\"{open}\"{marks}>\n{}\n{}{}{typed}{}\n</ghostex-page-card>",
+            escape_attribute(page_title(record)),
+            tags_attribute(&mine),
+            pretty(&Value::Object(said)),
+            others_line(mine.len(), open),
+            waiting_line(&names_of(&stay)),
+            report_line(id, &mine, agent_reports_here(record, server_id)),
+        )
+    });
+    if job.as_deref().is_some_and(too_long_for_agent) {
+        return Err(Refusal(StatusCode::PAYLOAD_TOO_LARGE, ANSWERS_TOO_LONG));
+    }
+    write_cards(record, &cards);
+    if let Some(id) = send_id {
+        taken_ids.push(json!(id));
+        let from = taken_ids.len().saturating_sub(REMEMBERED_SENDS);
+        record[SEND_IDS] = json!(taken_ids[from..]);
+    }
+    for (key, text) in words {
+        record[SENT_WORDS][key] = text;
+    }
+    // What went is out of the draft; the open cards look as the reader left them.
+    if !record["draft"].is_object() {
+        record["draft"] = json!({});
+    }
+    record["draft"]["kit"] = Value::Object(left);
+    if let Some(draft) = record["draft"].as_object_mut() {
+        draft.remove("reopened");
+    }
+    record["draftEditedAt"] = json!(now);
+    Ok(Some(job.map(|message| {
+        record["answerDeliveries"][&batch] = json!(Delivery::new(message, true));
+        batch
+    })))
+}
+
+/// Puts the words that went earlier (`send_but`) beside the answers a page is settled with.
+pub(super) fn keep_sent_words(record: &Value, questions: &[PageQuestion], keep: &mut Value) {
+    let (Some(words), Some(keep)) = (record[SENT_WORDS].as_object(), keep.as_object_mut()) else {
+        return;
+    };
+    for (key, text) in words {
+        let on_a_card = questions
+            .iter()
+            .any(|question| belongs_to(key, &question.key));
+        let said = keep
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.trim().is_empty());
+        if !on_a_card && !said {
+            keep.insert(key.clone(), text.clone());
+        }
+    }
+}
+
+/// The page's Send with cards left open, from its request to the reply; `None` when nothing stays
+/// open (`send_but`).
+pub(super) async fn submit_but(
+    state: &Arc<AppState>,
+    id: &str,
+    answers: &Value,
+    open: Vec<String>,
+    send_id: Option<&str>,
+    questions: &[PageQuestion],
+    taken: Option<&Value>,
+    origin: &crate::answer_sender_log::AnswerOrigin,
+) -> Option<RoutedResponse> {
+    let (worker, page, answers) = (state.clone(), id.to_string(), answers.clone());
+    let (questions, taken, origin) = (questions.to_vec(), taken.cloned(), origin.clone());
+    let send_id = send_id.map(str::to_string);
+    let done = tokio::task::spawn_blocking(move || {
+        let mut refused = None;
+        let sent = update_answers_record(&worker.paths.root_dir, &page, |record| {
+            let server_id = worker.metadata.server_id.as_str();
+            match send_but(
+                record,
+                &page,
+                &answers,
+                &open,
+                send_id.as_deref(),
+                &questions,
+                server_id,
+                taken.as_ref(),
+            ) {
+                Ok(job) => job.map(|job| (job, record.clone())),
+                Err(refusal) => {
+                    refused = Some(refusal);
+                    None
+                }
+            }
+        });
+        if let Some((job, record)) = &sent {
+            show_in_chats(&worker, &page, record);
+            if job.is_some() {
+                log_card(&worker, &origin, &page, record, job.as_deref());
+            }
+            super::card_pages::settle_answered(&worker, &page);
+        }
+        (sent.map(|(job, _)| job), refused)
+    })
+    .await;
+    match done {
+        Ok((None, None)) => None,
+        Ok((Some(job), _)) => {
+            let pending = job.is_some();
+            if let Some(job) = job {
+                delivery::start(state.clone(), id.to_string(), job);
+            }
+            Some(reply(
+                StatusCode::OK,
+                json!({"ok": true, "leftOpen": true, "queued": false, "delivered": true, "deliveryPending": pending}),
+            ))
+        }
+        Ok((None, Some(Refusal(status, error)))) => {
+            Some(reply(status, json!({"ok": false, "error": error})))
+        }
+        Err(_) => Some(reply(
+            NOT_SAVED.0,
+            json!({"ok": false, "error": NOT_SAVED.1}),
+        )),
     }
 }
 
@@ -1631,6 +1937,116 @@ mod tests {
         );
         assert!(record["answeredAt"].is_null());
         assert!(text.contains("The other 5 questions on the page are still open"));
+    }
+
+    #[test]
+    fn a_card_waiting_for_its_live_page_is_named_as_not_answered() {
+        let mut record = page();
+        record["cardPages"] = json!({"#2": {"ask": "explain-a", "tag": "Q2", "title": "Two"}});
+        let batch = send(&mut record, "#1", "merge");
+        let text = message(&record, &batch);
+        assert!(
+            text.contains("\nAsked for a Live page, no answer yet: Q2."),
+            "{text}"
+        );
+        assert!(record["answeredAt"].is_null());
+        // Answered by the reader after all: it goes as an answer, and nothing waits any more.
+        let batch = send(&mut record, "#2", "close");
+        let text = message(&record, &batch);
+        assert!(text.contains("close"), "{text}");
+        assert!(!text.contains("no answer yet"), "{text}");
+    }
+
+    fn send_rest(record: &mut Value, given: &Value, open: &[&str]) -> Option<Option<String>> {
+        let open: Vec<String> = open.iter().map(|key| key.to_string()).collect();
+        send_but(record, ID, given, &open, None, &questions(), SERVER, None)
+            .ok()
+            .expect("taken")
+    }
+
+    #[test]
+    fn a_send_with_a_waiting_card_sends_all_else_and_every_word_and_stays_open() {
+        let mut record = page();
+        let given = json!({"#1": "merge", "#2": "yes", "#2 (note)": "why?", "#3": "skipped",
+            "#5": "a", "#6": "b", "Additional notes": "be quick"});
+        let batch = send_rest(&mut record, &given, &["#2"])
+            .flatten()
+            .expect("sent");
+        let text = message(&record, &batch);
+        assert!(record["answeredAt"].is_null());
+        assert!(!is_sent(&record, "#2"));
+        assert_eq!(sent_count(&record), 5);
+        for part in [
+            "\"#1\": \"merge\"",
+            "\"#3\": \"skipped\"",
+            "\"#4\": \"skipped\"",
+            "\"Additional notes\": \"be quick\"",
+            "\"Note on #2, no answer yet\": \"why?\"",
+            "Asked for a Live page, no answer yet: Q2.",
+            "is a note, not an answer",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        assert!(!text.contains("\"#2\""), "{text}");
+        assert!(ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(&text).is_empty());
+        // Only that card is left in the draft, and nothing goes twice.
+        assert_eq!(
+            record["draft"]["kit"],
+            json!({"#2": "yes", "#2 (note)": "why?"})
+        );
+        assert_eq!(send_rest(&mut record, &given, &["#2"]), Some(None));
+        // The card is answered at last: the page keeps the words that went before.
+        let rest = take_rest(&mut record, ID, &json!({"#2": "no"}), &questions());
+        assert_eq!(rest.send, json!({"#2": "no"}));
+        let mut keep = rest.keep;
+        keep_sent_words(&record, &questions(), &mut keep);
+        assert_eq!(keep["Additional notes"], "be quick");
+        assert_eq!(keep["#1"], "merge");
+    }
+
+    /// The reply got lost and the app posts the same body again.
+    #[test]
+    fn the_same_send_twice_makes_one_message_even_when_the_card_was_answered_since() {
+        let mut record = page();
+        let given = json!({"#1": "merge", "#2": "yes", "Additional notes": "be quick"});
+        let post = |record: &mut Value| {
+            send_but(
+                record,
+                ID,
+                &given,
+                &["#2".to_string()],
+                Some("press-1"),
+                &questions(),
+                SERVER,
+                None,
+            )
+            .ok()
+            .expect("taken")
+        };
+        assert!(post(&mut record).flatten().is_some());
+        assert_eq!(post(&mut record), Some(None));
+        send(&mut record, "#2", "close");
+        let before = record.clone();
+        // Not `None`, which would answer the page as a whole.
+        assert_eq!(post(&mut record), Some(None));
+        assert_eq!(record, before);
+    }
+
+    #[test]
+    fn cards_that_go_together_wait_together_and_are_all_named() {
+        let mut record = page();
+        let given = json!({"#1": "merge", "#5": "a", "#6": "b"});
+        let batch = send_rest(&mut record, &given, &["#5"])
+            .flatten()
+            .expect("sent");
+        let text = message(&record, &batch);
+        assert!(
+            text.contains("no answer yet: Q5, Q6. Don't start on part of them."),
+            "{text}"
+        );
+        assert!(!is_sent(&record, "#6") && !text.contains("\"#6\""));
+        // Nothing waits: the page is answered as a whole.
+        assert_eq!(send_rest(&mut page(), &given, &[]), None);
     }
 
     #[test]

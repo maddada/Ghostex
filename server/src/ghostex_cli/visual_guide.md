@@ -1174,6 +1174,11 @@ The user wants a Live page about this card. They have not answered it: …
 - Explain that one card in plain words: what happens now, what each answer
   would change, and what you recommend, with pictures where they help. Leave
   the question itself on the page it is on.
+- When they send the rest of the page meanwhile, you get those answers as
+  cards, with "Asked for a Live page, no answer yet: Q2310." Those questions
+  wait for your page: never take the recommended answer for theirs, and don't
+  start on part of them when several are named. "Note on …, no answer yet" is
+  what they typed there, not an answer.
 - Publish it with `ghostex show <file.html> --about <page id>#Q2310`, as the
   message says: the card then links to your page.
 

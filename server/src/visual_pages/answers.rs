@@ -122,10 +122,21 @@ async fn submit_inner(
             return reply(status, result);
         }
     }
-    let (answers, body_meta, taken) = match body {
+    let (answers, body_meta, taken, open, send_id) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
             let (meta, taken) = (body.remove("meta"), body.remove("taken"));
-            (body.remove("answers").unwrap_or(Value::Null), meta, taken)
+            // The questions that wait for their Live page (cards.rs `send_but`).
+            let open: Vec<String> = body
+                .remove("open")
+                .and_then(|open| serde_json::from_value(open).ok())
+                .unwrap_or_default();
+            (
+                body.remove("answers").unwrap_or(Value::Null),
+                meta,
+                taken,
+                open,
+                body.remove("sendId"),
+            )
         }
         _ => {
             return reply(
@@ -168,6 +179,21 @@ async fn submit_inner(
             json!({"ok": false, "error": "The user took their answer back to change it."}),
         );
     }
+    if !open.is_empty() && !taken_back {
+        let sent = super::cards::submit_but(
+            &state,
+            &id,
+            &answers,
+            open,
+            send_id.as_ref().and_then(Value::as_str),
+            &questions,
+            taken.as_ref(),
+            &origin,
+        );
+        if let Some(reply) = sent.await {
+            return reply;
+        }
+    }
     let checked = started.elapsed();
     let stored = {
         let state_dir = state_dir.clone();
@@ -192,7 +218,8 @@ async fn submit_inner(
                 };
                 let title = record["title"].as_str().unwrap_or("Live page").to_string();
                 let taken = super::taken::Taken::read(taken.as_ref(), record);
-                let rest = super::cards::take_rest(record, &id, &answers, &questions);
+                let mut rest = super::cards::take_rest(record, &id, &answers, &questions);
+                super::cards::keep_sent_words(record, &questions, &mut rest.keep);
                 if rest.is_empty() && change.is_none() {
                     return Some((rest.keep, None));
                 }

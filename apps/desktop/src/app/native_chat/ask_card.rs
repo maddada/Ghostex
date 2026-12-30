@@ -305,8 +305,10 @@ pub(super) fn progress_dots(index: usize, count: usize, p: &ChatAppearance) -> A
 /// the usual 500ms.
 pub(super) const QUICK_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
-/// The star at the end of the option the agent recommends, on the label's first line; the other
-/// options keep its place empty, so their keycaps line up.
+/// The star of the option the agent recommends, before its keycap and on the label's first line; the
+/// other options keep its place empty, so their labels wrap alike.
+/// CDXC:SessionChat 2026-12-30 DECISION: User, of the star and the "a b c": "please also always on
+/// phone and pc swap placement of these 2". Live pages do the same (kit/question_card.css).
 fn recommended_star(id: &SharedString, shown: bool, s: f32, p: &ChatAppearance) -> AnyElement {
     div()
         .id(SharedString::from(format!("{id}:recommended")))
@@ -604,7 +606,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// An option row: radio or checkbox, label over its detail, a keycap and a star at the end, and
+    /// An option row: radio or checkbox, label over its detail, a star and a keycap at the end, and
     /// the piece under a picked one.
     pub(super) fn ask_option(
         &self,
@@ -754,6 +756,9 @@ impl NativeChatView {
                         None => column,
                     }),
             )
+            .when(starred_list, |row| {
+                row.child(recommended_star(&star_id, recommended, s, p))
+            })
             .when_some(key, |row, key| {
                 row.child(
                     div()
@@ -763,9 +768,6 @@ impl NativeChatView {
                         .when(key_hidden, |cap| cap.invisible())
                         .child(keycap(key, picked, false, p)),
                 )
-            })
-            .when(starred_list, |row| {
-                row.child(recommended_star(&star_id, recommended, s, p))
             })
             .when(enabled, |row| {
                 row.on_click(cx.listener(move |this, _, _, cx| this.invoke(action.clone(), cx)))

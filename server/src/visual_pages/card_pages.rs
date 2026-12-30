@@ -94,6 +94,11 @@ fn entries_in(record: &Value) -> Entries {
         .collect()
 }
 
+/// The questions a Live page was asked about.
+pub(super) fn asked_keys(record: &Value) -> Vec<String> {
+    entries_in(record).into_iter().map(|(key, _)| key).collect()
+}
+
 fn write_entries(record: &mut Value, entries: &Entries) {
     if entries.is_empty() {
         if let Some(fields) = record.as_object_mut() {
