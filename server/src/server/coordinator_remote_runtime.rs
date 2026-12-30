@@ -679,16 +679,7 @@ pub(super) fn recheck_cards(
     else {
         return Vec::new();
     };
-    let changed: Vec<RemoteThreadRecord> = threads
-        .into_iter()
-        .filter(|thread| {
-            let shown = crate::coordinators::remote_thread_card(&thread.key());
-            read_thread_wait(&computer, thread).is_some_and(|read| {
-                let shown = shown.as_ref().map(crate::coordinators::card_state);
-                shown.unwrap_or_default() != crate::coordinators::card_state(&read["card"])
-            })
-        })
-        .collect();
+    let changed = threads_with_changed_cards(&computer, threads);
     if changed.is_empty() {
         return Vec::new();
     }
@@ -696,6 +687,23 @@ pub(super) fn recheck_cards(
         return Vec::new();
     };
     tick_computer(state, memory, server_id, changed, now_ms())
+}
+
+/// Those of `threads` whose card on `computer` is not the one shown here.
+pub(super) fn threads_with_changed_cards(
+    computer: &ConnectedComputer,
+    threads: Vec<RemoteThreadRecord>,
+) -> Vec<RemoteThreadRecord> {
+    threads
+        .into_iter()
+        .filter(|thread| {
+            let shown = crate::coordinators::remote_thread_card(&thread.key());
+            read_thread_wait(computer, thread).is_some_and(|read| {
+                let shown = shown.as_ref().map(crate::coordinators::card_state);
+                shown.unwrap_or_default() != crate::coordinators::card_state(&read["card"])
+            })
+        })
+        .collect()
 }
 
 /// The thread's wait and card as its own computer reads them.
@@ -718,6 +726,7 @@ fn read_thread_wait(computer: &ConnectedComputer, thread: &RemoteThreadRecord) -
         crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
         params,
     )
+    .map(|read| crate::coordinators::with_own_key(&thread.key(), read))
 }
 
 pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value) -> Option<Value> {
