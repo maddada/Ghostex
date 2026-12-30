@@ -595,7 +595,7 @@ impl UpdatesTab {
             let checked = self.auto(item);
             let tooltip = matches!(item["kind"].as_str(), Some("app" | "machine")).then(|| {
                 SharedString::from(ghostex_i18n::tr(if item["endsSessions"] == true {
-                    "Installs Ghostex updates while you're away and nothing is working. Idle agents end, your chats stay."
+                    "Installs Ghostex updates while you're away, nothing is working, and no terminal is open. Idle agents end, your chats stay."
                 } else {
                     "Installs Ghostex updates while you're away and no agent is working."
                 }))

@@ -217,7 +217,7 @@ pub(super) fn dialog_update_section(
             )
             .children(auto.map(|switch| {
                 let copy = if view_text(&view, "platform") == Some("windows") {
-                    "Installs Ghostex updates on that computer by itself while you're away and nothing is working there. Idle agents end, their chats stay."
+                    "Installs Ghostex updates on that computer by itself while you're away, nothing is working, and no terminal is open there. Idle agents end, their chats stay."
                 } else {
                     "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart."
                 };

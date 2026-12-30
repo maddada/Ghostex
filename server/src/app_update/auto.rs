@@ -358,11 +358,10 @@ fn windows_session_holds_auto_update(session: &Value, now: &str) -> bool {
     {
         return true;
     }
-    session.get("kind").and_then(Value::as_str) == Some("terminal")
-        || session
-            .get("agentId")
-            .and_then(Value::as_str)
-            .is_none_or(|id| id.trim().is_empty() || id == "terminal")
+    session
+        .get("agentId")
+        .and_then(Value::as_str)
+        .is_none_or(|id| id.trim().is_empty() || id == "terminal")
 }
 
 /// A running session whose agent is working (on macOS/Linux/WSL one waiting on the user is not:
@@ -831,6 +830,15 @@ mod tests {
                 "agentActivity": { "activity": "idle", "lastChangedAt": now }
             }
         });
+        let imported_idle_agent = serde_json::json!({
+            "id": "S5",
+            "kind": "terminal",
+            "agentId": "claude",
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "agentActivity": { "activity": "idle", "lastChangedAt": now }
+            }
+        });
         let plain_terminal = serde_json::json!({
             "id": "T1",
             "kind": "terminal",
@@ -841,6 +849,10 @@ mod tests {
         assert!(windows_session_holds_auto_update(&waiting_agent, now));
         assert!(!windows_session_holds_auto_update(&finished_agent, now));
         assert!(!windows_session_holds_auto_update(&idle_agent, now));
+        assert!(!windows_session_holds_auto_update(
+            &imported_idle_agent,
+            now
+        ));
         assert!(windows_session_holds_auto_update(&plain_terminal, now));
     }
 }
