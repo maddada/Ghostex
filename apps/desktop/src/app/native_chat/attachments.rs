@@ -3,6 +3,75 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 
+/// Caps for remote chat attachments so dropping a multi-GB file or a whole repository cannot
+/// exhaust Desktop memory or tie up `background_executor` for hours of sequential RPCs.
+const MAX_REMOTE_ATTACHMENT_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_REMOTE_ATTACHMENT_FOLDER_FILES: usize = 200;
+const MAX_REMOTE_ATTACHMENT_FOLDER_BYTES: u64 = 100 * 1024 * 1024;
+
+struct FolderBudget {
+    files: usize,
+    bytes: u64,
+}
+
+impl FolderBudget {
+    fn reserve_file(&mut self, size: u64, root: &Path) -> Result<(), String> {
+        let next_files = self.files + 1;
+        if next_files > MAX_REMOTE_ATTACHMENT_FOLDER_FILES {
+            return Err(format!(
+                "Folder '{}' has more than {} files. Attach individual files or archive it first.",
+                root.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("folder"),
+                MAX_REMOTE_ATTACHMENT_FOLDER_FILES
+            ));
+        }
+        let next_bytes = self.bytes.saturating_add(size);
+        if next_bytes > MAX_REMOTE_ATTACHMENT_FOLDER_BYTES {
+            return Err(format!(
+                "Folder '{}' exceeds the {} MiB remote attachment limit. Attach smaller files or archive it first.",
+                root.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("folder"),
+                MAX_REMOTE_ATTACHMENT_FOLDER_BYTES / (1024 * 1024)
+            ));
+        }
+        self.files = next_files;
+        self.bytes = next_bytes;
+        Ok(())
+    }
+}
+
+fn check_file_size(path: &Path) -> Result<u64, String> {
+    let size = fs::metadata(path).map_err(|error| error.to_string())?.len();
+    if size > MAX_REMOTE_ATTACHMENT_FILE_BYTES {
+        return Err(format!(
+            "Attachment '{}' is too large ({:.1} MiB). Remote attachment limit is {} MiB.",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+            size as f64 / (1024.0 * 1024.0),
+            MAX_REMOTE_ATTACHMENT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(size)
+}
+
+fn measure_directory(root: &Path, path: &Path, budget: &mut FolderBudget) -> Result<(), String> {
+    for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            measure_directory(root, &entry.path(), budget)?;
+        } else if kind.is_file() {
+            let size = check_file_size(&entry.path())?;
+            budget.reserve_file(size, root)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn import_paths(
     remote: &Option<GpuiRemoteGxserverRequestTarget>,
     params: &Value,
@@ -23,13 +92,18 @@ pub(super) fn import_paths(
             .into_owned();
         let mut request = json!({"projectId":params["projectId"],"sessionId":params["sessionId"],"suggestedName":name});
         let saved = if path.is_dir() {
+            // Check file-count and total-byte caps before sending any remote RPCs so oversized
+            // folder drops fail immediately without leaving partial uploads on the remote machine.
+            let mut budget = FolderBudget { files: 0, bytes: 0 };
+            measure_directory(path, path, &mut budget)?;
             request["uploadId"] = format!(
                 "native-{}-{}",
                 std::process::id(),
                 gpui_remote_install_unique_id()
             )
             .into();
-            upload_directory(remote, path, path, &request)?
+            let mut upload_budget = FolderBudget { files: 0, bytes: 0 };
+            upload_directory(remote, path, path, &request, &mut upload_budget)?
         } else {
             upload_file(remote, path, &request)?
         };
@@ -56,8 +130,17 @@ fn upload_file(
     path: &Path,
     request: &Value,
 ) -> Result<String, String> {
+    check_file_size(path)?;
     let mut request = request.clone();
     let mut bytes = fs::read(path).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_REMOTE_ATTACHMENT_FILE_BYTES {
+        return Err(format!(
+            "Attachment '{}' is too large ({:.1} MiB). Remote attachment limit is {} MiB.",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+            bytes.len() as f64 / (1024.0 * 1024.0),
+            MAX_REMOTE_ATTACHMENT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     // Folder entries use the attachment endpoint even when their contents are images.
     let image = request.get("uploadId").is_none()
         && path
@@ -128,6 +211,7 @@ fn upload_directory(
     root: &Path,
     path: &Path,
     request: &Value,
+    budget: &mut FolderBudget,
 ) -> Result<String, String> {
     let mut directory = request.clone();
     directory["directory"] = true.into();
@@ -144,8 +228,10 @@ fn upload_directory(
             continue;
         }
         if kind.is_dir() {
-            upload_directory(remote, root, &entry.path(), request)?;
+            upload_directory(remote, root, &entry.path(), request, budget)?;
         } else if kind.is_file() {
+            let size = check_file_size(&entry.path())?;
+            budget.reserve_file(size, root)?;
             let mut file = request.clone();
             file["relativePath"] = entry
                 .path()
