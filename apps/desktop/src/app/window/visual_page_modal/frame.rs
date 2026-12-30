@@ -25,12 +25,14 @@ pub(crate) const MIN_SIZE: Size<Pixels> = Size {
 };
 
 /// A movable window's frame as last left: its top-left corner from the main window's, and its size.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Kept {
     x: f32,
     y: f32,
     width: f32,
     height: f32,
+    /// The screen these are in the points of (`screen_points`).
+    screen: Option<String>,
     /// The size button gave the window this frame, and the next one is worked out anew.
     fit: Option<KeptFit>,
 }
@@ -57,7 +59,8 @@ impl Kept {
     /// In the zoomed app's points; a frame is kept in the display's, so it stays put when the zoom
     /// changes.
     fn zoomed(self) -> Self {
-        let ours = |length: f32| crate::app::app_zoom::from_system_points(length.into());
+        let now = crate::app::window::screen_points::kept_on(self.screen.as_deref()).kept();
+        let ours = |length: f32| crate::app::app_zoom::from_system_points((length * now).into());
         Self {
             x: ours(self.x),
             y: ours(self.y),
@@ -96,13 +99,17 @@ impl FrameMemory {
             y: number("y")?,
             width: number("width")?,
             height: number("height")?,
+            screen: value
+                .get("screen")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
             fit: value.get("fit").and_then(KeptFit::read),
         })
     }
 
     fn kept(&self) -> Option<Kept> {
         let mut slot = self.slot.lock().ok()?;
-        *slot.get_or_insert_with(|| self.read())
+        slot.get_or_insert_with(|| self.read()).clone()
     }
 
     /// What the size button made of the last window, unless it was moved or resized by hand since.
@@ -120,11 +127,16 @@ impl FrameMemory {
     ) -> Bounds<Pixels> {
         let kept = self.kept().map(|kept| match self.keeps_size {
             true => kept.zoomed(),
-            false => Kept {
-                width: f32::from(default_size.width),
-                height: f32::from(default_size.height),
-                ..kept.zoomed()
-            },
+            false => {
+                // As large as it is anywhere, in the points of the screen it opens on.
+                let screen = kept.screen.as_deref();
+                let own = crate::app::window::screen_points::kept_on(screen).kept();
+                Kept {
+                    width: f32::from(default_size.width) * own,
+                    height: f32::from(default_size.height) * own,
+                    ..kept.zoomed()
+                }
+            }
         });
         place(main, default_size, kept, screens)
     }
@@ -143,28 +155,37 @@ impl FrameMemory {
     }
 
     fn keep_with(&self, main: Bounds<Pixels>, frame: Bounds<Pixels>, fit: Option<KeptFit>) -> bool {
-        let on_screen =
-            |length: Pixels| crate::app::app_zoom::system_points(length.into()).round() as f32;
+        let on = crate::app::window::screen_points::stands_on(frame);
+        let on_screen = |length: Pixels| {
+            (crate::app::app_zoom::system_points(length.into()) as f32 * on.to_keep()).round()
+        };
         let next = Kept {
             x: on_screen(frame.origin.x - main.origin.x),
             y: on_screen(frame.origin.y - main.origin.y),
             width: on_screen(frame.size.width),
             height: on_screen(frame.size.height),
+            screen: on.name,
             fit,
         };
         let Ok(mut slot) = self.slot.lock() else {
             return false;
         };
-        if *slot == Some(Some(next)) {
+        let next = Some(Some(next));
+        if *slot == next {
             return false;
         }
-        *slot = Some(Some(next));
+        *slot = next;
         true
     }
 
     /// Writes the kept frame to disk.
     pub(crate) fn save(&self) {
-        let Some(kept) = self.slot.lock().ok().and_then(|slot| slot.flatten()) else {
+        let Some(kept) = self
+            .slot
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone().flatten())
+        else {
             return;
         };
         let mut value = serde_json::json!({
@@ -173,6 +194,9 @@ impl FrameMemory {
             "width": kept.width,
             "height": kept.height,
         });
+        if let Some(screen) = kept.screen {
+            value["screen"] = screen.into();
+        }
         if let Some(fit) = kept.fit {
             value["fit"] = fit.written();
         }
@@ -201,11 +225,17 @@ impl Screens {
     /// `held_by_main` stays the main window's child window (`has_parent`) or that can be a window
     /// of its own on another display (one about to open).
     pub(crate) fn now(main: Bounds<Pixels>, held_by_main: bool, cx: &App) -> Self {
-        let frames: Vec<Bounds<Pixels>> = cx
+        let frames = cx
             .displays()
             .into_iter()
             .map(|display| crate::app::window::popup_frame::global_display_frames(&*display).1)
             .collect();
+        #[cfg(target_os = "linux")]
+        let frames = crate::app::window::screen_points::monitors()
+            .into_iter()
+            .map(|(_, monitor)| monitor)
+            .reduce(|all, monitor| all.union(&monitor))
+            .map_or(frames, |whole| vec![whole]);
         Self {
             separate_spaces: crate::app::ghostex_capture::platform::screens_have_separate_spaces(),
             held_by_main,
@@ -227,12 +257,6 @@ impl Screens {
             separate_spaces: false,
             held_by_main: false,
         }
-    }
-
-    /// A window of `size` centred on the main window, which is at `main`.
-    #[cfg(target_os = "linux")]
-    pub(super) fn over_main(&self, main: Bounds<Pixels>, size: Size<Pixels>) -> Bounds<Pixels> {
-        centred(main, size, self.home)
     }
 
     /// The displays a window at `frame` can be shown on.
@@ -466,9 +490,6 @@ pub(crate) fn keep_moved_frame<T: 'static>(
         // other move is.
         if let Some((native, to, scale)) = back {
             crate::app::ghostex_capture::platform::set_window_frame(native, to, scale);
-            #[cfg(target_os = "linux")]
-            super::window_fit::stand_on_its_screen(native, to.map(|side| side * scale), None, cx)
-                .await;
         }
         memory.save();
     }))
@@ -535,12 +556,13 @@ mod tests {
             y: 30.0,
             width: 700.0,
             height: 500.0,
+            screen: None,
             fit: None,
         };
         let frame = place(
             main_window(),
             size(px(800.0), px(600.0)),
-            Some(kept),
+            Some(kept.clone()),
             &screens(),
         );
         assert_eq!(frame.origin, point(px(140.0), px(80.0)));
@@ -558,6 +580,7 @@ mod tests {
             y: 0.0,
             width: 700.0,
             height: 500.0,
+            screen: None,
             fit: None,
         };
         let frame = place(
@@ -577,6 +600,7 @@ mod tests {
             y: 10.0,
             width: 50.0,
             height: 40.0,
+            screen: None,
             fit: None,
         };
         let frame = place(

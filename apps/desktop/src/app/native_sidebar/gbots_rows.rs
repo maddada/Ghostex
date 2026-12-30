@@ -41,16 +41,29 @@ pub(crate) struct GbotLook {
     pub(crate) next_run: Option<(String, String, String)>,
 }
 
-impl NativeSidebarGroup {
-    /// The GBot this group is the project of; `None` for every other group.
-    pub(crate) fn gbot(&self) -> Option<GbotLook> {
-        let gbot = self.project_context.as_ref()?.get("gbot")?;
+impl GbotLook {
+    /// From the project row itself, for a list that has no [`NativeSidebarGroup`] (Gx Air's).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn of(bot: &ghostex_gx_protocol::presentation::PresentationGbotsBot) -> Self {
+        Self::read(&serde_json::to_value(bot).unwrap_or_default())
+    }
+
+    /// The line under its name before it has said anything.
+    pub(crate) fn quiet_line(&self) -> String {
+        match () {
+            _ if self.paused => ghostex_i18n::tr("Paused").to_string(),
+            _ if !self.title.is_empty() => self.title.clone(),
+            _ => ghostex_i18n::tr("Say hi").to_string(),
+        }
+    }
+
+    fn read(gbot: &Value) -> Self {
         let text = |key: &str| gbot.get(key).and_then(Value::as_str).unwrap_or_default();
         let color = gpui::Rgba::try_from(text("colorHex"))
             .map(gpui::Hsla::from)
             .unwrap_or_else(|_| gpui::rgb(0x9fb0ff).into());
         let icon = text("icon");
-        Some(GbotLook {
+        Self {
             bot_id: text("id").to_string(),
             name: text("name").to_string(),
             title: text("title").to_string(),
@@ -91,7 +104,14 @@ impl NativeSidebarGroup {
                     field("schedule"),
                 ))
             }),
-        })
+        }
+    }
+}
+
+impl NativeSidebarGroup {
+    /// The GBot this group is the project of; `None` for every other group.
+    pub(crate) fn gbot(&self) -> Option<GbotLook> {
+        Some(GbotLook::read(self.project_context.as_ref()?.get("gbot")?))
     }
 
     /// The machine tab this group is on (`local` for this computer).
@@ -187,7 +207,7 @@ pub(super) fn gbots_command(op: &str, extra: Value) -> Value {
 }
 
 /// A bot row's menu (the sessions sidebar's menu builder draws it).
-pub(super) fn gbot_menu(look: &GbotLook, machine_id: &str) -> Value {
+pub(crate) fn gbot_menu(look: &GbotLook, machine_id: &str) -> Value {
     let target = json!({ "botId": look.bot_id, "name": look.name, "machineId": machine_id });
     let with = |extra: Value| {
         let mut target = target.clone();

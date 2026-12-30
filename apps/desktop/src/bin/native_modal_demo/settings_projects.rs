@@ -102,7 +102,7 @@ pub(super) fn projects(state: &str) -> Value {
         ],
         _ => vec![
             json!({ "name": "Infra Control Plane", "path": "/home/you/dev/platform/infra-control-plane", "projectId": "project-infra", "worktreeCommand": "pnpm install --frozen-lockfile" }),
-            json!({ "iconDataUrl": GHOSTEX_ICON, "name": "Ghostex", "path": "/home/you/dev/ghostex", "projectId": "project-ghostex", "worktreeCommand": ghostex_command, "workspaceId": "work" }),
+            json!({ "iconDataUrl": GHOSTEX_ICON, "name": "Ghostex", "path": "/home/you/dev/ghostex", "projectId": "project-ghostex", "worktreeCommand": ghostex_command, "workspaceId": "work", "cloudBox": { "provider": "instabox", "size": "8x16", "snapshotId": "gx_ready" } }),
             json!({ "name": "Customer Web", "path": "/home/you/dev/products/customer-web", "projectId": "project-web" }),
             json!({ "name": "Operations Dashboard", "path": "/home/you/dev/internal/operations-dashboard", "projectId": "project-ops", "worktreeCommand": "bun run setup", "docsDirectory": "~/Documents/ops" }),
             json!({ "name": "Tiny Boats", "path": "/home/you/dev/tiny-boats", "projectId": "project-boats" }),
@@ -196,7 +196,8 @@ fn cloud_boxes(state: &str, params: &Value) -> Result<Value, String> {
             { "snapshotId": "gx_ready", "provider": "instabox", "projectKey": "ghostex", "name": "ready-to-run", "isDefault": true, "status": "ready", "baseBranch": "main", "createdAt": "2026-12-21T09:00:00Z" },
             { "snapshotId": "gx_before", "provider": "instabox", "projectKey": "ghostex", "name": "Previous", "isDefault": false, "status": "ready", "baseBranch": "main", "createdAt": "2026-12-14T09:00:00Z", "expiresAt": "2027-01-04T09:00:00Z" }
         ] }),
-        Some("list") => json!({ "boxes": [] }),
+        Some("list" | "runs") => json!({ "boxes": [] }),
+        Some("agentLogins") => json!({ "logins": [] }),
         _ => return Err("Not in this preview.".to_string()),
     })
 }

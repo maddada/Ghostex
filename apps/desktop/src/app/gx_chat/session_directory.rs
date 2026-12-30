@@ -28,9 +28,9 @@ struct Published {
     /// Each machine's gxserver id, by that id: which machine a session pill's computer icon is
     /// read for (`computer_icon`).
     machines_by_server: std::collections::HashMap<String, String>,
-    /// The connected computers that have a Ghostex AI, by machine id, and what each one's wants
-    /// ([`ghostex_ai_computers`]).
-    ghostex_ai: Vec<(String, Option<TileStatus>)>,
+    /// The computers that have a Ghostex AI, by machine id, what each one's does and whether the
+    /// computer is offline ([`ghostex_ai_computers`]).
+    ghostex_ai: Vec<(String, Option<TileStatus>, bool)>,
     /// `ghostex_ai` moved since [`take_ghostex_ai_moved`] was last asked.
     ghostex_ai_moved: bool,
     /// Each machine's daemon revision, row count, name, whether it is connected and its gxserver id
@@ -149,13 +149,23 @@ pub(crate) fn worker_computer(
     }
 }
 
-/// A computer whose Ghostex AI can be opened.
+/// A computer that has a Ghostex AI.
 #[derive(Clone, Debug)]
 pub(crate) struct GhostexAiComputer {
     pub(crate) machine_id: String,
     pub(crate) name: String,
-    /// What it wants the user for (gx-core `ghostex_ai_status`).
-    pub(crate) status: Option<TileStatus>,
+    /// What it does (gx-core `ghostex_ai_activity`).
+    pub(crate) activity: Option<TileStatus>,
+    /// Its computer is not connected, so its Ghostex AI can't be opened now.
+    pub(crate) offline: bool,
+}
+
+impl GhostexAiComputer {
+    /// What it wants the user for, never its work (gx-core `ghostex_ai_status`).
+    pub(crate) fn status(&self) -> Option<TileStatus> {
+        self.activity
+            .filter(|status| *status != TileStatus::Working)
+    }
 }
 
 /// Whether what [`ghostex_ai_computers`] reads moved since this was last asked: the pills that draw
@@ -169,8 +179,8 @@ pub(crate) fn take_ghostex_ai_moved() -> bool {
         .is_some_and(|published| std::mem::take(&mut published.ghostex_ai_moved))
 }
 
-/// The computers whose Ghostex AI can be opened: what the where pill of a Ghostex AI chat switches
-/// between (native_chat/where_pill.rs). Empty with a single one.
+/// The computers that have a Ghostex AI, offline ones included: what the where pill of a Ghostex AI
+/// chat switches between (native_chat/where_pill.rs). Empty with a single one.
 pub(crate) fn ghostex_ai_computers() -> Vec<GhostexAiComputer> {
     let machines = PUBLISHED
         .lock()
@@ -180,11 +190,12 @@ pub(crate) fn ghostex_ai_computers() -> Vec<GhostexAiComputer> {
         .unwrap_or_default();
     let named: Vec<GhostexAiComputer> = machines
         .into_iter()
-        .filter_map(|(machine_id, status)| {
+        .filter_map(|(machine_id, activity, offline)| {
             listed_computer(&machine_id).map(|(_, name)| GhostexAiComputer {
                 machine_id,
                 name,
-                status,
+                activity,
+                offline,
             })
         })
         .collect();
@@ -352,10 +363,11 @@ pub(crate) fn publish(
             tabs.iter()
                 .any(|tab| tab.machine_id == id && tab.this_computer)
         });
-        if !offline && !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
+        if !listed_twice && loaded.projects().iter().any(|project| project.is_home) {
             ghostex_ai.push((
                 machine_key(machine).to_string(),
-                ghostex_gx_core::ghostex_ai_status(store, machine),
+                ghostex_gx_core::ghostex_ai_activity(store, machine).filter(|_| !offline),
+                offline,
             ));
         }
         sessions.extend(loaded.server_sessions().map(|session| {

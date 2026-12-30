@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghostex_islands_core::metrics::HEADER_H;
 use ghostex_islands_core::spring::Spring;
@@ -162,6 +162,8 @@ pub(crate) struct IslandsStage {
     on_screen: BTreeSet<ContentId>,
     /// The chats are kept from putting anything up while they slide.
     pub(super) hushed: bool,
+    /// The chats know that the overview shows pictures of them.
+    pub(super) pictured: bool,
     /// The islands move or something of them is held, so the app puts off what it can.
     pub(super) under_way: bool,
     /// The islands slide or change their size, so a terminal keeps the size it has.
@@ -229,6 +231,7 @@ impl IslandsStage {
             due: None,
             on_screen: BTreeSet::new(),
             hushed: false,
+            pictured: false,
             under_way: false,
             busy: Rc::default(),
             pictures: RefCell::default(),
@@ -646,6 +649,25 @@ impl IslandsStage {
         if std::mem::take(&mut self.changed) {
             cx.emit(StageChanged);
         }
+    }
+}
+
+impl IslandsStage {
+    /// Draws the strip again after `wait` although nothing moves, for its pictures, unless it will
+    /// be sooner already.
+    pub(super) fn draw_again_in(&self, wait: Duration, cx: &mut Context<Self>) {
+        let mut pictures = self.pictures.borrow_mut();
+        if pictures.again.is_some() {
+            return;
+        }
+        let timer = cx.background_executor().timer(wait);
+        pictures.again = Some(cx.spawn(async move |stage, cx| {
+            timer.await;
+            let _ = stage.update(cx, |stage, cx| {
+                stage.pictures.borrow_mut().again = None;
+                cx.notify();
+            });
+        }));
     }
 }
 

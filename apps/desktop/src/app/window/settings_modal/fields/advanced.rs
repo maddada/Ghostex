@@ -56,7 +56,9 @@ pub(crate) fn plain_fold_header<V: SettingsPage>(
         .child(
             h_flex()
                 .id(id)
-                .aria_label(SharedString::from(label.to_string()))
+                .aria_label(crate::app::window::native_modal_kit::tr_text(
+                    label.to_string(),
+                ))
                 .aria_expanded(open)
                 .accessibility_id(id)
                 .role(gpui::Role::Button)
@@ -71,7 +73,9 @@ pub(crate) fn plain_fold_header<V: SettingsPage>(
                         .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
-                        .child(SharedString::from(label.to_string())),
+                        .child(crate::app::window::native_modal_kit::tr_text(
+                            label.to_string(),
+                        )),
                 )
                 .child(settings_icon(
                     if open {
@@ -89,7 +93,9 @@ pub(crate) fn plain_fold_header<V: SettingsPage>(
                 .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(hsla(p.muted))
-                .child(SharedString::from(note.to_string()))
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    note.to_string(),
+                ))
         }))
         .into_any_element()
 }

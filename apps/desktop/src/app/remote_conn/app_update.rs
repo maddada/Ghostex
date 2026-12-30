@@ -552,8 +552,11 @@ impl GhostexGpuiApp {
         if installed {
             self.dispatch_gpui_app_modal_toast(
                 "success",
-                "Ghostex updated",
-                &format!("{name} now runs Ghostex {}.", version.unwrap_or_default()),
+                ghostex_i18n::tr("Ghostex updated"),
+                &ghostex_i18n::tr_args(
+                    "{name} now runs Ghostex {version}.",
+                    &[("name", &name), ("version", &version.unwrap_or_default())],
+                ),
                 cx,
             );
         } else if let Some(message) = result
@@ -567,8 +570,8 @@ impl GhostexGpuiApp {
         {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
-                "Update did not finish",
-                &format!("{name}: {message}"),
+                ghostex_i18n::tr("Update did not finish"),
+                &format!("{name}: {}", ghostex_i18n::tr_sent(message)),
                 cx,
             );
         }
@@ -713,7 +716,10 @@ pub(crate) fn remote_update_notice_button(
     let id = gpui_normalize_remote_machine_id(machine_id).unwrap_or_else(|| machine_id.to_string());
     let Some(update) = remote_app_update(&id) else {
         return RemoteUpdateNoticeButton {
-            action: Some((format!("Check {name} for updates"), "check")),
+            action: Some((
+                ghostex_i18n::tr_args("Check {name} for updates", &[("name", name)]),
+                "check",
+            )),
             busy: false,
             detail: None,
         };
@@ -732,8 +738,8 @@ pub(crate) fn remote_update_notice_button(
             _ => return None,
         };
         let label = match op {
-            "install" => format!("Update {name}"),
-            "check" => format!("Check {name} for updates"),
+            "install" => ghostex_i18n::tr_args("Update {name}", &[("name", name)]),
+            "check" => ghostex_i18n::tr_args("Check {name} for updates", &[("name", name)]),
             _ => "Try again".to_string(),
         };
         Some((label, op))
@@ -758,8 +764,13 @@ pub(crate) fn with_remote_update_action(
     let card = card.detail(button.detail);
     match button.action {
         Some((label, op)) => card.action(NoticeAction::primary(label, press(op)).busy(button.busy)),
-        None if button.busy => card
-            .action(NoticeAction::primary(format!("Updating {name}"), press("refresh")).busy(true)),
+        None if button.busy => card.action(
+            NoticeAction::primary(
+                ghostex_i18n::tr_args("Updating {name}", &[("name", name)]),
+                press("refresh"),
+            )
+            .busy(true),
+        ),
         None => card,
     }
 }

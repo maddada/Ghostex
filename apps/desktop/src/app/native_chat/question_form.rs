@@ -83,6 +83,9 @@ pub(super) struct FormParts {
     pub(super) buttons: Vec<AnyElement>,
 }
 
+/// What a question says while its answer waits in the chat box (gx-chat-core
+/// `questions/box_answers.rs`).
+pub(super) const IN_CHAT_BOX: &str = "In the chat box, not sent yet";
 /// The form's own notes box's hint; the phone (QuestionForm.tsx) says the same.
 const NOTES_PLACEHOLDER: &str = "Anything else? (optional)";
 
@@ -692,6 +695,7 @@ impl NativeChatView {
             "canceled" => "Canceled: it takes no answer.".to_string(),
             "withdrawn" => "Withdrawn: no answer needed.".to_string(),
             _ if !send_error.is_empty() => send_error.clone(),
+            _ if form["inBox"].is_string() => IN_CHAT_BOX.to_string(),
             // Nothing to say: the (i) icon holds the sentence about blank questions (`ask_info_hint`).
             _ => String::new(),
         };
@@ -706,6 +710,12 @@ impl NativeChatView {
             "queued" => "Queued".to_string(),
             "held" => "Sent".to_string(),
             _ => text(form, "submit"),
+        };
+        // Tapping an answer (Settings > Chat) set to the chat box: the button's words say so.
+        let send_tip = if form["toChatBox"] == true {
+            text(form, "submit")
+        } else {
+            "Send answers".to_string()
         };
         let status_slot = div()
             .flex_1()
@@ -730,7 +740,7 @@ impl NativeChatView {
                         SharedString::from(format!("question-form-send:{id}")),
                         send_label,
                         None,
-                        enabled.then(|| ("Send answers".to_string(), send_chord())),
+                        enabled.then(|| (send_tip.clone(), send_chord())),
                         json!({"type":"formSend","form":id}),
                         !can_send || self.form_images_pending(id),
                         p,

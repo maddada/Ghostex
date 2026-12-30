@@ -306,8 +306,8 @@ impl GhostexGpuiApp {
         }
         self.dispatch_gpui_workspace_action_toast(
             "info",
-            ghostex_i18n::tr("That is in Gx Max"),
-            ghostex_i18n::tr("To use it, pick Settings and more > Switch to Gx Max."),
+            ghostex_i18n::tr("That is in Sessions mode"),
+            ghostex_i18n::tr("To use it, pick Settings and more > Switch to Sessions mode."),
             cx,
         );
         true

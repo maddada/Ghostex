@@ -127,10 +127,25 @@ pub(crate) fn open_saved_workspace_windows(cx: &mut App) {
             Some((window_bounds, display_id)) => (window_bounds, Some(display_id)),
             None => (default_workspace_window_bounds(cx), None),
         };
+        // Asked before the window opens and changes the answer.
+        #[cfg(target_os = "linux")]
+        let in_use = (display_id.is_some() && matches!(window_bounds, WindowBounds::Windowed(_)))
+            .then(crate::linux_hyprland::usable_areas::workspace_in_use)
+            .flatten();
         let mut options = workspace_window_options(window_bounds, display_id, cx);
         options.focus = lead;
         let opened =
             open_workspace_window(options, WorkspaceWindowStart::Restore { slot, lead }, cx);
+        #[cfg(target_os = "linux")]
+        if let (Some(in_use), Ok(window)) = (in_use, &opened) {
+            let _ = window.update(cx, |_, window, _| {
+                crate::app::window::screen_points::return_to(
+                    window,
+                    window_bounds.get_bounds(),
+                    in_use,
+                )
+            });
+        }
         if lead {
             lead_window = Some(opened.expect("failed to open GPUI window"));
         }
@@ -229,6 +244,31 @@ fn cascaded_workspace_window_bounds(
     )
 }
 
+/// The second look at menus that stayed open while `window` lost the focus
+/// (`floating_reveal_took_focus_along`): with no window of Ghostex active by then, the user went to
+/// another app, and they close as they would have.
+#[cfg(target_os = "linux")]
+fn close_menus_unless_focus_returns(window: &Window, cx: &mut gpui::Context<GhostexGpuiApp>) {
+    let window = gpui::Window::window_handle(window);
+    cx.spawn(async move |app, cx| {
+        cx.background_executor()
+            .timer(crate::app::floating_reveal::model::FLOATING_REVEAL_FOCUS_RETURNS)
+            .await;
+        let _ = window.update(cx, |_, window, cx| {
+            if cx.active_window().is_some() {
+                return;
+            }
+            let _ = app.update(cx, |app, cx| {
+                if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    app.close_gpui_titlebar_popup(None, window, cx);
+                }
+                app.dismiss_native_sidebar_menu(cx);
+            });
+        });
+    })
+    .detach();
+}
+
 /// Opens one workspace window.
 pub(crate) fn open_workspace_window(
     options: WindowOptions,
@@ -248,6 +288,8 @@ pub(crate) fn open_workspace_window(
     CEF startup must run after GPUI completes the first frame because initializing native Chromium children during root construction can stall the GPUI launch path without producing helper processes. The first frame only installs the listener that starts CEF when a web view is shown, then explicitly refreshes the window so the sidebar and browser elements enter the normal GPUI layout pass.
     */
     cx.open_window(options, move |window, cx| {
+        // Capture places its button before the first frame.
+        crate::app::app_zoom::set_display_scale(window);
         if activate {
             window.activate_window();
         }
@@ -347,6 +389,7 @@ pub(crate) fn open_workspace_window(
                 app.start_gpui_spaceo_health_watch(cx);
                 // The last run's crash, if it crashed (crash_report_modal_lifecycle.rs).
                 app.offer_pending_crash_report(cx);
+                app.tell_downgrade_story(cx);
                 #[cfg(target_os = "linux")]
                 app.offer_interface_scale_reset_for_display_scale(cx);
             }
@@ -429,7 +472,14 @@ pub(crate) fn open_workspace_window(
                     // Keep the Resources popup open across brief OS focus shifts (such as Hyprland /
                     // macOS screenshot tools or inspecting a PID in a terminal); clicking back in
                     // the main Ghostex window or pressing Escape still closes it.
-                    if !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources) {
+                    let menus_stay = app.floating_reveal_took_focus_along();
+                    #[cfg(target_os = "linux")]
+                    if menus_stay {
+                        close_menus_unless_focus_returns(window, cx);
+                    }
+                    if !menus_stay
+                        && !app.titlebar_popup_menu_open(GpuiTitlebarPopupKind::Resources)
+                    {
                         app.close_gpui_titlebar_popup(None, window, cx);
                     }
                     // A sidebar tooltip and the Main Hub card beside the sidebar go with the
@@ -465,7 +515,9 @@ pub(crate) fn open_workspace_window(
                         app.dispatch_gpui_sidebar_dismiss_context_menus(cx);
                     }
                     #[cfg(not(target_os = "macos"))]
-                    app.dismiss_native_sidebar_menu(cx);
+                    if !menus_stay {
+                        app.dismiss_native_sidebar_menu(cx);
+                    }
                 } else {
                     #[cfg(target_os = "macos")]
                     let source_focus = app.source_workarea_cef_menu_passthrough_active;

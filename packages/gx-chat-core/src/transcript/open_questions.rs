@@ -315,18 +315,7 @@ pub fn asker_entries<'a>(
             }
             let text = prose_markdown(&message.blocks);
             let (envelopes, _) = crate::transcript::page_answers::split_all_page_answers(&text);
-            let user_envelopes: Vec<_> = envelopes
-                .iter()
-                .filter(|answers| !answers.outside)
-                .cloned()
-                .collect();
-            let said = if envelopes.is_empty() {
-                said_in(message)
-            } else if user_envelopes.is_empty() {
-                Vec::new()
-            } else {
-                tags_answered_in_envelopes(&user_envelopes)
-            };
+            let said = said_in(message);
             if !said.is_empty() {
                 found.push(Found::Said(said));
             }
@@ -535,13 +524,24 @@ pub fn said_in(message: &ChatMessage) -> Vec<String> {
         return Vec::new();
     }
     let text = prose_markdown(&message.blocks);
-    let (envelopes, _) = crate::transcript::page_answers::split_all_page_answers(&text);
+    let (envelopes, around) = crate::transcript::page_answers::split_all_page_answers(&text);
     if !envelopes.is_empty() {
+        let all = envelopes.len();
         let user_envelopes: Vec<_> = envelopes
             .into_iter()
             .filter(|answers| !answers.outside)
             .collect();
-        return tags_answered_in_envelopes(&user_envelopes);
+        let mut tags = tags_answered_in_envelopes(&user_envelopes);
+        // Answers collected in the chat box go with a card's in one message, as pills under it
+        // (`questions/box_answers.rs`). Not when another agent passes such a message on.
+        if user_envelopes.len() == all
+            && crate::transcript::agent_message::parse_inter_agent_message(&text).is_none()
+        {
+            tags.extend(crate::questions::answer_pills::answered_tags(&around));
+            tags.sort();
+            tags.dedup();
+        }
+        return tags;
     }
     if !text.bytes().any(|byte| byte.is_ascii_digit())
         || text.trim_start().starts_with('<')
@@ -1556,6 +1556,22 @@ mod tests {
 
     fn user(id: &str, text: &str) -> crate::state::ChatRow {
         std::sync::Arc::new(user_message(id, text))
+    }
+
+    /// Collected in the chat box, a card's answers and tapped ones go in one message: the pills
+    /// under the card's answers must not stay open. A visitor's answers never answer for the reader.
+    #[test]
+    fn pills_under_a_cards_answers_answer_their_questions_too() {
+        const PAGE: &str = "0123456789abcdef0123456789abcdef";
+        let pills = "[Which side?](answering:Q1) Left\n[Merge it?](answering:Q2) Not yet";
+        let card = |by: &str| {
+            format!("<ghostex-page-answers page=\"{PAGE}\"{by} title=\"Launch\">\n{{\"Q3\": \"B\"}}\n</ghostex-page-answers>\n{pills}")
+        };
+        assert_eq!(said_in(&user_message("u1", &card(""))), ["Q1", "Q2", "Q3"]);
+        let visitor = card(" outside=\"true\" by=\"Sam\"");
+        let (read, _) = crate::transcript::page_answers::split_all_page_answers(&visitor);
+        assert!(read[0].outside);
+        assert!(said_in(&user_message("u2", &visitor)).is_empty());
     }
 
     /// A question answered in the reader's own words after it was asked is answered everywhere the

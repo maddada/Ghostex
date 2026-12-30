@@ -51,7 +51,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
-            self.client.read(cx).busy,
+            self.client.read(cx).off(cx),
             None,
             move |page: &mut Self, _, cx| page.start_reconnect(&login, cx),
             cx,
@@ -94,10 +94,10 @@ impl AccountsTab {
                 p,
                 None,
                 None,
-                "ChatGPT website",
+                ghostex_i18n::tr("ChatGPT website"),
                 Some(
                     div()
-                        .child("Its own sign-in, separate from this one")
+                        .child(ghostex_i18n::tr("Its own sign-in, separate from this one"))
                         .into_any_element(),
                 ),
                 Some(open),
@@ -121,7 +121,10 @@ impl AccountsTab {
         let detail = match &signin {
             Some(Some(email)) => {
                 let email = super::widgets::account_text(email, self.hide_emails(cx));
-                format!("Signed in as {email}. Its cloud chats open here.")
+                ghostex_i18n::tr_args(
+                    "Signed in as {email}. Its cloud chats open here.",
+                    &[("email", &email)],
+                )
             }
             Some(None) => "Not signed in. Needed for its cloud chats.".to_string(),
             None => "Not checked yet. Needed for its cloud chats.".to_string(),
@@ -179,8 +182,12 @@ impl AccountsTab {
             p,
             None,
             None,
-            "claude.ai website",
-            Some(div().child(detail).into_any_element()),
+            ghostex_i18n::tr("claude.ai website"),
+            Some(
+                div()
+                    .child(crate::app::window::native_modal_kit::tr_text(detail))
+                    .into_any_element(),
+            ),
             Some(
                 h_flex()
                     .gap(px(8.0))

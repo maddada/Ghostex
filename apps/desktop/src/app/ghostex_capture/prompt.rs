@@ -173,10 +173,13 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
             let owner = app.clone();
+            let on_close = app.clone();
             let slot: std::rc::Rc<std::cell::RefCell<Option<Entity<PromptView>>>> =
                 Default::default();
             let slot_in = slot.clone();
             let (bounds, display_id) = crate::app::window::popup_frame::place_global(frame, cx);
+            #[cfg(target_os = "linux")]
+            let in_use = crate::linux_hyprland::usable_areas::workspace_in_use();
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -202,6 +205,18 @@ impl GhostexGpuiApp {
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(14.0), false);
                     crate::app::window::window_name::name_window(window, "Prompt", cx);
+                    // Closed with the window manager's own key, the box still counted as open and
+                    // never opened again.
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let Some(app) = on_close.upgrade() else {
+                            return true;
+                        };
+                        // Once this window can be asked for its place and draft again.
+                        cx.defer(move |cx| {
+                            app.update(cx, |app, cx| app.close_ghostex_capture_prompt(cx));
+                        });
+                        false
+                    });
                     let view = cx.new(|cx| PromptView::new(owner, draft, window, cx));
                     view.update(cx, |view, cx| view.focus_input(window, cx));
                     *slot_in.borrow_mut() = Some(view.clone());
@@ -221,6 +236,10 @@ impl GhostexGpuiApp {
             };
             let found = handle
                 .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    if let Some(in_use) = in_use {
+                        crate::app::window::screen_points::return_to(window, frame, in_use);
+                    }
                     let native = crate::app::helpers::cef_parent_native_view(window)
                         .ok()
                         .map(|view| view as usize);
@@ -233,6 +252,13 @@ impl GhostexGpuiApp {
             };
             if let Some(native) = native {
                 platform::prepare_floating_window(native, true);
+                #[cfg(target_os = "linux")]
+                crate::app::window::screen_points::leave_room_for_shadow(
+                    handle.into(),
+                    native,
+                    frame,
+                    cx,
+                );
             }
             app.update(cx, |app, cx| {
                 app.ghostex_capture.prompt.opening = false;
@@ -317,7 +343,7 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(native) = window.native {
-            platform::set_window_frame(native, frame, window.scale);
+            platform::set_shown_frame(native, frame, window.scale);
         }
         let handle = window.handle;
         App::defer(cx, move |cx| {
@@ -351,7 +377,7 @@ impl GhostexGpuiApp {
         if let Some(window) = self.ghostex_capture.prompt.window.as_mut()
             && let Some(native) = window.native
         {
-            platform::set_window_frame(native, window.frame, window.scale);
+            platform::set_shown_frame(native, window.frame, window.scale);
             platform::show_window(native, std::mem::take(&mut window.had_keyboard));
         }
     }

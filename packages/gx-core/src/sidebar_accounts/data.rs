@@ -59,6 +59,9 @@ pub struct AgentAccount {
     /// The user turned the account off in Settings > Accounts: it stays saved but no menu offers
     /// it (gxserver's `CDXC:AgentProviders 2026-10-14` on `SavedAccount::user_disabled`).
     pub user_disabled: bool,
+    /// gxserver would refuse to move the asking chat here, because one of the two accounts keeps
+    /// its chats apart (`switchRefusal`, server/src/accounts/apart.rs).
+    pub refuses_chat: bool,
     pub status: Option<String>,
     pub usage: Vec<AccountUsageWindow>,
     pub reset_credits: Option<ResetCredits>,
@@ -239,6 +242,7 @@ fn account(value: &Value) -> Option<AgentAccount> {
         email: optional_text(object.get("email"))?,
         registered: truthy(object.get("registered")),
         user_disabled: truthy(object.get("userDisabled")),
+        refuses_chat: truthy(object.get("switchRefusal")),
         status: optional_text(object.get("status"))?,
         usage,
         reset_credits,
@@ -274,6 +278,9 @@ fn account_json(account: &AgentAccount) -> Value {
     object.insert("registered".to_string(), Value::Bool(account.registered));
     if account.user_disabled {
         object.insert("userDisabled".to_string(), Value::Bool(true));
+    }
+    if account.refuses_chat {
+        object.insert("switchRefusal".to_string(), Value::Bool(true));
     }
     put_text(&mut object, "status", &account.status);
     object.insert(

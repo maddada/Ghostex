@@ -759,6 +759,9 @@ fn settings_moved(
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
         || settings
+            .answer_tap_in_chat
+            .is_some_and(|enabled| enabled != state.core.answer_tap_in_chat)
+        || settings
             .model_picks_session_only
             .is_some_and(|enabled| enabled != state.core.model_picks_session_only)
         || settings
@@ -1462,6 +1465,7 @@ fn effect_name(effect: &Effect) -> &'static str {
         Effect::SetTimer { .. } => "setTimer",
         Effect::SetComposerText { .. } => "setComposerText",
         Effect::ClearComposerIfUnchanged { .. } => "clearComposerIfUnchanged",
+        Effect::SwapComposerText { .. } => "swapComposerText",
         Effect::Open(_) => "open",
         Effect::Copy { .. } => "copy",
         Effect::Toast { .. } => "toast",

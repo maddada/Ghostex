@@ -121,6 +121,17 @@ pub(super) fn route(effect: Effect) -> Routed {
                 params,
             }))
         }
+        Effect::SwapComposerText { expected, content } => {
+            let mut params = Map::new();
+            params.insert("expected".into(), Value::String(expected));
+            params.insert("content".into(), Value::String(content));
+            Routed::Renderer(Box::new(HostRequest {
+                id: None,
+                kind: RequestKind::ComposerSwapExpected,
+                method: String::new(),
+                params,
+            }))
+        }
         Effect::Open(OpenTarget::Url { url, external }) => {
             let mut params = Map::new();
             params.insert("url".into(), Value::String(url));
