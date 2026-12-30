@@ -4,8 +4,8 @@
 //! SEE-ALSO: apps/mobile/app/src/chat/native/composer/AccountBar.tsx (the phone's).
 
 use super::{
-    appearance::ChatAppearance, option_menu::MenuSide, option_pills::agent_accent,
-    state::NativeChatView,
+    appearance::ChatAppearance, mode_section::mode_color, option_menu::MenuSide,
+    option_pills::agent_accent, state::NativeChatView,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::native_sidebar::{status::corner_dot, tooltips::compact_card_tooltip};
@@ -113,11 +113,10 @@ impl NativeChatView {
         }
         let bar = &values["accountBar"];
         let scale = appearance.scale;
-        let ink = match (bar["tone"].as_str(), appearance.light) {
-            (Some("full"), false) => rgb(0xef4444).into(),
-            (Some("full"), true) => rgb(0xdc2626).into(),
-            (Some("warn"), false) => rgb(0xfacc15).into(),
-            (Some("warn"), true) => rgb(0xca8a04).into(),
+        // CDXC:AgentProviders 2026-12-30 DECISION: User: "make the colors for yellow and red for the indicator line below the account icon in the chat box that we just added more faint please i dont want strong color (color should be like the one we have for skip permissions (red) and auto mode (yellow)". The bar takes the permission modes' own colours, not a copy of them.
+        let ink = match bar["tone"].as_str() {
+            Some("full") => mode_color("bypass", appearance.light).into(),
+            Some("warn") => mode_color("auto", appearance.light).into(),
             _ => appearance.muted,
         };
         let title = bar["title"].as_str().unwrap_or("Accounts").to_owned();
