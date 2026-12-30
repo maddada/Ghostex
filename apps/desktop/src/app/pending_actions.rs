@@ -663,8 +663,10 @@ fn drop_copy(action: PendingAction, show: Option<Rc<dyn Fn(&mut App)>>, cx: &mut
                 if status.is_some() {
                     if answer["sent"] == true {
                         cx.update(|cx| {
+                            // Cards left open by an earlier Send do not keep a page that is changed now.
                             let settled = PageActionPhase::Settled {
-                                left_open: answer["leftOpen"] == true,
+                                left_open: action.kind != PendingActionKind::PageChange
+                                    && answer["leftOpen"] == true,
                             };
                             notify_chats_for_page_action(&action, settled, cx);
                             too_late(cx);
