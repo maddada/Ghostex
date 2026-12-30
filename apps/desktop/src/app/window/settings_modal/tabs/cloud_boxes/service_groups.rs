@@ -9,8 +9,8 @@ use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::last_answers::{ASLEEP_BOXES, AWAKE_BOXES};
 use super::model::status_summary;
+use super::shape::provider_on;
 use crate::app::window::native_modal_kit::tr_text;
-use ghostex_gx_protocol::cloud_box::CloudProviderConnectionState;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Hsla, IntoElement as _, ParentElement as _,
     SharedString, Styled as _, div,
@@ -32,19 +32,7 @@ impl CloudBoxesTab {
             let summary = status_summary(Some(self.status.as_ref()?));
             return Some(summary.supported && summary.installed == Some(true));
         }
-        let provider = self.cloud.provider(id)?;
-        if id == "local" {
-            if provider.available {
-                return Some(true);
-            }
-            // It has no sign-in: a box made with it says it was in use.
-            let boxes = self.cloud.boxes.as_ref()?;
-            return Some(boxes.iter().any(|b| b.provider.as_str() == id));
-        }
-        Some(!matches!(
-            provider.state,
-            CloudProviderConnectionState::NotConnected | CloudProviderConnectionState::Connecting
-        ))
+        provider_on(self.cloud.provider(id)?, self.cloud.boxes.as_deref())
     }
 
     /// Whether nothing is set up and there is no box: the page then says what boxes are for and

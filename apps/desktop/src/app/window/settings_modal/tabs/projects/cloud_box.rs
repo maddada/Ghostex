@@ -15,6 +15,9 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
 use super::items::ProjectItem;
+use super::shape::{
+    NO_BOX_ROWS, ROWS_WITH_ONE_SNAPSHOT, card_rows, rows_key, something_picked, usual_rows,
+};
 use super::value_row::{
     EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action, row_button,
     save_button, to_come, value_row, value_row_to_come,
@@ -38,10 +41,6 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Saving a snapshot asks the provider to start it; deleting one waits for the provider.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(90);
 const SAVE_FAILED: &str = "Couldn't save the cloud box settings";
-/// The rows of the group's card: one for a project without a cloud box, else the service, the
-/// snapshots (or the row that says there are none) and the files.
-const NO_BOX_ROWS: usize = 1;
-const ROWS_WITH_ONE_SNAPSHOT: usize = 3;
 
 #[derive(Clone, Default)]
 pub(super) struct ProjectCloudBoxState {
@@ -86,10 +85,7 @@ impl ProjectCloudBoxState {
 
     /// No service is connected and nothing was picked for the project: one row says so.
     fn no_box_yet(&self, settings: &ProjectCloudBoxSettings) -> bool {
-        settings.provider.is_none()
-            && settings.size.is_none()
-            && settings.secrets.files.is_empty()
-            && settings.secrets.vars.is_empty()
+        !something_picked(settings)
             && self.snapshots.as_ref().is_none_or(Vec::is_empty)
             && self.connected_services().next().is_none()
     }
@@ -106,7 +102,7 @@ impl ProjectCloudBoxState {
         if self.no_box_yet(settings) {
             return Some(NO_BOX_ROWS);
         }
-        Some(ROWS_WITH_ONE_SNAPSHOT - 1 + snapshots.max(1))
+        Some(card_rows(snapshots))
     }
 
     /// What of this project couldn't be read and isn't known from before, in words, and why.
@@ -213,11 +209,6 @@ fn drawn_of(provider: &CloudProvider) -> CloudProvider {
 
 fn known_key(project_id: &str) -> String {
     format!("cloudBox:{project_id}")
-}
-
-/// The card's name for `SettingsStore::skeleton_rows`.
-fn rows_key(project_id: &str) -> String {
-    format!("projects/cloudBox/{project_id}")
 }
 
 /// The files ticked for a box, until the row is saved.
@@ -584,13 +575,7 @@ impl ProjectsTab {
     /// connected in Settings > Cloud Boxes make of a project without a snapshot.
     fn cloud_box_rows_to_come(&self, project_id: &str, cx: &App) -> usize {
         let store = self.store.read(cx);
-        let connected = (store.cloud_services_on())
-            .is_some_and(|on| on.iter().any(|service| service != "agentbox"));
-        let guess = if connected {
-            ROWS_WITH_ONE_SNAPSHOT
-        } else {
-            NO_BOX_ROWS
-        };
+        let guess = usual_rows(store.cloud_services_on().unwrap_or_default());
         store.skeleton_rows(&rows_key(project_id), guess)
     }
 

@@ -198,6 +198,17 @@ pub(crate) fn resolve(
         .map_err(|error| error.message().to_string())
 }
 
+/// How many rows Settings > Secrets has, and nothing about whose accounts they are. The desktop asks
+/// it by itself before the page was ever opened, so it only reads the list and looks for `op`: a Mac
+/// may ask the user something as soon as `op` runs.
+pub(crate) fn shape(paths: &GxserverPaths) -> Value {
+    json!({
+        "ok": true,
+        "accounts": list(paths).len(),
+        "onePasswordCliInstalled": one_password::op_path().is_some(),
+    })
+}
+
 /// What Settings shows for each provider: the entry, plus whether `op` is installed and signed in
 /// to its account on this computer (no unlock needed to tell).
 pub(crate) fn read_for_settings(paths: &GxserverPaths) -> Value {

@@ -54,7 +54,7 @@ use std::time::Duration;
 const ANSWERS: &str = "media-gen";
 /// How many cards the page had the last time: which of its two pages it was, before the first
 /// answer (`SettingsStore::skeleton_rows`).
-const CARDS: &str = "mediaGen/cards";
+pub(crate) const CARDS: &str = "mediaGen/cards";
 /// The start page's, and the usual page's.
 const START_CARDS: usize = 3;
 const USUAL_CARDS: usize = 6;
@@ -69,6 +69,35 @@ const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// The plans' CLIs are started to ask whether they are signed in.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(45);
 const SAVE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// What says how long the page is before anyone opens it. Unlike `/api/readMediaGen` it opens no
+/// saved key, which can bring up a Keychain question on a Mac; a gxserver without it refuses it.
+pub(crate) const SHAPE_ENDPOINT: &str = "/api/readMediaGenShape";
+
+/// What [`MediaGenTab::likely`] needs of an answer of `/api/readMediaGen` or [`SHAPE_ENDPOINT`], for
+/// `remember_rows`: nothing when it says too little.
+pub(crate) fn rows_of(answer: &Value) -> Vec<(&'static str, usize)> {
+    serde_json::from_value::<Snapshot>(answer.clone())
+        .map(|media| parts_of(&media))
+        .unwrap_or_default()
+}
+
+fn parts_of(media: &Snapshot) -> Vec<(&'static str, usize)> {
+    // The computer with the keys can't be reached, so only its picker is known.
+    if media.paused {
+        return Vec::new();
+    }
+    let cards = if media.starts_empty() {
+        START_CARDS
+    } else {
+        USUAL_CARDS
+    };
+    vec![
+        (CARDS, cards),
+        (KEYS, media.keys()),
+        (COMPUTER_ROW, usize::from(media.computers().is_some())),
+    ]
+}
 
 pub(crate) fn media_gen_tab_view(
     store: &Entity<SettingsStore>,
@@ -393,20 +422,10 @@ impl MediaGenTab {
 
     /// Keeps what [`Self::likely`] needs the next time: only how many there are.
     fn remember_parts(&self, media: &Snapshot, cx: &mut Context<Self>) {
-        if media.paused {
-            return;
-        }
-        let cards = if media.starts_empty() {
-            START_CARDS
-        } else {
-            USUAL_CARDS
-        };
-        let computer = usize::from(media.computers().is_some());
-        let keys = media.keys();
         self.store.update(cx, |store, cx| {
-            store.remember_rows(CARDS, cards, cx);
-            store.remember_rows(KEYS, keys, cx);
-            store.remember_rows(COMPUTER_ROW, computer, cx);
+            for (list, rows) in parts_of(media) {
+                store.remember_rows(list, rows, cx);
+            }
         });
     }
 

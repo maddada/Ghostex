@@ -16,11 +16,11 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{module, settings_catalog};
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, Off, ROW_PADDING_X, RowCardTone, RowSpec,
-    SettingsPage, Wait, card_inset, hold_link, keep_answer, last_answer, reset_key, row_card,
-    say_unread, segmented_field, setting_row, settings_button, settings_list_item,
-    settings_note_row, settings_section, settings_text_input, skeleton_item, switch_control,
-    unread_line, unseen, waiting_bar, with_row_card,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowCardTone, RowSpec, SettingsPage, Wait,
+    card_inset, hold_link, keep_answer, last_answer, reset_key, row_card, say_unread,
+    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
+    settings_section, settings_section_unread, settings_text_input, skeleton, skeleton_item,
+    switch_control, unread_line, waiting_bar, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -85,6 +85,8 @@ struct Setup {
     app_confirmed: bool,
     brief_seen: bool,
     test_arrived: Option<bool>,
+    /// The likely answer, before the real one: what it says is drawn as a skeleton.
+    coming: bool,
 }
 
 impl Setup {
@@ -99,6 +101,7 @@ impl Setup {
             app_confirmed: answer["appConfirmedAt"].as_i64().is_some(),
             brief_seen: answer["briefSeenAt"].as_i64().is_some(),
             test_arrived: answer["testArrived"].as_bool(),
+            coming: false,
         }
     }
 
@@ -806,12 +809,19 @@ impl GrokBotTab {
                 ),
             ),
         };
+        let coming = |width: f32| Some(waiting_bar(p, width, DETAIL_LINE).into_any_element());
+        let (detail, controls) = if setup.coming {
+            let controls = controls.map(|controls| skeleton(p, controls).into_any_element());
+            (coming(440.0), controls)
+        } else {
+            (Self::detail(detail), controls)
+        };
         rows.push(settings_list_item(
             p,
             Some(status),
             None,
             "1. Grok Bot desktop app",
-            Self::detail(detail),
+            detail,
             controls,
         ));
 
@@ -827,7 +837,11 @@ impl GrokBotTab {
                 Some(ListItemStatus::Success),
                 None,
                 "2. Add the Ghostex bot",
-                Self::detail("The bot reached this computer"),
+                if setup.coming {
+                    coming(170.0)
+                } else {
+                    Self::detail("The bot reached this computer")
+                },
                 None,
             ));
         } else {
@@ -885,7 +899,11 @@ impl GrokBotTab {
                 Some(ListItemStatus::Neutral),
                 None,
                 "2. Add the Ghostex bot",
-                Self::detail("Waiting for the bot's first command…"),
+                if setup.coming {
+                    coming(170.0)
+                } else {
+                    Self::detail("Waiting for the bot's first command…")
+                },
                 None,
             ));
             rows.push(card_inset(
@@ -1232,8 +1250,9 @@ impl GrokBotTab {
         });
     }
 
-    /// Skeletons of the rows that stood there the last time, and else of a new computer's
-    /// checklist. The answer: whether they are the Connected view's.
+    /// The rows that stood there the last time, and else a new computer's checklist: what is the same
+    /// for every answer stands already, the rest is a skeleton. Also says whether they are the
+    /// Connected view's.
     fn coming_rows(
         &mut self,
         p: &SettingsPalette,
@@ -1246,39 +1265,16 @@ impl GrokBotTab {
         let all_steps = store.skeleton_rows(STEP_ROWS, ALL_STEP_ROWS) >= ALL_STEP_ROWS;
         let mut likely = Setup::from_answer(&json!({ "connected": connected, "app": "missing" }));
         likely.brief_seen = !all_steps;
-        // Under a step's own row its form stands in a card.
-        let (rows, cards): (_, &[usize]) = if connected {
-            (self.connected_rows(p, &likely, window, cx), &[])
-        } else {
-            let cards: &[usize] = if all_steps { &[2, 4] } else { &[3] };
-            (self.checklist(p, &likely, window, cx), cards)
-        };
-        let rows = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| {
-                if !cards.contains(&index) {
-                    let (dot, control) = (!connected || index == 0, connected || index == 0);
-                    return skeleton_item(p, index, dot, control, row).into_any_element();
-                }
-                let line = |width| waiting_bar(p, width, 24.0);
-                let lines = v_flex()
-                    .absolute()
-                    .inset_0()
-                    .px(px(ROW_PADDING_X))
-                    .gap(px(8.0))
-                    .child(line(420.0))
-                    .child(line(520.0))
-                    .child(line(280.0));
-                div()
-                    .relative()
-                    .w_full()
-                    .child(unseen(row))
-                    .child(lines)
-                    .into_any_element()
-            })
-            .collect();
-        (connected, rows)
+        likely.coming = true;
+        if !connected {
+            return (false, self.checklist(p, &likely, window, cx));
+        }
+        let mut rows = self.connected_rows(p, &likely, window, cx).into_iter();
+        // Only the answer says that it is connected, and what was sent.
+        let state = rows
+            .next()
+            .map(|row| skeleton_item(p, 0, true, true, row).into_any_element());
+        (true, state.into_iter().chain(rows).collect())
     }
 }
 
@@ -1334,15 +1330,20 @@ impl Render for GrokBotTab {
             let mut rows = Vec::new();
             let mut title = "Set up";
             let mut description: Option<SharedString> = None;
+            let mut coming_line = None;
+            let step_line = |step: usize| -> SharedString {
+                ghostex_i18n::tr_args("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.", &[("step", &step.to_string())]).into()
+            };
             match &setup {
                 None => {
                     let connected;
                     (connected, rows) = self.coming_rows(&p, window, cx);
                     if connected {
                         title = "Connection";
-                    } else {
-                        // Only the line's room: which step it is comes with the answer.
-                        description = Some("\u{a0}".into());
+                    } else if !p.narrow {
+                        // Which step it is comes with the answer.
+                        description = Some(step_line(1));
+                        coming_line = Some(waiting_bar(&p, 400.0, 18.85).into_any_element());
                     }
                 }
                 Some(setup)
@@ -1368,7 +1369,7 @@ impl Render for GrokBotTab {
                     } else {
                         3
                     };
-                    description = Some(ghostex_i18n::tr_args("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.", &[("step", &step.to_string())]).into());
+                    description = Some(step_line(step));
                     rows = self.checklist(&p, setup, window, cx);
                     self.remember_rows(0, rows.len(), cx);
                 }
@@ -1390,7 +1391,10 @@ impl Render for GrokBotTab {
                 ]
                 .iter()
                 .any(|key| search.row_visible("setup", key));
-            if shown && let Some(section) = settings_section(&p, title, description, None, rows) {
+            if shown
+                && let Some(section) =
+                    settings_section_unread(&p, title, description, coming_line, None, rows)
+            {
                 blocks.push(PageBlock::section(section_id, section));
             }
             if search.row_visible("notes", SENDS_KEY) {

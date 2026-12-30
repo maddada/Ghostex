@@ -419,6 +419,51 @@ fn a_first_visit_waits_in_the_shape_of_the_last_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_shape_is_known_before_the_page_was_ever_opened(cx: &mut TestAppContext) {
+    let providers = json!({ "providers": [
+        { "id": "instabox", "state": "connected", "accountEmail": "sam@example.com" },
+        { "id": "boat", "state": "notConnected" },
+    ] });
+    let list = json!({ "boxes": [
+        { "boxId": "gx_one", "provider": "instabox", "name": "box-one", "state": "stopped" },
+    ] });
+    let runs = json!({ "boxes": [
+        { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+    ] });
+    let logins = json!({ "logins": [
+        { "accountId": "main", "agent": "claude", "state": "off" },
+        { "accountId": "work", "agent": "codex", "state": "off" },
+    ] });
+    assert_eq!(shape_of(&Value::Null, &list, &runs, &logins), None);
+    let shape = shape_of(&providers, &list, &runs, &logins).expect("all four answered");
+    let known = CloudBoxesShape {
+        services_on: vec!["instabox".to_string()],
+        rows: vec![
+            (last_answers::AWAKE_BOXES, 1),
+            (last_answers::ASLEEP_BOXES, 1),
+            (last_answers::ACCOUNTS, 2),
+        ],
+    };
+    assert_eq!(shape, known);
+
+    let (store, _host) = settings(cx);
+    let cx = cx.add_empty_window();
+    store.update(cx, |store, cx| {
+        for (list, rows) in &shape.rows {
+            store.remember_rows(list, *rows, cx);
+        }
+        let on: Vec<&str> = shape.services_on.iter().map(String::as_str).collect();
+        store.set_cloud_services_on(&on, cx);
+    });
+    let page = open(&store, cx);
+    page.update(cx, |page, cx| {
+        assert!(!page.first_visit(cx));
+        assert!(page.was_on("instabox", cx) && !page.was_on("boat", cx));
+        assert_eq!(page.rows_to_come(last_answers::ACCOUNTS, 9, cx), 2);
+    });
+}
+
+#[gpui::test]
 fn how_long_the_lists_are_is_remembered(cx: &mut TestAppContext) {
     let (store, host) = settings(cx);
     let cx = cx.add_empty_window();

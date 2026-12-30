@@ -50,3 +50,27 @@ fn the_page_begins_as_it_was_the_last_time(cx: &mut TestAppContext) {
     let page = open(&store, cx);
     assert_eq!(to_come(&page, cx), (0, NO_CLI));
 }
+
+#[gpui::test]
+fn the_shape_alone_gives_the_rows_of_the_first_visit(cx: &mut TestAppContext) {
+    let (store, _host) = settings(cx);
+    let cx = cx.add_empty_window();
+    assert_eq!(shape(&Value::Null), None);
+    for (accounts, installed, notice) in [
+        (2, true, NO_NOTICE),
+        (0, true, NO_ACCOUNT),
+        (0, false, NO_CLI),
+        (1, false, NO_CLI),
+    ] {
+        let answer = json!({ "accounts": accounts, "onePasswordCliInstalled": installed });
+        cx.update(|_, cx| {
+            store.update(cx, |store, cx| {
+                for (list, rows) in shape(&answer).expect("both are known") {
+                    store.remember_rows(list, rows, cx);
+                }
+            })
+        });
+        let page = open(&store, cx);
+        assert_eq!(to_come(&page, cx), (accounts, notice));
+    }
+}

@@ -315,7 +315,7 @@ impl UpdatesTab {
         }];
         for (index, (group, label)) in GROUPS.into_iter().enumerate() {
             let count = match coming {
-                Some(coming) => usize::from(index + 1 < coming.filter),
+                Some(coming) => coming.groups[index],
                 None => items
                     .iter()
                     .filter(|item| on_card(item) && item["group"] == group)

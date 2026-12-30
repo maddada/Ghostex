@@ -1233,7 +1233,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::media::READ_MEDIA_FILE_ENDPOINT
         | crate::media::READ_MEDIA_VOICE_SAMPLE_ENDPOINT
         | crate::media::MEDIA_REMOTE_ENDPOINT => remote_allowed(path),
-        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT => full_local(path),
+        // The shape is only for the app on this computer.
+        crate::media::SET_MEDIA_GEN_KEY_ENDPOINT | crate::media::READ_MEDIA_GEN_SHAPE_ENDPOINT => {
+            full_local(path)
+        }
         // Freefall (freefall/): local install/start/keys/state reporting stay FullLocal; remote
         // command/status (`/api/freefallCommand`) is RemoteAllowed so paired phones can drive and
         // watch Freefall while `owner_only` in server/security_gates.rs refuses agents and peers.
@@ -1315,6 +1318,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listSavedSecrets"
         | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
+        | "/api/readSecretShape"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"
         | "/api/checkSecretReference" => full_local(path),
@@ -1337,6 +1341,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readDictateEngine"
         | "/api/deleteOldSpeechModels"
         | "/api/skipDictationPolish" => remote_allowed(path),
+        // The desktop asks it by itself, only for its own page's skeletons.
+        "/api/readDictateShape" => full_local(path),
         /*
         CDXC:Connectors 2026-12-11 WHY:
         The Connectors Hub map is read-only and holds no secret (service names, which way each agent gets them, MCP server names and addresses without their query, headers or keys), and the user chose the map on the phone (Q1103 A), so every client may read it.

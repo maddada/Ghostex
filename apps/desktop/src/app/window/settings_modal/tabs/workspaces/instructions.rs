@@ -13,7 +13,7 @@ use gpui_component::v_flex;
 /// Matches `server/src/workspaces/instructions.rs::MAX_WORKSPACE_INSTRUCTIONS_BYTES`.
 const MAX_WORKSPACE_INSTRUCTIONS_BYTES: usize = 32_768;
 /// The least and the most lines the box shows.
-const LINES: (usize, usize) = (5, 20);
+pub(super) const LINES: (usize, usize) = (5, 20);
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceInstructionsState {

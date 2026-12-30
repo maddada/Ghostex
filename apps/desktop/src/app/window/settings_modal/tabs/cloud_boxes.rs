@@ -59,12 +59,15 @@ mod providers;
 mod rows;
 mod run_boxes;
 mod service_groups;
+mod shape;
 
 pub(crate) use cloud_logins::CLAUDE_TOKENS_URL;
 use cloud_state::{AGENTBOX_BOXES, AGENTBOX_STATUS};
 use last_answers::AGENTBOX_ROWS;
+pub(crate) use last_answers::{ACCOUNTS, ASLEEP_BOXES, AWAKE_BOXES};
 use model::{BoxRow, ProviderKind, StatusSummary, provider_rows, status_summary};
 use rows::{Line, Row, RowIcon};
+pub(crate) use shape::{CloudBoxesShape, shape_of};
 
 const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_SPARKLES: &str = "modals/settings/sparkles.svg";

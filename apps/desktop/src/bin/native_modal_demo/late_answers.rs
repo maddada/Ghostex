@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 thread_local! {
     /// When the answer before the next one comes.
     static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The app asks before the page opens (first_visit.rs).
+    static AHEAD: Cell<bool> = const { Cell::new(false) };
     /// The page was opened a second time.
     static REOPENED: Cell<bool> = const { Cell::new(false) };
 }
@@ -52,8 +54,23 @@ type Reply<T> = Box<dyn FnOnce(T, &mut App)>;
 
 /// `reply` to this request, called when its turn comes.
 pub(super) fn reply<T: 'static>(path: &str, params: &Value, reply: Reply<T>) -> Reply<T> {
+    if AHEAD.get() {
+        return reply;
+    }
     let late = named("GHOSTEX_NATIVE_MODAL_DEMO_LATE", path, params);
     Box::new(move |answer, cx| in_turn(cx, late, move |cx| reply(answer, cx)))
+}
+
+/// Whether the app asks now, before the page opens.
+pub(super) fn is_ahead() -> bool {
+    AHEAD.get()
+}
+
+/// Runs `ask`, whose answer waits for no turn.
+pub(super) fn ahead(ask: impl FnOnce()) {
+    AHEAD.set(true);
+    ask();
+    AHEAD.set(false);
 }
 
 /// Runs `deliver`, which hands the page what the app sends as `payload`, when its turn comes.

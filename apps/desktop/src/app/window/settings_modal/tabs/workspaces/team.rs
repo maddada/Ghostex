@@ -36,6 +36,11 @@ pub(crate) struct TeamConnectionState {
     confirm_leave: bool,
 }
 
+fn connection_in(answer: &Value) -> Option<Value> {
+    let connections = answer.get("connections")?.as_array()?;
+    connections.first().cloned()
+}
+
 impl TeamConnectionState {
     /// Its rows stand in for the ones still to come.
     pub(super) fn likely(connected: bool, owner: bool) -> Self {
@@ -46,6 +51,15 @@ impl TeamConnectionState {
         Self {
             loaded: true,
             connection: connected.then_some(connection),
+            ..Self::default()
+        }
+    }
+
+    /// By an answer of `/api/readTeamSyncStatus`.
+    pub(super) fn of(answer: &Value) -> Self {
+        Self {
+            loaded: true,
+            connection: connection_in(answer),
             ..Self::default()
         }
     }
@@ -88,6 +102,12 @@ impl TeamConnectionState {
         self.connection
             .as_ref()?
             .pointer(&format!("/team/me/{key}"))
+    }
+
+    /// The workspace is connected, but its team's server didn't answer: whose it is isn't known.
+    pub(super) fn unreachable(&self) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(|connection| !connection["teamError"].is_null())
     }
 
     pub(super) fn is_owner(&self) -> bool {
@@ -140,11 +160,7 @@ impl WorkspacesTab {
                     match result {
                         Ok(result) => {
                             state.error = None;
-                            state.connection = result
-                                .get("connections")
-                                .and_then(Value::as_array)
-                                .and_then(|connections| connections.first())
-                                .cloned();
+                            state.connection = connection_in(&result);
                             if state.connection.is_some() {
                                 page.load_slack_flow(workspace_id.clone(), cx);
                             }
