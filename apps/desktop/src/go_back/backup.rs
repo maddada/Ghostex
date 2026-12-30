@@ -206,13 +206,10 @@ pub(crate) fn create_data_backup(
     cancel: &AtomicBool,
 ) -> Result<DataBackup, DowngradeError> {
     let paths = crate::shared_settings::ghostex_storage_paths();
-    create_data_backup_for_paths_with_server_stop(
-        paths,
-        from_version,
-        to_version,
-        cancel,
-        stop_local_gxserver_for_backup,
-    )
+    let target = to_version.to_string();
+    create_data_backup_for_paths_with_server_stop(paths, from_version, to_version, cancel, || {
+        stop_local_gxserver_for_backup(&target)
+    })
 }
 
 pub(crate) fn create_data_backup_for_paths(
@@ -399,13 +396,17 @@ where
 }
 
 /// Backs up a SQLite database in two steps:
-/// 1. Normal copy via SQLite `VACUUM INTO`, verified by opening the copy, running `PRAGMA
-///    quick_check`, and comparing schema tables and row counts against the source.
-/// 2. If the database cannot be opened or its check fails (already damaged), stops local
-///    `gxserver` (for `state.db`), copies the raw `.db`, `-wal`, and `-shm` files as they are,
-///    compares every copied file byte for byte with its original, marks the copy as damaged, and
-///    returns `Ok(Some(reason))` so the downgrade can still proceed. Stops with an error only if
-///    the raw copy fails, differs from the original, or runs out of disk space.
+/// 1. Normal copy via SQLite `VACUUM INTO` (retried once on transient contention), verified by
+///    opening the copy, running `PRAGMA quick_check`, and comparing schema tables and durable row
+///    counts against the source.
+/// 2. Only if the source database itself is actually damaged (`SQLITE_CORRUPT`, `SQLITE_NOTADB`,
+///    0-byte file, or failing `PRAGMA quick_check` on the source): puts running Native chats to
+///    sleep and stops local `gxserver` (for `state.db`), copies the raw `.db`, `-wal`, and `-shm`
+///    files as they are, compares every copied file byte for byte with its original, marks the
+///    copy as damaged, and returns `Ok(Some(reason))` so the downgrade can still proceed.
+/// 3. Any other error that fails twice (busy, permission denied, I/O failure) or any raw-copy
+///    failure / byte-for-byte mismatch stops before changing anything with `BackupFailed` (or
+///    `DiskFull`).
 fn snapshot_sqlite_or_raw_damaged<F>(
     entry: &SqliteBackupEntry,
     dest: &Path,
@@ -415,34 +416,60 @@ fn snapshot_sqlite_or_raw_damaged<F>(
 where
     F: FnMut() -> Result<(), String>,
 {
-    let failure_reason = match vacuum_into_and_verify(&entry.source, dest, entry.count_tables) {
-        Ok(()) => {
-            restrict_file_owner_only(dest);
-            let (bytes, sha256) =
-                hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
-                    detail: format!("Could not verify backed up database {}: {error}", entry.rel),
-                })?;
-            records.push(BackupFileRecord {
-                relative_path: entry.rel.clone(),
-                bytes,
-                sha256,
-                damaged: false,
-            });
-            return Ok(None);
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        let _ = fs::remove_file(dest);
+        match vacuum_into_and_verify(&entry.source, dest, entry.count_tables) {
+            Ok(()) => {
+                restrict_file_owner_only(dest);
+                let (bytes, sha256) =
+                    hash_file(dest).map_err(|error| DowngradeError::BackupFailed {
+                        detail: format!(
+                            "Could not verify backed up database {}: {error}",
+                            entry.rel
+                        ),
+                    })?;
+                records.push(BackupFileRecord {
+                    relative_path: entry.rel.clone(),
+                    bytes,
+                    sha256,
+                    damaged: false,
+                });
+                return Ok(None);
+            }
+            Err(vacuum_err) if is_sqlite_disk_full(&vacuum_err) => {
+                let _ = fs::remove_file(dest);
+                return Err(DowngradeError::DiskFull {
+                    required_bytes: sqlite_size_with_wal(&entry.source),
+                    available_bytes: free_bytes_at(dest).unwrap_or(0),
+                    path: dest.to_path_buf(),
+                });
+            }
+            Err(vacuum_err) => {
+                let _ = fs::remove_file(dest);
+                last_err = vacuum_err;
+                if is_source_database_damaged(&entry.source).is_some() {
+                    break;
+                }
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
         }
-        Err(vacuum_err) if is_sqlite_disk_full(&vacuum_err) => {
-            let _ = fs::remove_file(dest);
-            return Err(DowngradeError::DiskFull {
-                required_bytes: sqlite_size_with_wal(&entry.source),
-                available_bytes: free_bytes_at(dest).unwrap_or(0),
-                path: dest.to_path_buf(),
-            });
-        }
-        Err(vacuum_err) => vacuum_err,
+    }
+
+    // Only classify as damaged when the SOURCE database itself fails SQLite open / quick_check
+    // (SQLITE_CORRUPT, SQLITE_NOTADB, empty file, or quick_check != ok). Transient busy / I/O
+    // errors on a healthy database must fail with BackupFailed, never falsely claim damage.
+    let Some(damage_reason) = is_source_database_damaged(&entry.source) else {
+        return Err(DowngradeError::BackupFailed {
+            detail: format!("Could not back up database {}: {last_err}", entry.rel),
+        });
     };
 
     // Damaged database fallback: never lock the user out of downgrading. Stop the local server
-    // first so the raw files stay still while we copy and verify them byte for byte.
+    // first (after sleeping running Native chats) so the raw files stay still while we copy and
+    // verify them byte for byte.
     let _ = fs::remove_file(dest);
     if entry.stop_server_before_raw_copy {
         stop_server().map_err(|detail| DowngradeError::BackupFailed {
@@ -462,7 +489,58 @@ where
             raw_copy_and_compare_exact(&sidecar, &sidecar_dest, &sidecar_rel, records)?;
         }
     }
-    Ok(Some(failure_reason))
+    Ok(Some(damage_reason))
+}
+
+/// Checks whether the source database itself is damaged (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, empty
+/// 0-byte file, or failing `PRAGMA quick_check`). Returns `Some(reason)` ONLY when the source is
+/// genuinely damaged; returns `None` if the source is healthy or only temporarily busy/unreadable
+/// for OS reasons.
+fn is_source_database_damaged(source: &Path) -> Option<String> {
+    let meta = fs::metadata(source).ok()?;
+    if meta.len() == 0 {
+        return Some("database file is empty (0 bytes)".to_string());
+    }
+    let probe = |flags: OpenFlags, query_only: bool| -> Result<(), rusqlite::Error> {
+        let conn = Connection::open_with_flags(source, flags)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        if query_only {
+            let _ = conn.execute_batch("PRAGMA query_only = ON;");
+        }
+        let integrity: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error {
+                    code: rusqlite::ErrorCode::DatabaseCorrupt,
+                    extended_code: rusqlite::ffi::SQLITE_CORRUPT,
+                },
+                Some(format!("PRAGMA quick_check: {integrity}")),
+            ));
+        }
+        Ok(())
+    };
+    let result = probe(
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        false,
+    )
+    .or_else(|_| {
+        probe(
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            true,
+        )
+    });
+    match result {
+        Ok(()) => None,
+        Err(err) if is_sqlite_corruption_error(&err) => Some(err.to_string()),
+        Err(_) => None,
+    }
+}
+
+fn is_sqlite_corruption_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
 }
 
 fn raw_copy_and_compare_exact(
@@ -663,7 +741,7 @@ fn collect_sqlite_counts(conn: &Connection, count_tables: &[&str]) -> Result<Sql
     Ok(SqliteCounts { tables, rows })
 }
 
-fn stop_local_gxserver_for_backup() -> Result<(), String> {
+fn stop_local_gxserver_for_backup(to_version: &str) -> Result<(), String> {
     use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::{
         gpui_gxserver_rpc_result, gpui_local_gxserver_health_pid,
         gpui_terminate_local_gxserver_process, gpui_wait_for_local_gxserver_process_exit,
@@ -671,6 +749,9 @@ fn stop_local_gxserver_for_backup() -> Result<(), String> {
     let Some(pid) = gpui_local_gxserver_health_pid() else {
         return Ok(());
     };
+    // Put running Native chats to sleep BEFORE stopping gxserver so pre-15.1 targets do not
+    // inherit live 15.1 acp-hosts once gxserver is down.
+    super::downgrade::sleep_running_native_chats_best_effort(to_version);
     let _ = gpui_gxserver_rpc_result(
         "/api/control/stop",
         &serde_json::json!({}),
@@ -754,7 +835,9 @@ fn sqlite_database_entries(paths: &GhostexPaths) -> Vec<SqliteBackupEntry> {
             rel: "state/gxserver/state.db".to_string(),
             required: true,
             stop_server_before_raw_copy: true,
-            count_tables: &["projects", "sessions", "session_chat_queued_prompts"],
+            // Compare durable entity tables (not transient queue rows that can appear and drain
+            // between `before` and `after` on a live server).
+            count_tables: &["projects", "sessions"],
         },
         SqliteBackupEntry {
             source: paths.state_dir.join("client-storage.sqlite3"),
@@ -1233,6 +1316,18 @@ mod tests {
         assert!(!files_equal_byte_for_byte(&a, &b).unwrap());
         fs::write(&b, b"abcdef").unwrap();
         assert!(files_equal_byte_for_byte(&a, &b).unwrap());
+
+        // Healthy source DB is never classified as damaged; corrupt/empty source DBs are.
+        let healthy = root.join("healthy.db");
+        let conn = Connection::open(&healthy).unwrap();
+        conn.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY);")
+            .unwrap();
+        drop(conn);
+        assert!(is_source_database_damaged(&healthy).is_none());
+        assert!(is_source_database_damaged(&state_db).is_some());
+        let empty = root.join("empty.db");
+        fs::write(&empty, b"").unwrap();
+        assert!(is_source_database_damaged(&empty).is_some());
 
         let _ = fs::remove_dir_all(&root);
     }
