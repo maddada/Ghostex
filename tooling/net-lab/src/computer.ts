@@ -1,0 +1,127 @@
+/** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
+import { mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { LAB } from './build';
+import { run, type Network } from './network';
+
+export const UID = 1000;
+
+/** What a phone paired for Easy Connect leaves on its computer. */
+export type PairedPhone = { sshPublicKey: string; tailcatClientKey: string };
+export type Session = { projectId: string; sessionId: string; title: string };
+
+export class Computer {
+  private init!: Bun.Subprocess;
+  private server?: Bun.Subprocess;
+  private sshd?: Bun.Subprocess;
+  readonly folder: string;
+  sessions: Session[] = [];
+
+  constructor(private readonly network: Network, folder: string, private readonly programs: string) {
+    this.folder = folder;
+  }
+
+  private enter(command: string[], env: Record<string, string> = {}): string[] {
+    const own = { HOME: '/home/lab', USER: 'lab', LOGNAME: 'lab', SHELL: '/bin/bash', LANG: 'C.UTF-8', PATH: '/home/lab/.local/bin:/usr/local/bin:/usr/bin:/bin', ...env };
+    return ['nsenter', '-t', String(this.init.pid), '-U', '-m', '-n', '--preserve-credentials', '--wdns=/home/lab', 'env', '-i', ...Object.entries(own).map(([key, value]) => `${key}=${value}`), ...command];
+  }
+
+  /** Runs a command as the computer's person would, and answers what it prints. */
+  do(command: string[], input?: string): string {
+    return run(this.enter(command), input);
+  }
+
+  ghostex(...args: string[]): any {
+    const text = this.do(['ghostex', ...args]);
+    try {
+      return JSON.parse(text);
+    } catch {
+      return text;
+    }
+  }
+
+  async start(): Promise<void> {
+    mkdirSync(this.folder, { recursive: true });
+    this.init = Bun.spawn(['ip', 'netns', 'exec', 'pc', 'unshare', '-m', '--propagation', 'private', 'sh', join(LAB, 'computer/sealed.sh'), this.folder, this.programs, String(UID)], {
+      stdin: 'ignore', stdout: 'inherit', stderr: 'inherit',
+    });
+    await this.network.until(() => readFileSync(`/proc/${this.init.pid}/comm`, 'utf8').trim() === 'sleep', 'the computer');
+    if (readlinkSync(`/proc/${this.init.pid}/ns/mnt`) === readlinkSync('/proc/self/ns/mnt')) throw new Error('net-lab: the computer is not sealed off.');
+    for (const file of ['agent.py', 'append.py']) writeFileSync(join(this.folder, file), readFileSync(join(LAB, 'computer', file)), { mode: 0o755 });
+    symlinkSync('/mnt/bin/ghostex', join(this.folder, 'home/.local/bin/ghostex'));
+    writeFileSync(join(this.folder, 'network-status'), 'online\n');
+    run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', join(this.folder, 'host_key')]);
+    writeFileSync(join(this.folder, 'home/.ssh/authorized_keys'), '', { mode: 0o600 });
+    writeFileSync(join(this.folder, 'sshd_config'), [
+      'Port 22', 'HostKey /mnt/lab/host_key', 'PidFile none', 'AuthorizedKeysFile .ssh/authorized_keys', 'StrictModes no', 'UsePAM no',
+      'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowTcpForwarding yes', 'Subsystem sftp internal-sftp', '',
+    ].join('\n'));
+    this.startSshd();
+    await this.startServer();
+  }
+
+  private spawn(command: string[], log: string, env?: Record<string, string>): Bun.Subprocess {
+    const file = Bun.file(join(this.folder, `${log}.log`));
+    return Bun.spawn(this.enter(command, env), { stdin: 'ignore', stdout: file, stderr: file });
+  }
+
+  startSshd(): void {
+    this.sshd = this.spawn(['/usr/bin/sshd', '-D', '-e', '-f', '/mnt/lab/sshd_config'], 'sshd');
+  }
+
+  async startServer(): Promise<void> {
+    // As `cargo xtask test-server` starts one; its own home folder comes from the sealed file system instead.
+    this.server = this.spawn(['/mnt/bin/gxserver', '--foreground', '--network-status-file', '/mnt/lab/network-status'], 'gxserver', {
+      GHOSTEX_TAILCAT_BIN: '/mnt/bin/tailcat', GHOSTEX_TELEMETRY_DISABLED: '1', GHOSTEX_AGENT_SKILLS_REMOTE: 'off', GHOSTEX_OWNER_KEYS_STORE: 'file',
+      ...this.network.trust, SSL_CERT_FILE: '/mnt/lab/ca.pem',
+    });
+    await this.network.until(() => this.do(['curl', '-sf', 'http://127.0.0.1:58744/api/health']) !== '', 'gxserver', 45);
+  }
+
+  async stopServer(signal: NodeJS.Signals = 'SIGTERM'): Promise<void> {
+    this.server?.kill(signal);
+    await this.server?.exited;
+  }
+
+  allowKey(publicKey: string): void {
+    const file = join(this.folder, 'home/.ssh/authorized_keys');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}${publicKey.trim()}\n`);
+  }
+
+  /** Chats the lab's agent answers in, with `turns` earlier messages each. */
+  startChats(titles: string[], turns: number): void {
+    const { project } = this.ghostex('add-project', '/mnt/lab/projects/bakery', '--json');
+    this.ghostex('acp-agents', 'add', '--id', 'lab', '--name', 'Lab', '--json', '--command', `LAB_OUT=/mnt/lab/out LAB_TURNS=${turns} /usr/bin/python3 /mnt/lab/agent.py`);
+    for (const title of titles) {
+      const { session } = this.ghostex('create-agent', 'acp-lab', '--project-id', project.projectId, '--title', title, '--json');
+      this.sessions.push({ projectId: project.projectId, sessionId: session.sessionId, title });
+    }
+  }
+
+  /** A request as the computer's own programs send it. */
+  api(method: string, params: object): any {
+    const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ~/.ghostex/state/gxserver/auth-token)" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
+    const answer = JSON.parse(this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params })]));
+    return answer.result ?? answer;
+  }
+
+  /** One more answer in the chat, as its agent writes it. */
+  appendAnswer(session: Session, text: string): void {
+    const [file] = this.do(['sh', '-c', `ls ~/.ghostex/state/gxserver/acp-mirror/*-${session.sessionId}.jsonl`]).split('\n');
+    this.do(['python3', '/mnt/lab/append.py', file!, text]);
+  }
+
+  received(): { at: number; session: string; text: string }[] {
+    try {
+      return readFileSync(join(this.folder, 'out/received.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    } catch {
+      return [];
+    }
+  }
+
+  stop(): void {
+    // The namespaces go with their last process.
+    for (const one of [this.server, this.sshd, this.init]) one?.kill('SIGKILL');
+  }
+}

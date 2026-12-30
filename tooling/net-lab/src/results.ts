@@ -1,0 +1,78 @@
+/** Tables of what the runs measured. */
+import type { Outcome } from './cases';
+
+export type Run = { case: string; title: string; run: number } & (Outcome | { error: string });
+export type Results = { checkout: { commit: string; app: string; name: string }; startedAt: string; load: number; runs: Run[] };
+
+export function quantile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (sorted.length - 1) * q;
+  const low = sorted[Math.floor(at)]!;
+  return low + (sorted[Math.ceil(at)]! - low) * (at % 1);
+}
+
+const WORDS: Record<string, string> = {
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted',
+};
+const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
+
+export type Row = { case: string; title: string; measure: string; count: number; median: number; slowest: number; missed: number };
+
+/** Median and slowest 5% of each measure; a run where it never came counts as endless, not as absent. */
+export function rows(results: Results): Row[] {
+  const table: Row[] = [];
+  for (const name of [...new Set(results.runs.map((run) => run.case))]) {
+    const runs = results.runs.filter((run): run is Run & Outcome => run.case === name && !('error' in run));
+    for (const measure of Object.keys(runs[0]?.times ?? {})) {
+      const values = runs.map((run) => run.times[measure] ?? Infinity);
+      const missed = values.filter((value) => value === Infinity).length;
+      const at = (q: number) => (missed === 0 ? quantile(values, q) : [...values].sort((a, b) => a - b)[Math.ceil((values.length - 1) * q)]!);
+      table.push({ case: name, title: runs[0]!.title, measure, count: values.length, median: at(0.5), slowest: at(0.95), missed });
+    }
+  }
+  return table;
+}
+
+function problems(results: Results): string[] {
+  return results.runs.flatMap((run) => {
+    if ('error' in run) return [`- Case ${run.case}, run ${run.run}: ${run.error.split('\n')[0]}`];
+    const { sent, arrived, twice, inOrder } = run.messages;
+    return sent === arrived && twice === 0 && inOrder ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}`];
+  });
+}
+
+export function table(results: Results): string {
+  const lines = [
+    `Ghostex ${results.checkout.commit}, phone app ${results.checkout.app}, ${results.startedAt}, load ${results.load.toFixed(0)}`, '',
+    '| Case | What | Runs | Median | Slowest 5% |', '| --- | --- | ---: | ---: | ---: |',
+  ];
+  let last = '';
+  for (const row of rows(results)) {
+    lines.push(`| ${row.case === last ? '' : `${row.case} ${row.title}`} | ${WORDS[row.measure] ?? row.measure} | ${row.count} | ${seconds(row.median)} | ${seconds(row.slowest)}${row.missed > 0 ? ` (${row.missed} never)` : ''} |`);
+    last = row.case;
+  }
+  for (const name of [...new Set(results.runs.map((run) => run.case))]) {
+    const runs = results.runs.filter((run): run is Run & Outcome => run.case === name && !('error' in run));
+    if (runs.length > 0) lines.push(`| ${name} | data | ${runs.length} | ${(quantile(runs.map((run) => run.sentBytes + run.receivedBytes), 0.5) / 1024).toFixed(0)} kB | ${quantile(runs.map((run) => run.packets), 0.5).toFixed(0)} packets |`);
+  }
+  const wrong = problems(results);
+  return [...lines, '', wrong.length === 0 ? 'Every message arrived exactly once and in order.' : `Not a clean result:\n${wrong.join('\n')}`, ''].join('\n');
+}
+
+/** Before and after; `×` is how many times faster, and the goal is 4. */
+export function comparison(before: Results, after: Results): string {
+  const old = new Map(rows(before).map((row) => [`${row.case} ${row.measure}`, row]));
+  const lines = [
+    `Before: Ghostex ${before.checkout.commit}, app ${before.checkout.app}. After: Ghostex ${after.checkout.commit}, app ${after.checkout.app}.`, '',
+    '| Case | What | Median before | after | × | Slowest 5% before | after | × | |', '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+  ];
+  for (const now of rows(after)) {
+    const then = old.get(`${now.case} ${now.measure}`);
+    if (then === undefined) continue;
+    const [median, slowest] = [then.median / now.median, then.slowest / now.slowest];
+    const verdict = median < 0.9 || slowest < 0.8 ? 'WORSE' : median >= 4 && slowest >= 4 ? 'a quarter or less' : 'not yet a quarter';
+    lines.push(`| ${now.case} ${now.title} | ${WORDS[now.measure] ?? now.measure} | ${seconds(then.median)} | ${seconds(now.median)} | ${median.toFixed(1)} | ${seconds(then.slowest)} | ${seconds(now.slowest)} | ${slowest.toFixed(1)} | ${verdict} |`);
+  }
+  const wrong = [...problems(before).map((line) => `${line} (before)`), ...problems(after).map((line) => `${line} (after)`)];
+  return [...lines, '', wrong.length === 0 ? 'Every message arrived exactly once and in order, before and after.' : `Not a clean result:\n${wrong.join('\n')}`, ''].join('\n');
+}

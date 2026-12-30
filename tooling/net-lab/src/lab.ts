@@ -1,0 +1,156 @@
+/** One running lab: the network, the computer, a phone that has used both, and what a case can do with them. */
+import { cpSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Built } from './build';
+import { Computer, type Session } from './computer';
+import { Network, run } from './network';
+import { Phone, type AppBuild } from './phone';
+
+export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number };
+/** Which way the phone reached the computer last, so what its next start tries first. */
+export type Route = 'tailscale' | 'easyConnect';
+
+const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
+const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
+
+export class Lab {
+  readonly network: Network;
+  readonly computer: Computer;
+  private readonly key: string;
+  private readonly kept = new Map<Route, string>();
+  private count = 0;
+
+  constructor(private readonly setup: Setup) {
+    this.network = new Network(setup.built, join(setup.folder, 'network'));
+    this.computer = new Computer(this.network, join(setup.folder, 'computer'), setup.programs);
+    const file = join(setup.folder, 'phone_key');
+    run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'Lab phone', '-f', file]);
+    this.key = readFileSync(file, 'utf8');
+  }
+
+  get chat(): Session {
+    return this.computer.sessions[0]!;
+  }
+
+  async start(): Promise<void> {
+    await this.network.services();
+    await this.computer.start();
+    cpSync(join(this.setup.folder, 'network/certificates/ca.pem'), join(this.setup.folder, 'computer/ca.pem'));
+    this.computer.allowKey(readFileSync(join(this.setup.folder, 'phone_key.pub'), 'utf8'));
+    this.computer.startChats(['Oven schedule', 'Order list'], this.setup.turns);
+    await this.firstUse();
+  }
+
+  private warmUp(): object {
+    return { config: { host: '100.64.0.1', port: 22, username: 'lab', privateKey: this.key, keepAliveEnabled: true, keepAliveIntervalSec: 15 }, rounds: 5 };
+  }
+
+  /** The phone adds the computer over Tailscale, is paired for Easy Connect, and uses both routes once. */
+  private async firstUse(): Promise<void> {
+    const first = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, 'first-use'));
+    await first.prepare(this.warmUp());
+    first.tell('network', { ...WIFI, up: true });
+    first.tell('start');
+    first.tell('addComputer', { machine: { name: 'Bakery', host: '100.64.0.1', username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
+    const { sshPublicKey, tailcatClientKey, deviceKey } = await first.event('keys', 30);
+    await this.computer.stopServer();
+    const paired = JSON.parse(this.computer.do(['python3', '-c', readFileSync(join(import.meta.dir, '../computer/pair.py'), 'utf8')], JSON.stringify({ sshPublicKey, tailcatClientKey, deviceKey })));
+    await this.computer.startServer();
+    let addresses: unknown[] = [];
+    await this.network.until(() => {
+      addresses = this.computer.api('easyConnectAddresses', {}).addresses ?? [];
+      return addresses.length >= 2;
+    }, 'Easy Connect', 60);
+    const told = Date.now();
+    first.tell('paired', { ...paired, addresses });
+    await first.event('done', 30, told);
+    first.tell('background');
+    await Bun.sleep(1000);
+    await first.stop();
+    for (const route of ['tailscale', 'easyConnect'] as const) {
+      const phone = await this.phone(route, join(this.setup.folder, 'first-use/data'));
+      await this.useOnce(phone);
+      const kept = join(this.setup.folder, `kept-${route}`);
+      await phone.stop();
+      cpSync(join(phone.folder, 'data'), kept, { recursive: true, filter: (path) => !path.endsWith('.sock') });
+      this.kept.set(route, kept);
+    }
+  }
+
+  /** Until the list and the chat are fresh and saved on the phone. */
+  async useOnce(phone: Phone): Promise<void> {
+    phone.tell('start');
+    await phone.event('list.fresh', 60);
+    phone.tell('open', { chat: this.chat });
+    await phone.event('chat.painted', 30);
+    const text = this.marker('first');
+    phone.tell('send', { text });
+    await phone.event(`inChat:${text}`, 30);
+    // The phone saves the list and the chat's rows a little after they changed, and in the background at the latest.
+    phone.tell('background');
+    await Bun.sleep(3000);
+  }
+
+  tailscale(on: boolean): void {
+    run(['ip', '-n', 'phone', 'link', 'set', 'tun0', on ? 'up' : 'down']);
+  }
+
+  /** A phone just before the app's first line, as it was left after its last use over `route`. */
+  async phone(route: Route, data = this.kept.get(route)): Promise<Phone> {
+    this.restore();
+    const phone = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, `phone-${++this.count}`));
+    this.tailscale(true);
+    await phone.prepare(this.warmUp(), data);
+    this.tailscale(route === 'tailscale');
+    phone.tell('network', { ...WIFI, up: true });
+    return phone;
+  }
+
+  /** The network as it usually is, after a case that changed it. */
+  private restore(): void {
+    for (const cable of ['wifi', 'cellular', 'home', 'office', 'relay1', 'relay2'] as const) this.network.usual(cable);
+    for (const chain of ['in', 'out']) this.network.in('phone', ['nft', 'flush', 'chain', 'inet', 'lab', chain]);
+    for (const space of ['home', 'carrier', 'office']) this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);
+    run(['ip', '-n', 'phone', 'route', 'replace', 'default', 'via', '192.168.1.1', 'dev', 'wlan0', 'metric', '100']);
+  }
+
+  /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. */
+  killConnections(): void {
+    const ports = [...new Set([...this.network.in('phone', ['ss', '-Htn', 'state', 'established']).matchAll(/^\s*\d+\s+\d+\s+\S+:(\d+)\s/gm)].map(([, port]) => port))];
+    if (ports.length === 0) return;
+    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'out', 'tcp', 'sport', `{ ${ports.join(', ')} }`, 'drop']);
+    this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
+  }
+
+  /** Wi-Fi goes out of reach and mobile data takes over. */
+  toCellular(phone: Phone): void {
+    this.network.cable('wifi', { delay: 2, loss: 100 });
+    run(['ip', '-n', 'phone', 'route', 'delete', 'default', 'dev', 'wlan0', 'metric', '100']);
+    phone.tell('network', { ...CELLULAR, up: true });
+    phone.tell('network', { ...WIFI, up: false });
+  }
+
+  marker(word: string): string {
+    return `${word}-${Bun.randomUUIDv7().slice(-12)}`;
+  }
+
+  /** Something new on the computer that only a fresh list, and only a live chat, can show. */
+  change(): { title: string; answer: string } {
+    const title = this.marker('Oven');
+    const answer = this.marker('answer');
+    this.computer.ghostex('rename-session', this.chat.sessionId, title);
+    this.computer.appendAnswer(this.chat, `Something new while nobody looked: ${answer}`);
+    return { title, answer };
+  }
+
+  stop(): void {
+    this.computer.stop();
+    this.network.stop();
+  }
+
+  /** Keeps the folder of a run only when asked: a phone's data is some 10 MB in memory. */
+  forget(phone: Phone): void {
+    rmSync(phone.folder, { recursive: true, force: true });
+  }
+}

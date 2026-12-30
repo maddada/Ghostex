@@ -1,0 +1,169 @@
+/**
+ * The person with the phone: starts the app, looks at the list, opens a chat, writes, puts the phone away, and says when
+ * each thing was there. Commands come as lines of JSON on stdin, what happened goes out the same way. Every time is
+ * this computer's own clock, also while the app is told that hours have passed.
+ */
+import { failures, loadApp, setAppState, startApp } from './app';
+import { navigation } from './navigation';
+import { GhostexNative, lab, prepareNative, startNative } from './native';
+
+const RealDate = Date;
+const clock = () => performance.timeOrigin + performance.now();
+const say = (event: string, more: object = {}) => process.stdout.write(`${JSON.stringify({ event, at: clock(), ...more })}\n`);
+
+/** The app's clock runs ahead by the time the phone was "away": its own code decides by the time of day. */
+let ahead = 0;
+class PhoneDate extends RealDate {
+  constructor(...args: any[]) {
+    super(...((args.length === 0 ? [RealDate.now() + ahead] : args) as [number]));
+  }
+  static override now(): number {
+    return RealDate.now() + ahead;
+  }
+}
+globalThis.Date = PhoneDate as DateConstructor;
+
+type Chat = { projectId: string; sessionId: string; title: string };
+let app: any;
+let pairing: { privateKey: string; publicKey: string; tailcatClientKey: string } | null = null;
+const seen = new Set<string>();
+/** Each moment counts once, the first time after `watch` asked for it. */
+const once = (event: string, more?: object) => {
+  if (seen.has(event)) return;
+  seen.add(event);
+  say(event, more);
+};
+
+const machineId = (): string => app.useMachinesStore.getState().machines[0]?.id;
+const inventory = () => app.useInventoryStore.getState().inventoriesByMachineId[machineId()];
+
+let freshTitle: string | null = null;
+function lookAtList(): void {
+  const list = inventory();
+  if (list?.summary == null || !navigation.isReady()) return;
+  once('list.painted', { fromCache: list.fromCache });
+  if (!list.fromCache && (freshTitle === null || JSON.stringify(list.summary.sessions).includes(freshTitle))) once('list.fresh');
+}
+
+let open: { chat: Chat; host: any; marker: string | null } | null = null;
+const sending = new Map<string, number>();
+function lookAtChat(): void {
+  if (open === null) return;
+  const state = open.host.getState();
+  const items = state.items as any[];
+  if (items.length > 0) once('chat.painted', { by: 'core' });
+  if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
+  for (const [text] of sending) {
+    const row = items.findLast((item) => String(item.text ?? '').includes(text));
+    if (row === undefined) continue;
+    once(`shown:${text}`);
+    const waiting = row.source === 'client' && ['queued', 'sending', 'reconnecting', 'failed'].includes(row.startupDelivery?.state);
+    if (row.source !== 'client') once(`inChat:${text}`);
+    if (!waiting && row.source !== 'client') sending.delete(text);
+  }
+}
+
+const commands: Record<string, (args: any) => unknown> = {
+  /** The app from its first line: everything before this is Android loading it. */
+  async start() {
+    say('app.start');
+    app = await startApp();
+    app.useInventoryStore.subscribe(lookAtList);
+    app.useMachinesStore.subscribe(lookAtList);
+    say('app.loaded');
+    lookAtList();
+  },
+  /** From now on, what counts as fresh: this title in the list, this answer in the open chat. */
+  watch({ title, answer }: { title?: string; answer?: string }) {
+    seen.clear();
+    if (title !== undefined) freshTitle = title;
+    if (answer !== undefined && open !== null) open.marker = answer;
+    lookAtList();
+    lookAtChat();
+  },
+  /** Adds the computer with an SSH key, as after typing its details; `route` adds the paired Easy Connect to it. */
+  async addComputer({ machine, key }: { machine: object; key: string }) {
+    while (!app.useMachinesStore.getState().hydrated) await Bun.sleep(5);
+    const saved = await app.useMachinesStore.getState().addMachine(machine);
+    if (!saved.ok) throw new Error(JSON.stringify(saved.errors));
+    await app.credentials.setSshKey(saved.machine.id, key);
+    const own = await GhostexNative.generateSshKey('ed25519', 'Lab phone');
+    const tailcatClientKey = GhostexNative.tailcatMachineClientKey === undefined
+      ? await GhostexNative.tailcatClientPublicKey()
+      : await GhostexNative.tailcatMachineClientKey(saved.machine.id);
+    pairing = { ...own, tailcatClientKey };
+    say('keys', { sshPublicKey: own.publicKey, tailcatClientKey, deviceKey: await app.deviceKeyPublic() });
+  },
+  /** What the phone keeps of an approved pairing with Easy Connect (src/machines/sshPairing.ts). */
+  async paired({ deviceId, token, expiresAtMs, addresses }: any) {
+    const id = machineId();
+    await app.credentials.setDeviceApiToken(id, token);
+    await app.credentials.setDeviceTokenExpiresAt(id, String(expiresAtMs));
+    app.useMachinesStore.getState().setMachineDeviceId(id, deviceId);
+    await app.saveRegistered((current: object) => ({ ...current, [id]: pairing!.tailcatClientKey }));
+    await app.route.saveEasyConnectRoute(id, pairing, () => app.saveEasyConnectAddresses(id, addresses, null));
+    app.route.setFallbackChoice(id, 'yes');
+  },
+  open({ chat, marker }: { chat: Chat; marker?: string }) {
+    say('chat.open');
+    const machine = app.useMachinesStore.getState().machines[0];
+    const painted = app.readPaintedChat(machine.id, app.rustChatKey({ machine, ...chat }));
+    if (painted !== null) once('chat.painted', { by: 'saved rows' });
+    // A tap on a chat's row (screens/sessions-screen/use-sessions-screen-actions.ts).
+    app.useTerminalStore.getState().openChatTab(machine, chat);
+    navigation.navigate('Terminal', { sessionKey: app.attachSessionKey(machine.id, chat.sessionId), machineId: machine.id, title: chat.title });
+    const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
+    open = { chat, host, marker: marker ?? null };
+    host.subscribe(lookAtChat);
+    lookAtChat();
+  },
+  send({ text }: { text: string }) {
+    sending.set(text, clock());
+    say('send', { text });
+    open!.host.composerInput.replace(text);
+    if (open!.host.composerInput.submit('send') === false) say('send.refused', { text });
+  },
+  background: () => setAppState('background'),
+  /** The phone slept for `ms`: only clocks that run on during sleep move. */
+  slept({ ms }: { ms: number }) {
+    ahead += ms;
+    lab.slept(ms);
+  },
+  active() {
+    say('app.resume');
+    setAppState('active');
+  },
+  network: (change: any) => lab.network(change),
+  state() {
+    const machine = app.useMachinesStore.getState().machines[0];
+    const chat = open?.host.getState();
+    say('state', {
+      machine, routes: navigation.getState().routes.map((route: any) => route.name), failures,
+      list: { fromCache: inventory()?.fromCache, error: inventory()?.lastError, sessions: inventory()?.summary?.sessions?.length },
+      chat: chat && { status: chat.status, items: chat.items.length, error: chat.error, last: chat.items.slice(-3), core: app.wasmCoreBridge.phase },
+    });
+  },
+};
+
+await loadApp();
+const pids = await prepareNative();
+await startNative();
+say('ready', { pids: [process.pid, ...pids] });
+
+const decoder = new TextDecoder();
+let rest = '';
+for await (const chunk of Bun.stdin.stream()) {
+  const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+  rest = lines.pop()!;
+  for (const line of lines) {
+    if (line === '') continue;
+    const { do: name, ...args } = JSON.parse(line);
+    try {
+      await commands[name]!(args);
+      say('done', { name });
+    } catch (error) {
+      say('error', { name, error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+    }
+  }
+}
+process.exit(0);

@@ -1,0 +1,109 @@
+/** One phone in the lab, from the outside: its processes, its data folder, and what it reported. */
+import { cpSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { LAB, type Built } from './build';
+import type { Network } from './network';
+
+export type Report = { event: string; at: number; [more: string]: any };
+export type AppBuild = { app: string; bundle: string; chatCore: string; renderer: string };
+
+export class Phone {
+  readonly reports: Report[] = [];
+  private readonly waiting = new Set<() => void>();
+  private process!: Bun.Subprocess<'pipe', 'pipe', Bun.BunFile>;
+  private pids: number[] = [];
+  private ended = false;
+
+  constructor(private readonly network: Network, private readonly built: Built, private readonly app: AppBuild, readonly folder: string) {}
+
+  /** Up to the moment before the app's first line; `data` is what the phone kept from earlier. */
+  async prepare(warmUp: object | undefined, data?: string): Promise<void> {
+    const own = join(this.folder, 'data');
+    mkdirSync(this.folder, { recursive: true });
+    if (data === undefined) mkdirSync(own, { recursive: true });
+    else cpSync(data, own, { recursive: true, filter: (path) => !path.endsWith('.sock') });
+    const { java, bridge, classPath } = this.built;
+    this.process = Bun.spawn(['ip', 'netns', 'exec', 'phone', process.execPath, join(LAB, 'phone/main.ts')], {
+      cwd: this.folder,
+      env: {
+        PATH: process.env.PATH!, HOME: this.folder, LANG: 'C.UTF-8', TZ: 'UTC', ...this.network.trust,
+        NETLAB_NATIVE: JSON.stringify({ java, bridge, classPath, warmUp }), NETLAB_DATA: own, NETLAB_LOG: join(this.folder, 'phone'),
+        NETLAB_APP: this.app.app, NETLAB_BUNDLE: this.app.bundle, NETLAB_CHAT_CORE: this.app.chatCore, NETLAB_RENDERER: this.app.renderer,
+      },
+      stdin: 'pipe', stdout: 'pipe', stderr: Bun.file(join(this.folder, 'phone.log')),
+    });
+    void this.read();
+    this.pids = (await this.event('ready', 60)).pids;
+  }
+
+  private async read(): Promise<void> {
+    const decoder = new TextDecoder();
+    let rest = '';
+    for await (const chunk of this.process.stdout) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+      rest = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith('{"event"')) continue;
+        this.reports.push(JSON.parse(line) as Report);
+        for (const wake of [...this.waiting]) wake();
+      }
+    }
+    this.ended = true;
+    for (const wake of [...this.waiting]) wake();
+  }
+
+  tell(command: string, args: object = {}): void {
+    this.process.stdin.write(`${JSON.stringify({ do: command, ...args })}\n`);
+    this.process.stdin.flush();
+  }
+
+  /** The first report of `name` at or after `since`; null when it did not come within `seconds`. */
+  async maybe(name: string, seconds: number, since = 0): Promise<Report | null> {
+    const end = Date.now() + seconds * 1000;
+    for (;;) {
+      const found = this.reports.find((report) => report.event === name && report.at >= since);
+      if (found !== undefined) return found;
+      const problem = this.reports.find((report) => report.event === 'error');
+      if (problem !== undefined) throw new Error(`The phone's ${problem.name} failed: ${problem.error}`);
+      const left = end - Date.now();
+      if (left <= 0) return null;
+      if (this.ended) throw new Error(`The phone stopped; see ${this.folder}/phone.log`);
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          clearTimeout(timer);
+          this.waiting.delete(wake);
+          resolve();
+        };
+        const timer = setTimeout(wake, left);
+        this.waiting.add(wake);
+      });
+    }
+  }
+
+  async event(name: string, seconds: number, since = 0): Promise<Report> {
+    const report = await this.maybe(name, seconds, since);
+    if (report === null) throw new Error(`No ${name} within ${seconds} s; see ${this.folder}`);
+    return report;
+  }
+
+  /** Android stops an app in the background; a phone that is asleep runs nothing at all. */
+  freeze(): void {
+    for (const pid of this.pids) process.kill(pid, 'SIGSTOP');
+  }
+  thaw(): void {
+    for (const pid of this.pids) process.kill(pid, 'SIGCONT');
+  }
+
+  async stop(): Promise<void> {
+    for (const pid of this.pids) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // It ended by itself.
+      }
+    }
+    this.process.kill('SIGKILL');
+    await this.process.exited;
+  }
+}
