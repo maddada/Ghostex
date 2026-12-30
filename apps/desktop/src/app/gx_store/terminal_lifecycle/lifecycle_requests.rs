@@ -17,8 +17,9 @@ use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
     Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey, SessionPatch,
     cascade_close_sessions, close_keeps_claude_cloud_row, close_source,
-    kept_open_sessions_from_response, open_remote_session_terminal, provider_transition_committed,
-    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
+    failed_sessions_from_response, kept_open_sessions_from_response, open_remote_session_terminal,
+    provider_transition_committed, session_is_restorable_on_close,
+    terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -170,7 +171,14 @@ impl GhostexGpuiApp {
             match result {
                 Ok(response) => {
                     close_went_through(&session);
-                    let kept = kept_open_sessions_from_response(&session.machine, &response);
+                    let mut kept = kept_open_sessions_from_response(&session.machine, &response);
+                    for (failed_key, _) in
+                        failed_sessions_from_response(&session.machine, &response)
+                    {
+                        if !kept.contains(&failed_key) {
+                            kept.push(failed_key);
+                        }
+                    }
                     let _ = this.update(cx, |this, cx| {
                         if restorable {
                             this.gx_store_record_closed_session(session);
@@ -342,7 +350,15 @@ impl GhostexGpuiApp {
                 match result {
                     Ok(response) => {
                         close_went_through(&closed_key);
-                        let kept = kept_open_sessions_from_response(&closed_key.machine, &response);
+                        let mut kept =
+                            kept_open_sessions_from_response(&closed_key.machine, &response);
+                        for (failed_key, _) in
+                            failed_sessions_from_response(&closed_key.machine, &response)
+                        {
+                            if !kept.contains(&failed_key) {
+                                kept.push(failed_key);
+                            }
+                        }
                         let _ = this.update(cx, |this, cx| {
                             if restorable {
                                 this.gx_store_record_closed_session(closed_key);

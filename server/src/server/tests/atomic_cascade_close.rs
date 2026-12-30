@@ -345,7 +345,7 @@ async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sess
         .expect("projectId")
         .to_string();
 
-    let (coord_id, normal_id, cloud_id) = {
+    let (coord_id, normal_id, cloud_id, cloud_subworker_id) = {
         let db = open_gxserver_database(&paths).expect("db");
         let repo = DomainRepository::new(&db, state.metadata.server_id.as_str());
         let coord = create_test_session(&repo, &project_id, "Coordinator", "running", None);
@@ -364,10 +364,20 @@ async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sess
                 }
             })),
         );
+        let cloud_subworker =
+            create_test_session(&repo, &project_id, "Cloud Subworker", "running", None);
         insert_coordinator(&db, &project_id, &coord, "goal", "").expect("coord");
         link_thread(&db, &project_id, &normal, &project_id, &coord, "n").expect("tn");
         link_thread(&db, &project_id, &cloud, &project_id, &coord, "c").expect("tc");
-        (coord, normal, cloud)
+        add_subworker_link(
+            &db,
+            "",
+            &(project_id.clone(), cloud_subworker.clone()),
+            &(project_id.clone(), cloud.clone()),
+            "Cloud Subworker",
+        )
+        .expect("cloud subworker");
+        (coord, normal, cloud, cloud_subworker)
     };
 
     let response = route_http(
@@ -403,5 +413,24 @@ async fn closing_coordinator_reports_awake_claude_cloud_thread_in_kept_open_sess
     assert_eq!(
         repo.get_session(&project_id, &cloud_id).unwrap().unwrap()["lifecycleState"].as_str(),
         Some("sleeping")
+    );
+    // An awake Claude cloud thread kept asleep must NOT be marked closedWithCoordinatorAt,
+    // and its subworker must NOT be cascade-closed while the cloud thread stays open.
+    assert!(read_thread(&db, &project_id, &normal_id)
+        .expect("normal thread")
+        .expect("exists")
+        .closed_with_coordinator_at
+        .is_some());
+    assert!(read_thread(&db, &project_id, &cloud_id)
+        .expect("cloud thread")
+        .expect("exists")
+        .closed_with_coordinator_at
+        .is_none());
+    assert_eq!(
+        repo.get_session(&project_id, &cloud_subworker_id)
+            .unwrap()
+            .unwrap()["lifecycleState"]
+            .as_str(),
+        Some("running")
     );
 }

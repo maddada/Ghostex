@@ -222,6 +222,13 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                     .iter()
                     .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
                     .collect();
+                let failed_sessions: Vec<Value> = outcome
+                    .failed_sessions
+                    .iter()
+                    .map(|((pid, sid), error)| {
+                        json!({ "projectId": pid, "sessionId": sid, "error": error })
+                    })
+                    .collect();
                 routed_json(
                     Some(endpoint_path),
                     StatusCode::OK,
@@ -232,6 +239,7 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                             "closedSessions": closed_sessions,
                             "closedThreads": outcome.closed_threads,
                             "keptOpenSessions": kept_open_sessions,
+                            "failedSessions": failed_sessions,
                         }),
                     ),
                 )
@@ -303,6 +311,15 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                         .kept_open_sessions
                         .iter()
                         .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                        .collect::<Vec<_>>());
+                }
+                if !outcome.failed_sessions.is_empty() {
+                    body["failedSessions"] = json!(outcome
+                        .failed_sessions
+                        .iter()
+                        .map(|((pid, sid), error)| {
+                            json!({ "projectId": pid, "sessionId": sid, "error": error })
+                        })
                         .collect::<Vec<_>>());
                 }
                 routed_json(

@@ -76,8 +76,10 @@ pub(crate) struct AtomicCloseOutcome {
     pub(crate) closed_threads: usize,
     /// Every session transitioned to `stopped` (in post-order: children first, parents last).
     pub(crate) closed_sessions: Vec<SessionKey>,
-    /// Sessions kept open (Claude cloud kept asleep, guarded subworkers, or failed child closes).
+    /// Sessions intentionally kept open (Claude cloud kept asleep or guarded subworkers).
     pub(crate) kept_open_sessions: Vec<SessionKey>,
+    /// Sessions whose close attempt errored (explicit or cascaded), with the error message.
+    pub(crate) failed_sessions: Vec<(SessionKey, String)>,
 }
 
 /// Closes every thread open under the session that was just closed, when that session is a
@@ -114,6 +116,9 @@ pub(crate) fn execute_atomic_close(
     let mut pending_kills: Vec<PendingBackgroundKill> = Vec::new();
     let mut committed: Vec<CommittedClose> = Vec::new();
     let mut kept_open: Vec<SessionKey> = plan.kept_open.clone();
+    let mut failed_sessions: Vec<(SessionKey, String)> = Vec::new();
+    let mut failed_explicit: Vec<SessionKey> = Vec::new();
+    let mut first_explicit_error: Option<ZmxEndpointError> = None;
     let mut closed_coordinators: Vec<SessionKey> = Vec::new();
     let mut moved_subworkers: Vec<SessionKey> = Vec::new();
     let mut primary_error: Option<ZmxEndpointError> = None;
@@ -185,8 +190,11 @@ pub(crate) fn execute_atomic_close(
                     let stopped =
                         session.get("lifecycleState").and_then(Value::as_str) == Some("stopped");
                     if let CloseOrigin::CoordinatorThread { .. } = &item.origin {
-                        let _ =
-                            crate::coordinators::mark_thread_closed_with_coordinator(db, &item.key);
+                        if stopped {
+                            let _ = crate::coordinators::mark_thread_closed_with_coordinator(
+                                db, &item.key,
+                            );
+                        }
                     }
                     if let CloseOrigin::Subworker { link, .. } = &item.origin {
                         if stopped {
@@ -224,13 +232,20 @@ pub(crate) fn execute_atomic_close(
                         primary_error = Some(error);
                         return Err(domain_err);
                     }
-                    if !kept_open.contains(&item.key)
-                        && matches!(
-                            effective_lifecycle_state(&existing).as_str(),
-                            "running" | "sleeping"
-                        )
-                    {
-                        kept_open.push(item.key.clone());
+                    let message = match &error {
+                        ZmxEndpointError::Domain(err) => err.message.clone(),
+                        ZmxEndpointError::DependencyUnavailable(message) => message.clone(),
+                    };
+                    if matches!(item.origin, CloseOrigin::Explicit) {
+                        if !failed_explicit.contains(&item.key) {
+                            failed_explicit.push(item.key.clone());
+                        }
+                        if first_explicit_error.is_none() {
+                            first_explicit_error = Some(error);
+                        }
+                    }
+                    if !failed_sessions.iter().any(|(key, _)| key == &item.key) {
+                        failed_sessions.push((item.key.clone(), message));
                     }
                 }
             }
@@ -260,6 +275,27 @@ pub(crate) fn execute_atomic_close(
     if let Err(error) = write_result {
         // `pending_kills` drops here without spawning, releasing all teardown barriers cleanly.
         return Err(primary_error.unwrap_or(ZmxEndpointError::Domain(error)));
+    }
+
+    // Log failed explicit closes (for `/api/closeSessions`) so failures are always audited.
+    for key in &failed_explicit {
+        crate::session_close_log::log_session_close(
+            &state.logger,
+            state.metadata.server_id.as_str(),
+            &key.0,
+            &key.1,
+            params,
+            endpoint_path,
+            "failed",
+        );
+    }
+
+    // For a batch close (`/api/closeSessions`), if nothing committed and an explicit root errored,
+    // return that error instead of a silent `200 OK` so clients show the failure and restore rows.
+    if primary_root.is_none() && committed.is_empty() {
+        if let Some(error) = first_explicit_error {
+            return Err(error);
+        }
     }
 
     // Spawn all background zmx teardowns and agentbox stops AFTER SQLite commit + broadcast.
@@ -464,6 +500,7 @@ pub(crate) fn execute_atomic_close(
         closed_threads,
         closed_sessions,
         kept_open_sessions: kept_open,
+        failed_sessions,
     })
 }
 
@@ -519,7 +556,15 @@ fn plan_atomic_close(
         };
         for thread in threads {
             let key = thread.key();
-            in_closing_coordinator_tree.insert(key.clone());
+            let respect_sleep = origin_by_key.get(&key).map(|(_, r)| *r).unwrap_or(true);
+            let thread_keeps_asleep = respect_sleep
+                && repository
+                    .get_session(&key.0, &key.1)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|session| {
+                        crate::claude_cloud::close_keeps_session_asleep(&session)
+                    });
             if !origin_by_key.contains_key(&key) {
                 origin_by_key.insert(
                     key.clone(),
@@ -530,7 +575,12 @@ fn plan_atomic_close(
                         true,
                     ),
                 );
-                queue.push(key);
+                if !thread_keeps_asleep {
+                    in_closing_coordinator_tree.insert(key.clone());
+                    queue.push(key);
+                }
+            } else if !thread_keeps_asleep {
+                in_closing_coordinator_tree.insert(key);
             }
         }
     }
@@ -599,6 +649,23 @@ fn plan_atomic_close(
             }
             let sw_key = link.key();
             if origin_by_key.contains_key(&sw_key) {
+                continue;
+            }
+            // Skip stale `subworker_links` rows whose session has since been adopted into a
+            // coordinator, coordinator thread, or lead link (matches `subworker_runtime.rs`).
+            let adopted = crate::coordinators::read_thread(db, &sw_key.0, &sw_key.1)
+                .ok()
+                .flatten()
+                .is_some()
+                || crate::coordinators::read_coordinator(db, &sw_key.0, &sw_key.1)
+                    .ok()
+                    .flatten()
+                    .is_some()
+                || crate::agents::lead_links::read_lead_link(db, &sw_key.0, &sw_key.1)
+                    .ok()
+                    .flatten()
+                    .is_some();
+            if adopted {
                 continue;
             }
             let Some(sw_session) = repository
@@ -957,7 +1024,7 @@ fn close_remote_children_for_coordinators(
                     "/api/closeSessions",
                     batch_params,
                 ) {
-                    let kept: HashSet<(String, String)> = batch_res
+                    let mut not_closed: HashSet<(String, String)> = batch_res
                         .get("keptOpenSessions")
                         .and_then(Value::as_array)
                         .into_iter()
@@ -969,10 +1036,23 @@ fn close_remote_children_for_coordinators(
                             ))
                         })
                         .collect();
+                    for item in batch_res
+                        .get("failedSessions")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let (Some(pid), Some(sid)) = (
+                            item.get("projectId").and_then(Value::as_str),
+                            item.get("sessionId").and_then(Value::as_str),
+                        ) {
+                            not_closed.insert((pid.to_string(), sid.to_string()));
+                        }
+                    }
                     if let Some(ref db) = db {
                         for (project_id, session_id, is_thread, _) in open_entries {
                             if is_thread
-                                && !kept.contains(&(project_id.clone(), session_id.clone()))
+                                && !not_closed.contains(&(project_id.clone(), session_id.clone()))
                             {
                                 let _ =
                                     crate::coordinators::mark_remote_thread_closed_with_coordinator(

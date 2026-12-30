@@ -376,7 +376,7 @@ pub fn cascade_close_sessions(core: &Core, root: &SessionKey) -> Vec<SessionKey>
 }
 
 /// Parses `keptOpenSessions` returned by gxserver's close endpoints so the client can immediately
-/// unhide any optimistically hidden child that gxserver intentionally kept open or failed to close.
+/// unhide any optimistically hidden child that gxserver intentionally kept open.
 pub fn kept_open_sessions_from_response(machine: &MachineId, response: &Value) -> Vec<SessionKey> {
     let items = response
         .get("keptOpenSessions")
@@ -398,6 +398,45 @@ pub fn kept_open_sessions_from_response(machine: &MachineId, response: &Value) -
                 project_id: project_id.to_string(),
                 session_id: session_id.to_string(),
             })
+        })
+        .collect()
+}
+
+/// Parses `failedSessions` returned by gxserver's close endpoints so callers can unhide failed
+/// rows and report the error rather than treating partial failures as silent successes.
+pub fn failed_sessions_from_response(
+    machine: &MachineId,
+    response: &Value,
+) -> Vec<(SessionKey, String)> {
+    let items = response
+        .get("failedSessions")
+        .or_else(|| response.pointer("/result/failedSessions"))
+        .and_then(Value::as_array);
+    let Some(items) = items else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let project_id = item.get("projectId")?.as_str()?.trim();
+            let session_id = item.get("sessionId")?.as_str()?.trim();
+            if project_id.is_empty() || session_id.is_empty() {
+                return None;
+            }
+            let error = item
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            Some((
+                SessionKey {
+                    machine: machine.clone(),
+                    project_id: project_id.to_string(),
+                    session_id: session_id.to_string(),
+                },
+                error,
+            ))
         })
         .collect()
 }

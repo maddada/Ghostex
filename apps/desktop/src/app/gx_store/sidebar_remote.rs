@@ -25,9 +25,10 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
     RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, RowWork, SessionKey,
-    cascade_close_sessions, close_keeps_claude_cloud_row, forked_session, is_pending_session_id,
-    kept_open_sessions_from_response, owns_remote_session_message, plan_remote_session_action,
-    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
+    cascade_close_sessions, close_keeps_claude_cloud_row, failed_sessions_from_response,
+    forked_session, is_pending_session_id, kept_open_sessions_from_response,
+    owns_remote_session_message, plan_remote_session_action, session_is_restorable_on_close,
+    terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -266,6 +267,13 @@ impl GhostexGpuiApp {
                 } else if let (true, Ok(answer)) = (is_close, &result) {
                     close_kept_open =
                         kept_open_sessions_from_response(&plan.session.machine, answer);
+                    for (failed_key, _) in
+                        failed_sessions_from_response(&plan.session.machine, answer)
+                    {
+                        if !close_kept_open.contains(&failed_key) {
+                            close_kept_open.push(failed_key);
+                        }
+                    }
                 }
                 if this
                     .update(cx, |this, cx| {

@@ -65,9 +65,9 @@ pub use bulk::{
 pub(crate) use bulk::{has_busy_threads, MachineBulkSummary};
 pub use close::{
     apply_close_answer, cascade_close_sessions, close_as_claude_cloud_sleep,
-    close_optimistic_follow_ups, close_source, kept_open_sessions_from_response,
-    owns_close_message, plan_close_request, sort_sessions_children_first, CloseAnswer,
-    CloseFollowUp, CloseRequest,
+    close_optimistic_follow_ups, close_source, failed_sessions_from_response,
+    kept_open_sessions_from_response, owns_close_message, plan_close_request,
+    sort_sessions_children_first, CloseAnswer, CloseFollowUp, CloseRequest,
 };
 pub use close_confirm::{
     close_confirmation, close_confirmation_for, coordinator_open_workers, menu_row_asks_first,

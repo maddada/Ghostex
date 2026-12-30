@@ -24,9 +24,9 @@ use ghostex_gx_core::{
     ForkRequest, Intent, LifecycleAnswer, LifecycleCall, LifecycleFollowUp, LifecycleRequest,
     MachineId, SessionKey, SessionPatch, apply_close_answer, apply_fork_answer,
     apply_lifecycle_answer, cascade_close_sessions, close_as_claude_cloud_sleep,
-    close_optimistic_follow_ups, kept_open_sessions_from_response, owns_close_message,
-    owns_fork_message, owns_lifecycle_message, plan_close_request, plan_fork_request,
-    plan_lifecycle_request, session_is_restorable_on_close,
+    close_optimistic_follow_ups, failed_sessions_from_response, kept_open_sessions_from_response,
+    owns_close_message, owns_fork_message, owns_lifecycle_message, plan_close_request,
+    plan_fork_request, plan_lifecycle_request, session_is_restorable_on_close,
 };
 use serde_json::{Value, json};
 
@@ -670,13 +670,22 @@ impl GhostexGpuiApp {
                 (CloseAnswer::Failed, true) => CloseAnswer::NeverAnswered,
                 (answer, _) => answer,
             };
-            let kept_open = result
+            let mut kept_open = result
                 .as_ref()
                 .ok()
                 .map(|response| {
                     kept_open_sessions_from_response(&request.session.machine, response)
                 })
                 .unwrap_or_default();
+            if let Ok(response) = result.as_ref() {
+                for (failed_key, _) in
+                    failed_sessions_from_response(&request.session.machine, response)
+                {
+                    if !kept_open.contains(&failed_key) {
+                        kept_open.push(failed_key);
+                    }
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 if answer == CloseAnswer::Accepted && restorable {
                     this.gx_store_record_closed_session(request.session.clone());
@@ -974,19 +983,36 @@ impl GhostexGpuiApp {
                 let result = close_local_sessions_batch(params).await;
                 let _ = this.update(cx, |this, cx| match result {
                     Ok(response) => {
-                        this.gx_store.sidebar_lifecycle.closes_accepted +=
-                            local_targets.len() as u64;
                         let kept = kept_open_sessions_from_response(&MachineId::Local, &response);
+                        let failed = failed_sessions_from_response(&MachineId::Local, &response);
+                        let failed_keys: Vec<SessionKey> =
+                            failed.iter().map(|(key, _)| key.clone()).collect();
+                        let mut to_unhide = kept.clone();
+                        for key in &failed_keys {
+                            if !to_unhide.contains(key) {
+                                to_unhide.push(key.clone());
+                            }
+                        }
+                        let mut accepted_count = 0u64;
+                        let mut restored_count = 0u64;
                         for (key, restorable) in &local_targets {
-                            if !kept.contains(key) {
+                            if failed_keys.contains(key) {
+                                restored_count += 1;
+                            } else if !kept.contains(key) {
+                                accepted_count += 1;
                                 close_went_through(key);
                                 if *restorable {
                                     this.gx_store_record_closed_session(key.clone());
                                 }
                             }
                         }
-                        if !kept.is_empty() {
-                            this.gx_store_unhide_sessions_atomically(&kept, cx);
+                        this.gx_store.sidebar_lifecycle.closes_accepted += accepted_count;
+                        this.gx_store.sidebar_lifecycle.closes_restored += restored_count;
+                        if !to_unhide.is_empty() {
+                            this.gx_store_unhide_sessions_atomically(&to_unhide, cx);
+                        }
+                        if let Some((first_failed, err)) = failed.first() {
+                            this.gx_store_say_close_failed(first_failed, true, err, cx);
                         }
                         if !cross.is_empty() {
                             this.gx_store_schedule_remote_cascade_unhide(cross, cx);
@@ -1054,25 +1080,42 @@ impl GhostexGpuiApp {
                         let _ = this.update(cx, |this, cx| {
                             let machine = MachineId::Remote(machine_id.clone());
                             let kept = kept_open_sessions_from_response(&machine, &response);
+                            let failed = failed_sessions_from_response(&machine, &response);
+                            let failed_keys: Vec<SessionKey> =
+                                failed.iter().map(|(key, _)| key.clone()).collect();
+                            let mut to_unhide = kept.clone();
+                            for key in &failed_keys {
+                                if !to_unhide.contains(key) {
+                                    to_unhide.push(key.clone());
+                                }
+                            }
                             for (key, restorable) in &targets {
-                                if !kept.contains(key) {
+                                if !kept.contains(key) && !failed_keys.contains(key) {
                                     close_went_through(key);
                                     if *restorable {
                                         this.gx_store_record_closed_session(key.clone());
                                     }
                                 }
                             }
-                            if !kept.is_empty() {
-                                this.gx_store_unhide_sessions_atomically(&kept, cx);
+                            if !to_unhide.is_empty() {
+                                this.gx_store_unhide_sessions_atomically(&to_unhide, cx);
+                            }
+                            if let Some((first_failed, err)) = failed.first() {
+                                this.gx_store_say_close_failed(first_failed, reached, err, cx);
                             }
                             if !cross.is_empty() {
                                 this.gx_store_schedule_remote_cascade_unhide(cross, cx);
                             }
                         });
                     }
-                    Err(error) => {
-                        // Older remote gxserver without `/api/closeSessions`: fall back to
-                        // children-first `/api/killSession` calls so workers still never pop out.
+                    Err(error)
+                        if error
+                            == crate::app::remote_conn::sidebar_rpc::GPUI_REMOTE_CLOSE_SESSIONS_UNSUPPORTED =>
+                    {
+                        // Older remote gxserver without `/api/closeSessions` (HTTP 404/426): fall
+                        // back to children-first `/api/killSession` calls so workers still never
+                        // pop out. Refusals and transport/timeout errors take the arm below so we
+                        // never bypass batch refusals or queue N sequential timeouts.
                         let mut any_ok = false;
                         let mut failed_keys: Vec<SessionKey> = Vec::new();
                         let mut last_error = error;
@@ -1130,6 +1173,17 @@ impl GhostexGpuiApp {
                                 } else {
                                     this.gx_store_unhide_sessions_atomically(&cross, cx);
                                 }
+                            }
+                        });
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.gx_store_unhide_sessions_atomically(&hide_list, cx);
+                            if !cross.is_empty() {
+                                this.gx_store_unhide_sessions_atomically(&cross, cx);
+                            }
+                            if let Some((first, _)) = targets.first() {
+                                this.gx_store_say_close_failed(first, reached, &error, cx);
                             }
                         });
                     }
