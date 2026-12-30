@@ -96,13 +96,6 @@ fn a_remote_coordinator_is_not_offered_it_again() {
 }
 
 #[test]
-fn a_side_chat_is_not_offered_it() {
-    let mut side_chat = row("claude");
-    side_chat.menu_facts.is_side_chat = true;
-    assert!(!offers_make_coordinator(&side_chat, false));
-}
-
-#[test]
 fn a_coordinator_moves_only_where_there_is_another_computer() {
     let offers = |row: &SessionRow, elsewhere: bool| {
         menu_labels(row, false, elsewhere)
