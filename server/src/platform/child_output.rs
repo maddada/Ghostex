@@ -49,7 +49,8 @@ pub(crate) fn without_thread<P: ChildPipe>(pipe: P) -> io::Result<P> {
     Ok(pipe)
 }
 
-/// `Child::wait_with_output` over `without_thread`, for a child that can take long to answer.
+/// `Child::wait_with_output` over `without_thread`: dropping it at a time limit lets go of the pipes
+/// at once, even while something the child started still holds them open.
 pub(crate) async fn wait_with_output(mut child: Child) -> io::Result<Output> {
     async fn read_all<P: ChildPipe>(pipe: Option<P>) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -180,7 +181,6 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
             assert!(!pool_answers_within(Duration::from_secs(2)).await);
-            // Dropping the children closes their pipes, which frees the pool.
             readers.shutdown().await;
         });
         runtime.shutdown_background();

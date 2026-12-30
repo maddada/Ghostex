@@ -472,20 +472,11 @@ async fn run_command_task(
     };
 
     let (chunk_tx, mut chunk_rx) = mpsc::unbounded_channel::<String>();
-    use crate::platform::child_output::without_thread;
-    if let Some(stdout) = child
-        .stdout
-        .take()
-        .and_then(|pipe| without_thread(pipe).ok())
-    {
-        spawn_pipe_reader(stdout, chunk_tx.clone());
+    if let Some(stdout) = child.stdout.take() {
+        read_child_pipe(stdout, &chunk_tx);
     }
-    if let Some(stderr) = child
-        .stderr
-        .take()
-        .and_then(|pipe| without_thread(pipe).ok())
-    {
-        spawn_pipe_reader(stderr, chunk_tx.clone());
+    if let Some(stderr) = child.stderr.take() {
+        read_child_pipe(stderr, &chunk_tx);
     }
     drop(chunk_tx);
 
@@ -556,6 +547,18 @@ async fn run_command_task(
             None => "Command ended before finishing.".to_string(),
         });
         finish_run_failed(&state, &run_key, run_id, code, error);
+    }
+}
+
+fn read_child_pipe<P: crate::platform::child_output::ChildPipe>(
+    pipe: P,
+    chunk_tx: &mpsc::UnboundedSender<String>,
+) {
+    match crate::platform::child_output::without_thread(pipe) {
+        Ok(pipe) => spawn_pipe_reader(pipe, chunk_tx.clone()),
+        Err(error) => {
+            let _ = chunk_tx.send(format!("Could not read the command's output: {error}\n"));
+        }
     }
 }
 

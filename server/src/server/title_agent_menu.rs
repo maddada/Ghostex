@@ -385,7 +385,12 @@ async fn run_test_background_model(
         let _ = pipe.write_all(prompt.as_bytes()).await;
         drop(pipe);
     }
-    let output = match tokio::time::timeout(TEST_MODEL_TIMEOUT, process.wait_with_output()).await {
+    let output = match tokio::time::timeout(
+        TEST_MODEL_TIMEOUT,
+        crate::platform::child_output::wait_with_output(process),
+    )
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
             return Ok(json!({
