@@ -5,7 +5,7 @@
 //!
 //! CDXC:Settings 2026-12-29 DECISION:
 //! User, on Settings > Agents: "only thing for this one and other pages pls make sure if loading finishes stuff doesn't shift".
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS};
+use super::data::{Account, AccountsState};
 use std::collections::HashSet;
 
 /// What can stand above the lists.
@@ -88,9 +88,10 @@ impl Settled {
         if self.places.is_some() {
             return;
         }
-        let accounts: Vec<Account> = PROVIDERS
+        let accounts: Vec<Account> = data
+            .chat_providers()
             .iter()
-            .chain(USAGE_PROVIDERS.iter())
+            .chain(data.usage_providers())
             .flat_map(|provider| data.listed(provider))
             .collect();
         let mut order: Vec<String> = accounts.iter().map(Account::id).collect();

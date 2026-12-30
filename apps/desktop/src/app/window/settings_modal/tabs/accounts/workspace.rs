@@ -81,7 +81,13 @@ impl AccountsTab {
         let held = account.workspace_ids();
         let (options, value) = choices(&workspaces, &held);
         let outside = !held.is_empty() && !held.iter().any(|workspace| workspace == PERSONAL);
-        let hint = "Accounts in Personal share their chats, so you can go on with any of them. An account in Work or another workspace of yours is the one its projects use, and it can keep its chats apart.";
+        // Grok Build accounts always share their chats (`GROK_SHARES` in gxserver's apart.rs).
+        let can_keep_apart = account.provider() != "grok";
+        let hint = if can_keep_apart {
+            "Accounts in Personal share their chats, so you can go on with any of them. An account in Work or another workspace of yours is the one its projects use, and it can keep its chats apart."
+        } else {
+            "An account in Work or another workspace of yours is the one its projects use. Grok Build accounts on a computer always share their chats."
+        };
         let row = RowSpec::new("Workspace");
         let row = match unread {
             true => row.hint_coming(hint).coming(true),
@@ -123,7 +129,7 @@ impl AccountsTab {
             cx,
         )];
         // Known only from an answer: a switch that came first would move the rows below it.
-        if !unread && (outside || account.keep_apart()) {
+        if !unread && can_keep_apart && (outside || account.keep_apart()) {
             rows.push(self.apart_row(p, account, busy, cx));
             rows.extend(self.apart_question(p, account, busy, cx));
         }

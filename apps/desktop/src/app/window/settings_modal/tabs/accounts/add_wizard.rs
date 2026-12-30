@@ -225,16 +225,26 @@ impl AccountsTab {
     fn add_wizard_tiles(&self, cx: &gpui::App) -> Vec<(&'static str, &'static str, &'static str)> {
         let chats = self.sign_in_providers(cx);
         let usage = self.offered_usage_providers(cx);
+        let adds_grok = !self.sign_ins_denied(cx)
+            && (self.client.read(cx).data.as_ref()).is_some_and(|data| data.adds_grok_account());
         TILES
             .into_iter()
-            .filter(|(provider, _, _)| chats.contains(provider) || usage.contains(provider))
+            .filter(|(provider, _, _)| {
+                chats.contains(provider)
+                    || usage.contains(provider)
+                    || (*provider == "grok" && adds_grok)
+            })
+            .map(|(provider, logo, tag)| {
+                let chats = provider == "grok" && adds_grok;
+                (provider, logo, if chats { "Chats" } else { tag })
+            })
             .collect()
     }
 
     /// Continue: the picked agent's sign-in, or the one that already waits in the browser.
     fn continue_add_wizard(&mut self, data: &AccountsState, cx: &mut Context<Self>) {
         let provider = self.add_wizard_pick;
-        if !super::data::USAGE_PROVIDERS.contains(&provider)
+        if super::data::chat_provider(provider).is_some()
             && self.flow_running(&format!("setup:{provider}:new"))
         {
             self.pane = Some(Pane::Add(provider));
@@ -1102,9 +1112,18 @@ impl AccountsTab {
             .into_any_element()
     }
 
+    fn keeps_several_grok(&self, cx: &gpui::App) -> bool {
+        let data = &self.client.read(cx).data;
+        data.as_ref()
+            .is_some_and(|data| data.raw["grokAtLimitChoices"].is_array())
+    }
+
     /// What the second step says first: one account per computer, and what Ghostex shows of it.
     fn step_intro(&self, provider: &str, cx: &gpui::App) -> String {
         match provider {
+            "grok" if self.keeps_several_grok(cx) => {
+                "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more."
+            }
             "grok" => {
                 "Grok Build works with one account per computer: the one it is signed in to here. Ghostex shows its plan usage in the sidebar and here."
             }

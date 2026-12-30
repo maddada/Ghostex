@@ -49,6 +49,7 @@ fn home_refusal(session: &Value, home: &Path) -> Option<String> {
     let provider = match session.get("agentId").and_then(Value::as_str)? {
         "claude" => Provider::Claude,
         "codex" => Provider::Codex,
+        "grok" => Provider::Grok,
         _ => return None,
     };
     let folder = super::session_identity::session_home(session, provider)?;
@@ -58,6 +59,7 @@ fn home_refusal(session: &Value, home: &Path) -> Option<String> {
     let variable = match provider {
         Provider::Claude => "CLAUDE_CONFIG_DIR",
         Provider::Codex => "CODEX_HOME",
+        Provider::Grok => "GROK_HOME",
     };
     Some(format!(
         "This test server only runs agents inside its own home folder ({}), and this one uses {variable}={}. Start a new agent here instead.",

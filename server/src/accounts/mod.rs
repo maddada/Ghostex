@@ -26,6 +26,8 @@ pub(crate) mod endpoint;
 mod endpoint_state;
 pub(crate) mod epoch;
 pub(crate) mod exit;
+pub(crate) mod grok_homes;
+pub(crate) mod grok_limit;
 mod helper_tools;
 pub(crate) mod helpers;
 mod history;

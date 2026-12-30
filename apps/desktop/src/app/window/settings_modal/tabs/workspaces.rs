@@ -83,6 +83,7 @@ pub(crate) struct WorkspacesTab {
     /// The saved Claude accounts with their detected `claude.ai` connectors.
     claude_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     codex_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
+    grok_accounts: Vec<claude_accounts::WorkspaceAccountInfo>,
     /// Whether `/api/agentAccounts` is being refreshed.
     reloading_accounts: bool,
     /// Per-workspace file-backed agent instructions from `/api/readWorkspaceInstructions`.
@@ -149,6 +150,7 @@ impl WorkspacesTab {
             saving_jira: HashSet::new(),
             claude_accounts: Vec::new(),
             codex_accounts: Vec::new(),
+            grok_accounts: Vec::new(),
             reloading_accounts: false,
             instructions: HashMap::new(),
             instructions_failed: false,
@@ -597,7 +599,12 @@ impl WorkspacesTab {
 
             // Claude accounts (multi-account) and per-account claude.ai connectors + guide.
             let mut accounts = self.claude_accounts_rows(p, workspace, cx);
-            accounts.extend(self.codex_accounts_row(p, workspace, cx));
+            for of in [
+                claude_accounts::AccountsOf::Codex,
+                claude_accounts::AccountsOf::Grok,
+            ] {
+                accounts.extend(self.agent_accounts_row(p, of, workspace, cx));
+            }
             rows.extend(self.hold(
                 &[Read::Workspaces, Read::Accounts],
                 &workspace_id,

@@ -77,6 +77,10 @@ impl Engine<'_> {
         let snapshot = crate::accounts::runtime::current_snapshot();
         let mut values = BTreeMap::new();
         for account in &registry.accounts {
+            // Each computer keeps its own Grok Build accounts (accounts/grok_homes.rs).
+            if account.provider == crate::accounts::model::Provider::Grok {
+                continue;
+            }
             let Ok(saved) = serde_json::to_value(account) else {
                 continue;
             };

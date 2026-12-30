@@ -83,6 +83,7 @@ pub(crate) fn running_account_id<'a>(
     let default_home = match provider {
         Provider::Claude => ghostex_paths::agent_homes::claude_default_home(home),
         Provider::Codex => ghostex_paths::agent_homes::codex_default_home(home),
+        Provider::Grok => super::usage_only::grok::grok_home(),
     };
     if same_folder(&root, &default_home) {
         return None;
@@ -99,6 +100,9 @@ pub(crate) fn codex_login_identity(root: &Path, home: &Path) -> Option<String> {
 pub(crate) fn login_identity(provider: Provider, root: &Path, home: &Path) -> Option<String> {
     if !crate::agent_data_access::sign_ins_allowed() {
         return None;
+    }
+    if provider == Provider::Grok {
+        return super::grok_homes::identity_in(root);
     }
     if provider == Provider::Claude {
         let path = if root == ghostex_paths::agent_homes::claude_default_home(&home) {
@@ -150,6 +154,10 @@ pub(crate) fn transcript_login_identity(
     session: &Value,
     home: &Path,
 ) -> Option<String> {
+    // Every Grok account shares its conversations: where one lies says nothing about the login.
+    if provider == Provider::Grok {
+        return None;
+    }
     let root = transcript_home(session, provider)?;
     if provider == Provider::Claude
         && root == ghostex_paths::agent_homes::claude_default_home(home)
@@ -177,6 +185,7 @@ fn command_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     let variable = match provider {
         Provider::Codex => "CODEX_HOME=",
         Provider::Claude => "CLAUDE_CONFIG_DIR=",
+        Provider::Grok => "GROK_HOME=",
     };
     let command = session
         .pointer("/runtimeSettings/agentCommand")
@@ -220,6 +229,11 @@ fn configured_home(session: &Value, provider: Provider) -> Option<PathBuf> {
     {
         return Path::new(root).is_absolute().then(|| PathBuf::from(root));
     }
+    // Every Grok account writes to the same conversations, so only the command names its folder.
+    if provider == Provider::Grok {
+        return command_home(session, provider)
+            .or_else(|| Some(super::usage_only::grok::grok_home()));
+    }
     transcript_home(session, provider)
 }
 
@@ -233,7 +247,7 @@ fn transcript_home(session: &Value, provider: Provider) -> Option<PathBuf> {
         return None;
     }
     let directory = match provider {
-        Provider::Codex => "sessions",
+        Provider::Codex | Provider::Grok => "sessions",
         Provider::Claude => "projects",
     };
     let home = transcript

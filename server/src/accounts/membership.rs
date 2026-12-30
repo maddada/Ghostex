@@ -69,6 +69,7 @@ pub(super) fn placed(
     let key = match account.provider {
         Provider::Claude => "claudeAccountIds",
         Provider::Codex => "codexAccountIds",
+        Provider::Grok => "grokAccountIds",
     };
     let known = |w: &&Value| w["workspaceId"] == workspace_id;
     if !local(document).iter().any(known) {

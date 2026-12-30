@@ -72,6 +72,7 @@ impl AccountsTab {
     pub(super) fn reset_navigation(&mut self, cx: &mut Context<Self>) {
         self.change_access = false;
         self.sign_ins_details = false;
+        self.grok_login_remove = false;
         self.settled.forget();
         self.sign_in_rows.clear();
         self.open_menu = None;
@@ -498,6 +499,7 @@ impl AccountsTab {
                 }
                 None => div().into_any_element(),
             },
+            Pane::GrokLogin(id) => self.render_grok_login_pane(p, id, window, cx),
             Pane::Rules(provider) => self.render_rules_pane(p, provider, data, window, cx),
         };
         self.render_focused(p, back, body, cx)
@@ -559,7 +561,8 @@ impl AccountsTab {
     ) -> Vec<(String, AnyElement)> {
         let mut sections: Vec<(String, AnyElement)> = Vec::new();
         let chats = self.sign_in_providers(cx);
-        let usage: Vec<Account> = super::data::USAGE_PROVIDERS
+        let usage: Vec<Account> = data
+            .usage_providers()
             .iter()
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
@@ -588,6 +591,10 @@ impl AccountsTab {
                     .child(pick)
                     .into_any_element(),
             ));
+            sections.extend(
+                self.render_grok_logins(p, cx)
+                    .map(|logins| ("accounts-grok-page".to_string(), logins)),
+            );
             return sections;
         }
         for provider in chats.iter().copied() {
@@ -623,6 +630,10 @@ impl AccountsTab {
             .copied()
             .filter(|provider| !data.registered(provider).is_empty() || to_come.saved(provider))
             .collect();
+        sections.extend(
+            self.render_grok_logins(p, cx)
+                .map(|logins| ("accounts-grok-page".to_string(), logins)),
+        );
         sections.extend(
             self.render_which_account(p, data, &agents, window, cx)
                 .map(|rules| ("accounts-which".to_string(), rules)),

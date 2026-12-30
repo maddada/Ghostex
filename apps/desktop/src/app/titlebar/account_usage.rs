@@ -123,7 +123,7 @@ fn needs_sign_in(account: &Value) -> bool {
     if account["connectionStopped"] == true || account["hub"] == true {
         return false;
     }
-    if usage_only_provider(text(account, "provider")) {
+    if shows_only_usage(account) {
         // `unavailable` is only a failed read there (server/src/accounts/usage_only/mod.rs).
         return text(account, "status") == "loginRequired";
     }
@@ -410,7 +410,13 @@ pub(crate) fn account_logo_svg(codex: bool) -> &'static str {
     }
 }
 
-/// The Cursor, Antigravity, Copilot and Grok Build accounts only show usage
+/// Whether the account only shows usage. A Grok Build one runs chats once a computer has several.
+fn shows_only_usage(account: &Value) -> bool {
+    let provider = text(account, "provider");
+    usage_only_provider(provider) && (provider != "grok" || account["usageOnly"] == true)
+}
+
+/// The Cursor, Antigravity, Copilot and Grok Build accounts, whose tile lists each window
 /// (server/src/accounts/usage_only/).
 fn usage_only_provider(provider: &str) -> bool {
     matches!(provider, "cursor" | "antigravity" | "copilot" | "grok")

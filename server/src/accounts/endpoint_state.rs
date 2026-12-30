@@ -149,12 +149,13 @@ pub(super) fn state_value(
     // CDXC:AgentProviders 2026-09-18 DECISION:
     // User: Claude Swap and Codex Swap must work on Windows, under PowerShell and WSL.
     // Supersedes the 2026-09-06 note that Codex Swap installs through Homebrew on macOS and Linux without requiring Cargo: Homebrew stays the macOS and Linux route, but a computer without brew (the usual case inside WSL) was being handed a command it cannot run, so it now gets the source build. Windows uses codex-swap's own installer and needs neither. See Provider::install_command.
-    let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
-    let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
+    let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL,Provider::Grok=>""},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
+    let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default(),"grok":registry.defaults.get(&Provider::Grok).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
     value["swapLogins"] = json!(swap_logins);
     if !titlebar && operation != Some("session") {
         super::membership::describe(repository.db, &mut value)?;
     }
+    super::grok_limit::describe(registry, &mut value);
     // The names of the hubs New sessions start on is pinned to, also while the CLIProxyAPI
     // extension is off (Settings shows the name, not the pin).
     let paths = crate::paths::get_gxserver_paths(None);
@@ -190,7 +191,7 @@ pub(super) fn state_value(
             if let Some(lane) = params.get(crate::flow_lanes::MADE_IN_KEY) {
                 runtime.insert(crate::flow_lanes::MADE_IN_KEY.into(), lane.clone());
             }
-            for provider in [Provider::Claude, Provider::Codex] {
+            for provider in Provider::ALL {
                 let Some(pool) = super::workspace_pool::new_session_pool(
                     repository.db,
                     &project,
@@ -225,7 +226,7 @@ pub(super) fn state_value(
             .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
         if let Some(cloud) = crate::claude_cloud::cloud_session_accounts(&session) {
             value["session"] = cloud;
-        } else if let Some(p) = launch::provider(&project, &session) {
+        } else if let Some(p) = launch::account_provider(&project, &session) {
             let account_id =
                 super::session_identity::display_account_id(registry, p, &session, home);
             value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});

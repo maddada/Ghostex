@@ -29,20 +29,23 @@ pub(super) fn required<'a>(
 }
 fn provider_param(params: &Map<String, Value>) -> Result<Provider, DomainStateError> {
     serde_json::from_value(params.get("provider").cloned().unwrap_or(Value::Null))
-        .map_err(|_| DomainStateError::bad_request("Choose Claude or Codex."))
+        .map_err(|_| DomainStateError::bad_request("Choose Claude, Codex or Grok."))
 }
 /// A saved account no login on this computer answers to any more.
 
 pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
     id_of(account.provider, &account.identity)
 }
+/// How a Grok account's id starts.
+pub(super) const GROK_ID_PREFIX: &str = "grok_";
 /// The account id of a login's identity: the same on every computer it is signed in on.
 pub(super) fn id_of(provider: Provider, identity: &str) -> String {
-    format!(
-        "{}-{}",
-        provider.id(),
-        hex::encode(Sha256::digest(identity.as_bytes()))
-    )
+    let hash = hex::encode(Sha256::digest(identity.as_bytes()));
+    match provider {
+        // `grok-` is the usage-only entry's (usage_only::owns_id).
+        Provider::Grok => format!("{GROK_ID_PREFIX}{hash}"),
+        _ => format!("{}-{hash}", provider.id()),
+    }
 }
 /// A login added to the saved accounts for the first time, with the settings a new account starts with.
 ///
@@ -388,6 +391,11 @@ pub(super) fn dispatch_checked(
             super::limits_order::set(&mut registry, params)?;
             store::write(&db, &registry)?;
         }
+        // What a Grok chat does at its limit (grok_limit.rs).
+        "setGrokAtLimit" => {
+            super::grok_limit::set(&mut registry, params)?;
+            store::write(&db, &registry)?;
+        }
         // "Don't use on <computer>" and its Undo, from a usage popup or the phone's Usage pane
         // (`SavedAccount::sign_in_ignored`).
         "setSignInIgnored" => {
@@ -497,6 +505,11 @@ pub(super) fn dispatch_checked(
             if first.provider != second.provider || first.id == second.id {
                 return Err(DomainStateError::bad_request(
                     "Choose two different accounts of the same provider.",
+                ));
+            }
+            if first.provider == Provider::Grok {
+                return Err(DomainStateError::bad_request(
+                    "Grok accounts keep their numbers.",
                 ));
             }
             launch::command(&state.paths.home_dir, &first)?;
@@ -648,6 +661,10 @@ pub(super) fn dispatch_checked(
             }
             store::write(&db, &registry)?;
             super::epoch::bump(&id);
+            if provider == Provider::Grok && !reconnecting {
+                // The first one gives Grok chats an account to choose: the menus read it again.
+                meters_changed(state);
+            }
             if reconnecting {
                 let account = registry.accounts.iter().find(|a| a.id == id).unwrap();
                 changed_sessions.extend(reassign_sessions(state, &repository, account)?);
@@ -726,6 +743,7 @@ pub(super) fn dispatch_checked(
                 id,
                 super::queued_switch::REMOVED,
             )?);
+            let removed = registry.accounts.iter().find(|a| a.id == id).cloned();
             registry.accounts.retain(|a| a.id != id);
             if !registry
                 .removed_accounts
@@ -739,6 +757,11 @@ pub(super) fn dispatch_checked(
             );
             registry.last_used_accounts.retain(|_, v| v != id);
             store::write(&db, &registry)?;
+            // Claude Swap and Codex Swap keep their sign-ins; a Grok one has no other place.
+            if let Some(account) = removed.filter(|a| a.provider == Provider::Grok) {
+                super::grok_homes::Homes::of(&state.paths)
+                    .remove(&account.selector, &account.identity);
+            }
             super::epoch::bump(id);
             meters_changed(state);
         }
@@ -872,9 +895,9 @@ pub(super) fn dispatch_checked(
             let project = repository
                 .get_project(required(params, "projectId")?)?
                 .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-            let provider = launch::provider(&project, &session).ok_or_else(|| {
+            let provider = launch::account_provider(&project, &session).ok_or_else(|| {
                 DomainStateError::bad_request(
-                    "Accounts are available for Claude and Codex sessions.",
+                    "Accounts are available for Claude, Codex and Grok sessions.",
                 )
             })?;
             let mut runtime = session["runtimeSettings"]
@@ -1149,6 +1172,7 @@ pub(super) fn dispatch_checked(
         value["accountCounts"] = json!({
             "claude": registry.accounts.iter().filter(|a| a.provider == Provider::Claude).count(),
             "codex": registry.accounts.iter().filter(|a| a.provider == Provider::Codex).count(),
+            "grok": registry.accounts.iter().filter(|a| a.provider == Provider::Grok).count(),
         });
     }
     Ok(value)
@@ -1423,7 +1447,7 @@ pub(crate) fn select(
     source: SwitchSource,
 ) -> Result<(), DomainStateError> {
     crate::agentbox::refuse_for_agentbox_session(session, "Switching the account")?;
-    let provider = launch::provider(project, session)
+    let provider = launch::account_provider(project, session)
         .ok_or_else(|| DomainStateError::bad_request("Unsupported account provider."))?;
     if launch::session_uses_own_login(provider, session) {
         return Err(DomainStateError::bad_request(OWN_LOGIN_SWITCH_REFUSED));
@@ -1629,6 +1653,9 @@ pub(crate) fn select(
     // Only what the switch changed, onto the row as stored now (CDXC:Notifications 2026-10-31 in
     // api_errors.rs): a question card or published question stored meanwhile stays.
     let launch_settings = json!({ "launchSettings": launch_settings });
+    if provider == Provider::Grok {
+        super::quota_wait::end_for_switch(session, &mut runtime);
+    }
     let updated = update_session_changes(
         repository,
         session,

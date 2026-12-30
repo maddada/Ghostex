@@ -333,6 +333,16 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// Whether this computer keeps several Grok Build accounts (`MenuHost::grok_accounts`).
+    pub(crate) fn gx_store_grok_accounts(&self) -> bool {
+        self.gx_store
+            .runtime_facts
+            .hud
+            .as_deref()
+            .and_then(|hud| hud["agents"].as_array())
+            .is_some_and(|agents| agents.iter().any(|agent| agent["grokAccounts"] == true))
+    }
+
     /// The facts the menus read that are neither the store nor the settings.
     pub(super) fn gx_store_menu_host(&mut self) -> MenuHost {
         self.gx_store_menu_host_generation();
@@ -538,6 +548,7 @@ fn agents(value: &Value) -> Vec<LauncherAgent> {
                     uses_own_login: agent.get("usesOwnLogin").and_then(Value::as_bool)
                         == Some(true),
                     cli_missing: agent.get("cliMissing").and_then(Value::as_bool) == Some(true),
+                    grok_accounts: agent.get("grokAccounts").and_then(Value::as_bool) == Some(true),
                 })
                 .collect()
         })

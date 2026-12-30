@@ -27,7 +27,7 @@ impl SettingsOpenRequest {
         view: &Entity<NativeChatView>,
         row: &ghostex_gx_core::protocol::PresentationSession,
     ) {
-        let Some(agent @ ("claude" | "codex")) = row.agent_id.as_deref() else {
+        let Some(agent @ ("claude" | "codex" | "grok")) = row.agent_id.as_deref() else {
             return;
         };
         if row.agentbox.is_some() {

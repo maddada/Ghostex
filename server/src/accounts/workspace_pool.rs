@@ -160,6 +160,7 @@ pub(super) fn provider_from_pool_key(key: &str) -> Option<Provider> {
     match key.split(':').next() {
         Some("claude") => Some(Provider::Claude),
         Some("codex") => Some(Provider::Codex),
+        Some("grok") => Some(Provider::Grok),
         _ => None,
     }
 }

@@ -28,10 +28,7 @@ pub(super) struct Shown {
 }
 
 pub(super) fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 /// The account's short name, else its email, masked while Settings hides emails.

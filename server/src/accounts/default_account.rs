@@ -314,7 +314,7 @@ pub(crate) fn quick_launch_accounts(
     registry: &Registry,
     snapshot: &Snapshot,
 ) -> BTreeMap<Provider, String> {
-    [Provider::Claude, Provider::Codex]
+    Provider::ALL
         .into_iter()
         .filter_map(|provider| {
             if let Some(hub) = super::hub::launch::default_hub(registry, provider) {

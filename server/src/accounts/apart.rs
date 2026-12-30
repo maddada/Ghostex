@@ -73,6 +73,7 @@ pub(super) fn ready(home: &Path, account: &SavedAccount) -> Result<(), String> {
         Provider::Claude => {}
         // Codex Swap remembers it, and refuses the main login itself.
         Provider::Codex => return Ok(()),
+        Provider::Grok => return Err(GROK_SHARES.to_string()),
     }
     let slot = ClaudeSlot::read(home, &account.selector)?;
     if slot.names_default_login(home) {
@@ -83,6 +84,9 @@ pub(super) fn ready(home: &Path, account: &SavedAccount) -> Result<(), String> {
         format!("its chats can't be kept apart right now ({reason}). Close every Claude that runs on it, then try again")
     })
 }
+
+/// Every added Grok account's `sessions` is a link to the computer's own `~/.grok/sessions`.
+const GROK_SHARES: &str = "Grok Build accounts on a computer always share their chats";
 
 const MAIN_LOGIN: &str = "it is this computer's main login now, whose chats every account shares. Make another account the main login, or turn off Keep its chats apart in Settings > Accounts";
 
@@ -157,6 +161,7 @@ fn bring_conversation(home: &Path, account: &SavedAccount, session: &Value) -> R
             };
             (source, own, below)
         }
+        Provider::Grok => return Err(GROK_SHARES.to_string()),
     };
     files::bring_conversation(&source, &own_root, &below)
         .map_err(|error| format!("this conversation can't be opened on it ({error})"))
@@ -276,6 +281,8 @@ pub(super) fn switch(
             codex_swap(home, account, apart)?;
             None
         }
+        // Never on (`check`), so there is nothing to turn off.
+        Provider::Grok => None,
         Provider::Claude => {
             let slot = ClaudeSlot::read(home, &account.selector).map_err(refused)?;
             let profile = PathBuf::from(slot.session_dir());
@@ -301,6 +308,9 @@ pub(super) fn switch(
 
 /// Whether `account` can be kept apart on this computer at all.
 fn check(home: &Path, account: &SavedAccount) -> Result<(), DomainStateError> {
+    if account.provider == Provider::Grok {
+        return Err(refused(format!("{GROK_SHARES}.")));
+    }
     let helper = account.provider.helper();
     let tool = helpers::tool_label(helper);
     let executable = helpers::executable(home, helper)
@@ -310,6 +320,7 @@ fn check(home: &Path, account: &SavedAccount) -> Result<(), DomainStateError> {
             .map_err(refused)?
             .names_default_login(home),
         Provider::Codex => is_main_codex_login(home, account),
+        Provider::Grok => false,
     };
     if main {
         return Err(refused("This account is this computer's main login, whose chats every account shares. Make another account the main login first."));

@@ -75,10 +75,7 @@ fn write_pool_episodes(db: &Connection, episodes: &BTreeMap<String, PoolEpisode>
 }
 
 pub(super) fn provider_title_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 fn pool_notification_session_id(pool_key: &str) -> String {
