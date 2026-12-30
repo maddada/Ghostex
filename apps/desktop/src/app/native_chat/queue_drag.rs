@@ -550,11 +550,19 @@ impl NativeChatView {
             drag.lifted = None;
             // The row may have left the pointer, which only a move tells GPUI: its buttons would
             // keep their room, unseen.
-            let pressed_button = drag.hold.is_some().then_some(MouseButton::Left);
+            let chat = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
+                // Whether a row is held now: the next press may already have come.
+                let held = chat.read_with(cx, |chat, _| chat.queue_drag.hold.is_some());
+                let Ok(held) = held else {
+                    return;
+                };
+                if cx.has_active_drag() {
+                    return;
+                }
                 let still = MouseMoveEvent {
                     position: window.mouse_position(),
-                    pressed_button,
+                    pressed_button: held.then_some(MouseButton::Left),
                     modifiers: window.modifiers(),
                 };
                 window.dispatch_event(gpui::PlatformInput::MouseMove(still), cx);
