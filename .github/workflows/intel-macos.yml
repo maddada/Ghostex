@@ -13,6 +13,10 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       HOMEBREW_NO_AUTO_UPDATE: '1'
       MACOSX_DEPLOYMENT_TARGET: '15.0'
+      # No kache store for Intel yet: empty wrapper passes the xtask
+      # prerequisite check and Cargo builds without the cache wrapper.
+      RUSTC_WRAPPER: ''
+      CARGO_BUILD_RUSTC_WRAPPER: ''
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,10 +37,13 @@ jobs:
           rustup default 1.101.0
           rustup target add x86_64-apple-darwin
           brew install --skip-post-install x264 opus nasm cmake ninja xcodegen
-          mise install zig@0.17.1
+          curl -fsSL https://mise.run | sh
+          "$HOME/.local/bin/mise" install zig@0.17.1
+          ZIG_BIN="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          [[ "$($ZIG_BIN version)" == "0.17.1" ]]
           echo "$HOME/.local/share/mise/installs/zig/0.17.1/bin" >> "$GITHUB_PATH"
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$ZIG_BIN" "$ZIG_BIN" >> "$GITHUB_ENV"
           nasm -v
-          zig version
           pkg-config --modversion x264 opus
       - name: Fetch desktop dependencies
         run: |
