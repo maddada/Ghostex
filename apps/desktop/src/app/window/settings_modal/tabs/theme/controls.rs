@@ -79,7 +79,7 @@ pub(super) fn more_options_button(
                         .text_size(px(14.0))
                         .line_height(px(18.9))
                         .text_color(hsla(p.foreground))
-                        .child(label),
+                        .child(ghostex_i18n::tr(label)),
                 )
                 .child(
                     div()
@@ -90,7 +90,7 @@ pub(super) fn more_options_button(
                         .text_size(px(13.0))
                         .line_height(px(18.57))
                         .text_color(hsla(p.muted))
-                        .child(summary.into()),
+                        .child(tr_text(summary)),
                 ),
         )
         .child(

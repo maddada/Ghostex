@@ -306,43 +306,40 @@ impl LinuxUpdate {
 
     /// The card's line: what Update does, or what to do instead.
     fn line(&self) -> String {
-        if self.password {
-            return if self.here {
-                "It needs your password. Update asks for it first.".to_string()
-            } else {
-                format!(
-                    "It needs the password on {}. Update asks for it first.",
-                    self.computer
-                )
-            };
-        }
         let run_in_terminal = self.run_in_terminal.is_some();
-        match (&self.command, self.appimage, self.here) {
-            (Some(_), _, true) if run_in_terminal => "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first.".to_string(),
-            (Some(_), _, false) if run_in_terminal => format!(
-                "It needs the password on {}. Run in terminal types it in, so you only press Enter.",
-                self.computer
-            ),
-            (Some(_), _, true) => "It needs your password, so run it in a terminal. Any agent can check it first.".to_string(),
-            (Some(_), _, false) => format!(
-                "It needs a password on {}, so run it in a terminal there.",
-                self.computer
-            ),
-            (None, true, true) => {
-                "Update downloads the new version and restarts Ghostex.".to_string()
+        let line = match (&self.command, self.appimage, self.here) {
+            _ if self.password && self.here => "It needs your password. Update asks for it first.",
+            _ if self.password => "It needs the password on {computer}. Update asks for it first.",
+            (Some(_), _, true) if run_in_terminal => {
+                "It needs your password. Run in terminal types it in for you, so you only press Enter. Any agent can check it first."
             }
-            (None, true, false) => format!(
-                "Open Ghostex on {} and use its update button.",
-                self.computer
-            ),
-            (None, false, _) => "Download the new version from the release page.".to_string(),
-        }
+            (Some(_), _, false) if run_in_terminal => {
+                "It needs the password on {computer}. Run in terminal types it in, so you only press Enter."
+            }
+            (Some(_), _, true) => {
+                "It needs your password, so run it in a terminal. Any agent can check it first."
+            }
+            (Some(_), _, false) => {
+                "It needs a password on {computer}, so run it in a terminal there."
+            }
+            (None, true, true) => "Update downloads the new version and restarts Ghostex.",
+            (None, true, false) => "Open Ghostex on {computer} and use its update button.",
+            (None, false, _) => "Download the new version from the release page.",
+        };
+        ghostex_i18n::tr_args(line, &[("computer", &self.computer)])
     }
 
     /// Update runs here only for the AppImage, which downloads and swaps itself.
     fn appimage_here(&self) -> bool {
         self.here && self.appimage
     }
+}
+
+/// What an item is and how it was installed ("Agent · installer"), in the app's language: gxserver
+/// sends it in English (packages/i18n/src/sent.rs).
+fn kind_line(detail: &str) -> String {
+    let parts: Vec<String> = detail.split(" · ").map(ghostex_i18n::tr_sent).collect();
+    parts.join(" · ")
 }
 
 /// The status word beside the name; `None` for a plain update (its button says it).
@@ -398,10 +395,10 @@ impl UpdatesTab {
                             .text_size(px(12.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.muted))
-                            .child(detail.to_string())
+                            .child(kind_line(detail))
                     })),
             )
-            .children(status_word(item).map(|word| {
+            .children(status_word(item).map(ghostex_i18n::tr).map(|word| {
                 h_flex()
                     .flex_shrink_0()
                     .items_center()
