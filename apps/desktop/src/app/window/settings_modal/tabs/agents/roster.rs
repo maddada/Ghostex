@@ -592,27 +592,26 @@ impl AgentsTab {
         let agent_id = agent.agent_id.clone();
         let cli_agent = self.cli_agent_id(agent);
         let name = agent.name.clone();
-        let grip = reorder_handle(
-            p,
-            LIST,
-            index,
-            name.clone(),
-            div()
-                .size(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .hover(|this| {
-                    this.bg(hsla(if p.light {
-                        rgb(0xf1f1f1)
-                    } else {
-                        css_fade(rgb(0x262626), 0.5)
-                    }))
-                })
-                .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted))
-                .into_any_element(),
-        );
+        let waits = self.list_waits().is_some();
+        let grip = div()
+            .size(px(28.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(MODAL_RADIUS_CONTROL))
+            .child(settings_icon(icons::GRIP_VERTICAL, 16.0, p.muted));
+        let grip = if waits {
+            grip.flex_shrink_0().opacity(0.5).into_any_element()
+        } else {
+            let grip = grip.hover(|this| {
+                this.bg(hsla(if p.light {
+                    rgb(0xf1f1f1)
+                } else {
+                    css_fade(rgb(0x262626), 0.5)
+                }))
+            });
+            reorder_handle(p, LIST, index, name.clone(), grip.into_any_element())
+        };
         let row_status = self.render_row_status(p, agent, status, loading, window, cx);
         let mut has_model = false;
         let pickers = agent.enabled.then(|| {

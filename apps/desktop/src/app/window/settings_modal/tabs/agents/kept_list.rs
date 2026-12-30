@@ -31,7 +31,8 @@ impl AgentsTab {
         })
     }
 
-    /// Runs from the start of a visit until the list was read or the page is left.
+    /// Runs from every [`Self::recall`] of this computer's list until it was read or the page shows
+    /// something else.
     pub(super) fn watch_kept_list(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut wait = LATE_AFTER;

@@ -10,6 +10,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 impl AgentsTab {
     /// The input `id` showing `value`, calling `on_commit` with the trimmed text when it changed.
+    /// It says whether the text was sent: one that wasn't doesn't stay on screen as if it were.
     /// The buffer follows `value` whenever the input is not focused.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn inline_input(
@@ -20,7 +21,7 @@ impl AgentsTab {
         placeholder: &str,
         width: f32,
         monospace: bool,
-        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) -> bool + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -50,13 +51,14 @@ impl AgentsTab {
         placeholder: &str,
         width: f32,
         monospace: bool,
-        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) + 'static,
+        on_commit: impl Fn(&mut Self, String, &mut Context<Self>) -> bool + 'static,
         trailing: Option<impl FnOnce(&str) -> Option<AnyElement>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // A value saved elsewhere replaces an unfocused buffer: rebuild the input so its commit
         // compares against the new value.
+        self.inline_saved.insert(id.clone(), value.to_string());
         if self.inline_committed.get(&id).map(String::as_str) == Some(value) {
             self.inline_committed.remove(&id);
         }
@@ -76,7 +78,6 @@ impl AgentsTab {
                         .placeholder(placeholder)
                         .default_value(value.to_string())
                 });
-                let shown = value.to_string();
                 let input_id = id.clone();
                 let subscription = cx.subscribe_in(
                     &input,
@@ -90,10 +91,19 @@ impl AgentsTab {
                             return;
                         }
                         let text = input.read(cx).value().trim().to_string();
-                        if !text.is_empty() && text != shown {
-                            // Keep the typed text on screen until the saved value comes back.
-                            page.inline_committed.insert(input_id.clone(), text.clone());
-                            on_commit(page, text, cx);
+                        // Compared with what is saved now, not with what the box was made with:
+                        // the first name can be typed again. Leaving the box doesn't send a text a
+                        // second time; Enter does, for a save that failed.
+                        let known = match page.inline_committed.get(&input_id) {
+                            Some(sent) => *sent == text && matches!(event, InputEvent::Blur),
+                            None => page.inline_saved.get(&input_id) == Some(&text),
+                        };
+                        if !text.is_empty() && !known {
+                            if on_commit(page, text.clone(), cx) {
+                                // Keep the typed text on screen until the saved value comes back.
+                                page.inline_committed.insert(input_id.clone(), text);
+                            }
+                            cx.notify();
                         }
                     },
                 );
