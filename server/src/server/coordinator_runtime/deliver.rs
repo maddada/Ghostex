@@ -26,7 +26,7 @@ fn read_finished_turn_reply_for_delivery(
     use crate::notification_feed::body::{
         finished_turn_reply_local, unreported_earlier_turns_local, FinishedTurnReply,
     };
-    match opencode_file(session, key, cut_off) {
+    match opencode_file(session, key, reported_ms.or(since_ms), cut_off) {
         OpenCodeFile::Pending => return DeliveryReplyRead::DeferOpenCodeMirror,
         // Its earlier turns stay unreported with it (`OpenCodeSettlement::Unread`).
         OpenCodeFile::GaveUp => {

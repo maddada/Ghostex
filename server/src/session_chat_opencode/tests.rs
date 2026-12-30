@@ -1352,7 +1352,9 @@ fn a_waiting_report_is_answered_by_one_full_read_with_the_stream_away() {
     };
     assert_eq!(part(), MirrorRefresh::InProgress);
     let ticket = request_confirmation(&sid);
-    let waiting = Confirmation::Waiting { unreachable: false };
+    let waiting = Confirmation::Waiting {
+        unreachable_since: None,
+    };
     assert_eq!(part(), MirrorRefresh::Updated);
     assert_eq!(
         confirmation(&sid, ticket),
@@ -1366,7 +1368,10 @@ fn a_waiting_report_is_answered_by_one_full_read_with_the_stream_away() {
     assert_eq!(part(), MirrorRefresh::Unchanged);
     // Longer than a read counts as fresh without the stream.
     std::thread::sleep(std::time::Duration::from_millis(600));
-    assert_eq!(confirmation(&sid, ticket), Confirmation::Ended);
+    assert_eq!(
+        confirmation(&sid, ticket),
+        Confirmation::Ended { at: Some(2100) }
+    );
     assert!(take_awaited_confirmation(&sid), "the supervisor is woken");
     assert!(!take_awaited_confirmation(&sid), "once");
 }

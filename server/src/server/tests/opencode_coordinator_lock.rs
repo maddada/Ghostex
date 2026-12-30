@@ -18,6 +18,8 @@ struct StandInConversation {
     updated_at: i64,
     idle_at: Option<i64>,
     working: bool,
+    /// The turn waits for an approval.
+    asks_permission: bool,
     page_delay: Duration,
 }
 
@@ -109,6 +111,11 @@ impl StandInOpenCode {
                                             }
                                             (
                                                 json!({"data": {"id": sid, "time": time}}),
+                                                Duration::ZERO,
+                                            )
+                                        } else if suffix == "/permission" && conv.asks_permission {
+                                            (
+                                                json!({"data": [{"id": "per_1", "sessionID": sid}]}),
                                                 Duration::ZERO,
                                             )
                                         } else if suffix == "/permission" || suffix == "/form" {
@@ -278,6 +285,7 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             updated_at: 2_000,
             idle_at: None,
             working: true,
+            asks_permission: false,
             page_delay: Duration::from_millis(180),
         },
     );
@@ -288,6 +296,7 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             updated_at: 2_000,
             idle_at: None,
             working: true,
+            asks_permission: false,
             page_delay: Duration::from_millis(180),
         },
     );
@@ -298,6 +307,7 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             updated_at: 2_000,
             idle_at: None,
             working: true,
+            asks_permission: false,
             page_delay: Duration::from_millis(180),
         },
     );
@@ -562,6 +572,7 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             // 6. A finished turn's report waits for a read that began after the turn's end (#3387):
             //    neither an interim line nor the turn before may go out as its reply.
             use crate::notification_feed::body::FinishedTurnReply;
+            use crate::session_chat_opencode::age_unreachable_for_test;
             use crate::server::coordinator_runtime::{
                 age_opencode_wait_for_test, delivery_reply_status_for_test, forget_opencode_wait,
                 refresh_followed_opencode_mirrors, take_opencode_settlement, OpenCodeSettlement,
@@ -645,7 +656,11 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 }
                 other => panic!("expected the final reply after its read, got {other:?}"),
             }
-            assert_eq!(take_opencode_settlement(&sleep_key), None);
+            assert_eq!(
+                take_opencode_settlement(&sleep_key),
+                Some(OpenCodeSettlement::TurnEnd(turn2_at)),
+                "a turn right after that read stays news"
+            );
 
             // A read that changed nothing answers a waiting report too.
             let nothing_new_ms = turn2_at + 100;
@@ -657,21 +672,57 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             ));
             forget_opencode_wait(&sleep_key);
 
-            // 7. OpenCode is gone: the coordinator still hears that the turn finished, and what
-            //    the thread wrote stays news for its next report.
+            // A thread asleep in the middle of its turn: waited for while OpenCode goes on with it,
+            // but not for ever, and not at all while the turn waits for an approval.
+            let work_key = (project_id.clone(), thread_work.clone());
             let working_session = repository
                 .get_session(&project_id, &thread_work)
                 .expect("read working session")
                 .expect("working session exists");
-            let work_key = (project_id.clone(), thread_work.clone());
+            let deliver_cut_off = || {
+                delivery_reply_status_for_test(&working_session, &work_key, None, None, true)
+            };
+            {
+                let mut map = standin.conversations.lock().unwrap();
+                let working = map.get_mut(oc_work).unwrap();
+                working.working = true;
+                working.page_delay = Duration::ZERO;
+                working.updated_at += 1_000;
+            }
+            crate::session_chat_opencode::invalidate(oc_work);
+            assert!(deliver_cut_off().is_none());
+            refresh();
+            assert!(deliver_cut_off().is_none(), "OpenCode still works on it");
+            age_opencode_wait_for_test(&work_key, Duration::from_secs(29 * 60));
+            assert!(deliver_cut_off().is_none());
+            age_opencode_wait_for_test(&work_key, Duration::from_secs(2 * 60));
+            assert!(deliver_cut_off().is_some(), "reported as cut off after 30 minutes");
+            forget_opencode_wait(&work_key);
+            {
+                let mut map = standin.conversations.lock().unwrap();
+                let working = map.get_mut(oc_work).unwrap();
+                working.asks_permission = true;
+                working.updated_at += 1_000;
+            }
+            assert!(deliver_cut_off().is_none());
+            refresh();
+            assert!(deliver_cut_off().is_some(), "an open approval is reported at once");
+            forget_opencode_wait(&work_key);
+
+            // 7. OpenCode is gone: the coordinator still hears that the turn finished, and what
+            //    the thread wrote stays news for its next report.
             let deliver_working = || {
                 delivery_reply_status_for_test(&working_session, &work_key, None, None, false)
             };
             drop(standin);
             assert!(deliver_working().is_none());
             refresh();
-            assert!(deliver_working().is_none(), "still inside the wait");
-            age_opencode_wait_for_test(&work_key, Duration::from_secs(61));
+            age_opencode_wait_for_test(&work_key, Duration::from_secs(120));
+            assert!(
+                deliver_working().is_none(),
+                "one failed request after a long read is no reason to give up"
+            );
+            age_unreachable_for_test(oc_work, Duration::from_secs(61));
             assert!(matches!(deliver_working(), Some(FinishedTurnReply::Unreadable)));
             assert_eq!(
                 take_opencode_settlement(&work_key),
@@ -683,6 +734,7 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             assert!(deliver_sleeping(reported_ms).is_none());
             refresh();
             age_opencode_wait_for_test(&sleep_key, Duration::from_secs(61));
+            age_unreachable_for_test(oc_sleep, Duration::from_secs(61));
             assert!(matches!(
                 deliver_sleeping(reported_ms),
                 Some(FinishedTurnReply::New(text)) if text.contains("TURN_2_REPORT")
@@ -690,6 +742,19 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
             assert_eq!(
                 take_opencode_settlement(&sleep_key),
                 Some(OpenCodeSettlement::TurnEnd(turn2_at))
+            );
+
+            // A turn after that one ran without OpenCode ever answering: the file still ends at
+            // the reported turn, which must not settle the new one silently.
+            assert!(deliver_sleeping(turn2_at + 100).is_none());
+            age_opencode_wait_for_test(&sleep_key, Duration::from_secs(61));
+            assert!(matches!(
+                deliver_sleeping(turn2_at + 100),
+                Some(FinishedTurnReply::Unreadable)
+            ));
+            assert_eq!(
+                take_opencode_settlement(&sleep_key),
+                Some(OpenCodeSettlement::Unread)
             );
         });
 }

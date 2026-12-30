@@ -7,10 +7,10 @@ use crate::session_chat_opencode::{self as opencode, Confirmation};
 
 /// How long a finished turn waits for its read while OpenCode answers.
 const READ_WAIT: Duration = Duration::from_secs(5 * 60);
-/// The same while OpenCode can't be reached (closed, updated, removed).
+/// The same from when OpenCode stopped answering (closed, updated, removed).
 const UNREACHABLE_WAIT: Duration = Duration::from_secs(60);
-/// How long a finished read is good for: the report's own retries, not a later turn.
-const READ_GOOD_FOR: Duration = Duration::from_secs(10);
+/// How long a turn OpenCode goes on with while its terminal sleeps is waited for.
+const WORKING_WAIT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::server) enum OpenCodeFile {
@@ -22,12 +22,12 @@ pub(in crate::server) enum OpenCodeFile {
     GaveUp,
 }
 
-/// Up to where a report that did not wait for a confirmed read counts as delivered.
+/// Up to where a report counts as delivered, where that is not the moment it went out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::server) enum OpenCodeSettlement {
     /// Nothing was read, so what the thread wrote is still news for its next report.
     Unread,
-    /// The file as it was, up to the end (ms) of its newest turn.
+    /// The file, up to the end (ms) of the newest turn it is known to hold.
     TurnEnd(i64),
 }
 
@@ -35,7 +35,8 @@ struct Wait {
     conversation: String,
     ticket: u64,
     since: Instant,
-    good_at: Option<Instant>,
+    /// Since when OpenCode was found to go on with the turn.
+    working_since: Option<Instant>,
     settlement: Option<OpenCodeSettlement>,
 }
 
@@ -47,14 +48,9 @@ impl Wait {
             conversation: conversation.to_string(),
             ticket,
             since: Instant::now(),
-            good_at: None,
+            working_since: None,
             settlement: None,
         }
-    }
-
-    fn ask_again(&mut self) {
-        self.ticket = opencode::request_confirmation(&self.conversation);
-        wake_opencode_mirror_refresh();
     }
 }
 
@@ -68,81 +64,88 @@ static WAITS: LazyLock<Mutex<HashMap<SessionKey, Wait>>> = LazyLock::new(Default
 /// the turn's end was noticed. It never waits for ever: OpenCode may be gone, and a coordinator
 /// must hear that its thread finished even when the words can't be read. Reads memory and the
 /// file only; the asking is the background refresher's (`opencode_mirrors.rs`).
+///
+/// `reported_ms`: up to when the thread's replies were reported. A file that holds no later turn's
+/// end is not taken for an OpenCode that is gone.
 pub(in crate::server) fn opencode_file(
     session: &Value,
     key: &SessionKey,
+    reported_ms: Option<i64>,
     cut_off: bool,
 ) -> OpenCodeFile {
-    if crate::acp::session_is_acp(session)
-        || !crate::server::read_session_text(session, "agentId")
-            .is_some_and(|id| crate::opencode_turn_activity::runs_opencode(&id))
-    {
-        return OpenCodeFile::Current;
-    }
-    let Ok(conversation) = opencode::session_id(session) else {
+    let Some(conversation) = opencode_conversation(session) else {
         return OpenCodeFile::Current;
     };
     let mut waits = WAITS.lock().unwrap_or_else(|e| e.into_inner());
     let wait = waits
         .entry(key.clone())
         .or_insert_with(|| Wait::ask(&conversation));
-    if wait.conversation != conversation
-        || wait
-            .good_at
-            .is_some_and(|good_at| good_at.elapsed() >= READ_GOOD_FOR)
-    {
+    if wait.conversation != conversation {
         *wait = Wait::ask(&conversation);
     }
-    if wait.good_at.is_some() {
-        return OpenCodeFile::Current;
-    }
-    let state = opencode::confirmation(&conversation, wait.ticket);
-    let current = match state {
-        Confirmation::Ended => true,
+    let is_news = |ended: &i64| reported_ms.is_none_or(|reported| *ended > reported);
+    wait.settlement = None;
+    match opencode::confirmation(&conversation, wait.ticket) {
+        Confirmation::Ended { at } => {
+            // A turn that ran after this read stays news for the next report.
+            wait.settlement = at.filter(is_news).map(OpenCodeSettlement::TurnEnd);
+            OpenCodeFile::Current
+        }
         // OpenCode goes on with a turn whose terminal sleeps: its real end is reported. The
         // refresher reads it again by itself when it ends.
         Confirmation::StillOpen { working: true } => {
+            let working_since = *wait.working_since.get_or_insert_with(Instant::now);
+            if working_since.elapsed() >= WORKING_WAIT {
+                return OpenCodeFile::Current;
+            }
             wait.since = Instant::now();
-            return OpenCodeFile::Pending;
+            OpenCodeFile::Pending
         }
-        // Asleep in the middle of its turn, which is what the report says.
-        Confirmation::StillOpen { working: false } => cut_off,
-        Confirmation::Waiting { .. } => false,
+        // Stopped in the middle of its turn (its terminal sleeps, or it waits for an answer there),
+        // which is what the report says; or OpenCode never marked the turn's end.
+        Confirmation::StillOpen { working: false } => {
+            if cut_off || wait.since.elapsed() >= READ_WAIT {
+                OpenCodeFile::Current
+            } else {
+                OpenCodeFile::Pending
+            }
+        }
+        Confirmation::Waiting { unreachable_since } => {
+            let given_up = match unreachable_since {
+                Some(since) => since.max(wait.since).elapsed() >= UNREACHABLE_WAIT,
+                None => wait.since.elapsed() >= READ_WAIT,
+            };
+            if !given_up {
+                return OpenCodeFile::Pending;
+            }
+            // OpenCode went away after this turn's end was read, not only the one before.
+            if let Some(ended) = unreachable_since
+                .and_then(|_| opencode::covered_turn_end(&conversation))
+                .filter(is_news)
+            {
+                wait.settlement = Some(OpenCodeSettlement::TurnEnd(ended));
+                return OpenCodeFile::Current;
+            }
+            wait.settlement = Some(OpenCodeSettlement::Unread);
+            OpenCodeFile::GaveUp
+        }
         Confirmation::Forgotten => {
-            wait.ask_again();
-            false
+            wait.ticket = opencode::request_confirmation(&conversation);
+            wake_opencode_mirror_refresh();
+            OpenCodeFile::Pending
         }
-    };
-    if current {
-        wait.good_at = Some(Instant::now());
-        wait.settlement = None;
-        return OpenCodeFile::Current;
     }
-    let unreachable = state == (Confirmation::Waiting { unreachable: true });
-    let limit = if unreachable {
-        UNREACHABLE_WAIT
-    } else {
-        READ_WAIT
-    };
-    if wait.since.elapsed() < limit {
-        return OpenCodeFile::Pending;
-    }
-    // A complete read is there, only OpenCode never marked the turn as ended.
-    if matches!(state, Confirmation::StillOpen { .. }) {
-        wait.good_at = Some(Instant::now());
-        return OpenCodeFile::Current;
-    }
-    // OpenCode went away after the turn's end was read.
-    if let Some(ended) = unreachable
-        .then(|| opencode::covered_turn_end(&conversation))
-        .flatten()
+}
+
+/// The conversation of a session whose OpenCode runs in a terminal.
+pub(super) fn opencode_conversation(session: &Value) -> Option<String> {
+    if crate::acp::session_is_acp(session)
+        || !crate::server::read_session_text(session, "agentId")
+            .is_some_and(|id| crate::opencode_turn_activity::runs_opencode(&id))
     {
-        wait.good_at = Some(Instant::now());
-        wait.settlement = Some(OpenCodeSettlement::TurnEnd(ended));
-        return OpenCodeFile::Current;
+        return None;
     }
-    wait.settlement = Some(OpenCodeSettlement::Unread);
-    OpenCodeFile::GaveUp
+    opencode::session_id(session).ok()
 }
 
 /// The thread works again, or its turn was settled without a report.
@@ -163,6 +166,8 @@ pub(in crate::server) fn take_opencode_settlement(key: &SessionKey) -> Option<Op
 #[cfg(test)]
 pub(in crate::server) fn age_opencode_wait_for_test(key: &SessionKey, by: Duration) {
     if let Some(wait) = WAITS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
-        wait.since = wait.since.checked_sub(by).expect("the clock reaches back");
+        let earlier = |at: Instant| at.checked_sub(by).expect("the clock reaches back");
+        wait.since = earlier(wait.since);
+        wait.working_since = wait.working_since.map(earlier);
     }
 }

@@ -7,7 +7,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
@@ -124,8 +124,8 @@ struct Slot {
     urgent: AtomicU64,
     /// The newest ticket a delivery still waits for (`0`: none).
     awaited: AtomicU64,
-    /// The last attempt to reach OpenCode for this conversation failed.
-    unreachable: AtomicBool,
+    /// Since when every attempt to reach OpenCode for this conversation failed.
+    unreachable_since: Mutex<Option<Instant>>,
     /// Readable while a fetch holds `state`.
     covered: Mutex<Covered>,
     state: Mutex<Cached>,
@@ -246,6 +246,8 @@ struct CoveredRead {
 
 #[derive(Clone, Copy)]
 struct LeadPoint {
+    /// OpenCode works on it by itself. A turn that waits for an approval or an answer stays in its
+    /// active set, but nothing goes on there until somebody answers.
     working: bool,
     idle: Option<i64>,
 }
@@ -253,7 +255,7 @@ struct LeadPoint {
 impl LeadPoint {
     fn of(summary: &LeadSummary) -> Self {
         Self {
-            working: summary.working,
+            working: summary.working && summary.permissions.is_empty() && summary.forms.is_empty(),
             idle: summary.info["time"]["idle"].as_i64(),
         }
     }
@@ -262,14 +264,17 @@ impl LeadPoint {
 /// Where the complete read a delivery asked for stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Confirmation {
-    /// A complete read that started after the request is on disk and its turn is over.
-    Ended,
+    /// A complete read that started after the request is on disk and its turn is over. `at`: when
+    /// that turn ended (ms).
+    Ended {
+        at: Option<i64>,
+    },
     /// The same, but the turn is not over: OpenCode works on it, or never marked its end.
     StillOpen {
         working: bool,
     },
     Waiting {
-        unreachable: bool,
+        unreachable_since: Option<Instant>,
     },
     /// The conversation's slot was evicted meanwhile: ask again.
     Forgotten,
@@ -289,19 +294,28 @@ pub(crate) fn confirmation(id: &str, ticket: u64) -> Confirmation {
     if entry.urgent.load(Ordering::Acquire) < ticket {
         return Confirmation::Forgotten;
     }
-    let read = entry.covered.lock().unwrap_or_else(|e| e.into_inner()).read;
-    let unreachable = entry.unreachable.load(Ordering::Acquire);
-    match read {
-        Some(read) if read.ticket >= ticket && !(read.at.working && unreachable) => {
+    let covered = *entry.covered.lock().unwrap_or_else(|e| e.into_inner());
+    let unreachable_since = *entry
+        .unreachable_since
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // A later turn that somebody already saw end is not in the file yet.
+    let behind = |read: &CoveredRead| covered.seen.is_some_and(|seen| read.at.idle < seen.idle);
+    match covered.read {
+        Some(read)
+            if read.ticket >= ticket
+                && !behind(&read)
+                && !(read.at.working && unreachable_since.is_some()) =>
+        {
             if read.at.working {
                 Confirmation::StillOpen { working: true }
             } else if mirror_turn_open(&mirror_path(id)) {
                 Confirmation::StillOpen { working: false }
             } else {
-                Confirmation::Ended
+                Confirmation::Ended { at: read.at.idle }
             }
         }
-        _ => Confirmation::Waiting { unreachable },
+        _ => Confirmation::Waiting { unreachable_since },
     }
 }
 
@@ -331,18 +345,51 @@ pub(crate) fn take_awaited_confirmation(id: &str) -> bool {
             .is_ok()
 }
 
-/// Whether the mirror file's newest turn has not ended.
+/// Whether the mirror file's newest turn has not ended. Its last line, a short one, says so
+/// (`write_mirror_to`).
 fn mirror_turn_open(path: &Path) -> bool {
-    let bytes = fs::read(path).unwrap_or_default();
-    bytes
+    use std::io::{Read, Seek, SeekFrom};
+    const TAIL: u64 = 4096;
+    let tail = || -> std::io::Result<Vec<u8>> {
+        let mut file = fs::File::open(path)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))?;
+        let mut bytes = Vec::new();
+        file.take(TAIL).read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    tail()
+        .unwrap_or_default()
         .rsplit(|byte| *byte == b'\n')
         .find(|line| !line.is_empty())
         .and_then(|line| serde_json::from_slice::<Value>(line).ok())
         .is_some_and(|line| line["opencodeLifecycle"]["state"] == "working")
 }
 
+fn note_unreachable(entry: &Slot) {
+    entry
+        .unreachable_since
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(Instant::now);
+}
+
+/// Lets OpenCode be unreachable for `by` longer.
+#[cfg(test)]
+pub(crate) fn age_unreachable_for_test(id: &str, by: Duration) {
+    let entry = slot(id);
+    let mut since = entry
+        .unreachable_since
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *since = since.and_then(|since| since.checked_sub(by));
+}
+
 fn note_seen(entry: &Slot, summary: &LeadSummary) {
-    entry.unreachable.store(false, Ordering::Release);
+    *entry
+        .unreachable_since
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = None;
     entry.covered.lock().unwrap_or_else(|e| e.into_inner()).seen = Some(LeadPoint::of(summary));
 }
 
@@ -521,7 +568,7 @@ fn lead_summary_with(
         .and_then(|client| {
             fetch_lead_summary(&client, id, Some(Instant::now() + BACKGROUND_FETCH_BUDGET))
         })
-        .inspect_err(|_| entry.unreachable.store(true, Ordering::Release))?;
+        .inspect_err(|_| note_unreachable(&entry))?;
     note_seen(&entry, &summary);
     let guard = entry.state.try_lock();
     if let Ok(mut state) = guard {
@@ -730,7 +777,7 @@ fn fetch_or_revalidate(
     let client = match discover() {
         Ok(client) => client,
         Err(err) => {
-            entry.unreachable.store(true, Ordering::Release);
+            note_unreachable(&entry);
             record_backoff_failure(
                 &mut cached,
                 inv,
@@ -745,7 +792,7 @@ fn fetch_or_revalidate(
     let summary = match fetch_lead_summary(&client, id, deadline) {
         Ok(summary) => summary,
         Err(err) => {
-            entry.unreachable.store(true, Ordering::Release);
+            note_unreachable(&entry);
             record_backoff_failure(
                 &mut cached,
                 inv,
