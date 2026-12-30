@@ -6,6 +6,8 @@
 //! their own, when all the others are there.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_NEVER=agentbox:status,spend`: these never come. A name is the last part
 //! of the route, the request's `action`, or both; for what the app sends by itself, its `type`.
+//! `GHOSTEX_NATIVE_MODAL_DEMO_FAIL=<names>`: these fail once the page was opened again, so it shows
+//! what it knew from the first time and why that may be old.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REOPEN=<ms>`: after that long the page closes and opens a second time,
 //! with only what the app remembers.
 use super::super::settings_modal::GpuiSettingsModalWindow;
@@ -17,6 +19,8 @@ use std::time::{Duration, Instant};
 thread_local! {
     /// When the answer before the next one comes.
     static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The page was opened a second time.
+    static REOPENED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// How many turns after its own a late answer comes.
@@ -63,6 +67,11 @@ pub(super) fn never(path: &str, params: &Value) -> bool {
     named("GHOSTEX_NATIVE_MODAL_DEMO_NEVER", path, params)
 }
 
+/// Whether `GHOSTEX_NATIVE_MODAL_DEMO_FAIL` names this request and the page was opened again.
+pub(super) fn fails(path: &str, params: &Value) -> bool {
+    REOPENED.get() && named("GHOSTEX_NATIVE_MODAL_DEMO_FAIL", path, params)
+}
+
 /// Whether the environment's `list` names this request.
 fn named(list: &str, path: &str, params: &Value) -> bool {
     let route = path.rsplit('/').next().unwrap_or(path);
@@ -84,6 +93,7 @@ pub(super) fn reopen(view: Entity<GpuiSettingsModalWindow>, cx: &mut App) {
         cx.background_executor()
             .timer(Duration::from_millis(wait))
             .await;
+        REOPENED.set(true);
         cx.update(|cx| {
             view.update(cx, |modal, cx| {
                 let open: Vec<_> = modal.open_tabs().collect();

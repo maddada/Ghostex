@@ -328,6 +328,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     return;
                 }
                 let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
@@ -565,6 +570,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     return;
                 }
                 let reply = late_answers::reply(&path, &params, reply);
+                if late_answers::fails(&path, &params) {
+                    let error = "The background service didn't answer.".to_string();
+                    cx.defer(move |cx| reply(Err(error), cx));
+                    return;
+                }
                 if path != "/api/cloudBoxes" {
                     eprintln!("remote gxserver rpc ({machine_id}): {path} {params}");
                 }
