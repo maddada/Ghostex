@@ -827,6 +827,7 @@ impl GpuiAppToastWindow {
                 cut: Default::default(),
                 measured_closed: Default::default(),
                 escape: None,
+                keyboard: Default::default(),
             }));
         }
         cx.notify();

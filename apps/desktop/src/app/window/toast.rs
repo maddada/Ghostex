@@ -738,6 +738,16 @@ pub(crate) struct GpuiAppToastWindow {
     measured_closed: std::cell::Cell<bool>,
     /// Escape closes an open toast, for as long as there is one.
     escape: Option<gpui::Subscription>,
+    /// The keyboard on the arrows (`render_open_button`).
+    keyboard: ArrowKeyboard,
+}
+
+/// Whether the keyboard is on an arrow of the stack: the toasts then wait for it as they do for the
+/// pointer.
+#[derive(Default)]
+struct ArrowKeyboard {
+    arrows: std::collections::HashMap<String, gpui::FocusHandle>,
+    on_one: bool,
 }
 
 impl GpuiAppToastWindow {
@@ -763,6 +773,7 @@ impl GpuiAppToastWindow {
         let there = |id: &String| toasts.iter().any(|toast| toast.id == *id);
         self.open.retain(there);
         self.cut.retain(there);
+        self.keyboard.arrows.retain(|id, _| there(id));
         if self.open.is_empty() {
             self.escape = None;
         }
@@ -820,10 +831,10 @@ impl GpuiAppToastWindow {
         cx.notify();
     }
 
-    /// Tells the app whether the pointer is on this stack (`ToastTimes`).
+    /// Tells the app whether the pointer or the keyboard is on this stack (`ToastTimes`).
     fn tell_hold(&self, cx: &mut gpui::Context<Self>) {
         let (app, stack) = (self.app.clone(), cx.entity_id());
-        let held = self.hovered_toast_id.is_some();
+        let held = self.hovered_toast_id.is_some() || self.keyboard.on_one;
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.hold_app_toasts(stack, held, cx));
         });
@@ -969,7 +980,7 @@ impl GpuiAppToastWindow {
         light: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let says = if open { "Show less" } else { "Show all of it" };
+        let says = if open { "Show less" } else { "Show more" };
         let icon = if open {
             "titlebar/chevron-up.svg"
         } else {
@@ -984,7 +995,9 @@ impl GpuiAppToastWindow {
         .role(gpui::Role::Button)
         .aria_label(says)
         .aria_expanded(open)
-        .tab_index(0)
+        .when_some(self.keyboard.arrows.get(&toast_id), |button, arrow| {
+            button.track_focus(arrow)
+        })
         .when(!shown, |button| button.opacity(0.0))
         .focus_visible(move |button| button.opacity(1.0).shadow(ring.clone()))
         .tooltip(move |window, cx| crate::app::screenshot_mode::tooltip(says).build(window, cx))
@@ -1103,6 +1116,18 @@ impl Render for GpuiAppToastWindow {
             if self.hovered_toast_id.take().is_some() {
                 self.tell_hold(cx);
             }
+        }
+        for id in self.cut.iter().chain(&self.open) {
+            if !self.keyboard.arrows.contains_key(id) {
+                let arrow = cx.focus_handle().tab_index(0).tab_stop(true);
+                self.keyboard.arrows.insert(id.clone(), arrow);
+            }
+        }
+        // Moving the keyboard draws the window again, so this sees it come and go.
+        let on_one = (self.keyboard.arrows.values()).any(|arrow| arrow.is_focused(window));
+        if self.keyboard.on_one != on_one {
+            self.keyboard.on_one = on_one;
+            self.tell_hold(cx);
         }
         let hovered_toast_id = self.hovered_toast_id.clone();
         let light = chrome_uses_light_appearance();
