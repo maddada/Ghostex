@@ -193,7 +193,10 @@ pub(crate) fn emit_session_chat_options_state_frame(
     };
     let prompt = crate::agents::session_chat_prompt_setting(&session)
         .as_deref()
-        .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+        .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+        // This frame replaces the client's card, so it carries the reason too: opening a chat
+        // probes the screen, and its frame took the reason off a card that already waited.
+        .map(|prompt| crate::stop_asking::with_why(paths, &session, prompt));
     // OMP's terminal card for a bash hook card answered in the terminal that no screen reading has
     // shown yet (CDXC:SessionChat 2026-11-26 in session_chat_notice/classify.rs). Every producer
     // that restates the session through this frame (send-queue updates, probes, coordinators)

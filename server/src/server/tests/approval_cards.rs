@@ -540,3 +540,50 @@ async fn a_button_only_the_user_may_press_is_refused_from_another_computer() {
     }
     crate::connected_computers::tests::reset();
 }
+
+/// Opening a chat sends its card more than once: a look at the screen restates it, and every
+/// message has to say why the card came, since each replaces the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_opened_on_a_waiting_card_keeps_the_cards_reason() {
+    let chat = Chat::new("claude", json!({ "acpApprovalLevel": "ask" }));
+    store_card(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        &approval("t1", "git push"),
+    );
+    let mut events = chat.state.event_hub.subscribe();
+    crate::session_chat_follower::subscribe_session_chat_follower(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        crate::session_chat::SESSION_CHAT_INITIAL_LIMIT,
+        true,
+    );
+    crate::session_chat_options::emit_session_chat_options_state_frame(
+        &chat.state.session_chat_followers,
+        &chat.state.event_hub,
+        &chat.state.paths,
+        chat.state.metadata.server_id.as_str(),
+        &chat.project,
+        &chat.session,
+        None,
+        Default::default(),
+    );
+    let mut kinds = Vec::new();
+    while let Ok(Ok(event)) = tokio::time::timeout(Duration::from_secs(2), events.recv()).await {
+        let kind = event["type"].as_str().unwrap_or_default().to_string();
+        if event["sessionId"] != chat.session.as_str() || !kind.starts_with("sessionChat") {
+            continue;
+        }
+        if event["prompt"].is_object() {
+            assert_eq!(event["prompt"]["why"]["level"], "ask", "{kind}");
+            assert_eq!(event["prompt"]["why"]["canStop"], true, "{kind}");
+            kinds.push(kind);
+        }
+    }
+    assert!(
+        kinds.iter().any(|kind| kind == "sessionChatState"),
+        "{kinds:?}"
+    );
+}
