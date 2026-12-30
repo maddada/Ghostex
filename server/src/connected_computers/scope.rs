@@ -41,6 +41,7 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/createWorktreeSession",
     "/api/startSessionProvider",
     "/api/killSession",
+    "/api/closeSessions",
     "/api/sleepSession",
     "/api/wakeSession",
     "/api/reloadSessionAgent",

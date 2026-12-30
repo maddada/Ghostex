@@ -75,7 +75,32 @@ pub(crate) fn session_has_ever_been_active(session: &Value) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
+#[cfg(test)]
+static TEST_ZMX_OVERRIDE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn install_test_zmx_stub() {
+    TEST_ZMX_OVERRIDE.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            "/bin/true".to_string()
+        }
+        #[cfg(windows)]
+        {
+            "cmd".to_string()
+        }
+    });
+}
+
 pub(crate) fn require_zmx() -> ZmxEndpointResult<GxserverResolvedTool> {
+    #[cfg(test)]
+    if let Some(path) = TEST_ZMX_OVERRIDE.get() {
+        return Ok(GxserverResolvedTool {
+            executable_path: path.clone(),
+            source: "testStub".to_string(),
+            tool: "zmx".to_string(),
+        });
+    }
     require_bundled_zmx().map_err(ZmxEndpointError::DependencyUnavailable)
 }
 

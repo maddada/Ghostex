@@ -6,6 +6,7 @@ mod acp_cpu_bench;
 mod agent_controls;
 mod agent_default_model_saves;
 mod approval_cards;
+mod atomic_cascade_close;
 mod attention_stint;
 mod built_in_switch_routes;
 mod chat_agents_record;
