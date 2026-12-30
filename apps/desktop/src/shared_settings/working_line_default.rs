@@ -1,4 +1,4 @@
-//! Expand the last turn in Quiet View starts off since 2026-12-28: while the agent works, a chat
+//! Expand the last turn starts off since 2026-12-28: while the agent works, a chat
 //! shows one line with its newest thought (gx-chat-core `transcript/quiet_view.rs`
 //! `running_words`, where the user's decision is).
 

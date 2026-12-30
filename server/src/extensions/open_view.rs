@@ -6,6 +6,9 @@
 //! User (#772, Mobile Pane): an agent, or the extension's server, opens or focuses an installed extension's view in the side panel of the calling session's project, so a phone mirror appears beside the agent that starts testing on it. An extension may open only its own view, only while it is on, and only with `views.open`, which the user grants on the install card like every other permission. An agent never yanks what the user is looking at: the open follows `ghostex browser open`'s rules (CDXC:SwitchRequests 2026-11-23 and 2026-11-26 in server/src/switch_requests.rs): `--background` adds the tab to the agent's own project without showing it, "Let agents open and switch pages without asking" (or the toast's Always) opens it on screen, and otherwise the user gets the same switch toast with Open and Always. A view already in front of that project needs neither: the app answers that it is showing. The user's own terminal opens it straight away.
 //! SEE-ALSO: packages/gx-core/src/renderer_commands/verbs.rs (`OpenExtensionView`), apps/desktop/src/app/extensions/open_view.rs (the app's side), apps/desktop/src/app/window/toast.rs (Always on this toast).
 //!
+//! CDXC:Extensions 2026-12-29 DECISION:
+//! User: "we need a toast always when chat opens a view for me without me clicking on anything right then". So an open that asks nobody first (in the background, or with "Let agents open and switch pages without asking" on) names who asked (`askedBy`, `askedByTitle`), and the app says it in a toast. The user's own open and Open on the switch toast name nobody. In Ghostex Flow the view opens right of the chat of `sessionId` (#3257), and one that is open already stays where the user put it (apps/desktop/src/app/extensions/open_view.rs).
+//!
 //! CDXC:Extensions 2026-11-26 WHY:
 //! #772 review: nothing limited how often an open could come. An extension's server runs on its own, unwatched, so a loop of `openView` calls either pulled its view back in front every time the user left it (with agents allowed to open pages without asking) or kept replacing the one switch toast, so a click meant for an agent's toast could land on the extension's. An agent or an extension now gets one on-screen open or toast per `OPEN_VIEW_MIN_INTERVAL`; a background open and a view already showing don't count, and the user's own opens are never limited. The extension's toast says it is the extension asking and has no Always: Always turns on opens without asking for every agent, which an extension's request must not be the way to grant.
 
@@ -250,6 +253,51 @@ fn installed_extension(
         })
 }
 
+/// The kind of requester and its chat's title, for the app's toast; `None` for the user.
+fn asked_by(
+    state: &AppState,
+    requester: &OpenViewRequester,
+) -> Option<(&'static str, Option<String>)> {
+    match requester {
+        OpenViewRequester::User => None,
+        OpenViewRequester::Agent {
+            project_id,
+            session_id,
+        } => {
+            let (title, _) =
+                crate::switch_requests::lookup_requester(state, project_id, session_id);
+            Some(("agent", title))
+        }
+        OpenViewRequester::Extension { .. } => Some(("extension", None)),
+    }
+}
+
+fn target_project_and_session(
+    requester: &OpenViewRequester,
+    project_id: &str,
+    session_id: Option<&str>,
+    background: bool,
+) -> (String, Option<String>) {
+    match (requester, background) {
+        (
+            OpenViewRequester::Agent {
+                project_id: agent_project,
+                session_id: agent_session,
+            },
+            true,
+        ) => {
+            let agent_session = (!agent_session.is_empty()).then(|| agent_session.clone());
+            let session = if agent_project == project_id {
+                session_id.map(str::to_string).or(agent_session)
+            } else {
+                agent_session
+            };
+            (agent_project.clone(), session)
+        }
+        _ => (project_id.to_string(), session_id.map(str::to_string)),
+    }
+}
+
 /// One open, already checked for who may ask: opens `extension_id`'s view in `project_id`'s side
 /// panel the way `requester` may.
 pub(crate) async fn open_extension_view(
@@ -257,6 +305,7 @@ pub(crate) async fn open_extension_view(
     requester: OpenViewRequester,
     extension_id: &str,
     project_id: &str,
+    session_id: Option<&str>,
     background: bool,
 ) -> ExtensionResult<Value> {
     if let OpenViewRequester::Extension { id } = &requester {
@@ -277,10 +326,8 @@ pub(crate) async fn open_extension_view(
     }
     // Like an agent's background page, a background view goes to the agent's own project,
     // whatever session it named (CDXC:SwitchRequests 2026-11-26).
-    let project_id = match (&requester, background) {
-        (OpenViewRequester::Agent { project_id, .. }, true) => project_id.clone(),
-        _ => project_id.to_string(),
-    };
+    let (project_id, session_id) =
+        target_project_and_session(&requester, project_id, session_id, background);
     let opens_allowed =
         crate::switch_requests::agent_page_opens_allowed(state, OPEN_EXTENSION_VIEW_ACTION);
     let mode = open_view_mode(&requester, background, opens_allowed);
@@ -290,16 +337,29 @@ pub(crate) async fn open_extension_view(
     let mut payload = Map::new();
     payload.insert("extensionId".to_string(), json!(extension_id));
     payload.insert("projectId".to_string(), json!(project_id));
+    if let Some(session_id) = &session_id {
+        payload.insert("sessionId".to_string(), json!(session_id));
+    }
     payload.insert("mode".to_string(), json!(mode.as_str()));
     // The user's own open goes to that project, as a click there would.
     if requester == OpenViewRequester::User {
         payload.insert("switchProject".to_string(), Value::Bool(true));
     }
+    // What opens without a click of the user's says who opened it.
+    let mut opens = payload.clone();
+    if mode != OpenViewMode::Ask {
+        if let Some((asked_by, title)) = asked_by(state, &requester) {
+            opens.insert("askedBy".to_string(), json!(asked_by));
+            if let Some(title) = title {
+                opens.insert("askedByTitle".to_string(), json!(title));
+            }
+        }
+    }
     let answer = state
         .event_hub
         .dispatch_renderer_command(
             OPEN_EXTENSION_VIEW_ACTION.to_string(),
-            payload.clone(),
+            opens,
             OPEN_VIEW_TIMEOUT_MS,
         )
         .await
@@ -426,7 +486,15 @@ pub(crate) async fn handle_open_extension_view_http(
             },
             (None, _) => OpenViewRequester::User,
         };
-        open_extension_view(state, requester, &id, &project_id, background).await
+        open_extension_view(
+            state,
+            requester,
+            &id,
+            &project_id,
+            session_id.as_deref(),
+            background,
+        )
+        .await
     }
     .await;
     match outcome {
@@ -612,6 +680,30 @@ mod tests {
         assert_eq!(
             open_view_mode(&OpenViewRequester::User, false, false),
             OpenViewMode::Show
+        );
+    }
+
+    #[test]
+    fn target_keeps_session_and_clamps_cross_project_background_opens() {
+        let agent = OpenViewRequester::Agent {
+            project_id: "P1".to_string(),
+            session_id: "S1".to_string(),
+        };
+        assert_eq!(
+            target_project_and_session(&agent, "P1", Some("S-coord"), false),
+            ("P1".to_string(), Some("S-coord".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&agent, "P1", Some("S-coord"), true),
+            ("P1".to_string(), Some("S-coord".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&agent, "P2", Some("S2"), true),
+            ("P1".to_string(), Some("S1".to_string()))
+        );
+        assert_eq!(
+            target_project_and_session(&OpenViewRequester::User, "P2", Some("S2"), true),
+            ("P2".to_string(), Some("S2".to_string()))
         );
     }
 }

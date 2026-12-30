@@ -25,21 +25,21 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             "updates/cards": 12, "updates/cards/ghostex": 2, "updates/cards/agents": 9,
             "updates/cards/extensions": 1, "updates/tallRows": 1, "updates/moreLines": 1,
             "updates/bareRows": 1, "updates/currentLines": 2, "updates/currentRows": 1,
-            "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/missingLines": 0, "updates/downgrades": 1,
         }),
         "updates-done" | "updates-checks" => json!({
             "updates/cards": 0, "updates/currentLines": 2, "updates/currentRows": 1,
-            "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/missingLines": 0, "updates/downgrades": 1,
         }),
         "updates-linux" => json!({
             "updates/cards": 1, "updates/cards/ghostex": 1, "updates/tallRows": 1,
             "updates/moreLines": 1, "updates/commandLines": 3, "updates/currentLines": 2,
-            "updates/currentRows": 1, "updates/missingLines": 0, "updates/goBack": 1,
+            "updates/currentRows": 1, "updates/missingLines": 0, "updates/downgrades": 1,
         }),
         "updates-computers" => json!({
             "updates/cards": 2, "updates/cards/ghostex": 1, "updates/cards/agents": 1,
             "updates/currentLines": 1, "updates/currentRows": 0, "updates/missingLines": 1,
-            "updates/goBack": 1,
+            "updates/downgrades": 1,
         }),
         _ => Value::Null,
     };
@@ -296,7 +296,7 @@ fn items(state: &str) -> Vec<Value> {
         item("agent:qoder", "agent", "agents", "Qoder", "qoder", "Agent · npm", Some("0.41.2"), Some("0.67.0"), "failed", json!({"error": "npm: EACCES, permission denied /usr/local/lib/node_modules", "major": false})),
         item("extension:lazygit", "extension", "extensions", "Lazygit", "extension", "Extension", Some("1.2.0"), Some("1.3.0"), "needsYou", json!({"error": "This version of lazygit adds a background process or a remote website. Update it from Settings > Extensions so you can approve that first."})),
         item("app", "app", "ghostex", "Ghostex", "ghostex", "This computer", Some("10.47.0"), Some("10.48.0"), "available", json!({"note": "Restarts Ghostex once; agents keep running."})),
-        item("machine:studio", "machine", "ghostex", "Studio Mac", "machine", "Remote machine", Some("10.46.2"), Some("10.47.0"), "available", json!({"note": "Restarts Ghostex there; its agents keep running.", "auto": true, "topBar": false})),
+        item("machine:studio", "machine", "ghostex", "Studio Mac", "machine", "Remote machine", Some("10.46.2"), Some("10.47.0"), "available", json!({"note": "Auto-update waits until you're away; agents keep running.", "auto": true, "topBar": false})),
         item("agent:claude", "agent", "agents", "Claude Code", "claude", "Agent · mise", Some("2.1.312"), Some("2.1.318"), "available", json!({"note": "4 sessions restart on it when idle", "auto": true})),
         item("agent:codex", "agent", "agents", "Codex", "codex", "Agent · mise", Some("0.165.0"), Some("0.166.0"), "updating", json!({"progress": "Updating…"})),
         item("agent:opencode", "agent", "agents", "OpenCode", "opencode", "Agent · mise", Some("1.19.4"), Some("2.2.5"), "available", json!({"major": true})),
@@ -698,14 +698,7 @@ pub(super) fn answers(state: &str, message: &Value) -> Vec<Value> {
         "checkedAt": chrono::Utc::now().timestamp_millis() - 4 * 60_000,
         "unchecked": if state == "updates-checks" { json!(["extensions"]) } else { json!([]) },
         "computers": computers,
-        // Settings > Updates > Go back (`updates-go-back-command`: a deb install's command).
-        "goBack": if state == "updates-go-back-command" {
-            json!({
-                "current": "11.8.2", "previous": "11.7.1", "how": "command",
-                "command": "curl -fLo /tmp/ghostex_11.7.1_amd64.deb https://github.com/maddada/Ghostex/releases/download/v11.7.1/ghostex_11.7.1_amd64.deb && sudo apt install --allow-downgrades -y /tmp/ghostex_11.7.1_amd64.deb",
-            })
-        } else {
-            json!({ "current": "11.8.2", "previous": "11.7.1", "how": "swap" })
-        },
+        // This version (`updates-own-build`: a build of one's own, which can't go back).
+        "thisApp": { "canDowngrade": state != "updates-own-build" },
     })]
 }

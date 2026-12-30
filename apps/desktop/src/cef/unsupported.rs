@@ -409,11 +409,19 @@ impl CefBrowser {
         None
     }
 
-    pub fn end_swipe(&self) {}
+    pub fn end_swipe(&self, _coasting: bool) {}
 
     pub fn load_url(&self, _url: &str) {}
 
     pub fn select_all(&self) {}
+
+    pub fn extension_server_gone_for(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    pub fn extension_server_gone_within(_time: std::time::Duration) -> bool {
+        false
+    }
 
     pub fn page_load_failed(&self) -> bool {
         false

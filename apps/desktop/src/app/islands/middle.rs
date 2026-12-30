@@ -10,8 +10,10 @@
 use ghostex_islands_core::metrics::HEADER_H;
 use gpui::{Div, Pixels, Styled as _, Window, px};
 
-use super::caption::ICON;
-use crate::app::helpers::{WORK_AREA_FRAME_MARGIN, app_draws_window_caption};
+use crate::app::helpers::WORK_AREA_FRAME_MARGIN;
+
+/// A pane's own buttons have icons of this size.
+pub(super) const ICON: f32 = 15.0;
 
 /// In pixels of the screen, where nothing else is said.
 #[derive(Clone, Copy)]
@@ -52,11 +54,11 @@ fn whole_like(length: f32, like: f32) -> f32 {
 impl Middle {
     /// `scale` is the zoom the bars are drawn at.
     pub(super) fn new(scale: f32, window: &Window) -> Self {
-        Self::at(
-            scale,
-            window.scale_factor(),
-            app_draws_window_caption(window),
-        )
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let beside_buttons = crate::app::helpers::app_draws_window_caption(window);
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let beside_buttons = false;
+        Self::at(scale, window.scale_factor(), beside_buttons)
     }
 
     fn at(scale: f32, factor: f32, beside_buttons: bool) -> Self {

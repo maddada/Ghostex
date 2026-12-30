@@ -1,5 +1,6 @@
 //! What Ghostex tells the user of in the bar of the pane they are in, left of its three dots:
 //! Classic's Update button (titlebar/titlebar_buttons_misc.rs), the same with its list and moment.
+//! What's New has no button here: it opens by itself (whats_new_lifecycle.rs).
 //!
 //! CDXC:Updates 2026-12-30 DECISION:
 //! User: "Please add back the update button. It should show up at the top of the focused chat, in almost the same spot that we had before. I think the right side of the currently active chat is good." So it is in the bar of the pane the user is in and in no other, and first of the buttons there: the three dots and what is right of them keep their places when it comes and goes, and only the title or the tabs get shorter. No control makes room for it either (`bar` works out what fits as if there were none), and it is not there in a pane too narrow for both.
@@ -58,7 +59,6 @@ impl IslandsStage {
             signs.0.push(button);
             signs.1 += width;
         }
-        // The next sign, right of the Update button, goes here, with `room - signs.1` left for it.
         signs
     }
 }

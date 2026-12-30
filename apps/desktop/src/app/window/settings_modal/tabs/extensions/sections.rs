@@ -24,7 +24,6 @@ use super::data::{
     official_switch_value, official_view_scope_key, scope_projects_and_spaces, titlebar_view_order,
     view_order_items, view_scope, view_scope_description,
 };
-use super::gx_air_card::gx_air_choices;
 use super::place::{INSTALLED_PLACE_LINE, extension_place, open_button, place_row, view_place};
 use super::still::CardList;
 use gpui::prelude::FluentBuilder as _;
@@ -522,14 +521,9 @@ impl ExtensionsTab {
                 toggle,
             },
         );
-        let wide = if scoped {
-            self.render_scope_editor_for(p, &scope_key, window, cx)
-        } else {
-            let gx_air = ghostex_settings_catalog::built_in_extensions::GX_AIR;
-            (enabled && extension.id == gx_air)
-                .then(|| gx_air_choices(self, p, values, window, cx))
-                .flatten()
-        };
+        let wide = scoped
+            .then(|| self.render_scope_editor_for(p, &scope_key, window, cx))
+            .flatten();
         GridCell { card, wide }
     }
 

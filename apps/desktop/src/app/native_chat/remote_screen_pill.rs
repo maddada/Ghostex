@@ -67,7 +67,7 @@ impl NativeChatView {
                 .flex_shrink_0()
                 .h(px(super::chat_pills::PILL_HEIGHT * s))
                 .px(px(PAD * s))
-                .rounded_full()
+                .rounded(px(super::chat_pills::PILL_RADIUS * s))
                 .border(px(BORDER * s))
                 .border_color(p.foreground.opacity(0.1))
                 .chat_cursor_pointer()

@@ -86,3 +86,58 @@ async fn kept_words_of_a_chat_that_moved_are_refused_and_nothing_is_sent() {
         .unwrap();
     assert_eq!(rows, 0);
 }
+
+/// A chat that moves to another computer brings its queue along (joined_chat/computer.rs), and its
+/// agent starts there at once: paused messages and words kept aside while tapping answers must
+/// keep both flags on the other computer, and an ordinary message whose picture vanished keeps its
+/// words instead of being dropped.
+#[tokio::test]
+async fn paused_and_kept_messages_stay_so_when_their_chat_moves() {
+    use crate::joined_chat::computer;
+    let (here, there) = (
+        Chat::new("claude", json!({})),
+        Chat::new("claude", json!({})),
+    );
+    let queue = "/api/queueSessionChatPrompt";
+    call(&here, queue, json!({ "text": "Paint the door" }));
+    let later = call(&here, queue, json!({ "text": "Not yet: sell it" }));
+    let id = later["prompt"]["id"].clone();
+    call(
+        &here,
+        "/api/updateSessionChatQueuedPrompt",
+        json!({ "promptId": id, "paused": true }),
+    );
+    call(
+        &here,
+        queue,
+        json!({ "text": "Half a thought", "paused": true, "comesBack": true }),
+    );
+
+    let db = open_gxserver_database(&here.state.paths).unwrap();
+    let from_key = (here.project.clone(), here.session.clone());
+    // On the way it is JSON, and an older Ghostex there reads it too.
+    let packed = json!(computer::waiting_messages(&db, &from_key).unwrap());
+    let mut came: Vec<computer::QueuedMessage> = serde_json::from_value(packed).unwrap();
+    came[0].images.push("/nonexistent/missing.png".to_string());
+    let to_key = (there.project.clone(), there.session.clone());
+    for message in &came {
+        computer::put_in_queue(&there.state, &to_key, message).unwrap();
+    }
+
+    let read = call(&there, "/api/readSessionChatQueue", json!({}));
+    let rows: Vec<Value> = (read["queue"].as_array().unwrap().iter())
+        .map(|row| json!([row["text"], row["paused"], row["comesBack"] == true]))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            json!([
+                "Paint the door\n\n(Its picture missing.png is gone and didn't come along.)",
+                false,
+                false
+            ]),
+            json!(["Not yet: sell it", true, false]),
+            json!(["Half a thought", true, true]),
+        ]
+    );
+}
