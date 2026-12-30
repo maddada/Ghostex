@@ -258,9 +258,9 @@ impl ExtensionRegistry {
 
     pub(crate) fn uninstall(&self, id: &str) -> ExtensionResult<()> {
         validate_extension_id(id)?;
+        let _guard = self.lock()?;
         self.stop_servers(id)?;
         self.runtime.forget_page_token(id);
-        let _guard = self.lock()?;
         let destination = self.installed_dir().join(id);
         let metadata = fs::symlink_metadata(&destination).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -537,8 +537,8 @@ impl ExtensionRegistry {
         })
     }
 
-    /// The listing itself. Callers that must not wait behind an install (it holds the gate through
-    /// its download) call it without the gate: every write it could see is an atomic rename.
+    /// The listing itself. Reads without `gate` so listing never waits behind an install or
+    /// update: every write it could see is an atomic rename.
     pub(super) fn scan_installed(&self) -> ExtensionResult<Vec<InstalledExtension>> {
         let installed_dir = self.installed_dir();
         match fs::create_dir_all(&installed_dir) {
@@ -745,7 +745,7 @@ impl ExtensionRegistry {
                 "Storybook is now a built-in view.",
             ));
         }
-        let (payload_dir, manifest) = {
+        let handle = {
             let _guard = self.lock()?;
             let payload_dir = self.installed_dir().join(id);
             let manifest = read_manifest(&payload_dir, Some(id)).map_err(|error| {
@@ -783,11 +783,12 @@ impl ExtensionRegistry {
                     eprintln!("Could not clear the old badge of extension {id}: {error}");
                 }
             }
-            (payload_dir, manifest)
+            // Register the process under `registry.gate` so a concurrent disable, uninstall or
+            // update sees it in `stop_servers`, then release `registry.gate` before waiting on
+            // readiness so one slow extension boot does not block every other extension.
+            self.runtime.begin_start(&payload_dir, &manifest, context)?
         };
-        // `ExtensionRuntime` serializes starts per extension; keep `registry.gate` released while
-        // waiting on readiness so one slow extension boot does not block every other extension.
-        self.runtime.start(&payload_dir, &manifest, context)
+        self.runtime.wait_started(handle)
     }
 
     pub(crate) fn stop(&self, id: &str) -> ExtensionResult<ExtensionRuntimeStatus> {

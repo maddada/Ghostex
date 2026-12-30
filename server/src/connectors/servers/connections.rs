@@ -217,9 +217,11 @@ pub(super) fn load(paths: &GxserverPaths, workspace: &str) -> Stored {
         Err(_) => return Stored::default(),
     };
     with_root(paths, |root| {
-        root.stored.insert(workspace.to_string(), stored.clone())
-    });
-    stored
+        root.stored
+            .entry(workspace.to_string())
+            .or_insert(stored)
+            .clone()
+    })
 }
 
 /// The workspace's file couldn't be opened (as Composio's `unreadable`).

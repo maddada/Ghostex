@@ -267,9 +267,9 @@ pub(super) fn remove(paths: &GxserverPaths, workspace: &str, id: &str) -> Option
             .position(|connection| connection.id == id)?;
         let removed = stored.connections.remove(index);
         let _ = connections::save(paths, workspace, &stored);
+        connections::forget_live(paths, id);
         removed
     };
-    connections::forget_live(paths, id);
     super::super::agent::forget_rules_with_prefix(paths, workspace, &format!("mcp:{id}."));
     connections::notify_changed(workspace);
     Some(removed)
@@ -451,9 +451,17 @@ pub(super) fn connect(
             .map(|tokens| tokens.access_token.clone());
         match mcp_client::initialize(&who, &connection.url, token.as_deref(), oauth::CLIENT_NAME) {
             Ok(session) => {
-                if token.is_none() && !connection.open {
-                    connection.open = true;
-                    save(paths, workspace, &connection)?;
+                // Re-check under `STORE_LOCK` so a concurrent `remove()` cannot have its wiped
+                // live session repopulated after `mcp_client::initialize` finishes.
+                let _store_guard = lock(&STORE_LOCK);
+                let mut stored = connections::load(paths, workspace);
+                let Some(current) = stored.connections.iter_mut().find(|entry| entry.id == id)
+                else {
+                    return Err("This connection was removed.".to_string());
+                };
+                if token.is_none() && !current.open {
+                    current.open = true;
+                    connections::save(paths, workspace, &stored)?;
                 }
                 connections::with_live(paths, id, |live| live.session = Some(session));
                 return Ok(Connected::Yes);

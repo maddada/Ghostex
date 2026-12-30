@@ -166,25 +166,46 @@ pub(super) fn operation(params: Value, api_port: u16) -> Result<Value> {
         done: AtomicBool::new(false),
         owners: Mutex::new(HashMap::from([(owner.to_string(), Instant::now())])),
     });
-    {
-        let mut registry = instances()
-            .lock()
-            .map_err(|_| anyhow::anyhow!("View runtime unavailable."))?;
-        if let Some(existing) = registry.get(&key).cloned() {
-            if existing.fingerprint == fingerprint
-                && operation != "restart"
-                && !existing.done.load(Ordering::SeqCst)
-            {
-                existing
-                    .owners
-                    .lock()
-                    .unwrap()
-                    .insert(owner.to_string(), Instant::now());
-                let state = existing.state.lock().unwrap().clone();
-                return Ok(state);
+    loop {
+        let conflicting = {
+            let mut registry = instances()
+                .lock()
+                .map_err(|_| anyhow::anyhow!("View runtime unavailable."))?;
+            if let Some(existing) = registry.get(&key).cloned() {
+                if existing.fingerprint == fingerprint
+                    && operation != "restart"
+                    && !existing.done.load(Ordering::SeqCst)
+                {
+                    existing
+                        .owners
+                        .lock()
+                        .unwrap()
+                        .insert(owner.to_string(), Instant::now());
+                    let state = existing.state.lock().unwrap().clone();
+                    return Ok(state);
+                }
+                if !existing.done.load(Ordering::SeqCst) {
+                    existing.stop.store(true, Ordering::SeqCst);
+                    Some(existing)
+                } else {
+                    registry.insert(key.clone(), instance.clone());
+                    None
+                }
+            } else {
+                registry.insert(key.clone(), instance.clone());
+                None
             }
+        };
+        let Some(existing) = conflicting else {
+            break;
+        };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !existing.done.load(Ordering::SeqCst) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
         }
-        registry.insert(key, instance.clone());
+        if !existing.done.load(Ordering::SeqCst) {
+            bail!("The previous command is still stopping. Retry shortly.");
+        }
     }
     thread::spawn(move || {
         let result = run(&instance, plan, api_port);

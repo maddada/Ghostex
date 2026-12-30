@@ -70,6 +70,21 @@ struct LaunchSpec {
     data_dir: PathBuf,
 }
 
+/// Handle returned by [`ExtensionRuntime::begin_start`] so callers can register the process under
+/// `ExtensionRegistry::gate` and wait for readiness after releasing it.
+pub(crate) enum ExtensionStartHandle {
+    Immediate(ExtensionRuntimeStatus),
+    AlreadyStarting {
+        id: String,
+        timeout: Duration,
+    },
+    Spawned {
+        id: String,
+        timeout: Duration,
+        started_rx: mpsc::Receiver<()>,
+    },
+}
+
 impl ExtensionRuntime {
     pub(crate) fn new(api_url: String, records: super::server_record::ServerRecords) -> Self {
         Self {
@@ -155,18 +170,18 @@ impl ExtensionRuntime {
             .and_then(|inner| inner.badges.get(id).cloned())
     }
 
-    pub(crate) fn start(
+    pub(crate) fn begin_start(
         &self,
         payload_dir: &Path,
         manifest: &ExtensionManifest,
         context: ExtensionLaunchContext,
-    ) -> ExtensionResult<ExtensionRuntimeStatus> {
+    ) -> ExtensionResult<ExtensionStartHandle> {
         let id = manifest.name.as_str();
         let server = manifest.server.as_ref().ok_or_else(|| {
             ExtensionError::bad_request(format!("Extension {id:?} has no web server."))
         })?;
         if server.static_dir.is_some() || server.url.is_some() {
-            return Ok(self.status(id, manifest));
+            return Ok(ExtensionStartHandle::Immediate(self.status(id, manifest)));
         }
         let command_template = server.command.as_ref().ok_or_else(|| {
             ExtensionError::bad_request(format!("Extension {id:?} has no command server."))
@@ -182,7 +197,10 @@ impl ExtensionRuntime {
                 .clamp(1, MAX_READINESS_TIMEOUT_SECONDS),
         );
         if self.is_running(id)? {
-            return self.wait_for_start(id, timeout);
+            return Ok(ExtensionStartHandle::AlreadyStarting {
+                id: id.to_string(),
+                timeout,
+            });
         }
 
         let port = allocate_loopback_port()?;
@@ -219,8 +237,10 @@ impl ExtensionRuntime {
         {
             let mut inner = self.lock()?;
             if inner.processes.contains_key(id) {
-                drop(inner);
-                return self.wait_for_start(id, timeout);
+                return Ok(ExtensionStartHandle::AlreadyStarting {
+                    id: id.to_string(),
+                    timeout,
+                });
             }
             inner.statuses.insert(
                 id.to_string(),
@@ -252,11 +272,32 @@ impl ExtensionRuntime {
             monitor_process(runtime, generation, spec, stop_rx, started_tx);
         });
 
-        match started_rx.recv_timeout(timeout.saturating_add(Duration::from_secs(2))) {
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => self.status_for_id(id),
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(ExtensionError::internal(format!(
-                "Timed out waiting for extension {id:?} runtime state."
-            ))),
+        Ok(ExtensionStartHandle::Spawned {
+            id: id.to_string(),
+            timeout,
+            started_rx,
+        })
+    }
+
+    pub(crate) fn wait_started(
+        &self,
+        handle: ExtensionStartHandle,
+    ) -> ExtensionResult<ExtensionRuntimeStatus> {
+        match handle {
+            ExtensionStartHandle::Immediate(status) => Ok(status),
+            ExtensionStartHandle::AlreadyStarting { id, timeout } => {
+                self.wait_for_start(&id, timeout)
+            }
+            ExtensionStartHandle::Spawned {
+                id,
+                timeout,
+                started_rx,
+            } => match started_rx.recv_timeout(timeout.saturating_add(Duration::from_secs(2))) {
+                Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => self.status_for_id(&id),
+                Err(mpsc::RecvTimeoutError::Timeout) => Err(ExtensionError::internal(format!(
+                    "Timed out waiting for extension {id:?} runtime state."
+                ))),
+            },
         }
     }
 
@@ -273,15 +314,16 @@ impl ExtensionRuntime {
             return Ok(ExtensionRuntimeStatus::stopped());
         };
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        stop_tx.send(reply_tx).map_err(|_| {
-            ExtensionError::internal(format!(
-                "Extension {id:?} process monitor stopped unexpectedly."
-            ))
-        })?;
-        reply_rx.recv_timeout(STOP_WAIT_TIMEOUT).map_err(|_| {
-            ExtensionError::internal(format!("Timed out stopping extension {id:?}."))
-        })?;
-        self.status_for_id(id)
+        if stop_tx.send(reply_tx).is_err() {
+            self.clear_runtime(id, ExtensionRuntimeStatus::stopped(), None);
+            return self.status_for_id(id);
+        }
+        match reply_rx.recv_timeout(STOP_WAIT_TIMEOUT) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => self.status_for_id(id),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(ExtensionError::internal(format!(
+                "Timed out stopping extension {id:?}."
+            ))),
+        }
     }
 
     pub(crate) fn stop_all(&self) {
@@ -428,6 +470,12 @@ fn monitor_process(
         .ok()
         .map(|url| format!("{}://{}", url.scheme(), url.authority()))
         .unwrap_or_default();
+    if let Ok(reply) = stop_rx.try_recv() {
+        runtime.clear_runtime(&id, ExtensionRuntimeStatus::stopped(), Some(&generation));
+        let _ = reply.send(());
+        let _ = started_tx.send(());
+        return;
+    }
     let mut child = match spawn_child(&runtime.api_url, &spec) {
         Ok(tree) => tree,
         Err(error) => {
@@ -440,6 +488,9 @@ fn monitor_process(
                 ),
                 Some(&generation),
             );
+            while let Ok(reply) = stop_rx.try_recv() {
+                let _ = reply.send(());
+            }
             let _ = started_tx.send(());
             return;
         }
