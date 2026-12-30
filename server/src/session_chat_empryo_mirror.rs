@@ -942,7 +942,25 @@ struct EmpryoMirrorState {
 }
 
 /// Keyed by mirror path, which the follower holds once resolution handed it out.
-static MIRROR_STATES: Mutex<Option<HashMap<PathBuf, EmpryoMirrorState>>> = Mutex::new(None);
+static MIRROR_STATES: Mutex<Option<HashMap<PathBuf, std::sync::Arc<Mutex<EmpryoMirrorState>>>>> =
+    Mutex::new(None);
+
+fn mirror_state(
+    mirror_path: &Path,
+    create: bool,
+) -> Option<std::sync::Arc<Mutex<EmpryoMirrorState>>> {
+    let mut guard = MIRROR_STATES.lock().ok()?;
+    let states = guard.get_or_insert_with(HashMap::new);
+    if let Some(existing) = states.get(mirror_path) {
+        return Some(existing.clone());
+    }
+    if !create {
+        return None;
+    }
+    let entry = std::sync::Arc::new(Mutex::new(EmpryoMirrorState::default()));
+    states.insert(mirror_path.to_path_buf(), entry.clone());
+    Some(entry)
+}
 
 fn content_hash(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1082,41 +1100,30 @@ pub fn resolve_empryo_chat_transcript_path(
             content_hash(raw_path.as_os_str().as_encoded_bytes())
         ))
         .join(format!("{session_id}.jsonl"));
-    let mut states_guard = MIRROR_STATES.lock().ok()?;
-    let state = states_guard
-        .get_or_insert_with(HashMap::new)
-        .entry(mirror_path.clone())
-        .or_default();
+    let state_lock = mirror_state(&mirror_path, true)?;
+    let mut state = state_lock.lock().ok()?;
     if state.own_path != raw_path {
         state.own_path = raw_path.clone();
         state.raw_path = raw_path;
         state.foreign_tabs = HashSet::new();
         state.scanned_at = None;
     }
-    sync_mirror(&mirror_path, state)?;
+    sync_mirror(&mirror_path, &mut state)?;
     Some(mirror_path)
 }
 
 /// Steady-state entry for the follower's drain tick, which holds only the resolved path.
 pub(crate) fn sync_empryo_transcript_mirror_for_path(mirror_path: &Path) {
-    let Ok(mut states_guard) = MIRROR_STATES.lock() else {
+    let Some(state_lock) = mirror_state(mirror_path, false) else {
         return;
     };
-    if let Some(state) = states_guard
-        .as_mut()
-        .and_then(|states| states.get_mut(mirror_path))
-    {
-        sync_mirror(mirror_path, state);
+    if let Ok(mut state) = state_lock.lock() {
+        sync_mirror(mirror_path, &mut state);
     }
 }
 
 /// The turn the mirror's followed tab is running, as of its last sync.
 pub(crate) fn empryo_turn_in_flight(mirror_path: &Path) -> Option<EmpryoInFlight> {
-    MIRROR_STATES
-        .lock()
-        .ok()?
-        .as_ref()?
-        .get(mirror_path)?
-        .in_flight
-        .clone()
+    let state_lock = mirror_state(mirror_path, false)?;
+    state_lock.lock().ok()?.in_flight.clone()
 }

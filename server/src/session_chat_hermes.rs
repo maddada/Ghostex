@@ -175,7 +175,22 @@ impl HermesMirrorCursor {
     }
 }
 
-static MIRROR_CURSORS: Mutex<Option<HashMap<String, HermesMirrorCursor>>> = Mutex::new(None);
+static MIRROR_CURSORS: Mutex<
+    Option<HashMap<String, std::sync::Arc<Mutex<Option<HermesMirrorCursor>>>>>,
+> = Mutex::new(None);
+
+fn session_mirror_cursor(
+    session_id: &str,
+) -> Option<std::sync::Arc<Mutex<Option<HermesMirrorCursor>>>> {
+    let mut guard = MIRROR_CURSORS.lock().ok()?;
+    let cursors = guard.get_or_insert_with(HashMap::new);
+    Some(
+        cursors
+            .entry(session_id.to_string())
+            .or_insert_with(|| std::sync::Arc::new(Mutex::new(None)))
+            .clone(),
+    )
+}
 
 struct HermesMessageRow {
     row_id: i64,
@@ -601,13 +616,13 @@ fn sync_hermes_transcript_mirror(session_id: &str) -> Option<PathBuf> {
         return None;
     }
 
-    let mut cursors_guard = MIRROR_CURSORS.lock().ok()?;
-    let cursors = cursors_guard.get_or_insert_with(HashMap::new);
+    let cursor_lock = session_mirror_cursor(session_id)?;
+    let mut cursor_slot = cursor_lock.lock().ok()?;
     // A cursor only counts when the file it describes is still there; a wiped
     // state dir or fresh daemon always rebuilds.
     let mirror_exists = mirror_path.is_file();
     let up_to_date = mirror_exists
-        && cursors.get(session_id).is_some_and(|cursor| {
+        && cursor_slot.as_ref().is_some_and(|cursor| {
             cursor.last_row_id == max_row_id
                 && cursor.visible_count == visible_count
                 && cursor.last_local_bytes == local_bytes
@@ -616,7 +631,7 @@ fn sync_hermes_transcript_mirror(session_id: &str) -> Option<PathBuf> {
         return Some(mirror_path);
     }
     // Taken out until this pass succeeds, so a failed write leaves the next pass a rebuild.
-    let cursor = cursors.remove(session_id).filter(|_| mirror_exists);
+    let cursor = cursor_slot.take().filter(|_| mirror_exists);
 
     let appended_rows = match (&cursor, &db_state) {
         (Some(cursor), Some((connection, queries, _, _)))
@@ -681,7 +696,7 @@ fn sync_hermes_transcript_mirror(session_id: &str) -> Option<PathBuf> {
     cursor.last_row_id = written_max_row_id;
     cursor.visible_count = written_visible_count;
     cursor.last_local_bytes = local_bytes;
-    cursors.insert(session_id.to_string(), cursor);
+    *cursor_slot = Some(cursor);
     Some(mirror_path)
 }
 
