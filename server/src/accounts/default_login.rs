@@ -647,20 +647,21 @@ mod tests {
     #[test]
     fn follow_waits_before_reading_own_login_not_after() {
         use super::super::claude_resets::Whose;
+        use std::cell::RefCell;
         let new_json = fake_login("new", 200);
         let old_json = fake_login("old", 100);
         let new = SignIn::read(&new_json).unwrap();
         let old = SignIn::read(&old_json).unwrap();
 
-        let mut events: Vec<&'static str> = Vec::new();
+        let events: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
         let mut own_reads = 0usize;
         let ok = follow_new_sign_in_with(
             &new,
             &[old],
-            || events.push("sleep"),
+            || events.borrow_mut().push("sleep"),
             || Some(new.clone()),
             || {
-                events.push("read_own");
+                events.borrow_mut().push("read_own");
                 own_reads += 1;
                 match own_reads {
                     1 => Err(()),
@@ -672,7 +673,7 @@ mod tests {
             |_| Whose::This,
             || true,
             |_| {
-                events.push("switch");
+                events.borrow_mut().push("switch");
                 true
             },
         );
@@ -680,7 +681,7 @@ mod tests {
         // Retry 1 sleeps BEFORE reading own_login; switch acts on the fresh read right after;
         // immediate verification read sees new_json without sleeping again.
         assert_eq!(
-            events,
+            *events.borrow(),
             vec!["read_own", "sleep", "read_own", "switch", "read_own"]
         );
     }
@@ -688,10 +689,11 @@ mod tests {
     #[test]
     fn follow_only_saves_slot_when_own_login_is_already_new() {
         use super::super::claude_resets::Whose;
+        use std::cell::Cell;
         let new_json = fake_login("new", 200);
         let new = SignIn::read(&new_json).unwrap();
 
-        let mut saved = false;
+        let saved = Cell::new(false);
         let mut saves = 0usize;
         let mut switches = 0usize;
         let mut sleeps = 0usize;
@@ -699,13 +701,13 @@ mod tests {
             &new,
             &[],
             || sleeps += 1,
-            || saved.then(|| new.clone()),
+            || saved.get().then(|| new.clone()),
             || Ok(Some(new_json.clone())),
             || true,
             |_| Whose::This,
             || {
                 saves += 1;
-                saved = true;
+                saved.set(true);
                 true
             },
             |_| {
@@ -725,6 +727,7 @@ mod tests {
     #[test]
     fn follow_switches_empty_own_login_of_same_account_and_protects_others() {
         use super::super::claude_resets::Whose;
+        use std::cell::RefCell;
         let new_json = fake_login("new", 200);
         let new = SignIn::read(&new_json).unwrap();
         let empty_json = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":""}}"#.to_string();
@@ -733,20 +736,20 @@ mod tests {
                 .to_string();
 
         // 1. Empty own login matching this account -> switches with None note and succeeds.
-        let mut own_now = empty_json.clone();
+        let own_now = RefCell::new(empty_json.clone());
         let mut switched_with: Vec<Option<SignIn>> = Vec::new();
         let ok = follow_new_sign_in_with(
             &new,
             &[],
             || {},
             || Some(new.clone()),
-            || Ok(Some(own_now.clone())),
+            || Ok(Some(own_now.borrow().clone())),
             || true,
             |_| Whose::Another,
             || true,
             |replaced| {
                 switched_with.push(replaced);
-                own_now = new_json.clone();
+                *own_now.borrow_mut() = new_json.clone();
                 true
             },
         );
