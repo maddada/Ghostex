@@ -201,6 +201,8 @@ pub(super) struct CwdStampSnapshot {
     pub(super) full_stamp: Option<u64>,
     pub(super) walked_all: bool,
     pub(super) invalidation_gen: u64,
+    /// What HEAD names, read without git; `None` when it can't be (reftable).
+    pub(super) head: Option<git_stamp::HeadInfo>,
 }
 
 #[derive(Clone, Debug)]
@@ -236,6 +238,10 @@ pub(super) struct SessionGitStatusEntry {
     /// cleared only when a non-sleeping Git probe completes, so waking within idle backoff always
     /// triggers a fresh Git probe.
     pub(super) slept_since_git_probe: bool,
+    /// What HEAD named when git was last asked.
+    pub(super) last_head: Option<git_stamp::HeadInfo>,
+    /// An agent worked here since git was last asked.
+    pub(super) worked_since_git_probe: bool,
 }
 
 #[derive(Debug)]
@@ -285,6 +291,8 @@ impl SessionGitStatusCache {
                 last_walked_all: false,
                 last_invalidation_gen: 0,
                 slept_since_git_probe: false,
+                last_head: None,
+                worked_since_git_probe: false,
             },
         );
     }
@@ -300,6 +308,7 @@ impl SessionGitStatusCache {
         inputs: &[SessionGitRefreshInput],
         monotonic_now_ms: i64,
         stamps: Option<&HashMap<String, CwdStampState>>,
+        lines_shown: bool,
     ) -> Vec<SessionGitStatusRefreshTarget> {
         let mut wanted: Vec<String> = Vec::new();
         let mut tiers: HashMap<String, SessionGitPollTier> = HashMap::new();
@@ -350,6 +359,9 @@ impl SessionGitStatusCache {
                 Some(entry) => {
                     if tier == SessionGitPollTier::Sleeping {
                         entry.slept_since_git_probe = true;
+                    }
+                    if tier == SessionGitPollTier::Working {
+                        entry.worked_since_git_probe = true;
                     }
                     let Some(stamps_map) = stamps else {
                         let ttl = if entry.status.is_some() {
@@ -425,6 +437,15 @@ impl SessionGitStatusCache {
                                 invalidation_changed || git_meta_changed || full_stamp_changed;
 
                             let git_due = match tier {
+                                // No list draws the lines: they only tell a finished thread that
+                                // still has changes, so they are counted once its turn has ended
+                                // (or a Git action ran, or HEAD moved while nobody worked).
+                                SessionGitPollTier::Working if !lines_shown => false,
+                                _ if !lines_shown => {
+                                    invalidation_changed
+                                        || entry.worked_since_git_probe
+                                        || entry.last_head != snap.head
+                                }
                                 SessionGitPollTier::Sleeping => {
                                     invalidation_changed || git_meta_changed
                                 }
@@ -460,6 +481,15 @@ impl SessionGitStatusCache {
                                     stamp_changed,
                                     Some(snap.clone()),
                                 ));
+                            } else if snap.head.as_ref().is_some_and(|head| {
+                                entry
+                                    .status
+                                    .as_ref()
+                                    .is_some_and(|s| s.branch != head.branch)
+                            }) {
+                                // Another branch while an agent works: its name and its pull
+                                // request, without counting lines.
+                                pr_only_stale.push((i64::MIN, cwd, tier, Some(snap.clone())));
                             } else if entry
                                 .status
                                 .as_ref()

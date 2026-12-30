@@ -231,6 +231,32 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The header's three dots open with the Commit button among their rows, whose numbers the poll
+    /// doesn't read there (`git_poll_probe`). Quiet, like every read the user didn't ask for.
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn git_refresh_for_header_menu(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.git_button_shown(cx) {
+            return;
+        }
+        let Some(active) = self.git_active_scoped_project_id() else {
+            return;
+        };
+        match self.git_scope_for_project(&active) {
+            Ok(scope) if !scope.is_remote() => self
+                .git_refresh_state(
+                    scope,
+                    GitReadOptions {
+                        defer_git_hub: true,
+                        force: true,
+                        ..GitReadOptions::default()
+                    },
+                    cx,
+                )
+                .detach(),
+            _ => self.git_refresh_scoped(&active, true, cx),
+        }
+    }
+
     pub(crate) fn git_scope_is_active(&self, scope: &GitScope) -> bool {
         self.git_active_scoped_project_id().as_deref() == Some(scope.scoped_id().as_str())
     }

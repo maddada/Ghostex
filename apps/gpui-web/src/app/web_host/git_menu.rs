@@ -45,6 +45,11 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
+    /// The page's header always has its Commit button.
+    pub(crate) fn git_button_shown(&self, _cx: &gpui::App) -> bool {
+        true
+    }
+
     /// The desktop's name for "the Git state changed while the menu is open": the dropdown redraws from the new state.
     pub(crate) fn refresh_open_git_popup(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.web_host.git_menu_open {

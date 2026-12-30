@@ -52,6 +52,9 @@ impl GhostexGpuiApp {
             return;
         }
         self.gx_store.git.counters.poll_cycles += 1;
+        if !project_numbers_shown() {
+            self.git_forget_diff_stats(cx);
+        }
         let probes = self.git_poll_probes(paced);
         let cycle = plan_git_poll_cycle(probes.iter().map(|probe| probe.target.clone()).collect());
         for (delay_ms, target) in cycle.probes {
@@ -178,13 +181,20 @@ impl GhostexGpuiApp {
     /// processor time): the active project was asked for its numbers and for its full state in the
     /// same moment, and gxserver ran the same `git diff --numstat HEAD` for each. The full read's
     /// answer carries the numbers, so they are asked for alone only when it has none.
+    ///
+    /// CDXC:Git 2026-12-30 DECISION:
+    /// User (Q4025, "i think we can reduce git checks a lot", their pick "Only what shows, keep the
+    /// numbers"): the poll asks only for what is on screen. The Commit button's state is read here
+    /// while the button is in the header; with it under the three dots, opening that menu reads it
+    /// (`git_refresh_titlebar_menu`). The numbers are not asked for while Settings hides them.
     fn git_poll_probe(&mut self, probe: PollProbe, cx: &mut gpui::Context<Self>) {
         let scope = match self.git_scope_for_key(probe.key.clone()) {
             Ok(scope) if !scope.projectless => scope,
             _ => return,
         };
-        let is_active_local = !scope.is_remote() && self.git_scope_is_active(&scope);
-        if !is_active_local {
+        let reads_button =
+            !scope.is_remote() && self.git_scope_is_active(&scope) && self.git_button_shown(cx);
+        if !reads_button && project_numbers_shown() {
             self.git_refresh_diff_stats(scope.remote.clone(), &probe.key, probe.paced, cx);
         }
         // A remote project whose automatic Git read could not run or failed (its computer was
@@ -201,7 +211,7 @@ impl GhostexGpuiApp {
         // processes) was started every cycle whether or not the previous one had finished, so once
         // a read took longer than a cycle they stacked up. The poll skips the project while its
         // last poll-driven read is still running; a read the user asks for is never skipped.
-        if is_active_local {
+        if reads_button {
             let pending_key = scope.scoped_id();
             if !self
                 .gx_store
@@ -294,6 +304,18 @@ impl GhostexGpuiApp {
         .detach();
     }
 
+    /// Drops the numbers nobody asks for any more, so a project's card names no old changes.
+    fn git_forget_diff_stats(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.gx_store.git.diff_stats.is_empty() {
+            return;
+        }
+        self.gx_store.git.diff_stats.clear();
+        let facts = &mut self.gx_store.runtime_facts;
+        facts.project_diff_stats.clear();
+        facts.rows_generation += 1;
+        self.gx_store_sidebar_state_changed(cx);
+    }
+
     /// `setProjectDiffStats`: the header is redrawn only when its numbers changed.
     fn git_set_diff_stats(
         &mut self,
@@ -315,6 +337,15 @@ impl GhostexGpuiApp {
         facts.rows_generation += 1;
         self.gx_store_sidebar_state_changed(cx);
     }
+}
+
+/// Settings: the numbers beside a project's name are shown.
+fn project_numbers_shown() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("hideProjectHeaderDiffStats")
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
 }
 
 /// Settings: a project with no tracked changes shows the lines of its new files.

@@ -58,7 +58,8 @@ fn text(value: &Value, pointer: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `/api/readSessionWhere {projectId, sessionId}`.
+/// `/api/readSessionWhere {projectId, sessionId, counts?}`. With `counts: false` no git runs: `git`
+/// has only its branch, read from HEAD, and `countsLeftOut`.
 pub(crate) async fn handle_read_session_where_http(
     state: &AppState,
     endpoint_path: String,
@@ -78,7 +79,8 @@ pub(crate) async fn handle_read_session_where_http(
             ));
         }
         let state = state.clone();
-        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id))
+        let counts = params.get("counts") != Some(&Value::Bool(false));
+        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id, counts))
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
     }
@@ -97,6 +99,7 @@ fn read_where(
     state: &AppState,
     project_id: &str,
     session_id: &str,
+    counts: bool,
 ) -> Result<Value, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| {
         failure(
@@ -134,6 +137,11 @@ fn read_where(
     };
     let parent_name = parent.as_ref().and_then(|parent| text(parent, "/name"));
     let git = folder.as_deref().and_then(|folder| {
+        if !counts {
+            crate::session_git_status::git_stamp::resolve_repo_layout(Path::new(folder))?;
+            let branch = crate::session_branch_change::head_branch(folder);
+            return Some(json!({ "branch": branch, "countsLeftOut": true }));
+        }
         let mut git = crate::session_details::read_changes(folder)?;
         // The kept answer may be from before a `git switch` (it is handed out while a new one is
         // read): the branch is the HEAD file's, which costs one small read.

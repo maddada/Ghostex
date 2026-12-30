@@ -51,12 +51,43 @@ pub fn run_session_git_status_refresh_pass_with_targets(
     sidebar_v2_selected: bool,
     use_stamp_gating: bool,
 ) -> Vec<String> {
+    run_session_git_status_refresh_pass_for(
+        cache,
+        inputs,
+        prober,
+        clock,
+        sidebar_v2_selected,
+        use_stamp_gating,
+        true,
+    )
+}
+
+/// [`run_session_git_status_refresh_pass_with_targets`], told whether anything draws the lines
+/// changed per session (`lines_shown`).
+///
+/// CDXC:Git 2026-12-30 DECISION:
+/// User (Q4013 and Q4025, "i dont see anything about git anywhere because it doesn't matter that much,
+/// agents manage it for me ... i think we can reduce git checks a lot"): Ghostex asks Git only for
+/// what is on screen. Every open chat's folder was compared with its main branch about once a minute
+/// while an agent worked in it, and again whenever another worktree of the repository fetched or
+/// committed (they share Git's refs), 12 comparisons a minute on the user's computer. Only
+/// "uncommitted changes" on a finished thread uses the lines, so without a list that draws them a
+/// folder is compared once after its turn ended. Its branch is read from HEAD and stays current.
+pub(super) fn run_session_git_status_refresh_pass_for(
+    cache: &Mutex<SessionGitStatusCache>,
+    inputs: &[SessionGitRefreshInput],
+    prober: &dyn SessionGitStatusProber,
+    clock: &SessionGitStatusRefreshClock,
+    sidebar_v2_selected: bool,
+    use_stamp_gating: bool,
+    lines_shown: bool,
+) -> Vec<String> {
     if !sidebar_v2_selected {
         return Vec::new();
     }
 
     let (effective_inputs, stamps) = if use_stamp_gating {
-        prepare_stamped_inputs(inputs)
+        prepare_stamped_inputs(inputs, lines_shown)
     } else {
         (inputs.to_vec(), None)
     };
@@ -65,7 +96,12 @@ pub fn run_session_git_status_refresh_pass_with_targets(
         let Ok(mut cache) = cache.lock() else {
             return Vec::new();
         };
-        cache.plan_refresh_with_stamps(&effective_inputs, clock.monotonic_now_ms, stamps.as_ref())
+        cache.plan_refresh_with_stamps(
+            &effective_inputs,
+            clock.monotonic_now_ms,
+            stamps.as_ref(),
+            lines_shown,
+        )
     };
     if targets.is_empty() {
         return Vec::new();
@@ -112,7 +148,12 @@ pub fn run_session_git_status_refresh_pass_with_targets(
                 .as_ref()
                 .and_then(|entry| entry.status.as_ref())
                 .map(|status| SessionGitProbe {
-                    branch: status.branch.clone(),
+                    // The branch HEAD names now, which costs no git.
+                    branch: target
+                        .pre_stamp
+                        .as_ref()
+                        .and_then(|pre| pre.head.as_ref())
+                        .map_or_else(|| status.branch.clone(), |head| head.branch.clone()),
                     additions: status.additions,
                     deletions: status.deletions,
                 });
@@ -190,6 +231,8 @@ pub fn run_session_git_status_refresh_pass_with_targets(
                     last_walked_all: false,
                     last_invalidation_gen: 0,
                     slept_since_git_probe: target.tier == SessionGitPollTier::Sleeping,
+                    last_head: None,
+                    worked_since_git_probe: false,
                 },
             ));
             continue;
@@ -200,6 +243,16 @@ pub fn run_session_git_status_refresh_pass_with_targets(
             PullRequestPlan::Asked(index) => (answers[index].take(), Some(clock.monotonic_now_ms)),
         };
 
+        let previous = target.previous.as_ref();
+        let (last_head, worked_since_git_probe) = if target.git_due {
+            let head = target.pre_stamp.as_ref().and_then(|pre| pre.head.clone());
+            (head, target.tier == SessionGitPollTier::Working)
+        } else {
+            (
+                previous.and_then(|entry| entry.last_head.clone()),
+                previous.is_some_and(|entry| entry.worked_since_git_probe),
+            )
+        };
         let (
             git_probed_at_ms,
             unchanged_streak,
@@ -261,6 +314,8 @@ pub fn run_session_git_status_refresh_pass_with_targets(
                 last_walked_all,
                 last_invalidation_gen,
                 slept_since_git_probe,
+                last_head,
+                worked_since_git_probe,
             },
         ));
     }
@@ -367,6 +422,7 @@ fn probe_and_validate(
 
 fn prepare_stamped_inputs(
     inputs: &[SessionGitRefreshInput],
+    lines_shown: bool,
 ) -> (
     Vec<SessionGitRefreshInput>,
     Option<HashMap<String, CwdStampState>>,
@@ -396,7 +452,14 @@ fn prepare_stamped_inputs(
     for (cwd, mut tier) in merged {
         let probe = git_stamp::probe_repo_layout(std::path::Path::new(&cwd));
         if let git_stamp::RepoLayoutProbe::Found(layout) = &probe {
-            if git_stamp::repo_has_working_session(&layout.worktree_root) {
+            // A turn that just ended counts as work only where the lines are drawn: elsewhere its
+            // end is what the one comparison waits for.
+            let working = if lines_shown {
+                git_stamp::repo_has_working_session(&layout.worktree_root)
+            } else {
+                git_stamp::repo_has_working_agent(&layout.worktree_root)
+            };
+            if working {
                 tier = SessionGitPollTier::Working;
             }
             tier_by_root
@@ -434,7 +497,7 @@ fn prepare_stamped_inputs(
                 let (git_meta, full_stamp, walked_all, invalidation_gen) = *snap_by_root
                     .entry(layout.worktree_root.clone())
                     .or_insert_with(|| {
-                        if effective_tier == SessionGitPollTier::Sleeping {
+                        if effective_tier == SessionGitPollTier::Sleeping || !lines_shown {
                             (
                                 git_stamp::compute_git_meta_stamp(&layout),
                                 None,
@@ -452,6 +515,7 @@ fn prepare_stamped_inputs(
                         }
                     });
                 let dedup_key = git_stamp::canonical_path_buf(std::path::Path::new(&cwd));
+                let head = git_stamp::read_head_info(&layout);
                 stamps.insert(
                     cwd.clone(),
                     CwdStampState::Supported(CwdStampSnapshot {
@@ -461,6 +525,7 @@ fn prepare_stamped_inputs(
                         full_stamp,
                         walked_all,
                         invalidation_gen,
+                        head,
                     }),
                 );
                 effective_inputs.push(SessionGitRefreshInput {
@@ -524,8 +589,9 @@ pub fn refresh_session_git_status_cache(cwds: &[String], sidebar_v2_selected: bo
 pub fn refresh_session_git_status_cache_with_targets(
     inputs: &[SessionGitRefreshInput],
     sidebar_v2_selected: bool,
+    lines_shown: bool,
 ) -> Vec<String> {
-    run_session_git_status_refresh_pass_with_targets(
+    run_session_git_status_refresh_pass_for(
         session_git_status_cache(),
         inputs,
         &SystemSessionGitStatusProber,
@@ -535,6 +601,7 @@ pub fn refresh_session_git_status_cache_with_targets(
         },
         sidebar_v2_selected,
         true,
+        lines_shown,
     )
 }
 

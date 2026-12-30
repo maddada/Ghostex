@@ -122,6 +122,29 @@ impl IslandsStage {
             .toggled_by(menu_trigger(id), press_position(press));
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(&items, opener, room, window, cx);
+        // The rows show the last numbers of Commit; the new ones follow (`refresh_button_menu`).
+        let _ = self
+            .app
+            .update(cx, |app, cx| app.git_refresh_for_header_menu(cx));
+    }
+
+    /// New Git numbers came: the open menu of a pane's three dots takes them where it stands.
+    fn refresh_button_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let tiles: Vec<TileId> = self.bars.borrow().keys().copied().collect();
+        let open = app.read(cx).native_sidebar.menu.as_ref().and_then(|menu| {
+            tiles
+                .into_iter()
+                .find(|id| menu.opened_by(&menu_trigger(*id)))
+        });
+        let Some(Value::Array(rows)) =
+            open.and_then(|id| self.menu_items(DragSource::Tile(id), cx))
+        else {
+            return;
+        };
+        app.update(cx, |app, cx| app.replace_native_sidebar_menu_rows(rows, cx));
     }
 
     fn outside_notice_meets_menu(&self, press: Option<Point<Pixels>>, cx: &mut Context<Self>) {
@@ -358,6 +381,18 @@ impl IslandsStage {
 }
 
 impl GhostexGpuiApp {
+    /// New Git numbers came (`IslandsStage::refresh_button_menu`). Once this update is over: the
+    /// menu's rows are read out of the app.
+    pub(crate) fn refresh_island_button_menu(&mut self, cx: &mut Context<Self>) {
+        if self.native_sidebar.menu.is_none() {
+            return;
+        }
+        let Some(stage) = self.islands.stage.clone() else {
+            return;
+        };
+        cx.defer(move |cx| stage.update(cx, |stage, cx| stage.refresh_button_menu(cx)));
+    }
+
     /// A row of an island's menu was picked.
     pub(crate) fn run_islands_menu_command(
         &mut self,

@@ -494,6 +494,33 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// The Commit button is in the header, not under ⋯ or switched off.
+    pub(crate) fn git_button_shown(&self, cx: &gpui::App) -> bool {
+        self.header_slot_drawn(HeaderSlot::Commit, cx)
+    }
+
+    /// New Git numbers came while the ⋯ menu is open: its Commit row takes them.
+    pub(crate) fn refresh_header_more_commit_row(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.titlebar_popup_menu_open(GpuiTitlebarPopupKind::HeaderMore) {
+            return;
+        }
+        let lines = self.header_slot_state(HeaderSlot::Commit, cx).lines;
+        let mut changed = false;
+        for row in self.header_pins.more_rows.borrow_mut().iter_mut().flatten() {
+            if row.slot == HeaderSlot::Commit && row.lines != lines {
+                row.lines = lines;
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_open_header_more_popup(window, cx);
+        }
+    }
+
     /// A pin or unpin from a menu window: saved now, the ⋯ menu re-read once the menu's own event
     /// is over.
     pub(crate) fn pin_header_slot_from_menu(

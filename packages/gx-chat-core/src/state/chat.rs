@@ -144,6 +144,9 @@ pub struct CoreState {
     /// ([`crate::Event::WindowCovered`]), so the reads that start git wait
     /// ([`crate::session::timers::held_while_covered`]). False until a host says otherwise.
     pub window_covered: bool,
+    /// The host says when somebody looks at the where line's card (`{type: "wherePill", do: "look"}`),
+    /// so its counts, which start git, are read only then. False until a host says otherwise.
+    pub counts_on_look: bool,
     /// Whether this chat is the focused chat pane ([`crate::Event::Focus`]). `None` until a host
     /// reports focus explicitly, in which case visibility (`!hidden`) decides focus.
     pub focused: Option<bool>,

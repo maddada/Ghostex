@@ -1297,3 +1297,60 @@ fn git_diff_numstat_single_flight_invalidates_immediately_on_file_edit() {
     let parsed = parse_git_numstat_z(&fresh);
     assert_eq!((parsed.additions, parsed.deletions), (3, 0));
 }
+
+#[test]
+fn without_a_list_that_draws_lines_a_folder_is_compared_once_its_turn_ended() {
+    if !git_available() {
+        return;
+    }
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("repo");
+    create_repository(&root, "main");
+    let cwd = root.to_string_lossy().to_string();
+    let prober = FakeProber::new(false);
+    prober.set_git(&cwd, Some(probe(Some("main"), 1, 0)));
+    let cache = cache();
+    let mut now = 0;
+    // A pass a minute later, and how many comparisons it ran.
+    let mut pass = |tier: SessionGitPollTier| {
+        now += GIT_STATUS_TTL_MS;
+        let before = prober.git_probes.load(Ordering::SeqCst);
+        let input = SessionGitRefreshInput {
+            cwd: cwd.clone(),
+            tier,
+        };
+        run_session_git_status_refresh_pass_for(
+            &cache,
+            &[input],
+            &prober,
+            &clock(now),
+            true,
+            true,
+            false,
+        );
+        prober.git_probes.load(Ordering::SeqCst) - before
+    };
+    use SessionGitPollTier::{Idle, Sleeping, Working};
+
+    assert_eq!(pass(Working), 1, "a folder nothing is known of yet");
+    std::fs::write(root.join("base.txt"), "1\n2\n").expect("an agent's edit");
+    assert_eq!(pass(Working), 0, "an agent at work");
+
+    git(&root, &["checkout", "--quiet", "-b", "feature"]);
+    assert_eq!(pass(Working), 0, "its branch needs no comparison");
+    let status = status_of(&cache, &cwd).expect("status");
+    assert_eq!(status.branch.as_deref(), Some("feature"));
+
+    prober.set_git(&cwd, Some(probe(Some("feature"), 7, 0)));
+    assert_eq!(pass(Idle), 1, "the agent stopped");
+    assert_eq!(status_of(&cache, &cwd).expect("status").additions, 7);
+    assert_eq!(pass(Idle), 0);
+
+    std::fs::write(root.join("base.txt"), "1\n").expect("another edit");
+    assert_eq!(pass(Idle), 0, "nobody looks at the lines");
+    note_turn_ended_for_path(&cwd);
+    assert_eq!(pass(Idle), 1, "a turn ended between two passes");
+    git(&root, &["commit", "--quiet", "-am", "in a terminal"]);
+    assert_eq!(pass(Sleeping), 1, "HEAD moved");
+    assert_eq!(pass(Sleeping), 0);
+}
