@@ -232,10 +232,12 @@ impl NativeChatView {
     }
 
     /// The pane has room for the docked board beside the chat. A docked Session details doesn't
-    /// count: the board takes its spot (`work_panel_takes_the_spot`).
+    /// count: the board takes its spot (`work_panel_takes_the_spot`). A board that stands there
+    /// already needs less (`narrowed_panel_fits`).
     pub(in crate::app::native_chat) fn board_fits(&self, p: &ChatAppearance) -> bool {
         let pane = self.session_details_pane_bounds().get().size.width.as_f32();
-        side_panel_fits(pane, p.scale)
+        let stands = self.board.docked || self.board.dock_drawn_width > 0.0;
+        side_panel_fits(pane, p.scale) || (stands && narrowed_panel_fits(pane, p.scale))
     }
 
     /// The view the Board pill opens: the switch's pick here, else the setting, else the list.

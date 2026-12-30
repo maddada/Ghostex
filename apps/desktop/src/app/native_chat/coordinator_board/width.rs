@@ -10,9 +10,9 @@ use std::cell::Cell;
 
 /// The narrowest the panel gets (unscaled): its top row and an Inbox row still read.
 const MIN_WIDTH: f32 = 300.0;
-/// The chat keeps at least this much (unscaled) beside a panel dragged wider, as beside Gx Air's
-/// panel (session_details/air.rs).
-const CHAT_KEEPS: f32 = 420.0;
+/// The chat keeps at least this much (unscaled) beside a panel dragged wider, or in a pane that got
+/// narrow while the panel stood there.
+const CHAT_KEEPS: f32 = 380.0;
 /// The part of the panel's left edge that takes the drag, unscaled.
 const EDGE: f32 = 8.0;
 
@@ -57,6 +57,17 @@ fn remember(width: f32) {
 fn shown(wanted: f32, pane: f32) -> f32 {
     let most = (pane - CHAT_KEEPS).max(MIN_WIDTH);
     wanted.clamp(MIN_WIDTH, most)
+}
+
+/// Whether a pane `pane` wide (scaled) that got narrow keeps the panel docked, at a smaller width.
+///
+/// CDXC:Coordinators 2026-12-30 WHY:
+/// A thread clicked in the panel opens beside the chat in Flow, which takes half of the chat's
+/// width. Below the width that docks a panel (`side_panel_fits`) it went away there, so it still
+/// looked closed by the click ("keep it open", `invoke_board_jump`). Opened in a pane that is
+/// narrow already it floats, as before.
+pub(super) fn narrowed_panel_fits(pane: f32, scale: f32) -> bool {
+    pane >= (MIN_WIDTH + CHAT_KEEPS) * scale
 }
 
 /// A drag of the panel's edge.
@@ -196,7 +207,7 @@ mod tests {
     #[test]
     fn a_narrow_pane_shows_less_of_the_remembered_width() {
         assert_eq!(shown(560.0, 1400.0), 560.0);
-        assert_eq!(shown(560.0, 900.0), 480.0);
+        assert_eq!(shown(560.0, 900.0), 520.0);
         assert_eq!(shown(120.0, 1400.0), MIN_WIDTH);
         // Never wider than the chat can spare, and never a clamp whose ends cross.
         assert_eq!(shown(560.0, 500.0), MIN_WIDTH);
