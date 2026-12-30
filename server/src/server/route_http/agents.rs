@@ -365,16 +365,17 @@ pub(super) async fn route_agents_http(
                         },
                     ));
                 }
-                // An ACP child agent inherits `GHOSTEX_SESSION_TOKEN` and must never impersonate
+                // An ACP child agent shares its session's token and must never impersonate
                 // `acp-host` on its own `/api/agentChatChannel` to steal or fake-ACK `"mode"`
                 // downgrades. Require the per-session host channel secret (which `acp-host`
-                // strips from the child subprocess environment before spawning the agent).
+                // takes from a one-shot file and never hands to the agent).
                 // Verify the secret first so authenticated `acp-host` traffic (the hot path)
                 // never touches SQLite, and short-circuit `agent_is_acp`/`live_is_acp` before
                 // running `session_is_acp_in_db` off the async runtime.
                 let provided = params.get("channelSecret").and_then(Value::as_str);
                 if !crate::acp::channel::verify_channel_secret(
                     &state.auth_token,
+                    &state.security.session_tokens,
                     own_project,
                     own_session,
                     provided,

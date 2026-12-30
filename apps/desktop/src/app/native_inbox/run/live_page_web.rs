@@ -243,6 +243,15 @@ impl InboxPage {
         self.live_page_types(window, cx).then_some(false)
     }
 
+    /// A page in a frame shows nothing large (page_script.js runs only in a page of its own).
+    pub(super) fn leave_past_preview(
+        &mut self,
+        cx: &mut Context<Self>,
+        leave: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        leave(self, cx);
+    }
+
     pub(super) fn live_page_types(&self, window: &Window, cx: &gpui::App) -> bool {
         self.run_view.live.change_box.has_keyboard(window, cx)
     }

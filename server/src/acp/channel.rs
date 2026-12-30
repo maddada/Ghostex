@@ -41,29 +41,44 @@ pub(crate) fn log(level: LogLevel, event: &str, details: Value) {
     };
 }
 
+/// The host channel secret itself, in the environment of a session an older gxserver started.
 pub(crate) const ACP_CHANNEL_SECRET_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET";
+/// Names the one-shot file a starting `ghostex acp-host` takes the secret from.
+pub(crate) const ACP_CHANNEL_SECRET_FILE_ENV: &str = "GHOSTEX_ACP_CHANNEL_SECRET_FILE";
 
-/// Derive the per-session ACP host channel secret from gxserver's persistent auth token.
-/// Exported to the `zmx` PTY shell that launches `ghostex acp-host` and removed from the child
-/// ACP agent subprocess env so the agent cannot poll or ack its own `/api/agentChatChannel` using
-/// its inherited `GHOSTEX_SESSION_TOKEN`. Deterministic across `gxserver` reloads.
-pub(crate) fn channel_secret_for_session(
-    auth_token: &str,
-    project_id: &str,
-    session_id: &str,
-) -> Option<String> {
+/// The ACP host channel secret of the session that holds `session_token`, made from it and
+/// gxserver's own auth token. The host takes it from a one-shot file and keeps it from its agent,
+/// so the agent cannot poll or ack its own `/api/agentChatChannel` with the session token it
+/// shares.
+///
+/// CDXC:Security 2026-12-29 WHY:
+/// It was made from the auth token and the session's ids, none of which ever change, so a secret that got out stayed good for as long as the session existed, however often that was started again. Made from the session's token it is renewed with it: when the terminal really starts again with nothing of it running (security/session_tokens.rs). It stays the same across gxserver restarts, which a host outlives, and nothing more has to be stored.
+pub(crate) fn channel_secret_for_token(auth_token: &str, session_token: &str) -> Option<String> {
+    channel_secret(b"ghostex-acp-channel-v2\0", auth_token, &[session_token])
+}
+
+/// The secret of a host that an older gxserver started.
+fn older_channel_secret(auth_token: &str, project_id: &str, session_id: &str) -> Option<String> {
+    channel_secret(
+        b"ghostex-acp-channel-v1\0",
+        auth_token,
+        &[project_id, session_id],
+    )
+}
+
+fn channel_secret(version: &[u8], auth_token: &str, parts: &[&str]) -> Option<String> {
     let key = auth_token.trim();
-    if key.is_empty() || project_id.is_empty() || session_id.is_empty() {
+    if key.is_empty() || parts.iter().any(|part| part.is_empty()) {
         return None;
     }
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(b"ghostex-acp-channel-v1\0");
+    hasher.update(version);
     hasher.update(key.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(project_id.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(session_id.as_bytes());
+    for part in parts {
+        hasher.update(b"\0");
+        hasher.update(part.as_bytes());
+    }
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
@@ -73,9 +88,12 @@ pub(crate) fn channel_secret_for_session(
     Some(format!("gxacp_{hex}"))
 }
 
-/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`.
+/// Constant-time verification of the ACP host channel secret for `(project_id, session_id)`. The
+/// older secret counts only until the session gets its first token from this gxserver or a newer
+/// one; until then the host that holds it may still be running.
 pub(crate) fn verify_channel_secret(
     auth_token: &str,
+    session_tokens: &crate::security::SessionTokens,
     project_id: &str,
     session_id: &str,
     provided: Option<&str>,
@@ -84,10 +102,18 @@ pub(crate) fn verify_channel_secret(
     let Some(provided) = provided.map(str::trim).filter(|s| !s.is_empty()) else {
         return false;
     };
-    let Some(expected) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(held) = session_tokens.held(project_id, session_id) else {
         return false;
     };
-    expected.len() == provided.len() && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+    let is = |expected: Option<String>| {
+        expected.is_some_and(|expected| {
+            expected.len() == provided.len()
+                && bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+        })
+    };
+    is(channel_secret_for_token(auth_token, &held.token))
+        || (!held.channel_secret_from_token
+            && is(older_channel_secret(auth_token, project_id, session_id)))
 }
 
 const ACP_SECRETS_DIR_NAME: &str = "acp-secrets";
@@ -96,16 +122,20 @@ const ACCOUNT_SWITCH_DIR_NAME: &str = "account-switch";
 /// Atomically create a private (`0600` on Unix, under a `0700` directory inside `paths.auth_dir`,
 /// which is already in `gxserver_private_paths()`) one-shot file holding the session's ACP host
 /// channel secret, with a random UUID filename so concurrent switches never collide and no TOCTOU
-/// world-readable window ever exists. `ghostex acp-host --channel-secret-file` reads and unlinks
-/// it immediately on startup, and `sweep_stale_channel_secret_files` clears any crash leftovers at
-/// daemon startup.
+/// world-readable window ever exists. `ghostex acp-host` reads and unlinks it immediately on startup
+/// (named by `--channel-secret-file` when it is typed into a running shell, by
+/// [`ACP_CHANNEL_SECRET_FILE_ENV`] when its terminal starts), and `sweep_stale_channel_secret_files`
+/// clears any crash leftovers at daemon startup. `None` for a session without a token of its own:
+/// its host speaks with the token file, which needs no secret.
 pub(crate) fn write_one_shot_channel_secret_file(
     auth_dir: &std::path::Path,
     auth_token: &str,
+    session_token: Option<&str>,
     project_id: &str,
     session_id: &str,
 ) -> Result<Option<std::path::PathBuf>, std::io::Error> {
-    let Some(secret) = channel_secret_for_session(auth_token, project_id, session_id) else {
+    let Some(secret) = session_token.and_then(|token| channel_secret_for_token(auth_token, token))
+    else {
         return Ok(None);
     };
     let dir = auth_dir.join(ACP_SECRETS_DIR_NAME);
@@ -134,6 +164,51 @@ pub(crate) fn write_one_shot_channel_secret_file(
     Ok(Some(path))
 }
 
+/// Removes the files an earlier start of this session wrote and no host read. Only once nothing of
+/// the session runs: its token has been renewed then, so what is in them opens nothing any more.
+fn remove_unread_channel_secret_files(
+    auth_dir: &std::path::Path,
+    project_id: &str,
+    session_id: &str,
+) {
+    let ours = format!("{project_id}-{session_id}-");
+    let files = std::fs::read_dir(auth_dir.join(ACP_SECRETS_DIR_NAME));
+    for entry in files.into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&ours) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The one-shot secret file for the host of a session whose terminal starts now, once
+/// `security::session_token_file_for_launch` gave the session its token.
+pub(crate) fn secret_file_for_launch(
+    auth_token_file: &str,
+    project_id: &str,
+    session_id: &str,
+    nothing_runs: bool,
+) -> Option<std::path::PathBuf> {
+    let token = crate::security::token_of_session(project_id, session_id)?;
+    let auth_token_file = std::path::Path::new(auth_token_file);
+    let auth_dir = auth_token_file.parent()?;
+    if nothing_runs {
+        remove_unread_channel_secret_files(auth_dir, project_id, session_id);
+    }
+    let written = std::fs::read_to_string(auth_token_file).and_then(|auth_token| {
+        write_one_shot_channel_secret_file(
+            auth_dir,
+            &auth_token,
+            Some(&token),
+            project_id,
+            session_id,
+        )
+    });
+    written.unwrap_or_else(|error| {
+        eprintln!("[gxserver] a Native host starts without its channel secret: {error}");
+        None
+    })
+}
+
 /// Read a one-shot channel secret file and unlink it immediately before any child process spawns.
 pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Option<String> {
     let content = std::fs::read_to_string(path).ok();
@@ -143,20 +218,31 @@ pub(crate) fn read_and_remove_channel_secret_file(path: &std::path::Path) -> Opt
         .filter(|s| !s.is_empty())
 }
 
+/// How long a starting terminal has to reach its host before a gxserver restart takes the host's
+/// secret file away: the shell runs the user's own startup files first.
+const UNREAD_SECRET_FILE_KEPT: Duration = Duration::from_secs(60 * 60);
+
 /// Remove any leftover one-shot secret files or account-switch scripts after a crash or restart.
 pub(crate) fn sweep_stale_channel_secret_files(paths: &crate::paths::GxserverPaths) {
     let dirs = [
-        paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACP_SECRETS_DIR_NAME),
-        paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME),
+        (
+            paths.auth_dir.join(ACP_SECRETS_DIR_NAME),
+            UNREAD_SECRET_FILE_KEPT,
+        ),
+        (paths.root_dir.join(ACP_SECRETS_DIR_NAME), Duration::ZERO),
+        (paths.root_dir.join(ACCOUNT_SWITCH_DIR_NAME), Duration::ZERO),
     ];
-    for dir in dirs {
+    for (dir, kept) in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() {
+            let young = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|made| made.elapsed().is_ok_and(|age| age < kept));
+            if path.is_file() && !young {
                 let _ = std::fs::remove_file(path);
             }
         }

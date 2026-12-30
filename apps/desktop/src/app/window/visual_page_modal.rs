@@ -1159,7 +1159,7 @@ impl GpuiVisualPageModalWindow {
             if self.dismiss_page_context_menu(cx) || self.close_window_over(cx) {
                 return;
             }
-            (self.host)(VisualPageModalCommand::Close, cx);
+            self.close_past_preview(cx);
         }
     }
 
@@ -1181,8 +1181,18 @@ impl GpuiVisualPageModalWindow {
             }
             self.focus_handle.focus(window, cx);
         } else {
-            (self.host)(VisualPageModalCommand::Close, cx);
+            self.close_past_preview(cx);
         }
+    }
+
+    /// The X or Escape: what the page shows large closes first, then the page.
+    fn close_past_preview(&mut self, cx: &mut Context<Self>) {
+        crate::app::page_preview::close_preview_or(self.surface.clone(), cx, |this, cx| {
+            // Put aside meanwhile, it stays as it is.
+            if !this.hidden {
+                (this.host)(VisualPageModalCommand::Close, cx)
+            }
+        });
     }
 
     /// Cmd+F: the find bar over the page, its field given the keyboard on the next draw.
@@ -1347,7 +1357,7 @@ impl GpuiVisualPageModalWindow {
         let close = control_button("visual-page-close", ICON_CLOSE, "Close", glass).on_click(
             cx.listener(|this, _, _, cx| {
                 this.close_more_menu(cx);
-                (this.host)(VisualPageModalCommand::Close, cx)
+                this.close_past_preview(cx)
             }),
         );
         // Hide sits beside the X (CDXC:SessionChat 2026-11-11 DECISION above): after it in the
@@ -1927,7 +1937,7 @@ fn dismiss_page_context_menu_on_click_away(
 
 impl ModalCornerClose for GpuiVisualPageModalWindow {
     fn close_from_corner(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        (self.host)(VisualPageModalCommand::Close, cx);
+        self.close_past_preview(cx);
     }
 
     /// Only a click outside the window needs the same-click guard and two-step dismissal.

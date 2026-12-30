@@ -542,7 +542,15 @@ impl GhostexGpuiApp {
                             })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.native_docs_close(&close_path, cx);
+                                    // What the page shows large closes first.
+                                    let page = (this.native_docs.page_surface.as_ref())
+                                        .and_then(gpui::WeakEntity::upgrade);
+                                    let path = close_path.clone();
+                                    crate::app::page_preview::close_preview_or(
+                                        page,
+                                        cx,
+                                        move |this, cx| this.native_docs_close(&path, cx),
+                                    );
                                 },
                             )),
                         )

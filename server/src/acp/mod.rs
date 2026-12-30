@@ -169,6 +169,9 @@ pub const NATIVE_SWITCH_OFFER_DISMISSED_KEY: &str = "nativeSwitchOfferDismissedA
 /// Since 2026-12-13 a resumed Codex host starts Codex only when something is asked of the conversation (`driver_codex/run.rs` `run`), so after an account switch there was no Codex whose login `restart_verification.rs` could check. It waited out its 30 seconds and every switch of a Native Codex chat ended in "The selected account did not start", which also turned the chat's automatic recovery off (four times on the user's computer, 20 and 21 December). The host an account switch starts opens the conversation right away; every other start still waits.
 pub(crate) const OPEN_NOW_FLAG: &str = "--open-now";
 
+/// Tells the host that it runs a GBot API chat, or a fork of one: held to the closed folders.
+pub(crate) const GBOT_API_CHAT_FLAG: &str = "--gbot-api-chat";
+
 /// Whether `command` invokes `ghostex acp-host` (or `gxserver acp-host`).
 pub(crate) fn is_acp_host_command(command: &str) -> bool {
     let mut parts = command.split_whitespace();

@@ -8,6 +8,7 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use ghostex_agent_tools::session_token;
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::args::{parse_args, Flags};
@@ -84,14 +85,9 @@ pub fn compact_command(args: &[String]) -> CliResult<()> {
         .ok_or_else(|| CliError::Other(usage::compact_command_usage()))?;
     // CDXC:Security 2026-11-20 WHY in clear_command.rs: without its session's `gxs_` token an
     // agent in a Ghostex pane would act as you.
-    let holds_session_token =
-        std::env::var(crate::security::SESSION_TOKEN_ENV).is_ok_and(|token| {
-            token
-                .trim()
-                .starts_with(crate::security::SESSION_TOKEN_PREFIX)
-        });
+    let holds_session_token = session_token::held().is_token();
     if !holds_session_token && crate::agent_hooks::caller_ancestry().in_session_pane {
-        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN), so the compaction would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
+        return Err(CliError::Other("This runs inside a Ghostex session but without its session token (GHOSTEX_SESSION_TOKEN_FILE), so the compaction would run as yours. Run it from the agent's own shell, or from your own terminal outside Ghostex.".into()));
     }
     let session = selector::resolve_cli_session_selector(&selector_text, flags)?;
     let params = json!({ "projectId": session["projectId"], "sessionId": session["sessionId"] });

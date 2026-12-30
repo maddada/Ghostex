@@ -259,7 +259,12 @@ async fn executor_setup_refuses_unsigned_wrong_domain_tampered_noprompt_unpaired
     }
     let session_token = state
         .security
-        .issue_session_token("proj-1", "sess-1", crate::security::SessionRole::Agent)
+        .issue_session_token(
+            "proj-1",
+            "sess-1",
+            crate::security::SessionRole::Agent,
+            false,
+        )
         .expect("issue session token");
 
     let (_session, _action_req, pending) =
