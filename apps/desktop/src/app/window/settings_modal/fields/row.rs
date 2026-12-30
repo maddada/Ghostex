@@ -99,12 +99,14 @@ pub(crate) struct RowSpec {
     coming: Option<Coming>,
 }
 
-/// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`]).
+/// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`], [`RowSpec::coming_name`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Coming {
     Control,
     /// Its name too; the number is the row's place in its list.
     Row(usize),
+    /// Its name; the control has skeletons of its own where it needs them.
+    Name(usize),
 }
 
 impl RowSpec {
@@ -164,6 +166,15 @@ impl RowSpec {
     pub(crate) fn coming_row(index: usize) -> Self {
         Self {
             coming: Some(Coming::Row(index)),
+            ..Self::default()
+        }
+    }
+
+    /// [`Self::coming_row`] for a row whose control draws its own skeletons: a wide one of several
+    /// parts.
+    pub(crate) fn coming_name(index: usize) -> Self {
+        Self {
+            coming: Some(Coming::Name(index)),
             ..Self::default()
         }
     }
@@ -673,8 +684,10 @@ fn setting_row_bound(
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
     let toggle = toggle.filter(|_| !read_only && spec.coming.is_none());
-    let control = if spec.coming.is_some() {
-        skeleton(p, control).into_any_element()
+    let control = if matches!(spec.coming, Some(Coming::Control | Coming::Row(_))) {
+        skeleton(p, control)
+            .when(spec.wide, |control| control.w_full())
+            .into_any_element()
     } else if read_only {
         div().opacity(0.4).child(control).into_any_element()
     } else {
@@ -696,7 +709,7 @@ fn setting_row_bound(
         // A readout goes under a label it leaves no room.
         .when(spec.readout.is_some(), |line| line.flex_wrap())
         .child(match spec.coming {
-            Some(Coming::Row(index)) => waiting_name(p, index, 18.9),
+            Some(Coming::Row(index) | Coming::Name(index)) => waiting_name(p, index, 18.9),
             _ => div()
                 .min_w_0()
                 .text_size(px(14.0))
@@ -803,7 +816,7 @@ fn setting_row_bound(
     // Under each other (`wide`) the room is a height, which the text has of itself.
     // 24px: the info icon and its gap.
     let label_length = match spec.coming {
-        Some(Coming::Row(_)) => 16,
+        Some(Coming::Row(_) | Coming::Name(_)) => 16,
         _ => ghostex_i18n::tr(&spec.label).chars().count(),
     };
     let label_room = LABEL_ROOM.min(label_length as f32 * 8.0 + 24.0);
