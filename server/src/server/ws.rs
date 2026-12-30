@@ -543,12 +543,12 @@ pub(crate) async fn handle_event_socket_scoped(
                 },
                 None => send_event_message(&mut socket_sender, event).await,
             };
-            if let Some((link, kind, bytes)) = timed {
-                link.frame_sent(kind.as_deref(), bytes, left);
-            }
             if sent.is_err() {
                 sender_send_failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 break;
+            }
+            if let Some((link, kind, bytes)) = timed {
+                link.frame_sent(kind.as_deref(), bytes, left);
             }
         }
     };

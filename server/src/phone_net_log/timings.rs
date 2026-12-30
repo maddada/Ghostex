@@ -74,7 +74,7 @@ impl PhoneLinkTimings {
         }
     }
 
-    /// A frame was handed to the socket: `bytes` as text, `sent` as it left.
+    /// The socket took a frame: `bytes` as text, `sent` as it left.
     pub(crate) fn frame_sent(&self, kind: Option<&str>, bytes: usize, sent: usize) {
         let attrs = json!({ "bytes": bytes, "sent": sent });
         match kind {
