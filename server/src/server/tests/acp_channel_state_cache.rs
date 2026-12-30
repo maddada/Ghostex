@@ -61,12 +61,9 @@ impl StandInHost {
                 .security
                 .session_tokens
                 .mint_session(project_id, session_id, SessionRole::Agent);
-        let channel_secret = crate::acp::channel::channel_secret_for_session(
-            &state.auth_token,
-            project_id,
-            session_id,
-        )
-        .unwrap();
+        let channel_secret =
+            crate::acp::channel::channel_secret_for_token(&state.auth_token, &session_token)
+                .unwrap();
         let instance = format!("test-inst-{}", uuid::Uuid::new_v4());
 
         let (reconcile_done_tx, reconcile_done_rx) = tokio::sync::oneshot::channel::<()>();
@@ -771,8 +768,7 @@ async fn agent_chat_channel_auth_gate_preserves_security_without_eager_db_hit() 
             .session_tokens
             .mint_session(&acp_pid, &acp_sid, SessionRole::Agent);
     let acp_secret =
-        crate::acp::channel::channel_secret_for_session(&state.auth_token, &acp_pid, &acp_sid)
-            .unwrap();
+        crate::acp::channel::channel_secret_for_token(&state.auth_token, &acp_token).unwrap();
 
     // 1. Impersonating an ACP session WITHOUT channelSecret (even with non-`acp:` agent name and
     //    no live channel) MUST still be rejected via the spawn_blocking DB fallback.
@@ -1172,4 +1168,54 @@ async fn native_acp_fleet_status_reports_subagent_working_waiting_and_question_s
         Some(crate::session_chat::SessionChatInteractivePrompt::Question { .. })
     ));
     drop(host);
+}
+
+/// A Native host outlives a gxserver update, and one started before keeps the secret it was given
+/// then. That one ends with the session's next real start, and so does the present one.
+#[test]
+fn a_hosts_channel_secret_lasts_until_its_session_really_starts_again() {
+    use crate::acp::channel::{channel_secret_for_token, verify_channel_secret};
+    use sha2::{Digest, Sha256};
+
+    let temp = tempfile::tempdir().unwrap();
+    let auth_dir = temp.path().join("gxserver/auth");
+    std::fs::create_dir_all(&auth_dir).unwrap();
+    std::fs::write(
+        crate::security::persist::security_file(&auth_dir),
+        r#"{"version":1,"sessionTokens":[{"token":"gxs_older","projectId":"P1","sessionId":"G1","role":"agent"}]}"#,
+    )
+    .unwrap();
+    let security = crate::security::SecurityState::load(&auth_dir, "S1").unwrap();
+    let older = format!(
+        "gxacp_{}",
+        hex::encode(Sha256::digest(
+            b"ghostex-acp-channel-v1\0main-token\0P1\0G1"
+        ))
+    );
+    let opens = |secret: &str| {
+        verify_channel_secret(
+            "main-token",
+            &security.session_tokens,
+            "P1",
+            "G1",
+            Some(secret),
+        )
+    };
+    // An account switch starts a new host in the older session, with a secret made the new way.
+    let switched = channel_secret_for_token("main-token", "gxs_older").unwrap();
+    assert!(opens(&older) && opens(&switched));
+
+    let start = || {
+        let token = security
+            .renew_session_token("P1", "G1", SessionRole::Agent, false)
+            .unwrap();
+        channel_secret_for_token("main-token", &token).unwrap()
+    };
+    let first = start();
+    assert!(opens(&first) && !opens(&older) && !opens(&switched));
+    let second = start();
+    assert!(opens(&second) && !opens(&first));
+
+    security.revoke_session_token("P1", "G1");
+    assert!(!opens(&second) && !opens(&older));
 }

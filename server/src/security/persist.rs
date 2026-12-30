@@ -88,6 +88,14 @@ pub struct PersistedSessionToken {
     pub project_id: String,
     pub session_id: String,
     pub role: SessionRole,
+    /// The file the session reads the token from (`session_token_files.rs`); `None` for a session
+    /// an older gxserver started, which has the token in its environment. Older gxservers drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Whether this gxserver or a newer one made the token, so the session's Native host has a
+    /// channel secret made from it (`acp::channel::verify_channel_secret`). Older gxservers drop it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub channel_secret_from_token: bool,
 }
 
 pub fn security_file(auth_dir: &Path) -> PathBuf {
@@ -119,7 +127,9 @@ pub fn write_file_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     let temp = path.with_extension(format!("json.tmp-{}", std::process::id()));
     write_private(&temp, bytes)?;
-    fs::rename(&temp, path)
+    fs::rename(&temp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

@@ -104,13 +104,18 @@ pub(in crate::acp) fn exec_interactive_cli(
 
 /// Entry point for `ghostex acp-host`.
 pub fn run(args: &[String]) -> i32 {
-    let parsed = match parse_args(args) {
+    let mut parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
             eprintln!("{message}");
             return 2;
         }
     };
+    // Named by the terminal's start; an account switch names one in the arguments. Taken out of the
+    // environment before any thread starts, so the agent never learns of it.
+    let named_by_start = std::env::var(super::channel::ACP_CHANNEL_SECRET_FILE_ENV).ok();
+    std::env::remove_var(super::channel::ACP_CHANNEL_SECRET_FILE_ENV);
+    parsed.channel_secret_file = parsed.channel_secret_file.or(named_by_start);
     let Some(spec) = spec_for_family(&parsed.family) else {
         eprintln!(
             "Agent `{}` does not support Native mode yet.",

@@ -42,6 +42,7 @@ mod history_empryo;
 mod history_goose;
 mod history_grok;
 mod history_hermes;
+mod history_kept;
 mod history_kimi;
 mod history_mux;
 mod history_opencode;

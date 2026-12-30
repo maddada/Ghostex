@@ -303,7 +303,7 @@ pub fn is_settled_reply(row: &ChatMessage) -> bool {
 
 /// A row of the agent's own work in a turn: its words, thoughts and calls, and a background task's
 /// end, which is drawn as a call.
-fn is_agent_work_row(row: &ChatMessage) -> bool {
+pub(crate) fn is_agent_work_row(row: &ChatMessage) -> bool {
     matches!(
         row.role,
         ChatRole::Assistant | ChatRole::Reasoning | ChatRole::Tool

@@ -647,7 +647,9 @@ pub async fn run_gxserver_foreground(
     crate::accounts::long_token::start(state.clone());
     {
         let home = paths.home_dir.clone();
-        std::thread::spawn(move || crate::accounts::replaced_login::clear_left(&home));
+        let _ = std::thread::Builder::new()
+            .name("gx-replaced-logins".to_string())
+            .spawn(move || crate::accounts::replaced_login::clear_left(&home));
     }
     crate::accounts::grok_homes::Homes::of(&paths).clear_removed();
     crate::accounts::recovery::start(state.clone());

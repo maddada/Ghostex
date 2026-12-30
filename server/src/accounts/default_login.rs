@@ -249,15 +249,15 @@ pub(crate) struct SignedIn<'a> {
 /// too. `save_again` saves it in the slot once more. False when an older sign-in can still take its
 /// place.
 ///
-/// CDXC:AgentProviders 2026-12-29 WHY:
-/// A sign-in through Ghostex reached the account's Claude Swap slot only. When the account is also the computer's default login, Claude Swap took the older sign-in there for a renewed copy at its next usage read and saved it over the new one (`_resync_rotated_backup`, the same in 1.0.0 and 1.9.0). The user lost three sign-ins that way in two days, each within 10 minutes. It hits every sign-in made before the old one is over, which is when the reminder (sign_in_ends.rs) asks for it. restore.rs never switches the default login because that moves it to another account; here it stays on its own.
+/// CDXC:AgentProviders 2026-12-30 WHY:
+/// A sign-in through Ghostex reached the account's Claude Swap slot only. When the account is also the computer's default login, Claude Swap took the older sign-in there for a renewed copy at its next usage read and saved it over the new one (`_resync_rotated_backup`, the same in 1.0.0 and 1.9.0); and when the default login had been emptied on 401 while `~/.claude.json` still named the account, `cswap list` read the active slot as `no_credentials` until `~/.claude` got the new sign-in too. Wait before retrying a read (never after reading `own_login`), skip `cswap switch` when `~/.claude` already holds the new sign-in, and leave one-year tokens, API keys and other accounts untouched. Supersedes 2026-12-29 by also refreshing an empty default login of the same account.
 pub(crate) fn follow_new_sign_in(
     home: &Path,
     cswap: &Path,
     signed_in: &SignedIn,
     save_again: impl Fn() -> bool,
 ) -> bool {
-    use super::{claude_resets, claude_resets::Whose, replaced_login, restore};
+    use super::{claude_resets, replaced_login, restore};
     if !crate::agent_data_access::sign_ins_allowed() {
         return true;
     }
@@ -267,62 +267,156 @@ pub(crate) fn follow_new_sign_in(
     let Some(new) = new.and_then(|login| SignIn::read(&login)) else {
         return false;
     };
+    follow_new_sign_in_with(
+        &new,
+        &signed_in.earlier,
+        || std::thread::sleep(Duration::from_secs(2)),
+        || {
+            claude_resets::forget_keychain_reads();
+            restore::saved_login(home, signed_in.selector, signed_in.email)
+                .ok()
+                .flatten()
+                .and_then(|login| SignIn::read(&login))
+        },
+        || restore::default_login(home),
+        || default_login_empty_for_account(home, signed_in.email, signed_in.organization),
+        |login| claude_resets::whose(login, signed_in.email, signed_in.organization),
+        save_again,
+        |replaced| {
+            let Some(note) = replaced_login::Note::write(replaced) else {
+                return false;
+            };
+            let mut switch = crate::platform::process::background_command(cswap);
+            switch
+                .args(["switch", signed_in.selector, "--force", "--json"])
+                .current_dir(home)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+            let switched = note.run(switch);
+            note.clear(home, cswap);
+            switched
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn follow_new_sign_in_with(
+    new: &SignIn,
+    earlier: &[SignIn],
+    mut sleep_retry: impl FnMut(),
+    mut read_saved: impl FnMut() -> Option<SignIn>,
+    mut read_own: impl FnMut() -> Result<Option<String>, ()>,
+    mut matches_default: impl FnMut() -> bool,
+    mut whose: impl FnMut(&str) -> super::claude_resets::Whose,
+    mut save_again: impl FnMut() -> bool,
+    mut switch_own: impl FnMut(Option<SignIn>) -> bool,
+) -> bool {
+    use super::{claude_resets::Whose, restore};
+    enum Own<'a> {
+        SignIn(SignIn, &'a str),
+        Empty,
+        Protected,
+        Unreadable,
+    }
+    let mut wait = false;
+    let mut fast_recheck_used = false;
     for attempt in 0..4 {
-        claude_resets::forget_keychain_reads();
-        let saved = restore::saved_login(home, signed_in.selector, signed_in.email);
-        let is_saved = saved
-            .ok()
-            .flatten()
-            .and_then(|login| SignIn::read(&login))
-            .is_some_and(|saved| saved.is(&new));
-        let own_login = restore::default_login(home);
+        if wait {
+            sleep_retry();
+        }
+        wait = true;
+        let is_saved = read_saved().is_some_and(|saved| saved.is(new));
+        let own_login = read_own();
         let own = match &own_login {
-            Ok(login) => match login.as_deref().and_then(SignIn::read) {
-                Some(own) => Some(own),
-                // Signed out, or on a one-year token: Claude Swap saves neither over a sign-in.
-                None => return is_saved || save_again(),
+            Ok(Some(login)) => match SignIn::read(login) {
+                Some(own) => Own::SignIn(own, login),
+                None if restore::is_empty_login(login) => Own::Empty,
+                // One-year token, API key or unknown non-empty credential: never overwrite it.
+                None => Own::Protected,
             },
-            Err(()) => None,
+            Ok(None) => Own::Empty,
+            Err(()) => Own::Unreadable,
         };
-        let is_own = own.as_ref().is_some_and(|own| own.is(&new));
+        let is_own = matches!(&own, Own::SignIn(own, _) if own.is(new));
         if is_saved && is_own {
             return true;
         }
+        let empty_of_this_account = matches!(own, Own::Empty) && matches_default();
+        match &own {
+            Own::Protected => return is_saved || save_again(),
+            Own::Empty if !empty_of_this_account => return is_saved || save_again(),
+            _ => {}
+        }
         if attempt == 3 {
-            break;
+            // An empty default login holds no older sign-in that could clobber the slot, so a
+            // transient switch failure must not reject the completed sign-in.
+            return empty_of_this_account && (is_saved || save_again());
         }
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_secs(2));
-        }
-        let (Some(own), Ok(Some(login))) = (own, &own_login) else {
-            continue;
-        };
-        // A forced switch replaces whatever is there, so it has to be this account's.
-        if !is_own && !signed_in.earlier.iter().any(|login| own.has_key_of(login)) {
-            match claude_resets::whose(login, signed_in.email, signed_in.organization) {
-                Whose::This => {}
-                // Claude Swap saves neither over a sign-in.
-                Whose::Another | Whose::Refused => return is_saved || save_again(),
-                Whose::NoAnswer => continue,
+        if is_own {
+            // The default login already holds the new sign-in: only re-save the slot.
+            if save_again() && !fast_recheck_used {
+                wait = false;
+                fast_recheck_used = true;
             }
+            continue;
         }
+        let replaced = match own {
+            Own::SignIn(own, login) => {
+                // A forced switch replaces whatever is there, so it has to be this account's.
+                if !earlier.iter().any(|prior| own.has_key_of(prior)) {
+                    match whose(login) {
+                        Whose::This => {}
+                        // Claude Swap saves neither over a sign-in.
+                        Whose::Another | Whose::Refused => return is_saved || save_again(),
+                        Whose::NoAnswer => continue,
+                    }
+                }
+                Some(own)
+            }
+            Own::Empty => None,
+            Own::Unreadable => continue,
+            Own::Protected => unreachable!(),
+        };
         // An account list read meanwhile can have put the older sign-in back already.
         if !is_saved && !save_again() {
             continue;
         }
-        let Some(note) = replaced_login::Note::write(own) else {
-            continue;
-        };
-        let mut switch = crate::platform::process::background_command(cswap);
-        switch
-            .args(["switch", signed_in.selector, "--force", "--json"])
-            .current_dir(home)
-            .env_remove("CLAUDE_CONFIG_DIR")
-            .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
-        note.run(switch);
-        note.clear(home, cswap);
+        if switch_own(replaced) && !fast_recheck_used {
+            wait = false;
+            fast_recheck_used = true;
+        }
     }
     false
+}
+
+/// Whether `~/.claude.json` names `(email, organization)` and does not configure an API key
+/// (`primaryApiKey` or approved key in `without_subscription`).
+fn default_claude_json_allows_empty_switch(home: &Path, email: &str, organization: &str) -> bool {
+    let Some(summary) = super::claude_json_cache::read_claude_json_summary(
+        &ghostex_paths::agent_homes::claude_json_path(home),
+    ) else {
+        return false;
+    };
+    !summary.without_subscription
+        && summary
+            .email_address
+            .as_deref()
+            .is_some_and(|e| e.eq_ignore_ascii_case(email))
+        && summary.organization_uuid.as_deref() == Some(organization)
+}
+
+/// Whether an empty default OAuth store belongs to `(email, organization)` and holds no managed
+/// API key (`primaryApiKey` / approved key in `~/.claude.json`, or macOS's `"Claude Code"`
+/// Keychain item), so `cswap switch --force` will not clear a user-chosen API key.
+fn default_login_empty_for_account(home: &Path, email: &str, organization: &str) -> bool {
+    if !default_claude_json_allows_empty_switch(home, email, organization) {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if !keychain_item_missing("Claude Code") {
+        return false;
+    }
+    true
 }
 
 /// Whether the default login certainly holds no working credential: no credential material at all, read the way Claude Swap reads a profile's (no non-empty `~/.claude/.credentials.json` and, on macOS, a Keychain miss), or material Claude itself reports signed out. A Keychain or a Claude that cannot answer counts as signed in, which leaves cswap's own choice alone.
@@ -346,6 +440,12 @@ pub(super) fn default_login_signed_out(home: &Path) -> bool {
 const AUTH_STATUS_TTL: Duration = Duration::from_secs(30);
 
 static AUTH_STATUS: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+/// Drops any cached `claude auth status` answer (for example after a Claude sign-in may have
+/// updated `~/.claude`).
+pub(super) fn forget_auth_status() {
+    *AUTH_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
 
 /// `claude auth status --json` on the default login says it is not logged in. It reads the stored
 /// login without refreshing or rewriting it.
@@ -401,10 +501,36 @@ pub(super) fn claude_renews(home: &Path) -> bool {
         .env("CLAUDE_CODE_MAX_RETRIES", "0")
         .env("DISABLE_AUTOUPDATER", "1");
     let answer = output_within(command, Duration::from_secs(45));
-    *AUTH_STATUS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    forget_auth_status();
     answer
         .and_then(|said| serde_json::from_str::<serde_json::Value>(said.trim()).ok())
         .is_some_and(|said| said["is_error"] == false)
+}
+
+/// Whether `command` exited cleanly within `limit`, discarding its output so a large reply cannot
+/// stall it.
+pub(super) fn status_within(mut command: std::process::Command, limit: Duration) -> bool {
+    use std::process::Stdio;
+    let Ok(mut child) = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// What `command` printed, if it finished within `limit`.
@@ -504,5 +630,265 @@ mod tests {
         assert!(!auth_status_signed_out("error: unknown command 'auth'"));
         assert!(!auth_status_signed_out(r#"{"authMethod": "none"}"#));
         assert!(!auth_status_signed_out(""));
+    }
+
+    fn fake_login(refresh: &str, expires_at: i64) -> String {
+        serde_json::json!({
+            "claudeAiOauth": {
+                "accessToken": format!("sk-ant-oat01-{refresh}"),
+                "refreshToken": format!("sk-ant-ort01-{refresh}"),
+                "expiresAt": expires_at,
+                "refreshTokenExpiresAt": 2_000_000_000_000i64,
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn follow_waits_before_reading_own_login_not_after() {
+        use super::super::claude_resets::Whose;
+        use std::cell::RefCell;
+        let new_json = fake_login("new", 200);
+        let old_json = fake_login("old", 100);
+        let new = SignIn::read(&new_json).unwrap();
+        let old = SignIn::read(&old_json).unwrap();
+
+        let events: RefCell<Vec<&'static str>> = RefCell::new(Vec::new());
+        let mut own_reads = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[old],
+            || events.borrow_mut().push("sleep"),
+            || Some(new.clone()),
+            || {
+                events.borrow_mut().push("read_own");
+                own_reads += 1;
+                match own_reads {
+                    1 => Err(()),
+                    2 => Ok(Some(old_json.clone())),
+                    _ => Ok(Some(new_json.clone())),
+                }
+            },
+            || true,
+            |_| Whose::This,
+            || true,
+            |_| {
+                events.borrow_mut().push("switch");
+                true
+            },
+        );
+        assert!(ok);
+        // Retry 1 sleeps BEFORE reading own_login; switch acts on the fresh read right after;
+        // immediate verification read sees new_json without sleeping again.
+        assert_eq!(
+            *events.borrow(),
+            vec!["read_own", "sleep", "read_own", "switch", "read_own"]
+        );
+    }
+
+    #[test]
+    fn follow_only_saves_slot_when_own_login_is_already_new() {
+        use super::super::claude_resets::Whose;
+        use std::cell::Cell;
+        let new_json = fake_login("new", 200);
+        let new = SignIn::read(&new_json).unwrap();
+
+        let saved = Cell::new(false);
+        let mut saves = 0usize;
+        let mut switches = 0usize;
+        let mut sleeps = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || sleeps += 1,
+            || saved.get().then(|| new.clone()),
+            || Ok(Some(new_json.clone())),
+            || true,
+            |_| Whose::This,
+            || {
+                saves += 1;
+                saved.set(true);
+                true
+            },
+            |_| {
+                switches += 1;
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(saves, 1);
+        assert_eq!(
+            switches, 0,
+            "must not switch when own login is already the new one"
+        );
+        assert_eq!(sleeps, 0);
+    }
+
+    #[test]
+    fn follow_switches_empty_own_login_of_same_account_and_protects_others() {
+        use super::super::claude_resets::Whose;
+        use std::cell::RefCell;
+        let new_json = fake_login("new", 200);
+        let new = SignIn::read(&new_json).unwrap();
+        let empty_json = r#"{"claudeAiOauth":{"accessToken":"","refreshToken":""}}"#.to_string();
+        let one_year =
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-1yr","scopes":["user:inference"]}}"#
+                .to_string();
+
+        // 1. Empty own login matching this account -> switches with None note and succeeds.
+        let own_now = RefCell::new(empty_json.clone());
+        let mut switched_with: Vec<Option<SignIn>> = Vec::new();
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(Some(own_now.borrow().clone())),
+            || true,
+            |_| Whose::Another,
+            || true,
+            |replaced| {
+                switched_with.push(replaced);
+                *own_now.borrow_mut() = new_json.clone();
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(switched_with, vec![None]);
+
+        // 2. Empty own login of another account -> never switches, keeps slot.
+        let mut switches = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(Some(empty_json.clone())),
+            || false,
+            |_| Whose::Another,
+            || true,
+            |_| {
+                switches += 1;
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(switches, 0);
+
+        // 3. One-year token in own login -> never switches, keeps slot.
+        let mut switches = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(Some(one_year.clone())),
+            || true,
+            |_| Whose::This,
+            || true,
+            |_| {
+                switches += 1;
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(switches, 0);
+
+        // 4. Empty own login matching this account when switch stays locked -> still keeps slot.
+        let mut switches = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(Some(empty_json.clone())),
+            || true,
+            |_| Whose::Another,
+            || true,
+            |_| {
+                switches += 1;
+                false
+            },
+        );
+        assert!(ok);
+        assert_eq!(switches, 3);
+
+        // 5. Missing/empty .credentials.json with primaryApiKey or approved API key in
+        // ~/.claude.json -> treated as protected, never switches (would clear the API key).
+        let dir = tempfile::tempdir().unwrap();
+        let write_cfg = |name: &str, body: serde_json::Value| {
+            let home = dir.path().join(name);
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join(".claude.json"), body.to_string()).unwrap();
+            home
+        };
+        let primary_home = write_cfg(
+            "primary",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                },
+                "primaryApiKey": "sk-ant-api03-madeup-key"
+            }),
+        );
+        let mut switches = 0usize;
+        let ok = follow_new_sign_in_with(
+            &new,
+            &[],
+            || {},
+            || Some(new.clone()),
+            || Ok(None),
+            || {
+                default_claude_json_allows_empty_switch(
+                    &primary_home,
+                    "alice@madeup.example",
+                    "org-a",
+                )
+            },
+            |_| Whose::This,
+            || true,
+            |_| {
+                switches += 1;
+                true
+            },
+        );
+        assert!(ok);
+        assert_eq!(
+            switches, 0,
+            "primaryApiKey in ~/.claude.json must be protected"
+        );
+
+        let approved_home = write_cfg(
+            "approved",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                },
+                "customApiKeyResponses": { "approved": ["sk-ant-api03-approved"] }
+            }),
+        );
+        assert!(!default_claude_json_allows_empty_switch(
+            &approved_home,
+            "alice@madeup.example",
+            "org-a"
+        ));
+
+        // Same ~/.claude.json without any API key -> allowed to switch.
+        let clean_home = write_cfg(
+            "clean",
+            serde_json::json!({
+                "oauthAccount": {
+                    "emailAddress": "alice@madeup.example",
+                    "organizationUuid": "org-a"
+                }
+            }),
+        );
+        assert!(default_claude_json_allows_empty_switch(
+            &clean_home,
+            "alice@madeup.example",
+            "org-a"
+        ));
     }
 }

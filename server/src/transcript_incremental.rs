@@ -69,6 +69,16 @@ impl TranscriptSeam {
         Ok(Self { head, tail })
     }
 
+    /// The seam without its text, to compare it after a restart.
+    pub(crate) fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update((self.head.len() as u64).to_le_bytes());
+        hasher.update(&self.head);
+        hasher.update(&self.tail);
+        hex::encode(hasher.finalize())
+    }
+
     /// Returns `true` iff `file` still matches this seam at `consumed_to`.
     pub(crate) fn matches(&self, file: &File, consumed_to: u64) -> bool {
         if consumed_to == 0 {

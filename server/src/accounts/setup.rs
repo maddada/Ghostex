@@ -301,6 +301,7 @@ pub(crate) fn dispatch(
             if provider == Provider::Claude {
                 // Cancel ends it wherever it is.
                 super::replaced_login::clear_left(&state.paths.home_dir);
+                super::default_login::forget_auth_status();
             }
             let report = serde_json::from_slice::<Value>(
                 &std::fs::read(result_dir.path().join(RESULT_FILE)).unwrap_or_default(),

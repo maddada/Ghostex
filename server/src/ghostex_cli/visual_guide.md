@@ -374,8 +374,7 @@ come out wrong.
 ```bash
 ghostex visual build --example > page.json   # a spec to start from
 ghostex visual build page.json               # writes page.html next to it
-ghostex visual check page.html
-ghostex show page.html
+ghostex show page.html                       # checks the page, then publishes it
 ```
 
 The spec: `title` (the page's name, see Title below), `area` (the eyebrow),
@@ -432,7 +431,8 @@ ghostex.example.at("Asked first");             // tell the bar which screen the 
 
 A question is named by its `name`, title or tag. Never read the kit's buttons
 (`aria-pressed`) to learn the picks: use `ghostex.picks`. Keep every named
-screen reachable from `onScreen`, and check them all before publishing:
+screen reachable from `onScreen`. `ghostex show` checks the example as it
+opens, not its other screens; to try those too:
 
 ```bash
 ghostex visual check page.html --screens   # every size, then every size again on each named screen
@@ -594,9 +594,19 @@ phone app. Design mobile-first: write one column, then let it widen.
 Ghostex fits a page that misses some of these (it widens or stacks the
 columns, keeps frames inside their column, keeps the pills whole and makes a
 too-wide block scroll sideways), but a page that needs it reads worse, and
-some mistakes it can't fix. Check every page before you publish it:
+some mistakes it can't fix.
+
+`ghostex show` checks every page itself before it publishes it, so publish
+when the page is ready; you don't need to check it first. If something is
+wrong it refuses, says what, and nothing reaches the reader: fix what it lists
+and run it again.
+
+Whether you look at the page before you send it is up to you. The check finds
+what doesn't fit, not what looks wrong, so a look can be worth it for a mockup
+you drew yourself, and rarely is for text, options or screenshots:
 
 ```bash
+ghostex visual check page.html --width 900 --out page.png   # one size, one picture
 ghostex visual check page.html   # 360, 600, 900 and 1280px, then 360 and 900px with 130% text
                                  # (add --screens for a working example's named screens)
 ```
@@ -605,22 +615,21 @@ Run `ghostex visual check` and `ghostex show` as commands of their own that
 start with `ghostex` (not after `cd … &&`, and with no variables in front), so
 Codex's sandbox lets them reach Ghostex, which opens the page for you.
 
-It saves a screenshot of each size and lists, by CSS selector, every box
+Both open the page at the same sizes and list, by CSS selector, every box
 whose content overflows it or is cut off, content a sideways scroller can't
-reach, and text drawn over other text; it ends with an error while any are
-left. Look at the screenshots and fix everything it lists. It also fails,
+reach, and text drawn over other text; `visual check` also saves a screenshot
+of each size and ends with an error while any are left. They also fail,
 under "Pick buttons", on a question that sits under mockups with no Pick
 button tied, and on lettered choices ("A. …", "B. …") asked under one
 combined picture: give each option its own card (see Live pages with
-questions), or build the page from a spec. It also fails, under "Nothing to pick", on a
+questions), or build the page from a spec, and, under "Nothing to pick", on a
 question with no `<gx-choice>` of its own, a card tied to a question or choice
 that does not exist, and an option card (one marked Recommended, or one in a
 `.gx-options` row of lettered or Recommended options) with no Pick button; each
 line says the markup that fixes it. `ghostex show` repairs safe mechanical slips
-first, then runs the same full six-size check (plus generic-title and
-question-placement checks) before publishing, for both local files and
-`--computer` remote pages, and refuses before printing a chat card while
-overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
+first, then checks (generic titles and question placement too), for both local
+files and `--computer` remote pages, and refuses before printing a chat card
+while overflow, overlap, unpickable cards or repeated lists remain. `--no-check` is
 refused; for a rare emergency pass `--allow-broken --reason "<why>"`. If
 `visual check` can't read an `.html` file, this Ghostex is older than the check:
 skip it.
@@ -727,9 +736,9 @@ colours, radii, fonts and sizes from the app's source.
   compare options may be schematic (grey bars), in the same palette.
 - **Nothing stray.** Every word inside the mockup is one the app shows: no
   notes, quotes or labels of your own in it, nothing peeking past its edges.
-- **Check it against the real thing.** Render it
-  (`ghostex visual check page.html --out page.png`, again with `--light`),
-  open the PNGs next to a screenshot of the real view, and
+- **When in doubt, compare it with the real thing.** Render it
+  (`ghostex visual check page.html --width 1280 --out page.png`, again with
+  `--light`), open the picture next to a screenshot of the real view, and
   redo the mockup if it wouldn't pass for a screenshot of the app.
 
 ```css

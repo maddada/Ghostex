@@ -216,6 +216,7 @@ pub(crate) fn prepare_non_cli_in_place_launch_command(
         crate::acp::channel::write_one_shot_channel_secret_file(
             &paths.auth_dir,
             auth_token,
+            crate::security::token_of_session(project_id, session_id).as_deref(),
             project_id,
             session_id,
         )

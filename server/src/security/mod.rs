@@ -21,6 +21,7 @@ mod owner;
 pub mod persist;
 mod policy;
 mod presence;
+mod session_token_files;
 mod session_tokens;
 
 pub(crate) use approvals::random_b64;
@@ -41,7 +42,8 @@ pub use policy::{
 };
 pub use presence::{requester_for, PresenceGrant, PresenceOutcome};
 pub use session_tokens::{
-    SessionTokens, OWNER_TOKEN_PREFIX, SESSION_TOKEN_ENV, SESSION_TOKEN_PREFIX,
+    SessionTokens, OWNER_TOKEN_PREFIX, SESSION_TOKEN_ENV, SESSION_TOKEN_FILE_ENV,
+    SESSION_TOKEN_IN_FILE, SESSION_TOKEN_PREFIX,
 };
 
 use std::{path::PathBuf, sync::Arc};
@@ -109,6 +111,8 @@ pub struct SecurityState {
     pub owner_keys: ApproverKeys,
     pub owner_challenges: OwnerChallenges,
     pub session_tokens: SessionTokens,
+    /// `None` in tests that need no disk.
+    token_files: Option<session_token_files::SessionTokenFiles>,
     /// Connected computers the owner approved before option B (server id → when, ms): nothing
     /// reads them now; kept so `security.json` round-trips for an older gxserver started on it.
     approved_computers: Arc<std::sync::Mutex<std::collections::BTreeMap<String, u64>>>,
@@ -156,6 +160,7 @@ impl SecurityState {
             owner_keys: ApproverKeys::default(),
             owner_challenges: OwnerChallenges::default(),
             session_tokens: SessionTokens::default(),
+            token_files: None,
             approved_computers: Arc::default(),
             remembered: Arc::default(),
             persist_path: None,
@@ -183,6 +188,22 @@ impl SecurityState {
         state.owner_keys.restore(saved.owner_keys);
         state.approver_keys.restore(saved.approver_keys);
         state.session_tokens.restore(saved.session_tokens);
+        let files = session_token_files::SessionTokenFiles::new(auth_dir);
+        let snapshot = state.session_tokens.snapshot();
+        let recovered = files.bring_up_to_date(
+            &snapshot
+                .iter()
+                .map(|entry| (entry.token.clone(), entry.file.clone()))
+                .collect::<Vec<_>>(),
+        );
+        for (token, file) in &recovered {
+            if let Some(entry) = snapshot.iter().find(|entry| &entry.token == token) {
+                state
+                    .session_tokens
+                    .file_or(&entry.project_id, &entry.session_id, || file.clone());
+            }
+        }
+        state.token_files = Some(files);
         let dropped = state.session_tokens.restore_owner(saved.owner_sessions);
         if dropped > 0 {
             eprintln!("[gxserver] dropped {dropped} saved full owner session(s): only door sessions are kept");
@@ -220,6 +241,9 @@ impl SecurityState {
             now_ms(),
         );
         state.persist_path = Some(Arc::new(path));
+        if !recovered.is_empty() {
+            let _ = state.save();
+        }
         Ok(state)
     }
 
@@ -408,17 +432,20 @@ impl SecurityState {
         }
     }
 
-    /// The token for a session that is starting: the one it already holds, or a new one.
+    /// The token for a session that is starting: the one it already holds, or a new one. Its file
+    /// ([`Self::session_token_file`]) holds it from then on. `api_chat` is a GBot API chat.
     pub fn issue_session_token(
         &self,
         project_id: &str,
         session_id: &str,
         role: SessionRole,
+        api_chat: bool,
     ) -> std::io::Result<String> {
-        let (token, new) = self
-            .session_tokens
+        let earlier = self.session_tokens.held(project_id, session_id);
+        let new = earlier.is_none();
+        self.session_tokens
             .issue_session(project_id, session_id, role);
-        self.save()?;
+        let token = self.keep_session_token(project_id, session_id, role, api_chat, earlier)?;
         if new {
             self.publish(SecurityEvent::SessionTokenMinted {
                 principal: Principal::Session {
@@ -438,25 +465,79 @@ impl SecurityState {
         project_id: &str,
         session_id: &str,
         role: SessionRole,
+        api_chat: bool,
     ) -> std::io::Result<String> {
-        let Some(earlier) = self.session_tokens.token_of(project_id, session_id) else {
-            return self.issue_session_token(project_id, session_id, role);
-        };
-        let token = self
-            .session_tokens
-            .mint_session(project_id, session_id, role);
-        if self.save().is_err() {
-            // Unsaved, the new one would be lost with gxserver while the session runs on.
-            self.session_tokens
-                .replace_session(project_id, session_id, role, earlier.clone());
-            return Ok(earlier);
+        let earlier = self.session_tokens.held(project_id, session_id);
+        if earlier.is_none() {
+            return self.issue_session_token(project_id, session_id, role, api_chat);
         }
-        Ok(token)
+        self.session_tokens
+            .mint_session(project_id, session_id, role);
+        self.keep_session_token(project_id, session_id, role, api_chat, earlier)
     }
 
-    /// Revokes a session's token when the session ends.
+    /// Saves the token the session was just given and then writes its file: after a crash in
+    /// between, the next start of gxserver writes it. When either fails, the session has `earlier`
+    /// again (or no token), as if nothing had happened: unsaved, the new one would be lost with
+    /// gxserver while the session runs on. That one is given back while its file still holds it.
+    fn keep_session_token(
+        &self,
+        project_id: &str,
+        session_id: &str,
+        role: SessionRole,
+        api_chat: bool,
+        earlier: Option<session_tokens::SessionToken>,
+    ) -> std::io::Result<String> {
+        let tokens = &self.session_tokens;
+        let files = self.token_files.as_ref();
+        let file = files.and_then(|_| {
+            tokens.file_or(project_id, session_id, || {
+                session_token_files::SessionTokenFiles::new_file(api_chat)
+            })
+        });
+        let token = tokens
+            .held(project_id, session_id)
+            .map(|held| held.token)
+            .unwrap_or_default();
+        let kept = self.save().and_then(|()| match files.zip(file.as_ref()) {
+            Some((files, file)) => files.write(file, &token),
+            None => Ok(()),
+        });
+        let Err(error) = kept else {
+            return Ok(token);
+        };
+        let in_its_file = match earlier {
+            Some(earlier) => {
+                let token = earlier.token.clone();
+                let has_file = files.is_none() || earlier.file.is_some();
+                tokens.replace_session(project_id, session_id, role, earlier);
+                has_file.then_some(token)
+            }
+            None => {
+                tokens.revoke_session(project_id, session_id);
+                None
+            }
+        };
+        let _ = self.save();
+        in_its_file.ok_or(error)
+    }
+
+    /// The file session `session_id` reads its token from, while it has one.
+    pub fn session_token_file(&self, project_id: &str, session_id: &str) -> Option<PathBuf> {
+        let file = self.session_tokens.held(project_id, session_id)?.file?;
+        Some(self.token_files.as_ref()?.path(&file))
+    }
+
+    /// Revokes a session's token when the session ends, and removes its file.
     pub fn revoke_session_token(&self, project_id: &str, session_id: &str) {
+        let file = self
+            .session_tokens
+            .held(project_id, session_id)
+            .and_then(|held| held.file);
         let removed = self.session_tokens.revoke_session(project_id, session_id);
+        if let (Some(files), Some(file)) = (&self.token_files, file) {
+            files.remove(&file);
+        }
         if removed.is_empty() {
             return;
         }
@@ -511,19 +592,23 @@ pub fn install(state: &SecurityState) {
     let _ = INSTALLED.set(state.clone());
 }
 
-/// The token a session starting now exports as [`SESSION_TOKEN_ENV`]; `None` before
-/// [`install`] (tests) or when it can't be saved (the session then has no token of its own; the
-/// `ghostex` CLI in it falls back to the token file, which may do what you may, except keep the
-/// door once this computer has an owner device: `SecurityState::keeps_door` in policy.rs). `coordinator_environment` is the session's coordinator variables
+/// The file with the token of a session starting now, exported as [`SESSION_TOKEN_FILE_ENV`];
+/// `Ok(None)` before [`install`] (tests) or when `SecurityState` has no disk store, and `Err` when
+/// the key file or `security.json` can't be written (so the session refuses to start without a key
+/// of its own). `coordinator_environment` is the session's coordinator variables
 /// (`coordinators::coordinator_launch_environment`), which give its role. `nothing_runs` is what
-/// `run_zmx_start_command` found: only then does the session get a new token.
-pub fn session_token_for_launch(
+/// `run_zmx_start_command` found: only then does the session get a new token. `api_chat` is a GBot
+/// API chat (session_token_files.rs).
+pub fn session_token_file_for_launch(
     project_id: &str,
     session_id: &str,
     coordinator_environment: &[(&'static str, String)],
     nothing_runs: bool,
-) -> Option<String> {
-    let state = INSTALLED.get()?;
+    api_chat: bool,
+) -> std::io::Result<Option<PathBuf>> {
+    let Some(state) = INSTALLED.get() else {
+        return Ok(None);
+    };
     let role = coordinator_environment
         .iter()
         .find(|(key, _)| *key == crate::coordinators::COORDINATOR_ROLE_ENV)
@@ -534,10 +619,23 @@ pub fn session_token_for_launch(
         })
         .unwrap_or(SessionRole::Agent);
     if nothing_runs {
-        state.renew_session_token(project_id, session_id, role).ok()
+        state.renew_session_token(project_id, session_id, role, api_chat)?;
     } else {
-        state.issue_session_token(project_id, session_id, role).ok()
+        state.issue_session_token(project_id, session_id, role, api_chat)?;
     }
+    Ok(state.session_token_file(project_id, session_id))
+}
+
+/// The token session `session_id` holds now, for its Native host's channel secret, which is made
+/// from it.
+pub(crate) fn token_of_session(project_id: &str, session_id: &str) -> Option<String> {
+    Some(
+        INSTALLED
+            .get()?
+            .session_tokens
+            .held(project_id, session_id)?
+            .token,
+    )
 }
 
 /// Revokes the tokens of sessions that no longer exist (`live` holds every session's

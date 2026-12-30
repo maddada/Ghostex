@@ -11,9 +11,10 @@ use crate::storage::open_gxserver_database_with_busy_timeout;
 use super::api::broadcast_notification_feed_changed;
 use super::body::last_assistant_message_words;
 use super::store::{
-    bounded_notification_body, insert_notification_feed_row, mark_session_notifications_read,
-    notification_agent_icon, NewNotificationFeedRow, NOTIFICATION_FEED_KIND_BELL,
-    NOTIFICATION_FEED_KIND_FINISHED, NOTIFICATION_FEED_KIND_NEEDS_INPUT,
+    bounded_notification_body, insert_notification_feed_row, mark_event_notifications_read,
+    mark_session_notifications_read, notification_agent_icon, NewNotificationFeedRow,
+    NOTIFICATION_FEED_KIND_BELL, NOTIFICATION_FEED_KIND_FINISHED,
+    NOTIFICATION_FEED_KIND_NEEDS_INPUT,
 };
 
 pub(super) const OBSERVER_BUSY_TIMEOUT: Duration = Duration::from_millis(2_000);
@@ -74,6 +75,7 @@ pub(crate) fn observe_agent_activity_result(
         && next != "attention"
         && !result.get("session").is_some_and(|session| {
             crate::agents::idle_compaction::compaction_turn_keeps_unread(session, previous, next)
+                || crate::coordinators::report_turn_keeps_unread(session, previous, next)
         });
     let explicitly_acknowledged = endpoint_path == "/api/updateAgentActivity"
         && matches!(
@@ -82,6 +84,12 @@ pub(crate) fn observe_agent_activity_result(
         )
         && next != "attention"
         && activity.get("isAcknowledged").and_then(Value::as_bool) == Some(true);
+    if let Some(event) = result
+        .get("session")
+        .and_then(|session| crate::coordinators::seen_with_turn_end(session, previous, next))
+    {
+        read_event_rows(state, event);
+    }
     if !entered_attention && !left_attention && !explicitly_acknowledged {
         return;
     }
@@ -113,7 +121,15 @@ pub(crate) fn observe_agent_activity_result(
                 .and_then(Value::as_str)
                 .filter(|text| !text.trim().is_empty()),
         ) {
-            crate::presentation::handover_asks::remember_hook_reply(session_id, event_id, message);
+            // A closing "ok" to a thread's report is not what this turn has to say.
+            let answer = crate::coordinators::is_quiet_ack_text(message)
+                .then(|| super::body::answer_before_ack(session))
+                .flatten();
+            crate::presentation::handover_asks::remember_hook_reply(
+                session_id,
+                event_id,
+                answer.as_deref().unwrap_or(message),
+            );
         }
         record_attention_row(state, session, project_id, session_id, activity, params)
     } else {
@@ -523,6 +539,16 @@ pub(super) fn session_row_heading(
         .unwrap_or("Chat")
         .to_string();
     Ok((title, subtitle))
+}
+
+/// Marks the rows of one finished turn read.
+pub(crate) fn read_event_rows(state: &AppState, event_id: &str) {
+    let changed = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
+        .ok()
+        .and_then(|db| mark_event_notifications_read(&db, event_id).ok());
+    if changed.is_some_and(|changed| changed > 0) {
+        broadcast_notification_feed_changed(state);
+    }
 }
 
 fn record_attention_left(

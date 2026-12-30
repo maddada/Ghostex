@@ -3,8 +3,9 @@
 //! so every chat here is checked to stand in exactly one place.
 
 use ghostex_gx_core::{
-    ChangeSummary, ConnectionUpdate, Core, Event, Intent, MachineId, MachineTabInput, SessionKey,
-    SidebarInputs, SidebarView, SidebarViewModel, TileStatus, MACHINE_STATE_CONNECTED,
+    foldable_project_ids, ChangeSummary, ConnectionUpdate, Core, Event, Intent, MachineId,
+    MachineTabInput, SessionKey, SidebarInputs, SidebarUiIntent, SidebarUiStore, SidebarView,
+    SidebarViewModel, TileStatus, ToggleAllProjectsInput, MACHINE_STATE_CONNECTED,
 };
 use serde_json::{json, Value};
 
@@ -477,4 +478,74 @@ fn another_computers_finished_answer_waits_for_its_threads() {
         feed(&mut core, other, "S2", (projects, sessions));
         assert_eq!(row_dot(&build(&core, &connected)), dot, "{theirs} {thread}");
     }
+}
+
+/// Presses Collapse All on what is on screen; returns the projects that fold with it, and which
+/// of them are folded after the press.
+fn press_collapse_all(
+    core: &Core,
+    inputs: &mut SidebarInputs,
+    store: &mut SidebarUiStore,
+) -> (Vec<String>, Vec<String>) {
+    let ids = foldable_project_ids(build(core, inputs).groups.iter());
+    store.apply(SidebarUiIntent::ToggleAllProjects(ToggleAllProjectsInput {
+        machine_id: "local".to_string(),
+        group_ids: ids.clone(),
+    }));
+    inputs.ui.collapse = store.state().collapse.clone();
+    let folded = ids
+        .iter()
+        .filter(|id| inputs.ui.collapse.collapsed_groups.contains(*id))
+        .cloned()
+        .collect();
+    (ids, folded)
+}
+
+/// Ghostex AI's row never folds. Counted as an open project, it took the press for itself, and
+/// projects folded by hand never opened again.
+#[test]
+fn collapse_all_opens_the_projects_folded_by_hand() {
+    let mut core = Core::new();
+    feed(
+        &mut core,
+        MachineId::Local,
+        "S1",
+        computer("1", None, false),
+    );
+    let mut inputs = inputs(None);
+    let mut store = SidebarUiStore::new();
+    let view = build(&core, &inputs);
+    assert_eq!(listed(&view, "Ghostex AI"), ["AI1"]);
+    let by_hand = foldable_project_ids(view.groups.iter());
+    assert!(!by_hand.is_empty());
+    for group_id in &by_hand {
+        store.apply(SidebarUiIntent::ToggleGroupCollapsed {
+            group_id: group_id.clone(),
+        });
+    }
+    inputs.ui.collapse = store.state().collapse.clone();
+    for group in &build(&core, &inputs).groups {
+        let home = (group.core.project_context.as_ref()).is_some_and(|project| project.is_home);
+        assert_eq!(group.core.collapsed, !home, "{}", group.core.title);
+    }
+    let (ids, folded) = press_collapse_all(&core, &mut inputs, &mut store);
+    assert_eq!(ids, by_hand);
+    assert!(folded.is_empty(), "the first press opens them: {folded:?}");
+    let (_, folded) = press_collapse_all(&core, &mut inputs, &mut store);
+    assert_eq!(folded, by_hand, "the second folds them");
+    let (_, folded) = press_collapse_all(&core, &mut inputs, &mut store);
+    assert!(folded.is_empty(), "the third opens them again: {folded:?}");
+}
+
+/// The button is faded there: nothing on screen folds.
+#[test]
+fn ghostex_ai_alone_has_nothing_to_collapse() {
+    let mut core = Core::new();
+    let (mut projects, mut sessions) = computer("1", None, true);
+    projects.retain(|project| project["projectId"] == "HOME1");
+    sessions.retain(|session| session["projectId"] == "HOME1");
+    feed(&mut core, MachineId::Local, "S1", (projects, sessions));
+    let view = build(&core, &inputs(None));
+    assert_eq!(listed(&view, "Ghostex AI"), ["AI1", "AWAKE1"]);
+    assert!(foldable_project_ids(view.groups.iter()).is_empty());
 }

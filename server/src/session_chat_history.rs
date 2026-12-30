@@ -19,6 +19,7 @@ use crate::session_chat_fork_stitch::{
     decode_stitched_cursor, read_session_chat_tail_page_stitched_with_pictures, row_cursors,
     FORK_BOUNDARY_MESSAGE_ID_PREFIX,
 };
+use crate::session_chat_joined_report::answers_before_acks;
 use crate::session_chat_tail::SessionChatTailPage;
 
 /// Phones back to 11.2.1 can predate system blocks. Remove only the tagged update
@@ -173,6 +174,7 @@ pub(crate) fn read_history_with_pictures(
                         })
             })
             .collect();
+        let answers = answers_before_acks(&messages);
         for (row_index, (message, row_cursor)) in
             messages.into_iter().zip(cursors).enumerate().rev()
         {
@@ -198,6 +200,7 @@ pub(crate) fn read_history_with_pictures(
                     return Ok(page_value(output, row_index > 0 || has_more, row_cursor));
                 }
             } else {
+                let preserve = preserve || answers.contains(&message.id);
                 turn.push(message, preserve);
             }
         }
@@ -256,6 +259,7 @@ pub(crate) fn collapse_snapshot_messages(
     };
     // The tail window ends at the chat's end.
     let cursors = row_cursors(messages, 0);
+    let answers = answers_before_acks(messages);
     let mut segments: Vec<(usize, usize)> = Vec::new();
     let mut start = 0;
     for (index, message) in messages.iter().enumerate().take(detail_start) {
@@ -296,7 +300,7 @@ pub(crate) fn collapse_snapshot_messages(
             .unwrap_or(before_offset);
         let mut turn = Turn::default();
         for message in messages[segment_start + 1..segment_end].iter().rev() {
-            turn.push(message.clone(), false);
+            turn.push(message.clone(), answers.contains(&message.id));
         }
         let mut rows = turn.finish(Some(first.clone()), before);
         rows.reverse();
@@ -1043,7 +1047,7 @@ fn read_once<'a>(
 }
 
 /// The row as the chat core reads it.
-fn chat_row(message: &SessionChatMessage) -> Option<ChatMessage> {
+pub(crate) fn chat_row(message: &SessionChatMessage) -> Option<ChatMessage> {
     serde_json::to_value(message)
         .ok()
         .and_then(|value| serde_json::from_value(value).ok())

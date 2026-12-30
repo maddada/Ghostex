@@ -501,7 +501,9 @@ impl InboxPage {
             .key("Esc")
             .tip("The rest stays in your Inbox")
             .draw("inbox-run-stop", p)
-            .on_click(cx.listener(|this, _, _, cx| this.stop_run(cx)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.leave_past_preview(cx, |this, cx| this.stop_run(cx))
+            }))
             .into_any_element()
     }
 
@@ -756,9 +758,11 @@ impl InboxPage {
             return took;
         }
         if keys.key == "escape" && plain {
-            if !self.leave_full_page(cx) {
-                self.stop_run(cx);
-            }
+            self.leave_past_preview(cx, |this, cx| {
+                if !this.leave_full_page(cx) {
+                    this.stop_run(cx);
+                }
+            });
             return true;
         }
         // A key held down goes through nothing on its own.
