@@ -153,31 +153,25 @@ impl RowNote {
         }
     }
 
-    /// `word`, then `note` if there is one.
-    pub(super) fn led_by(word: &str, note: Option<Self>) -> Self {
-        match note {
-            Some(note) => Self {
-                line: format!("{word} · {}", note.line),
-                words: format!("{word} · {}", note.words),
-                start: Some(word.to_string()),
-                ..Self::default()
-            },
-            None => word.to_string().into(),
-        }
-    }
-
-    /// `note` with `more` behind it, or `more` alone.
-    fn joined(note: Option<Self>, more: &str) -> Self {
-        match note {
-            Some(note) => Self {
-                line: format!("{} · {more}", note.line),
-                words: format!("{} · {more}", note.words),
-                ..Self::default()
-            },
-            None => more.to_string().into(),
-        }
+    /// `parts` behind each other. The problem is what is left where not all of them have room.
+    pub(super) fn of(parts: Vec<NotePart>) -> Option<Self> {
+        let joined = |text: fn(&Self) -> &str| {
+            let texts: Vec<&str> = parts.iter().map(|(_, note)| text(note)).collect();
+            texts.join(" · ")
+        };
+        let problem = parts.iter().find(|(part, _)| *part == PROBLEM);
+        (!parts.is_empty()).then(|| Self {
+            line: joined(|note| &note.line),
+            words: joined(|note| &note.words),
+            start: problem.map(|(_, note)| note.line.clone()),
+            ..Self::default()
+        })
     }
 }
+
+/// One thing a row's second line says, and its name in still.rs `hold_note`.
+pub(super) type NotePart = (&'static str, RowNote);
+const PROBLEM: &str = "problem";
 
 /// A phrase in the middle of a line; only its first letter, since German nouns keep theirs.
 pub(super) fn lower_first(text: &str) -> String {
@@ -521,13 +515,13 @@ impl AgentsTab {
     }
 
     /// The row's second line: what a custom agent is, or the version of a built-in one and the
-    /// newer one that is out.
+    /// newer one that is out. The version is last, as it is what comes last.
     fn row_note(
         &mut self,
         agent: &AgentButton,
         cli_agent: &str,
         cx: &mut Context<Self>,
-    ) -> Option<RowNote> {
+    ) -> Vec<NotePart> {
         if !agent.enabled {
             let off = match &agent.last_used_at {
                 Some(at) => format!(
@@ -537,15 +531,12 @@ impl AgentsTab {
                 ),
                 None => "Off".to_string(),
             };
-            return Some(off.into());
+            return vec![("off", off.into())];
         }
         if !agent.is_default {
             if agent.terminal_only && !self.terminal_agents_shown(cx) {
-                return Some(
-                    "Runs only in a terminal, and Settings > General hides those"
-                        .to_string()
-                        .into(),
-                );
+                let hidden = "Runs only in a terminal, and Settings > General hides those";
+                return vec![("hidden", hidden.to_string().into())];
             }
             let works_like = match agent.icon.as_deref() {
                 Some("acp") => "Any ACP agent".to_string(),
@@ -560,20 +551,24 @@ impl AgentsTab {
                         .unwrap_or_else(|| "No command yet".to_string()),
                 },
             };
-            return Some(works_like.into());
+            return vec![("works like", works_like.into())];
         }
-        let mut note = self.cli_version_note(cli_agent);
+        let mut parts: Vec<NotePart> = Vec::new();
         if agent.terminal_only {
-            note = Some(RowNote::joined(note, ghostex_i18n::tr("Terminal only")));
+            let words = ghostex_i18n::tr("Terminal only").to_string();
+            parts.push(("terminal", words.into()));
         }
         let memory_on = super::memory::memory_agent(&agent.agent_id).is_some_and(|memory_agent| {
             self.ensure_memory_status(cx);
             self.memory_warning(memory_agent)
         });
         if memory_on {
-            note = Some(RowNote::joined(note, ghostex_i18n::tr("Memory is on")));
+            let words = ghostex_i18n::tr("Memory is on").to_string();
+            parts.push(("memory", words.into()));
         }
-        note
+        let version = self.cli_version_note(cli_agent);
+        parts.extend(version.map(|version| ("version", version)));
+        parts
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -648,10 +643,11 @@ impl AgentsTab {
         });
         let pickers = pickers.flatten();
         let problem = self.row_problem(agent, status, loading);
-        let mut note = self.row_note(agent, &cli_agent, cx);
+        let mut parts = self.row_note(agent, &cli_agent, cx);
         if let Some(word) = self.row_problem_word(agent, status, loading) {
-            note = Some(RowNote::led_by(word, note));
+            parts.insert(0, (PROBLEM, word.to_string().into()));
         }
+        let mut note = self.hold_note(&agent_id, parts);
         if agent.enabled {
             let button = (!row_status.is_empty()).then(|| match problem {
                 Some(RowProblem::HookOff { .. }) => layout.button,

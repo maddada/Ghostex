@@ -12,7 +12,7 @@ use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::cli::cli_definition;
 use super::model::{AgentButton, HookStatus};
-use super::roster::{RowNote, WAITING_NOTE};
+use super::roster::{NotePart, RowNote, WAITING_NOTE};
 use super::row_controls::ROW_PERMISSION_WIDTH;
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, Pixels, Styled as _,
@@ -51,6 +51,8 @@ pub(super) struct Held {
     /// Add an agent's tiles, or the picked computer's agents.
     order: Vec<String>,
     list: Option<HeldList>,
+    /// What each row's second line says, in the order it came.
+    notes: HashMap<String, Vec<String>>,
     /// The Windows links notice was known already, so it leads the page; else it comes last.
     notice_leads: Option<bool>,
     /// Install in the hooks card keeps its room, because the card was drawn before its status came.
@@ -214,6 +216,14 @@ impl AgentsTab {
     /// was found off only after the row was drawn, nor where they leave too little room beside them.
     pub(super) fn long_hook_button(&self) -> bool {
         self.held.list.as_ref().is_some_and(|held| held.long_hook)
+    }
+
+    /// The second line of the row `key`. What comes later in this visit joins at its end, so the
+    /// words that are there stay where they are.
+    pub(super) fn hold_note(&mut self, key: &str, mut parts: Vec<NotePart>) -> Option<RowNote> {
+        let order = self.held.notes.entry(key.to_string()).or_default();
+        in_held_order(order, &mut parts, |(part, _)| part);
+        RowNote::of(parts)
     }
 
     /// `note` with as many lines as `key` had when this visit drew it first, `room` being the
