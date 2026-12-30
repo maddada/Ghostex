@@ -278,15 +278,11 @@ fn tailscale_steps(
     };
     let mut meta = qr_meta(t)
         .child(
-            div()
-                .w_full()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(rich_text(
-                    ghostex_i18n::tr("Open the app → {connect} → {scan}, then click the QR."),
-                    &[("connect", "Connect your computer"), ("scan", "Scan code")],
-                )),
+            // It wraps: in most languages it is longer than one line.
+            div().w_full().child(rich_text(
+                ghostex_i18n::tr("Open the app → {connect} → {scan}, then click the QR."),
+                &[("connect", "Connect your computer"), ("scan", "Scan code")],
+            )),
         )
         .child(div().flex().child(compact_button(
             &t.p,

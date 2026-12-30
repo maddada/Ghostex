@@ -401,7 +401,6 @@ pub(super) fn qr_preview_dialog(
                 .w_full()
                 .text_size(px(14.0))
                 .line_height(px(20.0))
-                .whitespace_nowrap()
                 .text_color(hsla(colors.muted))
                 .child(rich_text(
                     ghostex_i18n::tr("On your phone, open Ghostex → {connect} → {scan}."),
