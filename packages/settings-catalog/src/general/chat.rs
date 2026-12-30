@@ -46,12 +46,15 @@ pub(crate) fn chat_box() -> Section {
             row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
             row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
             row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu."),
+            // CDXC:SessionChat 2026-12-29 SEE-ALSO: the user's decision on this and on Tab indents is on `composer_min_lines` in packages/gx-chat-core/src/composer/layout.rs.
+            row("chatComposerMinLines", "Lines in the chat box", "How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat."),
             row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
             // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
             // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
             // keyboard is attached, so the row says so.
             row("chatEnterSends", "Send with", "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone."),
             row("sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts."),
+            row("chatTabIndents", "Tab indents", "Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.\n\nTo leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty."),
             // CDXC:SessionChat 2026-11-28 SEE-ALSO: the user's words on Tab to queue are on `tab_queues` in apps/desktop/src/app/native_chat/keyboard.rs.
             row("chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues."),
             // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
@@ -79,7 +82,7 @@ pub(crate) fn chat_transcript() -> Section {
             row("chatShowMessageSender", "Show who sent each message", "Put the agent's name and model above each final reply, and \"You\" above your own messages."),
             row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
             row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
-            row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
+            row("sessionChatDetailedView", "New chats open in", "Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat.").options(crate::new_chats_open_in::OPTIONS),
             row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),
             row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops."),
             row("chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it."),
@@ -92,7 +95,7 @@ pub(crate) fn chat_transcript() -> Section {
     )
 }
 
-/// CDXC:Settings 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". The chat's More actions > View menu picks Summary, Normal or Detailed per chat, and the one Advanced row Default to Detailed view (`sessionChatDetailedView`) decides how new chats open; the retired Simple and Verbose default keys migrate into it (`migrate_chat_view_default`). Supersedes 2026-10-29's cleanup Q11 that left no row.
+/// CDXC:Settings 2026-11-02 DECISION: User: "in settings i think we have setting for verbose, make that about defaulting to detailed view but make sure it's in advanced". The chat's More actions > View menu picks Summary, Normal or Detailed per chat, and the one Advanced row Default to Detailed view (`sessionChatDetailedView`) decides how new chats open; the retired Simple and Verbose default keys migrate into it (`migrate_chat_view_default`). Since 2026-12-29 that row is a choice of the three (new_chats_open_in.rs has the user's words). Supersedes 2026-10-29's cleanup Q11 that left no row.
 /// Q18: Show notification on terminal bell moved here from the Terminal section.
 /// CDXC:Settings 2026-10-29 DECISION (wording Q25): the five marked-handover rows are their own
 /// section of the Chat page instead of sitting loose in the Chat list.

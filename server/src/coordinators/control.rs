@@ -292,12 +292,78 @@ fn write_config(
     });
     write_metadata(db, &storage(k), &payload)
 }
-pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
+    read_metadata(db, &storage(k))
+        .ok()
+        .is_some_and(|row| row.get("config").is_some())
+}
+
+/// Computes a content fingerprint of `from`'s Control panel config and direct change history
+/// without mutating `to`, returning `None` when `from` has no custom Control panel state.
+pub(super) fn handoff_fingerprint(db: &Connection, from: &SessionKey) -> Result<Option<String>> {
     let row = read_metadata(db, &storage(from))?;
-    if row.get("config").is_some() && read_metadata(db, &storage(to))?.get("config").is_none() {
-        write_metadata(db, &storage(to), &row)?;
-        direct::carry(db, from, to)?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok(None);
     }
+    Ok(Some(super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ])))
+}
+
+/// Copies a coordinator's Control panel settings and direct change history onto a handoff
+/// successor while keeping `from` intact until commit so cancel/resume remain lossless.
+/// Returns `(had_config, content_fingerprint)`.
+pub(super) fn copy_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    dry_run: bool,
+) -> Result<(bool, String)> {
+    let row = read_metadata(db, &storage(from))?;
+    let changes_raw = read_metadata(db, &format!("{}/changes", storage(from)))?;
+    let has_config = row.get("config").is_some();
+    let has_changes = changes_raw
+        .get("changes")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| !arr.is_empty());
+    if !has_config && !has_changes {
+        return Ok((false, String::new()));
+    }
+    let fp = super::handoff::handoff_item_fingerprint(&[
+        "control",
+        &row.to_string(),
+        &changes_raw.to_string(),
+    ]);
+    if !dry_run && from != to {
+        if has_config {
+            write_metadata(db, &storage(to), &row)?;
+        }
+        direct::copy_for_handoff(db, from, to)?;
+    }
+    Ok((true, fp))
+}
+
+pub(super) fn carry(db: &Connection, from: &SessionKey, to: &SessionKey) -> Result<()> {
+    if from == to {
+        return Ok(());
+    }
+    let row = read_metadata(db, &storage(from))?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(to)])
+        .map_err(sql_error)?;
+    if row.get("config").is_some() {
+        write_metadata(db, &storage(to), &row)?;
+    }
+    db.execute("DELETE FROM metadata WHERE key = ?1", [storage(from)])
+        .map_err(sql_error)?;
+    direct::carry(db, from, to)?;
     Ok(())
 }
 /// The computers a case may name. One the user set to Never is not `available`; `never` says that
@@ -920,20 +986,43 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     if (!inherited || !text(p, "revision").is_empty()) && text(p, "revision") != rev {
         return Err(bad("Read ghostex coordinator panel show before starting work. Pass its --revision and --rule <number|default>."));
     }
-    let rule = if case == "default" || inherited {
-        &c.fallback
-    } else {
-        case.parse::<usize>()
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|i| c.rules.get(i))
-            .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))?
-    };
+    let rule = matching_case(c, case)?;
     let model = if rule.agent.is_empty() {
         &c.fallback
     } else {
         rule
     };
+    // Any free computer: the CLI picks one from the readings and asks again with its id.
+    let Some(target) = picked_computer(c, rule, machines, p)? else {
+        return Ok(
+            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
+        );
+    };
+    Ok(
+        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
+    )
+}
+
+/// The case `--rule` names: its number, or `default` (also what no case at all means).
+fn matching_case<'a>(c: &'a Config, case: &str) -> Result<&'a Rule> {
+    if case == "default" || c.rules.is_empty() && case.is_empty() {
+        return Ok(&c.fallback);
+    }
+    case.parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| c.rules.get(i))
+        .ok_or_else(|| bad("Choose the first matching case by number or --rule default."))
+}
+
+/// The row of `machines` a thread starts on: `--computer`'s, else the case's; `None` for any free
+/// computer.
+fn picked_computer<'a>(
+    c: &Config,
+    rule: &Rule,
+    machines: &'a Value,
+    p: &Map<String, Value>,
+) -> Result<Option<&'a Value>> {
     let computer = if !text(p, "computer").is_empty() {
         text(p, "computer")
     } else if rule.computer.is_empty() {
@@ -941,11 +1030,8 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     } else {
         &rule.computer
     };
-    // Any free computer: the CLI picks one from the readings and asks again with its id.
     if computer == AUTO_COMPUTER {
-        return Ok(
-            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
-        );
+        return Ok(None);
     }
     let id = match computer {
         "" | "default" => machines["host"].as_str(),
@@ -991,7 +1077,24 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
             target["name"]
         )));
     }
-    Ok(
-        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
-    )
+    Ok(Some(target))
+}
+
+/// The computer a `start-thread` with this `--rule` and `--computer` (`params`' `rule` and
+/// `computer`) starts its thread on, as `{ id, name }` and whether it is this one. `None` for any
+/// free computer. What a permission card's Always allow is tied to (ghostex_tools/scope.rs).
+pub(crate) fn start_thread_computer(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    k: &SessionKey,
+    params: &Map<String, Value>,
+) -> Result<Option<(Value, bool)>> {
+    let db = repo.connection();
+    let agents = super::settings::agents_here(repo)?;
+    let (setup, _) = super::settings::shared_setup_as_saved(db, &agents)?;
+    let machines = computers(state, &setup.rules)?;
+    let config = config(db, k)?;
+    let rule = matching_case(&config, text(params, "rule"))?;
+    let target = picked_computer(&config, rule, &machines, params)?;
+    Ok(target.map(|target| (target.clone(), target["id"] == machines["host"])))
 }

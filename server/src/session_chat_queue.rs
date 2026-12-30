@@ -978,12 +978,95 @@ pub fn handle_session_chat_queue_endpoint(
     })
 }
 
+/// Controls how `deliver_session_chat_queued_prompt` handles missing input boxes and paused rows.
+#[derive(Clone, Copy, Debug)]
+pub struct SessionChatQueueDeliveryOptions {
+    pub hold_when_composer_missing: bool,
+    /// True only for manual "Send now" (`/api/sendSessionChatQueuedPrompt`); automatic callers
+    /// (the scheduler and account recovery) must never deliver a paused row.
+    pub allow_paused: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveQueuedDelivery {
+    project_id: String,
+    session_id: String,
+    prompt_id: String,
+    allow_paused: bool,
+    rewind_failure_gen: u64,
+}
+
+tokio::task_local! {
+    static ACTIVE_QUEUED_DELIVERY: ActiveQueuedDelivery;
+}
+
+fn delivery_still_wanted(paths: &GxserverPaths, active: &ActiveQueuedDelivery) -> bool {
+    if active.allow_paused {
+        return true;
+    }
+    if crate::session_chat_rewind::rewind_in_flight(&active.project_id, &active.session_id) {
+        return false;
+    }
+    if crate::session_chat_rewind::native::late_failure_generation(
+        &active.project_id,
+        &active.session_id,
+    ) != active.rewind_failure_gen
+    {
+        return false;
+    }
+    open_gxserver_database(paths)
+        .ok()
+        .and_then(|db| {
+            read_prompt(
+                &db,
+                &active.project_id,
+                &active.session_id,
+                &active.prompt_id,
+            )
+            .ok()
+        })
+        .is_some_and(|prompt| !prompt.paused)
+}
+
+/// Checks right before hand-over whether the currently delivering automatic queued prompt is
+/// still unpaused and not invalidated by an active or newly failed rewind. Returns `true` for
+/// direct sends and manual "Send now".
+pub(crate) fn current_delivery_still_wanted(paths: &GxserverPaths) -> bool {
+    ACTIVE_QUEUED_DELIVERY
+        .try_with(|active| delivery_still_wanted(paths, active))
+        .unwrap_or(true)
+}
+
+/// Blocking `StillWanted` callback for the currently delivering automatic queued prompt, checked
+/// inside `pi_chat_channel::request_while` under the `CHANNELS` lock right before the command
+/// enters the host's queue. Returns `None` for direct sends and manual "Send now".
+pub(crate) fn current_delivery_wanted_check(
+    paths: &GxserverPaths,
+) -> Option<crate::pi_chat_channel::StillWanted> {
+    let active = ACTIVE_QUEUED_DELIVERY
+        .try_with(Clone::clone)
+        .ok()
+        .filter(|active| !active.allow_paused)?;
+    let paths = paths.clone();
+    Some(std::sync::Arc::new(move || {
+        delivery_still_wanted(&paths, &active)
+    }))
+}
+
 /*
 The one delivery path. Both `/api/sendSessionChatQueuedPrompt` ("Send now",
 which delivers regardless of agent state exactly like pressing Enter) and the
 scheduler call this, so a row can only ever be claimed once: the claim is a
 guarded UPDATE from `queued`/`failed` to `sending`, and a row already `sending`
 is refused rather than sent twice.
+
+CDXC:SessionChat 2026-12-30 WHY:
+`claim_prompt` used to ignore `paused = 1`, so an automatic delivery task spawned right before a
+user clicked Pause or right before a late rewind failure paused the row still claimed and sent it
+once `RewindInFlightGuard` dropped. Automatic callers (`allow_paused: false`) now check both
+`paused = 0` and `!rewind_in_flight` atomically inside `claim_prompt` and re-check at hand-over
+via `ACTIVE_QUEUED_DELIVERY`, while `pause_queued_prompts_for_session` never marks a `sending` row
+paused so a message already being handed over is never shown as paused and still goes out.
 */
 #[crate::one_copy]
 pub async fn deliver_session_chat_queued_prompt(
@@ -993,9 +1076,11 @@ pub async fn deliver_session_chat_queued_prompt(
     session_id: &str,
     prompt_id: &str,
     send: &SessionChatQueueSender,
-    hold_when_composer_missing: bool,
+    options: SessionChatQueueDeliveryOptions,
 ) -> Result<SessionChatQueueDelivery, DomainStateError> {
-    let (text, images, after_restart) = {
+    let hold_when_composer_missing = options.hold_when_composer_missing;
+    let allow_paused = options.allow_paused;
+    let claimed_prompt = {
         let db = open_gxserver_database(paths).map_err(internal_error)?;
         let _entry = lock_for_entry(&db, prompt_id);
         let session = DomainRepository::new(&db, server_id)
@@ -1025,7 +1110,21 @@ pub async fn deliver_session_chat_queued_prompt(
                 snapshot: read_snapshot(&db, project_id, session_id)?,
             });
         }
-        claim_prompt(&db, project_id, session_id, prompt_id)?
+        let Some(claimed_prompt) =
+            claim_prompt(&db, project_id, session_id, prompt_id, allow_paused)?
+        else {
+            return Ok(SessionChatQueueDelivery {
+                sent: false,
+                held: true,
+                held_for_prompt: false,
+                held_for_busy: true,
+                held_for_draft: false,
+                held_agent_not_running: false,
+                error_message: None,
+                snapshot: read_snapshot(&db, project_id, session_id)?,
+            });
+        };
+        claimed_prompt
     };
     let claimed = ClaimedDelivery {
         paths: paths.clone(),
@@ -1033,6 +1132,8 @@ pub async fn deliver_session_chat_queued_prompt(
         project_id: project_id.to_string(),
         session_id: session_id.to_string(),
         prompt_id: prompt_id.to_string(),
+        allow_paused,
+        rewind_failure_gen: claimed_prompt.rewind_failure_gen,
     };
     let task = {
         let claimed = claimed.clone();
@@ -1040,9 +1141,9 @@ pub async fn deliver_session_chat_queued_prompt(
         tokio::spawn(async move {
             let delivered = claimed
                 .deliver(
-                    text,
-                    images,
-                    after_restart,
+                    claimed_prompt.text,
+                    claimed_prompt.images,
+                    claimed_prompt.after_restart,
                     &send,
                     hold_when_composer_missing,
                 )
@@ -1088,6 +1189,8 @@ struct ClaimedDelivery {
     project_id: String,
     session_id: String,
     prompt_id: String,
+    allow_paused: bool,
+    rewind_failure_gen: u64,
 }
 
 /// Why a row whose delivery stopped before it settled is `failed`. The delivery may have typed it,
@@ -1145,27 +1248,17 @@ impl ClaimedDelivery {
             self.prompt_id.as_str(),
         );
         let normalized_text = crate::coordinators::normalize_delivery_text(&text);
-        let outcome = deliver_once(
-            paths,
-            server_id,
-            project_id,
-            session_id,
-            prompt_id,
-            text,
-            images,
-            after_restart,
-            send,
-        )
-        .await;
+        let outcome = self.deliver_once(text, images, after_restart, send).await;
         let db = open_gxserver_database(paths).map_err(internal_error)?;
         let held_for_draft = outcome.as_ref().err().is_some_and(|error| {
             error.code == crate::session_chat_send_wake::SESSION_CHAT_TERMINAL_DRAFT
         });
         let entry = lock_for_entry(&db, prompt_id);
         let entry_sent = entry.is_some() && outcome.is_ok();
-        let (held, held_for_prompt, held_for_busy, error_message, snapshot) =
+        let (held, held_for_prompt, held_for_busy, paused_for_late_rewind, error_message, snapshot) =
             with_write_tx(&db, |db| {
                 let mut held = false;
+                let mut paused_for_late_rewind = false;
                 // CDXC:SessionChat 2026-11-12 WHY: GitHub #555 review: "Send now" and automatic account
                 // recovery deliver without the scheduler's hold, so a row the guard refused (a prompt appeared
                 // as it went out) ended Not sent while its words said it would go out once the prompt is
@@ -1175,9 +1268,18 @@ impl ClaimedDelivery {
                     .as_ref()
                     .err()
                     .is_some_and(crate::session_chat_send::refused_for_prompt);
+                let submitted_nothing = outcome.as_ref().err().is_some_and(|error| {
+                    crate::session_chat_send_requests::submitted_nothing(error.code)
+                });
+                let pause_on_refusal = submitted_nothing
+                    && !self.allow_paused
+                    && crate::session_chat_rewind::native::late_failure_generation(
+                        project_id, session_id,
+                    ) != self.rewind_failure_gen;
                 let held_for_busy = outcome.as_ref().err().is_some_and(|error| {
                     error.code == crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY
-                });
+                        || error.code == crate::accounts::continuation::NOT_READY
+                }) || pause_on_refusal;
                 let error_message = match &outcome {
                     // A delivery that restarted the agent made this row a startup send; it waits for the new
                     // input box whichever caller delivered it.
@@ -1193,15 +1295,30 @@ impl ClaimedDelivery {
                                 == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
                     {
                         let next_version = bump_queue_version(db, project_id, session_id)? as i64;
-                        db.execute(
-                            r#"
+                        let updated = db
+                            .execute(
+                                r#"
                     UPDATE session_chat_queued_prompts
-                    SET state = 'queued', errorMessage = NULL, version = ?4
+                    SET state = 'queued',
+                        paused = CASE WHEN ?5 THEN 1 ELSE paused END,
+                        startupSend = CASE WHEN ?5 THEN 0 ELSE startupSend END,
+                        errorMessage = NULL,
+                        version = ?4
                     WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'sending'
                     "#,
-                            params![prompt_id, project_id, session_id, next_version],
-                        )
-                        .map_err(sql_error)?;
+                                params![
+                                    prompt_id,
+                                    project_id,
+                                    session_id,
+                                    next_version,
+                                    pause_on_refusal
+                                ],
+                            )
+                            .map_err(sql_error)?;
+                        if pause_on_refusal && updated > 0 {
+                            settle_paused_order(db, project_id, session_id, None)?;
+                            paused_for_late_rewind = true;
+                        }
                         held = true;
                         None
                     }
@@ -1242,11 +1359,15 @@ impl ClaimedDelivery {
                     held,
                     held_for_prompt,
                     held_for_busy,
+                    paused_for_late_rewind,
                     error_message,
                     snapshot,
                 ))
             })?;
         drop(entry);
+        if paused_for_late_rewind {
+            crate::session_chat_rewind::native::note_late_failure_paused(project_id, session_id);
+        }
         if entry_sent {
             crate::session_needs_you::queued_entry_left(&db, server_id, (project_id, session_id));
         }
@@ -1299,72 +1420,95 @@ impl ClaimedDelivery {
             snapshot,
         })
     }
-}
 
-/// CDXC:SessionChat 2026-10-05 WHY:
-/// A row whose delivery was cut off used to be typed again on a retry even when the agent already had it. Each row's delivery is a send in the send ledger (session_chat_send_requests.rs) under `queuedPrompt:<promptId>`: a retry of an interrupted delivery first reads the agent's transcript and, when the prompt is there, settles the row as sent without typing. A prompt the transcript does not show is typed again.
-///
-/// CDXC:SessionChat 2026-12-24 WHY:
-/// A row a gxserver restart cut off (`after_restart`) goes again by itself, once the agent stopped, where the transcript was read and does not have it. Where that cannot be told (no transcript to read, a message of only pictures, a command, which transcripts do not record as typed) nobody asked for a second copy, so it fails with its card and Retry types it.
-async fn deliver_once(
-    paths: &GxserverPaths,
-    server_id: &str,
-    project_id: &str,
-    session_id: &str,
-    prompt_id: &str,
-    text: String,
-    images: Vec<String>,
-    after_restart: bool,
-    send: &SessionChatQueueSender,
-) -> Result<(), DomainStateError> {
-    use crate::session_chat_send_requests::{
-        begin, begin_again, interrupted_send_recorded, mark_sent, Begin, SendRequestKey,
-        SEND_OUTCOME_UNKNOWN,
-    };
-    const ENDPOINT: &str = "queuedPromptDelivery";
-    let key = SendRequestKey::new(
-        project_id,
-        session_id,
-        &crate::session_chat_queue_suggestions::delivery_request_id(prompt_id),
-    );
-    let needles = crate::coordinators::delivery_needles(&text);
-    let mut begun = begin(paths, &key, ENDPOINT, &needles)?;
-    if let Begin::Interrupted { since_ms, needles } = &begun {
-        let recorded = interrupted_send_recorded(paths, server_id, &key, *since_ms, needles).await;
-        if recorded == Some(true) {
-            mark_sent(paths, &key, &json!({ "recoveredAfterRestart": true }));
-            return Ok(());
-        }
-        let cannot_tell = recorded.is_none() || text.trim_start().starts_with(['/', '!']);
-        begun = begin_again(paths, &key, ENDPOINT, needles)?;
-        if after_restart && cannot_tell {
-            if let Begin::Send(attempt) = begun {
-                attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
+    /// CDXC:SessionChat 2026-10-05 WHY:
+    /// A row whose delivery was cut off used to be typed again on a retry even when the agent already had it. Each row's delivery is a send in the send ledger (session_chat_send_requests.rs) under `queuedPrompt:<promptId>`: a retry of an interrupted delivery first reads the agent's transcript and, when the prompt is there, settles the row as sent without typing. A prompt the transcript does not show is typed again.
+    ///
+    /// CDXC:SessionChat 2026-12-24 WHY:
+    /// A row a gxserver restart cut off (`after_restart`) goes again by itself, once the agent stopped, where the transcript was read and does not have it. Where that cannot be told (no transcript to read, a message of only pictures, a command, which transcripts do not record as typed) nobody asked for a second copy, so it fails with its card and Retry types it.
+    async fn deliver_once(
+        &self,
+        text: String,
+        images: Vec<String>,
+        after_restart: bool,
+        send: &SessionChatQueueSender,
+    ) -> Result<(), DomainStateError> {
+        use crate::session_chat_send_requests::{
+            begin, begin_again, interrupted_send_recorded, mark_sent, Begin, SendRequestKey,
+            SEND_OUTCOME_UNKNOWN,
+        };
+        let (paths, server_id) = (&self.paths, self.server_id.as_str());
+        let (project_id, session_id, prompt_id) = (
+            self.project_id.as_str(),
+            self.session_id.as_str(),
+            self.prompt_id.as_str(),
+        );
+        const ENDPOINT: &str = "queuedPromptDelivery";
+        let key = SendRequestKey::new(
+            project_id,
+            session_id,
+            &crate::session_chat_queue_suggestions::delivery_request_id(prompt_id),
+        );
+        let needles = crate::coordinators::delivery_needles(&text);
+        let mut begun = begin(paths, &key, ENDPOINT, &needles)?;
+        if let Begin::Interrupted { since_ms, needles } = &begun {
+            let recorded =
+                interrupted_send_recorded(paths, server_id, &key, *since_ms, needles).await;
+            if recorded == Some(true) {
+                mark_sent(paths, &key, &json!({ "recoveredAfterRestart": true }));
+                return Ok(());
             }
-            return Err(DomainStateError {
-                code: SEND_OUTCOME_UNKNOWN,
-                message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
-            });
-        }
-    }
-    match begun {
-        Begin::Send(attempt) => {
-            let cause = crate::chat_compactions::queued_cause(paths, prompt_id);
-            let outcome =
-                crate::chat_compactions::with_cause(cause.as_deref(), send(text, images)).await;
-            attempt.settle(match &outcome {
-                Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
-                Err(error) if crate::session_chat_send_requests::submitted_nothing(error.code) => {
-                    crate::session_chat_send_requests::Outcome::Refused
+            let cannot_tell = recorded.is_none() || text.trim_start().starts_with(['/', '!']);
+            begun = begin_again(paths, &key, ENDPOINT, needles)?;
+            if after_restart && cannot_tell {
+                if let Begin::Send(attempt) = begun {
+                    attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
                 }
-                Err(_) => crate::session_chat_send_requests::Outcome::Uncertain,
-            });
-            outcome
+                return Err(DomainStateError {
+                    code: SEND_OUTCOME_UNKNOWN,
+                    message: "Ghostex restarted while this message was being sent. Check the chat, then send it again if it isn't there.".to_string(),
+                });
+            }
         }
-        Begin::Sent(_) => Ok(()),
-        Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
-            "This message is going to the agent now, so it can't be changed.",
-        )),
+        match begun {
+            Begin::Send(attempt) => {
+                let active = ActiveQueuedDelivery {
+                    project_id: self.project_id.clone(),
+                    session_id: self.session_id.clone(),
+                    prompt_id: self.prompt_id.clone(),
+                    allow_paused: self.allow_paused,
+                    rewind_failure_gen: self.rewind_failure_gen,
+                };
+                if !delivery_still_wanted(paths, &active) {
+                    attempt.settle(crate::session_chat_send_requests::Outcome::Refused);
+                    return Err(DomainStateError {
+                        code: crate::session_chat_send_wake::SESSION_CHAT_AGENT_BUSY,
+                        message: "This message was paused or held before it was sent.".to_string(),
+                    });
+                }
+                let cause = crate::chat_compactions::queued_cause(paths, prompt_id);
+                let outcome = ACTIVE_QUEUED_DELIVERY
+                    .scope(
+                        active,
+                        crate::chat_compactions::with_cause(cause.as_deref(), send(text, images)),
+                    )
+                    .await;
+                attempt.settle(match &outcome {
+                    Ok(()) => crate::session_chat_send_requests::Outcome::Sent(json!({})),
+                    Err(error)
+                        if crate::session_chat_send_requests::submitted_nothing(error.code) =>
+                    {
+                        crate::session_chat_send_requests::Outcome::Refused
+                    }
+                    Err(_) => crate::session_chat_send_requests::Outcome::Uncertain,
+                });
+                outcome
+            }
+            Begin::Sent(_) => Ok(()),
+            Begin::InFlight(_) | Begin::Interrupted { .. } => Err(DomainStateError::bad_request(
+                "This message is going to the agent now, so it can't be changed.",
+            )),
+        }
     }
 }
 
@@ -1877,14 +2021,20 @@ pub(crate) fn read_snapshot(
         )?;
         let mut queue = stored.prompts.clone();
         for prompt in &mut queue {
+            // A message actively being handed over (`sending`) must never be shown as paused while
+            // it still goes out (even when manual "Send now" claims a paused row).
+            if prompt.state == SESSION_CHAT_QUEUE_STATE_SENDING {
+                prompt.paused = false;
+            }
             // A new chat's message that waits for its worktree is held too, but goes on by itself.
             let paused_by_user = prompt.paused && !prompt.startup_send;
-            let wait = if paused_by_user && prompt.state != SESSION_CHAT_QUEUE_STATE_FAILED {
+            let wait = if paused_by_user && prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED {
                 Some(QueueWait {
                     words: Some((
                         PAUSED_WAIT_REASON.to_string(),
                         PAUSED_WAIT_LABEL.to_string(),
                     )),
+                    send_now: true,
                     ..QueueWait::default()
                 })
             } else {
@@ -1969,6 +2119,29 @@ fn api_retry(runtime: &Value) -> Option<Value> {
     }))
 }
 
+thread_local! {
+    static PAUSE_INSERT_IF_LATE_REWIND_AFTER: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` so any prompt inserted by `append_prompt` on this thread checks
+/// `late_failure_generation != expected_gen` inside its SQLite `BEGIN IMMEDIATE` write
+/// transaction and inserts the row already `paused = 1` if a late rewind failed meanwhile.
+pub(crate) fn with_pause_if_late_rewind_after<T>(
+    expected_gen: Option<u64>,
+    f: impl FnOnce() -> T,
+) -> T {
+    struct Reset(Option<u64>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            PAUSE_INSERT_IF_LATE_REWIND_AFTER.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = PAUSE_INSERT_IF_LATE_REWIND_AFTER.with(|cell| cell.replace(expected_gen));
+    let _reset = Reset(previous);
+    f()
+}
+
 pub(crate) fn append_prompt(
     paths: Option<&GxserverPaths>,
     db: &Connection,
@@ -2010,6 +2183,15 @@ pub(crate) fn append_prompt(
             None => Vec::new(),
         };
         let next_version = bump_queue_version(db, project_id, session_id)?;
+        let insert_paused = PAUSE_INSERT_IF_LATE_REWIND_AFTER
+            .with(|cell| cell.get())
+            .is_some_and(|expected_gen| {
+                crate::session_chat_rewind::native::late_failure_generation(project_id, session_id)
+                    != expected_gen
+            });
+        // A row born paused is an ordinary paused queue row (with Resume and Send now), never a
+        // startup send that would hide behind a local echo spinner or look like a worktree move.
+        let startup_send = startup_send && !insert_paused;
         let prompt = SessionChatQueuedPrompt {
             id,
             text: text.to_string(),
@@ -2024,7 +2206,7 @@ pub(crate) fn append_prompt(
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
-            paused: false,
+            paused: insert_paused,
             compact_reason: compact_reason.map(str::to_string),
             after_restart: false,
             suggestions: Vec::new(),
@@ -2036,9 +2218,9 @@ pub(crate) fn append_prompt(
             INSERT INTO session_chat_queued_prompts (
               promptId, projectId, sessionId, position, text,
               state, errorMessage, createdAt, updatedAt, startupSend, imagePaths, version,
-              compactReason, suggestions
+              compactReason, suggestions, paused
             )
-            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10, ?11)
+            VALUES (?1, ?2, ?3, ?4, ?5, 'queued', NULL, ?6, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
             "#,
             params![
                 prompt.id,
@@ -2052,6 +2234,7 @@ pub(crate) fn append_prompt(
                 next_version as i64,
                 prompt.compact_reason,
                 suggestions,
+                insert_paused,
             ],
         )
         .map_err(|error| {
@@ -2062,6 +2245,9 @@ pub(crate) fn append_prompt(
         })?;
         // A new row goes in ahead of the paused ones, which stay at the bottom.
         settle_paused_order(db, project_id, session_id, None)?;
+        if insert_paused {
+            crate::session_chat_rewind::native::note_late_failure_paused(project_id, session_id);
+        }
         Ok(prompt)
     })
 }
@@ -2312,8 +2498,88 @@ fn set_prompt_paused(
         )
         .map_err(sql_error)?;
         settle_paused_order(db, project_id, session_id, Some((prompt_id, paused)))?;
+        if !paused {
+            crate::session_chat_rewind::native::clear_late_failure(project_id, session_id);
+        }
         Ok(())
     })
+}
+
+/// Pauses every unpaused `queued` prompt for `(project_id, session_id)` (used when a detached
+/// rewind fails after returning in-progress). Deliberately leaves `sending` rows untouched so a
+/// message already being handed over is never shown as paused while still going out; any `sending`
+/// row that has not been handed over yet aborts on `late_failure_generation` / `rewind_in_flight`
+/// / `withdraw_unwanted` and flips atomically from `sending` to `queued` + `paused = 1`.
+/// Returns how many rows were paused.
+pub(crate) fn pause_queued_prompts_for_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<usize, DomainStateError> {
+    with_write_tx(db, |db| {
+        let count: i64 = db
+            .query_row(
+                r#"
+                SELECT COUNT(*)
+                FROM session_chat_queued_prompts
+                WHERE projectId = ?1
+                  AND sessionId = ?2
+                  AND state = ?3
+                  AND paused = 0
+                "#,
+                params![project_id, session_id, SESSION_CHAT_QUEUE_STATE_QUEUED],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        if count <= 0 {
+            return Ok(0);
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)? as i64;
+        db.execute(
+            r#"
+            UPDATE session_chat_queued_prompts
+            SET paused = 1, startupSend = 0, updatedAt = ?4, version = ?5
+            WHERE projectId = ?1
+              AND sessionId = ?2
+              AND state = ?3
+              AND paused = 0
+            "#,
+            params![
+                project_id,
+                session_id,
+                SESSION_CHAT_QUEUE_STATE_QUEUED,
+                now_iso(),
+                next_version
+            ],
+        )
+        .map_err(sql_error)?;
+        settle_paused_order(db, project_id, session_id, None)?;
+        Ok(count as usize)
+    })
+}
+
+/// Whether `(project_id, session_id)` currently has any prompt row in `sending` state.
+pub(crate) fn has_sending_prompts_for_session(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Result<bool, DomainStateError> {
+    let exists: i64 = db
+        .query_row(
+            r#"
+            SELECT EXISTS(
+                SELECT 1
+                FROM session_chat_queued_prompts
+                WHERE projectId = ?1
+                  AND sessionId = ?2
+                  AND state = ?3
+            )
+            "#,
+            params![project_id, session_id, SESSION_CHAT_QUEUE_STATE_SENDING],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    Ok(exists != 0)
 }
 
 /// Rewrites the session's positions so every paused row sits below every row that is not,
@@ -2644,21 +2910,38 @@ pub fn clear_session_chat_draft_after_send(
     Ok(changed > 0)
 }
 
+struct ClaimedPrompt {
+    text: String,
+    images: Vec<String>,
+    after_restart: bool,
+    rewind_failure_gen: u64,
+}
+
 /// Guarded claim: only a `queued` or `failed` row can move to `sending`, so two
-/// scheduler ticks (or a tick racing a "Send now") cannot both deliver it.
+/// scheduler ticks (or a tick racing a "Send now") cannot both deliver it. Automatic callers
+/// (`allow_paused == false`) also refuse paused rows and rows whose session has a rewind in flight.
 fn claim_prompt(
     db: &Connection,
     project_id: &str,
     session_id: &str,
     prompt_id: &str,
-) -> Result<(String, Vec<String>, bool), DomainStateError> {
+    allow_paused: bool,
+) -> Result<Option<ClaimedPrompt>, DomainStateError> {
     with_write_tx(db, |db| {
         let prompt = read_prompt(db, project_id, session_id, prompt_id)?;
+        if !allow_paused && prompt.paused {
+            return Ok(None);
+        }
+        if !allow_paused && crate::session_chat_rewind::rewind_in_flight(project_id, session_id) {
+            return Ok(None);
+        }
         if prompt.state == SESSION_CHAT_QUEUE_STATE_SENDING {
             return Err(DomainStateError::bad_request(
                 "This message is going to the agent now, so it can't be changed.",
             ));
         }
+        let rewind_failure_gen =
+            crate::session_chat_rewind::native::late_failure_generation(project_id, session_id);
         let next_version = bump_queue_version(db, project_id, session_id)? as i64;
         let claimed = db
             .execute(
@@ -2667,8 +2950,16 @@ fn claim_prompt(
                 SET state = 'sending', errorMessage = NULL, updatedAt = ?4, version = ?5
                 WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
                   AND state IN ('queued', 'failed')
+                  AND (?6 != 0 OR paused = 0)
                 "#,
-                params![prompt_id, project_id, session_id, now_iso(), next_version],
+                params![
+                    prompt_id,
+                    project_id,
+                    session_id,
+                    now_iso(),
+                    next_version,
+                    allow_paused
+                ],
             )
             .map_err(sql_error)?
             > 0;
@@ -2677,7 +2968,12 @@ fn claim_prompt(
                 "This message is going to the agent now, so it can't be changed.",
             ));
         }
-        Ok((prompt.text, prompt.image_paths, prompt.after_restart))
+        Ok(Some(ClaimedPrompt {
+            text: prompt.text,
+            images: prompt.image_paths,
+            after_restart: prompt.after_restart,
+            rewind_failure_gen,
+        }))
     })
 }
 

@@ -60,10 +60,11 @@ gx-question :is(.gx-menus>label,.gx-menu-label,.gx-menu-only){color:var(--gx-q-m
 .gx-picked-chip>button:focus-visible,.gx-picked-none>button:focus-visible{outline:2px solid color-mix(in srgb,var(--gx-fg) 75%,transparent);outline-offset:1px;border-radius:5px}
 .gx-picked-none{font-size:13px;color:var(--gx-q-muted)}
 .gx-picked-none>button{border:0;background:none;padding:0;color:var(--gx-fg);font:inherit;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
-/* The card of a drawn option. Its picked line stays inside its box, where no scrolling frame can cut it off. */
-[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6){box-sizing:content-box;padding:15px;border:1px solid var(--gx-card-border);border-radius:16px;transition:border-color .18s,box-shadow .18s}
-:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6)){position:relative;max-width:calc(100% - 32px);background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
-[data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
+/* The card of a drawn option. Its picked line stays inside its box, where no scrolling frame can cut it off. A single choice tied alone or any picture tied to a yes/change verdict question (`data-gx-solo`) is left plain, with no card frame, ribbon star or Pick button. */
+[data-question][data-choice]:not(h1,h2,h3,h4,h5,h6,[data-gx-solo]){box-sizing:content-box;padding:15px;border:1px solid var(--gx-card-border);border-radius:16px;transition:border-color .18s,box-shadow .18s}
+:where([data-question][data-choice]:not(h1,h2,h3,h4,h5,h6,[data-gx-solo])){position:relative;max-width:calc(100% - 32px);background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
+[data-question][data-choice].gx-picked:not(h1,h2,h3,h4,h5,h6,[data-gx-solo]){border-color:color-mix(in srgb,var(--gx-pick) 45%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--gx-pick) 45%,transparent),var(--gx-glass-shadow)}
+[data-gx-solo] .gx-ribbon{display:none}
 .gx-ribbon.gx-starred{display:none}
 :is(.gx-has-pick,.gx-option-head)>.gx-star{margin-left:auto}
 .gx-star+.gx-pick{margin-left:0}

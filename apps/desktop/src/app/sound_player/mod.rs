@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
+use crate::app::helpers::download_button::DownloadPress;
 use engine::Engine;
 pub(crate) use look::{SoundLook, sound_player};
 
@@ -93,6 +94,8 @@ pub(crate) struct SoundSource {
     /// Known before it plays, when whoever shows it has it; a file on this computer is asked.
     pub(crate) length: Option<Duration>,
     pub(crate) load: SoundLoad,
+    /// Its Download button.
+    pub(crate) download: Option<DownloadPress>,
 }
 
 impl SoundSource {
@@ -106,7 +109,13 @@ impl SoundSource {
             name: name.into(),
             length: None,
             load,
+            download: None,
         }
+    }
+
+    pub(crate) fn download(mut self, press: Option<DownloadPress>) -> Self {
+        self.download = press;
+        self
     }
 
     pub(crate) fn length(mut self, length: Option<Duration>) -> Self {

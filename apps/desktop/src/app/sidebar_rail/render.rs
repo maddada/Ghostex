@@ -1469,6 +1469,9 @@ impl GhostexGpuiApp {
             .id("ghostex-gpui-sidebar-rail-sidebar-toggle")
             .role(gpui::Role::Button)
             .aria_label("Toggle sidebar")
+            // In the rail's drag band: see the CDXC:Sidebar 2026-09-23 WHY in
+            // native_sidebar/navigation.rs.
+            .when(cfg!(target_os = "windows"), |button| button.occlude())
             .flex_shrink_0()
             .w(px(RAIL_BUTTON))
             .h(px(

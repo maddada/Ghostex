@@ -223,24 +223,73 @@ pub fn read_item_outcome(db: &Connection, coord: &SessionKey, number: i64) -> It
         .unwrap_or_default()
 }
 
-/// Copies a coordinator's outcome metadata to the session that takes over from it, unless that one
-/// has some of its own. The hourly sweep removes the old row.
+/// Copies per-item outcome metadata (`requestedAt`, `target`, `doneWhen`) for moved work items
+/// using `num_map` (`old_num -> new_num`) while keeping `from` intact until commit.
+/// Returns `(copied_count, skipped_with_targets_count)`.
+pub fn copy_item_outcomes_for_handoff(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+    num_map: &HashMap<i64, i64>,
+    carry: bool,
+    dry_run: bool,
+) -> (usize, usize) {
+    let source = read_item_outcomes(db, from);
+    if source.is_empty() || num_map.is_empty() {
+        return (0, 0);
+    }
+    let has_content = |m: &ItemOutcomeMeta| {
+        !m.target.trim().is_empty()
+            || !m.done_when.trim().is_empty()
+            || !m.requested_at.trim().is_empty()
+    };
+    if !carry {
+        let skipped = num_map
+            .keys()
+            .filter(|old| source.get(old).is_some_and(has_content))
+            .count();
+        return (0, skipped);
+    }
+    let mut dest = read_item_outcomes(db, to);
+    let mut copied = 0usize;
+    for (&old_num, &new_num) in num_map {
+        let Some(meta) = source.get(&old_num) else {
+            continue;
+        };
+        if !has_content(meta) {
+            continue;
+        }
+        dest.insert(new_num, meta.clone());
+        copied += 1;
+    }
+    if copied > 0 && !dry_run && from != to {
+        write_item_outcomes(db, to, &dest);
+    }
+    (copied, 0)
+}
+
+/// Moves a coordinator's outcome metadata to `to`, replacing any stale row at `to` and removing
+/// `from`'s row so moving a coordinator back to an earlier key never resurrects old outcomes.
 pub fn carry_item_outcomes(
     db: &Connection,
     from: &SessionKey,
     to: &SessionKey,
 ) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = outcome_storage_key(from);
+    let to_key = outcome_storage_key(to);
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&to_key])
+        .map_err(sql_error)?;
     db.execute(
         "INSERT INTO metadata (key, value, updatedAt) \
-         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1 \
-         ON CONFLICT(key) DO NOTHING",
-        params![
-            outcome_storage_key(from),
-            outcome_storage_key(to),
-            now_iso()
-        ],
+         SELECT ?2, value, ?3 FROM metadata WHERE key = ?1",
+        params![&from_key, &to_key, now_iso()],
     )
     .map_err(sql_error)?;
+    db.execute("DELETE FROM metadata WHERE key = ?1", [&from_key])
+        .map_err(sql_error)?;
     Ok(())
 }
 

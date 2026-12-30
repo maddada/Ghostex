@@ -288,7 +288,8 @@ impl GhostexGpuiApp {
                 sidebar_command_run_feedback_states: HashMap::new(),
                 keep_awake_runtime: None,
                 keep_awake_runtime_generation: 0,
-                keep_awake_auto_start_suppressed: false,
+                // A test copy can't hold it (gpui_spawn_keep_awake_caffeinate), so it doesn't try by itself.
+                keep_awake_auto_start_suppressed: ghostex_owner_keys::opted_in_to_file_store(),
                 keep_awake_power_ticker_active: false,
                 keep_awake_previous_working_session_count: 0,
                 keep_awake_working_session_grace_until: None,
@@ -409,7 +410,6 @@ impl GhostexGpuiApp {
                 pending_session_chat_draft_handoffs: HashSet::new(),
                 session_chat_draft_capture_in_flight: HashSet::new(),
                 pending_session_chat_received_drafts: HashMap::new(),
-                pending_session_chat_image_saves: HashMap::new(),
                 local_workspace_lifecycle_requests: HashMap::new(),
                 next_local_workspace_lifecycle_request_id: 1,
                 sidebar_command_pane_sessions_snapshot: String::new(),

@@ -6,7 +6,7 @@ use super::super::super::air::{
     PillKind, RowText, air_card, air_intro, air_pill, air_row, air_small, air_switch_row,
 };
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow};
+use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow, day_and_time};
 use super::rows::overview_windows;
 use super::widgets::{account_logo, account_text, usage_bar};
 use super::{AccountsTab, MachineShown, Pane};
@@ -23,11 +23,12 @@ fn back_at(window: &UsageWindow) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(window.resets_at.as_deref()?).ok()?;
     let at = at.with_timezone(&chrono::Local);
     let today = at.date_naive() == chrono::Local::now().date_naive();
-    let time = at.format(if today { "%-H:%M" } else { "%a %-H:%M" });
-    Some(ghostex_i18n::tr_args(
-        "Back at {time}",
-        &[("time", &time.to_string())],
-    ))
+    let time = if today {
+        at.format("%-H:%M").to_string()
+    } else {
+        day_and_time(at)
+    };
+    Some(ghostex_i18n::tr_args("Back at {time}", &[("time", &time)]))
 }
 
 /// Whether both agents go on with another account at a limit (their Gx Max rule "Switch accounts").
@@ -203,8 +204,7 @@ impl AccountsTab {
             let press = bind_press(cx, move |page: &mut Self, _, cx| {
                 page.select_pane(Pane::Account(signed_out.id()), cx);
                 if signed_out.usage_only() {
-                    let id = Some(signed_out.id());
-                    page.start_usage_sign_in(&signed_out.provider(), id, cx);
+                    page.reconnect_usage_account(&signed_out, cx);
                 } else {
                     page.start_reconnect(&signed_out, cx);
                 }

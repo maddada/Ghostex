@@ -139,6 +139,7 @@ fn group(group_id: &str, sidebar_session_ids: &[&str]) -> ghostex_gx_core::Group
                     nesting: Default::default(),
                     machine_fold: None,
                     thread_of: None,
+                    crew_working: false,
                 })
                 .collect(),
             remote_machine: None,
@@ -154,6 +155,7 @@ fn group(group_id: &str, sidebar_session_ids: &[&str]) -> ghostex_gx_core::Group
         space_project: None,
         holds_active_session_group: false,
         only_coordinator: None,
+        nothing_to_unfold: false,
     }
 }
 

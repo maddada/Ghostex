@@ -150,6 +150,8 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
         }
         // The More menu's Send Bug / Feedback row (CDXC:Feedback, apps/desktop/src/app/window/feedback_modal/).
         "feedback" => json!({ "type": "open", "modal": "feedback" }),
+        // Classic's way to Flow (apps/desktop/src/app/flow_hello.rs).
+        "checkOutFlow" => json!({ "type": "open", "modal": "flowHello" }),
         _ => return None,
     };
     Some(close_then_open(open))

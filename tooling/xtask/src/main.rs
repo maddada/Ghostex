@@ -22,6 +22,7 @@ mod setup_worktree;
 mod start;
 mod start_server;
 mod tasks;
+mod test_env;
 #[cfg(unix)]
 mod test_server;
 mod util;
@@ -51,7 +52,7 @@ Desktop app
                           main checkout's copies), its CEF and Zig package caches, bun install, a ReleaseSafe zmx
 
 Testing
-  test-server start [--name <n>] [--projects <path>...] [--port <p>] [--no-build] [--dry-run] [--real-home] | env <name> | stop <name> | remove <name> | list
+  test-server start [--name <n>] [--projects <path>...] [--port <p>] [--no-build] [--dry-run] [--display <:n>] [--real-home] | env <name> | stop <name> | remove <name> | list
                           a throwaway gxserver on its own GHOSTEX_HOME and port for agents to test against
                           (~/.local/share/agent-work/Ghostex/test-servers/<name>); prints the env lines for the ghostex CLI
 

@@ -13,6 +13,15 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
+/// [`when`] with its day or month in the app's language: "Fri 21:29".
+fn when_in_words(at: Option<&str>) -> String {
+    let at = when(at);
+    match at.split_once(' ') {
+        Some((day, time)) => format!("{} {time}", ghostex_i18n::tr(day)),
+        None => at,
+    }
+}
+
 impl AutopilotTab {
     /// Four numbers since Autopilot went on: what it did, how many sessions it kept moving, what
     /// it left for the user, and what failed. Shown once it has done something.
@@ -69,14 +78,19 @@ impl AutopilotTab {
                 p,
                 Some(ListItemStatus::Warning),
                 None,
-                format!("{} ({})", text(&parked, "title"), text(&parked, "project")),
+                // Broadcast mode masks these as it does in the log.
+                crate::app::screenshot_mode::masked_string(format!(
+                    "{} ({})",
+                    text(&parked, "title"),
+                    text(&parked, "project")
+                )),
                 Some(
                     div()
-                        .child(format!(
+                        .child(crate::app::screenshot_mode::masked_string(format!(
                             "{} · {}",
                             text(&parked, "note"),
                             when(parked["at"].as_str())
-                        ))
+                        )))
                         .into_any_element(),
                 ),
                 None,
@@ -87,7 +101,11 @@ impl AutopilotTab {
             p,
             "Summary",
             Some(if on {
-                format!("Since Autopilot went on, {}.", when(since)).into()
+                ghostex_i18n::tr_args(
+                    "Since Autopilot went on, {time}.",
+                    &[("time", &when_in_words(since))],
+                )
+                .into()
             } else {
                 "The last 24 hours.".into()
             }),
@@ -106,17 +124,17 @@ impl AutopilotTab {
         let view = self.view.clone()?;
         let log = list(&view, "log");
         let summary = match log.first() {
-            Some(entry) => format!(
-                "Latest: {} \u{b7} {}",
-                text(entry, "title"),
-                when(entry["at"].as_str())
-            ),
-            None => "Nothing yet".to_string(),
+            Some(entry) => {
+                let at = when_in_words(entry["at"].as_str());
+                let title = format!("{} \u{b7} {at}", text(entry, "title"));
+                ghostex_i18n::tr_args("Latest: {title}", &[("title", &title)])
+            }
+            None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
         let row = settings_log_row(
             p,
             "autopilot-log-open",
-            "Log",
+            ghostex_i18n::tr("Log"),
             summary,
             |page: &mut Self, window, cx| {
                 page.log_dialog = Some(open_log_dialog(window, cx));

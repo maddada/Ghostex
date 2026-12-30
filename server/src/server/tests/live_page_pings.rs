@@ -453,3 +453,163 @@ async fn for_later_on_an_opened_page_stays_and_follows_its_new_version() {
     assert_ne!(refused.response.status(), StatusCode::OK);
     assert!(later().is_empty());
 }
+
+/// Nobody sees a question that never comes back: a snooze that ended before anything read the chat
+/// again (a sleeping one, after a restart) must survive the next question put off there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_whose_snooze_ended_comes_back_when_another_is_put_off() {
+    use crate::session_chat_open_questions as questions;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    crate::coordinators::insert_coordinator(&db, project_id, session_id, "", "").expect("lead");
+    let key = (project_id.to_string(), session_id.to_string());
+    crate::coordinators::mark_coordinator_v2(&db, &key).expect("v2");
+    for html in [PAGE, OWN_SCRIPT] {
+        let params = json!({
+            "title": "Ask", "html": html,
+            "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+        });
+        let published = call(&state, "/api/publishVisualPage", params).await;
+        assert_eq!(published.response.status(), StatusCode::OK);
+    }
+    let pages = questions::read_published_page_ids(&db, project_id, session_id);
+    let now = chrono::Utc::now().timestamp_millis();
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson,
+            '$.sessionChatQuestionsForLater', json(?2), '$.sessionChatQuestionsForLaterUntil', json(?3))
+        WHERE sessionId = ?1",
+        rusqlite::params![
+            session_id,
+            json!([pages[0]]).to_string(),
+            json!({ pages[0].as_str(): now - 1_000 }).to_string()
+        ],
+    )
+    .expect("a snooze that ended");
+
+    let end = Some(now + 86_400_000);
+    questions::set_later(&state, project_id, session_id, &pages[1], true, end).expect("snooze");
+
+    let put_off = questions::read_later_ids(&db, project_id, session_id);
+    assert_eq!(
+        put_off,
+        [pages[1].as_str()],
+        "only the other one is put off"
+    );
+    let back = questions::read_reminded_ids(&db, project_id, session_id);
+    assert_eq!(back, [pages[0].as_str()], "the ended one is a reminder");
+}
+
+/// Pruning an expired snooze's end and forgetting its For later id happen in one write
+/// transaction: if forgetting the id fails, the end must roll back too instead of leaving the
+/// question put off with no end.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_snooze_rolls_back_both_fields_when_the_write_fails() {
+    use crate::session_chat_open_questions as questions;
+    let temp = tempfile::tempdir().expect("tempdir");
+    let state = test_app_state(get_gxserver_paths(Some(temp.path().to_path_buf())));
+    let db = open_gxserver_database(&state.paths).expect("db");
+    let server_id = state.metadata.server_id.clone();
+    let repository = DomainRepository::new(&db, server_id.as_str());
+    let session = chat_session(&repository, temp.path());
+    let project_id = session["projectId"].as_str().expect("projectId");
+    let session_id = session["sessionId"].as_str().expect("sessionId");
+    crate::coordinators::insert_coordinator(&db, project_id, session_id, "", "").expect("lead");
+    let key = (project_id.to_string(), session_id.to_string());
+    crate::coordinators::mark_coordinator_v2(&db, &key).expect("v2");
+    let params = json!({
+        "title": "Ask", "html": PAGE,
+        "sessionRef": crate::ids::create_global_session_ref(&server_id, project_id, session_id),
+    });
+    let published = call(&state, "/api/publishVisualPage", params).await;
+    assert_eq!(published.response.status(), StatusCode::OK);
+    let pages = questions::read_published_page_ids(&db, project_id, session_id);
+    let [page_id] = pages.as_slice() else {
+        panic!("expected one published page: {pages:?}");
+    };
+    let ended_at = chrono::Utc::now().timestamp_millis() - 1_000;
+    db.execute(
+        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson,
+            '$.sessionChatQuestionsForLater', json(?2), '$.sessionChatQuestionsForLaterUntil', json(?3))
+        WHERE sessionId = ?1",
+        rusqlite::params![
+            session_id,
+            json!([page_id]).to_string(),
+            json!({ page_id.as_str(): ended_at }).to_string(),
+        ],
+    )
+    .expect("seed ended snooze");
+
+    // Fail the second SQLite statement in `change_later` (clearing `LATER_KEY`) after `write_until`
+    // has already updated `LATER_UNTIL_KEY`.
+    db.execute_batch(
+        "CREATE TRIGGER fail_clear_later BEFORE UPDATE ON sessions \
+         WHEN json_extract(OLD.runtimeSettingsJson, '$.sessionChatQuestionsForLater') IS NOT \
+              json_extract(NEW.runtimeSettingsJson, '$.sessionChatQuestionsForLater') \
+         BEGIN SELECT RAISE(ABORT, 'simulated For later write failure'); END;",
+    )
+    .expect("install trigger");
+
+    questions::refresh(&state, project_id, session_id, None);
+
+    // Both writes rolled back together: the expired end is still stored, so the question does not
+    // become put off For later with no end.
+    let raw_until: Option<i64> = db
+        .query_row(
+            "SELECT json_extract(runtimeSettingsJson, ?2) FROM sessions WHERE sessionId = ?1",
+            rusqlite::params![
+                session_id,
+                format!("$.sessionChatQuestionsForLaterUntil.\"{page_id}\"")
+            ],
+            |row| row.get(0),
+        )
+        .expect("read raw until");
+    assert_eq!(
+        raw_until,
+        Some(ended_at),
+        "expired end must roll back when forgetting For later fails"
+    );
+    assert!(
+        questions::read_later_ids(&db, project_id, session_id).is_empty(),
+        "question must not stay put off with no end"
+    );
+
+    // Once the write can succeed, the next refresh clears both fields atomically.
+    db.execute_batch("DROP TRIGGER fail_clear_later")
+        .expect("drop trigger");
+    questions::refresh(&state, project_id, session_id, None);
+
+    let raw_later: Option<String> = db
+        .query_row(
+            "SELECT json_extract(runtimeSettingsJson, '$.sessionChatQuestionsForLater') \
+             FROM sessions WHERE sessionId = ?1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .expect("read raw later");
+    let raw_until_after: Option<i64> = db
+        .query_row(
+            "SELECT json_extract(runtimeSettingsJson, ?2) FROM sessions WHERE sessionId = ?1",
+            rusqlite::params![
+                session_id,
+                format!("$.sessionChatQuestionsForLaterUntil.\"{page_id}\"")
+            ],
+            |row| row.get(0),
+        )
+        .expect("read raw until after");
+    assert!(raw_later.is_none(), "For later list cleared: {raw_later:?}");
+    assert!(
+        raw_until_after.is_none(),
+        "expired end cleared: {raw_until_after:?}"
+    );
+    assert_eq!(
+        questions::read_reminded_ids(&db, project_id, session_id),
+        [page_id.as_str()],
+        "question comes back as a reminder"
+    );
+}

@@ -188,10 +188,12 @@ fn snapshot_publishes_session_lifecycle_state_and_capability_flags() {
             "sessionSnooze": true,
             "projectSessionOrder": true,
             "mutes": true,
+            "oneMainCoordinator": true,
             "spaces": true,
             "workspaces": crate::workspaces::workspaces_feature_enabled(),
             "worktreeSessions": true,
             "nativeModeSwitch": true,
+            "unusedDrafts": true,
         }))
     );
     let sessions = snapshot
@@ -460,10 +462,12 @@ fn the_git_status_capability_follows_the_sidebar_version_gate() {
                 "sessionSnooze": true,
                 "projectSessionOrder": true,
                 "mutes": true,
+                "oneMainCoordinator": true,
                 "spaces": true,
                 "workspaces": crate::workspaces::workspaces_feature_enabled(),
                 "worktreeSessions": true,
                 "nativeModeSwitch": true,
+                "unusedDrafts": true,
             }),
             "settings {settings} must advertise sessionGitStatus {expected_git_status} \
              and leave the lifecycle/worktree capabilities alone"

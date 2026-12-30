@@ -222,6 +222,7 @@ fn typed(action: &UserAction) -> Option<&str> {
             field("text")
         }
         ActionKind::CoordinatorBoardAnswer if field("op") == Some("reply") => field("label"),
+        ActionKind::CoordinatorBoardAnswer => field("note"),
         ActionKind::RecentReply if field("op") == Some("reply") => field("text"),
         _ => None,
     }
@@ -398,7 +399,7 @@ pub(crate) fn hold(
 
 /// The messages in the chat of `probe` that are not among those `before`. Never told by the number
 /// in their ids: one an earlier run of this chat sent keeps the number it had there.
-fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
+pub(super) fn messages_since(probe: &ChatState, before: &[String]) -> Vec<String> {
     (probe.pending.sends.iter())
         .filter(|entry| !entry.id.starts_with("startup:") && !before.contains(&entry.id))
         .map(|entry| entry.text.clone())
@@ -627,11 +628,13 @@ pub(crate) fn picks_given_back(state: &ChatState, item: &str) -> Vec<String> {
 /// Whether an answer to `item` waits.
 pub(crate) fn is_held(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.item == item)
+        || super::elsewhere::is_on_its_way(state, item)
 }
 
 /// Whether the row `item` is out of the Inbox while its answer waits.
 pub(crate) fn hides(state: &ChatState, item: &str) -> bool {
     (state.extras.panels.inbox_catch_up.held.iter()).any(|held| held.leaves && held.item == item)
+        || super::elsewhere::hides(state, item)
 }
 
 /// The waiting answers for this device's record, each with its bubble: without a connection
@@ -806,7 +809,9 @@ pub(crate) fn settle(
         return settle_cancel(state, at, outcome, context);
     }
     let on_board = coordinator_board::is_answer_call(state, request_id);
-    let more = coordinator_board::message_after(state, request_id).is_some();
+    let more = coordinator_board::message_after(state, request_id).is_some()
+        && matches!(outcome, RpcOutcome::Ok { result }
+            if coordinator_board::message_follows(state, request_id, result));
     let run = &mut state.extras.panels.inbox_catch_up;
     if let Some(at) = run.hold_requests.iter().position(|id| *id == request_id) {
         run.hold_requests.remove(at);
@@ -831,7 +836,7 @@ pub(crate) fn settle(
     };
     match outcome {
         // Recorded; its message goes next and settles it (`CatchUpState::follow`).
-        RpcOutcome::Ok { result } if more && result["forwardedToThread"] != true => Vec::new(),
+        RpcOutcome::Ok { .. } if more => Vec::new(),
         RpcOutcome::Ok { .. } => {
             let sent = run.sent.remove(at);
             let Some(page) = sent.read_after else {

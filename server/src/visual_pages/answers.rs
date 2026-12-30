@@ -298,7 +298,7 @@ async fn submit_inner(
         if let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) {
             details.insert("sessionRef".to_string(), json!(session_ref));
         }
-        if let Some(reply_ref) = record.get("replyToSessionRef").and_then(Value::as_str) {
+        if let Some(reply_ref) = super::store::reply_session_ref(&record) {
             details.insert("replyToSessionRef".to_string(), json!(reply_ref));
         }
         details.insert("seenOnly".to_string(), json!(seen_only));
@@ -372,13 +372,17 @@ pub(super) fn note_answered(record: &Value, id: &str, seen_only: bool) {
         .map(|dt| dt.timestamp_millis())
         .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
     crate::session_chat_resources::note_page_answered_immediately(id, seen_only, at_ms);
-    for key_name in ["sessionRef", "replyToSessionRef"] {
-        if let Some(reference) = record.get(key_name).and_then(Value::as_str) {
-            if let (Some(project), Some(session)) =
-                crate::agent_hooks::probing::parse_global_session_ref(reference)
-            {
-                crate::session_chat_queue::bump_inbox_version(&project, &session);
-            }
+    for reference in [
+        record.get("sessionRef").and_then(Value::as_str),
+        super::store::reply_session_ref(record),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (Some(project), Some(session)) =
+            crate::agent_hooks::probing::parse_global_session_ref(reference)
+        {
+            crate::session_chat_queue::bump_inbox_version(&project, &session);
         }
     }
 }
@@ -392,9 +396,7 @@ pub(super) async fn note_after_approval(
 ) -> AfterApproval {
     let (state, record, id) = (state.clone(), record.clone(), id.to_string());
     tokio::task::spawn_blocking(move || {
-        let reference = record["replyToSessionRef"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
+        let reference = super::store::reply_session_ref(&record)
             .or_else(|| record["sessionRef"].as_str())
             .unwrap_or_default();
         if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {

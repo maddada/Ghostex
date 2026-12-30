@@ -75,7 +75,7 @@ pub(super) enum Closed {
     OffThere,
     /// Its saved connection was removed on this computer.
     Here,
-    /// Saved computers, a server link or a damaged settings file says no on this computer.
+    /// The saved entry, a server link or a damaged settings file says no on this computer.
     Vetoed,
     /// Two computers in the mesh say they are this one, or there are too many to be the user's.
     Unsure,
@@ -178,6 +178,18 @@ static BROKEN: AtomicBool = AtomicBool::new(false);
 // Lock order: this one may be held while taking the pairs' or the registry's, never the reverse.
 fn mesh() -> MutexGuard<'static, Option<State>> {
     MESH.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What the user's computers say of each other, for the checks of an older pair.
+pub(super) fn known() -> pairs::Known {
+    let guard = mesh();
+    let Some(state) = guard.as_ref() else {
+        return Default::default();
+    };
+    let ids = state.mesh().into_iter().flat_map(|mesh| mesh.members());
+    ids.map(|m| &m.member.end.server_id)
+        .map(|id| (id.clone(), state.peer(id)))
+        .collect()
 }
 
 fn now_ms() -> i64 {
@@ -402,14 +414,33 @@ impl State {
         let member = named.next().ok_or(Closed::NotInMesh)?;
         self.allowed(member)?;
         let joined = self.saved.joined.as_ref().ok_or(Closed::NotInMesh)?;
-        if !pairs::saved_access_permits(&self.paths, server_id, joined.settings_recovery.as_deref())
-        {
+        let recovery = joined.settings_recovery.as_deref();
+        if pairs::saved_access_permits(&self.paths, self.peer(server_id), recovery).is_err() {
             return Err(Closed::Vetoed);
         }
         if !self.checked_lately() {
             return Err(Closed::Checking);
         }
         Ok(member)
+    }
+
+    /// What the records and doors say of `server_id`, for Saved computers.
+    fn peer(&self, server_id: &str) -> pairs::Peer {
+        let mut peer = pairs::Peer::called(server_id);
+        for member in self.called(server_id) {
+            peer.also(&member.member.end);
+            let door = self.easy.doors().get(&member.id);
+            if let Some(at) = door.and_then(|door| door.tailscale) {
+                peer.also_at(at.ip());
+            }
+        }
+        peer
+    }
+
+    /// The entry in Saved computers here that keeps agents off `server_id`, by its name.
+    fn blocked_by(&self, server_id: &str) -> Option<String> {
+        let recovery = self.saved.joined.as_ref()?.settings_recovery.as_deref();
+        pairs::saved_access_permits(&self.paths, self.peer(server_id), recovery).err()?
     }
 
     /// Whether the mesh forbids agents between here and `server_id` on every link.

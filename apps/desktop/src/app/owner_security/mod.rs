@@ -22,6 +22,7 @@
 //! token file once this computer has an owner device.
 
 pub(crate) mod chat_asks;
+pub(crate) mod computer_keys;
 mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod mesh_sign;
@@ -44,7 +45,9 @@ use ghostex_gx_protocol::approval::{
 };
 use serde_json::{Value, json};
 
-use places::{approver_places, owner_refusal};
+#[cfg(not(ghostex_web))]
+pub(crate) use places::{HeldBack, held_back, read_own_ask};
+use places::{approver_places, owner_refusal, page_click_refusal};
 
 use crate::app::helpers::{
     gpui_gxserver_rpc_result_with_code, gpui_remote_gxserver_post_typed_operation,
@@ -83,6 +86,9 @@ struct OwnerSession {
     /// The `addApproverKey` request enrolling the owner key there waits on (another owner key is
     /// enrolled on that computer): later attempts read it instead of asking again.
     waiting_approval: Option<String>,
+    /// The no that request got, by its id: only for the words on a page ([`read_own_ask`]).
+    #[cfg(not(ghostex_web))]
+    refused_ask: Option<(String, HeldBack)>,
     /// That request was denied or lapsed: no more asking there on this app's own (at connect, in
     /// the background) until the app restarts.
     gave_up: bool,
@@ -225,6 +231,9 @@ pub(crate) fn is_computer_link_path(path: &str) -> bool {
 /// ask that has another computer connect back here: it goes with the owner session, which
 /// gxserver asks for these once the computer has an owner device.
 fn is_door_call(path: &str, params: &Value) -> bool {
+    if is_page_click(path, params) {
+        return true;
+    }
     match path {
         "/api/remotePairingCode" => params.get("openTunnel").and_then(Value::as_bool) == Some(true),
         // Settings > Cloud Boxes: the daily limit, which gxserver raises for the owner alone
@@ -284,6 +293,42 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         },
         _ => false,
     }
+}
+
+/// Share link's "Keep a copy online", a page's Send to Claude and a project's leads switch, which
+/// gxserver takes from the user's own click only (`makes_owner_clicks` in server/src/security/policy.rs).
+///
+/// CDXC:Sharing 2026-12-29 FIX:
+/// 15.0.0 sent both with the token file, so with a phone paired the user's own click was refused: "Only you, from Ghostex on your computer or phone, can put a page online." They need the owner session here and their routes in gxserver's `DOOR_SESSION_ENDPOINTS`; with only one of the two they fail for everyone.
+fn is_page_click(path: &str, params: &Value) -> bool {
+    match path {
+        "/api/sharing" => {
+            params.get("op").and_then(Value::as_str) == Some("createPage")
+                && params.get("online") == Some(&Value::Bool(true))
+        }
+        "/api/sendPageToClaude" => true,
+        // Settings > Projects: Enable leads for this project, which gxserver takes from the owner
+        // session alone (server/src/agents/lead_links/project_switch.rs).
+        "/api/projectLeads" => params.get("op").and_then(Value::as_str) == Some("set"),
+        _ => false,
+    }
+}
+
+/// gxserver's answer in its place for a page click ([`is_page_click`]) while this app still waits
+/// to act as the owner on `transport`: where to approve that. `None` sends the call.
+pub(crate) fn page_click_needs_owner(
+    transport: &Transport,
+    path: &str,
+    params: &Value,
+) -> Option<(u16, String)> {
+    if !is_page_click(path, params) {
+        return None;
+    }
+    ask_again_after_lapse(transport);
+    ensure_owner_session(transport, true);
+    let message = page_click_refusal(transport)?;
+    let body = json!({ "ok": false, "error": OWNER_APPROVAL_NEEDED_ERROR, "message": message });
+    Some((403, body.to_string()))
 }
 
 /// A call that may start one of the user's cloud boxes for a chat: gxserver starts it at once for the
@@ -2357,15 +2402,17 @@ pub(crate) fn answerer(transport: &Transport) -> Answerer {
 }
 
 /// Shows the system prompt with the request's summary, signs the request with this computer's
-/// approver key (enrolling it on that gxserver the first time) and approves it there.
+/// approver key (enrolling it on that gxserver the first time) and approves it there. The user
+/// pressed Approve at `pressed`.
 pub(crate) fn approve_request(
     transport: &Transport,
     request: &ApprovalRequest,
+    pressed: std::time::Instant,
 ) -> Result<(), String> {
     sign_approval(transport, request)?;
     // The computer let in here may connect back in a moment, and then comes in with the others.
     if matches!(transport, Transport::Local) {
-        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request);
+        crate::app::native_sidebar::device_checks::mesh_join::note_approved(request, pressed);
     }
     Ok(())
 }
@@ -2514,7 +2561,7 @@ fn approve_local_request(id: &str) -> Result<ApprovalRequest, String> {
         )
         .map_err(|_| "This request is no longer waiting.".to_string())
     })?;
-    approve_request(&transport, &request)?;
+    approve_request(&transport, &request, std::time::Instant::now())?;
     Ok(request)
 }
 
@@ -2568,7 +2615,7 @@ pub(crate) fn approve_own_call(transport: &Transport, status: u16, body: &str) -
         log::info!("own call not prompted: another approval prompt is open");
         return None;
     }
-    let approved = approve_request(transport, &request);
+    let approved = approve_request(transport, &request, std::time::Instant::now());
     PROMPT_OPEN.store(false, std::sync::atomic::Ordering::Release);
     match approved {
         Ok(()) => Some(request.id),
@@ -2586,4 +2633,26 @@ pub(crate) fn with_approval_id(params: &Value, approval_id: &str) -> Option<Valu
         .as_object_mut()?
         .insert("approvalId".to_string(), json!(approval_id));
     Some(params)
+}
+
+#[cfg(test)]
+mod door_call_tests {
+    use super::{is_door_call, json};
+
+    /// What gxserver takes from the user's own click only goes with the owner session; a plain
+    /// share link and reading the shares go as every other call.
+    #[test]
+    fn the_users_own_clicks_go_as_the_owner() {
+        let page = |online| json!({ "op": "createPage", "pageId": "p", "online": online });
+        assert!(is_door_call("/api/sharing", &page(true)));
+        assert!(is_door_call(
+            "/api/sendPageToClaude",
+            &json!({ "pageId": "p" })
+        ));
+        assert!(!is_door_call("/api/sharing", &page(false)));
+        assert!(!is_door_call("/api/sharing", &json!({ "op": "read" })));
+        let leads = |op| json!({ "op": op, "projectId": "P1", "on": true });
+        assert!(is_door_call("/api/projectLeads", &leads("set")));
+        assert!(!is_door_call("/api/projectLeads", &leads("list")));
+    }
 }

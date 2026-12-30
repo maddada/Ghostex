@@ -79,9 +79,13 @@ How to use this file:
 - **Terminal button in the chat box** `chatComposerTerminalButton` (boolean, default true) [power user flag]: Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.
 - **Context ring in the phone's chat box** `chatComposerContextRing` (boolean, default true) [power user flag]: Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it.
 - **Maximize chat box button** `chatComposerMaximize` (boolean, default true) [power user flag]: Show the Maximize chat box button beside a message of four lines or more. It makes the chat box fill the chat. Off, Maximize chat box is in the ••• menu.
+- **Lines in the chat box** `chatComposerMinLines` (number 1 to 6 step 1 default 1): How many lines of text the chat box shows while it is empty. It still grows with a longer message, up to a third of the chat. The phone has its own in its Settings > Chat.
 - **Chat box matches transcript width** `chatComposerMatchesTranscriptWidth` (boolean, default false) [power user flag]: When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.
 - **Send with** `chatEnterSends` (boolean, default true): Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone.
 - **Interrupt with** `sessionChatConfirmEscapeInterrupt` (boolean, default true) [power user flag]: While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.
+- **Tab indents** `chatTabIndents` (boolean, default false) [power user flag]: Tab in the chat box indents the line you write, and Shift+Tab takes the indent away again. Tab then no longer queues a message; holding Send still does.
+
+To leave the chat box with the keyboard, press Shift+Tab on a line without an indent, or Tab while the box is empty.
 - **Tab to queue** `chatTabQueues` (boolean, default true) [power user flag]: Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.
 - **Auto List** `chatAutoList` (boolean, default false) [power user flag]: On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.
 - **Branch changed card** `chatBranchChangedCard` (boolean, default false) [power user flag]: When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.
@@ -98,7 +102,7 @@ How to use this file:
 - **Show who sent each message** `chatShowMessageSender` (boolean, default false) [power user flag]: Put the agent's name and model above each final reply, and "You" above your own messages.
 - **Message spacing** `chatMessageSpacing` (one of default | compact; default default) [power user flag]: Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover. Option labels: default = Default, compact = Compact.
 - **Show file edit previews** `sessionChatFileEditPreviews` (boolean, default false) [power user flag]: Show the first seven code lines in each file edit. Turn off to show only the path and change counts.
-- **New chats open in** `sessionChatDetailedView` (boolean, default false): Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.
+- **New chats open in** `sessionChatDetailedView` (one of summary | normal | detailed; default normal): Summary shuts older replies to one line each. Normal shows every reply. Detailed also shows all the work between replies. More actions > View in a chat picks the view for that chat. Option labels: summary = Summary, normal = Normal, detailed = Detailed.
 - **Other chats open in Quiet View** `chatQuietViewChats` (boolean, default true): Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.
 - **Expand the last turn in Quiet View** `chatQuietViewExpandLast` (boolean, default false): While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.
 - **Calm Quiet View** `chatQuietViewCalm` (boolean, default false) [power user flag]: Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.
@@ -816,7 +820,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 
 - **Stop idle boxes after** `cloudBoxesIdleStopMinutes` (number 1 to 1440 step 1 one of 5 | 10 | 15 | 30 | 60 | 120; default 15): A box with no agent working and no terminal open pauses (Instabox or Agent 37) or stops (Boat) after this long. Sending a message wakes it. Option labels: 5 = 5 minutes, 10 = 10 minutes, 15 = 15 minutes, 30 = 30 minutes, 60 = 1 hour, 120 = 2 hours.
 - **Delete archived boxes after** `cloudBoxesDeleteStoppedAfterDays` (number 1 to 365 step 1 one of 1 | 3 | 7 | 14 | 30; default 7): When every session on a box is archived, the box stops and is deleted after this many days. A box with unpushed work is kept until you push or delete it. Option labels: 1 = 1 day, 3 = 3 days, 7 = 7 days, 14 = 14 days, 30 = 30 days.
-- **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, agent logins, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
+- **Start boxes from your phone** `cloudBoxesPhoneStartEnabled` (boolean, default false): Keep your provider key, the accounts your boxes may use, Default snapshots and picked secrets on your paired phones, so they can start a box while this computer is off.
 ### More providers (agentbox)
 
 - **Set it up for me** `agentboxSetUpForMe` (Settings UI row without a settings key; use `ghostex settings open`): Start an agent that installs agentbox, asks which clouds you want, creates the API tokens in your browser, and signs Claude and Codex in for boxes. Only on macOS and Linux.
@@ -1040,6 +1044,9 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **New boxes start on** `projectCloudBoxDefaults` (Settings UI row without a settings key; use `ghostex settings open`): The service and machine size a new cloud box of this project starts with. You connect services in Settings › Cloud Boxes.
 - **Snapshots** `projectCloudBoxSnapshots` (Settings UI row without a settings key; use `ghostex settings open`): A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again.
 - **Files and keys it gets** `projectCloudBoxSecrets` (Settings UI row without a settings key; use `ghostex settings open`): The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.
+### Power User Flags
+
+- **Enable leads for this project** `projectLeads` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Any chat in this project and its worktrees may start leads, without you asking for it in each chat. Off at first, because leads use far more tokens than coordinators.
 ### For every project
 
 - **Run in new worktrees** `globalWorktreeCommand` (text, default (empty)): Runs in the folder of every new worktree before an agent starts in it, for example to install what the project needs. A project with its own command, or its own setup file you trusted, runs that one.
@@ -1053,29 +1060,29 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Additional docs folders** `manageAdditionalDocsFolders` (text, default (empty)): Extra folders (one per line) the Files view lists in every project.
 ## Devices (tab `remote`)
 
-### Overview
+### Your devices
 
+- **Connect a phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a computer opens the window where two computers swap a code.
+- **Your phones** `pairedDevices` (Settings UI row without a settings key; use `ghostex settings open`): Phones that can reach this computer, and any waiting for Approve; remove one to cut it off.
 - **Your main computer** `computerMesh` (Settings UI row without a settings key; use `ghostex settings open`): Pick one computer. Every computer you connect can then use all the others. Each one needs Tailscale.
-- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two of your computers, their agents can read, message and start chats on each other.
-### This computer
+- **Agent access** `computerMeshAgentAccess` (Settings UI row without a settings key; use `ghostex settings open`): While it is on for two of your computers, their agents can read, message and start chats on each other. The switch is in each computer's window; its row says Agents off when it is off.
+### Your devices
 
 - **Name** `computerName` (Settings UI row without a settings key; use `ghostex settings open`): The computer's name, set by the system; Ghostex, your phone and other computers show it, and it titles this row.
 - **Short name** `computerShortName` (Settings UI row without a settings key; use `ghostex settings open`): The name this computer's Ghostex AI and Autopilot rows show; kept on the computer, so your phone and other computers show it too. Empty, it is the computer's name without "(2)" or the owner's name.
 - **Icon** `computerIcon` (Settings UI row without a settings key; use `ghostex settings open`): The computer's icon beside its name in the sidebar and the chat; kept on the computer, so your phone and other computers show it too.
 - **Letters** `computerLetters` (Settings UI row without a settings key; use `ghostex settings open`): Up to two characters on a computer's icon, everywhere the icon shows, such as 14 and 16 for two Macs; kept on the computer, so your phone and other computers show them too. Empty, there are none.
 - **SSH access** `sshAccess` (Settings UI row without a settings key; use `ghostex settings open`): Lets your phone and other computers sign in to this machine; Easy Connect and Tailscale need it. Ghostex can turn it on with one admin prompt.
-### Pairing & access
+### Ways to connect
 
-- **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this machine from anywhere; only the devices in the list get in. Connect a Phone or Connect a Computer turns it on by itself.
-- **Connect a Phone** `pairingCode` (Settings UI row without a settings key; use `ghostex settings open`): Opens the Connect a device window with the code a phone scans; Connect a Computer opens the window where two computers swap a code.
-- **Paired devices** `pairedDevices` (Settings UI row without a settings key; use `ghostex settings open`): Phones and computers that can reach this machine, and any waiting for Approve; remove one to cut it off.
-### Tailscale
+- **Easy Connect** `easyConnectEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer from anywhere, with nothing to set up; only the devices on your list get in. Connect a phone or Connect a computer turns it on by itself.
+### Ways to connect
 
 - **Tailscale on or off** `tailscaleEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Offer the Tailscale path; off leaves it out of the Connect a device window.
 - **Tailscale checklist** `tailscaleSteps` (Settings UI row without a settings key; use `ghostex settings open`): Reach this computer over your tailnet: Tailscale running, SSH access on, the app on your phone.
 - **Tailscale code** `tailscaleCode` (Settings UI row without a settings key; use `ghostex settings open`): Scan the Tailscale code with the Ghostex app, or type the host, IP and username.
 - **Tailscale on or off** `remoteTailscaleEnabled` (boolean, default true) [not agent-writable]: Offer the Tailscale path in Remote setup.
-### Saved computers
+### Your devices
 
 - **Add a computer** `addMachine` (Settings UI row without a settings key; use `ghostex settings open`): Connect both ways is on for new computer codes. Turn it off for one-way access or add the return later from a saved computer. Connect a Computer also accepts SSH details. A saved computer's projects and sessions join your sidebar, and a project on both computers is one entry with the sessions of each (Computers: A tab each gives each computer its own tab instead).
 - **Show in sidebar** `showInSidebar` (Settings UI row without a settings key; use `ghostex settings open`): Hide a saved remote machine from the sidebar without deleting it.
@@ -1089,7 +1096,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Install / Connect gxserver** `installGxserver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, or connect gxserver on a saved remote machine.
 ### Remote screen
 
-- **Allow remote screen** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Let your other computers and phone view and control this screen. Turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
+- **Show this screen on my other devices** `remoteScreenEnabled` (boolean, default false) [not agent-writable]: Allow remote screen: your other computers and phone can view and control this screen. It turns on by itself when one of your computers connects to this one, unless you turned it off. A new phone asks first.
 - **Screen capture permission** `remoteScreenCapture` (Settings UI row without a settings key; use `ghostex settings open`): Whether this computer can share its screen, and the permission it needs.
 - **Picture while things move** `remoteScreenQuality` (one of sharp | balanced | smooth; default balanced): How viewers see this screen while you scroll or move a window. Sharp keeps text readable at up to 15 frames a second, Balanced shows up to 60 on a fast connection and 30 on a slower one, Smooth always up to 60 but text can turn blocky on a slow connection. Typing and small changes always show at once. Option labels: sharp = Sharp, balanced = Balanced, smooth = Smooth.
 - **Sound** `remoteScreenSound` (boolean, default true) [not agent-writable]: Let viewers hear this computer. Nothing is captured until one turns sound on.
@@ -1105,7 +1112,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Share the clipboard** `remoteScreenShareClipboard` (boolean, default true) [not agent-writable]: Copy on one computer, paste on the other, while a screen is open. Off on either computer turns it off for both.
 - **Reverse mouse scrolling** `remoteScreenReverseMouseScroll` (boolean, default false): Flips the mouse wheel while you view another computer's screen from this one.
 - **Reverse trackpad scrolling** `remoteScreenReverseTrackpadScroll` (boolean, default false): Flips two-finger scrolling while you view another computer's screen from this one. A Magic Mouse counts as a trackpad.
-### Advanced
+### Ways to connect
 
 - **Relay** `easyConnectRelay` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: How phones and your other computers reach this one: through Ghostex's relay first and Tailscale's public relays when it doesn't answer, public relays only, or a relay you run.
 - **Easy Connect served ports** `servedPorts` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Local ports Easy Connect exposes to paired phones.
@@ -1219,7 +1226,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches, under Sign-ins; add apps and their accounts in Executor itself.
 ### When connectors start
 
-- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default false): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
+- **Start connectors only when used** `connectorsStartWhenUsed` (boolean, default true): Many connectors are programs that start with every chat and stay in memory until it closes. With this on, each one starts the first time an agent uses it and stops after 10 minutes without use, so many open chats take much less memory. Agents see all their tools from the start.
 
 For Claude and Codex chats on this computer, from the next time each one starts. Connectors on the web don't take memory here and stay as they are.
 - **Start this one when used or with every chat** `connectorsStartWithEveryChat` (structured value; change it in Settings, not with `ghostex settings set`): With every chat suits a connector that has to be ready before it is used, or that should keep something open while nobody uses it, like a browser window.

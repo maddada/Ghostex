@@ -293,6 +293,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
             crate::data::MAX_POP_UP_SECONDS,
             1.0,
         ),
+        "chatComposerMinLines" => stepped(
+            crate::data::DEFAULT_CHAT_COMPOSER_MIN_LINES,
+            crate::data::MAX_CHAT_COMPOSER_MIN_LINES,
+            1.0,
+        ),
         "chatStatusLineFontSize" => stepped(
             crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
             crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
@@ -368,7 +373,7 @@ fn number_range(key: &str) -> Option<NumberRange> {
 }
 
 fn value_type(key: &str, has_options: bool) -> ValueType {
-    match default_value(key) {
+    match crate::new_chats_open_in::named_default(key).or_else(|| default_value(key)) {
         None => ValueType::Ui,
         Some(J::Bool(_)) => ValueType::Boolean,
         Some(J::Num(_)) => ValueType::Number,
@@ -410,7 +415,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         default: if value_type == ValueType::Ui {
             None
         } else {
-            default_value(row.key)
+            crate::new_chats_open_in::named_default(row.key).or_else(|| default_value(row.key))
         },
         options: row.options.clone(),
         range: if value_type == ValueType::Number {

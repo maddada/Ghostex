@@ -188,7 +188,12 @@ fn frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
 
 /// The Chat Box page's preview: the end of a chat, the working line, the cards above the chat
 /// box, the chat box itself and what sits under it.
-pub(super) fn box_preview(p: &SettingsPalette, state: &PreviewState, mod_key: &str) -> AnyElement {
+pub(super) fn box_preview(
+    p: &SettingsPalette,
+    state: &PreviewState,
+    mod_key: &str,
+    min_lines: usize,
+) -> AnyElement {
     let ink = Ink::new(p);
     let two_escapes = state.look(Part::TwoEscapes);
     let working = h_flex()
@@ -282,7 +287,7 @@ pub(super) fn box_preview(p: &SettingsPalette, state: &PreviewState, mod_key: &s
                     &ink,
                     queued,
                 ))
-                .child(composer(&ink, state))
+                .child(composer(&ink, state, min_lines))
                 .child(send_hint(&ink, state, mod_key))
                 .child(block_part(
                     state.look(Part::StatusLine),
@@ -302,7 +307,8 @@ pub(super) fn box_preview(p: &SettingsPalette, state: &PreviewState, mod_key: &s
 }
 
 /// The chat box: what you are typing, then its row of buttons.
-fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
+fn composer(ink: &Ink, state: &PreviewState, min_lines: usize) -> AnyElement {
+    const LINE: f32 = 19.0;
     let list = state.look(Part::AutoList);
     let caret = div().w(px(1.5)).h(z(15.0)).bg(hsla(ink.fg));
     let typing: AnyElement = if state.shows(Part::AutoList) || list.leaving {
@@ -328,6 +334,24 @@ fn composer(ink: &Ink, state: &PreviewState) -> AnyElement {
             .child(caret)
             .into_any_element()
     };
+    // Tab's indent: the line starts further in.
+    let indent = state.look(Part::TabIndents);
+    let typing = if indent.size > 0.0 {
+        h_flex()
+            .items_start()
+            .child(
+                marked(indent, ink, div().h(z(LINE - 2.0)))
+                    .flex_shrink_0()
+                    .w(z(22.0 * indent.size)),
+            )
+            .child(typing)
+            .into_any_element()
+    } else {
+        typing
+    };
+    // The lines the box keeps free under a short text.
+    let lines = state.look(Part::MinLines);
+    let typing = marked(lines, ink, typing).min_h(z(LINE * min_lines.max(1) as f32));
     let chip = |text: &'static str, path: &'static str| {
         h_flex()
             .gap(z(4.0))
@@ -400,6 +424,8 @@ fn send_hint(ink: &Ink, state: &PreviewState, mod_key: &str) -> AnyElement {
     let words = crate::hotkey_label::text_with_key_icons(&words);
     let tab = if state.shows(Part::QueuedMessage) {
         " · Tab queues"
+    } else if state.shows(Part::TabIndents) {
+        " · Tab indents"
     } else {
         ""
     };
@@ -441,6 +467,12 @@ pub(super) fn transcript_preview(
             .w_full()
             .gap(z(gap))
             .p(z(6.0))
+            .child(block_part(
+                state.look(Part::Summary),
+                22.0,
+                &ink,
+                older_reply(&ink),
+            ))
             .child(your_message(&ink, state))
             .child(work(&ink, state))
             .child(agent_reply(&ink, state))
@@ -453,6 +485,18 @@ pub(super) fn transcript_preview(
         .py(z(12.0))
         .items_center()
         .child(column)
+        .into_any_element()
+}
+
+/// Summary's line for an older reply, shut (native_chat/reply_folds.rs).
+fn older_reply(ink: &Ink) -> AnyElement {
+    h_flex()
+        .size_full()
+        .px(z(4.0))
+        .gap(z(6.0))
+        .items_center()
+        .child(icon("titlebar/chevron-right.svg", 11.0, ink.dim))
+        .child(label("Agent reply", 12.0, ink.muted))
         .into_any_element()
 }
 

@@ -375,10 +375,7 @@ fn persist_held_reports(paths: &crate::paths::GxserverPaths, memory: &mut WatchM
 }
 
 fn has_background_work(session: &Value) -> bool {
-    session
-        .pointer("/runtimeSettings/backgroundWorkDetectedAt")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty())
+    crate::presentation::session_background_work_detected_at(session).is_some()
 }
 
 pub(crate) fn start_lead_runtime(state: Arc<AppState>) {
@@ -1209,5 +1206,35 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 })),
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_background_work_reads_persisted_monitor_marker() {
+        let running = json!({
+            "lifecycleState": "running",
+            "runtimeSettings": {
+                "sessionChatMonitorDetectedAt": "2026-12-29T10:00:00.000Z"
+            }
+        });
+        assert!(has_background_work(&running));
+
+        let stopped = json!({
+            "lifecycleState": "stopped",
+            "runtimeSettings": {
+                "sessionChatMonitorDetectedAt": "2026-12-29T10:00:00.000Z"
+            }
+        });
+        assert!(!has_background_work(&stopped));
+
+        let idle = json!({
+            "lifecycleState": "running",
+            "runtimeSettings": {}
+        });
+        assert!(!has_background_work(&idle));
     }
 }

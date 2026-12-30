@@ -34,6 +34,17 @@ pub(crate) fn open_askers(state: &AppState, project_id: &str, session_id: &str) 
         .unwrap_or_default()
 }
 
+/// Refreshes a remote-backed transcript (OpenCode's mirror on disk) without writing to the
+/// database: for read-only callers such as dry-run imports that do not run [`index_only`] ahead
+/// of [`open_forms`]. Blocking.
+pub(crate) fn refresh_live_transcript(session: &Value) {
+    if resolve_session_chat_transcript_agent(session_chat_agent_for_session(session).as_deref())
+        == Some(SessionChatTranscriptAgent::OpenCode)
+    {
+        let _ = transcript_of(session, true);
+    }
+}
+
 /// Reads the session's transcript once into its resource index, without counting or announcing
 /// anything: the backfill of a thread that is not running. Blocking.
 pub(crate) fn index_only(state: &AppState, project_id: &str, session_id: &str) {
@@ -252,6 +263,10 @@ pub(super) fn refresh_with_session(
     }
     let (open, newly) = leave_out_removed(open, newly, &still_opened);
     let until_value = session.pointer(&format!("/runtimeSettings/{LATER_UNTIL_KEY}"));
+    // Read before `later`, which leaves out what has ended: only an end that is in here is forgotten
+    // below. One that passes meanwhile keeps it until its own refresh, or its question would be put
+    // off with no end.
+    let ended = expired(until_value);
     let later = later_ids(session);
     // CDXC:SessionChat 2026-12-27 WHY:
     // For later on a page the reader had opened, or on a coordinator's thread's page, switched back by itself seconds after the click: opened pages were already out of `open` here and thread pages never are in it, so the mark read as settled and was forgotten. What keeps a mark is that its page still waits (`waiting_ids`, `keep_opened`), not that it is counted. A page just published waits too, before this reading (`deferred_by_grace`) or its thread's index lists it.
@@ -347,7 +362,6 @@ pub(super) fn refresh_with_session(
         // Prune expired snooze timestamps and clear their expired ids from LATER_KEY, even when
         // gxserver restarted after set_later spawned its in-memory timer, so connected clients get
         // a prompt-state frame as soon as the snooze ends.
-        let ended = expired(until_value);
         // A form or page whose snooze just ended is back as a reminder (`REMINDED_KEY`); one no
         // longer waiting, or put off again, stops being one.
         let reminded = session
@@ -405,20 +419,6 @@ pub(super) fn refresh_with_session(
                 retry_needed = true;
             }
         }
-        let expired_until = !ended.is_empty();
-        if expired_until {
-            let _guard = lock_later();
-            let mut next_until = read_until(db, project_id, session_id);
-            let now = now_ms();
-            if let Some(map) = next_until.as_object_mut() {
-                map.retain(|_, at| at.as_i64().is_some_and(|at| at > now));
-            }
-            if write_until(db, project_id, session_id, &next_until).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
-            }
-        }
         let dropped: HashSet<String> = session
             .pointer(&format!("/runtimeSettings/{LATER_KEY}"))
             .and_then(Value::as_array)
@@ -428,11 +428,11 @@ pub(super) fn refresh_with_session(
             .filter(|id| !still.iter().any(|kept| kept == id))
             .map(str::to_string)
             .collect();
-        if !dropped.is_empty() {
-            if forget_later(state, db, project_id, session_id, &dropped).is_ok() {
-                wrote_session = true;
-            } else {
-                retry_needed = true;
+        if !ended.is_empty() || !dropped.is_empty() {
+            match prune_later(state, db, project_id, session_id, &ended, &dropped) {
+                Ok(true) => wrote_session = true,
+                Ok(false) => {}
+                Err(_) => retry_needed = true,
             }
         }
     }

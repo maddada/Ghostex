@@ -206,7 +206,7 @@ pub(super) fn advanced_rows(
         t,
         "allowedClientKeys",
         "Allowed client keys",
-        "Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here.",
+        "Empty lets no device in; paired phones are added by themselves and listed on Your devices. Add a computer that connects with Easy Connect here.",
         row_button(
             t,
             "remote-advanced-keys-toggle",
