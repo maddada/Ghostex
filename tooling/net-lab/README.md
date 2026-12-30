@@ -27,7 +27,7 @@ Times start at the app's first line (a cold start), at the moment the app is in 
 - **drop noticed**: the app says that its connection ended; left out when the connection held or another was ready before it ended.
 - **round trips one after another**: cases 1 and 7 (2 and 7e) differ only in distance, so the time between them says how often the phone waited for an answer before it went on.
 
-Every message must reach the agent exactly once and in order; a run where one did not says so under the table.
+Every message must reach the agent exactly once and in order; a run where one did not says so under the table, also when the app put the text back into the chat box (nobody sends it again there).
 
 ## What differs from a phone
 

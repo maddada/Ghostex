@@ -130,7 +130,7 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useTerminalStore.getState().openChatTab(machine, chat);
     navigation.navigate('Terminal', { sessionKey: app.attachSessionKey(machine.id, chat.sessionId), machineId: machine.id, title: chat.title });
     const { host } = app.acquireRustChatHost({ machine, projectId: chat.projectId, sessionId: chat.sessionId });
-    if (open?.host !== host) traceChatBox(host);
+    if (open?.host !== host) traceChatBox(host, (text) => say('returned', { text }));
     open = { chat, host, marker: marker ?? null };
     host.subscribe(lookAtChat);
     lookAtChat();

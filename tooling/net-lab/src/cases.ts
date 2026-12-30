@@ -28,8 +28,7 @@ async function send(lab: Lab, phone: Phone, sent: string[]): Promise<number | nu
 }
 
 /** The app starts from nothing: the list, then a tap on the chat as soon as the list is there, then a message. */
-async function coldStart(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> {
-  const { title, answer } = lab.change();
+async function coldStart(lab: Lab, phone: Phone, sent: string[], { title, answer } = lab.change()): Promise<Measures> {
   phone.tell('watch', { title });
   phone.tell('start');
   const { at: from } = await phone.event('app.start', 30);
@@ -114,8 +113,10 @@ const startWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone) 
   title,
   route,
   async run(lab, phone, sent) {
+    // Before the trouble: a locked database or a stuck server takes no changes.
+    const change = lab.change();
     await spoil(lab, phone);
-    return coldStart(lab, phone, sent);
+    return coldStart(lab, phone, sent, change);
   },
 });
 
@@ -266,7 +267,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     await Bun.sleep(1500);
     const arrived = lab.computer.received().map(({ text }) => sent.findIndex((one) => text.includes(one))).filter((at) => at >= 0);
     phone.tell('state');
-    const { failures, chat } = await phone.event('state', 10);
+    const { failures } = await phone.event('state', 10);
     if (failures.length > 0) throw new Error(`The app's screens failed: ${failures[0]}`);
     // The folder of a phone that waited in vain is kept.
     done = !Object.values(times).includes(null);
@@ -274,7 +275,7 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
       times,
       phone: basename(phone.folder),
       sentBytes: up - before.sent, receivedBytes: down - before.received, packets: packets - before.packets,
-      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => String(chat?.box ?? '').includes(one)).length },
+      messages: { sent: sent.length, arrived: new Set(arrived).size, inOrder: arrived.every((at, i) => i === 0 || at >= arrived[i - 1]!), twice: arrived.length - new Set(arrived).size, returned: sent.filter((one) => phone.reports.some(({ event, text }) => event === 'returned' && String(text).includes(one))).length },
     };
   } finally {
     await phone.stop();

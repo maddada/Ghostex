@@ -54,14 +54,15 @@ g.fetch = async (input: unknown, options?: RequestInit) => {
   }
 };
 
-/** Also there: what moves a message between the chat box and the conversation. */
-export function traceChatBox(host: any): void {
+/** Also there: what moves a message between the chat box and the conversation; `returned` hears of text that came back unsent. */
+export function traceChatBox(host: any, returned: (text: string) => void): void {
   const box = host.composer;
   for (const name of ['submitted', 'failed', 'received']) {
     const real = box?.[name];
     if (typeof real !== 'function') continue;
     box[name] = (...args: unknown[]) => {
       trace(`chat box: ${name} ${JSON.stringify(args).slice(0, 300)}`);
+      if (name === 'failed') returned(String(args[0]));
       return real.apply(box, args);
     };
   }
