@@ -105,13 +105,19 @@ pub(crate) fn skeleton(p: &SettingsPalette, of: impl IntoElement) -> Div {
         )
 }
 
+/// The width of a name still to come, by its row's place, so a list doesn't look like a table.
+const NAME_WIDTHS: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
+
+/// A quiet bar in place of the name of the row at `index`.
+pub(crate) fn waiting_name(p: &SettingsPalette, index: usize, line_height: f32) -> Div {
+    waiting_bar(p, NAME_WIDTHS[index % NAME_WIDTHS.len()], line_height)
+}
+
 /// A `settings_list_item` with an icon that is still to come: as high as `row`, the real one with
 /// its likely content, with a quiet block for its icon, bars for its name and what stands under it,
-/// and one for its control, each where the real one puts it. The name's width differs from row to
-/// row, so a list of them doesn't look like a table.
+/// and one for its control, each where the real one puts it.
 pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElement) -> Div {
-    const NAMES: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
-    let name = NAMES[index % NAMES.len()];
+    let name = NAME_WIDTHS[index % NAME_WIDTHS.len()];
     let block = || div().flex_shrink_0().bg(hsla(p.foreground_alpha(0.07)));
     div().relative().w_full().child(unseen(row)).child(
         h_flex()

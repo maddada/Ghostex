@@ -5,6 +5,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
+use super::steady::{skeleton, unseen, waiting_name};
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -94,6 +95,16 @@ pub(crate) struct RowSpec {
     /// A click on the issue's yellow i: reopens the warning card it was dismissed from
     /// (fields/row_card.rs).
     pub(crate) issue_press: Option<BoundPress>,
+    /// What of the row an answer still brings.
+    coming: Option<Coming>,
+}
+
+/// What a row waits for ([`RowSpec::coming`], [`RowSpec::coming_row`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Coming {
+    Control,
+    /// Its name too; the number is the row's place in its list.
+    Row(usize),
 }
 
 impl RowSpec {
@@ -139,6 +150,22 @@ impl RowSpec {
     pub(crate) fn dependent(mut self) -> Self {
         self.dependent = true;
         self
+    }
+
+    /// While `coming`, the control given to the row is only its likely one: a skeleton of its size
+    /// stands in its place (fields/steady.rs), nothing can be pressed, and the info icon keeps its
+    /// room, because its text may tell what is chosen.
+    pub(crate) fn coming(mut self, coming: bool) -> Self {
+        self.coming = coming.then_some(Coming::Control);
+        self
+    }
+
+    /// The row at `index` of a list that an answer brings: its name is still to come as well.
+    pub(crate) fn coming_row(index: usize) -> Self {
+        Self {
+            coming: Some(Coming::Row(index)),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn readout(mut self, readout: impl Into<SharedString>) -> Self {
@@ -645,8 +672,10 @@ fn setting_row_bound(
     // Read-only while the main computer is offline: the control is dimmed and the row no longer
     // toggles (fields/primary_line.rs; the store refuses the change too).
     let read_only = from_primary.as_ref().is_some_and(|marker| marker.offline);
-    let toggle = toggle.filter(|_| !read_only);
-    let control = if read_only {
+    let toggle = toggle.filter(|_| !read_only && spec.coming.is_none());
+    let control = if spec.coming.is_some() {
+        skeleton(p, control).into_any_element()
+    } else if read_only {
         div().opacity(0.4).child(control).into_any_element()
     } else {
         control
@@ -666,15 +695,16 @@ fn setting_row_bound(
         .max_w_full()
         // A readout goes under a label it leaves no room.
         .when(spec.readout.is_some(), |line| line.flex_wrap())
-        .child(
-            div()
+        .child(match spec.coming {
+            Some(Coming::Row(index)) => waiting_name(p, index, 18.9),
+            _ => div()
                 .min_w_0()
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
                 .whitespace_normal()
                 .child(label),
-        );
+        });
     if spec.modified
         && let Some(on_reset) = on_reset
     {
@@ -735,7 +765,7 @@ fn setting_row_bound(
         ));
     }
     if let Some(tooltip) = tooltip {
-        label_line = label_line.child(label_action_button(
+        let info = label_action_button(
             p,
             ElementId::Name(format!("{id}-info").into()),
             group.clone(),
@@ -743,7 +773,12 @@ fn setting_row_bound(
             p.muted,
             tooltip,
             spec.always_show_info,
-        ));
+        );
+        label_line = label_line.child(if spec.coming.is_some() {
+            unseen(info)
+        } else {
+            info
+        });
     }
     // CDXC:SettingsSync 2026-12-19 DECISION: User (Live page Q1977, Q1978, "please let's not show the same text 10 times"): a setting that follows the main computer shows a small computer icon beside its label, with "From <main>" in its tooltip, and the page says it once in a banner above (fields/primary_line.rs `followed_banner`). Supersedes the 2026-12-05 decision (Q487) that put a "From <primary>" line under every such row.
     if let Some(marker) = from_primary {
@@ -767,8 +802,11 @@ fn setting_row_bound(
     });
     // Under each other (`wide`) the room is a height, which the text has of itself.
     // 24px: the info icon and its gap.
-    let label_room =
-        LABEL_ROOM.min(ghostex_i18n::tr(&spec.label).chars().count() as f32 * 8.0 + 24.0);
+    let label_length = match spec.coming {
+        Some(Coming::Row(_)) => 16,
+        _ => ghostex_i18n::tr(&spec.label).chars().count(),
+    };
+    let label_room = LABEL_ROOM.min(label_length as f32 * 8.0 + 24.0);
     let room = |extra: f32| (!spec.wide).then_some(px(label_room + extra));
     let text = v_flex()
         .flex_1()
@@ -819,7 +857,9 @@ fn setting_row_bound(
         })
         // CDXC:DesignSystem 2026-12-08: rows with a dropdown, a text field or chips show the same
         // hover wash as switch rows (the UI scale's one hover), so every row lights up alike.
-        .when(!toggles, |row| row.hover(move |this| this.bg(hsla(wash))));
+        .when(!toggles && spec.coming.is_none(), |row| {
+            row.hover(move |this| this.bg(hsla(wash)))
+        });
     if spec.wide {
         row.flex_col()
             .items_stretch()
