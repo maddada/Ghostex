@@ -897,11 +897,12 @@ mod platform {
             let listener = UnixListener::bind(&path_none).unwrap();
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
+                // Stays until the client hangs up, as a compositor does: an answer followed by a
+                // hang-up reads as a lost connection (`Unavailable`).
                 while let Some((obj, opcode, payload)) = read_wl_msg(&mut stream) {
                     if obj == 1 && opcode == 0 {
                         let cb = u32::from_le_bytes(payload[0..4].try_into().unwrap());
                         write_sync_done(&mut stream, cb);
-                        break;
                     }
                 }
             });
