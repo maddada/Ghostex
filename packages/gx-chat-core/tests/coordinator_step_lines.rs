@@ -10,7 +10,19 @@ use std::sync::Arc;
 
 /// 2026-12-23 09:00 UTC.
 const T0: i64 = 1_798_016_400_000;
-const REPORT: &str = "Ghostex thread report: finished its turn.";
+/// As gxserver types it, with the block that names its sender (`coordinators/brief.rs`): without
+/// that block a quiet line folds the row but counts no report.
+const REPORT: &str = "Ghostex thread report: finished its turn. Its final message:
+
+The lake page has its water.
+
+Message from another agent
+Agent: Claude
+Session: Lake page
+Session ID: G1lak
+Agent ID: claude
+Agent Session ID: 00000000-0000-4000-8000-000000000001
+Reply to: S1a:P1a:G1lak";
 
 fn row(id: &str, role: &str, text: &str, at: i64) -> Arc<ChatMessage> {
     Arc::new(
@@ -179,7 +191,10 @@ fn a_line_stays_in_view_between_the_reports_that_fold() {
     let (seen, lines) = quiet(rows, &[(90_000, "**Lake page:** half done.")]);
     assert_eq!(seen, ["asked", "started", "step-line:490000"], "{lines:?}");
     let reports = lines.iter().filter(|line| line.contains("report")).count();
-    assert_eq!(reports, 2, "one before the update, one after: {lines:?}");
+    assert!(
+        reports == 2,
+        "{lines:?}: one report before the update, one after"
+    );
 }
 
 #[test]
