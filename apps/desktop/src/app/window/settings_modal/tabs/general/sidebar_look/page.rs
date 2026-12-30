@@ -13,7 +13,7 @@ use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
     select_field, settings_note_row, settings_section, toggle_field_with,
 };
-use super::super::super::super::page::{PageBlock, PinnedPreview};
+use super::super::super::super::page::{PageBlock, PinnedPreview, preview_with_caption};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
@@ -24,7 +24,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 
@@ -804,13 +804,9 @@ fn preview_column(
             )
             .into_any_element()
     };
-    v_flex()
-        .flex_shrink_0()
+    preview_with_caption(preview(&g.p, &state, height, cx), caption)
         .w(px(WIDTH))
         .max_w_full()
-        .gap(px(10.0))
-        .child(preview(&g.p, &state, height, cx))
-        .child(div().px(px(4.0)).child(caption))
         .into_any_element()
 }
 
@@ -857,7 +853,7 @@ pub(in super::super) fn sections(
         if f32::from(size.height) >= PINNED_FROM {
             page.pinned = Some(PinnedPreview::Top(preview));
         } else {
-            blocks.push(PageBlock::plain(preview));
+            blocks.push(PageBlock::plain(div().flex_shrink_0().child(preview)));
         }
     }
     blocks.extend(
