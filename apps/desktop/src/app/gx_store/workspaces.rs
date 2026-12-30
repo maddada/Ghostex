@@ -462,7 +462,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the project",
                         &message,
@@ -494,7 +494,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the machine",
                         &message,
@@ -531,7 +531,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't move the project",
                         &message,
@@ -607,7 +607,7 @@ impl GhostexGpuiApp {
                     .map(str::to_string),
                 Err(message) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.dispatch_gpui_workspace_action_toast(
+                        this.dispatch_gpui_sidebar_toast(
                             "error",
                             "Couldn't create the workspace",
                             &message,
@@ -627,7 +627,7 @@ impl GhostexGpuiApp {
                 .await;
                 if let Err(message) = moved {
                     let _ = this.update(cx, |this, cx| {
-                        this.dispatch_gpui_workspace_action_toast(
+                        this.dispatch_gpui_sidebar_toast(
                             "error",
                             "Couldn't move the project",
                             &message,
