@@ -2,8 +2,11 @@
 //! Ways to connect. The Tailscale steps show one line about SSH, "SSH access is on", or "SSH access
 //! is off" with a link that highlights that group's row.
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::settings_icon;
+use super::super::super::fields::{settings_icon, skeleton, waiting_bar};
+use super::super::super::store::SettingsStore;
 use super::RemoteTab;
+use super::paired_devices::{COMPUTERS, PHONES};
+use super::server_links::LINKED;
 use super::style::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -15,6 +18,10 @@ use std::time::Duration;
 
 /// How long the SSH access row stays highlighted after a setup step's link brought you to it.
 pub(super) const SSH_HIGHLIGHT: Duration = Duration::from_millis(2000);
+
+/// SSH access is off and the row has its steps under it, for their skeleton
+/// (`SettingsStore::skeleton_rows`).
+pub(super) const SSH_OFF: &str = "ways to connect/SSH is off";
 
 /// SSH access's state at the row's right end.
 fn state(t: &RemoteTokens, mark: AnyElement, text: &'static str) -> AnyElement {
@@ -37,7 +44,7 @@ pub(super) fn computer_name(tab: &RemoteTab) -> String {
         .unwrap_or_else(crate::host_name::local_computer_name)
 }
 
-/// SSH access: "On", "Checking…", or off with Turn on SSH access and the by-hand steps under it.
+/// SSH access: "On", or off with Turn on SSH access and the by-hand steps under it.
 pub(super) fn ssh_row(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
@@ -48,17 +55,13 @@ pub(super) fn ssh_row(
     let highlighted = tab
         .ssh_highlight
         .is_some_and(|since| since.elapsed() < SSH_HIGHLIGHT);
+    let on = || {
+        let mark = settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success);
+        state(t, mark.into_any_element(), "On")
+    };
     let value = match ssh {
-        None => state(
-            t,
-            spinner("current-machine-ssh-checking", 14.0, t.muted, 900),
-            "Checking\u{2026}",
-        ),
-        Some(true) => state(
-            t,
-            settings_icon(ICON_CIRCLE_CHECK_FILLED, 14.0, t.success).into_any_element(),
-            "On",
-        ),
+        None => skeleton(&t.p, on()).into_any_element(),
+        Some(true) => on(),
         Some(false) => state(
             t,
             settings_icon(ICON_ALERT, 14.0, t.warn).into_any_element(),
@@ -72,17 +75,20 @@ pub(super) fn ssh_row(
         "Lets your phone and other computers sign in to this computer. Easy Connect and Tailscale need it.",
         value,
     );
-    let turn_on = (ssh == Some(false)).then(|| {
-        inset(super::ssh_row::ssh_access_row(
-            tab,
-            t,
-            "current-machine-ssh",
-            "",
-            "",
-            true,
-            window,
-            cx,
-        ))
+    let off = match ssh {
+        Some(on) => !on,
+        None => {
+            let store = tab.store.read(cx);
+            store.skeleton_rows(SSH_OFF, off_by_guess(store)) > 0
+        }
+    };
+    let turn_on = off.then(|| {
+        let ways = super::ssh_row::ways_to_turn_on(tab, t, "current-machine-ssh", window, cx);
+        inset(if ssh.is_none() {
+            skeleton(&t.p, ways).into_any_element()
+        } else {
+            ways
+        })
     });
     v_flex()
         .id("remote-current-machine-ssh")
@@ -94,6 +100,13 @@ pub(super) fn ssh_row(
         .child(row)
         .children(turn_on)
         .into_any_element()
+}
+
+/// The guess while nobody looked yet, which nothing keeps: SSH is off on a new computer, and on where
+/// a device already comes in.
+fn off_by_guess(store: &SettingsStore) -> usize {
+    let nobody = |list: &&str| store.known_rows(list).is_none_or(|rows| rows == 0);
+    usize::from([PHONES, COMPUTERS, LINKED].iter().all(nobody))
 }
 
 /// The setup steps' SSH line: "SSH access is on", or "SSH access is off" with a link to its row.
@@ -113,15 +126,7 @@ pub(super) fn ssh_status_line(
         .line_height(px(18.57))
         .text_color(hsla(t.muted));
     let Some(enabled) = tab.access.as_ref().map(|access| access.ssh.enabled) else {
-        return line
-            .child(spinner(
-                SharedString::from(format!("{id}-checking")),
-                14.0,
-                t.muted,
-                900,
-            ))
-            .child(ghostex_i18n::tr("Checking SSH access…"))
-            .into_any_element();
+        return waiting_bar(&t.p, 150.0, 18.57).into_any_element();
     };
     if enabled {
         return line
@@ -138,7 +143,7 @@ pub(super) fn ssh_status_line(
                 .cursor_pointer()
                 .text_color(hsla(link_color))
                 .underline()
-                .child("turn it on")
+                .child(ghostex_i18n::tr("turn it on"))
                 .on_click(cx.listener(|tab: &mut RemoteTab, _, _window, cx| {
                     tab.show_current_machine_ssh(cx);
                 })),

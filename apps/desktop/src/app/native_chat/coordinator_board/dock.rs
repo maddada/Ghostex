@@ -1,6 +1,7 @@
 //! The board as a list beside the chat: its place, header, groups and rows.
 
 use super::*;
+use ghostex_gx_chat_core::extras::work_panel::{self, AGENT_FOLD};
 
 impl NativeChatView {
     /// The docked board is on screen (its pill reads as pressed).
@@ -34,8 +35,14 @@ impl NativeChatView {
             && fits
             && (self.board_value().is_some() || self.awaits_first_document())
             && self.maximized_window.is_none();
+        if !docked {
+            // Its edge is not drawn any more, so nothing would hear the end of a drag.
+            self.board.width_drag = None;
+        }
         if self.board.docked != docked {
             self.board.docked = docked;
+            // The Inbox goes to the other place, where no pointer holds it yet (inbox_hold.rs).
+            self.board.inbox_hold = None;
             self.list.remeasure();
             // As for Session details (`sync_session_details`): only the user's own opening and
             // closing slides.
@@ -51,7 +58,7 @@ impl NativeChatView {
         }
         let frame = self.board.motion.sample(
             docked,
-            BOARD_WIDTH * p.scale,
+            self.board_width() * p.scale,
             0.0,
             cx.reduce_motion(),
             web_time::Instant::now(),
@@ -79,11 +86,11 @@ impl NativeChatView {
         self.board.dock_drawn_width = if frame.animating {
             frame.extent.max(0.0)
         } else {
-            BOARD_WIDTH * s
+            self.board_width() * s
         };
         let column = div()
             .flex_shrink_0()
-            .w(px(BOARD_WIDTH * s))
+            .w(px(self.board_width() * s))
             .h_full()
             .min_h_0()
             .child(gpui::AnyView::from(self.board_dock_host.clone()))
@@ -113,8 +120,44 @@ impl NativeChatView {
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let s = p.scale;
+        // The Inbox comes first (work_cards/panel_inbox.rs), then the groups it does not list.
+        let inbox = !board_has_title_row(board);
+        let list_empty = !inbox || self.panel_inbox_empty();
+        let sections = (inbox && !list_empty).then(|| self.panel_inbox(&p, cx));
+        let groups_empty = docked_groups_empty(board);
+        let opened = self.board.dock_opened.clone();
+        let painted = self.board.panel_bounds.clone();
+        let list = div()
+            .id("chat-coordinator-board-dock-list")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.board.scroll)
+            .on_scroll(move |_, _, _| opened.scrolled_by_hand())
+            .pb(px(10.0 * s))
+            .opacity(frame.opening_content_opacity() * frame.closing_content_opacity())
+            .children(sections)
+            .when(!list_empty && !groups_empty, |list| {
+                list.child(
+                    div()
+                        .flex_shrink_0()
+                        .h(px(1.0))
+                        .mx(px(10.0 * s))
+                        .my(px(6.0 * s))
+                        .bg(p.border),
+                )
+            })
+            .child(div().px(px(10.0 * s)).child(self.board_groups(
+                board,
+                BoardPlace::Docked,
+                &self.board.scroll,
+                &p,
+                cx,
+            )))
+            .child(self.board.dock_opened.content_end(&self.board.scroll));
         div()
             .id("chat-coordinator-board-dock")
+            .relative()
             .role(gpui::Role::Group)
             .aria_label(self.board_title())
             .size_full()
@@ -123,6 +166,20 @@ impl NativeChatView {
             .flex_col()
             .border_l_1()
             .border_color(p.border)
+            .when_some(
+                (self.board.inbox_focus_handle.as_ref()).filter(|_| self.inbox_in_panel()),
+                |column, handle| column.track_focus(handle),
+            )
+            // The column stands beside the chat's own element, whose keys (`composer_key_down`) never
+            // hear the ones pressed in here.
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let on_rows = (this.board.inbox_focus_handle.as_ref())
+                    .is_some_and(|handle| handle.is_focused(window));
+                if on_rows && this.inbox_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .when_some(crate::app::helpers::art_reading_wash(), |column, wash| {
                 column.bg(wash)
             })
@@ -137,23 +194,28 @@ impl NativeChatView {
                     .children(self.board_header(board, BoardPlace::Docked, &p, cx)),
             )
             .child(
+                // While the pointer is on the list its Inbox rows hold their places (inbox_hold.rs).
                 div()
-                    .id("chat-coordinator-board-dock-list")
+                    .id("chat-coordinator-board-dock-hold")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.board.scroll)
-                    .px(px(10.0 * s))
-                    .pb(px(10.0 * s))
-                    .opacity(frame.opening_content_opacity() * frame.closing_content_opacity())
-                    .child(self.board_groups(
-                        board,
-                        BoardPlace::Docked,
-                        &self.board.scroll,
-                        &p,
-                        cx,
-                    )),
+                    .when(inbox, |hold| {
+                        hold.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if !*hovered || this.inbox_in_panel() {
+                                this.hold_inbox(*hovered, cx);
+                            }
+                        }))
+                    })
+                    .child(list)
+                    .children(inbox.then(|| self.panel_inbox_new_pill(&p, cx)).flatten()),
             )
+            .child(
+                gpui::canvas(move |bounds, _, _| painted.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .child(self.board_width_edge(&p, cx))
             .into_any_element()
     }
 
@@ -164,6 +226,7 @@ impl NativeChatView {
         let pane = f32::from(self.bounds.get().size.height) / scale;
         let height = board_height_with(
             board,
+            self.effective_board_group_open(AGENT_FOLD, &board["agentFold"]),
             |row| self.enrich_board_dock(row).0,
             |id, group| {
                 let (rows, _, more, _) = self.effective_board_group_rows(id, group);
@@ -217,7 +280,8 @@ impl NativeChatView {
     /// The board's top: the Work panel's top row (its Topic, and the × at the right end, with List
     /// View before it in the columns), and "Nothing open" (holding the list's view switch) when no
     /// group shows. Only an older gxserver's "Board", which no header button names, keeps its
-    /// title row with the switch and the close button.
+    /// title row with the switch and the close button. The docked panel's top row is its Inbox's
+    /// too: its name, its buttons, and the view switch (work_cards/panel_inbox.rs).
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:
     /// User: "please add a close button top right here" (the Work panel and Session details), and
@@ -236,7 +300,12 @@ impl NativeChatView {
         let s = p.scale;
         if !board_has_title_row(board) {
             let columns = place == BoardPlace::Columns;
+            let docked = place == BoardPlace::Docked;
             let mut trailing = Vec::new();
+            if docked {
+                trailing.extend(self.panel_inbox_buttons(p, cx));
+                trailing.push(self.board_view_switch(place, p, cx));
+            }
             if columns {
                 trailing.push(self.board_list_view_button(p, cx));
             }
@@ -246,8 +315,14 @@ impl NativeChatView {
                 cx,
                 move |this, _, cx| this.close_work_panel_from_x(place, cx),
             ));
-            let topic = self.work_topic_row(board, trailing, p, cx);
-            let nothing_open = board_groups_empty(board).then(|| {
+            let label = docked.then(|| self.panel_inbox_label(p));
+            let topic = self.work_topic_row(board, label, trailing, p, cx);
+            let empty = if docked {
+                self.panel_inbox_empty() && docked_groups_empty(board)
+            } else {
+                board_groups_empty(board)
+            };
+            let nothing_open = empty.then(|| {
                 div()
                     .flex_shrink_0()
                     .h(px(GROUP_HEIGHT * s))
@@ -264,7 +339,7 @@ impl NativeChatView {
                             .text_color(p.card_muted)
                             .child("Nothing open"),
                     )
-                    .when(!columns, |line| {
+                    .when(place == BoardPlace::Floating, |line| {
                         line.child(self.board_view_switch(place, p, cx))
                     })
             });
@@ -362,7 +437,7 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .child(row)
-                .children(self.work_topic_row(board, Vec::new(), p, cx))
+                .children(self.work_topic_row(board, None, Vec::new(), p, cx))
                 .into_any_element(),
         )
     }
@@ -423,6 +498,8 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let columns = place == BoardPlace::Columns;
+        // A narrow docked panel's top row has room for the icon alone (width.rs).
+        let worded = place != BoardPlace::Docked || self.board_width() >= 350.0;
         let (switch_label, switch_icon, switch_to) = if columns {
             (
                 "Show as a list beside the chat",
@@ -464,7 +541,9 @@ impl NativeChatView {
                     .size(px(13.0 * s))
                     .text_color(p.muted),
             )
-            .child(if columns { "List" } else { "Columns" })
+            .when(worded, |switch| {
+                switch.child(if columns { "List" } else { "Columns" })
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.switch_board_view(switch_to, window, cx);
@@ -472,8 +551,10 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    /// Every group: its line (a click folds it), its rows and its "N more". `place`'s view switch
-    /// ends the first line when the board has no title row (`board_header`).
+    /// Every group: its line (a click folds it), its rows and its "N more", the ones the user has
+    /// no part in under one fold at the end (gx-chat-core `work_panel::AGENT_FOLD`, with the user's
+    /// decision). The docked panel leaves out what its Inbox lists. In the floating card the view
+    /// switch ends the first line (`board_header`).
     fn board_groups(
         &self,
         board: &Value,
@@ -483,13 +564,23 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let docked = place == BoardPlace::Docked;
         let mut switch =
-            (!board_has_title_row(board)).then(|| self.board_view_switch(place, p, cx));
+            (!docked && !board_has_title_row(board)).then(|| self.board_view_switch(place, p, cx));
+        let fold = &board["agentFold"];
+        let dragging = cx.has_active_drag();
+        let fold_open = dragging || self.effective_board_group_open(AGENT_FOLD, fold);
+        let mut fold_drawn = false;
+        let board_width = if docked {
+            self.board_width()
+        } else {
+            BOARD_WIDTH
+        };
         let mut list = div().flex().flex_col().w_full().min_w_0();
         // While a card is dragged, the groups it can land in show even when empty (an empty group
         // is otherwise left out: the 2026-11-05 decision in the core).
         let mut groups = std::borrow::Cow::Borrowed(board_rows(board, "groups"));
-        if cx.has_active_drag() {
+        if dragging {
             for (index, (id, title)) in DROP_GROUPS.iter().enumerate() {
                 if groups.iter().any(|group| group["id"] == *id) {
                     continue;
@@ -511,7 +602,21 @@ impl NativeChatView {
         }
         for group in groups.iter() {
             let id = text(group, "id");
-            let open = self.effective_board_group_open(&id, group);
+            // Still a place to drop a card on.
+            let in_inbox = docked && group["inInbox"] == true;
+            if in_inbox && !dragging {
+                continue;
+            }
+            let folded_away = fold.is_object() && work_panel::in_agent_fold(&id);
+            if folded_away {
+                if !std::mem::replace(&mut fold_drawn, true) {
+                    list = list.child(self.agent_fold_line(fold, fold_open, switch.take(), p, cx));
+                }
+                if !fold_open {
+                    continue;
+                }
+            }
+            let open = !in_inbox && self.effective_board_group_open(&id, group);
             let count = group["count"].as_u64().unwrap_or(0);
             let (icon, color) = group_look(&id);
             let icon_color: gpui::Hsla = color.map_or(p.muted, |color| rgb(color).into());
@@ -530,10 +635,16 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .rounded(px(10.0 * s))
+                .when(folded_away, |section| section.ml(px(FOLD_INDENT * s)))
                 .when_some(group_focus, |section, focus| {
                     section
-                        .child(scroll_into_view(scroll.clone(), focus.tries.clone(), s))
-                        .child(group_blink_outline(&id, focus.seq, p, s))
+                        .child(scroll_into_view(
+                            scroll.clone(),
+                            focus.tries.clone(),
+                            0.0,
+                            s,
+                        ))
+                        .child(group_blink_outline(&id, focus.seq, GROUP_BLINK_ROOM, p, s))
                 })
                 .drag_over::<BoardCardDrag>(move |style, _, _, _| style.bg(drop_fill))
                 .on_drop(cx.listener(move |this, drag: &BoardCardDrag, _, cx| {
@@ -593,8 +704,13 @@ impl NativeChatView {
                 .pb(px(CARD_GAP * s));
             // The docked column's and the floating card's width, less the list's and the card's
             // padding.
-            let inner = BOARD_WIDTH - 2.0 * 10.0 - 2.0 * CARD_PAD - 2.0 - BADGE_ROOM;
-            let (shown_rows, from, more, not_shown) = self.effective_board_group_rows(&id, group);
+            let indent = if folded_away { FOLD_INDENT } else { 0.0 };
+            let inner = board_width - 2.0 * 10.0 - 2.0 * CARD_PAD - 2.0 - BADGE_ROOM - indent;
+            let (shown_rows, from, more, not_shown) = if in_inbox {
+                (&[][..], "rows", String::new(), 0)
+            } else {
+                self.effective_board_group_rows(&id, group)
+            };
             for at in 0..shown_rows.len() {
                 let row = BoardRow::new(&self.snapshot, &id, from, at);
                 cards = cards.child(self.board_card_in_view(row, inner, scroll, p, cx));
@@ -611,7 +727,7 @@ impl NativeChatView {
                         .flex()
                         .items_center()
                         .gap(px(6.0 * s))
-                        .pl(px(12.0 * s))
+                        .pl(px((12.0 + indent) * s))
                         .text_size(px(CHIP_SIZE * s))
                         .text_color(p.card_muted)
                         .chat_cursor_pointer()
@@ -631,6 +747,63 @@ impl NativeChatView {
             }
         }
         list.into_any_element()
+    }
+
+    /// The line of the fold at the end of the list: its name and how much is in it.
+    fn agent_fold_line(
+        &self,
+        fold: &Value,
+        open: bool,
+        switch: Option<AnyElement>,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let core_open = fold["open"] == true;
+        let count = fold["count"].as_u64().unwrap_or(0);
+        let label = text(fold, "label");
+        div()
+            .id("chat-board-agent-fold")
+            .role(gpui::Role::Button)
+            .aria_label(format!("{label}, {count}"))
+            .aria_expanded(open)
+            .flex_shrink_0()
+            .h(px(GROUP_HEIGHT * s))
+            .flex()
+            .items_center()
+            .gap(px(8.0 * s))
+            .px(px(4.0 * s))
+            .rounded(px(6.0 * s))
+            .text_size(px(TITLE_SIZE * s))
+            .chat_cursor_pointer()
+            .hover(|style| style.bg(p.foreground.opacity(0.04)))
+            .child(
+                svg()
+                    .path(if open {
+                        "titlebar/chevron-down.svg"
+                    } else {
+                        "titlebar/chevron-right.svg"
+                    })
+                    .size(px(11.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .child(
+                svg()
+                    .path("titlebar/robot.svg")
+                    .size(px(13.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.muted),
+            )
+            .child(div().text_color(p.card_muted).child(label))
+            .child(div().text_color(p.card_muted).child(count.to_string()))
+            .when_some(switch, |line, switch| {
+                line.child(div().flex_1()).child(switch)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_optimistic_board_group(AGENT_FOLD, core_open, cx);
+            }))
+            .into_any_element()
     }
 
     /// One link chip: its icon in the link's colour (a PR's by its checks, then its state), its

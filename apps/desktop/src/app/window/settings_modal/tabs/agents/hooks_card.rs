@@ -11,7 +11,7 @@ use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, MenuRow, RowSpec, SettingsDialogSpec, dialog_footer, reset_key,
     select_field, setting_row, settings_button, settings_button_sized, settings_dialog,
-    settings_section,
+    settings_section, skeleton, unseen,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_setting};
@@ -164,19 +164,19 @@ impl AgentsTab {
                     } else {
                         error = Some(message);
                     }
-                    "Ghostex could not check this.".to_string()
+                    Some("Ghostex could not check this.".to_string())
                 }
-                Some(_) if remote && on_hooks.is_empty() => ghostex_i18n::tr_args(
+                Some(_) if remote && on_hooks.is_empty() => Some(ghostex_i18n::tr_args(
                     "No agent that needs a helper for this is installed on {computer}.",
                     &[("computer", &self.cli_machine_label().to_string())],
-                ),
+                )),
                 Some(_) if on_hooks.is_empty() => {
-                    "The agents you use need nothing for this.".to_string()
+                    Some("The agents you use need nothing for this.".to_string())
                 }
-                Some(_) if missing.is_empty() => "Ready".to_string(),
+                Some(_) if missing.is_empty() => Some("Ready".to_string()),
                 Some(_) => {
                     let names = helper_names(&missing);
-                    if missing.len() == 1 {
+                    Some(if missing.len() == 1 {
                         ghostex_i18n::tr_args(
                             "{names} needs a small helper for this.",
                             &[("names", &names)],
@@ -186,10 +186,9 @@ impl AgentsTab {
                             "{names} need a small helper for this.",
                             &[("names", &names)],
                         )
-                    }
+                    })
                 }
-                None if loading => "Checking…".to_string(),
-                None => "Not checked yet.".to_string(),
+                None => None,
             };
             let loading_reason: SharedString = "Hook status is being checked.".into();
             // CDXC:Settings 2026-10-10 DECISION:
@@ -198,7 +197,10 @@ impl AgentsTab {
                 && status
                     .as_ref()
                     .is_none_or(|status| status.error_message.is_some() || !missing.is_empty());
-            let install = needs_install.then(|| {
+            // Its room stays when the card was drawn before it could say whether it is needed.
+            let unknown = status.is_none() && (remote || !on_hooks.is_empty());
+            let keeps_room = self.install_keeps_room(unknown);
+            let install = (needs_install || keeps_room).then(|| {
                 let install_ids = on_hooks.clone();
                 settings_button_sized(
                     p,
@@ -215,6 +217,15 @@ impl AgentsTab {
                     },
                     cx,
                 )
+            });
+            let install = install.map(|install| {
+                if unknown {
+                    skeleton(p, install).into_any_element()
+                } else if needs_install {
+                    install
+                } else {
+                    unseen(install)
+                }
             });
             let mut menu = vec![
                 MenuRow::action("Check again", |page: &mut Self, cx| {
@@ -250,12 +261,13 @@ impl AgentsTab {
                 );
             }
             let more = self.render_more_menu(p, "hooks", "More", menu, cx);
-            let mut spec = RowSpec::new(PICK_UP_LABEL)
-                .description(PICK_UP_DETAIL)
-                .hint(summary);
-            if let Some(error) = error {
-                spec = spec.hint(error);
-            }
+            let spec = RowSpec::new(PICK_UP_LABEL).description(PICK_UP_DETAIL);
+            let spec = match (error, summary) {
+                (Some(error), _) => spec.hint(error),
+                (None, Some(summary)) => spec.hint(summary),
+                // It is asked for whenever the page opens without it.
+                (None, None) => spec.hint_coming("Ready"),
+            };
             rows.push(setting_row(
                 p,
                 "agentResumeHooks",
@@ -301,7 +313,7 @@ impl AgentsTab {
         let card = NoticeCard::new(
             "agents-hooks-older-remote",
             "titlebar/download.svg",
-            format!("Update Ghostex on {machine}"),
+            ghostex_i18n::tr_args("Update Ghostex on {computer}", &[("computer", &machine)]),
         )
         .body("It needs a newer Ghostex to set hooks from here.");
         crate::app::remote_conn::app_update::with_remote_update_action(

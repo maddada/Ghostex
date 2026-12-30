@@ -84,7 +84,7 @@ impl GhostexGpuiApp {
                 if let (Err(error), Some(press)) = (&result, &press) {
                     this.gx_store_take_back_session_press(press, cx);
                     super::sidebar_lifecycle::log_failed_call(path, error);
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         press.failure_title,
                         press.failure_description,

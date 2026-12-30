@@ -273,9 +273,9 @@ pub(crate) fn macos_product_version() -> Option<String> {
     }
 }
 
-/// The major part of `macos_product_version` (27 for 27.3).
-pub(crate) fn macos_major() -> Option<u32> {
-    macos_product_version()?.split('.').next()?.parse().ok()
+/// `macos_product_version` for the names of this Mac's privacy rows.
+pub(crate) fn macos_version() -> Option<ghostex_gx_protocol::remote_screen::MacosVersion> {
+    ghostex_gx_protocol::remote_screen::MacosVersion::parse(&macos_product_version()?)
 }
 
 /// Keep the screen from locking (Settings > Power & Sleep > Power, `keepAwakeScreenUnlocked`): the

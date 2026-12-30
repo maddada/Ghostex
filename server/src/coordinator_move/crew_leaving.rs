@@ -18,7 +18,7 @@ use super::crew::{Job, Stopped, CAME_WITH_KEY, STAYS_KEY};
 use super::ledger::{self, Move, Place};
 use super::parcel::{self, Parcel};
 use super::{durable, internal, leaving, now_ms, refuse, Key, Result};
-use crate::accounts::launch::{bound_account, BoundAccount};
+use crate::accounts::launch::{bound_account, is_kept_apart, BoundAccount};
 use crate::agents::object_field;
 use crate::coordinators::{self, Allowed};
 use crate::domain::DomainRepository;
@@ -118,6 +118,9 @@ fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -
     }
     if let Some(reason) = switch::keeps_its_agent(db, session) {
         return Some(plain(reason));
+    }
+    if is_kept_apart(db, session).unwrap_or(true) {
+        return Some("its account keeps its chats apart".to_string());
     }
     if crate::gbots::chat_of(session).is_some() {
         return Some("it is a GBot's chat".to_string());

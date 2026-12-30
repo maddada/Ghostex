@@ -621,3 +621,23 @@ fn crew_look_with_days_only_returns_recent_and_running_workers() {
     assert_eq!(ids(Some(14)), expected_all);
     assert_eq!(ids(None), expected_all);
 }
+
+#[test]
+fn a_worker_whose_account_keeps_its_chats_apart_stays() {
+    let shop = Shop::new();
+    let mut runtime = session(&shop.old, &shop.worker)["runtimeSettings"].clone();
+    runtime["accountId"] = json!("claude-work");
+    DomainRepository::new(&shop.old.db(), shop.old.id())
+        .update_session(&params(json!({
+            "projectId": shop.worker.0, "sessionId": shop.worker.1, "runtimeSettings": runtime,
+        })))
+        .expect("noted");
+    assert_eq!(shop.stays(), "");
+    coordinators::write_metadata(
+        &shop.old.db(),
+        "agents.accounts.apart.v1",
+        &json!(["claude-work"]),
+    )
+    .expect("kept apart");
+    assert_eq!(shop.stays(), "its account keeps its chats apart");
+}

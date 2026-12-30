@@ -306,6 +306,7 @@ pub(super) fn deliver(
         } else if !text.is_empty() || !images.is_empty() {
             let waits = Waits {
                 paused: message["paused"] == true,
+                comes_back: message["comesBack"] == true,
                 unsure: message["unsure"] == true,
             };
             let paths = Some(&state.paths);
@@ -339,6 +340,8 @@ fn from_the_old_one(db: &Connection, move_id: &str, key: &Key) -> Result<bool> {
 /// Why a message that came along isn't sent by itself.
 struct Waits {
     paused: bool,
+    /// What the user was writing when a tapped answer took its place in the chat box.
+    comes_back: bool,
     /// Nobody knows whether the agent took it (joined_chat/handed_over.rs).
     unsure: bool,
 }
@@ -361,8 +364,11 @@ fn put_in_queue(
     let prompt = crate::session_chat_queue::append_prompt(
         paths, db, project_id, session_id, text, false, images, None, None,
     )?;
-    if waits.paused {
+    if waits.paused || waits.comes_back {
         crate::session_chat_queue::set_prompt_paused(db, project_id, session_id, &prompt.id, true)?;
+    }
+    if waits.comes_back {
+        crate::session_chat_queue::set_prompt_comes_back(db, &prompt.id)?;
     }
     Ok(prompt.id)
 }
@@ -655,6 +661,7 @@ pub(super) fn put_chat_in(
         let paths = for_good.then_some(&state.paths);
         let waits = Waits {
             paused: message.paused,
+            comes_back: message.comes_back,
             unsure: message.unsure,
         };
         let put = put_in_queue(paths, db, &row.key, &message.text, &pictures, waits)?;

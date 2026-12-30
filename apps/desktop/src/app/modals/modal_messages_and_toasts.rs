@@ -66,9 +66,8 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        // A native GPUI modal has no toast layer, and the React host's toast
-        // dies with its window; after a native modal closes, its outcome goes
-        // to the bottom-center app toast window instead of being dropped.
+        // The React host's toast dies with its window; what a native modal did goes to the app's
+        // toasts, which Settings draws itself while it is open (window/toast/placement.rs).
         // The onboarding draws app toasts in its own toast, above its buttons
         // (`GpuiOnboardingWindow::receive_app_toast`).
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
@@ -106,12 +105,128 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
-        let id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        self.raise_gpui_workspace_action_toast(None, level, title, description, cx);
+    }
+
+    /// A workspace toast that takes the place of the one on the screen that says `words` already.
+    pub(crate) fn dispatch_gpui_workspace_action_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut shown = self.app_toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_workspace_action_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_workspace_action_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", self.app_toast_id_counter)
+        });
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id,
                 copy_text: None,
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    /// A sidebar-related toast shown floating above the bottom of the sidebar, or beside the rail
+    /// while the sidebar is hidden (CDXC:AppModal 2026-12-30 DECISION, Q3861-Q3865).
+    pub(crate) fn dispatch_gpui_sidebar_toast(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.raise_gpui_sidebar_toast(None, level, title, description, cx);
+    }
+
+    /// A sidebar toast that takes the place of the one on the screen that says `words` already.
+    pub(crate) fn dispatch_gpui_sidebar_toast_once(
+        &mut self,
+        words: &str,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut shown = self.app_toasts.iter();
+        let same =
+            shown.find(|toast| toast.title == words || toast.description.as_deref() == Some(words));
+        let id = same.map(|toast| toast.id.clone());
+        self.raise_gpui_sidebar_toast(id, level, title, description, cx);
+    }
+
+    fn raise_gpui_sidebar_toast(
+        &mut self,
+        id: Option<String>,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let id = id.unwrap_or_else(|| {
+            self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+            format!("gpui-app-toast-{}", self.app_toast_id_counter)
+        });
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: None,
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    /// A sidebar toast whose plain description is what the user reads, with raw error details
+    /// behind Copy details (routes to notice modal when `details` is non-empty, sidebar toast
+    /// otherwise).
+    pub(crate) fn dispatch_gpui_sidebar_toast_with_details(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        details: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+        let id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: (!details.trim().is_empty()).then(|| details.to_string()),
                 level: GpuiAppToastLevel::from_raw(Some(level)),
                 title: title.to_string(),
                 description: (!description.is_empty()).then(|| description.to_string()),
@@ -171,9 +286,40 @@ impl GhostexGpuiApp {
         self.upsert_gpui_app_toast(toast, cx);
     }
 
+    /// Sidebar-originated bridge toast, shown above the bottom of the sidebar.
+    pub(crate) fn receive_gpui_sidebar_toast_bridge_message(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+        let generated_id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        let Some(toast) = gpui_app_toast_from_bridge_message(message, generated_id) else {
+            return;
+        };
+        self.upsert_gpui_sidebar_toast(toast, cx);
+    }
+
     pub(crate) fn upsert_gpui_app_toast(
         &mut self,
+        toast: GpuiAppToast,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast_inner(toast, false, cx);
+    }
+
+    pub(crate) fn upsert_gpui_sidebar_toast(
+        &mut self,
+        toast: GpuiAppToast,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast_inner(toast, true, cx);
+    }
+
+    fn upsert_gpui_app_toast_inner(
+        &mut self,
         mut toast: GpuiAppToast,
+        sidebar: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         toast.description =
@@ -185,6 +331,11 @@ impl GhostexGpuiApp {
         let Some(mut toast) = gpui_app_toast_without_repeats(&self.app_toasts, toast) else {
             return;
         };
+        if sidebar {
+            self.sidebar_toast_ids.insert(toast.id.clone());
+        } else {
+            self.sidebar_toast_ids.remove(&toast.id);
+        }
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =
@@ -197,8 +348,28 @@ impl GhostexGpuiApp {
             *existing = toast;
         } else {
             self.app_toasts.push(toast);
-            while self.app_toasts.len() > GPUI_APP_TOAST_MAX_VISIBLE {
-                self.app_toasts.remove(0);
+        }
+        let max_visible = if sidebar {
+            GPUI_SIDEBAR_TOAST_MAX_VISIBLE
+        } else {
+            GPUI_APP_TOAST_MAX_VISIBLE
+        };
+        while self
+            .app_toasts
+            .iter()
+            .filter(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
+            .count()
+            > max_visible
+        {
+            if let Some(oldest) = self
+                .app_toasts
+                .iter()
+                .position(|item| self.sidebar_toast_ids.contains(&item.id) == sidebar)
+            {
+                let removed = self.app_toasts.remove(oldest);
+                self.sidebar_toast_ids.remove(&removed.id);
+            } else {
+                break;
             }
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
@@ -367,7 +538,7 @@ impl GhostexGpuiApp {
             },
             serde_json::json!({ "level": level, "title": title }),
         );
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 copy_text: None,
                 id: GPUI_GXSERVER_DAEMON_TOAST_ID.to_string(),
@@ -412,6 +583,8 @@ impl GhostexGpuiApp {
             serde_json::json!({ "pid": std::process::id() }),
         );
         self.islands_name_unused_drafts(cx);
+        #[cfg(not(ghostex_web))]
+        self.save_open_reading_for_restart(cx);
         self.flush_shell_layout_state();
         self.stop_gpui_keep_awake_runtime();
         self.source_code_server_runtime.stop();

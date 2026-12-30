@@ -24,6 +24,7 @@ use super::persistence;
 use super::placement::{self, Screen};
 use super::platform;
 use crate::GhostexGpuiApp;
+use crate::app::window::screen_points;
 
 /// How long the pointer may be off a slid-out docked button before it tucks back.
 const DOCK_CLOSE_DELAY: Duration = Duration::from_millis(350);
@@ -101,7 +102,7 @@ impl GhostexGpuiApp {
         let spot = saved
             .placements
             .get(&screen.key)
-            .copied()
+            .map(|spot| spot.times(screen_points::kept_on(Some(&screen.key)).kept()))
             .unwrap_or_else(|| placement::default_placement(&screen));
         Some((screen, spot))
     }
@@ -161,6 +162,9 @@ impl GhostexGpuiApp {
                     // Without this macOS rounds the window's own corners, which turned the narrow
                     // docked tab into a pointed lens.
                     crate::app::window::popup_frame::strip_gpui_popup_window_frame(window);
+                    // Hyprland is told which window it is by this (usable_areas.rs `OwnWindow`).
+                    #[cfg(target_os = "linux")]
+                    window.set_window_title(platform::BUTTON_TITLE);
                     cx.new(|cx| CaptureIconView {
                         _observe: match observed.upgrade() {
                             Some(app) => cx.observe(&app, |_, _, cx| cx.notify()),
@@ -219,29 +223,62 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The app's zoom is `by` times what it was, with the button or the prompt box open.
+    /// The app's zoom is `by` times what it was, with the button, the prompt box or an area picture
+    /// open.
     pub(crate) fn zoom_ghostex_capture(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(area) = self.ghostex_capture.area.as_mut() {
+            area.zoom(by);
+        }
         if let Some(prompt) = self.ghostex_capture.prompt.window.as_mut() {
             // It keeps its place and size, as every window with a frame of its own.
             prompt.scale *= by;
             prompt.frame = prompt.frame.map(|side| side / by);
         }
+        let dragged = self.ghostex_capture_icon_is_dragged();
+        if let Some(press) = self.ghostex_capture.press.as_mut() {
+            press.pointer = press.pointer.map(|side| side / by);
+            press.icon_origin = press.icon_origin.map(|side| side / by);
+        }
         if let Some(icon) = self.ghostex_capture.icon.as_mut() {
             icon.scale *= by;
-            // The same numbers are another place now.
+            // The same numbers are another place now. A button in the user's hand keeps its own:
+            // dragged to a monitor with another scale, which changes the app's, it was let go at
+            // 0, 0 and tucked itself into the corner of the first monitor.
+            icon.frame = if dragged {
+                icon.frame.map(|side| side / by)
+            } else {
+                gpui::Bounds::default()
+            };
+            self.sync_ghostex_capture_icon(cx);
+        }
+    }
+
+    /// Puts the button where it belongs after a monitor came or went. Hyprland moves a window off a
+    /// monitor that goes away without a word to the app, and this one ended up past the edge of the
+    /// monitor that was left, until the next start.
+    #[cfg(target_os = "linux")]
+    pub(super) fn replace_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
+        if self.ghostex_capture_icon_is_dragged() {
+            // It gets its place when it is let go.
+            return;
+        }
+        if let Some(icon) = self.ghostex_capture.icon.as_mut() {
+            // It isn't there any more.
             icon.frame = gpui::Bounds::default();
             self.sync_ghostex_capture_icon(cx);
         }
     }
 
-    /// Moves or resizes the button to where its state says it belongs.
-    pub(super) fn sync_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
-        if self
-            .ghostex_capture
+    fn ghostex_capture_icon_is_dragged(&self) -> bool {
+        self.ghostex_capture
             .press
             .as_ref()
             .is_some_and(|press| press.dragging)
-        {
+    }
+
+    /// Moves or resizes the button to where its state says it belongs.
+    pub(super) fn sync_ghostex_capture_icon(&mut self, cx: &mut Context<Self>) {
+        if self.ghostex_capture_icon_is_dragged() {
             return;
         }
         let Some((layout, frame)) = self.ghostex_capture_icon_target(cx) else {
@@ -351,7 +388,8 @@ impl GhostexGpuiApp {
         let spot = placement::placement_for(&screen, icon_now, dock);
         let saved = &mut self.ghostex_capture.saved;
         saved.display = Some(screen.key.clone());
-        saved.placements.insert(screen.key.clone(), spot);
+        let own = screen_points::kept_on(Some(&screen.key)).to_keep();
+        saved.placements.insert(screen.key.clone(), spot.times(own));
         persistence::save(saved);
         self.ghostex_capture.hovered = dock.is_some();
         self.sync_ghostex_capture_icon(cx);

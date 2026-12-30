@@ -19,12 +19,7 @@ pub(super) fn dock_row_opens_directly(row: &Value) -> bool {
 impl NativeChatView {
     /// The bar's "to review" count: opens the Inbox with Review unfolded.
     pub(super) fn open_inbox_at_review(&mut self, cx: &mut Context<Self>) {
-        if self.effective_dock_hidden() {
-            self.set_optimistic_dock_hidden(false, cx);
-        }
-        if self.board.dock_folded_for_room {
-            self.board.dock_peeked = true;
-        }
+        self.show_inbox(cx);
         let folded = self.snapshot["workDock"]["statuses"]["sections"]
             .as_array()
             .into_iter()
@@ -37,7 +32,7 @@ impl NativeChatView {
                 cx,
             );
         }
-        self.notify_composer(cx);
+        self.notify_inbox(cx);
     }
 
     /// The blocked chip's click.
@@ -52,14 +47,9 @@ impl NativeChatView {
     /// you and in progress chips still do that.
     pub(super) fn open_inbox_at_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dock = self.snapshot["workDock"].clone();
-        if self.effective_dock_hidden() {
-            self.set_optimistic_dock_hidden(false, cx);
-        }
-        if self.board.dock_folded_for_room {
-            self.board.dock_peeked = true;
-        }
+        self.show_inbox(cx);
         let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
-        let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
+        let limit = self.inbox_ping_limit();
         let blocked: Vec<usize> = rows
             .iter()
             .enumerate()
@@ -77,22 +67,17 @@ impl NativeChatView {
                 }
             }
             [first, ..] => {
-                // A row past the first `limit` sits in the "Show N more" fold, the list's child
-                // at `limit`: open the fold and scroll to its top.
-                let child = if *first >= limit {
+                // A row past the first `limit` sits in the "Show N more" fold.
+                if *first >= limit {
                     self.expanded
                         .insert(super::work_cards::DOCK_ALL_ROWS.to_string());
-                    limit
-                } else {
-                    *first
-                };
-                self.board.dock_scroll.scroll_to_top_of_item(child);
+                }
                 let handle = self
                     .board
                     .inbox_focus_handle
                     .get_or_insert_with(|| cx.focus_handle())
                     .clone();
-                self.board.inbox_focus = Some(*first);
+                self.set_inbox_focus(*first);
                 handle.focus(window, cx);
             }
         }

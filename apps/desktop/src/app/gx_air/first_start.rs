@@ -43,7 +43,7 @@ impl GhostexGpuiApp {
     /// Gx Air was just picked. With a project on any computer there is nothing to start with.
     pub(super) fn gx_air_first_start(&mut self, cx: &mut Context<Self>) {
         let read = self.gx_store.core.presentation();
-        let empty = self.gx_air.sidebar.list.all().next().is_none();
+        let empty = self.gx_air.sidebar.list.projects().next().is_none();
         if read.loaded(&MachineId::Local).is_some() && empty {
             self.open_gx_air_first_start(cx);
         }

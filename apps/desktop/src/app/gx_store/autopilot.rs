@@ -34,7 +34,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't change Autopilot for this project",
                         &message,

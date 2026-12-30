@@ -17,7 +17,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, icon, qr_code, settings_button_sized, settings_dialog_surface,
-    settings_icon, settings_icon_button,
+    settings_icon, settings_icon_button, skeleton, unseen,
 };
 use super::style::*;
 use super::{PathCard, RemoteTab};
@@ -56,7 +56,7 @@ pub(super) fn qr_meta(t: &RemoteTokens) -> gpui::Div {
 }
 
 /// `.settings-remote-qr-pending`: the dashed tile shown until a code exists.
-pub(super) fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement {
+fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement {
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -71,20 +71,18 @@ pub(super) fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> 
         .bg(hsla(t.card(0.40)))
         .child(
             div()
+                .w_full()
                 .text_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(t.muted))
-                .child(message),
+                .child(crate::app::window::native_modal_kit::tr_text(message)),
         )
         .into_any_element()
 }
 
 /// Side of the placeholder tile in the Connect a phone panel.
-pub(super) const QR_PLACEHOLDER_SIZE: f32 = 132.0;
+const QR_PLACEHOLDER_SIZE: f32 = 132.0;
 /// Side of the real QR in the Show QR dialog: the old 250px grown 20% three times, or less when
 /// the window is too short for it and the rest of the sheet.
 const QR_PREVIEW_SIZE: f32 = 432.0;
@@ -202,6 +200,8 @@ fn pairing_text(tab: &RemoteTab, card: PathCard) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+const COPY_AS_TEXT: &str = "Copy as text";
+
 /// Copy as text: copies `card`'s bare code and reads Copied with a check for a moment.
 fn copy_text_button(
     tab: &RemoteTab,
@@ -219,7 +219,7 @@ fn copy_text_button(
         match (copied, card) {
             (true, _) => "Copied",
             (false, PathCard::EasyConnect) => "Copy Easy Connect code",
-            (false, PathCard::Tailscale) => "Copy as text",
+            (false, PathCard::Tailscale) => COPY_AS_TEXT,
         },
         Some(if copied {
             ICON_CIRCLE_CHECK_FILLED
@@ -256,6 +256,52 @@ pub(super) fn hidden_qr(
         .gap(px(8.0))
         .child(qr_placeholder(t, id, card, cx))
         .children(copy)
+        .into_any_element()
+}
+
+/// Copy as text, only for its size.
+fn copy_button_to_come(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    settings_button_sized(
+        &t.p,
+        "remote-copy-text-room",
+        COPY_AS_TEXT,
+        Some(ICON_COPY),
+        ButtonVariant::Outline,
+        ButtonSize::Sm,
+        false,
+        None,
+        |_: &mut RemoteTab, _window, _cx| {},
+        cx,
+    )
+}
+
+/// [`hidden_qr`]'s place until the code is there, with the room of the button under it.
+pub(super) fn pending_qr(
+    t: &RemoteTokens,
+    message: &'static str,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let copy = copy_button_to_come(t, cx);
+    v_flex()
+        .flex_shrink_0()
+        .min_w(px(QR_PLACEHOLDER_SIZE))
+        .items_center()
+        .gap(px(8.0))
+        .child(qr_pending(t, QR_PLACEHOLDER_SIZE, message))
+        .child(unseen(copy))
+        .into_any_element()
+}
+
+/// [`hidden_qr`]'s place while whether there is a code isn't known: the tile and the button, both
+/// still to come.
+pub(super) fn coming_qr(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    v_flex()
+        .flex_shrink_0()
+        .min_w(px(QR_PLACEHOLDER_SIZE))
+        .items_center()
+        .gap(px(8.0))
+        .child(skeleton(&t.p, div().size(px(QR_PLACEHOLDER_SIZE))))
+        .child(skeleton(&t.p, copy_button_to_come(t, cx)))
         .into_any_element()
 }
 
@@ -355,17 +401,10 @@ pub(super) fn qr_preview_dialog(
                 .w_full()
                 .text_size(px(14.0))
                 .line_height(px(20.0))
-                .whitespace_nowrap()
                 .text_color(hsla(colors.muted))
                 .child(rich_text(
-                    colors.foreground,
-                    &[
-                        ("On your phone, open Ghostex → ", Emph::Plain),
-                        ("Connect your computer", Emph::Em),
-                        (" → ", Emph::Plain),
-                        ("Scan code", Emph::Em),
-                        (".", Emph::Plain),
-                    ],
+                    ghostex_i18n::tr("On your phone, open Ghostex → {connect} → {scan}."),
+                    &[("connect", "Connect your computer"), ("scan", "Scan code")],
                 )),
         )
         .child(

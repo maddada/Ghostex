@@ -23,16 +23,17 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use ghostex_gx_core::pending_actions::{
-    PENDING_ACTION_AUTO_ATTEMPTS, PENDING_WAIT_COPY_GRACE_MS, PENDING_WAIT_QUIET_MS, PendingAction,
-    PendingActionKind, PendingActionOutcome, PendingWait, page_action_kind, page_change_note,
-    pending_action_call_outcome, pending_action_hold, pending_action_outcome,
-    pending_action_retry_delay_ms, pending_action_row, pending_action_try_timeout_ms,
+    PENDING_WAIT_COPY_GRACE_MS, PENDING_WAIT_QUIET_MS, PendingAction, PendingActionKind,
+    PendingActionOutcome, PendingWait, page_action_kind, page_change_note,
+    pending_action_call_outcome, pending_action_hold, pending_action_not_through,
+    pending_action_outcome, pending_action_row, pending_action_try_timeout_ms,
     pending_action_undo_title, pending_action_wait_ms, without_pictures,
 };
 use gpui::{App, AsyncApp, Entity, Global, Task, WeakEntity};
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
+use crate::app::element::CefSurface;
 use crate::app::gx_store::{
     PageAsk, RecordStore, gx_rpc, remove_record, scan_record_raw, write_record,
 };
@@ -98,7 +99,10 @@ impl Global for PendingActions {}
 
 enum PageActionPhase<'a> {
     Pending,
-    Settled,
+    /// gxserver has it. `left_open`: some of the page's questions still wait for the reader.
+    Settled {
+        left_open: bool,
+    },
     Failed(&'a str),
 }
 
@@ -145,6 +149,62 @@ pub(crate) fn in_flight_page_actions(chat_machine_id: &str, cx: &App) -> Vec<Val
         })
         .filter_map(|queued| pending_chat_action(&queued.action, page_id_of(&queued.action)?, 0))
         .collect()
+}
+
+#[cfg(not(ghostex_web))]
+fn action_closes_page(action: &PendingAction, page_id: &str, machine_id: Option<&str>) -> bool {
+    // One that shows a failure and is still tried keeps its answers in the queue.
+    if action.failure.is_some() && !action.still_tried {
+        return false;
+    }
+    let closes = matches!(
+        action.kind,
+        PendingActionKind::PageSend
+            | PendingActionKind::PageArchive
+            | PendingActionKind::PageChange
+            | PendingActionKind::PageDismiss
+            | PendingActionKind::PageSnooze
+    );
+    if !closes {
+        return false;
+    }
+    let Some(action_page_id) = action
+        .id
+        .rsplit('\u{1f}')
+        .next()
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let target_machine = machine_id.unwrap_or(ghostex_gx_core::LOCAL_MACHINE_ID);
+    action_page_id.eq_ignore_ascii_case(page_id)
+        && machine_matches(action.machine_id.as_deref(), target_machine)
+}
+
+/// Whether a Live page's answers or close action (Send, Archive, Ask for changes, Dismiss, Snooze)
+/// are currently waiting in the in-memory pending actions queue (including during the Unsend
+/// window or while a remote computer is offline).
+#[cfg(not(ghostex_web))]
+pub(crate) fn page_answers_wait(page_id: &str, machine_id: Option<&str>, cx: &App) -> bool {
+    let Some(queue) = cx.try_global::<PendingActions>() else {
+        return false;
+    };
+    queue
+        .queued
+        .iter()
+        .any(|queued| action_closes_page(&queued.action, page_id, machine_id))
+}
+
+/// Same check against the persisted `pendingActions` store on disk, used during startup restore
+/// before `attach()` finishes loading the queue asynchronously.
+#[cfg(not(ghostex_web))]
+pub(crate) fn page_answers_wait_on_disk(page_id: &str, machine_id: Option<&str>) -> bool {
+    scan_record_raw(STORE, KEY_PREFIX, now_ms())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, raw)| serde_json::from_str::<PendingAction>(&raw).ok())
+        .filter(|action| !action.needs_a_new_click())
+        .any(|action| action_closes_page(&action, page_id, machine_id))
 }
 
 /// What an open chat hears when a page's action is queued. `undo_ms` is how long it can be taken
@@ -197,7 +257,9 @@ pub(crate) fn enqueue_page_menu_call(
         created_at_ms: now_ms(),
         attempts: 0,
         failure: None,
+        still_tried: false,
         waits: None,
+        draft: None,
     };
     let undo = action.clone();
     enqueue(action, cx);
@@ -286,6 +348,44 @@ pub(crate) fn is_page_hand_off(message: &Value) -> bool {
     matches!(message["type"].as_str(), Some("submit" | "change"))
 }
 
+/// How old a hand-over may be when the app reads it. The page waits a little longer for the app's
+/// word and then sends for itself (theme.rs `HAND_OFF_WAIT_MS`), so one read too late is left to it.
+const HAND_OFF_MAX_AGE_MS: i64 = 3_000;
+
+/// Whether the page still waits for the app to take `message`. One from a page that doesn't wait
+/// (an older gxserver's) names no time.
+pub(crate) fn is_hand_off_in_time(message: &Value) -> bool {
+    message["at"]
+        .as_i64()
+        .is_none_or(|at| now_ms() - at <= HAND_OFF_MAX_AGE_MS)
+}
+
+/// Tells the page whether the app took what it handed over (`message`). A page that was not told
+/// it is taken sends it itself, so what the app doesn't take is never lost.
+pub(crate) fn answer_hand_off(
+    surface: Option<&Entity<CefSurface>>,
+    message: &Value,
+    took: bool,
+    cx: &mut App,
+) {
+    if !took {
+        crate::support_logs::append_always(
+            crate::support_logs::GpuiSupportLog::AppModal,
+            "gpui.livePage.handOffNotTaken",
+            json!({ "type": message["type"], "path": message["path"], "at": message["at"] }),
+        );
+    }
+    let (Some(surface), Some(reply)) = (surface, message["reply"].as_str()) else {
+        return;
+    };
+    let detail = json!({ "reply": reply, "took": took });
+    surface.update(cx, |surface, _| {
+        surface.execute_app_owned_script(&format!(
+            "window.dispatchEvent(new CustomEvent('ghostexHostTook',{{detail:{detail}}}))"
+        ))
+    });
+}
+
 /// Queues a Live page's Send / Seen / Archive, or its request for a change, into the
 /// pending actions queue and notifies every open chat view on that computer in the same turn.
 /// `message` is the page's hand-off (`is_page_hand_off`) and `body` what it would post.
@@ -341,7 +441,9 @@ pub(crate) fn enqueue_live_page_hand_off(
         created_at_ms: now_ms(),
         attempts: 0,
         failure: None,
+        still_tried: false,
         waits,
+        draft: message["draft"].as_str().map(str::to_string),
     };
     enqueue_from(action, Some(from), cx);
     show_undo(cx);
@@ -509,7 +611,7 @@ fn keep_copy(action: &PendingAction, cx: &mut App) {
         return;
     };
     cx.background_executor()
-        .spawn(async move { post(&url, &hold.to_string(), Duration::from_secs(10)) })
+        .spawn(async move { post_as_page(&url, &hold.to_string(), Duration::from_secs(10)) })
         .detach();
 }
 
@@ -561,7 +663,12 @@ fn drop_copy(action: PendingAction, show: Option<Rc<dyn Fn(&mut App)>>, cx: &mut
                 if status.is_some() {
                     if answer["sent"] == true {
                         cx.update(|cx| {
-                            notify_chats_for_page_action(&action, PageActionPhase::Settled, cx);
+                            // Cards left open by an earlier Send do not keep a page that is changed now.
+                            let settled = PageActionPhase::Settled {
+                                left_open: action.kind != PendingActionKind::PageChange
+                                    && answer["leftOpen"] == true,
+                            };
+                            notify_chats_for_page_action(&action, settled, cx);
                             too_late(cx);
                         });
                     }
@@ -600,7 +707,7 @@ fn drop_failed_changes(page_id: &str, machine_id: Option<&str>, cx: &mut App) {
     }
 }
 
-fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
+pub(crate) fn tell_inbox_page_asked(page_id: &str, ask: PageAsk, cx: &mut App) {
     let apps = cx
         .try_global::<PendingActions>()
         .map(|queue| queue.apps.clone())
@@ -680,7 +787,9 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
             PageAsk::Waits
         }
         PageActionPhase::Pending => PageAsk::OnItsWay,
-        PageActionPhase::Settled => PageAsk::Taken,
+        // Some of its questions still wait for the reader, so it stays in the Inbox with those.
+        PageActionPhase::Settled { left_open: true } => PageAsk::NotSent,
+        PageActionPhase::Settled { left_open: false } => PageAsk::Taken,
         PageActionPhase::Failed(_) => PageAsk::NotSent,
     };
     tell_inbox_page_asked(page_id, ask, cx);
@@ -729,13 +838,14 @@ fn notify_chats_for_page_action(action: &PendingAction, phase: PageActionPhase<'
                 };
                 pending_chat_action(action, page_id, undo_ms).unwrap_or_default()
             }
-            PageActionPhase::Settled if change => {
+            PageActionPhase::Settled { .. } if change => {
                 json!({ "type": "pageChangeSettled", "pageId": page_id })
             }
-            PageActionPhase::Settled => json!({
+            PageActionPhase::Settled { left_open } => json!({
                 "type": "pageSubmitSettled",
                 "pageId": page_id,
                 "seenOnly": seen_only,
+                "leftOpen": left_open,
             }),
             PageActionPhase::Failed(err) => {
                 let report_error = if toast_target == Some(chat.entity_id()) {
@@ -857,8 +967,10 @@ pub(crate) fn attach(app: WeakEntity<GhostexGpuiApp>, cx: &mut App) {
                     continue;
                 }
                 if action.failure.is_none() {
-                    start.push(action.id.clone());
                     notify_pending.push(action.clone());
+                }
+                if action.failure.is_none() || action.still_tried {
+                    start.push(action.id.clone());
                 }
                 queue.queued.push(Queued {
                     action,
@@ -910,11 +1022,12 @@ fn enqueue_from(action: PendingAction, from: Option<PageSentFrom>, cx: &mut App)
     let queue = cx.default_global::<PendingActions>();
     let id = action.id.clone();
     // Deduplicate double-clicks / double-hotkeys while an identical action is already in flight.
-    if queue
-        .queued
-        .iter()
-        .any(|queued| queued.action.id == id && queued.action.failure.is_none())
-    {
+    // Other answers for the same page are the reader's newer ones and take its place.
+    if queue.queued.iter().any(|queued| {
+        queued.action.id == id
+            && queued.action.failure.is_none()
+            && queued.action.body == action.body
+    }) {
         return;
     }
     queue.queued.retain(|queued| queued.action.id != id);
@@ -944,6 +1057,7 @@ fn run_command(command: PendingActionCommand, cx: &mut App) {
                     return;
                 };
                 queued.action.failure = None;
+                queued.action.still_tried = false;
                 queued.action.attempts = 0;
                 Some(queued.action.clone())
             }) else {
@@ -1036,10 +1150,19 @@ async fn keep(action: &PendingAction, generation: u64, cx: &mut AsyncApp) {
     let Ok(mut raw) = serde_json::to_string(action) else {
         return;
     };
-    // Counted as client storage does, twice over. The words are kept whatever the pictures weigh.
-    if raw.len() as i64 * 2 > STORE.max_entry_bytes
+    // Counted as client storage does, twice over. The words are kept whatever the draft and the
+    // pictures weigh.
+    let too_large = |raw: &str| raw.len() as i64 * 2 > STORE.max_entry_bytes;
+    let mut action = action.clone();
+    if too_large(&raw)
+        && action.draft.take().is_some()
+        && let Ok(words) = serde_json::to_string(&action)
+    {
+        raw = words;
+    }
+    if too_large(&raw)
         && let Some(words) =
-            without_pictures(action).and_then(|action| serde_json::to_string(&action).ok())
+            without_pictures(&action).and_then(|action| serde_json::to_string(&action).ok())
     {
         raw = words;
     }
@@ -1106,23 +1229,27 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
         }) else {
             return;
         };
+        let mut left_open = false;
         let outcome = match address {
             Err(reason) => PendingActionOutcome::TryAgain(reason),
             Ok(_) if action.kind.is_gxserver_call() => call(&action, cx).await,
             Ok(url) => {
                 let body = action.body.clone();
                 let timeout = Duration::from_millis(pending_action_try_timeout_ms(&action));
-                let (status, error, unchanged) = cx
+                let (status, answer) = cx
                     .background_executor()
-                    .spawn(async move { post(&url, &body, timeout) })
+                    .spawn(async move { post_as_page(&url, &body, timeout) })
                     .await;
-                if unchanged {
+                left_open = answer["leftOpen"] == true;
+                // A page whose answer was taken back was sent again as it was: its agent was told
+                // nothing.
+                if answer["unchanged"] == true {
                     cx.update(|cx| tell_nothing_changed(&action, cx));
                 }
-                pending_action_outcome(action.kind, status, error.as_deref())
+                pending_action_outcome(action.kind, status, answer["error"].as_str())
             }
         };
-        let wait = cx.update(|cx| settle(&id, outcome, cx));
+        let wait = cx.update(|cx| settle(&id, outcome, left_open, cx));
         let Some(wait) = wait else {
             return;
         };
@@ -1131,39 +1258,56 @@ async fn try_until_settled(id: String, cx: &mut AsyncApp) {
 }
 
 /// Applies one try's outcome; the wait before the next try, or `None` when the tries are over.
-fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Duration> {
+fn settle(
+    id: &str,
+    outcome: PendingActionOutcome,
+    left_open: bool,
+    cx: &mut App,
+) -> Option<Duration> {
     let queue = cx.global_mut::<PendingActions>();
     let index = queue
         .queued
         .iter()
         .position(|queued| queued.action.id == id)?;
-    let failed = match outcome {
+    let shown = queue.queued[index].action.failure.clone();
+    let (failed, wait) = match outcome {
         PendingActionOutcome::Done => {
             let done_action = queue.queued.remove(index).action;
-            notify_chats_for_page_action(&done_action, PageActionPhase::Settled, cx);
+            let settled = PageActionPhase::Settled { left_open };
+            notify_chats_for_page_action(&done_action, settled, cx);
             forget(id.to_string(), cx);
             publish(cx);
             return None;
         }
         PendingActionOutcome::TryAgain(reason) => {
             let action = &mut queue.queued[index].action;
-            action.attempts += 1;
-            if action.attempts < PENDING_ACTION_AUTO_ATTEMPTS {
-                return Some(Duration::from_millis(pending_action_retry_delay_ms(
-                    action.attempts,
-                )));
+            let wait = pending_action_not_through(action, reason).map(Duration::from_millis);
+            match action
+                .failure
+                .clone()
+                .filter(|failed| shown.as_ref() != Some(failed))
+            {
+                Some(failed) => (failed, wait),
+                // Nothing new to say: it is not shown as failed yet, or for this very reason.
+                None => return wait,
             }
-            reason
         }
         PendingActionOutcome::Failed(reason) => {
-            queue.queued[index].action.attempts += 1;
-            reason
+            let action = &mut queue.queued[index].action;
+            action.attempts += 1;
+            action.still_tried = false;
+            action.failure = Some(reason.clone());
+            (reason, None)
         }
     };
-    let action = &mut queue.queued[index].action;
-    action.failure = Some(failed.clone());
-    let action = action.clone();
-    notify_chats_for_page_action(&action, PageActionPhase::Failed(&failed), cx);
+    let action = queue.queued[index].action.clone();
+    // One still tried says so once, also when the reason changes (busy, then not reached).
+    if shown.is_none() || wait.is_none() {
+        notify_chats_for_page_action(&action, PageActionPhase::Failed(&failed), cx);
+    }
+    if wait.is_none() {
+        bring_page_back(&action, &failed, cx);
+    }
     if action.kind == PendingActionKind::ShareLink {
         crate::app::window::share_link_popover::share_link_failed(&action.id, &failed, cx);
     }
@@ -1171,7 +1315,48 @@ fn settle(id: &str, outcome: PendingActionOutcome, cx: &mut App) -> Option<Durat
     cx.spawn(async move |cx| keep(&action, generation, cx).await)
         .detach();
     publish(cx);
-    None
+    wait
+}
+
+/// A page whose answers were refused for good comes back where it was sent from, with every pick
+/// and word still in it, and says why; Send sends it again. Catch up and the Inbox show its card
+/// again themselves (`PageActionPhase::Failed`).
+fn bring_page_back(action: &PendingAction, reason: &str, cx: &mut App) {
+    let Some(PageSentFrom::Page(open)) = queued_from(&action.id, cx) else {
+        return;
+    };
+    if action.kind != PendingActionKind::PageSend {
+        return;
+    }
+    let draft = action.draft.clone().and_then(|draft| {
+        let (page, _) = action.url.rsplit_once('/')?;
+        let url = format!("{page}/draft");
+        let address = address_now(
+            &PendingAction {
+                url,
+                ..action.clone()
+            },
+            cx,
+        )
+        .ok()?;
+        Some((address, draft))
+    });
+    let said = format!("Not sent. {reason}");
+    let page_id = page_id_of(action).unwrap_or_default().to_string();
+    cx.spawn(async move |cx| {
+        if let Some((address, draft)) = draft {
+            cx.background_executor()
+                .spawn(async move { post_as_page(&address, &draft, Duration::from_secs(10)) })
+                .await;
+        }
+        cx.update(|cx| {
+            open(cx);
+            if let Some(app) = first_app(cx) {
+                app.update(cx, |app, cx| app.say_on_open_page(page_id, said, cx));
+            }
+        });
+    })
+    .detach();
 }
 
 /// The remote computer's current tunnel to its gxserver, asked of any window that knows it.
@@ -1258,15 +1443,8 @@ pub(crate) fn first_app(cx: &App) -> Option<Entity<GhostexGpuiApp>> {
         .find_map(WeakEntity::upgrade)
 }
 
-/// Posts `body` to `url` as the page itself does (plain text); the status, `None` when gxserver
-/// was not reached, the answer's `error` text, and whether it says that a page whose answer was
-/// taken back was sent again as it was (`unchanged`), so its agent was told nothing.
-fn post(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Option<String>, bool) {
-    let (status, answer) = post_as_page(url, body, timeout);
-    let error = answer["error"].as_str().map(str::to_string);
-    (status, error, answer["unchanged"] == true)
-}
-
+/// Posts `body` to `url` as the page itself does (plain text): the status, `None` when gxserver
+/// was not reached, and its answer.
 fn post_as_page(url: &str, body: &str, timeout: Duration) -> (Option<u16>, Value) {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -1324,4 +1502,74 @@ fn publish(cx: &mut App) {
             app.update(cx, |_, cx| cx.notify());
         }
     });
+}
+
+#[cfg(all(test, not(ghostex_web)))]
+mod tests {
+    use super::*;
+
+    fn sample_action(
+        id: &str,
+        kind: PendingActionKind,
+        machine_id: Option<&str>,
+        failure: Option<&str>,
+    ) -> PendingAction {
+        PendingAction {
+            id: id.to_string(),
+            kind,
+            subject: "Review".to_string(),
+            machine_id: machine_id.map(str::to_string),
+            url: "http://127.0.0.1:58744/visual/abc/answers".to_string(),
+            body: "{}".to_string(),
+            created_at_ms: 1,
+            attempts: 0,
+            failure: failure.map(str::to_string),
+            waits: None,
+            still_tried: false,
+            draft: None,
+        }
+    }
+
+    #[test]
+    fn action_closes_page_matches_pending_page_actions_and_ignores_others() {
+        let send_local = sample_action(
+            "page\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::PageSend,
+            None,
+            None,
+        );
+        assert!(action_closes_page(&send_local, "0123ABCD", None));
+        assert!(action_closes_page(&send_local, "0123abcd", Some("local")));
+        assert!(!action_closes_page(&send_local, "0123abcd", Some("mac16")));
+        assert!(!action_closes_page(&send_local, "deadbeef", None));
+
+        let dismiss_remote = sample_action(
+            "pageMenu\u{1f}mac16\u{1f}0123abcd",
+            PendingActionKind::PageDismiss,
+            Some("mac16"),
+            None,
+        );
+        assert!(action_closes_page(
+            &dismiss_remote,
+            "0123abcd",
+            Some("mac16")
+        ));
+        assert!(!action_closes_page(&dismiss_remote, "0123abcd", None));
+
+        let failed = sample_action(
+            "page\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::PageSend,
+            None,
+            Some("offline"),
+        );
+        assert!(!action_closes_page(&failed, "0123abcd", None));
+
+        let share = sample_action(
+            "share\u{1f}local\u{1f}0123abcd",
+            PendingActionKind::ShareLink,
+            None,
+            None,
+        );
+        assert!(!action_closes_page(&share, "0123abcd", None));
+    }
 }

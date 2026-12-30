@@ -902,6 +902,8 @@ fn thread_account_choice(
     let icon = agents::text(agent_row, "icon");
     let provider = match icon {
         "claude" | "codex" => Some(icon),
+        // Only with several accounts is there one to choose.
+        "grok" | "grok-build" => (agent_row["grokAccounts"] == true).then_some("grok"),
         _ => super::usage_room::provider_of(agent_id).filter(|p| matches!(*p, "claude" | "codex")),
     };
     let Some(provider) = provider else {
@@ -910,10 +912,10 @@ fn thread_account_choice(
     if agent_row["usesOwnLogin"] == true {
         return Ok(Choice::Nothing);
     }
-    let label = if provider == "claude" {
-        "Claude"
-    } else {
-        "Codex"
+    let label = match provider {
+        "claude" => "Claude",
+        "grok" => "Grok Build",
+        _ => "Codex",
     };
     if let Some((coordinator_project, coordinator_session)) = coordinator {
         let params = json!({

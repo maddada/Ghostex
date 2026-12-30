@@ -1,7 +1,7 @@
 //! Clears away what a forced `cswap switch` keeps of the login it replaces.
 //!
 //! CDXC:Security 2026-12-29 WHY:
-//! `cswap switch --force` keeps the default login it replaces in `credentials/.unclaimed-*.enc` for good: base64 in an owner-only file, on macOS too, where the login and the connector sign-ins in it were only in the Keychain before. A sign-in can be cancelled or cut off between the switch and the cleanup, so what is about to be replaced is noted first, without a key. The file goes right after the switch; a note that is still there says that somebody else has to look. Only a file made since the note that holds the very sign-in it names is deleted: any other can be the only copy of a login.
+//! `cswap switch --force` keeps the default login it replaces in `credentials/.unclaimed-*.enc` for good: base64 in an owner-only file, on macOS too, where the login and the connector sign-ins in it were only in the Keychain before. A sign-in can be cancelled or cut off between the switch and the cleanup, so what is about to be replaced is noted first, without a key. The file goes right after the switch; a note that is still there says that somebody else has to look. Only a file made since the note that holds the very sign-in it names (or an empty signed-out login when `sign_in` is `None`) is deleted: any other can be the only copy of a login.
 
 use std::{
     path::{Path, PathBuf},
@@ -10,7 +10,12 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{claude_resets, default_login::output_within, helpers, restore, restore::SignIn};
+use super::{
+    claude_resets,
+    default_login::{output_within, status_within},
+    helpers, restore,
+    restore::SignIn,
+};
 use crate::platform::process::{run_bounded_ending_with_this_process, Keep, RunLimits};
 
 /// How long a forced switch may take.
@@ -20,7 +25,8 @@ const SWITCH_TIMEOUT: Duration = Duration::from_secs(60);
 pub(super) struct Note {
     #[serde(skip)]
     file: PathBuf,
-    sign_in: SignIn,
+    /// `Some` when replacing a live sign-in; `None` when replacing a signed-out/empty own login.
+    sign_in: Option<SignIn>,
     noted_at: i64,
     /// The process that makes the switch.
     pid: u32,
@@ -28,7 +34,7 @@ pub(super) struct Note {
 
 impl Note {
     /// To be written before the switch. `None` when it can't be: then nothing may be replaced.
-    pub(super) fn write(sign_in: SignIn) -> Option<Self> {
+    pub(super) fn write(sign_in: Option<SignIn>) -> Option<Self> {
         let note = Self {
             file: folder().join(format!("{}.json", uuid::Uuid::new_v4())),
             sign_in,
@@ -42,7 +48,8 @@ impl Note {
 
     /// Runs the switch, which must not outlive this process: its file would come after the cleanup.
     /// Cancel ends the sign-in's process group (setup.rs), so off Windows the switch stays in it.
-    pub(super) fn run(&self, switch: std::process::Command) {
+    /// Returns `true` when the switch exited successfully.
+    pub(super) fn run(&self, switch: std::process::Command) -> bool {
         if cfg!(windows) {
             let limits = RunLimits {
                 timeout: SWITCH_TIMEOUT,
@@ -50,9 +57,10 @@ impl Note {
                 stdout: Keep::Head(0),
                 stderr: Keep::Head(0),
             };
-            let _ = run_bounded_ending_with_this_process(switch, limits);
+            run_bounded_ending_with_this_process(switch, limits)
+                .is_ok_and(|output| output.status.success())
         } else {
-            output_within(switch, SWITCH_TIMEOUT);
+            status_within(switch, SWITCH_TIMEOUT)
         }
     }
 
@@ -78,8 +86,13 @@ impl Note {
                 all_gone = false;
                 continue;
             };
-            let kept = login.and_then(|login| SignIn::read(&login));
-            if kept.is_some_and(|kept| kept.is(&self.sign_in)) {
+            let matches = match &self.sign_in {
+                Some(sign_in) => login
+                    .and_then(|login| SignIn::read(&login))
+                    .is_some_and(|kept| kept.is(sign_in)),
+                None => login.as_deref().is_some_and(restore::is_empty_login),
+            };
+            if matches {
                 delete(home, cswap, &path);
                 all_gone &= !path.exists();
             }
@@ -161,5 +174,80 @@ pub(crate) fn clear_left(home: &Path) {
     };
     for note in notes {
         note.clear_until(home, &cswap, note.ended_by());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+
+    #[test]
+    fn empty_note_deletes_only_empty_unclaimed_and_spares_live_logins() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let creds_dir = claude_resets::swap_root(home).join("credentials");
+        std::fs::create_dir_all(&creds_dir).unwrap();
+
+        let now = chrono::Utc::now();
+        let stamp = now.format("%Y%m%dT%H%M%S").to_string();
+        let empty_path = creds_dir.join(format!(".unclaimed-{stamp}-aaaaaaaaaaaa-111111.enc"));
+        let live_path = creds_dir.join(format!(".unclaimed-{stamp}-bbbbbbbbbbbb-222222.enc"));
+        let token_path = creds_dir.join(format!(".unclaimed-{stamp}-cccccccccccc-333333.enc"));
+
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        std::fs::write(
+            &empty_path,
+            b64(r#"{"claudeAiOauth":{"accessToken":"","refreshToken":""},"mcpOAuth":{}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            &live_path,
+            b64(r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-live","refreshToken":"sk-ant-ort01-live","expiresAt":9999999999999}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            &token_path,
+            b64(r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-oneyear","scopes":["user:inference"]}}"#),
+        )
+        .unwrap();
+
+        let note_file = home.join("note.json");
+        std::fs::write(&note_file, "{}").unwrap();
+        let note = Note {
+            file: note_file.clone(),
+            sign_in: None,
+            noted_at: now.timestamp() - 1,
+            pid: std::process::id(),
+        };
+        // Non-existent cswap binary makes `delete` fall back to removing the matched file directly.
+        note.clear_until(home, &home.join("no-cswap"), now.timestamp() + 1);
+
+        assert!(!empty_path.exists(), "empty stashed login should be purged");
+        assert!(
+            live_path.exists(),
+            "live sign-in stash must never be deleted"
+        );
+        assert!(
+            token_path.exists(),
+            "one-year token stash must never be deleted"
+        );
+        assert!(!note_file.exists(), "note should be removed after cleanup");
+    }
+
+    #[test]
+    fn older_note_json_with_sign_in_deserializes() {
+        let sign_in = SignIn::read(
+            r#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-a","refreshToken":"sk-ant-ort01-a","expiresAt":1000}}"#,
+        )
+        .unwrap();
+        let raw = serde_json::json!({
+            "sign_in": sign_in,
+            "noted_at": 1_700_000_000,
+            "pid": 42
+        })
+        .to_string();
+        let parsed: Note = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.sign_in, Some(sign_in));
     }
 }

@@ -3,20 +3,71 @@
 //! shared/account-usage-windows.ts (deleted 2026-10-01), shared/account-display.ts (deleted 2026-10-01) (Hide emails) and
 //! shared/reset-countdown.ts (deleted 2026-10-01).
 use super::super::super::catalog::{module, settings_catalog};
-use chrono::Datelike as _;
+pub(super) use super::super::super::fields::action_words::running_words;
+pub(super) use super::super::super::fields::dates::{date, day_and_time};
+use ghostex_i18n::{tr, tr_args, tr_sent_with};
 use serde_json::Value;
 
-/// The short weekdays from Monday on, translated where [`day_and_time`] shows one.
-const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-/// "Fri 21:29", with the day in the app's language.
-pub(super) fn day_and_time(at: chrono::DateTime<chrono::Local>) -> String {
-    let day = WEEKDAYS[at.weekday().num_days_from_monday() as usize];
-    format!("{} {}", ghostex_i18n::tr(day), at.format("%-H:%M"))
+/// "45m" or "2h 14m", with the app's language's own units.
+fn short_time(minutes: i64) -> String {
+    let (hours, minutes) = ((minutes / 60).to_string(), (minutes % 60).to_string());
+    if hours == "0" {
+        tr_args("{count}m", &[("count", &minutes)])
+    } else {
+        tr_args(
+            "{hours}h {minutes}m",
+            &[("hours", &hours), ("minutes", &minutes)],
+        )
+    }
 }
 
-/// The providers whose accounts run sessions: they have rules and a helper tool.
+/// An age as gxserver writes it ("3 hours", "1 day", "under a minute") in the short form of
+/// [`short_time`], which reads the same in every sentence.
+fn age_words(age: &str) -> String {
+    match age.split_once(' ') {
+        Some((count, "minute" | "minutes")) => tr_args("{count}m", &[("count", count)]),
+        Some((count, "hour" | "hours")) => tr_args("{count}h", &[("count", count)]),
+        Some((count, "day" | "days")) => tr_args("{count}d", &[("count", count)]),
+        Some(("under", _)) => tr_args("{count}m", &[("count", "<1")]),
+        _ => age.to_string(),
+    }
+}
+
+/// When a limit starts over, in the app's language.
+pub(super) enum Reset {
+    Now,
+    /// Within a day: "2h 14m".
+    In(String),
+    /// Later: the local weekday and time, "Thu 9:00".
+    At(String),
+}
+
+impl Reset {
+    pub(super) fn at(rfc3339: &str) -> Option<Self> {
+        let reset = chrono::DateTime::parse_from_rfc3339(rfc3339).ok()?;
+        let seconds = reset.timestamp() - chrono::Utc::now().timestamp();
+        let minutes = seconds / 60;
+        Some(if seconds <= 0 {
+            Reset::Now
+        } else if minutes < 24 * 60 {
+            Reset::In(short_time(minutes.max(1)))
+        } else {
+            Reset::At(day_and_time(reset.with_timezone(&chrono::Local)))
+        })
+    }
+}
+
+/// The providers whose accounts a helper tool keeps, which also have rules for a limit.
 pub(crate) const PROVIDERS: [&str; 2] = ["claude", "codex"];
+
+/// The providers whose accounts run chats. Grok Build's stand among them once a second one was
+/// added ([`AccountsState::chat_providers`]); until then it only shows its usage.
+pub(crate) const CHAT_PROVIDERS: [&str; 3] = ["claude", "codex", "grok"];
+
+/// `provider` as one of [`CHAT_PROVIDERS`].
+pub(crate) fn chat_provider(provider: &str) -> Option<&'static str> {
+    CHAT_PROVIDERS.into_iter().find(|known| *known == provider)
+}
 
 /// The providers Ghostex only shows the usage of (server/src/accounts/usage_only/).
 pub(crate) const USAGE_PROVIDERS: [&str; 4] = ["grok", "cursor", "antigravity", "copilot"];
@@ -33,12 +84,13 @@ pub(crate) fn provider_label(provider: &str) -> &'static str {
     }
 }
 
-/// `helperLabel`.
+/// `helperLabel`: what keeps the provider's sign-ins.
 pub(crate) fn helper_label(provider: &str) -> &'static str {
-    if provider == "claude" {
-        "Claude Swap"
-    } else {
-        "Codex Swap"
+    match provider {
+        "claude" => "Claude Swap",
+        // It keeps them itself.
+        "grok" => "Grok Build",
+        _ => "Codex Swap",
     }
 }
 
@@ -90,36 +142,25 @@ impl UsageWindow {
         }
     }
 
-    /// "resets in 2h 14m" within a day, otherwise the local weekday and time ("resets Thu 9:00").
+    pub(super) fn reset(&self) -> Option<Reset> {
+        Reset::at(self.resets_at.as_deref()?)
+    }
+
+    /// "resets in 2h 14m", "resets Thu 9:00" or "resets now".
     pub(crate) fn reset_text(&self) -> Option<String> {
-        let reset = chrono::DateTime::parse_from_rfc3339(self.resets_at.as_deref()?).ok()?;
-        let seconds = reset.timestamp() - chrono::Utc::now().timestamp();
-        if seconds <= 0 {
-            return Some("resets now".into());
-        }
-        let minutes = seconds / 60;
-        Some(if minutes < 60 {
-            format!("resets in {}m", minutes.max(1))
-        } else if minutes < 24 * 60 {
-            format!("resets in {}h {}m", minutes / 60, minutes % 60)
-        } else {
-            let local = reset.with_timezone(&chrono::Local);
-            format!("resets {}", local.format("%a %-H:%M"))
+        Some(match self.reset()? {
+            Reset::Now => tr("resets now").to_string(),
+            Reset::In(time) => tr_args("resets in {time}", &[("time", &time)]),
+            Reset::At(day) => tr_args("resets {day}", &[("day", &day)]),
         })
     }
 
-    /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" (the day in the app's
-    /// language) or "now".
+    /// [`Self::reset_text`] without its words: "2h 14m", "Thu 9:00" or "now".
     pub(crate) fn reset_time(&self) -> Option<String> {
-        let text = self.reset_text()?;
-        if let Some(time) = text.strip_prefix("resets in ") {
-            return Some(time.to_string());
-        }
-        if text == "resets now" {
-            return Some("now".to_string());
-        }
-        let at = chrono::DateTime::parse_from_rfc3339(self.resets_at.as_deref()?).ok()?;
-        Some(day_and_time(at.with_timezone(&chrono::Local)))
+        Some(match self.reset()? {
+            Reset::Now => tr("now").to_string(),
+            Reset::In(time) | Reset::At(time) => time,
+        })
     }
 
     /// The window's short name: `5h`, `7d`, `Fable`, `<Model> 7d`, or `<n>h` / `<n>d` from its
@@ -213,7 +254,7 @@ impl Account {
         if crate::app::screenshot_mode::screenshot_mode_on() {
             return match self.selector().as_str() {
                 "" => "Account".to_string(),
-                selector => format!("Account {selector}"),
+                selector => ghostex_i18n::tr_args("Account {selector}", &[("selector", &selector)]),
             };
         }
         self.name()
@@ -252,6 +293,16 @@ impl Account {
     /// `keeps_its_sessions`).
     pub(crate) fn rigid(&self) -> bool {
         !self.eligible() && self.raw["rigid"].as_bool() == Some(true)
+    }
+
+    /// The workspaces that picked the account; none means Personal (accounts/membership.rs).
+    pub(crate) fn workspace_ids(&self) -> Vec<String> {
+        let ids = self.raw["workspaceIds"].as_array().into_iter().flatten();
+        ids.filter_map(Value::as_str).map(str::to_owned).collect()
+    }
+
+    pub(crate) fn keep_apart(&self) -> bool {
+        self.raw["keepApart"].as_bool() == Some(true)
     }
 
     /// Why gxserver took this login out of automatic switching (server/src/accounts/disabled.rs).
@@ -350,7 +401,12 @@ impl Account {
             .get("usageError")
             .and_then(Value::as_str)
             .filter(|error| !error.is_empty())
-            .map(ghostex_i18n::tr_sent)
+            .map(|error| {
+                tr_sent_with(error, |place, words| match place {
+                    "age" => age_words(words),
+                    _ => words.to_string(),
+                })
+            })
     }
 
     /// The wizard gave the account a one-year sign-in, and nobody signs in here any more
@@ -364,10 +420,10 @@ impl Account {
             .as_str()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         else {
-            return Some("One-year sign-in".to_string());
+            return Some(tr("One-year sign-in").to_string());
         };
-        let day = ends.with_timezone(&chrono::Local).format("%-d %b %Y");
-        Some(format!("Sign-in ends {day}"))
+        let day = date(ends.with_timezone(&chrono::Local), "%-d %b %Y");
+        Some(tr_args("Sign-in ends {day}", &[("day", &day)]))
     }
 
     fn goes_without_sign_in(&self) -> bool {
@@ -386,12 +442,7 @@ impl Account {
         }
         let since = self.raw["longToken"]["nightCover"]["since"].as_str()?;
         let since = chrono::DateTime::parse_from_rfc3339(since).ok()?;
-        Some(
-            since
-                .with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string(),
-        )
+        Some(date(since.with_timezone(&chrono::Local), "%-d %b, %H:%M"))
     }
 
     /// The sign-in ends within the week (gxserver's `signInEndsSoon`, server/src/accounts/sign_in_ends.rs):
@@ -414,14 +465,17 @@ impl Account {
         }
         let ends = chrono::DateTime::parse_from_rfc3339(self.raw["signInEndsAt"].as_str()?).ok()?;
         if !self.sign_in_ends_soon() {
-            let day = ends.with_timezone(&chrono::Local).format("%-d %b");
-            return Some(format!("Sign-in ends {day}"));
+            let day = date(ends.with_timezone(&chrono::Local), "%-d %b");
+            return Some(tr_args("Sign-in ends {day}", &[("day", &day)]));
         }
         Some(
             match (ends.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_days() {
-                ..=0 => "Sign-in ends within a day".to_string(),
-                1 => "Sign-in ends in 1 day".to_string(),
-                days => format!("Sign-in ends in {days} days"),
+                ..=0 => tr("Sign-in ends within a day").to_string(),
+                1 => tr("Sign-in ends in 1 day").to_string(),
+                days => tr_args(
+                    "Sign-in ends in {count} days",
+                    &[("count", &days.to_string())],
+                ),
             },
         )
     }
@@ -557,7 +611,78 @@ pub(crate) struct AccountsState {
 }
 
 impl AccountsState {
-    /// The Claude and Codex accounts, then the usage-only ones (`usageAccounts`).
+    /// The accounts of `machine` among those the sidebar shows (`titlebar_entry` in
+    /// titlebar/account_usage.rs), each as gxserver sends it to Accounts too. The ones hidden there
+    /// are missing, like everything beside the accounts.
+    pub(super) fn in_sidebar(entries: &[Value], machine: &str) -> Self {
+        let of = |usage_only: bool| -> Vec<&Value> {
+            entries
+                .iter()
+                .filter(|entry| entry["titlebarMachine"] == machine && entry["hub"] != true)
+                .filter(|entry| (entry["usageOnly"] == true) == usage_only)
+                .collect()
+        };
+        Self {
+            raw: serde_json::json!({ "accounts": of(false), "usageAccounts": of(true) }),
+        }
+    }
+
+    /// How many accounts `provider` has with the hidden ones, where the sidebar knows it.
+    pub(super) fn count_in_sidebar(&self, provider: &str) -> Option<usize> {
+        let account = self.registered(provider).into_iter().next()?;
+        let count = account.raw["providerAccountCount"].as_u64()?;
+        usize::try_from(count).ok()
+    }
+
+    /// Whether this computer has several Grok Build accounts, each of which runs chats.
+    fn has_grok_accounts(&self) -> bool {
+        self.raw["accounts"]
+            .as_array()
+            .is_some_and(|accounts| accounts.iter().any(|one| one["provider"] == "grok"))
+    }
+
+    /// The providers with a list of their own here.
+    pub(crate) fn chat_providers(&self) -> &'static [&'static str] {
+        if self.has_grok_accounts() {
+            &CHAT_PROVIDERS
+        } else {
+            &PROVIDERS
+        }
+    }
+
+    /// The providers whose usage alone is shown here.
+    pub(crate) fn usage_providers(&self) -> &'static [&'static str] {
+        if self.has_grok_accounts() {
+            &USAGE_PROVIDERS[1..]
+        } else {
+            &USAGE_PROVIDERS
+        }
+    }
+
+    /// Whether Add account signs in to one more Grok Build account: this computer can keep
+    /// several, and has its first.
+    pub(crate) fn adds_grok_account(&self) -> bool {
+        self.raw["grokAtLimitChoices"].is_array()
+            && self
+                .accounts()
+                .iter()
+                .any(|account| account.provider() == "grok")
+    }
+
+    /// What a Grok chat can do at its limit; one choice is none.
+    pub(crate) fn grok_limit_choices(&self) -> Vec<String> {
+        self.raw["grokAtLimitChoices"]
+            .as_array()
+            .map(|choices| {
+                choices
+                    .iter()
+                    .filter_map(|choice| choice.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The accounts that run chats, then the usage-only ones (`usageAccounts`).
     pub(crate) fn accounts(&self) -> Vec<Account> {
         ["accounts", "usageAccounts"]
             .into_iter()
@@ -793,7 +918,7 @@ impl HelperTool {
         self.raw["pendingSwitch"]["message"]
             .as_str()
             .filter(|message| !message.is_empty())
-            .map(str::to_string)
+            .map(ghostex_i18n::tr_sent)
     }
 
     pub(crate) fn unavailable_reason(&self) -> Option<String> {
@@ -827,15 +952,5 @@ impl HelperTool {
             && (self.can("install")
                 || self.unavailable_reason().is_some()
                 || self.running_action().is_some())
-    }
-}
-
-/// `ACTION_WORDS`.
-pub(crate) fn action_words(action: &str) -> (&'static str, &'static str, &'static str) {
-    match action {
-        "install" => ("Installing", "installed", "install failed"),
-        "update" => ("Updating", "updated", "update failed"),
-        "reinstall" => ("Reinstalling", "reinstalled", "reinstall failed"),
-        _ => ("Uninstalling", "uninstalled", "uninstall failed"),
     }
 }

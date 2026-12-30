@@ -10,4 +10,5 @@ mod agents_delayed_send;
 mod app_modal_sidebar_command;
 mod close_after_done;
 mod command_delayed_send;
+mod deleted_agent;
 mod sidebar_metadata_commands;

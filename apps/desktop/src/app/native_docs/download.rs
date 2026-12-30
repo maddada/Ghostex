@@ -20,14 +20,16 @@ use gpui::{Context, WeakEntity};
 use serde_json::{Value, json};
 
 pub(crate) use super::download_transfer::{DownloadError, DownloadProgress};
-use super::download_transfer::{DownloadSource, RemoteFile, copy_here, download, save_here};
+use super::download_transfer::{
+    DownloadSource, RemoteFile, copy_here, download, save_edited, save_here,
+};
 use super::entry::is_review_path;
 use crate::app::consts::GPUI_PROJECT_CONTRACT_STRING_MAX_CHARS;
 use crate::app::helpers::agents_hub::agent_hook_status::*;
 use crate::app::helpers::manage_docs::files_bridge::*;
 use crate::app::helpers::os_cli::open_target::*;
 use crate::app::helpers::remote::ide_open::*;
-use crate::app::helpers::remote::types::GpuiRemoteAttachSessionKey;
+use crate::app::helpers::remote::types::{GpuiRemoteAttachSessionKey, GpuiRemoteProjectReference};
 use crate::app::helpers::remote::websocket_presentation::*;
 use crate::app::native_chat::file_actions::chat_file_can_download;
 use crate::app::session_chat_context_menu::{
@@ -242,13 +244,23 @@ impl GhostexGpuiApp {
 
     /// The download of `path` as Files shows it now, when it offers one.
     pub(crate) fn native_docs_download_of(&self, path: &str) -> Option<DocsDownload> {
+        let other = self.native_docs_remote_target();
+        self.native_docs_download_from(path, other.as_ref().map(|(reference, _)| reference))
+    }
+
+    /// `native_docs_download_of` with the other computer already looked up, for a whole folder.
+    pub(super) fn native_docs_download_from(
+        &self,
+        path: &str,
+        other: Option<&GpuiRemoteProjectReference>,
+    ) -> Option<DocsDownload> {
         if !self.native_docs_can_download(path) {
             return None;
         }
-        let place = match self.native_docs_remote_target() {
-            Some((reference, _)) => DocsPlace::There {
-                machine_id: reference.remote_machine_id,
-                project_id: reference.project_id,
+        let place = match other {
+            Some(reference) => DocsPlace::There {
+                machine_id: reference.remote_machine_id.clone(),
+                project_id: reference.project_id.clone(),
             },
             None => {
                 let project = self.native_docs.project.as_ref()?;
@@ -268,8 +280,14 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Downloads `file`, or cancels its download when one is running. Unsaved edits are saved
-    /// first, so the copy has what the editor shows.
+    /// Whether the download of `file` is running now.
+    pub(crate) fn is_downloading(file: &DocsDownload) -> bool {
+        is_running(&file.key)
+    }
+
+    /// Downloads `file`, or cancels its download when one is running. With unsaved edits the copy
+    /// has what the editor shows, and the file itself stays as it is: edits are saved only by the
+    /// person (CDXC:Docs 2026-09-15 DECISION on `native_docs_save_active`).
     pub(crate) fn native_docs_start_download(
         &mut self,
         file: DocsDownload,
@@ -279,17 +297,43 @@ impl GhostexGpuiApp {
             return;
         }
         // Only while Files still shows that project is a document of this name the same file.
-        let dirty = self.native_docs_download_key(&file.path) == file.key
-            && self
-                .native_docs
-                .document(&file.path)
-                .is_some_and(|document| document.dirty);
-        if dirty {
-            let path = file.path.clone();
-            self.native_docs_save(&path, cx, move |this, cx| this.bring_docs_file(file, cx));
-        } else {
-            self.bring_docs_file(file, cx);
+        let shown = self.native_docs_download_key(&file.path) == file.key;
+        match shown.then(|| self.native_docs_unsaved_text(&file.path, cx)) {
+            Some(Some(text)) => self.save_edited_file(file, text, cx),
+            _ => self.bring_docs_file(file, cx),
         }
+    }
+
+    /// What the editor shows of a document with unsaved edits; a tab from the last run has them
+    /// only as its draft.
+    fn native_docs_unsaved_text(&self, path: &str, cx: &gpui::App) -> Option<String> {
+        let document = self.native_docs.document(path)?;
+        if !document.dirty {
+            return None;
+        }
+        super::live::document_text(document, cx).or_else(|| {
+            let draft = self.native_docs.drafts.get(path)?;
+            Some(draft.draft.clone())
+        })
+    }
+
+    fn save_edited_file(&mut self, file: DocsDownload, text: String, cx: &mut Context<Self>) {
+        let DocsDownload { key, path, place } = file;
+        let name = file_name_of(&path);
+        let original = match place {
+            DocsPlace::Here(original) => Some(original),
+            DocsPlace::There { .. } => None,
+        };
+        self.run_download(
+            key,
+            name.clone(),
+            None,
+            |_| {},
+            move |folder, progress| {
+                save_edited(&name, original.as_deref(), &text, folder, progress)
+            },
+            cx,
+        );
     }
 
     fn bring_docs_file(&mut self, file: DocsDownload, cx: &mut Context<Self>) {
@@ -437,7 +481,8 @@ impl GhostexGpuiApp {
         .unwrap_or_else(|| tr("that computer").to_string())
     }
 
-    fn download_chat_file(
+    /// Download of a file a chat of another computer names, or the Library lists there.
+    pub(crate) fn download_chat_file(
         &mut self,
         session: GpuiRemoteAttachSessionKey,
         path: &str,

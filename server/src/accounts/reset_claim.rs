@@ -153,6 +153,7 @@ pub(crate) fn claim_for_account(
                 })?;
             reset_credits::claim(row, credit_id, request_id)
         }
+        Provider::Grok => return Err(DomainStateError::bad_request("Grok has no resets to use.")),
         Provider::Claude => {
             let slot = claude_resets::ClaudeSlot::read(home, &account.selector)
                 .map_err(DomainStateError::bad_request)?;
