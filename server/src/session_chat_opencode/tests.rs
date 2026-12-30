@@ -1261,7 +1261,6 @@ fn background_pacing_skips_deltas_and_mid_turn_churn_but_runs_on_turn_end_and_no
         false,
         1,
         true,
-        false,
     );
     assert!(delivery_err.is_err());
     server.state.lock().unwrap().page_delay = std::time::Duration::ZERO;
@@ -1307,4 +1306,121 @@ fn lead_summary_reads_only_small_endpoints_without_message_pagination() {
         "lead_summary must never paginate /message"
     );
     assert_eq!(server.state.lock().unwrap().session_requests, 1);
+}
+
+fn slow_two_page_server(sid: &str) -> MockOpenCodeServer {
+    MockOpenCodeServer::start(MockOpenCodeState {
+        session_id: sid.to_string(),
+        pages: vec![
+            vec![json!({"id": "m_u", "type": "user", "text": "go", "time": {"created": 1000}})],
+            vec![
+                json!({"id": "m_a", "type": "assistant", "time": {"created": 2000, "completed": 2100}, "content": [{"type": "text", "text": "DONE"}]}),
+                json!({"id": "m_i", "type": "idle", "outcome": "completed", "time": {"created": 2100}}),
+            ],
+        ],
+        updated_at: 2100,
+        idle_at: 2100,
+        working: false,
+        page_delay: std::time::Duration::from_millis(300),
+        message_requests: 0,
+        session_requests: 0,
+    })
+}
+
+/// GitHub #3387: with the event stream away and a history longer than one part, a waiting report
+/// is answered by the first complete read that began after it asked, however old that read is by
+/// then; a read already under way when it asked is not enough.
+#[test]
+fn a_waiting_report_is_answered_by_one_full_read_with_the_stream_away() {
+    use super::mirror::{confirmation, request_confirmation, take_awaited_confirmation};
+    let sid = format!("ses_confirm_{}", uuid::Uuid::new_v4().simple());
+    let server = slow_two_page_server(&sid);
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+    let part = || {
+        mirror::refresh_mirror_for_test(
+            &client,
+            &sid,
+            &mirror_file,
+            Some(std::time::Duration::from_millis(700)),
+            None,
+            false,
+            1,
+            false,
+        )
+        .expect("a part of the history")
+    };
+    assert_eq!(part(), MirrorRefresh::InProgress);
+    let ticket = request_confirmation(&sid);
+    let waiting = Confirmation::Waiting { unreachable: false };
+    assert_eq!(part(), MirrorRefresh::Updated);
+    assert_eq!(
+        confirmation(&sid, ticket),
+        waiting,
+        "that read began before"
+    );
+    assert!(!take_awaited_confirmation(&sid));
+
+    assert_eq!(part(), MirrorRefresh::InProgress);
+    assert_eq!(confirmation(&sid, ticket), waiting);
+    assert_eq!(part(), MirrorRefresh::Unchanged);
+    // Longer than a read counts as fresh without the stream.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert_eq!(confirmation(&sid, ticket), Confirmation::Ended);
+    assert!(take_awaited_confirmation(&sid), "the supervisor is woken");
+    assert!(!take_awaited_confirmation(&sid), "once");
+}
+
+#[test]
+fn a_page_without_an_answer_keeps_the_pages_read_before_it() {
+    let sid = format!("ses_keep_{}", uuid::Uuid::new_v4().simple());
+    let server = slow_two_page_server(&sid);
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+    let part = |millis| {
+        mirror::refresh_mirror_for_test(
+            &client,
+            &sid,
+            &mirror_file,
+            Some(std::time::Duration::from_millis(millis)),
+            None,
+            true,
+            1,
+            false,
+        )
+    };
+    assert_eq!(part(700).expect("first page"), MirrorRefresh::InProgress);
+    assert!(part(150).is_err(), "the second page gets no answer in time");
+    assert_eq!(part(2_000).expect("second page"), MirrorRefresh::Updated);
+    assert_eq!(
+        server.state.lock().unwrap().message_requests,
+        3,
+        "the first page is not read again"
+    );
+}
+
+/// Only a read of the messages may say what an idle chat is compared with: a change the stream
+/// never reported is noticed even when the turn observer saw the new state first.
+#[test]
+fn a_change_seen_by_the_small_read_first_still_reads_the_messages() {
+    let sid = format!("ses_seen_{}", uuid::Uuid::new_v4().simple());
+    let server = slow_two_page_server(&sid);
+    server.state.lock().unwrap().page_delay = std::time::Duration::ZERO;
+    let client = server.client();
+    let mirror_file = server.home.path().join(format!("{sid}.jsonl"));
+    let read = || {
+        mirror::refresh_mirror_for_test(&client, &sid, &mirror_file, None, None, true, 1, true)
+            .expect("read")
+    };
+    assert_eq!(read(), MirrorRefresh::Updated);
+    {
+        let mut state = server.state.lock().unwrap();
+        state.updated_at = 3000;
+        state.pages[1].push(json!({"id": "m_a2", "type": "assistant", "time": {"created": 2900, "completed": 3000}, "content": [{"type": "text", "text": "LATER"}]}));
+    }
+    mirror::lead_summary_for_test(&client, &sid, true, true).expect("the observer's read");
+    assert_eq!(read(), MirrorRefresh::Updated);
+    assert!(std::fs::read_to_string(&mirror_file)
+        .expect("mirror")
+        .contains("LATER"));
 }

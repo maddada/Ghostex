@@ -20,6 +20,7 @@ mod remote;
 
 use super::*;
 
+use super::coordinator_runtime::{forget_opencode_wait, opencode_file, OpenCodeFile};
 use crate::agents::lead_links::{
     earlier_lead_turn_replies, lead_message_after_report, lead_turn, lead_turn_continued,
     list_lead_links, list_remote_lead_links, load_lead_held_reports, mark_lead_continuation,
@@ -57,6 +58,12 @@ const CLOSED_GRACE_MS: i64 = 60_000;
 const RETRY_AFTER_MS: i64 = 30_000;
 /// A session's activity stamp may lead the lead's `owedSince` by the send's own time.
 const ACTIVITY_SLACK_MS: i64 = 30_000;
+
+/// A led session's own wait for its OpenCode file, apart from the one its coordinator keeps.
+fn lead_wait_key(key: &SessionKey) -> SessionKey {
+    (format!("lead:{}", key.0), key.1.clone())
+}
+
 /// Transcript rows read per page, and the most pages read back for the lead's message.
 const TURN_PAGE_ROWS: usize = 200;
 const TURN_MAX_PAGES: usize = 25;
@@ -602,6 +609,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
             memory.idle_since.remove(&key);
             memory.closed_since.remove(&key);
             memory.finished_replies.remove(&key);
+            forget_opencode_wait(&lead_wait_key(&key));
             // Flush any held in-between reports on close, idle timeout, or max age so nothing is lost.
             if let Some(held) = memory
                 .held_reports
@@ -785,6 +793,17 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                         if !moved {
                             return None;
                         }
+                        match opencode_file(&session, &lead_wait_key(&key), false) {
+                            OpenCodeFile::Current => {}
+                            OpenCodeFile::Pending => return None,
+                            OpenCodeFile::GaveUp => {
+                                return Some(FinishedReply {
+                                    message: "(it finished its turn, but OpenCode did not answer, so its final message could not be read)".to_string(),
+                                    reply_at: None,
+                                    earlier: Vec::new(),
+                                })
+                            }
+                        }
                         let cache = memory.transcripts.entry(key.clone()).or_default();
                         let rows = lead_turn_rows(cache, &session, owed_ms);
                         // CDXC:LeadLinks 2026-12-21 WHY: #1980. Idle can outlast the stability
@@ -877,6 +896,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 settle_report(state, &db, &link, Some(*reply_at), "markerMismatch");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
+                forget_opencode_wait(&lead_wait_key(&key));
                 continue;
             }
         }
@@ -909,6 +929,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<Delivery> {
                 settle_report(state, &db, &link, Some(*reply_at), "progressHeld");
                 memory.idle_since.remove(&key);
                 memory.finished_replies.remove(&key);
+                forget_opencode_wait(&lead_wait_key(&key));
                 continue;
             }
             if let Some(existing) = memory.held_reports.get(&key) {
@@ -1180,6 +1201,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<WatchMemory>>, delivery
                 memory.idle_since.remove(&key);
                 if ends_turn {
                     memory.finished_replies.remove(&key);
+                    forget_opencode_wait(&lead_wait_key(&key));
                 }
                 if clears_held && memory.held_reports.remove(&key).is_some() {
                     persist_held_reports(&state.paths, &mut memory);

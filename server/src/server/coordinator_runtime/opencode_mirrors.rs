@@ -33,6 +33,10 @@ const MAX_CONCURRENT_OPENCODE_REFRESHES: usize = 4;
 /// healthy or urgent (turn-end / prompt) conversations.
 const MAX_CONCURRENT_SLOW_OPENCODE_REFRESHES: usize = 2;
 
+/// How long after a turn's end its reply, read late, is still looked at for suggestions and long
+/// replies. An older one belongs to a time before this gxserver ran.
+const LATE_REPLY_MS: i64 = 10 * 60_000;
+
 /// Wakes this refresher when a caller wants an immediate off-tick OpenCode mirror check.
 static OPENCODE_MIRROR_REFRESH_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// Wakes the coordinator supervisor pass right after any OpenCode mirror file changed on disk.
@@ -215,7 +219,7 @@ pub(in crate::server) fn collect_followed_opencode_targets(
         .filter(|thread| {
             !thread.is_resolved()
                 && thread.closed_with_coordinator_at.is_none()
-                && thread.observed_working_since_report
+                && thread.observed_working
         })
         .map(ThreadRecord::key)
         .filter(|key| all_opencode_keys.contains(key) && !live_opencode_keys.contains(key))
@@ -264,7 +268,7 @@ pub(in crate::server) fn collect_followed_opencode_targets(
         if !alive_coordinators.contains(&thread.coordinator_key()) {
             continue;
         }
-        let allow_closed = thread.observed_working_since_report;
+        let allow_closed = thread.observed_working;
         push_key(thread.key(), allow_closed);
     }
 
@@ -327,11 +331,30 @@ fn refresh_single_target(
             for session in &target.sessions {
                 coordinators::invalidate_thread_row(&session.key);
             }
+            let _ =
+                crate::session_chat_opencode::take_awaited_confirmation(&target.conversation_id);
             SUPERVISOR_OPENCODE_WAKE.notify_one();
+            // The turn's end looked at the file before this read reached it
+            // (session_chat_open_questions/refresh_session.rs).
+            if crate::session_chat_opencode::covered_turn_end(&target.conversation_id)
+                .is_some_and(|ended| now_ms() - ended < LATE_REPLY_MS)
+            {
+                for session in &target.sessions {
+                    coordinators::maybe_auto_convert_long_reply(
+                        state,
+                        &session.key.0,
+                        &session.key.1,
+                    );
+                }
+            }
             refresh_watched_peer_screens(state, &target.sessions, stop);
             MirrorRefresh::Updated
         }
         Ok(MirrorRefresh::Unchanged) => {
+            // A finished thread's report waits for this read even when it changed nothing.
+            if crate::session_chat_opencode::take_awaited_confirmation(&target.conversation_id) {
+                SUPERVISOR_OPENCODE_WAKE.notify_one();
+            }
             refresh_watched_peer_screens(state, &target.sessions, stop);
             MirrorRefresh::Unchanged
         }

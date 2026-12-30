@@ -30,7 +30,9 @@ pub(crate) enum MessagesFetch {
     Complete(Vec<Value>),
     Partial {
         progress: MessagePageProgress,
-        pages_added: usize,
+        /// A page could not be read (rather than the time being up after some were), so the
+        /// caller should wait before it goes on from here.
+        failed: bool,
         error: DomainStateError,
     },
 }
@@ -406,9 +408,9 @@ impl Client {
     }
 
     /// Reads pages of conversation `id` up to `deadline`, optionally resuming from a prior
-    /// [`MessagePageProgress`]. When `deadline` expires after at least one new page succeeded,
-    /// returns [`MessagesFetch::Partial`] so callers can yield to other conversations and finish
-    /// the remaining pages on the next pass without discarding work.
+    /// [`MessagePageProgress`]. When `deadline` expires or a page gets no answer, returns
+    /// [`MessagesFetch::Partial`] so callers can yield to other conversations and finish the
+    /// remaining pages later without discarding work.
     pub(crate) fn messages_until_resumable(
         &self,
         id: &str,
@@ -453,7 +455,7 @@ impl Client {
                                 next_cursor: next,
                                 cursors,
                             },
-                            pages_added,
+                            failed: false,
                             error: error("Timed out reading the OpenCode conversation."),
                         });
                     }
@@ -469,7 +471,8 @@ impl Client {
                 Ok(page) => page,
                 Err(failure) => {
                     let deadline_reached = deadline.is_some_and(|d| Instant::now() >= d);
-                    if failure.status.is_none() && deadline_reached && pages_added > 0 {
+                    // Without an answer from OpenCode nothing says the pages read are wrong.
+                    if failure.status.is_none() {
                         if let Some(next) = next_cursor {
                             return Ok(MessagesFetch::Partial {
                                 progress: MessagePageProgress {
@@ -477,7 +480,7 @@ impl Client {
                                     next_cursor: next,
                                     cursors,
                                 },
-                                pages_added,
+                                failed: !deadline_reached || pages_added == 0,
                                 error: failure.error,
                             });
                         }

@@ -7,20 +7,18 @@ enum DeliveryReplyRead {
         crate::notification_feed::body::FinishedTurnReply,
         Vec<String>,
     ),
-    /// A terminal OpenCode mirror is still catching up or temporarily unavailable; defer this
-    /// report without clearing `observed_working_since_report` or sending a false unreadable note.
+    /// The OpenCode file does not hold the turn's end yet: put this report off, with the thread's
+    /// `observed_working` mark kept.
     DeferOpenCodeMirror,
 }
 
-/// Reads a finished thread's reply from disk first so delivery never blocks a coordinator's
-/// `in_flight` slot on a slow OpenCode history. If a terminal OpenCode mirror looks stale or
-/// unreadable, attempts a short non-blocking, no-backoff refresh:
-/// - On `Updated` or `Unchanged`, always re-reads locally (the background refresher may have just
-///   written the new file right before our call saw it fresh).
-/// - On `InProgress`, `BackedOff`, or transient error, never treats a stale `AlreadyReported` as
-///   settled and defers cleanly so the next pass retries once the mirror finishes.
+/// Reads a finished thread's reply from disk. An OpenCode thread's file is taken only once a read
+/// that began after the turn's end is in it (`opencode_file`): before that even a new reply in it
+/// can be an interim line, and settling it would drop the real one. The read is the background
+/// refresher's, so this never holds the coordinator's `in_flight` slot on OpenCode.
 fn read_finished_turn_reply_for_delivery(
     session: &Value,
+    key: &SessionKey,
     reported_ms: Option<i64>,
     since_ms: Option<i64>,
     cut_off: bool,
@@ -28,45 +26,15 @@ fn read_finished_turn_reply_for_delivery(
     use crate::notification_feed::body::{
         finished_turn_reply_local, unreported_earlier_turns_local, FinishedTurnReply,
     };
-    use crate::session_chat_opencode::MirrorRefresh;
-
-    let mut reply = finished_turn_reply_local(session, reported_ms);
-    if !matches!(reply, FinishedTurnReply::New(_))
-        && crate::server::read_session_text(session, "agentId")
-            .is_some_and(|id| crate::opencode_turn_activity::runs_opencode(&id))
-        && !crate::acp::session_is_acp(session)
-    {
-        wake_opencode_mirror_refresh();
-        if let Ok(conversation) = crate::session_chat_opencode::session_id(session) {
-            match crate::session_chat_opencode::refresh_mirror_for_delivery(
-                &conversation,
-                Duration::from_secs(3),
-            ) {
-                Ok(MirrorRefresh::Updated | MirrorRefresh::Unchanged) => {
-                    reply = finished_turn_reply_local(session, reported_ms);
-                }
-                Ok(MirrorRefresh::InProgress) => {
-                    return DeliveryReplyRead::DeferOpenCodeMirror;
-                }
-                Ok(MirrorRefresh::BackedOff) => {
-                    if !cut_off {
-                        return DeliveryReplyRead::DeferOpenCodeMirror;
-                    }
-                    if matches!(reply, FinishedTurnReply::AlreadyReported) {
-                        reply = FinishedTurnReply::Unreadable;
-                    }
-                }
-                Err(err) => {
-                    if !cut_off && !err.message.contains("(HTTP 404)") {
-                        return DeliveryReplyRead::DeferOpenCodeMirror;
-                    }
-                    if matches!(reply, FinishedTurnReply::AlreadyReported) {
-                        reply = FinishedTurnReply::Unreadable;
-                    }
-                }
-            }
+    match opencode_file(session, key, cut_off) {
+        OpenCodeFile::Pending => return DeliveryReplyRead::DeferOpenCodeMirror,
+        // Its earlier turns stay unreported with it (`OpenCodeSettlement::Unread`).
+        OpenCodeFile::GaveUp => {
+            return DeliveryReplyRead::Ready(FinishedTurnReply::Unreadable, Vec::new())
         }
+        OpenCodeFile::Current => {}
     }
+    let reply = finished_turn_reply_local(session, reported_ms);
     let earlier = since_ms
         .map(|since| unreported_earlier_turns_local(session, since))
         .unwrap_or_default();
@@ -76,11 +44,12 @@ fn read_finished_turn_reply_for_delivery(
 #[cfg(test)]
 pub(in crate::server) fn delivery_reply_status_for_test(
     session: &Value,
+    key: &SessionKey,
     reported_ms: Option<i64>,
     since_ms: Option<i64>,
     cut_off: bool,
 ) -> Option<crate::notification_feed::body::FinishedTurnReply> {
-    match read_finished_turn_reply_for_delivery(session, reported_ms, since_ms, cut_off) {
+    match read_finished_turn_reply_for_delivery(session, key, reported_ms, since_ms, cut_off) {
         DeliveryReplyRead::Ready(reply, _) => Some(reply),
         DeliveryReplyRead::DeferOpenCodeMirror => None,
     }
@@ -528,6 +497,7 @@ pub(super) async fn deliver(
                 let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
                 let is_cut_off = *cut_off;
+                let read_key = report.thread.key();
                 let initial_read = tokio::task::spawn_blocking(move || {
                     let Some(session) = session.as_ref() else {
                         return Some(DeliveryReplyRead::Ready(
@@ -537,6 +507,7 @@ pub(super) async fn deliver(
                     };
                     Some(read_finished_turn_reply_for_delivery(
                         session,
+                        &read_key,
                         reported_ms,
                         since_ms,
                         is_cut_off,
@@ -582,6 +553,7 @@ pub(super) async fn deliver(
                                 // too, or settling this report would skip them for good.
                                 let read = read_finished_turn_reply_for_delivery(
                                     &fresh,
+                                    &retry_thread.key(),
                                     reported_ms,
                                     since_ms,
                                     false,
@@ -635,6 +607,7 @@ pub(super) async fn deliver(
                     && matches!(reply, Some(FinishedTurnReply::AlreadyReported))
                 {
                     let (settle_state, thread) = (state.clone(), report.thread.clone());
+                    forget_opencode_wait(&thread.key());
                     let _ = tokio::task::spawn_blocking(move || {
                         if let Ok(db) = open_gxserver_database(&settle_state.paths) {
                             let _ = coordinators::clear_thread_observed_working_since_report(

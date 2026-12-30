@@ -32,7 +32,17 @@ pub(super) fn settle_report(
             let _ = set_thread_resolved(&db, &thread.project_id, &thread.session_id, true);
         }
     } else {
-        let _ = record_thread_report(
+        let reported_at =
+            finished_text.and_then(|_| match take_opencode_settlement(&thread.key())? {
+                OpenCodeSettlement::Unread => Some(
+                    thread
+                        .reported_at
+                        .clone()
+                        .unwrap_or(thread.created_at.clone()),
+                ),
+                OpenCodeSettlement::TurnEnd(at) => coordinators::iso_from_ms(at),
+            });
+        let _ = record_thread_report_at(
             &db,
             &thread.project_id,
             &thread.session_id,
@@ -44,6 +54,7 @@ pub(super) fn settle_report(
                 }
             }),
             prompt_key,
+            reported_at.as_deref(),
         );
     }
     let _ = schedule_presentation_session_delta(

@@ -559,42 +559,32 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 _ => panic!("expected New finished turn reply from local mirror"),
             }
 
-            // 6. Delivery safety (MUST #2 & SHOULD #4): if the mirror on disk is still at the
-            //    already-reported turn (`reported_ms >= finished_at`) and OpenCode times out on
-            //    the short delivery refresh, delivery MUST defer (`None`) instead of settling
-            //    `AlreadyReported`, and MUST NOT record background backoff. Once the background
-            //    refresher updates the mirror, a subsequent delivery check that sees it fresh
-            //    (`Unchanged`) must still re-read locally and return the new reply.
+            // 6. A finished turn's report waits for a read that began after the turn's end (#3387):
+            //    neither an interim line nor the turn before may go out as its reply.
+            use crate::notification_feed::body::FinishedTurnReply;
+            use crate::server::coordinator_runtime::{
+                age_opencode_wait_for_test, delivery_reply_status_for_test, forget_opencode_wait,
+                refresh_followed_opencode_mirrors, take_opencode_settlement, OpenCodeSettlement,
+            };
+            let refresh =
+                || refresh_followed_opencode_mirrors(&state, &AtomicBool::new(false));
+            let sleep_key = (project_id.clone(), thread_sleep.clone());
+            let deliver_sleeping = |reported_ms: i64| {
+                delivery_reply_status_for_test(
+                    &sleeping_session,
+                    &sleep_key,
+                    Some(reported_ms),
+                    Some(reported_ms),
+                    false,
+                )
+            };
             let reported_ms = finished_at + 100;
-            {
-                let mut map = standin.conversations.lock().unwrap();
-                let sleeping = map.get_mut(oc_sleep).unwrap();
-                sleeping.page_delay = Duration::from_secs(5);
-            }
-            crate::session_chat_opencode::invalidate(oc_sleep);
-            let deferred = crate::server::coordinator_runtime::delivery_reply_status_for_test(
-                &sleeping_session,
-                Some(reported_ms),
-                Some(reported_ms),
-                false,
-            );
-            assert!(
-                deferred.is_none(),
-                "timed-out delivery refresh must defer rather than settling stale AlreadyReported"
-            );
-            assert!(
-                !crate::session_chat_opencode::background_retry_priority(oc_sleep).0,
-                "delivery refresh timeout must not set background backoff"
-            );
-
-            // Now turn 2 completes in OpenCode and the background refresher writes the new mirror.
             let turn2_at = reported_ms + 2_000;
             {
                 let mut map = standin.conversations.lock().unwrap();
                 let sleeping = map.get_mut(oc_sleep).unwrap();
-                sleeping.page_delay = Duration::ZERO;
-                sleeping.updated_at = turn2_at;
-                sleeping.idle_at = Some(turn2_at);
+                sleeping.working = true;
+                sleeping.updated_at = turn2_at - 300;
                 sleeping.pages[0].push(json!({
                     "id": "msg_sleep_u2",
                     "type": "user",
@@ -603,6 +593,31 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                 }));
                 sleeping.pages[0].push(json!({
                     "id": "msg_sleep_a2",
+                    "type": "assistant",
+                    "time": {"created": turn2_at - 400},
+                    "content": [{"type": "text", "text": "INTERIM_LINE_RUNNING_TESTS"}]
+                }));
+            }
+            crate::session_chat_opencode::invalidate(oc_sleep);
+            assert!(refresh() >= 1, "the interim line reaches the file");
+            assert!(
+                matches!(
+                    crate::notification_feed::body::finished_turn_reply_local(
+                        &sleeping_session,
+                        Some(reported_ms),
+                    ),
+                    FinishedTurnReply::New(text) if text.contains("INTERIM_LINE")
+                ),
+                "the file alone reads as a new reply"
+            );
+            {
+                let mut map = standin.conversations.lock().unwrap();
+                let sleeping = map.get_mut(oc_sleep).unwrap();
+                sleeping.working = false;
+                sleeping.updated_at = turn2_at;
+                sleeping.idle_at = Some(turn2_at);
+                sleeping.pages[0].push(json!({
+                    "id": "msg_sleep_a3",
                     "type": "assistant",
                     "time": {"created": turn2_at - 100, "completed": turn2_at},
                     "content": [{"type": "text", "text": "SLEEPING_OPENCODE_TURN_2_REPORT"}]
@@ -614,26 +629,67 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
                     "time": {"created": turn2_at}
                 }));
             }
-            crate::session_chat_opencode::invalidate(oc_sleep);
-            assert!(
-                crate::server::coordinator_runtime::refresh_followed_opencode_mirrors(
-                    &state,
-                    &AtomicBool::new(false),
-                ) >= 1
-            );
-            match crate::server::coordinator_runtime::delivery_reply_status_for_test(
-                &sleeping_session,
-                Some(reported_ms),
-                Some(reported_ms),
-                false,
-            ) {
-                Some(crate::notification_feed::body::FinishedTurnReply::New(text)) => {
-                    assert!(
-                        text.contains("SLEEPING_OPENCODE_TURN_2_REPORT"),
-                        "unexpected turn 2 text: {text}"
-                    );
-                }
-                other => panic!("expected New turn 2 reply after background refresh, got {other:?}"),
+            let asked = Instant::now();
+            for _ in 0..3 {
+                let early = deliver_sleeping(reported_ms);
+                assert!(early.is_none(), "nothing goes out before the final text: {early:?}");
             }
+            assert!(
+                asked.elapsed() < Duration::from_millis(500),
+                "a waiting report must not hold its coordinator's line on OpenCode"
+            );
+            assert!(refresh() >= 1);
+            match deliver_sleeping(reported_ms) {
+                Some(FinishedTurnReply::New(text)) => {
+                    assert!(text.contains("SLEEPING_OPENCODE_TURN_2_REPORT"), "{text}")
+                }
+                other => panic!("expected the final reply after its read, got {other:?}"),
+            }
+            assert_eq!(take_opencode_settlement(&sleep_key), None);
+
+            // A read that changed nothing answers a waiting report too.
+            let nothing_new_ms = turn2_at + 100;
+            assert!(deliver_sleeping(nothing_new_ms).is_none());
+            refresh();
+            assert!(matches!(
+                deliver_sleeping(nothing_new_ms),
+                Some(FinishedTurnReply::AlreadyReported)
+            ));
+            forget_opencode_wait(&sleep_key);
+
+            // 7. OpenCode is gone: the coordinator still hears that the turn finished, and what
+            //    the thread wrote stays news for its next report.
+            let working_session = repository
+                .get_session(&project_id, &thread_work)
+                .expect("read working session")
+                .expect("working session exists");
+            let work_key = (project_id.clone(), thread_work.clone());
+            let deliver_working = || {
+                delivery_reply_status_for_test(&working_session, &work_key, None, None, false)
+            };
+            drop(standin);
+            assert!(deliver_working().is_none());
+            refresh();
+            assert!(deliver_working().is_none(), "still inside the wait");
+            age_opencode_wait_for_test(&work_key, Duration::from_secs(61));
+            assert!(matches!(deliver_working(), Some(FinishedTurnReply::Unreadable)));
+            assert_eq!(
+                take_opencode_settlement(&work_key),
+                Some(OpenCodeSettlement::Unread)
+            );
+
+            // The other thread's end had been read before OpenCode went, so its words still go
+            // out, and count as reported only up to that turn's end.
+            assert!(deliver_sleeping(reported_ms).is_none());
+            refresh();
+            age_opencode_wait_for_test(&sleep_key, Duration::from_secs(61));
+            assert!(matches!(
+                deliver_sleeping(reported_ms),
+                Some(FinishedTurnReply::New(text)) if text.contains("TURN_2_REPORT")
+            ));
+            assert_eq!(
+                take_opencode_settlement(&sleep_key),
+                Some(OpenCodeSettlement::TurnEnd(turn2_at))
+            );
         });
 }
