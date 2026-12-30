@@ -407,7 +407,10 @@ async fn wake(
                 .ok()
                 .flatten()
         });
-        if let Some(session) = session {
+        // A chat closed by now is not started again, so what it holds stays as it is.
+        let stays_closed =
+            |session: &Value| unless_closed && session["lifecycleState"] == "stopped";
+        if let Some(session) = session.filter(|session| !stays_closed(session)) {
             crate::session_chat_native_watch::host_died(&state, &session);
         }
     })

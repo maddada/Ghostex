@@ -203,15 +203,15 @@ async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
     follow(&session, &held);
 
     // Not while the host may still have them.
-    bring_back(&state, &session, || false);
+    assert!(!bring_back(&state, &session, || false));
     assert_eq!(texts(&session), ["queued"]);
 
-    bring_back(&state, &session, || true);
+    assert!(bring_back(&state, &session, || true));
     let expected = ["the page's answers", "second", "second", "queued"];
     assert_eq!(texts(&session), expected);
     assert!((queue(&session).iter()).all(|row| row.state == "queued" && !row.paused));
     // Once: neither the next start nor the look at lost messages brings them again.
-    bring_back(&state, &session, || true);
+    assert!(bring_back(&state, &session, || true));
     assert_eq!(texts(&session), expected);
     assert!(!watched()
         .lock()
@@ -223,7 +223,7 @@ async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
     let mut stopped = chat();
     stopped["runtimeSettings"]["agentActivity"]["userInterrupted"] = json!(true);
     follow(&stopped, &["third"]);
-    bring_back(&state, &stopped, || true);
+    assert!(bring_back(&state, &stopped, || true));
     assert!(queue(&stopped).iter().all(|row| row.paused));
     assert_eq!(texts(&stopped), ["third"]);
 }

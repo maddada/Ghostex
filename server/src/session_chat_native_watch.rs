@@ -459,8 +459,10 @@ pub(crate) fn put_back(
 /// CDXC:SessionChat 2026-12-30 DECISION:
 /// User, after sending while a chat compacted: "whatever I sent, I have to send it again. It didn't send, which sucks."
 /// A host killed in the middle of a compaction left every message it held as Not sent, behind the
-/// ones that waited in the queue. Only with proof that the host is gone, and only what the
-/// transcript lacks; after a Stop the messages wait for the user, as in a chat that moves.
+/// ones that waited in the queue. Only with proof that the host is gone and its agent with it (one
+/// that outlives it for a moment can still write a message down, which would then go out twice), and
+/// only what the transcript lacks; after a Stop the messages wait for the user, as in a chat that
+/// moves.
 pub(crate) fn host_died(state: &AppState, session: &Value) {
     let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
     let (project_id, session_id) = (of("projectId"), of("sessionId"));
@@ -473,16 +475,22 @@ pub(crate) fn host_died(state: &AppState, session: &Value) {
     let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
         return;
     };
-    bring_back(state, session, || {
+    let back = bring_back(state, session, || {
         crate::acp::channel::live(project_id, session_id, "send").is_none()
             && crate::acp::host_lock::is_host_lock_held(&state.paths, &zmx_name).is_none()
+            && (!crate::acp::session_is_acp(session)
+                || crate::acp::ensure_dead_host_child_stopped(&state.paths, project_id, session_id)
+                    .is_ok())
     });
-    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-        state, project_id, session_id,
-    );
+    if back {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state, project_id, session_id,
+        );
+    }
 }
 
-fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) {
+/// Answers whether the messages are decided: back in the queue, or in the transcript after all.
+fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) -> bool {
     let stopped = session.pointer("/runtimeSettings/agentActivity/userInterrupted");
     let put = open_gxserver_database(&state.paths)
         .map_err(|error| error.to_string())
@@ -497,9 +505,10 @@ fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) {
             )
             .map_err(|error| error.message)
         });
-    if let Err(error) = put {
+    put.unwrap_or_else(|error| {
         eprintln!("[session-chat] messages of a dead host stay followed: {error}");
-    }
+        false
+    })
 }
 
 /// The message with the pictures that are still on the disk, and a word about each other one: a
