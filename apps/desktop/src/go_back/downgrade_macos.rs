@@ -161,6 +161,7 @@ pub(crate) fn run_download_and_swap(
     release: &OfficialRelease,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
+    server_stopped: &AtomicBool,
 ) -> Result<(), DowngradeError> {
     let version = release.version.as_str();
     let running = require_writable_signed_running_bundle()?;
@@ -323,7 +324,7 @@ pub(crate) fn run_download_and_swap(
     }
 
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::BackingUpData));
-    let backup = match create_data_backup(THIS_VERSION, version, cancel) {
+    let backup = match create_data_backup(THIS_VERSION, version, cancel, server_stopped) {
         Ok(backup) => backup,
         Err(error) => {
             let _ = fs::remove_dir_all(&same_vol_stage);

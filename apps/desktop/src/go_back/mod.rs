@@ -30,6 +30,7 @@
 //! app/window/settings_modal/tabs/updates/go_back.rs.
 
 pub(crate) mod backup;
+pub(crate) mod backup_wsl;
 pub(crate) mod downgrade;
 #[cfg(target_os = "linux")]
 pub(crate) mod downgrade_linux;
