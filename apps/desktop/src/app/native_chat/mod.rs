@@ -6,6 +6,7 @@ pub(crate) mod session_details;
 pub(crate) mod state;
 pub(crate) mod transcript;
 
+mod account_bar;
 mod account_switch_card;
 mod account_switch_card_view;
 pub(crate) mod actions;
