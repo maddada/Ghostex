@@ -28,6 +28,7 @@
 - **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
+- **Ctrl+G opens Ghostex's prompt editor on a new install** (macOS and Windows). It opened vi or Notepad until you had saved the editor setting once. An editor you picked yourself stays.
 
 ## 15.0.2 - 2026-12-29
 

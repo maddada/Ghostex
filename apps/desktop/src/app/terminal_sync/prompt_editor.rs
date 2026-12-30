@@ -279,8 +279,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !gpui_prompt_editor_backend_setting_is_monaco()
-            || gpui_resolved_ghostex_editor_executable().is_some()
+        if !gpui_prompt_editor_is_expected() || gpui_resolved_ghostex_editor_executable().is_some()
         {
             return;
         }
