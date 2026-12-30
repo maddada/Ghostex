@@ -683,8 +683,8 @@ pub(super) fn thread_setup(verb: &str, parsed: &ParsedArgs) -> CliResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::sync::{Arc, Mutex};
     use std::thread;
 
@@ -699,6 +699,40 @@ mod tests {
 
     fn strings(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_string()).collect()
+    }
+
+    fn read_http_request(stream: &mut TcpStream) -> (String, Value) {
+        let mut reader = BufReader::new(stream);
+        let mut request_line = String::new();
+        if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+            return (String::new(), Value::Null);
+        }
+        let path = request_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+            .to_string();
+        let mut content_length: usize = 0;
+        loop {
+            let mut line = String::new();
+            let read = reader.read_line(&mut line).unwrap_or(0);
+            if read == 0 || line == "\r\n" || line == "\n" {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().unwrap_or(0);
+                }
+            }
+        }
+        let body = if content_length > 0 {
+            let mut body_bytes = vec![0u8; content_length];
+            let _ = reader.read_exact(&mut body_bytes);
+            serde_json::from_slice::<Value>(&body_bytes).unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        (path, body)
     }
 
     struct MockRpcServer {
@@ -716,24 +750,11 @@ mod tests {
             let handle = thread::spawn(move || {
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { break };
-                    let mut buf = [0u8; 8192];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let raw = String::from_utf8_lossy(&buf[..n]);
-                    let path = raw
-                        .lines()
-                        .next()
-                        .and_then(|line| line.split_whitespace().nth(1))
-                        .unwrap_or("")
-                        .to_string();
+                    let (path, body) = read_http_request(&mut stream);
                     if path == "/__stop" {
                         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
                         break;
                     }
-                    let body = raw
-                        .split("\r\n\r\n")
-                        .nth(1)
-                        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                        .unwrap_or(Value::Null);
                     recorded.lock().expect("lock").push((path.clone(), body));
                     let response = if path == "/api/listProjects" {
                         list_projects.clone()
