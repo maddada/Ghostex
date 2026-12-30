@@ -17,7 +17,7 @@
 //! Guard invariant: any passing/transient or retryable failure (usage/rate/quota limit, network
 //! or DNS outage, stream disconnect, server busy/overloaded/5xx, auth/OAuth error, context-window
 //! overflow, or Codex's `late_interrupt` websocket race) MUST return `None` here so it keeps its
-//! normal retry or account-switch path.
+//! normal retry or account-switch path (a full chat: refused_request.rs).
 
 use super::*;
 
@@ -53,12 +53,12 @@ pub(crate) struct InputRejectedNotice {
 }
 
 #[derive(Default)]
-struct ExtractedApiError {
-    status: Option<u16>,
-    status_tag: Option<String>,
+pub(super) struct ExtractedApiError {
+    pub(super) status: Option<u16>,
+    pub(super) status_tag: Option<String>,
     message: Option<String>,
-    code: Option<String>,
-    error_type: Option<String>,
+    pub(super) code: Option<String>,
+    pub(super) error_type: Option<String>,
     param: Option<String>,
 }
 
@@ -195,7 +195,7 @@ fn recovery_action_sentence(family: &str) -> &'static str {
 /// Returns `true` when any code, HTTP status, or phrase indicates a transient, server-busy,
 /// network, rate-limit, auth/OAuth, context-window, or `late_interrupt` failure that must stay on
 /// its normal retry/account-switch path instead of `inputRejected`.
-fn is_non_input_error(
+pub(super) fn is_non_input_error(
     lower_code: &str,
     parsed_code: &str,
     parsed_type: &str,
@@ -318,7 +318,7 @@ fn is_non_input_error(
 
 /// Checks whether `lower_text` contains an HTTP status phrase naming `status` with exact token
 /// boundaries (so `"status 4000"` or `"status 400ms"` never matches `400`).
-fn has_http_status_token(lower_text: &str, status: u16) -> bool {
+pub(super) fn has_http_status_token(lower_text: &str, status: u16) -> bool {
     let digits = status.to_string();
     let bytes = lower_text.as_bytes();
     for (at, _) in lower_text.match_indices(&digits) {
@@ -533,7 +533,7 @@ fn compact_ascii_lower(text: &str) -> String {
 /// envelope (so a log/500 line quoting an earlier request payload never masks the real error),
 /// and only falls back to a flat JSON object when the entire payload (or suffix after a status
 /// prefix) is that JSON object.
-fn extract_json_error(text: &str) -> Option<ExtractedApiError> {
+pub(super) fn extract_json_error(text: &str) -> Option<ExtractedApiError> {
     let mut last_envelope: Option<ExtractedApiError> = None;
     let mut top_level_fallback: Option<ExtractedApiError> = None;
 

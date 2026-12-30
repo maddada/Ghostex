@@ -252,11 +252,7 @@ impl NativeChatView {
         if self.session_details.wanted {
             self.session_details.docked = false;
         }
-        if self.board_view() == COLUMNS_VIEW {
-            if !self.chat_menu_is_open(BOARD_COLUMNS_TRIGGER) {
-                self.open_board_columns_after_dock(window, cx);
-            }
-        } else if self.board_fits(p) {
+        if self.board_fits(p) {
             self.board.open = true;
             self.work_panel_takes_the_spot(cx);
             self.focus_inbox_section(cx);

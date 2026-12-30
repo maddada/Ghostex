@@ -3,7 +3,7 @@
 //!
 //! Snooze all is `inbox_snooze_all`: a clock on the header, shown folded or not, and a row of its ⋯.
 //!
-//! Dismiss all, under Mark all as read, is `inbox_dismiss_all`.
+//! Dismiss all, under Mark all as read, and Merge everything, first in the ⋯, are `inbox_dismiss_all`.
 //!
 //! Mark all as read (the double-check button on the header) marks every ping read: it stays in Pings with its answers and reminders, loses
 //! its unread look (the bright title) and leaves the count, so the Inbox's pink number
@@ -165,12 +165,14 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
         "toggle": { "type": "inboxPings", "op": if folded { "unfold" } else { "fold" } },
         "snoozeAll": super::inbox_snooze_all::action("pings", rows),
         "markAllRead": mark_all_read,
+        // The first row of its ⋯.
+        "mergeAll": super::inbox_dismiss_all::merge_action(rows),
         "dismissAll": super::inbox_dismiss_all::action(rows),
     })
 }
 
 /// `inboxPings {op}`: `fold` / `unfold` the header, `read` the pings named in `keys`, `snooze`
-/// every row of `section` (Pings when it is not named) for the length picked and its `undoSnooze`, or `dismissAll` and its `undoDismissAll`.
+/// every row of `section` (Pings when it is not named) for the length picked and its `undoSnooze`, or `dismissAll` or `mergeAll` and their `undoDismissAll`.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -189,16 +191,7 @@ pub fn handle(
             Vec::new()
         }
         "read" => {
-            let keys: Vec<String> = params
-                .get("keys")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_string)
-                .collect();
+            let keys = keys_of(params);
             mark_keys_read(state, keys, next_request_id()).0
         }
         "snooze" => {
@@ -221,13 +214,28 @@ pub fn handle(
                 })
                 .collect()
         }
-        "dismissAll" => super::inbox_dismiss_all::press(state, context, next_request_id()),
+        "dismissAll" => super::inbox_dismiss_all::press(state, context, next_request_id(), None),
+        "mergeAll" => {
+            let keys = keys_of(params);
+            super::inbox_dismiss_all::press(state, context, next_request_id(), Some(&keys))
+        }
         "undoDismissAll" => {
             super::inbox_dismiss_all::undo(state, params.get("id").and_then(Value::as_u64));
             Vec::new()
         }
         _ => Vec::new(),
     }
+}
+
+/// The pings a command names.
+fn keys_of(params: &Map<String, Value>) -> Vec<String> {
+    (params.get("keys").and_then(Value::as_array).into_iter())
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Marks `keys` read here at once and tells gxserver, which keeps them for every client. Returns

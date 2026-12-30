@@ -29,7 +29,8 @@ pub(crate) fn demo_read_payload() -> Value {
                 "autoHeal": true,
                 "reminders": true,
                 "replyLengthCheck": true,
-                "blockSubagents": true
+                "blockSubagents": true,
+                "stepLines": true
             },
             "goal": "Ship verified Ghostex changes across MacBook 16 and m7-arch.",
             "instructions": "",

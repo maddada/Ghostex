@@ -133,6 +133,9 @@ fn countdown(due_ms: f64, wait_ms: f64, focused: bool, p: &ChatAppearance) -> An
                     })
             },
         )
+        .counting_down(std::time::Duration::from_millis(
+            (due_ms - crate::app::gx_chat::now_millis() as f64).max(0.0) as u64,
+        ))
         .into_any_element()
 }
 
@@ -386,6 +389,23 @@ impl NativeChatView {
         }
         self.invoke(json!({"type":"unsend"}), cx);
         true
+    }
+
+    /// Esc for a waiting message while the keyboard is in the chat but not in its box: after a click
+    /// on the messages, or in the moment before the box has drawn itself focused. What lies over the
+    /// chat keeps its own Esc: the find bar and Catch up. The key that sends now stays the focused
+    /// box's (packages/gx-chat-core/src/composer/unsend.rs has the user's words).
+    pub(super) fn unsend_on_background_escape(
+        &mut self,
+        key: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        key.key == "escape"
+            && !key.modifiers.shift
+            && self.search_input.is_none()
+            && !self.catch_up_keeps_keys(window, cx)
+            && self.unsend_on_escape(cx)
     }
 
     /// The Unsend hotkey (Ctrl+Z, Cmd+Z on a Mac, unless changed in Settings > Hotkeys). It is the

@@ -254,7 +254,7 @@ pub fn standalone_model_menu(
 }
 
 /// What a click on row `key` of the open tab picks, carrying `effort` when the keyboard or the
-/// Reasoning list moved one (else the row's own level).
+/// slider moved one (else the row's own level).
 pub fn standalone_pick_row(
     catalog: &AgentModelCatalog,
     providers: &[ModelPickerProvider],

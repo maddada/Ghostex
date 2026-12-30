@@ -112,7 +112,7 @@ function setup(root){
   button.setAttribute("data-gx-tip",seen?"Mark as seen":"Send");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   var askChanges=el("button","gx-ask-changes","Ask for changes");askChanges.type="button";askChanges.setAttribute("data-gx-item","ask");
   askChanges.setAttribute("data-gx-tip","The agent changes this page and sends it to you again.");
-  /* CDXC:LivePages 2026-12-30 DECISION: User (Q3852, Q3853): "write notes" goes in the split button dropdown on desktop and the bottom ⋯ menu on phone; whatever is typed in it goes straight into "Anything else?" at the end of the page. Desktop shows a reply-box-style floating composer; phone shows a 3-line floating text box above the Send button bar. */
+  /* CDXC:LivePages 2026-12-30 DECISION: User (Q3852, Q3853): "write notes" goes in the split button's menu on desktop and the bottom ⋯ menu on phone; whatever is typed in it goes straight into "Anything else?" at the end of the page. Desktop shows a reply-box-style floating composer; phone shows a 3-line floating text box above the Send button bar. */
   var writeNotes=el("button","gx-write-notes","Write notes");writeNotes.type="button";writeNotes.setAttribute("data-gx-item","notes");
   writeNotes.setAttribute("data-gx-tip",seen?"Added to Reply about this page at the end.":"Added to Anything else at the end of the page.");
   var notesDrawer=el("div","gx-notes-drawer"),notesInput=el("textarea","gx-notes-input gx-text"),notesTopClose=el("button","gx-notes-x"),notesFoot=el("div","gx-notes-foot"),notesHint=el("span","gx-notes-hint"),notesClose=el("button","gx-notes-close"),notesAttach=el("button","gx-notes-attach"),notesMic=el("button","gx-notes-mic"),notesDone=el("button","gx-notes-done");
@@ -199,7 +199,7 @@ function setup(root){
     var closed=!!(t&&t.canAskForChanges===false);
     changeSend.disabled=closed||!changeInput.value.trim();
   }
-  /* While the box is open, the app's under the page or this one over it, it stands where Ask for changes and Submit float. */
+  /* While the box is open, the app's under the page or this one over it, the button in the corner is away. */
   function syncAsking(){var html=document.documentElement,on=!changeDrawer.hidden?"page":hostOpen?"app":"";if(on)html.setAttribute("data-gx-asking",on);else html.removeAttribute("data-gx-asking");}
   function hideChangeDrawer(){if(changeDrawer){changeDrawer.hidden=true;syncAsking();}}
   /* CDXC:LivePages 2026-12-24 DECISION: User: "in the ask for changes box for live pages please allow me to use all the tags and paste images/files like we can in the actual chat box". An app that offers `__ghostexHostChangeBox` shows its own chat box under the page instead of this drawer (apps/desktop/src/app/page_change_box.rs, the phone's PageSheet), so the tags, pictures and files are the chat's own and the page never sees them. The page only says the box was asked for and brings the reader's answers so far, again on each change while it may be open, since Send closes the page without asking it anything. A browser tab and a shared page keep this drawer. */
@@ -252,7 +252,7 @@ function setup(root){
   window.__ghostexKit.changeBox=function(state){
     hostOpen=state==="open";syncAsking();
     if(state==="asked"){showAsked();if(window.ghostex&&ghostex.__flush)ghostex.__flush();}
-    else if(state==="cancelled"){if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
+    else if(state==="cancelled"){unsentShown=0;if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();}
     else if(state==="unavailable"){hostOff=true;openChangeBox(false);}
     else if(state==="notSent"){if(asked)showUnsent("","");}
   };
@@ -262,13 +262,17 @@ function setup(root){
     if(!changeDrawer.hidden){hideChangeDrawer();return;}
     openChangeBox(true);
   });
-  changeCancel.addEventListener("click",function(){hideChangeDrawer();if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(askChanges.offsetParent)askChanges.focus();});
+  changeCancel.addEventListener("click",function(){hideChangeDrawer();unsentShown=0;if(window.ghostex&&ghostex.dropUnsentChange)ghostex.dropUnsentChange();if(askChanges.offsetParent)askChanges.focus();});
   /* CDXC:LivePages 2026-12-24 DECISION: User: "when I ask for a change on a live page and then click Send, I wanted to optimistically update and just close the live page instantly ... it has to literally instantly close as soon as I click Send to Agent or I do Command-Enter on the "Ask for a change" box". The press is all the reader waits for: the app that shows the page takes the request and closes it (PAGE_API's requestChanges), and where nothing closes the page (a browser tab) it says "Changes requested" at once. A request that can't be sent opens the box again with the words and the reason. */
   var asked=false,handedNote="";
   function showAsked(){asked=true;hideChangeDrawer();button.disabled=askChanges.disabled=true;say("Changes requested","Changes requested");}
   function showUnsent(note,why){
     asked=false;changeInput.disabled=changeCancel.disabled=button.disabled=askChanges.disabled=false;syncAnswerButton();say("");
-    if(note&&!changeInput.value.trim())changeInput.value=note;
+    if(note){
+      var cur=changeInput.value.trim();
+      if(!cur)changeInput.value=note;
+      else if(document.activeElement!==changeInput&&cur.indexOf(note)<0)changeInput.value=note.indexOf(cur)>=0?note:cur+"\n\n"+note;
+    }
     if(openChangeBox(false,true)&&why){changeHint.classList.add("gx-error");changeHint.textContent="Not sent: "+why;}
   }
   function submitChangeRequest(){
@@ -302,6 +306,7 @@ function setup(root){
   }
   var unsentShown=0;
   document.addEventListener("gx-page-meta",syncUnsent);
+  document.addEventListener("gx-unsent-change",function(){unsentShown=0;syncUnsent();});
   /* Only the reader's own press sends (`pressed`, theme.rs), never a script's click on these buttons. `stillPressed` carries a press over the wait it started, and is the app's own press for its keys and its drawn bar. */
   function pressed(){return !window.ghostex||!ghostex.__pressed||ghostex.__pressed();}
   function stillPressed(){if(window.ghostex&&ghostex.__press)ghostex.__press();}

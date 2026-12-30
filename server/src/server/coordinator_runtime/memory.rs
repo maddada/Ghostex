@@ -49,6 +49,9 @@ pub(in crate::server) struct SupervisorMemory {
     /// Each idle thread's clock, for its "idle though a background job waits" report
     /// (coordinators/idle_wait.rs).
     pub(super) idle_waits: HashMap<SessionKey, coordinators::IdleWatch>,
+    /// Each thread's stretch of work, for its "too much for one worker" report
+    /// (coordinators/long_task.rs).
+    pub(super) long_tasks: HashMap<SessionKey, coordinators::LongTaskWatch>,
     /// When each working thread's transcript was last read for the line it is on.
     pub(super) activity_read_at: HashMap<SessionKey, i64>,
     /// What each open thread's transcript last said about its newest turn.
@@ -135,9 +138,18 @@ pub(in crate::server) enum ReportKind {
     IdleWaiting {
         due: coordinators::IdleDue,
     },
+    /// Busy on one task for long with parts of it left (coordinators/long_task.rs).
+    LongTask {
+        due: coordinators::LongTaskDue,
+    },
     /// Its session stopped unexpectedly and was restarted, or could not be (session_self_heal.rs).
     SelfHeal {
         report: crate::session_self_heal::HealReport,
+    },
+    /// A worker that sits idle without a word (coordinators/worker_words.rs): its wait is over and it
+    /// is asked, or it was asked and did not answer.
+    WithoutAWord {
+        overdue: coordinators::Overdue,
     },
     /// Held in-between update(s) flushed because the thread stayed idle with no follow-up turn
     /// (GitHub #809, coordinators/held_reports.rs).
@@ -187,6 +199,8 @@ pub(in crate::server) struct TickOutput {
     pub(super) active_sends: Vec<PendingActiveSend>,
     /// Inbox answers to workers' question cards (coordinators/worker_question_ping.rs).
     pub(super) question_answers: Vec<coordinators::QuestionAnswerDelivery>,
+    /// Coordinators whose workers a scout looks at now (scout.rs).
+    pub(super) looks: Vec<scout::Look>,
 }
 
 pub(in crate::server) fn now_ms() -> i64 {

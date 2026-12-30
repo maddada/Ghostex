@@ -238,10 +238,16 @@ fn message_segments(
                 text: str_of(suppressed, "label"),
                 label: Some(format!("compaction:{id}")),
             });
-            out.push(Segment {
-                text: str_of(noted, "note"),
-                label: Some(format!("compaction-note:{id}")),
-            });
+            // A compaction's reason is its tooltip until a change made from its menu shows it.
+            if !compaction.is_object()
+                || compaction["undo"].is_object()
+                || compaction["failed"] == true
+            {
+                out.push(Segment {
+                    text: str_of(noted, "note"),
+                    label: Some(format!("compaction-note:{id}")),
+                });
+            }
             return;
         }
         if kind != "status" && kind != "inline" && folds.open(&format!("suppressed:{id}"), false) {
@@ -250,6 +256,13 @@ fn message_segments(
         return;
     }
     if message["apiError"].is_object() {
+        return;
+    }
+    if message["systemCard"]["kind"] == crate::transcript::inbox_deliveries::CARD_KIND {
+        out.push(Segment {
+            text: str_of(&message["systemCard"], "title"),
+            label: Some(format!("inbox-delivery:{id}")),
+        });
         return;
     }
     if message["systemCard"].is_object() {

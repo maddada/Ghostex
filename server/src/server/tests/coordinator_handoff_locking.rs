@@ -113,6 +113,7 @@ impl HandoffFixture {
             kind: String::new(),
             holds: false,
             screen_target: None,
+            merge: None,
         });
         crate::session_needs_you::write_record(&db, &self.project, &self.source, &ny)
             .expect("write needs you");

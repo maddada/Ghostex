@@ -200,6 +200,8 @@ fn busy_refusal(
         notice.blocks_queued_delivery()
             && !is_delivery_verdict(&notice)
             && notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_INPUT_REJECTED
+            // Compacting or clearing is the way out of a chat its service refuses (GitHub #3474).
+            && notice.refused.is_none()
     }) {
         return Some("A question or notice is open in its chat. Answer or close it first.".into());
     }

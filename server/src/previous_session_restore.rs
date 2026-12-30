@@ -252,6 +252,13 @@ pub fn restore_previous_session_with_db(
                 &(restored_project.clone(), restored_id.clone()),
             )?;
         } else {
+            // What its threads sent to the Inbox stands in its own transcript, as its secret lines do.
+            crate::inbox_deliveries::carry_to_restored_session(
+                db,
+                &old,
+                &(restored_project.clone(), restored_id.clone()),
+            )
+            .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
             // The chat's own secret lines come along all the same.
             crate::secret_requests::carry_lines_to_restored_session(
                 db,

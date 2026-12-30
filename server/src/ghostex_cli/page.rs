@@ -14,8 +14,14 @@ use crate::visual_pages::{
 /// server/src/visual_pages/retire.rs).
 pub fn page_command(args: &[String]) -> CliResult<()> {
     match args.first().map(String::as_str) {
-        Some("retire") => retire_command(&args[1..]),
-        Some("card") => card_command(&args[1..]),
+        Some("retire") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex page retire")?;
+            retire_command(&args[1..])
+        }
+        Some("card") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex page card")?;
+            card_command(&args[1..])
+        }
         Some("numbers") => numbers_command(&args[1..]),
         None | Some("help") => {
             println!("{}", crate::ghostex_cli::usage::command_usage("page"));

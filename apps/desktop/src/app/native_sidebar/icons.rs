@@ -121,6 +121,36 @@ fn render_session_icon(
         )
         .into_any_element();
     }
+    // CDXC:GBots 2026-12-30 WHY:
+    // User, of the small "Chief" tag on a chat under a GBot: "I don't understand this one". The tag
+    // (Ghostex AI's old name), the arrow (it works for Ghostex AI, which has no list) and the crown
+    // are gone from a GBot's chats: one Ghostex AI opened wears Ghostex AI's flower, every other one
+    // its agent's logo. Every GBot chat is a coordinator to gxserver, so the crown told nothing
+    // there. Our recommended look (Q4020, Q4021), built while the user was away; not their pick yet.
+    // The phone's SessionRow.tsx follows.
+    if super::gbots_rows::is_gbots_chat(session) {
+        if !super::gbots_rows::opened_by_ghostex_ai(session) {
+            return render_agent_logo(session, hud, appearance, buttons_shown, hovered, dragging);
+        }
+        // Like the crown, the flower is no agent logo, so hiding those until hover leaves it.
+        let opacity = icon_opacity(
+            session,
+            &Value::Null,
+            appearance,
+            buttons_shown,
+            hovered,
+            dragging,
+        );
+        return div()
+            .size(px(15.0 * scale))
+            .flex_shrink_0()
+            .opacity(opacity)
+            .child(super::chief_row_view::flower(
+                15.0 * scale,
+                appearance.foreground,
+            ))
+            .into_any_element();
+    }
     if super::threads::is_coordinator(session) {
         // CDXC:Coordinators 2026-11-25 WHY: the crown is not an agent logo but the one mark that tells a coordinator from its workers, so Hide session agent icons until hover (`hideSessionAgentIconUntilHover`, on in the compact presets) does not hide it, as it hides no tag or draft icon either; with it on, a coordinator row looked like any other. The crown keeps the row's focus, hover and sleep dimming.
         let opacity = icon_opacity(
