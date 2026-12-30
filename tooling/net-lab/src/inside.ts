@@ -1,4 +1,6 @@
 /** Runs cases inside the lab's own namespaces and writes one line of JSON per run. Started by main.ts. */
+import { loadavg } from 'node:os';
+
 import { CASES, runCase } from './cases';
 import { Lab, type Setup } from './lab';
 
@@ -17,7 +19,7 @@ try {
       const from = Date.now();
       try {
         const outcome = await runCase(lab, name);
-        say({ case: name, title: CASES[name]!.title, run, took: Date.now() - from, ...outcome });
+        say({ case: name, title: CASES[name]!.title, run, took: Date.now() - from, load: loadavg()[0]!, ...outcome });
       } catch (error) {
         say({ case: name, title: CASES[name]!.title, run, error: error instanceof Error ? error.message : String(error) });
       }

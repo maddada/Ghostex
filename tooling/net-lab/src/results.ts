@@ -1,8 +1,8 @@
 /** Tables of what the runs measured. */
 import type { Outcome } from './cases';
 
-export type Run = { case: string; title: string; run: number; took?: number } & (Outcome | { error: string });
-export type Results = { checkout: { commit: string; app: string; name: string }; startedAt: string; load: number; runs: Run[] };
+export type Run = { case: string; title: string; run: number; took?: number; load?: number } & (Outcome | { error: string });
+export type Results = { checkout: { commit: string; app: string; name: string; server: string }; startedAt: string; load: number; runs: Run[] };
 
 export function quantile(values: number[], q: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -44,7 +44,7 @@ function problems(results: Results): string[] {
 
 export function table(results: Results): string {
   const lines = [
-    `Ghostex ${results.checkout.commit}, phone app ${results.checkout.app}, ${results.startedAt}, load ${results.load.toFixed(0)}`, '',
+    `Ghostex ${results.checkout.commit}, phone app ${results.checkout.app}, server ${results.checkout.server}, ${results.startedAt}, load ${results.load.toFixed(0)}`, '',
     '| Case | What | Runs | Median | Slowest 5% |', '| --- | --- | ---: | ---: | ---: |',
   ];
   let last = '';
@@ -56,8 +56,19 @@ export function table(results: Results): string {
     const runs = results.runs.filter((run): run is Run & Outcome => run.case === name && !('error' in run));
     if (runs.length > 0) lines.push(`| ${name} | data | ${runs.length} | ${(quantile(runs.map((run) => run.sentBytes + run.receivedBytes), 0.5) / 1024).toFixed(0)} kB | ${quantile(runs.map((run) => run.packets), 0.5).toFixed(0)} packets |`);
   }
+  lines.push(...roundTrips(results));
   const wrong = problems(results);
   return [...lines, '', wrong.length === 0 ? 'Every message arrived exactly once and in order.' : `Not a clean result:\n${wrong.join('\n')}`, ''].join('\n');
+}
+
+/** Two cases that differ only in distance, 270 ms there and back: the time between them says how often the phone waited for an answer before it went on. */
+function roundTrips(results: Results): string[] {
+  const all = rows(results);
+  const median = (name: string, measure: string) => all.find((row) => row.case === name && row.measure === measure)?.median ?? Infinity;
+  return [['1', '7'], ['2', '7e']].flatMap(([near, far]) => {
+    const counts = ['listFresh', 'chatFresh', 'sendAccepted'].map((measure) => [WORDS[measure], (median(far!, measure) - median(near!, measure)) / 270] as const);
+    return counts.every(([, count]) => Number.isFinite(count)) ? ['', `Round trips one after another, from cases ${near} and ${far}: ${counts.map(([word, count]) => `${word} ${count.toFixed(1)}`).join(', ')}.`] : [];
+  });
 }
 
 /** Before and after; `×` is how many times faster, and the goal is 4. */

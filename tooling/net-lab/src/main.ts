@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /** The bad network lab's commands; see ../README.md. */
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -42,6 +43,9 @@ function serverOf(checkout: string, given?: string): string {
   return found ?? fail(`no gxserver, zmx and tailcat in ${folders.join(' or ')}; give their folder with --server.`);
 }
 
+/** Which gxserver ran, as it need not come from the same checkout. */
+const serverName = (programs: string): string => `${basename(programs)} ${createHash('sha256').update(readFileSync(join(programs, 'gxserver'))).digest('hex').slice(0, 8)}`;
+
 const wanted = (): string[] => {
   const names = values.case?.split(',') ?? NAMES;
   const unknown = names.filter((name) => CASES[name] === undefined);
@@ -61,7 +65,7 @@ async function measure(checkout: string, server: string | undefined, runs: numbe
   if (bundled.status !== 0) fail(`the phone app did not bundle:\n${bundled.stderr.slice(-3000)}`);
   const setup: Setup = { built, app: { app, bundle: join(folder, 'bundle/app.js'), chatCore, renderer: LAB }, programs, folder: join(folder, 'lab'), turns: Number(values.turns) };
   const results: Results = {
-    checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app) }, startedAt: new Date().toISOString(), load: loadavg()[0]!, runs: [],
+    checkout: { name: basename(checkout), commit: commit(checkout), app: commit(app), server: serverName(programs) }, startedAt: new Date().toISOString(), load: loadavg()[0]!, runs: [],
   };
   const inside = Bun.spawn(['unshare', '-Urnm', '--propagation', 'private', '--kill-child', '--fork', '--pid', '--mount-proc', process.execPath, join(LAB, 'src/inside.ts'), JSON.stringify({ setup, cases: wanted(), runs })], {
     stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
