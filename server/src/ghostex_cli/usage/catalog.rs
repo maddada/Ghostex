@@ -489,7 +489,7 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "role --help",
-            "Register and resolve stable role addresses (role:...) for coordinators, Chiefs, and GBots",
+            "Register and resolve stable role addresses (role:...) for coordinators, Ghostex AI, and GBots",
         ),
         format_help_command(
             "needs-you add|status|suggest|list|done|drop ...",
