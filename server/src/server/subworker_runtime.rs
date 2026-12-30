@@ -512,7 +512,8 @@ fn tick_remote(state: &AppState, memory: &mut Memory) -> Vec<Question> {
                     && text(row, "sessionId") == link.session_id
             });
             let thread = subworker_key(link);
-            crate::coordinators::note_remote_thread_read(&thread, row.cloned());
+            let read = row.map(|row| crate::coordinators::with_own_key(&thread, row.clone()));
+            crate::coordinators::note_remote_thread_read(&thread, read);
             let seen = row.map_or("closed".to_string(), |row| text(row, "state"));
             let title = row.map(|row| text(row, "title")).unwrap_or_default();
             if seen != link.state || (!title.is_empty() && title != link.title) {
