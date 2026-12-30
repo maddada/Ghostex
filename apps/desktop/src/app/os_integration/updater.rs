@@ -21,7 +21,6 @@ use crate::app::consts::*;
 use crate::app::core::*;
 #[cfg(target_os = "macos")]
 use crate::app::helpers::os_cli::native_event_queue::*;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::app::model::app_modal_kind::*;
 use crate::app::window::toast::*;
 #[cfg(target_os = "windows")]
