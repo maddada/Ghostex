@@ -259,6 +259,12 @@ fn images_of(action: &UserAction) -> Vec<String> {
         .collect()
 }
 
+/// The words of the messages that wait, as they were typed.
+pub(crate) fn waiting_texts(state: &ChatState) -> impl Iterator<Item = &str> {
+    let waiting = &state.composer.unsend.waiting;
+    waiting.iter().map(|waiting| text_of(&waiting.action))
+}
+
 fn version_of(action: &UserAction) -> Option<DraftVersion> {
     serde_json::from_value(action.param("draftVersion")?.clone()).ok()
 }

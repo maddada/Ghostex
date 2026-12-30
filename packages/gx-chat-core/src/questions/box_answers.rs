@@ -189,10 +189,12 @@ const NOT_SENT: &str = "Not sent yet";
 /// The key of a question's or form's row, before its form id.
 pub(crate) const FORM_ROW: &str = "dock-questions:";
 
-/// Marks the rows of the Inbox whose answer waits in the chat box: they stay until it is sent.
+/// Marks the rows of the Inbox whose answer waits in the chat box, or left it and waits out its
+/// Unsend: they stay until it is sent.
 pub(crate) fn mark_rows(state: &ChatState, rows: &mut [Value]) {
-    let in_box = &*state.composer.in_box;
-    if in_box.is_empty() {
+    let mut waits = (*state.composer.in_box).clone();
+    waits.extend(crate::composer::unsend::waiting_texts(state).flat_map(in_box));
+    if waits.is_empty() {
         return;
     }
     for row in rows.iter_mut().filter(|row| row["settled"] != true) {
@@ -208,9 +210,9 @@ pub(crate) fn mark_rows(state: &ChatState, rows: &mut [Value]) {
         let card = key.strip_prefix(FORM_ROW).unwrap_or_default();
         // An older question whose tag was used again keeps its own row as it is.
         let own = !tag.is_empty()
-            && in_box.contains_key(&tag.to_ascii_uppercase())
+            && waits.contains_key(&tag.to_ascii_uppercase())
             && (form.is_empty() || inline_answers::tag_means(state, &tag, &form));
-        if own || (!card.is_empty() && in_box.contains_key(card)) {
+        if own || (!card.is_empty() && waits.contains_key(card)) {
             row["inBox"] = json!(true);
             row["age"] = json!(NOT_SENT);
         }
@@ -1211,6 +1213,21 @@ mod tests {
             (&json!(NOT_SENT), &json!(true))
         );
         assert_eq!(rows[1]["age"], "now");
+
+        // Sent with Unsend on, the box is empty and the answer still waits.
+        state.composer.in_box = Default::default();
+        let send = action(
+            ActionKind::Send,
+            json!({
+                "text": format!("{PILL}Yes"), "unsendMs": 5_000,
+                "draftVersion": { "draftId": "d1", "revision": 1 },
+            }),
+        );
+        let context = ChatContext::default().with_random_ids([1, 2]);
+        assert!(crate::composer::unsend::intercept(&mut state, &context, &send, None).is_some());
+        let mut rows = [row("Q9")];
+        mark_rows(&state, &mut rows);
+        assert_eq!(rows[0]["age"], NOT_SENT);
     }
 
     /// A chat with an open ask that takes several answers.
