@@ -331,7 +331,7 @@ impl DowngradeModalWindow {
             content.push(self.line(
                 "modals/settings/alert-triangle.svg",
                 gpui::rgb(WARNING),
-                tr_text("Older versions don't keep accounts apart. New chats there may be shared between your accounts."),
+                tr_text("Older versions don't keep accounts apart. Chats there may be shared between your accounts, or move to another one at a limit."),
             ));
         }
         content.push(

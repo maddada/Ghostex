@@ -9595,7 +9595,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Vos chats et projets restent. Ce qui tourne dans vos chats continue.",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Vos chats et projets restent. Les terminaux continuent. Les chats natifs se mettent en veille jusqu'à ce que vous y écriviez.",
  "Native chats working now: {count}. They stop, and go on when you write in them.": "Chats natifs au travail en ce moment : {count}. Ils s'arrêtent et reprennent quand vous y écrivez.",
- "Older versions don't keep accounts apart. New chats there may be shared between your accounts.": "Les anciennes versions ne gardent pas les comptes à part. Les nouveaux chats peuvent y être partagés entre vos comptes.",
+ "Older versions don't keep accounts apart. Chats there may be shared between your accounts, or move to another one at a limit.": "Les anciennes versions ne gardent pas les comptes à part. Les chats peuvent y être partagés entre vos comptes, ou passer à un autre compte quand une limite est atteinte.",
  "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "Mettez vos chats natifs actifs en veille avant de l'exécuter. Sinon, ils n'acceptent aucun message dans l'ancienne version avant d'avoir été mis en veille une fois.",
  "Your data couldn't be copied first.": "Vos données n'ont pas pu être copiées avant.",
  "Your data is copied": "Vos données sont copiées",

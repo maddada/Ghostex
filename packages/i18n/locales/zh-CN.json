@@ -9601,7 +9601,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "你的聊天和项目会保留。聊天中正在运行的内容会继续。",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "你的聊天和项目会保留。终端继续运行。原生聊天会休眠，直到你在其中输入。",
  "Native chats working now: {count}. They stop, and go on when you write in them.": "正在工作的原生聊天：{count}。它们会停下，你在其中输入后继续。",
- "Older versions don't keep accounts apart. New chats there may be shared between your accounts.": "旧版本不会将账户分开。在旧版本中，新聊天可能会在你的账户之间共享。",
+ "Older versions don't keep accounts apart. Chats there may be shared between your accounts, or move to another one at a limit.": "旧版本不会将账户分开。在旧版本中，聊天可能会在你的账户之间共享，或在达到限额时转到另一个账户。",
  "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "运行之前，请先让正在运行的原生聊天休眠。否则在旧版本中，它们要休眠一次后才能接收消息。",
  "Your data couldn't be copied first.": "未能先复制你的数据。",
  "Your data is copied": "你的数据已复制",

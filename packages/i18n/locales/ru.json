@@ -9598,7 +9598,7 @@
  "Your chats and projects stay. What runs in your chats goes on.": "Ваши чаты и проекты останутся. То, что выполняется в чатах, продолжится.",
  "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Ваши чаты и проекты останутся. Терминалы продолжат работать. Нативные чаты уснут, пока вы в них не напишете.",
  "Native chats working now: {count}. They stop, and go on when you write in them.": "Нативные чаты, которые сейчас работают: {count}. Они остановятся и продолжат, когда вы в них напишете.",
- "Older versions don't keep accounts apart. New chats there may be shared between your accounts.": "Старые версии не разделяют аккаунты. Новые чаты в них могут быть общими для ваших аккаунтов.",
+ "Older versions don't keep accounts apart. Chats there may be shared between your accounts, or move to another one at a limit.": "Старые версии не разделяют аккаунты. Чаты в них могут стать общими для ваших аккаунтов или перейти на другой аккаунт при достижении лимита.",
  "Put your running Native chats to sleep before you run it. Otherwise they take no messages in the older version until they slept once.": "Перед запуском усыпите работающие нативные чаты. Иначе в старой версии они не будут принимать сообщения, пока их один раз не усыпить.",
  "Your data couldn't be copied first.": "Не удалось заранее скопировать ваши данные.",
  "Your data is copied": "Ваши данные скопированы",
