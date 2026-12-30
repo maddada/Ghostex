@@ -408,6 +408,10 @@ pub fn dispatch_zmx_lifecycle_endpoint(
             if was_closed && params.get("unlessClosed") == Some(&Value::Bool(true)) {
                 return Err(DomainStateError::bad_request("This chat was closed.").into());
             }
+            if endpoint_path == "/api/wakeSession" {
+                let lifecycle = read_lifecycle_params(params)?;
+                crate::session_chat_queue_hold::end(&lifecycle.project_id, &lifecycle.session_id);
+            }
             let mut attach =
                 match create_attach_session_metadata(repository, params, context, agent_settings) {
                     Ok(attach) => attach,
@@ -818,6 +822,11 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 }
             }
             let target_lifecycle = if endpoint_path == "/api/sleepSession" {
+                crate::session_chat_queue_hold::note_sleep(
+                    params,
+                    &lifecycle.project_id,
+                    &lifecycle.session_id,
+                );
                 "sleeping"
             } else {
                 "stopped"

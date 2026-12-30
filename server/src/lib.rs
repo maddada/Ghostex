@@ -335,6 +335,7 @@ pub mod session_chat_question_resend;
 pub mod session_chat_question_row_align;
 pub mod session_chat_queue;
 pub mod session_chat_queue_attachments;
+pub(crate) mod session_chat_queue_hold;
 pub mod session_chat_queue_runtime;
 pub(crate) mod session_chat_queue_stored;
 pub(crate) mod session_chat_queue_stranded;
