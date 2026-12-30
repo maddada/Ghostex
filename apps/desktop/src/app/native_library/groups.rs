@@ -68,6 +68,15 @@ impl Item {
     pub(super) fn ending(&self) -> &str {
         self.name.rsplit_once('.').map_or("", |(_, ending)| ending)
     }
+
+    /// Formats GPUI's picture gallery can decode (`gpui::ImageFormat`). Others (such as
+    /// `.excalidraw`, `.avif`, `.heic`) open through the file viewer instead.
+    pub(super) fn is_picture(&self) -> bool {
+        matches!(
+            self.ending().to_ascii_lowercase().as_str(),
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "ico"
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

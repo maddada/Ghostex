@@ -30,7 +30,7 @@ impl LibraryPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if is_picture(item) {
+        if item.is_picture() {
             self.open_gallery(item, window, cx);
             return;
         }
@@ -79,7 +79,7 @@ impl LibraryPage {
         let mut around: Vec<Rc<Item>> = Vec::new();
         for known in self
             .known()
-            .filter(|known| is_picture(known) && !known.gone)
+            .filter(|known| known.is_picture() && !known.gone)
         {
             around.push(known);
         }
@@ -212,13 +212,4 @@ impl LibraryPage {
             .update(cx, |app, cx| app.remote_sound(key, path, false, cx))
             .unwrap_or_else(|_| Task::ready(Err(SoundFailure::Unreachable)))
     }
-}
-
-/// Formats GPUI's picture gallery can decode (`gpui::ImageFormat`). Others (such as `.excalidraw`,
-/// `.avif`, `.heic`) open through the file viewer instead.
-pub(super) fn is_picture(item: &Item) -> bool {
-    matches!(
-        item.ending().to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "ico"
-    )
 }

@@ -64,7 +64,7 @@ impl LibraryPage {
         // mode waiting for a picture, clicking any local picture in the list picks it directly.
         if let Some(media) = &media
             && media.read(cx).wants_edit_picture(cx)
-            && super::here::is_picture(&item)
+            && item.is_picture()
             && !item.gone
             && self.machine_of(&item).is_empty()
         {
