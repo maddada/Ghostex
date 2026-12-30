@@ -28,6 +28,7 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::HoldsUnsavedInput;
+use super::extensions::cards::page_column_width;
 use super::extensions::place::{extension_place, open_place};
 use cost::wrapped_row;
 use gpui::{
@@ -176,9 +177,7 @@ impl MediaGenTab {
             sign_in: None,
             menus: Default::default(),
             more_menu: None,
-            table_width: Rc::new(Cell::new(
-                last_answer(ANSWERS, None, "table-width").unwrap_or(f32::MAX),
-            )),
+            table_width: Rc::new(Cell::new(page_column_width(window) - models::CARD_BORDERS)),
             was_active: true,
             preview_applied: false,
         };

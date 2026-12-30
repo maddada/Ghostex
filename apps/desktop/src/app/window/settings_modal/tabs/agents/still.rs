@@ -33,7 +33,6 @@ pub(super) const HOOKS: &str = "hooks";
 pub(super) const MEMORY: &str = "memory";
 pub(super) const SKILLS: &str = "skills";
 pub(super) const DEFAULT_AGENT: &str = "default agent";
-pub(super) const LIST_WIDTH: &str = "list width";
 
 /// The roster as gxserver told it last.
 #[derive(Clone)]
@@ -119,9 +118,6 @@ impl AgentsTab {
         self.remote_hooks = computer.and_then(|_| last_answer(PAGE, computer, HOOKS));
         if computer.is_some() {
             return;
-        }
-        if self.list_width.get().is_none() {
-            self.list_width.set(last_answer(PAGE, None, LIST_WIDTH));
         }
         if let Some(facts) = last_answer(PAGE, None, DEFAULT_AGENT) {
             self.default_agent_facts = facts;
