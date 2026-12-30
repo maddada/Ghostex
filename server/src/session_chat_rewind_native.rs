@@ -357,18 +357,17 @@ pub(super) async fn rewind(
             None => Some(outcome),
         };
         if let Some(Err(error)) = undelivered {
-            // The HTTP caller already returned in-progress (or disconnected): bump the failure
-            // generation and withdraw any unpicked channel sends BEFORE pausing queued rows and
-            // waiting for `sending` rows to settle (all while `_guard` is still held) so nothing
-            // sends into the un-rewound chat and nothing actively being handed over is shown as
-            // paused.
-            bump_late_failure_generation(&project_id, &session_id);
+            // The HTTP caller already returned in-progress (or disconnected): record the notice
+            // first so any racing delivery that observes the bumped generation can append the
+            // paused-messages note to it, then withdraw unpicked channel sends, pause queued rows,
+            // and wait for `sending` rows to settle while `_guard` is still held.
             let detected_at = record_late_failure(
                 &project_id,
                 &session_id,
                 format!("{label} couldn't go back"),
                 error.message.clone(),
             );
+            bump_late_failure_generation(&project_id, &session_id);
             crate::pi_chat_channel::withdraw_unwanted(&project_id, &session_id);
             let (paused_count, pause_failed) =
                 pause_queued_for_late_failure(&task_state.paths, &project_id, &session_id).await;

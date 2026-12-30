@@ -966,6 +966,9 @@ async fn late_rewind_failure_pauses_queued_messages_and_shows_notice_without_sen
         "queued prompt must be paused after late rewind failure: {:?}",
         snapshot.queue[0]
     );
+    assert!(!snapshot.queue[0].startup_send);
+    assert_eq!(snapshot.queue[0].wait_label.as_deref(), Some("Paused"));
+    assert!(snapshot.queue[0].send_now);
     let notice = crate::session_chat_notice::resolve_session_chat_terminal_notice(
         &chat.project,
         &chat.session,
@@ -1247,5 +1250,8 @@ async fn late_rewind_failure_pauses_sending_row_and_never_reaches_host() {
         "previously sending row must end paused: {:?}",
         snapshot.queue[0]
     );
+    assert!(!snapshot.queue[0].startup_send);
+    assert_eq!(snapshot.queue[0].wait_label.as_deref(), Some("Paused"));
+    assert!(snapshot.queue[0].send_now);
     crate::session_chat_rewind::native::clear_late_failure(&chat.project, &chat.session);
 }

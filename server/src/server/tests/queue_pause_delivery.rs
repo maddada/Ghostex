@@ -227,6 +227,12 @@ async fn automatic_delivery_refuses_row_paused_by_late_rewind_failure() {
     assert_eq!(snap.queue.len(), 1);
     assert_eq!(snap.queue[0].state, SESSION_CHAT_QUEUE_STATE_QUEUED);
     assert!(snap.queue[0].paused);
+    assert!(
+        !snap.queue[0].startup_send,
+        "paused-later row must clear startupSend so the user gets Resume and Send now"
+    );
+    assert_eq!(snap.queue[0].wait_label.as_deref(), Some("Paused"));
+    assert!(snap.queue[0].send_now);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -525,7 +531,7 @@ async fn unhanded_sending_row_aborts_at_handover_on_late_rewind_failure_and_paus
             &fixture.project,
             &fixture.session,
             "claimed before late rewind failed",
-            false,
+            true,
         )
         .unwrap()
     };
@@ -717,6 +723,12 @@ async fn unhanded_sending_row_aborts_at_handover_on_late_rewind_failure_and_paus
     assert_eq!(after.queue.len(), 1);
     assert_eq!(after.queue[0].state, SESSION_CHAT_QUEUE_STATE_QUEUED);
     assert!(after.queue[0].paused);
+    assert!(
+        !after.queue[0].startup_send,
+        "refused sending row paused for late rewind must clear startupSend"
+    );
+    assert_eq!(after.queue[0].wait_label.as_deref(), Some("Paused"));
+    assert!(after.queue[0].send_now);
     let notice = crate::session_chat_notice::resolve_session_chat_terminal_notice(
         &fixture.project,
         &fixture.session,
@@ -897,6 +909,12 @@ async fn composer_send_queued_after_late_rewind_failure_is_born_paused() {
         "composer send racing a late rewind failure must be born paused: {:?}",
         snap.queue[0]
     );
+    assert!(
+        !snap.queue[0].startup_send,
+        "born-paused row must clear startupSend so it is not stuck behind a local spinner"
+    );
+    assert_eq!(snap.queue[0].wait_label.as_deref(), Some("Paused"));
+    assert!(snap.queue[0].send_now);
     let notice = crate::session_chat_notice::resolve_session_chat_terminal_notice(
         &fixture.project,
         &fixture.session,
@@ -1055,4 +1073,252 @@ async fn pi_chat_channel_withdraw_unwanted_wakes_unpicked_and_keeps_picked() {
     assert!(ok.is_ok(), "already-picked command must complete: {ok:?}");
 
     crate::pi_chat_channel::close_for_session(&fixture.project, &fixture.session);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn picked_up_delivery_unconfirmed_during_late_rewind_failure_fails_not_paused() {
+    let fixture = QueuePauseFixture::new();
+    {
+        let db = open_gxserver_database(&fixture.state.paths).unwrap();
+        let repo = DomainRepository::new(&db, fixture.state.metadata.server_id.as_str());
+        repo.update_session(
+            json!({
+                "projectId": fixture.project,
+                "sessionId": fixture.session,
+                "lifecycleState": "sleeping",
+            })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    let prompt = {
+        let db = open_gxserver_database(&fixture.state.paths).unwrap();
+        enqueue_session_chat_prompt(
+            &db,
+            &fixture.project,
+            &fixture.session,
+            "picked up then no answer",
+            false,
+        )
+        .unwrap()
+    };
+
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let entered_sender = entered.clone();
+    let release_sender = release.clone();
+    let sender: SessionChatQueueSender = Arc::new(move |_text, _images| {
+        let entered = entered_sender.clone();
+        let release = release_sender.clone();
+        Box::pin(async move {
+            entered.notify_one();
+            release.notified().await;
+            Err(crate::domain::DomainStateError {
+                code: "deliveryUnconfirmed",
+                message: "The Native agent took the message but did not confirm delivery. Check the chat before sending again.".to_string(),
+            })
+        })
+    });
+
+    let d_paths = fixture.state.paths.clone();
+    let d_server = fixture.state.metadata.server_id.clone();
+    let d_project = fixture.project.clone();
+    let d_session = fixture.session.clone();
+    let d_prompt = prompt.id.clone();
+    let deliver_task = tokio::spawn(async move {
+        deliver_session_chat_queued_prompt(
+            &d_paths,
+            &d_server,
+            &d_project,
+            &d_session,
+            &d_prompt,
+            &sender,
+            SessionChatQueueDeliveryOptions {
+                hold_when_composer_missing: false,
+                allow_paused: false,
+            },
+        )
+        .await
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("delivery must enter sending");
+
+    // Run a detached rewind that fails late while the picked-up send is still awaiting its answer.
+    test_response_wait::set(
+        &fixture.project,
+        &fixture.session,
+        Duration::from_millis(100),
+    );
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_hook = wakes.clone();
+    test_wake::set(&fixture.project, &fixture.session, move || {
+        wakes_hook.fetch_add(1, Ordering::SeqCst);
+        WakeOutcome::Woke
+    });
+    let rewind_seen = Arc::new(tokio::sync::Notify::new());
+    let rewind_seen_host = rewind_seen.clone();
+    let allow_fail = Arc::new(tokio::sync::Notify::new());
+    let allow_fail_host = allow_fail.clone();
+    let host_state = fixture.state.clone();
+    let host_project = fixture.project.clone();
+    let host_session = fixture.session.clone();
+    let host_wakes = wakes.clone();
+    let host = tokio::spawn(async move {
+        while host_wakes.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        {
+            let db = open_gxserver_database(&host_state.paths).unwrap();
+            let repo = DomainRepository::new(&db, host_state.metadata.server_id.as_str());
+            repo.update_session(
+                json!({
+                    "projectId": host_project,
+                    "sessionId": host_session,
+                    "lifecycleState": "running",
+                })
+                .as_object()
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        let reference = json!(format!(
+            "{}:{}:{}",
+            host_state.metadata.server_id, host_project, host_session
+        ));
+        loop {
+            let poll = json!({
+                "action": "poll",
+                "sessionRef": reference,
+                "agent": "acp:claude",
+                "pid": 12,
+                "instance": "i-unconfirmed",
+                "version": 1,
+                "capabilities": ["state", "send", "rewind"],
+                "holdMs": 300,
+            });
+            let Ok(answer) =
+                crate::pi_chat_channel::dispatch(&host_state, poll.as_object().unwrap()).await
+            else {
+                break;
+            };
+            for command in answer["commands"].as_array().cloned().unwrap_or_default() {
+                if command["kind"] == "rewind" {
+                    rewind_seen_host.notify_one();
+                    allow_fail_host.notified().await;
+                    let ack = json!({
+                        "action": "ack",
+                        "sessionRef": reference,
+                        "id": command["id"],
+                        "ok": false,
+                        "error": "host refused rewind",
+                    });
+                    let _ = crate::pi_chat_channel::dispatch(&host_state, ack.as_object().unwrap())
+                        .await;
+                }
+            }
+        }
+    });
+
+    let gen_before = late_failure_generation(&fixture.project, &fixture.session);
+    let body = json!({
+        "params": {
+            "projectId": fixture.project,
+            "sessionId": fixture.session,
+            "messageId": "u2",
+        }
+    });
+    let routed = crate::session_chat_rewind::handle_rewind_session_chat_http(
+        &fixture.state,
+        "/api/rewindSessionChat".to_string(),
+        "r-unconfirmed".to_string(),
+        &body,
+    )
+    .await;
+    test_response_wait::clear(&fixture.project, &fixture.session);
+    assert!(routed.response.status().is_success());
+
+    tokio::time::timeout(Duration::from_secs(5), rewind_seen.notified())
+        .await
+        .expect("host must receive rewind command");
+    allow_fail.notify_one();
+
+    for _ in 0..100 {
+        if late_failure_generation(&fixture.project, &fixture.session) != gen_before {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(
+        late_failure_generation(&fixture.project, &fixture.session),
+        gen_before
+    );
+
+    // The picked-up command gets no answer -> `deliveryUnconfirmed`: must fail with its reason,
+    // NOT be put back as queued+paused ("nothing was sent").
+    release.notify_one();
+    let delivery = deliver_task.await.unwrap().unwrap();
+    assert!(!delivery.sent);
+    assert!(
+        !delivery.held,
+        "uncertain delivery must not be held as paused"
+    );
+    assert!(!delivery.held_for_busy);
+    assert!(
+        delivery
+            .error_message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("did not confirm delivery"),
+        "{:?}",
+        delivery.error_message
+    );
+
+    for _ in 0..80 {
+        if !crate::session_chat_rewind::rewind_in_flight(&fixture.project, &fixture.session) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    host.abort();
+    test_wake::clear(&fixture.project, &fixture.session);
+    crate::pi_chat_channel::close_for_session(&fixture.project, &fixture.session);
+
+    let after = fixture.snapshot();
+    assert_eq!(after.queue.len(), 1);
+    assert_eq!(
+        after.queue[0].state,
+        crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED
+    );
+    assert!(
+        !after.queue[0].paused,
+        "uncertain delivery must stay failed, not paused: {:?}",
+        after.queue[0]
+    );
+    assert!(
+        after.queue[0]
+            .error_message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("did not confirm delivery"),
+        "{:?}",
+        after.queue[0]
+    );
+    let notice = crate::session_chat_notice::resolve_session_chat_terminal_notice(
+        &fixture.project,
+        &fixture.session,
+        None,
+    )
+    .expect("late rewind failure notice must still show");
+    assert!(
+        !notice
+            .detail
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Queued messages were paused"),
+        "uncertain delivery must not cause notice to claim nothing was sent: {notice:?}"
+    );
+    clear_late_failure(&fixture.project, &fixture.session);
 }

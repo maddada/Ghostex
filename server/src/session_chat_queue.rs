@@ -1268,7 +1268,11 @@ impl ClaimedDelivery {
                     .as_ref()
                     .err()
                     .is_some_and(crate::session_chat_send::refused_for_prompt);
-                let pause_on_refusal = !self.allow_paused
+                let submitted_nothing = outcome.as_ref().err().is_some_and(|error| {
+                    crate::session_chat_send_requests::submitted_nothing(error.code)
+                });
+                let pause_on_refusal = submitted_nothing
+                    && !self.allow_paused
                     && crate::session_chat_rewind::native::late_failure_generation(
                         project_id, session_id,
                     ) != self.rewind_failure_gen;
@@ -1297,6 +1301,7 @@ impl ClaimedDelivery {
                     UPDATE session_chat_queued_prompts
                     SET state = 'queued',
                         paused = CASE WHEN ?5 THEN 1 ELSE paused END,
+                        startupSend = CASE WHEN ?5 THEN 0 ELSE startupSend END,
                         errorMessage = NULL,
                         version = ?4
                     WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3 AND state = 'sending'
@@ -2029,6 +2034,7 @@ pub(crate) fn read_snapshot(
                         PAUSED_WAIT_REASON.to_string(),
                         PAUSED_WAIT_LABEL.to_string(),
                     )),
+                    send_now: true,
                     ..QueueWait::default()
                 })
             } else {
@@ -2183,6 +2189,9 @@ pub(crate) fn append_prompt(
                 crate::session_chat_rewind::native::late_failure_generation(project_id, session_id)
                     != expected_gen
             });
+        // A row born paused is an ordinary paused queue row (with Resume and Send now), never a
+        // startup send that would hide behind a local echo spinner or look like a worktree move.
+        let startup_send = startup_send && !insert_paused;
         let prompt = SessionChatQueuedPrompt {
             id,
             text: text.to_string(),
@@ -2529,7 +2538,7 @@ pub(crate) fn pause_queued_prompts_for_session(
         db.execute(
             r#"
             UPDATE session_chat_queued_prompts
-            SET paused = 1, updatedAt = ?4, version = ?5
+            SET paused = 1, startupSend = 0, updatedAt = ?4, version = ?5
             WHERE projectId = ?1
               AND sessionId = ?2
               AND state = ?3
