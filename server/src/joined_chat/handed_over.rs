@@ -136,7 +136,10 @@ impl Before {
     pub(crate) async fn of(session: &Value) -> Self {
         let now = crate::presentation::now_iso();
         let all = Self::all(session);
+        // An agent known by its title is shown as idle once that stands still, as in a long tool.
+        let stored = session.pointer("/runtimeSettings/agentActivity/activity");
         let idle = !all.stopped
+            && stored.is_none_or(|activity| activity == "idle")
             && crate::presentation::presentation_activity(session, &now) == "idle"
             && !crate::session_chat_queue_runtime::agent_is_busy(session).await;
         Self {
