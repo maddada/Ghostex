@@ -10,7 +10,7 @@ fn authorize_role_mutation(
     }
     match role_kind {
         "chief" => Err(forbidden(
-            "Only you at your own device can change the pinned Chief role address.",
+            "Only you at your own device can change the pinned Ghostex AI role address.",
         )),
         "gbot" => match caller {
             Principal::Session {
@@ -18,7 +18,7 @@ fn authorize_role_mutation(
                 ..
             } => Ok(()),
             _ => Err(forbidden(
-                "Only you or Ghostex AI (Chief) can register or update a GBot role address.",
+                "Only you or Ghostex AI can register or update a GBot role address.",
             )),
         },
         _ => match caller {
@@ -45,7 +45,7 @@ fn authorize_role_mutation(
                 Ok(())
             }
             _ => Err(forbidden(
-                "Only you, Ghostex AI (Chief), or the role's own coordinator can change this role address.",
+                "Only you, Ghostex AI, or the role's own coordinator can change this role address.",
             )),
         },
     }

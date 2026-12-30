@@ -10588,7 +10588,7 @@
     {
       "key": "updatesWhatsNew",
       "title": "What's New",
-      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "thisVersion",
@@ -16436,6 +16436,18 @@
       "type": "string",
       "default": "",
       "agentWritable": true
+    },
+    {
+      "key": "agentsFolder",
+      "title": "Files from agents go in",
+      "subtitle": "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
     },
     {
       "key": "docsFolders",

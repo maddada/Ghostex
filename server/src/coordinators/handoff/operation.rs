@@ -130,7 +130,7 @@ fn authorize_handoff_caller(
             }
         }
         _ => Err(forbidden(
-            "Only you, Ghostex AI (Chief), or the involved coordinator can manage this handoff.",
+            "Only you, Ghostex AI, or the involved coordinator can manage this handoff.",
         )),
     }
 }
@@ -292,7 +292,7 @@ pub(crate) async fn handle_role_handoff_http(
         )
     {
         return fail(forbidden(
-            "Only the owner, Chief or the involved coordinator may review a handoff.",
+            "Only the owner, Ghostex AI or the involved coordinator may review a handoff.",
         ));
     }
     if !own
@@ -504,7 +504,7 @@ pub(crate) async fn handle_role_handoff_http(
                         let chief_key = crate::chief::read_record(&db).map(|r| r.key());
                         if chief_key.as_ref() == Some(&source_key) {
                             return Err(forbidden(
-                                "The pinned Chief chat uses its own owner-controlled transition: run `ghostex chief handoff` from your own device.",
+                                "The pinned Ghostex AI chat uses its own owner-controlled transition: run `ghostex chief handoff` from your own device.",
                             ));
                         }
                         let explicit_target = match (
