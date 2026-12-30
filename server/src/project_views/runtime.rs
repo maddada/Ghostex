@@ -79,32 +79,47 @@ pub(super) fn operation(params: Value, api_port: u16) -> Result<Value> {
         params["view"],
         json!([params["binding"], params["repositoryOriginUrl"]])
     )));
-    let mut registry = instances()
-        .lock()
-        .map_err(|_| anyhow::anyhow!("View runtime unavailable."))?;
-    if let Some(existing) = registry.get(&key).cloned() {
-        if operation == "release" {
-            existing.owners.lock().unwrap().remove(owner);
-            return Ok(existing.state.lock().unwrap().clone());
-        }
-        if operation == "stop" {
-            existing.stop.store(true, Ordering::SeqCst);
-            existing.state.lock().unwrap()["state"] = json!("stopped");
-            return Ok(existing.state.lock().unwrap().clone());
-        }
-        existing
-            .owners
+    let existing_to_stop = {
+        let mut registry = instances()
             .lock()
-            .unwrap()
-            .insert(owner.to_string(), Instant::now());
-        if existing.fingerprint == fingerprint && operation != "restart" {
-            let state = existing.state.lock().unwrap().clone();
-            if !["stopped", "unconfigured"].contains(&text(&state, "state")) || operation != "start"
-            {
-                return Ok(state);
+            .map_err(|_| anyhow::anyhow!("View runtime unavailable."))?;
+        registry.retain(|_, instance| {
+            !instance.done.load(Ordering::SeqCst)
+                || !matches!(
+                    text(&instance.state.lock().unwrap(), "state"),
+                    "stopped" | "unconfigured"
+                )
+        });
+        if let Some(existing) = registry.get(&key).cloned() {
+            if operation == "release" {
+                existing.owners.lock().unwrap().remove(owner);
+                return Ok(existing.state.lock().unwrap().clone());
             }
+            if operation == "stop" {
+                existing.stop.store(true, Ordering::SeqCst);
+                existing.state.lock().unwrap()["state"] = json!("stopped");
+                return Ok(existing.state.lock().unwrap().clone());
+            }
+            existing
+                .owners
+                .lock()
+                .unwrap()
+                .insert(owner.to_string(), Instant::now());
+            if existing.fingerprint == fingerprint && operation != "restart" {
+                let state = existing.state.lock().unwrap().clone();
+                if !["stopped", "unconfigured"].contains(&text(&state, "state"))
+                    || operation != "start"
+                {
+                    return Ok(state);
+                }
+            }
+            existing.stop.store(true, Ordering::SeqCst);
+            Some(existing)
+        } else {
+            None
         }
-        existing.stop.store(true, Ordering::SeqCst);
+    };
+    if let Some(existing) = existing_to_stop {
         let deadline = Instant::now() + Duration::from_secs(15);
         while !existing.done.load(Ordering::SeqCst) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -112,7 +127,14 @@ pub(super) fn operation(params: Value, api_port: u16) -> Result<Value> {
         if !existing.done.load(Ordering::SeqCst) {
             bail!("The previous command is still stopping. Retry shortly.");
         }
-        registry.remove(&key);
+        if let Ok(mut registry) = instances().lock() {
+            if registry
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &existing))
+            {
+                registry.remove(&key);
+            }
+        }
     }
     if operation == "release" || operation == "stop" {
         return Ok(json!({"state":"stopped","available":true}));
@@ -139,12 +161,31 @@ pub(super) fn operation(params: Value, api_port: u16) -> Result<Value> {
         ),
         report: Mutex::new(None),
         token: uuid::Uuid::new_v4().to_string(),
-        fingerprint,
+        fingerprint: fingerprint.clone(),
         stop: AtomicBool::new(false),
         done: AtomicBool::new(false),
         owners: Mutex::new(HashMap::from([(owner.to_string(), Instant::now())])),
     });
-    registry.insert(key, instance.clone());
+    {
+        let mut registry = instances()
+            .lock()
+            .map_err(|_| anyhow::anyhow!("View runtime unavailable."))?;
+        if let Some(existing) = registry.get(&key).cloned() {
+            if existing.fingerprint == fingerprint
+                && operation != "restart"
+                && !existing.done.load(Ordering::SeqCst)
+            {
+                existing
+                    .owners
+                    .lock()
+                    .unwrap()
+                    .insert(owner.to_string(), Instant::now());
+                let state = existing.state.lock().unwrap().clone();
+                return Ok(state);
+            }
+        }
+        registry.insert(key, instance.clone());
+    }
     thread::spawn(move || {
         let result = run(&instance, plan, api_port);
         if let Err(error) = result {

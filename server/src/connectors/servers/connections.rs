@@ -135,11 +135,28 @@ struct LiveRoot {
 }
 
 static LIVE: Mutex<Option<LiveRoot>> = Mutex::new(None);
-/// Serializes changing the connections and renewing their sign-ins.
+/// Serializes reads/writes of a workspace's stored connections file (never held across network I/O).
 ///
 /// CDXC:Connectors 2026-12-11 WHY:
 /// Authorization servers may rotate refresh tokens (as Composio's does), so two threads renewing one connection at once would spend the same refresh token twice and sign it out; and two writers of a workspace's file would lose one's change.
-pub(super) static AUTH_LOCK: Mutex<()> = Mutex::new(());
+/// Per-connection auth/renewal locks ([`auth_lock`]) serialize network sign-in and token refresh per connection id while [`STORE_LOCK`] only brackets fast local file read-modify-writes; lock order is strictly `auth_lock(id)` -> `STORE_LOCK`.
+pub(super) static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn auth_locks() -> &'static Mutex<HashMap<String, Arc<Mutex<()>>>> {
+    static AUTH_LOCKS: std::sync::OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+        std::sync::OnceLock::new();
+    AUTH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Per-connection mutex serializing OAuth discovery, token refresh, and MCP initialize for `id`
+/// without stalling unrelated connections.
+pub(super) fn auth_lock(id: &str) -> Arc<Mutex<()>> {
+    let mut locks = lock(auth_locks());
+    locks
+        .entry(id.to_string())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
 
 type ChangeListener = Arc<dyn Fn(&str) + Send + Sync>;
 static CHANGE_LISTENER: Mutex<Option<ChangeListener>> = Mutex::new(None);
@@ -173,6 +190,7 @@ pub(super) fn forget_live(paths: &GxserverPaths, id: &str) {
     with_root(paths, |root| {
         root.connections.remove(id);
     });
+    lock(auth_locks()).remove(id);
 }
 
 /// Called with the workspace id after its connections, their sign-ins or tools change.
@@ -241,6 +259,7 @@ pub(super) fn update(
     id: &str,
     change: impl FnOnce(&mut Connection),
 ) -> Result<Option<Connection>, String> {
+    let _store_guard = lock(&STORE_LOCK);
     let mut stored = load(paths, workspace);
     let Some(connection) = stored
         .connections

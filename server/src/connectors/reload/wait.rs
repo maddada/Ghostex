@@ -20,6 +20,8 @@ use super::RELOAD_KEY;
 
 /// How often a waiting reload looks at the agent again.
 const POLL: Duration = Duration::from_secs(2);
+/// Maximum time a waiting connector reload polls before giving up.
+const MAX_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// What a reload request did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,22 +91,34 @@ fn spawn(state: &AppState, project_id: &str, session_id: &str) {
     let (project_id, session_id) = (project_id.to_string(), session_id.to_string());
     tokio::spawn(async move {
         if let Err(why) = reload_when_idle(&state, &project_id, &session_id).await {
-            crate::session_chat_send_diagnostics::record_send_recovery(
-                &state,
-                "sessionConnectorsReloadFailed",
-                &project_id,
-                &session_id,
-                &why,
-                &[],
-            );
+            let state_rec = state.clone();
+            let project_rec = project_id.clone();
+            let session_rec = session_id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                crate::session_chat_send_diagnostics::record_send_recovery(
+                    &state_rec,
+                    "sessionConnectorsReloadFailed",
+                    &project_rec,
+                    &session_rec,
+                    &why,
+                    &[],
+                );
+            })
+            .await;
         }
-        if read_session(&state, &project_id, &session_id)
-            .ok()
-            .flatten()
-            .is_some_and(|session| is_waiting(&session))
-        {
-            set_waiting(&state, &project_id, &session_id, false);
-        }
+        let state_clear = state.clone();
+        let project_clear = project_id.clone();
+        let session_clear = session_id.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if read_session(&state_clear, &project_clear, &session_clear)
+                .ok()
+                .flatten()
+                .is_some_and(|session| is_waiting(&session))
+            {
+                set_waiting(&state_clear, &project_clear, &session_clear, false);
+            }
+        })
+        .await;
         if let Ok(mut running) = running().lock() {
             running.remove(&key);
         }
@@ -140,41 +154,82 @@ async fn reload_when_idle(
     let mut params = Map::new();
     params.insert("projectId".to_string(), json!(project_id));
     params.insert("sessionId".to_string(), json!(session_id));
+    let mut shutdown = state.shutdown_tx.subscribe();
+    let started = std::time::Instant::now();
     loop {
-        let session = match read_session(state, project_id, session_id) {
+        if started.elapsed() >= MAX_WAIT {
+            return Err(
+                "Timed out waiting for the agent to finish its turn before reloading connectors."
+                    .to_string(),
+            );
+        }
+        let session = {
+            let state = state.clone();
+            let project_id = project_id.to_string();
+            let session_id = session_id.to_string();
+            tokio::task::spawn_blocking(move || read_session(&state, &project_id, &session_id))
+                .await
+                .unwrap_or(Err(()))
+        };
+        let session = match session {
             Ok(Some(session)) => session,
             Ok(None) => return Ok(()),
             Err(()) => {
-                tokio::time::sleep(POLL).await;
-                continue;
+                tokio::select! {
+                    _ = shutdown.recv() => return Ok(()),
+                    () = tokio::time::sleep(POLL) => continue,
+                }
             }
         };
         // A chat that went to sleep loads its connectors fresh when it wakes.
         if session["lifecycleState"].as_str() != Some("running") {
             return Ok(());
         }
-        let target = match crate::session_chat_send::resolve_session_chat_send_target(
-            state,
-            &params,
-            "connectorsReload",
-        ) {
+        let target = {
+            let state = state.clone();
+            let params = params.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::session_chat_send::resolve_session_chat_send_target(
+                    &state,
+                    &params,
+                    "connectorsReload",
+                )
+            })
+            .await
+            .map_err(|error| error.to_string())?
+        };
+        let target = match target {
             Ok(target) => target,
             Err(error) if error.code == "internalError" => {
-                tokio::time::sleep(POLL).await;
-                continue;
+                tokio::select! {
+                    _ = shutdown.recv() => return Ok(()),
+                    () = tokio::time::sleep(POLL) => continue,
+                }
             }
             Err(_) => return Ok(()),
         };
         if !crate::session_chat_queue_runtime::has_conversation_to_resume(&target.session).await {
             return Err("The agent has nothing to come back to yet, so its connectors load with its first message.".to_string());
         }
+        let has_queue = {
+            let paths = state.paths.clone();
+            let project_id = project_id.to_string();
+            let session_id = session_id.to_string();
+            tokio::task::spawn_blocking(move || {
+                open_gxserver_database(&paths).is_ok_and(|db| {
+                    crate::session_chat_queue::session_has_pending_session_chat_queue(
+                        &db,
+                        &project_id,
+                        &session_id,
+                    )
+                })
+            })
+            .await
+            .unwrap_or(false)
+        };
         let busy = crate::accounts::carry_on::unanswered(&target.session).await
             || crate::session_chat_queue_runtime::agent_is_busy(&target.session).await
-            || open_gxserver_database(&state.paths).is_ok_and(|db| {
-                crate::session_chat_queue::session_has_pending_session_chat_queue(
-                    &db, project_id, session_id,
-                )
-            })
+            || has_queue
             || crate::session_chat_queue_runtime::background_tasks_a_restart_would_end(&target)
                 .await
                 .is_some();
@@ -182,9 +237,18 @@ async fn reload_when_idle(
             return restart(state, project_id, session_id).await;
         }
         if !is_waiting(&session) {
-            set_waiting(state, project_id, session_id, true);
+            let state = state.clone();
+            let project_id = project_id.to_string();
+            let session_id = session_id.to_string();
+            let _ = tokio::task::spawn_blocking(move || {
+                set_waiting(&state, &project_id, &session_id, true);
+            })
+            .await;
         }
-        tokio::time::sleep(POLL).await;
+        tokio::select! {
+            _ = shutdown.recv() => return Ok(()),
+            () = tokio::time::sleep(POLL) => {}
+        }
     }
 }
 

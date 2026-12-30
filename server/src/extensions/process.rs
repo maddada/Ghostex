@@ -25,6 +25,7 @@ use super::{
 const READINESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const READINESS_REQUEST_TIMEOUT: Duration = Duration::from_millis(750);
 const STOP_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_READINESS_TIMEOUT_SECONDS: u64 = 300;
 
 #[derive(Clone)]
 pub(crate) struct ExtensionRuntime {
@@ -174,11 +175,14 @@ impl ExtensionRuntime {
             ExtensionError::bad_request(format!("Extension {id:?} has no readiness probe."))
         })?;
 
+        let timeout = Duration::from_secs(
+            readiness
+                .timeout_seconds
+                .unwrap_or(60)
+                .clamp(1, MAX_READINESS_TIMEOUT_SECONDS),
+        );
         if self.is_running(id)? {
-            return self.wait_for_start(
-                id,
-                Duration::from_secs(readiness.timeout_seconds.unwrap_or(60)),
-            );
+            return self.wait_for_start(id, timeout);
         }
 
         let port = allocate_loopback_port()?;
@@ -193,7 +197,6 @@ impl ExtensionRuntime {
                 ))
             })?
             .to_string();
-        let timeout = Duration::from_secs(readiness.timeout_seconds.unwrap_or(60));
         let token = new_extension_token();
         let generation = uuid::Uuid::new_v4().to_string();
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -249,7 +252,7 @@ impl ExtensionRuntime {
             monitor_process(runtime, generation, spec, stop_rx, started_tx);
         });
 
-        match started_rx.recv_timeout(timeout + Duration::from_secs(2)) {
+        match started_rx.recv_timeout(timeout.saturating_add(Duration::from_secs(2))) {
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => self.status_for_id(id),
             Err(mpsc::RecvTimeoutError::Timeout) => Err(ExtensionError::internal(format!(
                 "Timed out waiting for extension {id:?} runtime state."

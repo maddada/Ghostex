@@ -159,6 +159,20 @@ pub fn plan_coordinator_send(
     params: &Map<String, Value>,
     bd_executable_path: &str,
 ) -> Result<CoordinatorSendPlan, DomainStateError> {
+    let gate = std::sync::Mutex::new(());
+    plan_coordinator_send_gated(repository, db, server_id, params, bd_executable_path, &gate)
+}
+
+/// Like [`plan_coordinator_send`], running `bd show` before acquiring `gate` so slow Beads CLI
+/// lookups never hold the start-work gate across other projects.
+pub fn plan_coordinator_send_gated(
+    repository: &DomainRepository<'_>,
+    db: &rusqlite::Connection,
+    server_id: &str,
+    params: &Map<String, Value>,
+    bd_executable_path: &str,
+    gate: &std::sync::Mutex<()>,
+) -> Result<CoordinatorSendPlan, DomainStateError> {
     let bead_id = read_trimmed(params, "beadId").ok_or_else(|| {
         DomainStateError::bad_request("sendBoardWorkToCoordinator requires a bead id.")
     })?;
@@ -168,19 +182,29 @@ pub fn plan_coordinator_send(
             "sendBoardWorkToCoordinator requires the project whose coordinator gets the bead (projectId or projectPath).",
         ));
     }
-    let projects = repository.list_projects()?;
+    let global_beads_directory = global_beads_directory();
+    let initial_projects = repository.list_projects()?;
     let (board_project, bead) = resolve_board_project_and_bead(
-        &projects,
+        &initial_projects,
         params,
         &bead_id,
         bd_executable_path,
-        &global_beads_directory(),
+        &global_beads_directory,
     )?;
+    let _gate = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let projects = repository.list_projects()?;
     let board_project_id = project_id_of(&board_project)?;
+    let board_project = projects
+        .iter()
+        .find(|project| {
+            project.get("projectId").and_then(Value::as_str) == Some(board_project_id.as_str())
+        })
+        .cloned()
+        .unwrap_or(board_project);
     // A link written on a worktree or sibling project that shares this Beads store counts too, as
     // in `associate_board_session`, so the coordinator never gets work a session already has.
     let store_projects =
-        select_link_store_projects(&board_project, &projects, &global_beads_directory());
+        select_link_store_projects(&board_project, &projects, &global_beads_directory);
     if let Some((project_id, session_id)) =
         find_usable_linked_session(repository, db, server_id, &store_projects, &bead_id, None)?
     {
@@ -292,6 +316,21 @@ pub(crate) fn settle_coordinator_link(
     bead_id: &str,
     bd_executable_path: &str,
 ) -> bool {
+    let Some(store) = clear_pending_coordinator_send(repository, store_projects, bead, bead_id)
+    else {
+        return false;
+    };
+    run_bd_update_in_progress(bd_executable_path, &store, bead_id)
+}
+
+/// Clears the pending coordinator send marker under the start-work gate and returns the Beads
+/// store path if `bd update --status in_progress` should run once the gate is released.
+pub(crate) fn clear_pending_coordinator_send(
+    repository: &DomainRepository<'_>,
+    store_projects: &[Value],
+    bead: &Value,
+    bead_id: &str,
+) -> Option<String> {
     let match_key = bead_link_match_key(bead_id);
     let mut was_sent = false;
     for project in store_projects {
@@ -326,19 +365,19 @@ pub(crate) fn settle_coordinator_link(
     }
     let status = read_trimmed_value(bead, "status").unwrap_or_default();
     if !was_sent || !NOT_STARTED_STATUSES.contains(&status.as_str()) {
-        return false;
+        return None;
     }
-    let Some(store) = store_projects
+    store_projects
         .first()
         .map(|project| link_store_key(project, &global_beads_directory()))
         .filter(|store| !store.is_empty())
-    else {
-        return false;
-    };
-    run_bd_update_in_progress(bd_executable_path, &store, bead_id)
 }
 
-fn run_bd_update_in_progress(bd_executable_path: &str, cwd: &str, bead_id: &str) -> bool {
+pub(crate) fn run_bd_update_in_progress(
+    bd_executable_path: &str,
+    cwd: &str,
+    bead_id: &str,
+) -> bool {
     let mut command = crate::platform::process::background_command(bd_executable_path);
     command
         .args(["update", bead_id, "--status", "in_progress", "--json"])
