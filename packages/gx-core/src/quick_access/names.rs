@@ -171,11 +171,6 @@ impl ComputerNames {
             .collect();
     }
 
-    pub(crate) fn chat(&self, key: &SessionKey) -> Option<&ChatName> {
-        let id = (key.project_id.clone(), key.session_id.clone());
-        self.chats.get(*self.by_session.get(&id)?)
-    }
-
     /// A chat deleted here leaves at once, and is back at once with Undo.
     pub(crate) fn set_unlisted(&mut self, key: &SessionKey, unlisted: bool) {
         let id = (key.project_id.clone(), key.session_id.clone());

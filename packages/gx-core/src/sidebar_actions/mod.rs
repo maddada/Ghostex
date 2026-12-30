@@ -69,6 +69,7 @@ pub use close::{
     failed_sessions_from_response, kept_open_sessions_from_response, owns_close_message,
     plan_close_request, sort_sessions_children_first, CloseAnswer, CloseFollowUp, CloseRequest,
 };
+pub(crate) use close_confirm::coordinator_has_open_threads;
 pub use close_confirm::{
     close_confirmation, close_confirmation_for, coordinator_open_workers, menu_row_asks_first,
     sidebar_close_targets, CloseConfirmMode, CloseConfirmation, CONFIRM_SESSION_CLOSE_SETTING_KEY,
