@@ -303,7 +303,7 @@ impl ChatImageCache {
         let rows_drawn_at = self.rows_drawn_at.get().filter(|_| on_screen);
         enum Slot {
             Entry(u64),
-            Thumbnail((u64, u32)),
+            Thumbnail((u64, u32, u32)),
             Strip((u64, u32, u32)),
             Diagram((String, bool)),
         }
@@ -963,14 +963,15 @@ impl NativeChatView {
         release_chat_pictures(released, cx);
     }
 
-    /// The pictures of the open preview (or the one owed to this pane when it is shown again) and
-    /// the composer's attachment tiles, which are drawn whenever the chat is.
+    /// The picture the open preview shows (or the one owed to this pane when it is shown again) with
+    /// the one on each side, and the composer's attachment tiles, which are drawn whenever the chat is.
     fn pinned_pictures(&self) -> Vec<u64> {
         let viewer = self
             .image_viewer
             .request
             .iter()
-            .flat_map(|request| request.images.iter().filter_map(image_source_id));
+            .flat_map(|request| request.shown_and_beside().iter())
+            .filter_map(image_source_id);
         let composer = self
             .composer_references
             .iter()

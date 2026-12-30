@@ -28,6 +28,14 @@ pub(in crate::app::native_chat) struct ImageViewerRequest {
     pub(super) completed: Option<&'static str>,
 }
 
+impl ImageViewerRequest {
+    /// The picture on screen and the one on each side of it.
+    pub(in crate::app::native_chat) fn shown_and_beside(&self) -> &[Value] {
+        let end = (self.index + 2).min(self.images.len());
+        &self.images[self.index.saturating_sub(1).min(end)..end]
+    }
+}
+
 #[derive(Default)]
 pub(in crate::app::native_chat) struct ImageViewerState {
     pub(in crate::app::native_chat) handle: Option<gpui::WindowHandle<Root>>,

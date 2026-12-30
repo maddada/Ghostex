@@ -37,6 +37,8 @@ const STRIP_BOTTOM: f32 = 14.0;
 pub(crate) const STRIP_ROOM: f32 = SMALL.1 + 2.0 * STRIP_PAD + STRIP_BOTTOM + 12.0;
 
 pub(crate) struct Gallery {
+    /// The viewer's size as last drawn.
+    window: Size<Pixels>,
     pointer: Option<Point<Pixels>>,
     moved: Instant,
     arrows: Arrows,
@@ -58,6 +60,7 @@ enum Arrows {
 impl Default for Gallery {
     fn default() -> Self {
         Self {
+            window: Size::default(),
             pointer: None,
             moved: Instant::now(),
             arrows: Arrows::Gone,
@@ -85,24 +88,23 @@ fn row_width(count: usize) -> Pixels {
 }
 
 fn strip_width(count: usize, window: Pixels) -> Pixels {
-    row_width(count).min(window - px(32.0))
+    row_width(count).min((window - px(32.0)).max(px(0.0)))
 }
 
 impl Gallery {
     /// Whether the pointer lies on an arrow, which then stays: it is about to be clicked.
-    fn on_arrow(&self, window: Size<Pixels>) -> bool {
+    fn on_arrow(&self) -> bool {
         let Some(at) = self.pointer else {
             return false;
         };
-        let across = f32::from(at.x).min(f32::from(window.width - at.x));
-        let from_middle = f32::from(at.y - window.height / 2.0).abs();
+        let across = f32::from(at.x).min(f32::from(self.window.width - at.x));
+        let from_middle = f32::from(at.y - self.window.height / 2.0).abs();
         (ARROW_INSET..ARROW_INSET + ARROW_SIZE).contains(&across) && from_middle < ARROW_SIZE / 2.0
     }
 
     fn pointer_moved<T: 'static>(
         &mut self,
         at: Point<Pixels>,
-        window: Size<Pixels>,
         of: fn(&mut T) -> &mut Self,
         cx: &mut Context<T>,
     ) {
@@ -136,7 +138,7 @@ impl Gallery {
                     if still < ARROWS_FOR {
                         return Some(ARROWS_FOR - still);
                     }
-                    if gallery.on_arrow(window) {
+                    if gallery.on_arrow() {
                         return Some(ARROWS_FOR);
                     }
                     gallery.arrows = Arrows::Fading;
@@ -179,6 +181,7 @@ impl Gallery {
         if count < 2 {
             return None;
         }
+        self.window = window;
         let ink = crate::app::helpers::titlebar_popup_menu_foreground();
         // The sidebar tooltip bubble's fill: these float over the picture (CDXC:Tooltips 2026-10-25
         // on `in_window_bubble`). Under glass, the lifted work area colour (CDXC:Theming 2026-11-20).
@@ -189,11 +192,10 @@ impl Gallery {
         let listener = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        let size = window.viewport_size();
                         let _ = view.update(cx, |this, cx| {
-                            of(this).pointer_moved(event.position, size, of, cx)
+                            of(this).pointer_moved(event.position, of, cx)
                         });
                     }
                 });

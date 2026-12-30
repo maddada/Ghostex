@@ -407,6 +407,9 @@
       x = atX - fx * next;
       y = atY - fy * heightOf(next);
       width = next;
+      // Zoomed in the middle of a sideways drag, the picture is moved instead.
+      img.style.transform = '';
+      if (press) press.across = 0;
       place();
     };
 
@@ -469,6 +472,7 @@
     const has = (delta) => index + delta >= 0 && index + delta < pictures.length;
 
     let hiding = 0;
+    let pointer = null;
     const arrowsShown = (shown) => {
       clearTimeout(hiding);
       arrows.forEach((side, at) => side.classList.toggle('shown', shown && has(at ? 1 : -1)));
@@ -485,7 +489,9 @@
     };
 
     const show = (next) => {
-      index = Math.min(pictures.length - 1, Math.max(0, next));
+      const to = Math.min(pictures.length - 1, Math.max(0, next));
+      if (to === index && img.src) return;
+      index = to;
       img.src = picture().src;
       img.setAttribute('aria-label', picture().name);
       fit();
@@ -594,7 +600,9 @@
     });
     viewer.addEventListener('pointermove', (event) => {
       // The browser also sends one when something moved under a pointer that stands still.
-      if (event.movementX || event.movementY) arrowsShown(true);
+      const moved = pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY);
+      pointer = { x: event.clientX, y: event.clientY };
+      if (moved) arrowsShown(true);
     });
     close.addEventListener('click', () => open.close());
     const resized = () => {

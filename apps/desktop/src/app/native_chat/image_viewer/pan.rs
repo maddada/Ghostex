@@ -186,6 +186,8 @@ impl PictureStage {
 
     /// Zooms to `zoom`, keeping the spot of the picture under `at` there.
     fn zoom_to(&mut self, zoom: f32, at: Point<Pixels>) {
+        // Zoomed in the middle of a sideways drag, the picture is moved instead.
+        self.slide = px(0.0);
         let zoom = zoom.clamp(1.0, self.max_zoom());
         let painted = self.painted();
         let axis = |at: Pixels, stage: Pixels, offset: Pixels, painted: Pixels| {
@@ -223,6 +225,7 @@ impl PictureStage {
         if event.pressed_button != Some(MouseButton::Left) {
             // Released somewhere this window never heard about.
             self.press = None;
+            self.slide = px(0.0);
             return true;
         }
         let travel = event.position - press.start;
