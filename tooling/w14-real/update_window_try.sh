@@ -18,7 +18,9 @@ gone() { sleep 1.5; ! eye wait "$2" 2 >/dev/null; ok $? "$1"; }
 beside() { awk -v w="$1" -v t="$2" 'index($0, w) { y = $2; seen = 1 } index($0, t) && !index($0, w) { n++; X[n] = $1; Y[n] = $2 } END { if (seen) for (i = 1; i <= n; i++) if (Y[i] - y < 13 && y - Y[i] < 13) { print X[i], Y[i]; exit } }'; }
 dismiss() { local at; at=$(eye see 2 | beside "Facing issues" Dismiss); [ -n "$at" ] || at=$(eye see 3 | beside "Facing issues" Dismiss); [ -n "$at" ] && eye click $at; }
 # What's New opens by itself in Flow only
-flow() { /usr/bin/python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.update(islandsEnabled=True, flowOpensWindows=True); json.dump(d, open(p, "w"))' "$S/Config/native-sidebar-settings.json"; }
+flow() { /usr/bin/python3 -I -c 'import json, sys
+for p, new in ((sys.argv[1], dict(islandsEnabled=True, flowOpensWindows=True)), (sys.argv[2], dict(islands=dict(on=True)))):
+    d = json.load(open(p)); d.update(new); json.dump(d, open(p, "w"))' "$S/Config/native-sidebar-settings.json" "$S/State/gpui-workspace-shell-state.json"; }
 check() { eye menu "$(apid)" "Check for Updates"; }
 NEWEST=15.0.3; FEED="https://raw.githubusercontent.com/maddada/Ghostex/$GITHUB_SHA/tooling/w14-real/test-feed.xml"
 /usr/bin/curl -fsSL "$FEED" | grep -q 150003; ok $? "the test feed is there"
@@ -32,7 +34,7 @@ put "$(find "$RUNNER_TEMP/signed" -name "*-arm64.dmg" | head -1)"; codesign --ve
 [ "$(ver)" = "$TO" ]; ok $? "it calls itself $(ver)"; MINE=$(print); flow; ok $? "Flow is on"; defaults write com.madda.ghostex.host SUFeedURL "$FEED"
 
 # 2. What's New opens by itself, once
-open "$APP"; ready; serves "$TO"; ok $? "it runs"; sleep 3; front; sees "What's New opened by itself" "Facing issues" 30; pic 1-by-itself
+open "$APP"; ready; serves "$TO"; ok $? "it runs"; sleep 3; front; gone "it shows Flow, not Classic" "Check out Flow mode"; sees "What's New opened by itself" "Facing issues" 30; pic 1-by-itself
 dismiss; ok $? "Dismiss is there"; gone "Dismiss closes it" "Facing issues"; pic 2-dismissed
 osascript -e 'tell application "Ghostex" to quit' >/dev/null 2>&1; for i in $(seq 20); do [ -z "$(apid)" ] && break; sleep .5; done; open "$APP"; ready; sleep 12; front; gone "it stays away at the next start" "Facing issues"; pic 3-next-start
 
