@@ -16,8 +16,8 @@ use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, keep_answer, last_answer, reset_key,
-    segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
-    switch_control, toggle_field,
+    say_unread, segmented_field, select_field, setting_row, settings_button, settings_section,
+    static_note, switch_control, toggle_field, unread_line,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -84,7 +84,12 @@ pub(crate) struct CoordinatorsTab {
     /// The computer the page shows (`None` is this computer) and its name.
     machine: Option<String>,
     machine_name: Option<String>,
+    /// Why the last change wasn't saved, or that the background service isn't reachable at all.
     error: Option<String>,
+    /// Why the setup couldn't be read, said in one line under the page's title.
+    unread: Option<String>,
+    /// A read is on its way.
+    reading: bool,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
     was_active: bool,
@@ -188,6 +193,8 @@ impl CoordinatorsTab {
             machine: None,
             machine_name: None,
             error: None,
+            unread: None,
+            reading: false,
             saving: 0,
             was_active: true,
             _refresh: Some(refresh),
@@ -253,7 +260,9 @@ impl CoordinatorsTab {
             return;
         }
         let read = path == "/api/readCoordinatorSettings";
-        if !read {
+        if read {
+            self.reading = true;
+        } else {
             self.saving += 1;
         }
         let this = cx.weak_entity();
@@ -273,6 +282,9 @@ impl CoordinatorsTab {
                     if page.machine != machine {
                         return;
                     }
+                    if read {
+                        page.reading = false;
+                    }
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
                         Ok(answer) => {
@@ -281,9 +293,16 @@ impl CoordinatorsTab {
                             page.view = Some(answer);
                             page.own_answer = true;
                             page.error = None;
+                            page.unread = None;
+                        }
+                        Err(error) if read && !is_service_unreachable(&error) => {
+                            // An earlier visit's setup makes way for skeletons: it may be old.
+                            if !page.own_answer {
+                                page.view = None;
+                            }
+                            page.unread = Some(error);
                         }
                         Err(error) => {
-                            // An earlier visit's setup makes way for the error: it may be old.
                             if read && !page.own_answer {
                                 page.view = None;
                             }
@@ -350,6 +369,7 @@ impl CoordinatorsTab {
         self.view = last_answer(PAGE, machine.as_deref(), "setup");
         self.own_answer = false;
         self.error = None;
+        self.unread = None;
         self.reset_copy();
         for picker in self.work_pickers.clone() {
             picker.update(cx, |picker, _| picker.set_machine(machine.clone()));
@@ -394,7 +414,7 @@ impl CoordinatorsTab {
         if let Some(view) = &self.view {
             return Some((view.clone(), false));
         }
-        if self.error.is_some() {
+        if self.error.as_deref().is_some_and(is_service_unreachable) {
             return None;
         }
         let store = self.store.read(cx);
@@ -903,6 +923,20 @@ impl Render for CoordinatorsTab {
             (store.palette(), store.tab_search(tab), matching)
         };
         self.follow_picked_machine(cx);
+        if let Some(error) = self.unread.clone() {
+            let line = unread_line(
+                &p,
+                "coordinators-unread",
+                &error,
+                self.reading,
+                |page: &mut Self, _window, cx| {
+                    page.reload(cx);
+                    cx.notify();
+                },
+                cx,
+            );
+            say_unread(line, cx);
+        }
         let mut blocks: Vec<PageBlock> = Vec::new();
         if !search.tab.is_searching {
             blocks.extend(self.copy_block(&p, window, cx));
@@ -1028,9 +1062,10 @@ mod tests {
 
             page.view = Some(answer.clone());
             assert_eq!(page.view_or_likely(cx), Some((answer, false)));
+            // A failed read leaves the skeletons where they are.
             page.view = None;
-            page.error = Some("no answer".to_string());
-            assert_eq!(page.view_or_likely(cx), None);
+            page.unread = Some("no answer".to_string());
+            assert_eq!(page.view_or_likely(cx), Some((likely, true)));
         });
     }
 }
