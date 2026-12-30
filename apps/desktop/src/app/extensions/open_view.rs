@@ -288,7 +288,6 @@ impl GhostexGpuiApp {
                         }
                     });
                 })),
-                clock: Default::default(),
             })));
         }
         self.upsert_gpui_app_toast(toast, cx);
