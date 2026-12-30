@@ -14,6 +14,7 @@ use gpui::{
 };
 
 use super::bar::{BUTTON, RADIUS};
+use super::middle::ICON;
 use crate::app::consts::TITLEBAR_WINDOW_BUTTON_WIDTH;
 use crate::app::helpers::{
     WORK_AREA_FRAME_MARGIN, app_draws_window_caption, titlebar_button_hover_color,
@@ -22,8 +23,6 @@ use crate::app::helpers::{
 use crate::app::native_chat::zoom::chat_scale;
 use crate::{GhostexGpuiApp, GpuiWindowCaptionControl};
 
-/// A pane's own buttons have icons of this size.
-pub(super) const ICON: f32 = 15.0;
 /// What the corner has left of its first button.
 const BEFORE: f32 = 6.0;
 
