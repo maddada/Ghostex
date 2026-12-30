@@ -1792,19 +1792,20 @@ enum TurnFailure {
     Stuck(String),
 }
 
+/// How long recovery may take to plan its next step for a refusal. Its pass runs every 30 seconds
+/// and was seen to need 90.
+const RECOVERY_TAKES_UP_WITHIN_MS: i64 = 5 * 60_000;
+
 async fn turn_failure(
     state: &Arc<AppState>,
     memory: &Arc<Mutex<SupervisorMemory>>,
     thread: &ThreadRecord,
 ) -> TurnFailure {
-    // Recovery sees a refusal within its 30-second pass. One it has not taken up by then is
-    // reported instead of waited for.
     let key = (thread.project_id.clone(), thread.session_id.clone());
-    let recovery_may_still_plan = memory
+    let not_working_since = memory
         .lock()
         .ok()
-        .and_then(|memory| memory.not_working_since.get(&key).copied())
-        .is_none_or(|since| now_ms() - since < 120_000);
+        .and_then(|memory| memory.not_working_since.get(&key).copied());
     let (state, thread) = (state.clone(), thread.clone());
     tokio::task::spawn_blocking(move || {
         let Some(session) = fresh_session(&state, &thread) else {
@@ -1813,7 +1814,14 @@ async fn turn_failure(
         if crate::accounts::refused_request::recovery_pending(&session) {
             return TurnFailure::InHand;
         }
-        let in_hand = recovery_may_still_plan
+        // The turn recovery's own try started can end between two looks at the thread, so its time
+        // counts too. A refusal recovery has not taken up by then is reported, not waited for.
+        let tried_at = session["runtimeSettings"]["accountRecovery"]["sentAt"]
+            .as_str()
+            .and_then(parse_iso_ms_opt);
+        let in_hand = not_working_since
+            .max(tried_at)
+            .is_none_or(|since| now_ms() - since < RECOVERY_TAKES_UP_WITHIN_MS)
             && open_gxserver_database(&state.paths).is_ok_and(|db| {
                 let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
                 crate::accounts::refused_request::recovery_will_handle(&repository, &session)

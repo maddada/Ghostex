@@ -151,3 +151,28 @@ fn a_compaction_ends_a_full_chat_in_the_transcript() {
     );
     assert!(open(&format!("{full}\n{boundary}")).is_none());
 }
+
+#[test]
+fn only_a_compaction_after_the_stop_ends_it() {
+    let dir = tempfile::tempdir().expect("a folder for the history files");
+    let stuck_with_boundary_at = |name: &str, at: &str| {
+        let path = dir.path().join(name);
+        let boundary = json!({
+            "type": "system", "subtype": "compact_boundary", "timestamp": at,
+        });
+        std::fs::write(&path, format!("{boundary}\n")).expect("write the history file");
+        let mut session = claude();
+        session["runtimeSettings"]["agentSessionPath"] = json!(path);
+        session["runtimeSettings"]["accountRecovery"] = json!({
+            "status": "needsAttention",
+            STOPPED_FOR: STOPPED_FULL,
+            "updatedAt": "2026-12-30T10:00:00+00:00",
+        });
+        stuck_reason(&session)
+    };
+    assert!(stuck_with_boundary_at("before.jsonl", "2026-12-30T09:59:00.000Z").is_some());
+    assert_eq!(
+        stuck_with_boundary_at("after.jsonl", "2026-12-30T10:01:00.000Z"),
+        None
+    );
+}
