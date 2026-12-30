@@ -391,7 +391,7 @@ impl GhostexGpuiApp {
     }
 
     #[cfg(target_os = "macos")]
-    fn app_update_available_version(&self) -> Option<String> {
+    pub(super) fn app_update_available_version(&self) -> Option<String> {
         if !self.update_available {
             return None;
         }

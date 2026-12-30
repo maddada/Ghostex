@@ -45,7 +45,7 @@ impl NativeChatView {
             keys: Rc::new(self.dock_lists().held_keys(&self.snapshot)),
             height: None,
         });
-        self.notify_composer(cx);
+        self.notify_inbox(cx);
     }
 
     /// Keeps the list as tall as it is until the pointer leaves it.
@@ -77,7 +77,7 @@ impl NativeChatView {
         let header = super::work_cards::DOCK_BAR_HEIGHT * scale;
         self.board
             .dock_opened
-            .pressed(&self.board.dock_scroll, None, header);
+            .pressed(self.inbox_scroll(), None, header);
     }
 
     pub(super) fn kept_inbox_height(&self) -> Option<f32> {

@@ -282,6 +282,9 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
                     })
                     .or_else(|| {
                         crate::composer::send::settle_queue_mutation(state, *request_id, outcome)
+                    })
+                    .or_else(|| {
+                        crate::composer::queue_early::settle_call(state, *request_id, outcome)
                     });
             let claimed = claimed
                 .or_else(|| settle_chrome_refresh(state, *request_id, outcome))
@@ -334,6 +337,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         }
         _ => {}
     }
+    effects.extend(crate::composer::queue_early::advance(state, context));
     effects.extend(request_catalogs(state));
     effects.extend(crate::composer::draft_sync::settle(state, context));
     effects.extend(crate::questions::box_answers::settle(state, context));
@@ -383,7 +387,6 @@ fn adopt_boot_read(state: &mut ChatState, read: &ComposerBootRead) {
     state.transcript_view.summary_mode = read.summary_mode;
     state.transcript_view.verbose_override = read.verbose_override.as_bool();
     state.transcript_view.simple_override = read.simple_override.as_bool();
-    state.transcript_view.quiet_view_override = read.quiet_view.as_bool();
     crate::transcript::view_sync::adopt_boot(state, &read.view_sync);
 }
 

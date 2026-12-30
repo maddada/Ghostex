@@ -7,9 +7,14 @@
 //! pictures stay out of the download: the window fetches them from the release's tag when it opens
 //! (pictures.rs) and shows only one that has the checksum the build knows.
 //!
+//! The update window shows the same of the version that is coming, which this build can't know:
+//! coming.rs fetches its words too.
+//!
 //! What the user decided is in app/whats_new_lifecycle.rs; whats-new/README.md says how a release's
 //! file is made.
 
+pub(crate) mod coming;
+mod fetch;
 mod news;
 pub(crate) mod pictures;
 pub(crate) mod seen;
@@ -23,14 +28,28 @@ const CHANGELOG: &str = include_str!(concat!(env!("OUT_DIR"), "/whats_new_change
 /// The newest `whats-new.json` files as one list, with each picture's checksum.
 const RELEASES: &str = include_str!(concat!(env!("OUT_DIR"), "/whats_new_releases.json"));
 
-/// What the update to this version brought ([`seen::updated_from`] says from which one).
-pub(crate) fn news() -> News {
+/// What the update to this version brought ([`seen::updated_from`] says from which one), and after
+/// it the versions before that one this build has the words of.
+pub(crate) fn pages() -> Vec<Page> {
+    pages_of(CHANGELOG)
+}
+
+/// The same with every version there ever was. Blocking: call it off the main thread.
+pub(crate) fn all_pages() -> Result<Vec<Page>, String> {
+    let this = version(THIS_VERSION).ok_or("this build has no version")?;
+    Ok(pages_of(&fetch::changelog(this, fetch::TIMEOUT)?))
+}
+
+fn pages_of(changelog: &str) -> Vec<Page> {
     let Some(to) = version(THIS_VERSION) else {
-        return News::default();
+        return vec![Page {
+            version: THIS_VERSION.to_string(),
+            news: News::default(),
+        }];
     };
     let from = seen::updated_from().as_deref().and_then(version);
     let releases: Vec<ReleaseNews> = serde_json::from_str(RELEASES).unwrap_or_default();
-    news_between(from, to, CHANGELOG, &releases)
+    pages_between(from, to, changelog, &releases)
 }
 
 #[cfg(test)]

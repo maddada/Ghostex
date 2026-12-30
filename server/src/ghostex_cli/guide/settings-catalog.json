@@ -1125,20 +1125,8 @@
       "agentWritable": true
     },
     {
-      "key": "chatQuietViewChats",
-      "title": "Other chats open in Quiet View",
-      "subtitle": "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": true,
-      "agentWritable": true
-    },
-    {
       "key": "chatQuietViewExpandLast",
-      "title": "Expand the last turn in Quiet View",
+      "title": "Expand the last turn",
       "subtitle": "While the agent works, show every step of the turn that is running instead of one line with its newest thought and the number of calls so far. It folds as soon as the agent stops.",
       "tab": "chatTranscript",
       "tabTitle": "Chat Transcript",
@@ -1146,19 +1134,6 @@
       "sectionTitle": "Chat Transcript",
       "type": "boolean",
       "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCalm",
-      "title": "Calm Quiet View",
-      "subtitle": "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it.",
-      "tab": "chatTranscript",
-      "tabTitle": "Chat Transcript",
-      "section": "chatTranscript",
-      "sectionTitle": "Chat Transcript",
-      "type": "boolean",
-      "default": false,
-      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -10613,7 +10588,7 @@
     {
       "key": "updatesWhatsNew",
       "title": "What's New",
-      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog. The same window opens from the blue What's New button that is right of the Update button after an update, until you click it once.",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "thisVersion",
@@ -12208,18 +12183,6 @@
           "value": "columns"
         }
       ],
-      "agentWritable": true
-    },
-    {
-      "key": "chatQuietViewCoordinators",
-      "title": "Coordinators open in Quiet View",
-      "subtitle": "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": true,
       "agentWritable": true
     },
     {
@@ -15463,6 +15426,17 @@
       "agentWritable": false
     },
     {
+      "key": "coordinatorControlPanel",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "botsHidden",
       "title": "Hide Bots",
       "subtitle": "Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.",
@@ -15775,9 +15749,9 @@
       "agentWritable": true
     },
     {
-      "key": "gxAirEnabled",
-      "title": "Bots mode",
-      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
+      "key": "coordinatorControlPanelEnabled",
+      "title": "Coordinator control panel",
+      "subtitle": "Show the Control panel button in coordinator chats to inspect and edit a coordinator's rules and playbook in the UI. Coordinators and their saved rules keep working when this is off. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -15787,85 +15761,15 @@
       "agentWritable": true
     },
     {
-      "key": "gxAirShowBig",
-      "title": "Bots mode: big picture",
-      "subtitle": "Each project in Bots mode has a ghost and an icon. This picks the big one, for all projects.",
+      "key": "gxAirEnabled",
+      "title": "Bots mode",
+      "subtitle": "A second, much simpler way to use Ghostex: your bots and projects on the left, one chat on the right. It shows the same chats, Inbox and Live pages, and you can switch back at any time. Adds Switch to Bots mode to the sidebar's menu. Beta, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
       "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "ghost",
-      "options": [
-        {
-          "label": "The ghost",
-          "value": "ghost"
-        },
-        {
-          "label": "The icon",
-          "value": "icon"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirOpenPages",
-      "title": "Bots mode: open Live pages",
-      "subtitle": "Where a Live page opens in Bots mode: in a popup over the chat, or beside the chat. A button at the top of the page moves it from one to the other.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "popup",
-      "options": [
-        {
-          "label": "Popup",
-          "value": "popup"
-        },
-        {
-          "label": "Beside the chat",
-          "value": "beside"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
-      "key": "gxAirArchiveAfter",
-      "title": "Bots mode: archive quiet projects",
-      "subtitle": "How long after your last message a project goes under Archived in Bots mode. It comes back when you write to it.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Beta",
-      "type": "enum",
-      "default": "3",
-      "options": [
-        {
-          "label": "After 1 day",
-          "value": "1"
-        },
-        {
-          "label": "After 3 days",
-          "value": "3"
-        },
-        {
-          "label": "After 7 days",
-          "value": "7"
-        },
-        {
-          "label": "After 14 days",
-          "value": "14"
-        },
-        {
-          "label": "After 30 days",
-          "value": "30"
-        },
-        {
-          "label": "Never",
-          "value": "never"
-        }
-      ],
+      "type": "boolean",
+      "default": false,
       "agentWritable": true
     },
     {
@@ -16532,6 +16436,18 @@
       "type": "string",
       "default": "",
       "agentWritable": true
+    },
+    {
+      "key": "agentsFolder",
+      "title": "Files from agents go in",
+      "subtitle": "Ghostex keeps a copy of what your agents make for you there: pictures, videos, sounds, documents and pages. The Library in the app shows them. After a change, new files go to the new folder; the ones you have stay where they are and stay in the Library.",
+      "tab": "projects",
+      "tabTitle": "Projects",
+      "section": "everyProject",
+      "sectionTitle": "For every project",
+      "type": "string",
+      "default": "",
+      "agentWritable": false
     },
     {
       "key": "docsFolders",
@@ -18814,6 +18730,88 @@
       "sectionTitle": "API keys",
       "type": "ui",
       "agentWritable": false
+    },
+    {
+      "key": "gxAirShowBig",
+      "title": "Big picture",
+      "subtitle": "Each project has a ghost and an icon. This picks the big one, for all projects.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "ghost",
+      "options": [
+        {
+          "label": "Ghost",
+          "value": "ghost"
+        },
+        {
+          "label": "Icon",
+          "value": "icon"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirOpenPages",
+      "title": "Open Live pages",
+      "subtitle": "A button at the top of a page moves it from one to the other.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "popup",
+      "options": [
+        {
+          "label": "Popup",
+          "value": "popup"
+        },
+        {
+          "label": "Beside the chat",
+          "value": "beside"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "gxAirArchiveAfter",
+      "title": "Archive quiet projects",
+      "subtitle": "How long after your last message a project goes under Archived.",
+      "tab": "gxAir",
+      "tabTitle": "Bots mode",
+      "section": "gxAir",
+      "sectionTitle": "Bots mode",
+      "type": "enum",
+      "default": "3",
+      "options": [
+        {
+          "label": "After 1 day",
+          "value": "1"
+        },
+        {
+          "label": "After 3 days",
+          "value": "3"
+        },
+        {
+          "label": "After 7 days",
+          "value": "7"
+        },
+        {
+          "label": "After 14 days",
+          "value": "14"
+        },
+        {
+          "label": "After 30 days",
+          "value": "30"
+        },
+        {
+          "label": "Never",
+          "value": "never"
+        }
+      ],
+      "agentWritable": true
     },
     {
       "key": "storageInstall",

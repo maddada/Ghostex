@@ -726,6 +726,15 @@ impl ProjectWorkareaRuntimeCefSurface {
         self.page_loaded.load(std::sync::atomic::Ordering::Relaxed)
             || self.created_at.elapsed() >= PROJECT_WORKAREA_PAGE_SKELETON_MAX
     }
+
+    /// Whether an extension's page lost its server a moment ago.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// An update of the extension ends its server, and a page that loads itself again then showed Chromium's "This site can't be reached" until the page of the new server took its place. The view's skeleton stands there instead. A server that is still away after that ended for another reason, so the error page may say so.
+    pub(crate) fn server_just_gone(&self, cx: &gpui::App) -> bool {
+        let gone = self.surface.read(cx).browser().extension_server_gone_for();
+        gone.is_some_and(|gone| gone < PROJECT_WORKAREA_PAGE_SKELETON_MAX)
+    }
 }
 
 impl ProjectWorkareaRuntimeCefSurface {
@@ -916,6 +925,10 @@ pub(crate) enum SourceCodeServerRuntimeFailure {
     InstallOther,
     #[cfg(windows)]
     NativeEditorMissing,
+    /// CDXC:CodeEditor 2026-12-30 DECISION:
+    /// User (PR #3424 triage, Q3928): Intel macOS builds do not need VS Code (`code-server`) for now and should just tell the user it is not supported yet.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    IntelMacUnsupported,
     /// CDXC:CodeEditor 2026-09-30 WHY:
     /// A Linux dev build with no sealed manifest and an unbuilt `.dependencies/code-server` has nothing to launch or install; reporting that as a launch timeout sent debugging after a startup problem that did not exist.
     EditorMissing,
@@ -997,6 +1010,8 @@ impl SourceCodeServerRuntimeFailure {
             Self::NativeEditorMissing => {
                 "The native Windows editor is missing from this build. Install a build that includes the Windows editor."
             }
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Self::IntelMacUnsupported => "VS Code isn’t supported on Intel Macs yet.",
             Self::EditorMissing => "This Ghostex build doesn’t include the VS Code IDE component.",
             Self::RemoteEditorMissing => {
                 "Ghostex on the remote computer doesn’t have the VS Code IDE yet. Open the VS Code view on that computer once to install it, or update Ghostex there, then try again."

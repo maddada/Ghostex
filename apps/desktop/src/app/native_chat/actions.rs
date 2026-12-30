@@ -132,18 +132,6 @@ impl NativeChatView {
             modes.push(json!({"separator":true}));
             modes.push(always);
         }
-        // Quiet View, for any chat, under the three levels (gx-chat-core
-        // `transcript/quiet_view.rs` has the user's words): the chat remembers its own choice.
-        let quiet = &self.snapshot["quietView"];
-        if quiet.is_object() {
-            let on = quiet["on"] == true;
-            let row = json!({
-                "label":"Quiet View","iconPath":"titlebar/eye-off.svg","checked":on,
-                "command":{"type":"setQuietView","on":!on},
-            });
-            modes.push(json!({"separator":true}));
-            modes.push(row);
-        }
         // Auto-read, under the view settings since layout A (`show_actions`).
         if let Some(auto_read) = self.auto_read_row() {
             modes.push(json!({"separator":true}));

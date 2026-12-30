@@ -255,6 +255,13 @@ pub extern "C" fn GhostexGpuiSparkleUpdateDownloadingChanged(downloading: std::f
     queue_gpui_sparkle_update_downloading_changed(downloading == 1);
 }
 
+/// The user's own check found an update; Ghostex's window shows it, not Sparkle's.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn GhostexGpuiSparkleShowUpdateWindow() {
+    queue_gpui_sparkle_show_update_window();
+}
+
 /// The version of the update Sparkle found, for another device asking this computer (app_update_remote_control.rs).
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
