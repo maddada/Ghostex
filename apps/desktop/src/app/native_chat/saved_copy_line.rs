@@ -1,5 +1,5 @@
 //! The pill over the transcript's bottom edge while the chat shows its saved copy and Ghostex has
-//! not answered yet: "Updating" with a spinner, then "Ghostex is busy, so this may be out of date."
+//! not answered yet: "Loading" with a spinner, then "Ghostex is busy, so this may be out of date."
 //! with Try now (the core's `savedCopy`, gx-chat-core `extras/saved_copy.rs`, which holds the user's
 //! decision on when it shows and what it says).
 //!
@@ -116,7 +116,7 @@ impl NativeChatView {
     }
 }
 
-/// The loader glyph beside "Updating", still when the system asks for reduced motion.
+/// The loader glyph beside "Loading", still when the system asks for reduced motion.
 fn saved_copy_spinner(size: f32, color: gpui::Hsla) -> AnyElement {
     let glyph = gpui::svg()
         .path("titlebar/loader2.svg")

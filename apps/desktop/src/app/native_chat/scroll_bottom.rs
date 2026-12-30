@@ -453,7 +453,7 @@ impl NativeChatView {
     }
 
     /// What still floats over the transcript's bottom edge: the Escape and "Agent was interrupted"
-    /// toasts, and the saved copy's "Updating" pill (saved_copy_line.rs). "Scroll to bottom" and "Previous question" are icon pills on the working card
+    /// toasts, and the saved copy's "Loading" pill (saved_copy_line.rs). "Scroll to bottom" and "Previous question" are icon pills on the working card
     /// (working_card.rs, chat_pills.rs).
     pub(super) fn scroll_bottom_button(&self, cx: &Context<Self>) -> AnyElement {
         let glass = crate::app::helpers::window_glass_active_for(self.main_window);
@@ -470,7 +470,7 @@ impl NativeChatView {
                 .child(self.scroll_bottom_window_placeholder(shown, label, &p, cx))
                 .into_any_element();
         }
-        // The saved copy's "Updating" pill has the same place while no toast needs it.
+        // The saved copy's "Loading" pill has the same place while no toast needs it.
         let Some(toast) = toast else {
             return self
                 .render_saved_copy_pill(&p, cx)
