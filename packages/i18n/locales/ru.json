@@ -13192,7 +13192,6 @@
   "Delete? Its threads stay": "Удалить без потоков?",
   "Deleted {count} chats": "Удалено чатов: {count}",
   "Deleted “{title}”": "Чат «{title}» удалён",
-  "Stop and delete? Threads stay": "Остановить и удалить? Потоки останутся",
   "Stop it and delete?": "Остановить и удалить?",
   "This chat was deleted.": "Этот чат удалён.",
   "The main coordinator can't be deleted. Close it first.": "Главного координатора нельзя удалить. Сначала закройте его.",

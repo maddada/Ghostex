@@ -13,7 +13,7 @@ use crate::sidebar_view::tags::TagCatalog;
 use crate::sidebar_view::view::SessionRow;
 use crate::{CloseConfirmMode, SidebarSettings};
 
-use super::delete_chat::{delete_offer, STOPS_WORK, STOPS_WORK_THREADS_STAY, THREADS_STAY};
+use super::delete_chat::{delete_offer, STOPS_WORK, THREADS_STAY};
 
 const NOW_MS: u64 = 1_790_000_000_000;
 
@@ -188,7 +188,7 @@ fn the_question_says_what_else_happens() {
     };
     assert_eq!(asks(working(row())), STOPS_WORK);
     assert_eq!(asks(leads.clone()), THREADS_STAY);
-    assert_eq!(asks(working(leads)), STOPS_WORK_THREADS_STAY);
+    assert_eq!(asks(working(leads)), STOPS_WORK);
 }
 
 #[test]

@@ -13189,7 +13189,6 @@
   "Delete? Its threads stay": "Supprimer sans ses fils ?",
   "Deleted {count} chats": "{count} chats supprimés",
   "Deleted “{title}”": "« {title} » supprimé",
-  "Stop and delete? Threads stay": "Arrêter et supprimer ? Les fils restent",
   "Stop it and delete?": "L'arrêter et le supprimer ?",
   "This chat was deleted.": "Ce chat a été supprimé.",
   "The main coordinator can't be deleted. Close it first.": "Le coordinateur principal ne peut pas être supprimé. Fermez-le d'abord.",

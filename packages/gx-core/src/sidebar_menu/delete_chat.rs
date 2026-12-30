@@ -4,7 +4,7 @@
 //! User (GitHub #3529): "please make it i need to click twice and we need to have undo in the toast". The first click turns the row into its question in the same place (crate::confirm_in_place), whatever Confirm before closing says; the second one deletes.
 //!
 //! CDXC:ContextMenus 2026-12-31 WHY:
-//! The question says what else happens, because the row is the only thing read before the click: a chat at work is stopped, a coordinator's threads stay.
+//! The question says what else happens, because the row is the only thing read before the click: a chat at work is stopped, a coordinator's threads stay. A coordinator at work itself says only that it is stopped: the menu is no wider than the sidebar, and both together were cut in almost every language.
 //! SEE-ALSO: server/src/server/session_delete_http.rs (what goes, what stays, and which chats can't be deleted), apps/desktop/src/app/native_sidebar/delete_chat.rs (the toast with Undo).
 
 use crate::core::Core;
@@ -17,8 +17,6 @@ use super::group::MenuGroup;
 pub const STOPS_WORK: &str = "Stop it and delete?";
 /// The same for a coordinator with open threads.
 pub const THREADS_STAY: &str = "Delete? Its threads stay";
-/// The same for a coordinator that is at work itself.
-pub const STOPS_WORK_THREADS_STAY: &str = "Stop and delete? Threads stay";
 
 /// Delete on one row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,10 +60,9 @@ pub(crate) fn delete_offer(
     let leads =
         row.is_coordinator && crate::sidebar_actions::coordinator_has_open_threads(core, key);
     let question = match (works, leads) {
-        (false, false) => None,
-        (true, false) => Some(STOPS_WORK),
+        (true, _) => Some(STOPS_WORK),
         (false, true) => Some(THREADS_STAY),
-        (true, true) => Some(STOPS_WORK_THREADS_STAY),
+        (false, false) => None,
     };
     Some(DeleteOffer { question })
 }
