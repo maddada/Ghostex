@@ -1131,30 +1131,85 @@ fn collect_sqlite_counts(
     Ok(SqliteCounts { tables, rows })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BackupStopProbe {
+    /// Confirmed unreachable (OS refused connection / port closed, not a timeout).
+    Stopped,
+    /// Server answered (healthy, starting, or mismatch — needs stop).
+    Running,
+    /// Timed out even after a 4 s retry (server may be hung/busy; refuse to copy raw files).
+    TimedOut,
+}
+
+fn classify_backup_stop_probe<F>(
+    initial_unreachable: bool,
+    initial_diag: &str,
+    retry_with_longer_timeout: F,
+) -> BackupStopProbe
+where
+    F: FnOnce() -> Result<(u16, String), String>,
+{
+    if !initial_unreachable {
+        return BackupStopProbe::Running;
+    }
+    if !is_health_timeout_diagnostic(initial_diag) {
+        return BackupStopProbe::Stopped;
+    }
+    // On Windows, a 1000 ms `TcpStream::connect_timeout` to a closed `127.0.0.1` port hits
+    // `TimedOut` before Winsock finishes its ~2 s loopback SYN retry and returns
+    // `WSAECONNREFUSED (10061)`. Re-probe with a 4 s timeout so a genuinely stopped server
+    // resolves to `ConnectionRefused` (`Stopped`), a slow/busy server answers (`Running`), and
+    // only a genuinely hung server stays `TimedOut`.
+    match retry_with_longer_timeout() {
+        Ok(_) => BackupStopProbe::Running,
+        Err(err) if !is_health_timeout_diagnostic(&err) => BackupStopProbe::Stopped,
+        Err(_) => BackupStopProbe::TimedOut,
+    }
+}
+
+fn probe_local_gxserver_stopped_state() -> BackupStopProbe {
+    use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::{
+        GpuiLocalGxserverHealthState, gpui_probe_local_gxserver_health_with_diagnostics,
+    };
+    use crate::app::helpers::board_gxserver::typed_operations::gxserver_get_typed_operation;
+
+    let (health, diag) = gpui_probe_local_gxserver_health_with_diagnostics();
+    classify_backup_stop_probe(
+        matches!(health, GpuiLocalGxserverHealthState::Unreachable),
+        &diag,
+        || gxserver_get_typed_operation("/api/health/server", Duration::from_secs(4)),
+    )
+}
+
 pub(crate) fn stop_local_gxserver_for_backup(
     to_version: &str,
     server_stopped: &AtomicBool,
 ) -> Result<(), String> {
     use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::{
-        GpuiLocalGxserverHealthState, gpui_gxserver_rpc_result, gpui_local_gxserver_health_pid,
-        gpui_probe_local_gxserver_health_with_diagnostics, gpui_terminate_local_gxserver_process,
-        gpui_wait_for_local_gxserver_process_exit,
+        gpui_gxserver_rpc_result, gpui_gxserver_server_health, gpui_local_gxserver_health_pid,
+        gpui_terminate_local_gxserver_process, gpui_wait_for_local_gxserver_process_exit,
     };
-    let (health, diag) = gpui_probe_local_gxserver_health_with_diagnostics();
-    if matches!(health, GpuiLocalGxserverHealthState::Unreachable) {
-        if is_health_timeout_diagnostic(&diag) {
+    match probe_local_gxserver_stopped_state() {
+        BackupStopProbe::Stopped => return Ok(()),
+        BackupStopProbe::TimedOut => {
             return Err(
                 "Ghostex's background server did not answer in time; could not confirm it is stopped."
                     .to_string(),
             );
         }
-        return Ok(());
+        BackupStopProbe::Running => {}
     }
 
     // Put running Native chats to sleep BEFORE stopping gxserver so pre-15.1 targets do not
     // inherit live 15.1 acp-hosts once gxserver is down.
     super::downgrade::sleep_running_native_chats_best_effort(to_version);
-    let pid = gpui_local_gxserver_health_pid();
+    let pid = gpui_local_gxserver_health_pid().or_else(|| {
+        gpui_gxserver_server_health(Duration::from_secs(4))
+            .ok()
+            .and_then(|v| v.get("pid").and_then(serde_json::Value::as_u64))
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+    });
     server_stopped.store(true, Ordering::Release);
     let _ = gpui_gxserver_rpc_result(
         "/api/control/stop",
@@ -1162,13 +1217,14 @@ pub(crate) fn stop_local_gxserver_for_backup(
         Duration::from_secs(5),
     );
 
-    // Wait up to 5 s for the health port to become unreachable AND the process itself to exit.
+    // Wait up to 6 s for the health port to become unreachable AND the process itself to exit.
     let mut unreachable = false;
-    for _ in 0..20 {
-        let (probe, probe_diag) = gpui_probe_local_gxserver_health_with_diagnostics();
-        if matches!(probe, GpuiLocalGxserverHealthState::Unreachable)
-            && !is_health_timeout_diagnostic(&probe_diag)
-        {
+    let poll_deadline = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < poll_deadline {
+        if matches!(
+            probe_local_gxserver_stopped_state(),
+            BackupStopProbe::Stopped
+        ) {
             unreachable = true;
             break;
         }
@@ -1197,16 +1253,16 @@ pub(crate) fn stop_local_gxserver_for_backup(
         }
     }
 
-    if !unreachable {
-        let (probe, probe_diag) = gpui_probe_local_gxserver_health_with_diagnostics();
-        if !matches!(probe, GpuiLocalGxserverHealthState::Unreachable)
-            || is_health_timeout_diagnostic(&probe_diag)
-        {
-            return Err(
-                "Ghostex's background server is still running; could not copy database safely."
-                    .to_string(),
-            );
-        }
+    if !unreachable
+        && !matches!(
+            probe_local_gxserver_stopped_state(),
+            BackupStopProbe::Stopped
+        )
+    {
+        return Err(
+            "Ghostex's background server is still running; could not copy database safely."
+                .to_string(),
+        );
     }
     Ok(())
 }
@@ -2372,5 +2428,58 @@ mod tests {
             serde_json::json!(["state/gxserver/state.db"])
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn classify_backup_stop_probe_distinguishes_windows_closed_port_from_hung_server() {
+        // 1. Reachable on initial 1 s probe -> Running (retry not called).
+        let mut retry_called = false;
+        assert_eq!(
+            classify_backup_stop_probe(false, "Health OK", || {
+                retry_called = true;
+                Err("unreachable".to_string())
+            }),
+            BackupStopProbe::Running
+        );
+        assert!(!retry_called);
+
+        // 2. Immediate ConnectionRefused on initial 1 s probe -> Stopped (retry not called).
+        assert_eq!(
+            classify_backup_stop_probe(true, "connection refused", || {
+                retry_called = true;
+                Err("unreachable".to_string())
+            }),
+            BackupStopProbe::Stopped
+        );
+        assert!(!retry_called);
+
+        // 3. Windows closed-port 1 s connect timeout followed by 4 s WSAECONNREFUSED -> Stopped.
+        assert_eq!(
+            classify_backup_stop_probe(
+                true,
+                "gxserver connection to 127.0.0.1:58744 failed: connection timed out",
+                || {
+                    Err(
+                    "gxserver connection to 127.0.0.1:58744 failed: No connection could be made because the target machine actively refused it. (os error 10061)"
+                        .to_string()
+                )
+                },
+            ),
+            BackupStopProbe::Stopped
+        );
+
+        // 4. Slow/busy server that times out at 1 s but answers within 4 s -> Running.
+        assert_eq!(
+            classify_backup_stop_probe(true, "timed out", || Ok((200, "{}".to_string()))),
+            BackupStopProbe::Running
+        );
+
+        // 5. Truly hung server that still times out at 4 s -> TimedOut.
+        assert_eq!(
+            classify_backup_stop_probe(true, "timed out", || Err(
+                "Could not read gxserver health response: timed out".to_string()
+            )),
+            BackupStopProbe::TimedOut
+        );
     }
 }
