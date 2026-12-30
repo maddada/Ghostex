@@ -1512,6 +1512,7 @@
  "Ghostex downloads one for you. Models you download in Hex show up here too.": "Ghostex が1つダウンロードします。Hex でダウンロードしたモデルもここに表示されます。",
  "Ghostex for agents": "エージェント向け Ghostex",
  "Ghostex had trouble drawing web pages, so it uses the older way after a restart.": "Web ページの描画で問題が発生したため、再起動後は以前の方法を使用します。",
+ "Ghostex had trouble drawing web pages, so it uses the older way now.": "Web ページの描画で問題が発生したため、現在は以前の方法を使用しています。",
  "Ghostex for iPhone and Android": "iPhone と Android 向け Ghostex",
  "Ghostex in three minutes": "3分でわかる Ghostex",
  "Ghostex installs CLIProxyAPI on a computer that stays on and connects your computers to it. Most people start here.": "Ghostex が常時稼働のコンピューターに CLIProxyAPI をインストールし、コンピューターを接続します。ほとんどの方はここから始めます。",

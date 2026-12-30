@@ -63,10 +63,7 @@ impl GhostexGpuiApp {
             return;
         }
         // Arm before the first page paints so early GPU helper crashes and sign-in popups count.
-        cef::watch_for_repeated_losses(
-            cx,
-            crate::app::windowless_switch_back::web_pages_paused_after_gpu_loss,
-        );
+        crate::app::windowless_switch_back::watch_gpu_losses(cx);
         crate::app::helpers::web_runtime::set_web_runtime_state(
             crate::app::helpers::web_runtime::WebRuntimeState::Running,
         );

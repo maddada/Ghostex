@@ -25,9 +25,22 @@ pub fn gpu_pages_paused() -> bool {
     false
 }
 
+pub fn gpu_process_starts() -> u32 {
+    0
+}
+
+pub fn paused_at_gpu_starts() -> u32 {
+    0
+}
+
 pub fn pause_gpu_pages() {}
 
-pub fn watch_for_repeated_losses(_cx: &mut gpui::App, _on_repeated: fn(&mut gpui::App)) {}
+pub fn watch_for_repeated_losses(
+    _cx: &mut gpui::App,
+    _on_repeated: fn(&mut gpui::App),
+    _on_later_loss: fn(&mut gpui::App),
+) {
+}
 
 pub fn runtime_start_error() -> Option<String> {
     None
@@ -406,6 +419,10 @@ impl CefBrowser {
     pub fn ask_page_keep_awake(&self) {}
 
     pub fn page_kept_awake_within(&self, _time: std::time::Duration) -> Option<bool> {
+        None
+    }
+
+    pub fn page_kept_awake_since(&self, _since: std::time::Instant) -> Option<bool> {
         None
     }
 

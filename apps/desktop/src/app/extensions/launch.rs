@@ -630,6 +630,9 @@ impl GhostexGpuiApp {
                 panel.update(cx, |panel, cx| panel.set_visible(true, cx));
                 state.panel = Some(panel);
             }
+            Err(_) if cef::windowless_pages() && cef::gpu_pages_paused() => {
+                state.panel = Some(GpuiTitlebarExtensionPanel::paused(id, cx));
+            }
             Err(error) => {
                 state.error = Some(format!("The extension panel could not be created: {error}"));
             }

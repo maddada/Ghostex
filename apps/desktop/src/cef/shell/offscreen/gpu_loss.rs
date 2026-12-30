@@ -5,11 +5,11 @@
 //! CEF 158 sends a page's next external BeginFrame only after the last one was acknowledged (`CefExternalBeginFrameRequestState`). A GPU process that dies takes that answer with it, and nothing public clears the wait: input, hiding and showing, resizing and `Invalidate` all leave the page frozen; only a new document gets a new view. So after a new GPU process starts, a page on screen is asked to draw again, and only one that stays silent is reloaded. A page that had no frame under way draws on and keeps what was typed in it; one that guards unsaved text asks first, as on any reload. CEF's master still had this on 2026-12-25; delete the reload once it resets the wait when the GPU process is lost.
 //!
 //! CDXC:Browser 2026-12-30 WHY:
-//! Supersedes the 2026-12-25 repeated-loss note. After three GPU crashes within minutes Chromium drops to software drawing (`DISPLAY_COMPOSITOR`, where `GpuServiceImpl::GetContextState()` is null). On Linux, any live page created with `shared_texture_enabled = 1` hits `CHECK(context_state_)` in `viz::GmbVideoFramePoolContext::InitializeOnGpu` and crashes that fallback process too until Chromium ends Ghostex itself ("GPU process isn't usable. Goodbye."). So Linux turns Chromium's crash limit off when GPU frames are enabled (`gpu_frames/linux.rs`), and Ghostex enforces the three-crash limit itself: restarts are recorded immediately from `note_child_process_launch` (before the first page paints, and for sign-in windows and chat slots too), and at the limit Ghostex stops reloads and closes/pauses windowless pages so Chromium stops respawning the crashing helper even if the user clicks Later on the "Web pages switched back" card. Where Chromium's own crash limit stays active (CPU-frame runs without `--disable-gpu-process-crash-limit`, macOS, Windows), Chromium runs `OnBeforeChildProcessLaunch` before `AppendGpuCommandLine` adds `--use-gl=disabled`, so the third restart can be Chromium's working software fallback; we wait briefly for a frame from that process and only switch back if software drawing crashes again or stays silent while a visible page asks for frames.
+//! Supersedes the 2026-12-25 repeated-loss note. After three GPU crashes within minutes Chromium drops to software drawing (`DISPLAY_COMPOSITOR`, where `GpuServiceImpl::GetContextState()` is null). On Linux, any live page created with `shared_texture_enabled = 1` hits `CHECK(context_state_)` in `viz::GmbVideoFramePoolContext::InitializeOnGpu` and crashes that fallback process too until Chromium ends Ghostex itself ("GPU process isn't usable. Goodbye."). So Linux turns Chromium's crash limit off when GPU frames are enabled (`gpu_frames/linux.rs`), and Ghostex enforces the three-crash limit itself: restarts are recorded immediately from `note_child_process_launch` (before the first page paints, and for sign-in windows and chat slots too), and at the limit Ghostex stops reloads and pauses windowless pages (leaving any page that reports unsaved typed text open while it still draws, until it goes silent or the GPU helper crashes again) so Chromium stops respawning the crashing helper even if the user clicks Later on the "Web pages switched back" card. Where Chromium's own crash limit stays active (CPU-frame runs without `--disable-gpu-process-crash-limit`, macOS, Windows), Chromium runs `OnBeforeChildProcessLaunch` before `AppendGpuCommandLine` adds `--use-gl=disabled`, so the third restart can be Chromium's working software fallback; we wait briefly for a frame from the pages that actually depend on GPU frames (or CPU frames when no live page uses GPU frames) and only switch back if software drawing crashes again or stays silent while a visible page asks for frames.
 
 use futures::StreamExt as _;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -28,23 +28,37 @@ const SOFTWARE_FALLBACK_SETTLE: Duration = Duration::from_secs(3);
 const SOFTWARE_FALLBACK_POLL: Duration = Duration::from_millis(500);
 
 static GPU_PROCESS_STARTS: AtomicU32 = AtomicU32::new(0);
-static LAST_PAINT_START: AtomicU32 = AtomicU32::new(0);
-static LAST_ASK_START: AtomicU32 = AtomicU32::new(0);
+static PAUSED_AT_GPU_START: AtomicU32 = AtomicU32::new(0);
+static LIVE_GPU_FRAME_PAGES: AtomicUsize = AtomicUsize::new(0);
+static LAST_GPU_PAINT_START: AtomicU32 = AtomicU32::new(0);
+static LAST_GPU_ASK_START: AtomicU32 = AtomicU32::new(0);
+static LAST_CPU_PAINT_START: AtomicU32 = AtomicU32::new(0);
+static LAST_CPU_ASK_START: AtomicU32 = AtomicU32::new(0);
 static GPU_PAGES_PAUSED: AtomicBool = AtomicBool::new(false);
 static TRACKER: Mutex<LossTracker> = Mutex::new(LossTracker::new());
 static WAKE: OnceLock<futures::channel::mpsc::UnboundedSender<()>> = OnceLock::new();
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PaintActivity {
+    live_gpu_pages: usize,
+    last_gpu_paint_start: u32,
+    last_gpu_ask_start: u32,
+    last_cpu_paint_start: u32,
+    last_cpu_ask_start: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingSoftwareCheck {
     start_gen: u32,
-    ask_since: Option<Instant>,
+    gpu_ask_since: Option<Instant>,
+    cpu_ask_since: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LossDecision {
     Idle,
     WaitSoftwareCheck(Duration),
-    Trip,
+    Trip { at_start: u32 },
 }
 
 struct LossTracker {
@@ -73,8 +87,7 @@ impl LossTracker {
         &mut self,
         now: Instant,
         crash_limit_disabled: bool,
-        last_paint_start: u32,
-        last_ask_start: u32,
+        activity: PaintActivity,
     ) -> LossDecision {
         if self.tripped {
             return LossDecision::Idle;
@@ -86,7 +99,9 @@ impl LossTracker {
             if self.recent.len() >= TOO_MANY_LOSSES {
                 self.tripped = true;
                 self.pending_software_check = None;
-                return LossDecision::Trip;
+                return LossDecision::Trip {
+                    at_start: self.latest_start,
+                };
             }
             return LossDecision::Idle;
         }
@@ -96,7 +111,9 @@ impl LossTracker {
         if self.recent.len() > TOO_MANY_LOSSES {
             self.tripped = true;
             self.pending_software_check = None;
-            return LossDecision::Trip;
+            return LossDecision::Trip {
+                at_start: self.latest_start,
+            };
         }
 
         if self.recent.len() == TOO_MANY_LOSSES {
@@ -105,7 +122,8 @@ impl LossTracker {
                 slot => {
                     *slot = Some(PendingSoftwareCheck {
                         start_gen: self.latest_start,
-                        ask_since: None,
+                        gpu_ask_since: None,
+                        cpu_ask_since: None,
                     });
                 }
             }
@@ -118,29 +136,65 @@ impl LossTracker {
             return LossDecision::Idle;
         };
 
-        // Software drawing painted at least one frame under the fallback process: keep running
-        // windowless in software instead of switching back.
-        if last_paint_start >= pending.start_gen {
+        let gpu_painted = activity.last_gpu_paint_start >= pending.start_gen;
+        let cpu_painted = activity.last_cpu_paint_start >= pending.start_gen;
+        let gpu_silent = activity.last_gpu_ask_start >= pending.start_gen && !gpu_painted;
+        let cpu_silent = activity.last_cpu_ask_start >= pending.start_gen && !cpu_painted;
+
+        // Only clear the fallback check when the pages that actually depend on GPU frames have
+        // painted under the fallback process (or, when no live page uses GPU frames, a CPU-frame
+        // page painted). A CPU-frame page painting must never mask silent GPU-frame pages.
+        let fallback_proved = if activity.live_gpu_pages > 0 {
+            gpu_painted && !cpu_silent
+        } else {
+            (cpu_painted || gpu_painted) && !gpu_silent
+        };
+        if fallback_proved {
             self.recent.clear();
             self.pending_software_check = None;
             return LossDecision::Idle;
         }
 
-        if last_ask_start >= pending.start_gen {
-            let asked_at = *pending.ask_since.get_or_insert(now);
+        let mut wait = SOFTWARE_FALLBACK_POLL;
+        if gpu_silent {
+            let asked_at = *pending.gpu_ask_since.get_or_insert(now);
             let elapsed = now.saturating_duration_since(asked_at);
             if elapsed >= SOFTWARE_FALLBACK_SETTLE {
                 self.tripped = true;
                 self.pending_software_check = None;
-                return LossDecision::Trip;
+                return LossDecision::Trip {
+                    at_start: self.latest_start,
+                };
             }
-            let remaining = SOFTWARE_FALLBACK_SETTLE - elapsed;
-            return LossDecision::WaitSoftwareCheck(remaining.min(SOFTWARE_FALLBACK_POLL));
+            wait = wait.min(SOFTWARE_FALLBACK_SETTLE - elapsed);
+        }
+        if cpu_silent {
+            let asked_at = *pending.cpu_ask_since.get_or_insert(now);
+            let elapsed = now.saturating_duration_since(asked_at);
+            if elapsed >= SOFTWARE_FALLBACK_SETTLE {
+                self.tripped = true;
+                self.pending_software_check = None;
+                return LossDecision::Trip {
+                    at_start: self.latest_start,
+                };
+            }
+            wait = wait.min(SOFTWARE_FALLBACK_SETTLE - elapsed);
         }
 
-        // No visible windowless page has asked for a frame yet under the fallback process.
-        LossDecision::WaitSoftwareCheck(SOFTWARE_FALLBACK_POLL)
+        LossDecision::WaitSoftwareCheck(wait)
     }
+}
+
+/// How many GPU helper processes Chromium has launched in this run (1 is the initial launch;
+/// increments on every restart).
+pub(crate) fn gpu_process_starts() -> u32 {
+    GPU_PROCESS_STARTS.load(Ordering::Acquire)
+}
+
+/// The `gpu_process_starts()` value when repeated GPU losses first paused windowless pages (0
+/// before pausing).
+pub(crate) fn paused_at_gpu_starts() -> u32 {
+    PAUSED_AT_GPU_START.load(Ordering::Acquire)
 }
 
 /// Whether windowless web pages were taken out of use for the rest of this run after repeated
@@ -149,26 +203,58 @@ pub(crate) fn gpu_pages_paused() -> bool {
     GPU_PAGES_PAUSED.load(Ordering::Acquire)
 }
 
-/// Marks windowless web pages paused for the rest of this run and turns GPU frames off for any
-/// pages made later.
-pub(crate) fn pause_gpu_pages() {
+fn pause_gpu_pages_at(at_start: u32) {
+    let target = if at_start > 0 {
+        at_start
+    } else {
+        GPU_PROCESS_STARTS.load(Ordering::Acquire)
+    };
+    let _ = PAUSED_AT_GPU_START.compare_exchange(0, target, Ordering::AcqRel, Ordering::Acquire);
     GPU_PAGES_PAUSED.store(true, Ordering::Release);
     super::gpu_frames::disable_for_new_pages();
 }
 
-/// Any windowless page delivered a frame (`on_paint` or `on_accelerated_paint`).
-pub(super) fn note_any_paint() {
+/// Marks windowless web pages paused for the rest of this run and turns GPU frames off for any
+/// pages made later.
+pub(crate) fn pause_gpu_pages() {
+    pause_gpu_pages_at(GPU_PROCESS_STARTS.load(Ordering::Acquire));
+}
+
+/// A windowless page created with `shared_texture_enabled = 1` is now live.
+pub(super) fn note_gpu_page_created() {
+    LIVE_GPU_FRAME_PAGES.fetch_add(1, Ordering::AcqRel);
+}
+
+/// A windowless page created with `shared_texture_enabled = 1` was dropped.
+pub(super) fn note_gpu_page_dropped() {
+    let _ = LIVE_GPU_FRAME_PAGES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+        Some(count.saturating_sub(1))
+    });
+}
+
+/// A windowless page delivered a frame (`on_paint` or accepted `on_accelerated_paint`).
+pub(super) fn note_any_paint(takes_gpu_frames: bool) {
     let starts = GPU_PROCESS_STARTS.load(Ordering::Acquire);
     if starts > 0 {
-        LAST_PAINT_START.fetch_max(starts, Ordering::AcqRel);
+        let target = if takes_gpu_frames {
+            &LAST_GPU_PAINT_START
+        } else {
+            &LAST_CPU_PAINT_START
+        };
+        target.fetch_max(starts, Ordering::AcqRel);
     }
 }
 
-/// Any visible windowless page asked Chromium for a frame.
-pub(super) fn note_any_ask() {
+/// A visible windowless page asked Chromium for a frame.
+pub(super) fn note_any_ask(takes_gpu_frames: bool) {
     let starts = GPU_PROCESS_STARTS.load(Ordering::Acquire);
     if starts > 0 {
-        LAST_ASK_START.fetch_max(starts, Ordering::AcqRel);
+        let target = if takes_gpu_frames {
+            &LAST_GPU_ASK_START
+        } else {
+            &LAST_CPU_ASK_START
+        };
+        target.fetch_max(starts, Ordering::AcqRel);
     }
 }
 
@@ -186,11 +272,11 @@ pub(crate) fn note_child_process_launch(command_line: &cef::CommandLine) {
     // The first one replaces none.
     let prev = GPU_PROCESS_STARTS.fetch_add(1, Ordering::AcqRel);
     let current = prev.saturating_add(1);
-    if prev == 0 || gpu_pages_paused() {
+    if prev == 0 {
         return;
     }
     crate::crash_report::record_gpu_helper_crash("gpuProcessRestarted", prev);
-    {
+    if !gpu_pages_paused() {
         let mut tracker = TRACKER.lock().unwrap_or_else(|poison| poison.into_inner());
         tracker.record_restart(Instant::now(), current);
     }
@@ -199,10 +285,15 @@ pub(crate) fn note_child_process_launch(command_line: &cef::CommandLine) {
     }
 }
 
-/// Runs `on_repeated` once when the GPU process keeps dying. Armed as soon as CEF initializes
-/// (and idempotently from windowless views), so crashes before the first paint or in sign-in
-/// windows are never missed.
-pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut gpui::App)) {
+/// Runs `on_repeated` once when the GPU process keeps dying, and runs `on_later_loss` on any
+/// subsequent GPU helper restart after pausing (so pages kept open for unsaved text close if the
+/// helper crashes again). Armed as soon as CEF initializes (and idempotently from windowless
+/// views), so crashes before the first paint or in sign-in windows are never missed.
+pub(crate) fn watch_for_repeated_losses(
+    cx: &mut gpui::App,
+    on_repeated: fn(&mut gpui::App),
+    on_later_loss: fn(&mut gpui::App),
+) {
     if WAKE.get().is_some() || !crate::cef::windowless_pages() {
         return;
     }
@@ -217,13 +308,18 @@ pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut
                 tracker.evaluate(
                     Instant::now(),
                     super::gpu_frames::crash_limit_disabled(),
-                    LAST_PAINT_START.load(Ordering::Acquire),
-                    LAST_ASK_START.load(Ordering::Acquire),
+                    PaintActivity {
+                        live_gpu_pages: LIVE_GPU_FRAME_PAGES.load(Ordering::Acquire),
+                        last_gpu_paint_start: LAST_GPU_PAINT_START.load(Ordering::Acquire),
+                        last_gpu_ask_start: LAST_GPU_ASK_START.load(Ordering::Acquire),
+                        last_cpu_paint_start: LAST_CPU_PAINT_START.load(Ordering::Acquire),
+                        last_cpu_ask_start: LAST_CPU_ASK_START.load(Ordering::Acquire),
+                    },
                 )
             };
             match decision {
-                LossDecision::Trip => {
-                    pause_gpu_pages();
+                LossDecision::Trip { at_start } => {
+                    pause_gpu_pages_at(at_start);
                     crate::crash_report::record_gpu_helper_crash(
                         "gpuRepeatedLossFallback",
                         GPU_PROCESS_STARTS.load(Ordering::Acquire).saturating_sub(1),
@@ -232,6 +328,13 @@ pub(crate) fn watch_for_repeated_losses(cx: &mut gpui::App, on_repeated: fn(&mut
                         "Ghostex: Chromium's GPU process keeps crashing; switching web pages back"
                     );
                     cx.update(on_repeated);
+                    while woken.next().await.is_some() {
+                        if GPU_PROCESS_STARTS.load(Ordering::Acquire)
+                            > PAUSED_AT_GPU_START.load(Ordering::Acquire)
+                        {
+                            cx.update(on_later_loss);
+                        }
+                    }
                     return;
                 }
                 LossDecision::Idle => {
@@ -366,13 +469,13 @@ mod tests {
         tracker.record_restart(t0 + Duration::from_secs(1), 3);
         tracker.record_restart(t0 + Duration::from_secs(2), 4);
         assert_eq!(
-            tracker.evaluate(t0 + Duration::from_secs(2), true, 0, 0),
-            LossDecision::Trip
+            tracker.evaluate(t0 + Duration::from_secs(2), true, PaintActivity::default()),
+            LossDecision::Trip { at_start: 4 }
         );
         // Once tripped, subsequent evaluations stay Idle and never double-trip.
         tracker.record_restart(t0 + Duration::from_secs(3), 5);
         assert_eq!(
-            tracker.evaluate(t0 + Duration::from_secs(3), true, 0, 0),
+            tracker.evaluate(t0 + Duration::from_secs(3), true, PaintActivity::default()),
             LossDecision::Idle
         );
     }
@@ -382,22 +485,62 @@ mod tests {
         let t0 = Instant::now();
         let mut tracker = LossTracker::new();
         tracker.record_restart(t0, 2);
-        assert_eq!(tracker.evaluate(t0, false, 1, 1), LossDecision::Idle);
+        assert_eq!(
+            tracker.evaluate(
+                t0,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 0,
+                    last_cpu_paint_start: 1,
+                    last_cpu_ask_start: 1,
+                    ..Default::default()
+                },
+            ),
+            LossDecision::Idle
+        );
         tracker.record_restart(t0 + Duration::from_secs(1), 3);
         assert_eq!(
-            tracker.evaluate(t0 + Duration::from_secs(1), false, 2, 2),
+            tracker.evaluate(
+                t0 + Duration::from_secs(1),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 0,
+                    last_cpu_paint_start: 2,
+                    last_cpu_ask_start: 2,
+                    ..Default::default()
+                },
+            ),
             LossDecision::Idle
         );
         // Crash #3 launches Chromium's software DISPLAY_COMPOSITOR (start_gen = 4).
         let t3 = t0 + Duration::from_secs(2);
         tracker.record_restart(t3, 4);
         assert!(matches!(
-            tracker.evaluate(t3, false, 2, 4),
+            tracker.evaluate(
+                t3,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 0,
+                    last_cpu_paint_start: 2,
+                    last_cpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
             LossDecision::WaitSoftwareCheck(_)
         ));
-        // Software fallback paints a frame under start_gen = 4: clears history and stays windowless.
+        // Pure CPU-frame run paints a frame under start_gen = 4: clears history and stays
+        // windowless.
         assert_eq!(
-            tracker.evaluate(t3 + Duration::from_secs(1), false, 4, 4),
+            tracker.evaluate(
+                t3 + Duration::from_secs(1),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 0,
+                    last_cpu_paint_start: 4,
+                    last_cpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
             LossDecision::Idle
         );
         assert!(tracker.recent.is_empty());
@@ -415,19 +558,134 @@ mod tests {
         tracker.record_restart(t3, 4);
         // No page asked yet: polls quietly without tripping.
         assert_eq!(
-            tracker.evaluate(t3 + Duration::from_secs(5), false, 2, 2),
+            tracker.evaluate(
+                t3 + Duration::from_secs(5),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 2,
+                    ..Default::default()
+                },
+            ),
             LossDecision::WaitSoftwareCheck(SOFTWARE_FALLBACK_POLL)
         );
-        // A visible page starts asking under start_gen = 4, but zero paints arrive.
+        // A visible GPU-frame page starts asking under start_gen = 4, but zero paints arrive.
         let t_ask = t3 + Duration::from_secs(6);
         assert!(matches!(
-            tracker.evaluate(t_ask, false, 2, 4),
+            tracker.evaluate(
+                t_ask,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
             LossDecision::WaitSoftwareCheck(_)
         ));
         assert_eq!(
-            tracker.evaluate(t_ask + SOFTWARE_FALLBACK_SETTLE, false, 2, 4),
-            LossDecision::Trip
+            tracker.evaluate(
+                t_ask + SOFTWARE_FALLBACK_SETTLE,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
+            LossDecision::Trip { at_start: 4 }
         );
+    }
+
+    #[test]
+    fn cpu_frame_paint_does_not_mask_silent_gpu_frame_page() {
+        let t0 = Instant::now();
+        let mut tracker = LossTracker::new();
+        tracker.record_restart(t0, 2);
+        tracker.record_restart(t0 + Duration::from_secs(1), 3);
+        let t3 = t0 + Duration::from_secs(2);
+        tracker.record_restart(t3, 4);
+
+        // One reopened CPU-frame tab paints under start_gen = 4 while a GPU-frame tab is hidden.
+        // The CPU paint must NOT clear pending_software_check while a live GPU-frame page exists.
+        assert_eq!(
+            tracker.evaluate(
+                t3 + Duration::from_secs(1),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 2,
+                    last_cpu_paint_start: 4,
+                    last_cpu_ask_start: 4,
+                },
+            ),
+            LossDecision::WaitSoftwareCheck(SOFTWARE_FALLBACK_POLL)
+        );
+        assert!(tracker.pending_software_check.is_some());
+
+        // Now the GPU-frame tab becomes visible and asks for frames, staying silent while the
+        // CPU-frame tab keeps painting: must still trip after SOFTWARE_FALLBACK_SETTLE.
+        let t_ask = t3 + Duration::from_secs(2);
+        assert!(matches!(
+            tracker.evaluate(
+                t_ask,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    last_cpu_paint_start: 4,
+                    last_cpu_ask_start: 4,
+                },
+            ),
+            LossDecision::WaitSoftwareCheck(_)
+        ));
+        assert_eq!(
+            tracker.evaluate(
+                t_ask + SOFTWARE_FALLBACK_SETTLE,
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    last_cpu_paint_start: 4,
+                    last_cpu_ask_start: 4,
+                },
+            ),
+            LossDecision::Trip { at_start: 4 }
+        );
+    }
+
+    #[test]
+    fn gpu_frame_page_painting_under_fallback_clears_mixed_check() {
+        let t0 = Instant::now();
+        let mut tracker = LossTracker::new();
+        tracker.record_restart(t0, 2);
+        tracker.record_restart(t0 + Duration::from_secs(1), 3);
+        let t3 = t0 + Duration::from_secs(2);
+        tracker.record_restart(t3, 4);
+
+        // Once the GPU-frame page itself paints under start_gen = 4, fallback is proved.
+        assert_eq!(
+            tracker.evaluate(
+                t3 + Duration::from_secs(1),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 4,
+                    last_gpu_ask_start: 4,
+                    last_cpu_paint_start: 4,
+                    last_cpu_ask_start: 4,
+                },
+            ),
+            LossDecision::Idle
+        );
+        assert!(tracker.recent.is_empty());
+        assert!(tracker.pending_software_check.is_none());
     }
 
     #[test]
@@ -438,13 +696,31 @@ mod tests {
         tracker.record_restart(t0 + Duration::from_secs(1), 3);
         tracker.record_restart(t0 + Duration::from_secs(2), 4);
         assert!(matches!(
-            tracker.evaluate(t0 + Duration::from_secs(2), false, 2, 4),
+            tracker.evaluate(
+                t0 + Duration::from_secs(2),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
             LossDecision::WaitSoftwareCheck(_)
         ));
         tracker.record_restart(t0 + Duration::from_secs(3), 5);
         assert_eq!(
-            tracker.evaluate(t0 + Duration::from_secs(3), false, 2, 4),
-            LossDecision::Trip
+            tracker.evaluate(
+                t0 + Duration::from_secs(3),
+                false,
+                PaintActivity {
+                    live_gpu_pages: 1,
+                    last_gpu_paint_start: 2,
+                    last_gpu_ask_start: 4,
+                    ..Default::default()
+                },
+            ),
+            LossDecision::Trip { at_start: 5 }
         );
     }
 }

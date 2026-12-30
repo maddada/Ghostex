@@ -27,7 +27,8 @@ mod render_handler;
 pub(crate) use frame_rate::*;
 pub(crate) use frame_slot::*;
 pub(crate) use gpu_loss::{
-    gpu_pages_paused, note_child_process_launch, pause_gpu_pages, watch_for_repeated_losses,
+    gpu_pages_paused, gpu_process_starts, note_child_process_launch, pause_gpu_pages,
+    paused_at_gpu_starts, watch_for_repeated_losses,
 };
 pub(crate) use input::*;
 pub(crate) use key_routing::*;

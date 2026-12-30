@@ -366,7 +366,14 @@ impl OffscreenView {
             && self.rate.driven()
             && super::gpu_frames::install()
             && accelerated_paint_hook().is_some();
-        self.gpu_frames.store(gpu, Ordering::Release);
+        if gpu {
+            if !self.gpu_frames.swap(true, Ordering::AcqRel) {
+                super::gpu_loss::note_gpu_page_created();
+            }
+        } else if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
+        }
+        self.rate.set_takes_gpu_frames(gpu);
         gpu
     }
 
@@ -380,6 +387,14 @@ impl OffscreenView {
     pub fn note_shown(&self) {
         if self.rate.driven() {
             self.frames.note_shown();
+        }
+    }
+}
+
+impl Drop for OffscreenView {
+    fn drop(&mut self) {
+        if self.gpu_frames.swap(false, Ordering::AcqRel) {
+            super::gpu_loss::note_gpu_page_dropped();
         }
     }
 }
@@ -505,7 +520,9 @@ wrap_render_handler! {
             // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
-            super::gpu_loss::note_any_paint();
+            if width > 1 && height > 1 {
+                super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+            }
             self.view.rate.note_cef_paint(false);
             self.view.note_painted(&type_, width, height);
             self.view
@@ -521,11 +538,14 @@ wrap_render_handler! {
             info: Option<&AcceleratedPaintInfo>,
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
-                super::gpu_loss::note_any_paint();
-                self.view.rate.note_cef_paint(true);
                 let painted = &info.extra.coded_size;
                 self.view.note_painted(&type_, painted.width, painted.height);
-                hook(&self.view.frames, type_, dirty_rects, info);
+                if hook(&self.view.frames, type_, dirty_rects, info) {
+                    if painted.width > 1 && painted.height > 1 {
+                        super::gpu_loss::note_any_paint(self.view.takes_gpu_frames());
+                    }
+                    self.view.rate.note_cef_paint(true);
+                }
             }
         }
 

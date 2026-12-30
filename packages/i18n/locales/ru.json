@@ -1519,6 +1519,7 @@
  "Ghostex downloads one for you. Models you download in Hex show up here too.": "Ghostex скачает модель за вас. Модели, которые вы скачаете в Hex, тоже появятся здесь.",
  "Ghostex for agents": "Ghostex для агентов",
  "Ghostex had trouble drawing web pages, so it uses the older way after a restart.": "У Ghostex возникли проблемы с отрисовкой веб-страниц, поэтому после перезапуска будет использоваться прежний способ.",
+ "Ghostex had trouble drawing web pages, so it uses the older way now.": "У Ghostex возникли проблемы с отрисовкой веб-страниц, поэтому теперь используется прежний способ.",
  "Ghostex for iPhone and Android": "Ghostex для iPhone и Android",
  "Ghostex in three minutes": "Ghostex за три минуты",
  "Ghostex installs CLIProxyAPI on a computer that stays on and connects your computers to it. Most people start here.": "Ghostex установит CLIProxyAPI на компьютер, который всегда включён, и подключит к нему ваши компьютеры. Большинство начинает с этого.",

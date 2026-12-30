@@ -52,11 +52,13 @@ pub(crate) fn web_pages_stayed_blank(cx: &mut gpui::App) {
         return;
     };
     let _ = app.update(cx, |app, cx| {
+        // Save before the once-per-run card guard: the user may have turned the switch back on
+        // after an earlier card in this run. When the save fails, Restart Now says so instead of
+        // restarting.
+        let _ = app.save_windowless(false, cx);
         if SWITCHED_BACK_CARD_SHOWN.swap(true, Ordering::AcqRel) {
             return;
         }
-        // When the save fails, Restart Now says so instead of restarting.
-        let _ = app.save_windowless(false, cx);
         app.app_notice_push(
             notice(
                 "windowless-web-views-blank",
@@ -74,10 +76,20 @@ pub(crate) fn web_pages_stayed_blank(cx: &mut gpui::App) {
     });
 }
 
-/// Chromium's GPU process kept crashing with Windowless web views on: pauses every windowless web
-/// page for the rest of this run (stopping reloads and closing their live browsers so Chromium
-/// stops respawning the crashing helper, even after Later), saves the setting off, and shows the
-/// existing "Web pages switched back" notice card.
+/// Arms the process-wide watcher for repeated Chromium GPU helper crashes (idempotent).
+pub(crate) fn watch_gpu_losses(cx: &mut gpui::App) {
+    cef::watch_for_repeated_losses(
+        cx,
+        web_pages_paused_after_gpu_loss,
+        pause_kept_pages_after_later_gpu_loss,
+    );
+}
+
+/// Chromium's GPU process kept crashing with Windowless web views on: pauses windowless web pages
+/// for the rest of this run (keeping any page with unsaved typed text open while it still draws,
+/// stopping reloads, and closing other live browsers so Chromium stops respawning the crashing
+/// helper even after Later), saves the setting off, and shows the existing "Web pages switched
+/// back" notice card.
 pub(crate) fn web_pages_paused_after_gpu_loss(cx: &mut gpui::App) {
     cef::pause_gpu_pages();
     crate::app::element::cef_surface::pause_all_windowless_surfaces(cx);
@@ -85,6 +97,13 @@ pub(crate) fn web_pages_paused_after_gpu_loss(cx: &mut gpui::App) {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     crate::app::element::offscreen_page::pause_all_offscreen_pages(cx);
     web_pages_stayed_blank(cx);
+    cx.refresh_windows();
+}
+
+/// Another GPU helper crash happened after windowless pages were already paused: closes any page
+/// that was kept open because it held unsaved typed text so no crash loop continues.
+pub(crate) fn pause_kept_pages_after_later_gpu_loss(cx: &mut gpui::App) {
+    crate::app::element::cef_surface::pause_all_windowless_surfaces(cx);
     cx.refresh_windows();
 }
 
@@ -216,9 +235,11 @@ impl GhostexGpuiApp {
                 "windowless-web-views-switched-back",
                 GpuiAppToastLevel::Warning,
                 ghostex_i18n::tr("Web pages switched back"),
-                "Ghostex had trouble drawing web pages, so it uses the older way now.",
-                "Try Again",
-                "OK",
+                ghostex_i18n::tr(
+                    "Ghostex had trouble drawing web pages, so it uses the older way now.",
+                ),
+                ghostex_i18n::tr("Try Again"),
+                ghostex_i18n::tr("OK"),
                 Some(true),
             ),
             cx,

@@ -12,6 +12,8 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 #[path = "blank_page.rs"]
 mod blank_page;
 pub(crate) use blank_page::PageStaysBlank;
+#[path = "gpu_pause_guard.rs"]
+mod gpu_pause_guard;
 #[path = "live_video.rs"]
 mod live_video;
 #[path = "cef_surface_picture.rs"]
@@ -86,8 +88,9 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Closes every live windowless `CefSurface`'s CEF browser and switches it to the quiet restart
-/// line so Chromium stops respawning a crashing GPU helper.
+/// Pauses every live windowless `CefSurface` after repeated GPU helper crashes (keeping any page
+/// that reports unsaved typed text open while it still draws, until it stays silent or the GPU
+/// helper crashes again).
 pub(crate) fn pause_all_windowless_surfaces(cx: &mut gpui::App) {
     let surfaces: Vec<gpui::WeakEntity<CefSurface>> = LIVE_WINDOWLESS_SURFACES.with(|list| {
         let mut list = list.borrow_mut();
@@ -95,7 +98,7 @@ pub(crate) fn pause_all_windowless_surfaces(cx: &mut gpui::App) {
         list.clone()
     });
     for surface in surfaces {
-        let _ = surface.update(cx, |surface, cx| surface.pause_windowless(cx));
+        let _ = surface.update(cx, |surface, cx| surface.pause_or_protect_windowless(cx));
     }
 }
 
@@ -144,6 +147,9 @@ pub(crate) struct CefSurface {
     /// (or after the single post-show repaint retry fires).
     evicted_while_hidden: bool,
     blank_check: blank_page::BlankCheck,
+    /// Keeps a windowless surface with unsaved typed text open while it still draws after repeated
+    /// GPU losses, and pauses it once clean, silent, or the helper crashes again.
+    _gpu_pause_guard: Option<gpui::Task<()>>,
 }
 
 impl CefSurface {
@@ -290,6 +296,7 @@ impl CefSurface {
             frame_wake_tx: None,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            _gpu_pause_guard: None,
         }
     }
 
@@ -675,6 +682,7 @@ impl CefSurface {
             frame_wake_tx,
             evicted_while_hidden: false,
             blank_check: Default::default(),
+            _gpu_pause_guard: None,
         }
     }
 
@@ -691,6 +699,7 @@ impl CefSurface {
         self.dev_tools_frame.borrow_mut().set_target(None);
         self._frame_wake = None;
         self.frame_wake_tx = None;
+        self._gpu_pause_guard = None;
         drop(self.browser.take());
         cx.notify();
     }
@@ -1760,10 +1769,7 @@ impl CefElement {
                     crate::app::windowless_switch_back::web_pages_stayed_blank,
                 );
             }
-            crate::cef::watch_for_repeated_losses(
-                cx,
-                crate::app::windowless_switch_back::web_pages_paused_after_gpu_loss,
-            );
+            crate::app::windowless_switch_back::watch_gpu_losses(cx);
         }
         // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
         // Elsewhere the page takes the work area card's inner corners where it meets them

@@ -1503,6 +1503,7 @@
  "Ghostex downloads one for you. Models you download in Hex show up here too.": "Ghostex 会为你下载一个。你在 Hex 中下载的模型也会显示在这里。",
  "Ghostex for agents": "供智能体使用的 Ghostex",
  "Ghostex had trouble drawing web pages, so it uses the older way after a restart.": "Ghostex 在绘制网页时遇到问题，重启后将改用旧方式。",
+ "Ghostex had trouble drawing web pages, so it uses the older way now.": "Ghostex 在绘制网页时遇到问题，现在改用旧方式。",
  "Ghostex for iPhone and Android": "适用于 iPhone 和 Android 的 Ghostex",
  "Ghostex in three minutes": "三分钟了解 Ghostex",
  "Ghostex installs CLIProxyAPI on a computer that stays on and connects your computers to it. Most people start here.": "Ghostex 会在一台始终开机的电脑上安装 CLIProxyAPI，并将你的电脑连接到它。大多数人从这里开始。",

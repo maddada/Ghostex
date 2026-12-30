@@ -1512,6 +1512,7 @@
  "Ghostex downloads one for you. Models you download in Hex show up here too.": "Ghostex sizin için bir tane indirir. Hex'te indirdiğiniz modeller de burada görünür.",
  "Ghostex for agents": "Ajanlar için Ghostex",
  "Ghostex had trouble drawing web pages, so it uses the older way after a restart.": "Ghostex web sayfalarını çizmekte sorun yaşadı, bu yüzden yeniden başlatıldıktan sonra eski yöntemi kullanacak.",
+ "Ghostex had trouble drawing web pages, so it uses the older way now.": "Ghostex web sayfalarını çizmekte sorun yaşadı, bu yüzden şimdi eski yöntemi kullanıyor.",
  "Ghostex for iPhone and Android": "iPhone ve Android için Ghostex",
  "Ghostex in three minutes": "Üç dakikada Ghostex",
  "Ghostex installs CLIProxyAPI on a computer that stays on and connects your computers to it. Most people start here.": "Ghostex, açık kalan bir bilgisayara CLIProxyAPI kurar ve bilgisayarlarınızı ona bağlar. Çoğu kişi buradan başlar.",

@@ -37,7 +37,7 @@
 
 use std::ffi::c_int;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// The rate a page starts at, and keeps while the platform does not report its display's rate.
@@ -146,6 +146,12 @@ pub struct PageFrameRate {
     /// while Windowless web views is on, and a page in an island always; otherwise a chat extension
     /// slot, which runs on Chromium's own timer at 60 with CPU frames.
     driven: bool,
+    /// Fixed when the browser is created (`OffscreenView::accelerated_paint`): whether this page
+    /// was created with `shared_texture_enabled = 1`.
+    takes_gpu_frames: AtomicBool,
+    /// The highest `gpu_loss::gpu_process_starts()` generation under which this page delivered a
+    /// frame (0 before its first paint).
+    last_paint_gpu_start: AtomicU32,
     asked: AtomicI32,
     cef_paints: AtomicU32,
     gpu_paints: AtomicU32,
@@ -160,6 +166,8 @@ impl PageFrameRate {
     pub(super) fn new(driven: bool) -> Self {
         Self {
             driven,
+            takes_gpu_frames: AtomicBool::new(false),
+            last_paint_gpu_start: AtomicU32::new(0),
             asked: AtomicI32::new(OFFSCREEN_FRAME_RATE),
             cef_paints: AtomicU32::new(0),
             gpu_paints: AtomicU32::new(0),
@@ -169,6 +177,16 @@ impl PageFrameRate {
             external: Mutex::new(ExternalBeginFrameState::default()),
             gpu_loss: Mutex::new(super::gpu_loss::GpuLoss::new()),
         }
+    }
+
+    pub(super) fn set_takes_gpu_frames(&self, gpu: bool) {
+        self.takes_gpu_frames.store(gpu, Ordering::Release);
+    }
+
+    /// The highest `gpu_loss::gpu_process_starts()` generation under which this page delivered a
+    /// frame.
+    pub(crate) fn last_paint_gpu_start(&self) -> u32 {
+        self.last_paint_gpu_start.load(Ordering::Acquire)
     }
 }
 
@@ -206,11 +224,8 @@ impl PageFrameRate {
     }
 
     fn send_begin_frame(&self, browser: &cef::Browser, now: Instant) {
-        if super::gpu_loss::gpu_pages_paused() {
-            return;
-        }
         if let Some(host) = cef::ImplBrowser::host(browser) {
-            super::gpu_loss::note_any_ask();
+            super::gpu_loss::note_any_ask(self.takes_gpu_frames.load(Ordering::Acquire));
             super::gpu_loss::check(&self.gpu_loss, browser, &host, now);
             cef::ImplBrowserHost::send_external_begin_frame(&host);
             if trace() {
@@ -277,9 +292,6 @@ impl PageFrameRate {
         gpu: bool,
         awaiting_frame: bool,
     ) -> bool {
-        if super::gpu_loss::gpu_pages_paused() {
-            return false;
-        }
         let display_hz = raw_display_hz(refresh);
         let rate = self.display_frame_rate(refresh, gpu || awaiting_frame);
         let prev = self.asked.swap(rate, Ordering::Relaxed);
@@ -330,7 +342,7 @@ impl PageFrameRate {
     /// if a caret blinked or an animation/video started, Chromium paints and wakes GPUI back to
     /// full display rate.
     pub(crate) fn idle_probe(&self, browser: &cef::Browser) {
-        if !self.external_begin_frame() || super::gpu_loss::gpu_pages_paused() {
+        if !self.external_begin_frame() {
             return;
         }
         let now = Instant::now();
@@ -350,10 +362,7 @@ impl PageFrameRate {
 
     /// Asks `browser` for `rate` when it is not what it was last asked for (internal-timer path).
     pub(crate) fn follow(&self, browser: &cef::Browser, rate: c_int) {
-        if super::gpu_loss::gpu_pages_paused() {
-            return;
-        }
-        super::gpu_loss::note_any_ask();
+        super::gpu_loss::note_any_ask(self.takes_gpu_frames.load(Ordering::Acquire));
         if self.asked.swap(rate, Ordering::Relaxed) == rate {
             return;
         }
@@ -370,6 +379,11 @@ impl PageFrameRate {
 
     /// Counts a frame Chromium painted (`gpu` for a shared texture).
     pub(crate) fn note_cef_paint(&self, gpu: bool) {
+        let starts = super::gpu_loss::gpu_process_starts();
+        if starts > 0 {
+            self.last_paint_gpu_start
+                .fetch_max(starts, Ordering::AcqRel);
+        }
         if self.external_begin_frame() {
             self.gpu_loss
                 .lock()

@@ -131,10 +131,7 @@ struct SignInWindow {
 impl SignInWindow {
     fn new(popup: DrawnSignInPopup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let DrawnSignInPopup { browser, view } = popup;
-        cef::watch_for_repeated_losses(
-            cx,
-            crate::app::windowless_switch_back::web_pages_paused_after_gpu_loss,
-        );
+        crate::app::windowless_switch_back::watch_gpu_losses(cx);
         let entity_id = cx.entity_id();
         let weak = cx.weak_entity();
         LIVE_SIGN_IN_WINDOWS.with(|list| {
