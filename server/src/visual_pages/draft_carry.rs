@@ -332,15 +332,13 @@ fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
     format!("- {name}: {}", parts.join(" — "))
 }
 
-/// Whether the reader took the page's own pick off this question: it is blank and among the answers
-/// the page lists as theirs (kit/setup.js `touched`), so not one the page opened blank.
-fn cleared_by_reader(record: &Value, kit: &Map<String, Value>, question: &PageQuestion) -> bool {
-    kit.get(&question.key).and_then(Value::as_str) == Some(SKIPPED)
-        && has_suggestion(question)
-        && record
-            .pointer("/draft/touched")
-            .and_then(Value::as_array)
-            .is_some_and(|touched| touched.iter().any(|key| key == question.key.as_str()))
+/// Whether the page lists the answer to `key` as the reader's own (kit/setup.js `touched`), so it is
+/// not one the page opened with.
+fn touched_by_reader(record: &Value, key: &str) -> bool {
+    record
+        .pointer("/draft/touched")
+        .and_then(Value::as_array)
+        .is_some_and(|touched| touched.iter().any(|own| own == key))
 }
 
 /// Whether two questions offer the same choices, in any order.
@@ -594,18 +592,27 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
             };
             let Some(question) = match_question(&asked, &old_questions, &new_questions, mode)
                 .map(|at| &new_questions[at])
-                .filter(|question| same_choices(old_question, question))
+                .filter(|question| {
+                    // A tag can stay while what it asks is new.
+                    normal(&old_question.title) == normal(&question.title)
+                        && same_choices(old_question, question)
+                })
                 .filter(|question| !landed.contains(&question.key.as_str()))
             else {
                 continue;
             };
-            if super::cards::is_reopened(&old, &old_question.key)
+            if !touched_by_reader(&old, &old_question.key)
+                || super::cards::is_reopened(&old, &old_question.key)
                 || super::cards::is_sent(record, &question.key)
             {
                 continue;
             }
             let here = kit.get(&question.key);
-            if cleared_by_reader(&old, &old_kit, old_question) {
+            if has_suggestion(old_question)
+                && old_kit
+                    .get(&old_question.key)
+                    .is_some_and(|was| was == SKIPPED)
+            {
                 if here.is_some_and(|here| mode != Mode::Forward || here == SKIPPED) {
                     continue;
                 }
@@ -1018,5 +1025,52 @@ mod tests {
         carry_to_replacement(dir.path(), &[NEW.to_string()], NEWEST);
         let record = read_record(dir.path(), NEWEST).unwrap();
         assert_eq!(record["draft"]["kit"], json!({"Shed": "skipped"}));
+    }
+
+    /// The kit saves its whole form at every change, so a window left open on the old page hands on
+    /// the page's own picks too. Only one the reader made again there replaces a cleared pick.
+    #[test]
+    fn a_late_draft_brings_back_only_a_pick_the_reader_made_again() {
+        let late = |touched: Value| {
+            let dir = tempfile::tempdir().unwrap();
+            let old = json!({"title": "Garden", "draftEditedAt": 9, "draft": {
+                "kit": {"Shed": "Green", "Path": "Gravel", "Bench": "Tree", "Bench (note)": "Oak"},
+                "touched": touched,
+            }});
+            let new = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+                "kit": {"Shed": "skipped", "Path": "Gravel", "Bench": "Tree"},
+                "touched": ["Shed"],
+            }});
+            page(dir.path(), OLD, "Q1", &["Stone"], old);
+            page(dir.path(), NEW, "Q2", &["Stone"], new);
+            note_replaced(dir.path(), OLD, NEW);
+            forward_late_draft(dir.path(), OLD);
+            let kit = read_record(dir.path(), NEW).unwrap()["draft"]["kit"].clone();
+            assert_eq!(kit["Bench (note)"], json!("Oak"));
+            kit["Shed"].clone()
+        };
+        assert_eq!(late(json!(["Bench"])), json!("skipped"));
+        assert_eq!(late(json!(["Bench", "Shed"])), json!("Green"));
+    }
+
+    /// A question under the same tag that asks something else opens with its own suggestion.
+    #[test]
+    fn a_question_that_asks_something_else_is_not_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |id: &str, title: &str, record: Value| {
+            page(dir.path(), id, "Q1", &[], record);
+            let html = format!("<gx-questions><gx-question tag=\"Q1\" title=\"{title}\"><gx-choice recommended>Yes</gx-choice><gx-choice>No</gx-choice></gx-question></gx-questions>");
+            let pages = super::super::store::visual_pages_dir(dir.path());
+            std::fs::write(pages.join(format!("{id}.html")), html).unwrap();
+        };
+        let draft = json!({"kit": {"Paint it?": "skipped"}, "touched": ["Paint it?"]});
+        ask(
+            OLD,
+            "Paint it?",
+            json!({"draftEditedAt": 5, "draft": draft}),
+        );
+        ask(NEW, "Tear it down?", json!({"title": "Garden"}));
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        assert!(read_record(dir.path(), NEW).unwrap().get("draft").is_none());
     }
 }
