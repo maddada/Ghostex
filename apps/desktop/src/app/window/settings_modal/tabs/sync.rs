@@ -1065,7 +1065,7 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn a_yes_that_was_not_saved_is_said_after_settings_closed(cx: &mut TestAppContext) {
-        for result in [Ok(another_list()), Err("No answer.".to_string())] {
+        for result in [Ok(another_list()), Err("no answer".to_string())] {
             let (page, host) = yes_to_atlas(cx);
             drop(page);
             cx.run_until_parked();

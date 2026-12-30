@@ -33,7 +33,8 @@ use crate::app::window::settings_modal::{fields::settings_dialog_sheet, palette:
 #[cfg(not(ghostex_web))]
 use ghostex_pair_route::mesh::Listed;
 #[cfg(not(ghostex_web))]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub(super) struct Remove {
     /// The saved entry, until it is forgotten.

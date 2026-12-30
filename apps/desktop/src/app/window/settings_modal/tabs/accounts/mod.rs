@@ -184,7 +184,7 @@ pub(crate) struct AccountsTab {
     pub(crate) install_then_sign_in: HashSet<&'static str>,
     /// Every other computer's accounts as an account's Computers list last read them, by
     /// computer (`local` for this one), with when the read started (`computers.rs`).
-    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, std::time::Instant)>,
+    pub(crate) computer_reads: HashMap<String, (computers::ComputerRead, web_time::Instant)>,
     /// The rows drawn in an account's Sign-ins since its page opened. They stay until it is opened
     /// again, whatever the answers say (`computers.rs`, `long_token.rs`).
     pub(crate) sign_in_rows: HashSet<String>,

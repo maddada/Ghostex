@@ -11,7 +11,8 @@ use super::{GeneralCx, GeneralTab};
 use ghostex_i18n::{tr, tr_args};
 use gpui::{AnyElement, Context, IntoElement as _};
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
