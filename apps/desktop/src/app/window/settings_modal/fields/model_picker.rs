@@ -1459,7 +1459,7 @@ impl ModelPickerField {
                         .children(
                             icons
                                 .iter()
-                                .map(|(path, words)| row().child(glyph(*path)).child(*words)),
+                                .map(|&(path, words)| row().child(glyph(path)).child(words)),
                         )
                         .child(div().my(px(5.0)).h(px(1.0)).bg(rule))
                         .children(keys.iter().map(|(key, does)| {

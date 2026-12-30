@@ -80,6 +80,7 @@ fn button_tooltip(
 }
 
 impl ChatOptionMenuPanel {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_bottom_line(
         &self,
         view: &Value,
@@ -413,10 +414,10 @@ fn render_help(
                                 .child(intro),
                         )
                     })
-                    .children(icons.iter().map(|(path, color, words)| {
+                    .children(icons.iter().map(|&(path, color, words)| {
                         row()
-                            .child(icon(*path, *color, scale))
-                            .child(div().min_w_0().truncate().child(*words))
+                            .child(icon(path, color, scale))
+                            .child(div().min_w_0().truncate().child(words))
                     }))
                     .child(div().my(px(5.0 * scale)).h(px(1.0)).bg(line))
                     .children(keys.iter().map(|(key, does)| {

@@ -152,6 +152,7 @@ pub(crate) type EffortSet = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 
 /// The pill with the level's name on its right, filling the row's free width. `none` stands in the
 /// name's place while no level is set.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn effort_slider(
     id: impl Into<ElementId>,
     steps: Vec<EffortStep>,
