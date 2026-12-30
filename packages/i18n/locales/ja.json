@@ -13185,5 +13185,10 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "ローカルのエージェントが作業の一部を Claude のクラウドに任せ、ここで確認します。",
+  "Move pane": "ペインを移動",
+  "Updates in the chat": "チャットでの途中経過",
+  "Could not reach this account's computer to refresh usage.": "使用量を更新するために、このアカウントのコンピューターに到達できませんでした。",
+  "Could not refresh this account's usage right now.": "現在、このアカウントの使用量を更新できませんでした。"
 }

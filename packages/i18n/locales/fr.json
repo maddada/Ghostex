@@ -13181,5 +13181,10 @@
   "~{words} words": "~{words} mots",
   "~{words} words · Inheriting default": "~{words} mots · Hérite de la valeur par défaut",
   "~{words} words · {characters} chars": "~{words} mots · {characters} caractères",
-  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada."
+  " repo. Reviewed and tested by @maddada.": " (dépôt). Vérifiées et testées par @maddada.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Un agent local confie des parties du travail au cloud de Claude et les vérifie ici.",
+  "Move pane": "Déplacer le volet",
+  "Updates in the chat": "Points d'avancement dans le chat",
+  "Could not reach this account's computer to refresh usage.": "Impossible de joindre l'ordinateur de ce compte pour actualiser l'utilisation.",
+  "Could not refresh this account's usage right now.": "Impossible d'actualiser l'utilisation de ce compte pour le moment."
 }

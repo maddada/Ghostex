@@ -13180,5 +13180,10 @@
   "~{words} words": "~{words} kata",
   "~{words} words · Inheriting default": "~{words} kata · Mewarisi default",
   "~{words} words · {characters} chars": "~{words} kata · {characters} karakter",
-  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repo). Ditinjau dan diuji oleh @maddada.",
+  "A local agent gives parts of the work to Claude's cloud and checks them here.": "Agen lokal menyerahkan sebagian pekerjaan ke cloud Claude dan memeriksanya di sini.",
+  "Move pane": "Pindahkan panel",
+  "Updates in the chat": "Kabar perkembangan di chat",
+  "Could not reach this account's computer to refresh usage.": "Tidak dapat menjangkau komputer akun ini untuk menyegarkan penggunaan.",
+  "Could not refresh this account's usage right now.": "Tidak dapat menyegarkan penggunaan akun ini saat ini."
 }
