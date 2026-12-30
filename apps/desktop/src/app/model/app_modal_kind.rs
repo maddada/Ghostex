@@ -66,6 +66,11 @@ pub(crate) enum GpuiAppModalKind {
     VisualPage,
     Extension(ExtensionId),
     UpdateAvailable,
+    /// What the update brought (whats_new_lifecycle.rs).
+    WhatsNew,
+    /// The bug report and the version to go back to (downgrade_lifecycle.rs). Only the app itself
+    /// opens it: `from_modal_id` doesn't know it.
+    Downgrade,
     /// Name, agent, goal and first request of a new coordinator (new_coordinator_modal_lifecycle.rs).
     NewCoordinator,
     /// Name, instructions and agent of a new GBot (new_gbot_modal_lifecycle.rs).
@@ -179,6 +184,7 @@ impl GpuiAppModalKind {
                 ExtensionId::new(value.trim_start_matches("extension:")).map(Self::Extension)
             }
             "updateAvailable" => Some(Self::UpdateAvailable),
+            "whatsNew" => Some(Self::WhatsNew),
             "newCoordinator" => Some(Self::NewCoordinator),
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
@@ -252,6 +258,8 @@ impl GpuiAppModalKind {
             Self::VisualPage => "visualPage",
             Self::Extension(id) => extension_modal_id(id),
             Self::UpdateAvailable => "updateAvailable",
+            Self::WhatsNew => "whatsNew",
+            Self::Downgrade => "downgrade",
             Self::NewCoordinator => "newCoordinator",
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
@@ -326,6 +334,8 @@ impl GpuiAppModalKind {
             Self::VisualPage => "Live page",
             Self::Extension(_) => "Extension",
             Self::UpdateAvailable => "Update",
+            Self::WhatsNew => "What's New",
+            Self::Downgrade => "Downgrade",
             Self::NewCoordinator => "New Coordinator",
             Self::NewGbot => "New GBot",
             Self::NewBot => "New Bot",
@@ -523,6 +533,9 @@ impl GpuiAppModalKind {
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_WIDTH),
                 px(APP_MODAL_HOST_UPDATE_AVAILABLE_WINDOW_HEIGHT),
             ),
+            // As wide as the update window and as high as a page (window/whats_new_modal.rs).
+            Self::WhatsNew => size(px(640.0), px(820.0)),
+            Self::Downgrade => size(px(560.0), px(520.0)),
             Self::NewCoordinator => size(
                 px(crate::app::window::NEW_COORDINATOR_MODAL_WIDTH),
                 px(crate::app::window::NEW_COORDINATOR_MODAL_INITIAL_HEIGHT),
@@ -804,7 +817,7 @@ impl GpuiAppModalKind {
             | Self::MoveCoordinator
             | Self::AgentUpdatePassword
             | Self::CustomLink => serde_json::Value::Null,
-            Self::UpdateAvailable => serde_json::json!({
+            Self::UpdateAvailable | Self::WhatsNew | Self::Downgrade => serde_json::json!({
                 "modal": self.modal_id(),
                 "type": "open",
             }),

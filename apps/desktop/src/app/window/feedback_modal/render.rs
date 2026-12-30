@@ -1,5 +1,6 @@
-use super::images::FEEDBACK_MAX_IMAGES;
-use super::state::{FeedbackStep, GpuiFeedbackModalWindow, github_username};
+use super::images::{FEEDBACK_MAX_IMAGES, TakesImages as _};
+use super::state::{FeedbackStep, GpuiFeedbackModalWindow};
+use super::username::github_username;
 use crate::app::window::native_modal_kit::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -43,7 +44,12 @@ impl GpuiFeedbackModalWindow {
             ))
             .children(self.render_images(cx))
             .child(modal_hint(&p, paste_hint))
-            .children(self.image_error.clone().map(|error| modal_error(&p, error)))
+            .children(
+                self.attached
+                    .error
+                    .clone()
+                    .map(|error| modal_error(&p, error)),
+            )
             .into_any_element();
         let github = v_flex()
             .w_full()
@@ -201,7 +207,7 @@ impl GpuiFeedbackModalWindow {
 
     fn render_review(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
-        let screenshots = match self.images.len() {
+        let screenshots = match self.attached.images.len() {
             0 => String::new(),
             1 => "1 screenshot and ".to_string(),
             count => format!("{count} screenshots and "),
