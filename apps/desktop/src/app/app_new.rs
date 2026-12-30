@@ -323,7 +323,7 @@ impl GhostexGpuiApp {
                 usage_takeover: None,
                 inbox_takeover: None,
                 storage_takeover: None,
-                media_gen_takeover: None,
+                library_takeover: None,
                 achievements_takeover: None,
                 live_pages_takeover: None,
                 #[cfg(not(ghostex_web))]

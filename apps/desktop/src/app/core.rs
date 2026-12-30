@@ -433,8 +433,8 @@ pub struct GhostexGpuiApp {
     #[cfg(not(ghostex_web))]
     pub(crate) pending_inbox_run_ui_restore:
         Option<crate::app::native_inbox::PendingInboxRunUiRestore>,
-    /// The Media Gen page while its takeover is on (app/native_media_gen/ `media_gen_takeover_view`).
-    pub(crate) media_gen_takeover: Option<Entity<crate::app::native_media_gen::MediaGenPage>>,
+    /// The Library while its takeover is on (app/native_library/ `library_takeover_view`).
+    pub(crate) library_takeover: Option<Entity<crate::app::native_library::LibraryPage>>,
     /// Where the rail's buttons were painted (app/sidebar_rail/).
     pub(crate) sidebar_rail: crate::app::sidebar_rail::SidebarRailState,
     /// The cards of `Open a view` in the view panel (render/view_picker.rs).
