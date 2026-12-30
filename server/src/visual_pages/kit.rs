@@ -269,7 +269,7 @@ gx-wide>.gx-options{width:100%}
 .gx-pc>li::before{flex:none;width:10px;color:var(--gx-muted)}
 .gx-pc>.gx-pro::before{content:"+"}
 .gx-pc>.gx-con::before{content:"\2212"}
-/* A working example (`<gx-example>`, kit/example.js): the example on glass, with a bar of its named screens and Restart under it. */
+/* A working example (`<gx-example>`, kit/example.js): the example on glass, with a bar of its named screens and Restart under it, when the page's script answers them. */
 gx-example{display:flex;flex-direction:column;min-width:0;border:1px solid var(--gx-card-border);border-radius:16px;background:var(--gx-card);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 :where(gx-example>:not(.gx-example-bar)){padding:16px}
 .gx-example-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:auto;padding:8px 10px 8px 14px;border-top:1px solid var(--gx-line);border-radius:0 0 15px 15px;background:color-mix(in srgb,var(--gx-fg) 3%,transparent)}
