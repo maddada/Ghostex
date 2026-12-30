@@ -504,13 +504,8 @@ if ! cp -al "$install" "$snapshot"; then
 	start_installed
 fi
 installed() { id=$(cat "$stamp" 2>/dev/null || true); [ -n "$id" ] && [ "$id" != "$old_id" ]; }
-run_appimage_once() {
-	if [ "${1:-0}" = "1" ]; then
-		APPIMAGE_EXTRACT_AND_RUN=1 "$new" 9>&- >/dev/null 2>&1 &
-	else
-		"$new" 9>&- >/dev/null 2>&1 &
-	fi
-	launcher=$!
+wait_installed() {
+	launcher=$1
 	while ! installed; do
 		if ! kill -0 "$launcher" 2>/dev/null; then
 			installed && return 0
@@ -520,11 +515,39 @@ run_appimage_once() {
 	done
 	return 0
 }
-if ! run_appimage_once 0; then
-	echo "direct AppImage launch exited before installing; retrying with APPIMAGE_EXTRACT_AND_RUN=1"
-	if ! run_appimage_once 1; then
+run_direct() {
+	"$new" 9>&- >/dev/null 2>&1 &
+	wait_installed "$!"
+}
+extract_dir="$install.downgrade-extract"
+run_extracted() {
+	rm -rf "$extract_dir"
+	mkdir -p "$extract_dir" || return 1
+	(cd "$extract_dir" && "$new" --appimage-extract >/dev/null 2>&1) || { rm -rf "$extract_dir"; return 1; }
+	apprun="$extract_dir/squashfs-root/AppRun"
+	[ -x "$apprun" ] || { rm -rf "$extract_dir"; return 1; }
+	# Run extracted AppRun directly with a clean environment (no APPIMAGE_EXTRACT_AND_RUN leaked
+	# into the started Ghostex, gxserver, or user terminals).
+	"$apprun" 9>&- >/dev/null 2>&1 &
+	if ! wait_installed "$!"; then
+		rm -rf "$extract_dir"
+		return 1
+	fi
+	# Wait for AppRun's appimage.lock to release so install_desktop_entry finishes before cleanup.
+	appimage_lock="$(dirname "$install")/appimage.lock"
+	if command -v flock >/dev/null 2>&1; then
+		flock -w 5 "$appimage_lock" true 2>/dev/null || sleep 1
+	else
+		sleep 1
+	fi
+	rm -rf "$extract_dir"
+	return 0
+}
+if ! run_direct; then
+	echo "direct AppImage launch exited before installing; retrying via --appimage-extract"
+	if ! run_extracted; then
 		echo "the chosen version did not install; putting $old_id back"
-		rm -rf "$install" && mv "$snapshot" "$install"
+		rm -rf "$extract_dir" "$install" && mv "$snapshot" "$install"
 		write_failed swapRollback "The older AppImage could not install (missing FUSE or full disk)."
 		rm -f "$new"
 		exec 9>&-

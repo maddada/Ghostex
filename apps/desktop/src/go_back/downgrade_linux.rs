@@ -551,7 +551,10 @@ fn run_package_command(
         return Err(DowngradeError::Cancelled);
     }
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
-    super::downgrade::sleep_running_native_chats_best_effort(version);
+    // Note: Do NOT sleep running Native chats here before the user has even seen or run the
+    // package command; closing the dialog or copying the command for later must leave active chats
+    // untouched. The UI calls `sleep_running_native_chats_best_effort(version)` only when the user
+    // clicks "Run in terminal".
     note_going_back(version);
     let run_in_terminal_id = gxserver_reachable().then(|| "linuxGoBack".to_string());
     let _ = events.send(DowngradeEvent::ReadyForPackageCommand {

@@ -372,6 +372,10 @@ pub(crate) fn native_chats_sleep_for(version: &str) -> bool {
 /// version older than 15.1.0 (PR #3317 Option A). Leaves plain terminals and terminal agents
 /// running untouched. Never blocks more than ~10 seconds total and never fails or stalls the
 /// downgrade when `gxserver` is down or slow.
+///
+/// Called automatically at `PreparingInstall` for self-swapping installs (macOS, Windows, Linux
+/// AppImage). For Linux `PackageCommand` installs, the UI calls this only when the user clicks
+/// "Run in terminal" so closing the sheet or copying the command leaves active chats running.
 pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
     if !native_chats_sleep_for(target_version) {
         return;
