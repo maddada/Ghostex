@@ -29,22 +29,32 @@ pub(crate) struct CatalogSnapshot {
     pub(crate) url: String,
 }
 
-/// An extension icon: loading (with the one an earlier visit drew, which stays until this one is
-/// there), the SVG bytes to mask with the icon colour, or nothing to draw.
+/// An extension icon: loading (with what an earlier visit settled — SVG bytes or no icon —
+/// which stays until this read answers), the SVG bytes to mask with the icon colour, or nothing
+/// to draw.
 #[derive(Clone)]
 pub(crate) enum IconSlot {
-    Loading(Option<Arc<[u8]>>),
+    Loading {
+        known: bool,
+        last: Option<Arc<[u8]>>,
+    },
     Ready(Arc<[u8]>),
     Missing,
 }
 
 impl IconSlot {
-    fn last_drawn(key: &str) -> Option<Arc<[u8]>> {
-        last_answer::<Option<Arc<[u8]>>>("extensions", None, &format!("icon:{key}")).flatten()
+    fn last_settled(key: &str) -> Option<Option<Arc<[u8]>>> {
+        last_answer::<Option<Arc<[u8]>>>("extensions", None, &format!("icon:{key}"))
     }
 
     fn loading(key: &str) -> Self {
-        Self::Loading(Self::last_drawn(key))
+        match Self::last_settled(key) {
+            Some(last) => Self::Loading { known: true, last },
+            None => Self::Loading {
+                known: false,
+                last: None,
+            },
+        }
     }
 
     /// What reading the icon `key` brought. A failed read says nothing about it, so the last one
@@ -58,7 +68,7 @@ impl IconSlot {
                 keep_answer("extensions", None, &format!("icon:{key}"), bytes.clone());
                 bytes
             }
-            Err(_) => Self::last_drawn(key),
+            Err(_) => Self::last_settled(key).flatten(),
         };
         bytes.map_or(Self::Missing, Self::Ready)
     }
@@ -67,7 +77,7 @@ impl IconSlot {
     fn drawn(&self) -> Option<Arc<[u8]>> {
         match self {
             Self::Ready(bytes) => Some(bytes.clone()),
-            Self::Loading(last) => last.clone(),
+            Self::Loading { last, .. } => last.clone(),
             Self::Missing => None,
         }
     }
@@ -705,11 +715,12 @@ impl ExtensionsTab {
         last
     }
 
-    /// Whether [`Self::store_icon`] is still reading this entry's icon.
+    /// Whether [`Self::store_icon`] is reading this entry's icon for the first time (no earlier
+    /// visit settled whether it has one).
     pub(crate) fn store_icon_loading(&self, id: &str) -> bool {
         matches!(
             self.browser.icons.get(&format!("store:{id}")),
-            Some(IconSlot::Loading(_))
+            Some(IconSlot::Loading { known: false, .. })
         )
     }
 
@@ -984,31 +995,36 @@ mod tests {
         let (page, host, cx) = open(cx);
         let drawn = |cx: &mut VisualTestContext| {
             let icon = page.update(cx, |page, cx| page.store_icon("notes", "icon.svg", cx));
-            icon.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            let loading = page.read_with(cx, |page, _| page.store_icon_loading("notes"));
+            (
+                icon.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+                loading,
+            )
         };
         let open_again = |cx: &mut VisualTestContext| {
             page.update(cx, |page, _| page.browser = BrowserState::last_known());
         };
-        assert_eq!(drawn(cx), None);
+        assert_eq!(drawn(cx), (None, true));
         answer(&host, CONTENT, Ok(json!({ "icon": "<svg>1</svg>" })), cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>1</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>1</svg>".to_string()), false));
 
         open_again(cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>1</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>1</svg>".to_string()), false));
         answer(&host, CONTENT, Ok(json!({ "icon": "<svg>2</svg>" })), cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>2</svg>".to_string()), false));
 
-        // A read that fails doesn't take it away, one that finds none does.
+        // A read that fails doesn't take it away, one that finds none does — and opening again
+        // keeps the puzzle piece instead of blinking to an empty tile while re-reading.
         open_again(cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>2</svg>".to_string()), false));
         answer(&host, CONTENT, Err("no answer".to_string()), cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>2</svg>".to_string()), false));
         open_again(cx);
-        assert_eq!(drawn(cx).as_deref(), Some("<svg>2</svg>"));
+        assert_eq!(drawn(cx), (Some("<svg>2</svg>".to_string()), false));
         answer(&host, CONTENT, Ok(json!({})), cx);
-        assert_eq!(drawn(cx), None);
+        assert_eq!(drawn(cx), (None, false));
         open_again(cx);
-        assert_eq!(drawn(cx), None);
+        assert_eq!(drawn(cx), (None, false));
     }
 
     #[gpui::test]
