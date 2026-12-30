@@ -52,6 +52,13 @@ fn marks() -> MutexGuard<'static, HashMap<Key, Mark>> {
     MARKS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Held over a change of a mark in the database and here, so the two never tell apart: a Delete that
+/// crosses an Undo is before or after it.
+fn changing() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 static MARKED: AtomicUsize = AtomicUsize::new(0);
 
 fn keep(key: &Key, mark: Option<Mark>) {
@@ -121,11 +128,17 @@ fn stored(db: &Connection, key: &Key) -> Result<Option<Mark>, DomainStateError> 
     Ok(value.as_deref().and_then(mark_from))
 }
 
-/// Marks a chat as deleted. A second Delete keeps the first one's time.
-pub(crate) fn mark(db: &Connection, key: &Key, now_ms: i64) -> Result<Mark, DomainStateError> {
-    let mark = with_write_tx(db, |db| {
+/// Marks a chat as deleted, and says whether it wasn't yet. A second Delete keeps the first one's
+/// time.
+pub(crate) fn mark(
+    db: &Connection,
+    key: &Key,
+    now_ms: i64,
+) -> Result<(Mark, bool), DomainStateError> {
+    let _changing = changing();
+    let (mark, new) = with_write_tx(db, |db| {
         if let Some(mark) = stored(db, key)? {
-            return Ok(mark);
+            return Ok((mark, false));
         }
         let mark = Mark {
             at_ms: now_ms,
@@ -133,15 +146,16 @@ pub(crate) fn mark(db: &Connection, key: &Key, now_ms: i64) -> Result<Mark, Doma
             going: false,
         };
         write(db, key, mark)?;
-        Ok(mark)
+        Ok((mark, true))
     })?;
     keep(key, Some(mark));
-    Ok(mark)
+    Ok((mark, new))
 }
 
 /// Undo: takes the mark off. An error once the removal has started or is done. A chat that is there
 /// and not marked is what Undo asks for.
 pub(crate) fn unmark(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
+    let _changing = changing();
     with_write_tx(db, |db| {
         if stored(db, key)?.is_some_and(|mark| mark.going) || !session_exists(db, key)? {
             return Err(gone());
@@ -153,41 +167,55 @@ pub(crate) fn unmark(db: &Connection, key: &Key) -> Result<(), DomainStateError>
 }
 
 /// The removal begins, if the time is over and nobody took it back. From here on there is no Undo.
+/// The database decides: a mark that is only here goes, and the chat is back.
 pub(crate) fn begin_removal(
     db: &Connection,
     key: &Key,
     now_ms: i64,
 ) -> Result<bool, DomainStateError> {
-    let begun = with_write_tx(db, |db| {
+    let _changing = changing();
+    let (mark, begun) = with_write_tx(db, |db| {
         let Some(mark) = stored(db, key)? else {
-            return Ok(None);
+            return Ok((None, false));
         };
         if !mark.going && now_ms < mark.until_ms {
-            return Ok(None);
+            return Ok((Some(mark), false));
         }
         let mark = Mark {
             going: true,
             ..mark
         };
         write(db, key, mark)?;
-        Ok(Some(mark))
+        Ok((Some(mark), true))
     })?;
-    if let Some(mark) = begun {
-        keep(key, Some(mark));
-    }
-    Ok(begun.is_some())
+    keep(key, mark);
+    Ok(begun)
 }
 
-/// Takes a mark away with its chat, in the caller's transaction ([`removed`] once that is over).
-pub(crate) fn forget(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
+fn forget(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
     db.execute("DELETE FROM metadata WHERE key = ?1", [metadata_key(key)])
         .map_err(sql_error)?;
     Ok(())
 }
 
-/// The chat is gone from the database.
-pub(crate) fn removed(key: &Key) {
+/// The chat is gone, with everything outside the database too. Until then its mark stays, so a
+/// restart finishes the rest.
+pub(crate) fn removed(db: &Connection, key: &Key) -> Result<(), DomainStateError> {
+    let _changing = changing();
+    forget(db, key)?;
     keep(key, None);
+    Ok(())
+}
+
+/// A mark that is only in memory, which a crossed Delete and Undo must not leave.
+#[cfg(test)]
+pub(crate) fn mark_in_memory_only(key: &Key) {
+    let mark = Mark {
+        at_ms: 0,
+        until_ms: 0,
+        going: false,
+    };
+    keep(key, Some(mark));
 }
 
 /// What a stopped server forgets of a mark; [`load`] reads it again.
@@ -203,8 +231,8 @@ fn session_exists(db: &Connection, key: &Key) -> Result<bool, DomainStateError> 
 }
 
 /// Reads the marks a stopped server left, before anything asks about a chat, and answers them. One
-/// of a chat that is gone, or that an older Ghostex showed again and the user went on with, is
-/// dropped.
+/// of a chat that went without it, or that an older Ghostex showed again and the user went on with,
+/// is dropped.
 pub(crate) fn load(db: &Connection) -> Result<Vec<(Key, Mark)>, DomainStateError> {
     let rows: Vec<(String, String)> = db
         .prepare("SELECT key, value FROM metadata WHERE key >= ?1 AND key < ?2")
@@ -230,7 +258,7 @@ pub(crate) fn load(db: &Connection) -> Result<Vec<(Key, Mark)>, DomainStateError
             _ => None,
         };
         match keeps {
-            Some((key, mark)) if session_exists(db, &key)? => {
+            Some((key, mark)) if mark.going || session_exists(db, &key)? => {
                 keep(&key, Some(mark));
                 left.push((key, mark));
             }
@@ -296,6 +324,15 @@ const REFUSED: &[&str] = &[
 /// Why this request doesn't go through: its chat was deleted.
 pub(crate) fn refused(path: &str, body: &Value) -> Option<DomainStateError> {
     (REFUSED.contains(&path) && is_deleted_session(&body["params"])).then(gone)
+}
+
+/// The same for a start from inside the server, which no request names: an agent must not come back
+/// while its chat is removed.
+pub(crate) fn refused_start(path: &str, params: &Map<String, Value>) -> Option<DomainStateError> {
+    let starts = matches!(path, "/api/wakeSession" | "/api/startSessionProvider");
+    let id = |key: &str| params.get(key).and_then(Value::as_str);
+    let (project, session) = id("projectId").zip(id("sessionId"))?;
+    (starts && is_deleted(project, session)).then(gone)
 }
 
 /// The project and chat a request names.

@@ -13193,5 +13193,11 @@
   "Stop and delete? Threads stay": "Durdurulup silinsin mi? İş parçacıkları kalır",
   "Stop it and delete?": "Durdurulup silinsin mi?",
   "This chat was deleted.": "Bu sohbet silindi.",
-  "The main coordinator can't be deleted. Close it first.": "Ana koordinatör silinemez. Önce onu kapatın."
+  "The main coordinator can't be deleted. Close it first.": "Ana koordinatör silinemez. Önce onu kapatın.",
+  "Ghostex AI's chat can't be deleted.": "Ghostex AI'ın sohbeti silinemez.",
+  "The chat with Flow can't be deleted.": "Flow ile olan sohbet silinemez.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "Bir GBot'un sohbeti silinemez. Bunun yerine GBot'u kaldırın.",
+  "Autopilot's own chat can't be deleted.": "Otomatik pilotun kendi sohbeti silinemez.",
+  "Delete a side chat in the Side chats of its chat.": "Yan sohbeti, ait olduğu sohbetin yan sohbetlerinden silin.",
+  "If it disappears, Undo brings it back.": "Kaybolursa Geri al onu geri getirir."
 }

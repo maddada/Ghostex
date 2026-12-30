@@ -16,6 +16,11 @@ const SENT: &[&str] = &[
     // Delete of a chat and its Undo (session_delete.rs, server/session_delete_http.rs).
     "This chat was deleted.",
     "The main coordinator can't be deleted. Close it first.",
+    "Ghostex AI's chat can't be deleted.",
+    "The chat with Flow can't be deleted.",
+    "A GBot's chat can't be deleted. Remove the GBot instead.",
+    "Autopilot's own chat can't be deleted.",
+    "Delete a side chat in the Side chats of its chat.",
     // Settings > Sync, the import of a settings file (gx-core/src/settings_transfer.rs).
     "This file isn't a Ghostex settings export. Pick a file saved with Export settings.",
     "Skipped {settings}: not in this version of Ghostex.",

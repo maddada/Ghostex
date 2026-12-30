@@ -13193,5 +13193,11 @@
   "Stop and delete? Threads stay": "Parar e excluir? As threads ficam",
   "Stop it and delete?": "Parar e excluir?",
   "This chat was deleted.": "Este chat foi excluído.",
-  "The main coordinator can't be deleted. Close it first.": "O coordenador principal não pode ser excluído. Feche-o primeiro."
+  "The main coordinator can't be deleted. Close it first.": "O coordenador principal não pode ser excluído. Feche-o primeiro.",
+  "Ghostex AI's chat can't be deleted.": "O chat do Ghostex AI não pode ser excluído.",
+  "The chat with Flow can't be deleted.": "O chat com o Flow não pode ser excluído.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "O chat de um GBot não pode ser excluído. Remova o GBot.",
+  "Autopilot's own chat can't be deleted.": "O chat do Piloto automático não pode ser excluído.",
+  "Delete a side chat in the Side chats of its chat.": "Exclua um chat lateral nos chats laterais do chat dele.",
+  "If it disappears, Undo brings it back.": "Se ele sumir, Desfazer o traz de volta."
 }

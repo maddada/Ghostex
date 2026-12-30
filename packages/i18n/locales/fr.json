@@ -13192,5 +13192,11 @@
   "Stop and delete? Threads stay": "Arrêter et supprimer ? Les fils restent",
   "Stop it and delete?": "L'arrêter et le supprimer ?",
   "This chat was deleted.": "Ce chat a été supprimé.",
-  "The main coordinator can't be deleted. Close it first.": "Le coordinateur principal ne peut pas être supprimé. Fermez-le d'abord."
+  "The main coordinator can't be deleted. Close it first.": "Le coordinateur principal ne peut pas être supprimé. Fermez-le d'abord.",
+  "Ghostex AI's chat can't be deleted.": "Le chat de Ghostex AI ne peut pas être supprimé.",
+  "The chat with Flow can't be deleted.": "Le chat avec Flow ne peut pas être supprimé.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "Le chat d'un GBot ne peut pas être supprimé. Retirez plutôt le GBot.",
+  "Autopilot's own chat can't be deleted.": "Le chat d'Autopilot ne peut pas être supprimé.",
+  "Delete a side chat in the Side chats of its chat.": "Supprimez un chat latéral dans les chats latéraux de son chat.",
+  "If it disappears, Undo brings it back.": "S'il disparaît, Annuler le rétablit."
 }

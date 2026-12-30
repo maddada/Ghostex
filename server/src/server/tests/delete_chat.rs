@@ -357,3 +357,67 @@ async fn nothing_is_done_with_a_deleted_chat_until_undo() {
     assert_eq!(home.undo(&chat).await, StatusCode::OK);
     assert!(home.listed(&chat));
 }
+
+#[tokio::test]
+async fn a_deleted_chat_is_not_woken_from_inside_either() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+    for path in ["/api/wakeSession", "/api/startSessionProvider"] {
+        let params = json!({ "projectId": home.project, "sessionId": chat });
+        let answer = dispatch_zmx_lifecycle_http_blocking(
+            &home.state,
+            path.to_string(),
+            uuid::Uuid::new_v4().to_string(),
+            params.as_object().unwrap().clone(),
+        );
+        assert_eq!(answer.response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_mark_the_database_does_not_have_ends_with_the_chat_listed() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    session_delete::mark_in_memory_only(&home.key(&chat));
+    assert!(!home.listed(&chat));
+    assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
+    assert!(home.listed(&chat));
+}
+
+#[tokio::test]
+async fn a_restart_right_after_the_row_went_finishes_the_rest() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    let key = home.key(&chat);
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+    let late = chrono::Utc::now().timestamp_millis() + UNDO_FOR_MS + 1;
+    assert!(session_delete::begin_removal(&home.db(), &key, late).unwrap());
+    home.db()
+        .execute("DELETE FROM sessions WHERE sessionId = ?1", [&chat])
+        .unwrap();
+    session_delete::server_stopped(&key);
+
+    let left = session_delete::load(&home.db()).unwrap();
+    assert!(left.iter().any(|(other, _)| *other == key));
+    assert_eq!(home.removal(&chat, 0), Step::Over);
+    assert!(session_delete::load(&home.db()).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_lists_agents_read_leave_a_deleted_chat_out() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    assert_eq!(home.delete(&chat).await, StatusCode::OK);
+    let token = home.state.auth_token.clone();
+    for (path, params) in [
+        ("/api/listSessions", json!({})),
+        ("/api/findSessions", json!({ "selector": chat })),
+    ] {
+        let request = rpc_request(path, &token, json!({ "params": params }));
+        let id = uuid::Uuid::new_v4().to_string();
+        let answer = route_http(home.state.clone(), request, id).await.response;
+        let answer = response_json(answer).await;
+        assert_eq!(answer["result"]["sessions"], json!([]), "{path}");
+    }
+}

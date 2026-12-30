@@ -48,7 +48,7 @@ pub(crate) async fn handle_session_delete_http(
     let result =
         match read_domain_rpc_params(body).and_then(|params| session_delete::key_of(&params)) {
             Ok(key) if endpoint_path == session_delete::UNDO_ENDPOINT => undo(state, key).await,
-            Ok(key) => delete(state, key).await,
+            Ok(key) => delete(state, caller, key).await,
             Err(error) => Err(error),
         };
     match result {
@@ -61,12 +61,17 @@ pub(crate) async fn handle_session_delete_http(
     }
 }
 
-async fn delete(state: &Arc<AppState>, key: Key) -> Result<Value, DomainStateError> {
+async fn delete(
+    state: &Arc<AppState>,
+    caller: &Principal,
+    key: Key,
+) -> Result<Value, DomainStateError> {
     let (mark, new, working) = {
         let (state, key) = (Arc::clone(state), key.clone());
         blocking_section(move || mark(&state, &key)).await?
     };
     if new {
+        log(state, "chatDeleteAsked", &key, Some(caller), None);
         remove_when_over(state, key.clone(), wait_until(mark));
         if working {
             stop_turn(state, &key);
@@ -94,8 +99,7 @@ fn mark(state: &AppState, key: &Key) -> Result<(Mark, bool, bool), DomainStateEr
         });
     }
     crate::coordinator_move::check_removal(&db, &key.0, Some(&key.1))?;
-    let new = !session_delete::is_deleted(&key.0, &key.1);
-    let mark = session_delete::mark(&db, key, now_ms())?;
+    let (mark, new) = session_delete::mark(&db, key, now_ms())?;
     if new {
         announce(state, &db, &repository, key);
     }
@@ -237,22 +241,27 @@ pub(super) fn remove(state: &AppState, key: &Key, now: i64, tries: u32) -> Step 
     let Ok(db) = open(state) else {
         return again;
     };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let hidden = session_delete::is_deleted(&key.0, &key.1);
     match session_delete::begin_removal(&db, key, now) {
         Ok(true) => {}
-        // Taken back, or the computer's clock went back.
-        Ok(false) if !session_delete::is_deleted(&key.0, &key.1) => return Step::Over,
+        // Taken back.
+        Ok(false) if !session_delete::is_deleted(&key.0, &key.1) => {
+            if hidden {
+                announce(state, &db, &repository, key);
+            }
+            return Step::Over;
+        }
+        // The computer's clock went back.
         Ok(false) | Err(_) => return again,
     }
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let session = match repository.get_session(&key.0, &key.1) {
         Ok(Some(session)) => session,
-        // Its project was removed, and it with it.
+        // The server stopped right after its row went, or its project was removed and it with it.
         Ok(None) => {
-            return match session_delete::forget(&db, key) {
-                Ok(()) => {
-                    session_delete::removed(key);
-                    Step::Over
-                }
+            super::session_remove::clear_after_removal(state, &db, &key.0, &key.1);
+            return match session_delete::removed(&db, key) {
+                Ok(()) => Step::Over,
                 Err(_) => again,
             };
         }
@@ -285,18 +294,36 @@ pub(super) fn remove(state: &AppState, key: &Key, now: i64, tries: u32) -> Step 
         return again;
     }
     crate::search_names::read_closed_chats_again();
-    // What was deleted has to be traceable, so this is logged without a diagnostic area.
+    let error = removed.err().map(|error| error.message);
+    log(state, "chatDeleted", key, None, error);
+    match session_delete::removed(&db, key) {
+        Ok(()) => Step::Over,
+        Err(_) => again,
+    }
+}
+
+/// What was deleted, and by whom, has to be traceable, so this is logged without a diagnostic area.
+fn log(
+    state: &AppState,
+    event: &str,
+    key: &Key,
+    caller: Option<&Principal>,
+    error: Option<String>,
+) {
     let _ = state.logger.log(GxserverLogInput {
         level: LogLevel::Warn,
-        event: "chatDeleted".to_string(),
+        event: event.to_string(),
         server_id: Some(state.metadata.server_id.clone()),
         request_id: None,
         client: None,
         duration_ms: None,
-        error: removed.err().map(|error| error.message),
-        details: Some(json!({ "projectId": key.0, "sessionId": key.1 })),
+        error,
+        details: Some(json!({
+            "projectId": key.0,
+            "sessionId": key.1,
+            "caller": caller.map(Principal::kind),
+        })),
     });
-    Step::Over
 }
 
 /// Ends the chat's agent as Close does. Whether nothing of it runs any more.

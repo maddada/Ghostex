@@ -62,6 +62,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
     request_id: String,
     params: Map<String, Value>,
 ) -> RoutedResponse {
+    if let Some(error) = crate::session_delete::refused_start(&endpoint_path, &params) {
+        return domain_error_response(endpoint_path, request_id, error);
+    }
     crate::session_chat_native_watch::before_start(state, &endpoint_path, &params);
     let db_result = if endpoint_path == "/api/createWorkspaceTerminal" {
         /*

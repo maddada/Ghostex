@@ -13193,5 +13193,11 @@
   "Stop and delete? Threads stay": "Zatrzymać i usunąć? Wątki zostaną",
   "Stop it and delete?": "Zatrzymać i usunąć?",
   "This chat was deleted.": "Ten czat został usunięty.",
-  "The main coordinator can't be deleted. Close it first.": "Nie można usunąć głównego koordynatora. Najpierw go zamknij."
+  "The main coordinator can't be deleted. Close it first.": "Nie można usunąć głównego koordynatora. Najpierw go zamknij.",
+  "Ghostex AI's chat can't be deleted.": "Nie można usunąć czatu Ghostex AI.",
+  "The chat with Flow can't be deleted.": "Nie można usunąć czatu z Flow.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "Nie można usunąć czatu GBota. Zamiast tego usuń GBota.",
+  "Autopilot's own chat can't be deleted.": "Nie można usunąć czatu Autopilota.",
+  "Delete a side chat in the Side chats of its chat.": "Usuń czat boczny w czatach bocznych jego czatu.",
+  "If it disappears, Undo brings it back.": "Jeśli zniknie, Cofnij go przywróci."
 }
