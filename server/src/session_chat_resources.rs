@@ -1022,6 +1022,62 @@ pub(crate) fn ensure_indexed(
     }
 }
 
+struct InFlightGuard((String, String));
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if let Ok(mut flying) = in_flight().lock() {
+            flying.remove(&self.0);
+        }
+    }
+}
+
+type IndexJob = (AppState, String, String);
+
+type IndexQueue = std::sync::Arc<(
+    std::sync::Mutex<std::collections::VecDeque<IndexJob>>,
+    std::sync::Condvar,
+)>;
+
+fn index_worker_queue() -> &'static IndexQueue {
+    static QUEUE: std::sync::OnceLock<IndexQueue> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let pair = std::sync::Arc::new((
+            std::sync::Mutex::new(std::collections::VecDeque::new()),
+            std::sync::Condvar::new(),
+        ));
+        // Bounded background pool prevents a 2,000-thread spawn storm when opening a large coordinator.
+        for index in 0..4 {
+            let worker_pair = std::sync::Arc::clone(&pair);
+            let _ = std::thread::Builder::new()
+                .name(format!("ghostex-resource-index-{index}"))
+                .spawn(move || loop {
+                    let job = {
+                        let (lock, wake) = &*worker_pair;
+                        let mut queue =
+                            lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        loop {
+                            if let Some(job) = queue.pop_front() {
+                                break job;
+                            }
+                            queue = wake
+                                .wait(queue)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                    };
+                    let (state, project_id, session_id) = job;
+                    let _guard = InFlightGuard((project_id.clone(), session_id.clone()));
+                    crate::session_chat_open_questions::index_only(
+                        &state,
+                        &project_id,
+                        &session_id,
+                    );
+                });
+        }
+        pair
+    })
+}
+
 fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     let key = (project_id.to_string(), session_id.to_string());
     let started = in_flight()
@@ -1031,13 +1087,13 @@ fn start_index(state: &AppState, project_id: &str, session_id: &str) {
     if !started {
         return;
     }
-    let state = state.clone();
-    std::thread::spawn(move || {
-        crate::session_chat_open_questions::index_only(&state, &key.0, &key.1);
-        if let Ok(mut flying) = in_flight().lock() {
-            flying.remove(&key);
-        }
-    });
+    let (lock, wake) = &**index_worker_queue();
+    if let Ok(mut queue) = lock.lock() {
+        queue.push_back((state.clone(), key.0, key.1));
+        wake.notify_one();
+    } else if let Ok(mut flying) = in_flight().lock() {
+        flying.remove(&key);
+    }
 }
 
 /// The largest reply read back for one resource; a bigger one is not a form someone wrote.

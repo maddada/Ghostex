@@ -22,7 +22,22 @@ struct Mirror {
     synced: Option<(u64, SystemTime)>,
 }
 
-static MIRRORS: Mutex<Option<HashMap<PathBuf, Mirror>>> = Mutex::new(None);
+static MIRRORS: Mutex<Option<HashMap<PathBuf, std::sync::Arc<Mutex<Mirror>>>>> = Mutex::new(None);
+
+fn mirror_entry(path: &Path, messages: Option<&Path>) -> Option<std::sync::Arc<Mutex<Mirror>>> {
+    let mut guard = MIRRORS.lock().ok()?;
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(existing) = map.get(path) {
+        return Some(existing.clone());
+    }
+    let messages = messages?;
+    let entry = std::sync::Arc::new(Mutex::new(Mirror {
+        messages: messages.to_path_buf(),
+        synced: None,
+    }));
+    map.insert(path.to_path_buf(), entry.clone());
+    Some(entry)
+}
 
 /// Freebuff rewrites the whole file and it can grow to many MB, so the follower's every-second
 /// drain re-reads it only when its size or mtime moved.
@@ -98,20 +113,26 @@ pub(crate) fn resolve_freebuff_chat_transcript_path(
         .join("freebuff-chat-mirror")
         .join(format!("{:016x}", hasher.finish()))
         .join(format!("{id}.jsonl"));
-    let mut guard = MIRRORS.lock().ok()?;
-    let synced = messages_stamp(&messages);
-    sync_mirror(&messages, &path)?;
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(path.clone(), Mirror { messages, synced });
+    let entry = mirror_entry(&path, Some(&messages))?;
+    let mut mirror = entry.lock().ok()?;
+    if mirror.messages != messages {
+        mirror.messages = messages;
+        mirror.synced = None;
+    }
+    let stamp = messages_stamp(&mirror.messages);
+    if stamp.is_some() && stamp == mirror.synced && path.is_file() {
+        return Some(path);
+    }
+    sync_mirror(&mirror.messages, &path)?;
+    mirror.synced = messages_stamp(&mirror.messages).or(stamp);
     Some(path)
 }
 
 pub(crate) fn sync_freebuff_transcript_mirror_for_path(path: &Path) {
-    let Ok(mut guard) = MIRRORS.lock() else {
+    let Some(entry) = mirror_entry(path, None) else {
         return;
     };
-    let Some(mirror) = guard.as_mut().and_then(|map| map.get_mut(path)) else {
+    let Ok(mut mirror) = entry.lock() else {
         return;
     };
     let stamp = messages_stamp(&mirror.messages);

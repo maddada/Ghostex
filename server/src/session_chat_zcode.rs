@@ -10,12 +10,115 @@ use std::{
     collections::HashMap,
     fs,
     hash::{Hash, Hasher},
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
+    time::SystemTime,
 };
 
-static MIRRORS: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
+#[derive(Clone, PartialEq, Eq)]
+struct SqliteStamp {
+    db_len: u64,
+    db_modified: Option<SystemTime>,
+    db_change_counter: [u8; 4],
+    wal_len: u64,
+    wal_modified: Option<SystemTime>,
+    wal_header: [u8; 32],
+    wal_tail: [u8; 24],
+    shm_len: u64,
+    shm_modified: Option<SystemTime>,
+    shm_header: [u8; 48],
+}
+
+struct ZcodeMirror {
+    db: PathBuf,
+    stamp: Option<SqliteStamp>,
+}
+
+static MIRRORS: Mutex<Option<HashMap<PathBuf, Arc<Mutex<ZcodeMirror>>>>> = Mutex::new(None);
+
+fn sibling_path(db: &Path, suffix: &str) -> PathBuf {
+    let mut name = db.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn read_prefix<const N: usize>(path: &Path, offset: u64) -> [u8; N] {
+    let mut buf = [0u8; N];
+    if let Ok(mut file) = fs::File::open(path) {
+        if offset == 0 || file.seek(SeekFrom::Start(offset)).is_ok() {
+            let _ = file.read(&mut buf);
+        }
+    }
+    buf
+}
+
+fn read_tail<const N: usize>(path: &Path, len: u64) -> [u8; N] {
+    let mut buf = [0u8; N];
+    if len >= N as u64 {
+        if let Ok(mut file) = fs::File::open(path) {
+            if file.seek(SeekFrom::Start(len - N as u64)).is_ok() {
+                let _ = file.read(&mut buf);
+            }
+        }
+    }
+    buf
+}
+
+/// Captures SQLite's db change counter plus `-wal`/`-shm` lengths, mtimes, headers, and WAL tail
+/// so unchanged ZCode sessions skip full SQLite `message`/`part` scans while still catching WAL
+/// commits and same-size in-place updates.
+fn sqlite_stamp(db: &Path) -> Option<SqliteStamp> {
+    let db_meta = fs::metadata(db).ok()?;
+    let db_len = db_meta.len();
+    let db_modified = db_meta.modified().ok();
+    let db_change_counter = read_prefix::<4>(db, 24);
+    let wal = sibling_path(db, "-wal");
+    let (wal_len, wal_modified, wal_header, wal_tail) = match fs::metadata(&wal) {
+        Ok(meta) => {
+            let len = meta.len();
+            (
+                len,
+                meta.modified().ok(),
+                read_prefix::<32>(&wal, 0),
+                read_tail::<24>(&wal, len),
+            )
+        }
+        Err(_) => (0, None, [0u8; 32], [0u8; 24]),
+    };
+    let shm = sibling_path(db, "-shm");
+    let (shm_len, shm_modified, shm_header) = match fs::metadata(&shm) {
+        Ok(meta) => (meta.len(), meta.modified().ok(), read_prefix::<48>(&shm, 0)),
+        Err(_) => (0, None, [0u8; 48]),
+    };
+    Some(SqliteStamp {
+        db_len,
+        db_modified,
+        db_change_counter,
+        wal_len,
+        wal_modified,
+        wal_header,
+        wal_tail,
+        shm_len,
+        shm_modified,
+        shm_header,
+    })
+}
+
+fn mirror_entry(path: &Path, db: Option<&Path>) -> Option<Arc<Mutex<ZcodeMirror>>> {
+    let mut guard = MIRRORS.lock().ok()?;
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(existing) = map.get(path) {
+        return Some(existing.clone());
+    }
+    let db = db?;
+    let entry = Arc::new(Mutex::new(ZcodeMirror {
+        db: db.to_path_buf(),
+        stamp: None,
+    }));
+    map.insert(path.to_path_buf(), entry.clone());
+    Some(entry)
+}
 
 pub(crate) fn is_safe_zcode_session_id(id: &str) -> bool {
     id.starts_with("sess_")
@@ -73,23 +176,32 @@ pub(crate) fn resolve_zcode_chat_transcript_path(
         .join("zcode-chat-mirror")
         .join(format!("{:016x}", hasher.finish()))
         .join(format!("{id}.jsonl"));
-    let mut guard = MIRRORS.lock().ok()?;
-    sync_mirror(&db, id, &path)?;
-    guard
-        .get_or_insert_with(HashMap::new)
-        .insert(path.clone(), db);
+    let entry = mirror_entry(&path, Some(&db))?;
+    let mut mirror = entry.lock().ok()?;
+    let stamp = sqlite_stamp(&mirror.db);
+    if stamp.is_some() && stamp == mirror.stamp && path.is_file() {
+        return Some(path);
+    }
+    sync_mirror(&mirror.db, id, &path)?;
+    mirror.stamp = sqlite_stamp(&mirror.db).or(stamp);
     Some(path)
 }
 
 pub(crate) fn sync_zcode_transcript_mirror_for_path(path: &Path) {
-    let Ok(guard) = MIRRORS.lock() else {
+    let Some(entry) = mirror_entry(path, None) else {
         return;
     };
-    let Some(db) = guard.as_ref().and_then(|map| map.get(path)) else {
+    let Ok(mut mirror) = entry.lock() else {
         return;
     };
+    let stamp = sqlite_stamp(&mirror.db);
+    if stamp.is_some() && stamp == mirror.stamp && path.is_file() {
+        return;
+    }
     if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
-        sync_mirror(db, id, path);
+        if sync_mirror(&mirror.db, id, path).is_some() {
+            mirror.stamp = sqlite_stamp(&mirror.db).or(stamp);
+        }
     }
 }
 

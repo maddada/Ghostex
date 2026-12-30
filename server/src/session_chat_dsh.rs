@@ -37,7 +37,22 @@ struct Mirror {
     synced: Option<(PathBuf, u64, SystemTime)>,
 }
 
-static MIRRORS: Mutex<Option<HashMap<PathBuf, Mirror>>> = Mutex::new(None);
+static MIRRORS: Mutex<Option<HashMap<PathBuf, std::sync::Arc<Mutex<Mirror>>>>> = Mutex::new(None);
+
+fn mirror_entry(path: &Path, session_dir: Option<&Path>) -> Option<std::sync::Arc<Mutex<Mirror>>> {
+    let mut guard = MIRRORS.lock().ok()?;
+    let map = guard.get_or_insert_with(HashMap::new);
+    if let Some(existing) = map.get(path) {
+        return Some(existing.clone());
+    }
+    let session_dir = session_dir?;
+    let entry = std::sync::Arc::new(Mutex::new(Mirror {
+        session_dir: session_dir.to_path_buf(),
+        synced: None,
+    }));
+    map.insert(path.to_path_buf(), entry.clone());
+    Some(entry)
+}
 
 /// DeepSeek Harness's home: `DSH_HOME` when it is set and not blank (with `~` expanded), else `~/.dsh`.
 pub(crate) fn dsh_home() -> PathBuf {
@@ -316,23 +331,22 @@ pub(crate) fn resolve_dsh_session_transcript_path(
         .join("dsh-session-mirror")
         .join(format!("{:016x}", hasher.finish()))
         .join(format!("{id}.jsonl"));
-    let mut guard = MIRRORS.lock().ok()?;
-    let synced = sync_mirror(&session_dir, &path, None)?;
-    guard.get_or_insert_with(HashMap::new).insert(
-        path.clone(),
-        Mirror {
-            session_dir,
-            synced: Some(synced),
-        },
-    );
+    let entry = mirror_entry(&path, Some(&session_dir))?;
+    let mut mirror = entry.lock().ok()?;
+    if mirror.session_dir != session_dir {
+        mirror.session_dir = session_dir;
+        mirror.synced = None;
+    }
+    let synced = sync_mirror(&mirror.session_dir, &path, mirror.synced.as_ref())?;
+    mirror.synced = Some(synced);
     Some(path)
 }
 
 pub(crate) fn sync_dsh_transcript_mirror_for_path(path: &Path) {
-    let Ok(mut guard) = MIRRORS.lock() else {
+    let Some(entry) = mirror_entry(path, None) else {
         return;
     };
-    let Some(mirror) = guard.as_mut().and_then(|map| map.get_mut(path)) else {
+    let Ok(mut mirror) = entry.lock() else {
         return;
     };
     if let Some(synced) = sync_mirror(&mirror.session_dir, path, mirror.synced.as_ref()) {

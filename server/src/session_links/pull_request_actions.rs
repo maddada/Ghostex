@@ -11,7 +11,6 @@
 //! `/api/sessionPullRequestTask`).
 
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -60,13 +59,19 @@ pub(crate) fn run_gh_keeping_errors(cwd: Option<&str>, args: &[&str]) -> Result<
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = sender.send(command.output());
-    });
-    let output = match receiver.recv_timeout(ACTION_TIMEOUT) {
-        Ok(Ok(output)) => output,
-        Ok(Err(error)) => return Err(format!("Could not run gh: {error}")),
+    let output = match crate::platform::process_run::run_bounded(
+        command,
+        crate::platform::process_run::RunLimits {
+            timeout: ACTION_TIMEOUT,
+            stdin: None,
+            stdout: crate::platform::process_run::Keep::Head(4 * 1024 * 1024),
+            stderr: crate::platform::process_run::Keep::Head(256 * 1024),
+        },
+    ) {
+        Ok(output) => output,
+        Err(crate::platform::process_run::Unfinished::Start(error)) => {
+            return Err(format!("Could not run gh: {error}"));
+        }
         Err(_) => return Err("gh took too long to answer.".to_string()),
     };
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
