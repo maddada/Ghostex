@@ -173,7 +173,7 @@ on:
       # build-only run can never be published, so its app would have to be built a second time and
       # the look would not cover the file that goes out. A held run builds and signs everything
       # as a real release does, then stops: `release-gpui-publish.yml` with `source_run_id` publishes
-      # exactly those files, one stage after the other (macos first). The app's on-demand
+      # exactly those files, one stage after the other (android first). The app's on-demand
       # components still go out while it builds, as in every release: the packages seal their
       # hashes, and nobody downloads them without the app.
       hold_publish:

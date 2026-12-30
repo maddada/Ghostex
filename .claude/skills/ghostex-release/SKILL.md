@@ -413,15 +413,22 @@ asset is not on the components repository until a real run publishes it.
 
 `--hold-publish` is for a release somebody has to look at before anybody gets it. The run builds,
 signs and notarizes everything as usual and uploads the app's on-demand components, then every
-publish stage is skipped: no tag, no release, no Sparkle entry, no store, no AUR. Each platform's
-artifact is there as soon as its own build ends, so the Mac can be looked at while Windows still
-builds. When the looks are good and the whole run is green (publishing doesn't check `gates` and `linux_check`
-again), publish exactly those files: `bun run release:actions -- publish X.Y.Z --source-run-id <run>`.
-Use the script, not the form on GitHub, whose defaults are a prerelease without Sparkle. Nothing goes
-onto main from the start of the held run until publishing is done: the tag goes on the commit the
-publish step runs on, and that has to be the commit the files were built from. The artifacts expire, so don't
-leave a held run lying. The phone's update that ends a normal run is skipped too; send it with the
-OTA-only release. A `--build-only` run can never be published.
+publish stage is skipped: no tag, no release, no Sparkle entry on main, no store, no AUR. Each
+platform's artifact is there as soon as its own build ends, so the Mac can be looked at while Windows
+still builds. When the looks are good and the whole run is green (publishing doesn't check `gates` and
+`linux_check` again), publish exactly those files, one stage after the other:
+
+```sh
+bun run release:actions:publish -- X.Y.Z --source-run-id <run> --stage android
+```
+
+Then `macos`, `linux`, `linux-arm64`, `windows-x64` and `windows-arm64`. Android goes first because it
+creates the release with the tag on exactly the commit the files were built from; `macos` as the first
+stage would put the tag on its own Sparkle commit. The macos stage moves main, so pull before the next
+stage. Use the script, not the form on GitHub, whose defaults are a prerelease without Sparkle. Nothing
+else goes onto main from the start of the held run until the last stage is done. The artifacts expire,
+so don't leave a held run lying. The phone's update that ends a normal run is skipped too; send it with
+the OTA-only release. A `--build-only` run can never be published.
 
 The tag is created at the dispatched commit, which is HEAD at dispatch and not
 necessarily the prepare commit (v10.9.0 is at 9f8d3bb6e, two commits after
