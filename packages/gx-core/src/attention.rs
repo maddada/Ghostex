@@ -458,7 +458,7 @@ fn unseen_remote_subworkers(
         .coordinator_remote_threads
         .iter()
         .flatten()
-        .filter(|thread| thread.is_subworker)
+        .filter(|thread| thread.is_subworker && !thread.coordinator_stands_in)
         .filter_map(|thread| {
             let key = SessionKey {
                 machine: store.machine_for_server_session(

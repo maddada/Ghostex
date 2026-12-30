@@ -421,3 +421,133 @@ async fn the_lists_agents_read_leave_a_deleted_chat_out() {
         assert_eq!(answer["result"]["sessions"], json!([]), "{path}");
     }
 }
+
+impl Home {
+    /// Open chats, which a stand-in `zmx` closes.
+    fn open_chats<const COUNT: usize>(&self, titles: [&str; COUNT]) -> [String; COUNT] {
+        crate::zmx::provider::close_test_zmx::install(self._temp.path());
+        let chats = titles.map(|title| self.chat(title, json!({})));
+        for chat in &chats {
+            self.db()
+                .execute(
+                    "UPDATE sessions SET lifecycleState = 'running' WHERE sessionId = ?1",
+                    [chat],
+                )
+                .unwrap();
+        }
+        crate::domain::note_sessions_written();
+        chats
+    }
+
+    fn leads(&self, coordinator: &str, threads: &[&String]) {
+        let (db, project) = (self.db(), &self.project);
+        crate::coordinators::insert_coordinator(&db, project, coordinator, "", "").unwrap();
+        for thread in threads {
+            crate::coordinators::link_thread(&db, project, thread, project, coordinator, "Dig")
+                .unwrap();
+        }
+    }
+
+    fn state_of(&self, chat: &str) -> Value {
+        let db = self.db();
+        let repository = DomainRepository::new(&db, &self.state.metadata.server_id);
+        let session = repository.get_session(&self.project, chat).unwrap();
+        session.map_or(Value::Null, |session| session["lifecycleState"].clone())
+    }
+
+    /// The removal as the server runs it, away from the async threads.
+    async fn removal_of_an_open_chat(&self, chat: &str) -> Step {
+        let (state, key) = (self.state.clone(), self.key(chat));
+        let late = chrono::Utc::now().timestamp_millis() + UNDO_FOR_MS + 1;
+        tokio::task::spawn_blocking(move || remove(&state, &key, late, 1))
+            .await
+            .unwrap()
+    }
+
+    async fn post(&self, path: &str, params: Value) -> (StatusCode, Value) {
+        let request = rpc_request(path, &self.state.auth_token, json!({ "params": params }));
+        let id = uuid::Uuid::new_v4().to_string();
+        let response = route_http(self.state.clone(), request, id).await.response;
+        (response.status(), response_json(response).await)
+    }
+}
+
+#[tokio::test]
+async fn deleting_an_open_coordinator_closes_none_of_its_threads() {
+    let home = Home::new();
+    let [main, coordinator, thread, below, helper] =
+        home.open_chats(["Main", "Second", "Its thread", "Its lead", "Its helper"]);
+    home.leads(&main, &[]);
+    home.leads(&coordinator, &[&thread, &below]);
+    home.leads(&below, &[]);
+    crate::agents::subworker_links::add_subworker_link(
+        &home.db(),
+        "",
+        &home.key(&helper),
+        &home.key(&coordinator),
+        "Helper",
+    )
+    .unwrap();
+
+    assert_eq!(home.delete(&coordinator).await, StatusCode::OK);
+    assert_eq!(home.removal_of_an_open_chat(&coordinator).await, Step::Over);
+    assert_eq!(home.state_of(&coordinator), Value::Null);
+    for chat in [&main, &thread, &below, &helper] {
+        assert_eq!(home.state_of(chat), "running", "{chat}");
+    }
+    let thread = crate::coordinators::read_thread(&home.db(), &home.project, &thread).unwrap();
+    assert!(thread.is_none_or(|thread| thread.closed_with_coordinator_at.is_none()));
+}
+
+#[tokio::test]
+async fn closing_others_leaves_a_deleted_chat_to_its_undo() {
+    let home = Home::new();
+    let [coordinator, deleted, thread, other] =
+        home.open_chats(["Lead", "Deleted", "Its thread", "Other"]);
+    home.leads(&coordinator, &[&deleted, &thread]);
+    assert_eq!(home.delete(&deleted).await, StatusCode::OK);
+    let named = |chat: &str| json!({ "projectId": home.project, "sessionId": chat });
+
+    let only = json!({ "sessions": [named(&deleted)] });
+    let (status, _) = home.post("/api/closeSessions", only).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let both = json!({ "sessions": [named(&deleted), named(&other)] });
+    let (status, answer) = home.post("/api/closeSessions", both).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["result"]["closedSessions"], json!([named(&other)]));
+    assert_eq!(
+        answer["result"]["failedSessions"][0]["sessionId"],
+        json!(deleted)
+    );
+
+    // Its coordinator's close takes the other thread along.
+    let mut close = named(&coordinator);
+    close["action"] = json!("close");
+    let (status, _) = home.post("/api/transitionSession", close).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(home.state_of(&thread), "stopped");
+    assert_eq!(home.state_of(&deleted), "running");
+    assert_eq!(home.undo(&deleted).await, StatusCode::OK);
+    assert!(home.listed(&deleted));
+}
+
+#[tokio::test]
+async fn a_deleted_coordinator_is_not_the_next_main_one() {
+    let home = Home::new();
+    let [main, deleted, next] = home.open_chats(["Main", "Deleted", "Next"]);
+    for chat in [&main, &deleted, &next] {
+        home.leads(chat, &[]);
+    }
+    let main_now = || {
+        let db = home.db();
+        let repository = DomainRepository::new(&db, &home.state.metadata.server_id);
+        crate::coordinators::main_coordinators(&db, &repository).remove(&home.project)
+    };
+    assert_eq!(main_now(), Some(main.clone()));
+    assert_eq!(home.delete(&deleted).await, StatusCode::OK);
+    let close = json!({ "projectId": home.project, "sessionId": main, "action": "close" });
+    let (status, _) = home.post("/api/transitionSession", close).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(main_now(), Some(next));
+}

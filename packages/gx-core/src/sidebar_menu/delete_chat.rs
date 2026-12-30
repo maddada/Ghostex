@@ -8,7 +8,7 @@
 //! SEE-ALSO: server/src/server/session_delete_http.rs (what goes, what stays, and which chats can't be deleted), apps/desktop/src/app/native_sidebar/delete_chat.rs (the toast with Undo).
 
 use crate::core::Core;
-use crate::keys::is_pending_session_id;
+use crate::overlay::is_pending_session_id;
 use crate::sidebar_view::view::SessionRow;
 
 use super::group::MenuGroup;

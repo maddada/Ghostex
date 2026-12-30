@@ -234,7 +234,9 @@ fn a_closed_coordinators_workers_on_other_computers_go_with_it() {
     let sent = fixture.set_lifecycle(&closed, "stopped");
     assert!(sent.contains(&main.1), "{sent:?}");
     for row in [fixture.row(&main), fixture.snapshot_row(&main)] {
-        assert_eq!(row["coordinatorRemoteThreads"][0]["sessionId"], json!("G9"));
+        let listed = &row["coordinatorRemoteThreads"][0];
+        assert_eq!(listed["sessionId"], json!("G9"));
+        assert_eq!(listed["coordinatorStandsIn"], json!(true));
     }
 }
 

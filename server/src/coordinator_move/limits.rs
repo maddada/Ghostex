@@ -47,6 +47,7 @@ const CHANGES: &[&str] = &[
 /// closed and rewound while its coordinator is away.
 const CHAT_CHANGES: &[&str] = &[
     "/api/cancelAgentReminder",
+    "/api/closeSessions",
     "/api/killSession",
     "/api/removeSession",
     "/api/transitionSession",
@@ -90,7 +91,12 @@ fn named(body: &Value) -> Vec<Key> {
     let mut all = Vec::new();
     let params = &body["params"];
     let inside = params.as_object().into_iter().flat_map(Map::values);
-    for part in std::iter::once(params).chain(inside) {
+    let session_items = params
+        .get("sessions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    for part in std::iter::once(params).chain(inside).chain(session_items) {
         for (name, value) in part.as_object().into_iter().flatten() {
             let Some(text) = value.as_str() else {
                 continue;

@@ -83,6 +83,7 @@ fn has_busy_threads(sessions: &[Value], session: &Value) -> bool {
         if remote
             .into_iter()
             .flatten()
+            .filter(|thread| !flag(thread, "coordinatorStandsIn"))
             .any(|thread| flag(thread, "backgroundWork") || active(text(thread, "threadState")))
         {
             return true;

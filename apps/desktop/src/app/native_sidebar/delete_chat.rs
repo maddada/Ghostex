@@ -18,8 +18,8 @@ use web_time::{Duration, Instant};
 
 use ghostex_gx_core::confirm_in_place::CONFIRMED_IN_PLACE;
 use ghostex_gx_core::{
-    Event, Intent, SessionKey, session_history_id, session_key_from_history_id,
-    terminal_lifecycle_fallback_focus,
+    Event, Intent, SessionKey, replacement_focus_excluding, session_history_id,
+    session_key_from_history_id,
 };
 use serde_json::{Value, json};
 
@@ -183,7 +183,10 @@ impl GhostexGpuiApp {
             }
         };
         self.gx_store_untrack_untouched_draft(&chat.session);
-        let next = terminal_lifecycle_fallback_focus(&self.gx_store.core, &chat.session);
+        // Not Close's own choice, which leaves a coordinator's threads out: here they stay.
+        let core = &self.gx_store.core;
+        let focus = core.focus().focused_session.as_ref();
+        let next = replacement_focus_excluding(core, &chat.session, focus, &[]);
         self.show_deleted_chat(&chat.session, false, cx);
         if let Some(next) = &next {
             self.gx_store_focus_after(next, cx);
