@@ -190,7 +190,25 @@ fn account_from_file(file: &Value, now: DateTime<Utc>) -> Option<AccountReading>
     })
 }
 
-/// Reads a hub's accounts, routing settings, and each account's usage, and keeps the result.
+fn usage_reading_now() -> &'static Mutex<std::collections::HashSet<String>> {
+    static USAGE_READING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    USAGE_READING.get_or_init(Default::default)
+}
+
+struct UsageReadGuard(String);
+
+impl Drop for UsageReadGuard {
+    fn drop(&mut self) {
+        usage_reading_now()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+/// Reads a hub's accounts and routing settings immediately, publishes cached usage right away, and
+/// refreshes due per-account usage readings in a background thread so `/api/agentAccounts` never
+/// stalls for 20-240s behind serial usage HTTP calls.
 fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
     if !reading_now()
         .lock()
@@ -200,11 +218,11 @@ fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
         return;
     }
     let previous = reading(&hub.id);
-    let store_reading = |reading: Reading| {
+    let store_reading = |hub_id: &str, reading: Reading| {
         readings()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(hub.id.clone(), reading);
+            .insert(hub_id.to_string(), reading);
     };
     let listed = (|| -> Result<(String, Vec<Value>, client::RoutingInfo), String> {
         let key = store::open_key(paths, &hub.management_key)?;
@@ -220,41 +238,62 @@ fn refresh(paths: &GxserverPaths, hub: &store::Hub) {
                 .filter_map(|file| account_from_file(file, now))
                 .collect();
             let updated_at = Some(Utc::now().to_rfc3339());
-            // Usage comes from each account's last reading, and due ones are read one at a time
-            // (usage_reads.rs); the list shows at once and each new reading as it lands.
-            usage_reads::fill(paths, hub, &key, &mut accounts, &files, |accounts| {
-                store_reading(Reading {
+            let logins = google_logins(&files);
+            let due = usage_reads::fill_cached(paths, hub, &mut accounts);
+            store_reading(
+                &hub.id,
+                Reading {
                     error: None,
-                    accounts: accounts.to_vec(),
+                    accounts: accounts.clone(),
                     session_affinity: routing.session_affinity,
                     routing_strategy: routing.strategy.clone(),
                     updated_at: updated_at.clone(),
                     fetched_at: Instant::now(),
-                    google_logins: google_logins(&files),
+                    google_logins: logins.clone(),
+                },
+            );
+            if !due.is_empty()
+                && usage_reading_now()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(hub.id.clone())
+            {
+                let hub = hub.clone();
+                std::thread::spawn(move || {
+                    let _guard = UsageReadGuard(hub.id.clone());
+                    let mut bg_accounts = accounts;
+                    usage_reads::fetch_due(&hub, &key, &mut bg_accounts, &files, due, |updated| {
+                        readings().lock().unwrap_or_else(|e| e.into_inner()).insert(
+                            hub.id.clone(),
+                            Reading {
+                                error: None,
+                                accounts: updated.to_vec(),
+                                session_affinity: routing.session_affinity,
+                                routing_strategy: routing.strategy.clone(),
+                                updated_at: updated_at.clone(),
+                                fetched_at: Instant::now(),
+                                google_logins: logins.clone(),
+                            },
+                        );
+                    });
                 });
-            });
-            store_reading(Reading {
-                error: None,
-                accounts,
-                session_affinity: routing.session_affinity,
-                routing_strategy: routing.strategy,
-                updated_at,
-                fetched_at: Instant::now(),
-                google_logins: google_logins(&files),
-            });
+            }
         }
-        Err(error) => store_reading(Reading {
-            error: Some(error),
-            accounts: previous
-                .as_ref()
-                .map(|p| p.accounts.clone())
-                .unwrap_or_default(),
-            session_affinity: previous.as_ref().and_then(|p| p.session_affinity),
-            routing_strategy: previous.as_ref().and_then(|p| p.routing_strategy.clone()),
-            updated_at: previous.as_ref().and_then(|p| p.updated_at.clone()),
-            fetched_at: Instant::now(),
-            google_logins: previous.map(|p| p.google_logins).unwrap_or_default(),
-        }),
+        Err(error) => store_reading(
+            &hub.id,
+            Reading {
+                error: Some(error),
+                accounts: previous
+                    .as_ref()
+                    .map(|p| p.accounts.clone())
+                    .unwrap_or_default(),
+                session_affinity: previous.as_ref().and_then(|p| p.session_affinity),
+                routing_strategy: previous.as_ref().and_then(|p| p.routing_strategy.clone()),
+                updated_at: previous.as_ref().and_then(|p| p.updated_at.clone()),
+                fetched_at: Instant::now(),
+                google_logins: previous.map(|p| p.google_logins).unwrap_or_default(),
+            },
+        ),
     }
     reading_now()
         .lock()

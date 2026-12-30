@@ -633,6 +633,37 @@ produces no event traffic at all.
 pub(crate) fn spawn_session_git_status_refresh_task(
     state: &Arc<AppState>,
 ) -> tokio::task::JoinHandle<()> {
+    // Run external forge/Linear passes on their own sibling loop so slow `gh`/`glab`/Linear API
+    // probes never stall local sidebar git status or bot dots across all projects.
+    let forge_state = state.clone();
+    let mut forge_shutdown = state.shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let pass_state = forge_state.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
+                    super::work_mode_sync::log_work_mode_refresh_failure(
+                        &pass_state,
+                        &error.message,
+                    );
+                }
+                if let Err(error) =
+                    super::session_links_sync::run_session_links_refresh_once(&pass_state)
+                {
+                    super::session_links_sync::log_session_links_refresh_failure(
+                        &pass_state,
+                        &error.message,
+                    );
+                }
+            })
+            .await;
+            tokio::select! {
+                _ = forge_shutdown.recv() => break,
+                _ = tokio::time::sleep(SESSION_GIT_STATUS_REFRESH_INTERVAL) => {}
+            }
+        }
+    });
+
     let refresh_state = state.clone();
     let mut shutdown_rx = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
@@ -653,22 +684,6 @@ pub(crate) fn spawn_session_git_status_refresh_task(
                     run_session_git_status_refresh_once(&pass_state, sidebar_v2_selected)
                 {
                     log_session_git_status_refresh_failure(&pass_state, &error.message);
-                }
-                // Work mode's Linear and `gh` status rides right after the git pass, which it reads.
-                if let Err(error) = super::work_mode_sync::run_work_mode_refresh_once(&pass_state) {
-                    super::work_mode_sync::log_work_mode_refresh_failure(
-                        &pass_state,
-                        &error.message,
-                    );
-                }
-                // Every session's PR, issue and Linear links, after work mode's pass whose caches it shares.
-                if let Err(error) =
-                    super::session_links_sync::run_session_links_refresh_once(&pass_state)
-                {
-                    super::session_links_sync::log_session_links_refresh_failure(
-                        &pass_state,
-                        &error.message,
-                    );
                 }
                 // Bot gateway dots and today's run counts: small file reads per bot and no spawn,
                 // so they ride here too.

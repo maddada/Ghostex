@@ -19,6 +19,19 @@ use std::{
 };
 
 static SCANNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static SCANNING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+struct ScanningGuard(PathBuf);
+
+impl Drop for ScanningGuard {
+    fn drop(&mut self) {
+        if let Some(scanning) = SCANNING.get() {
+            if let Ok(mut scanning) = scanning.lock() {
+                scanning.remove(&self.0);
+            }
+        }
+    }
+}
 
 mod hermes;
 pub(crate) use hermes::HERMES_INJECTED_PREFIXES;
@@ -94,13 +107,26 @@ pub(crate) fn discover(
         .isolated_agent_home_dir
         .as_ref()
         .unwrap_or(&paths.home_dir);
-    let mut scanned = SCANNED
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(error)?;
-    if !refresh && scanned.contains(&paths.state_db_file) {
+    if !refresh
+        && SCANNED
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(error)?
+            .contains(&paths.state_db_file)
+    {
         return Ok(());
     }
+    // Never hold `SCANNED` across disk walks or OpenCode pagination: if another scan for this
+    // database is already running, return immediately so listing closed sessions does not stall.
+    let claimed = SCANNING
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(error)?
+        .insert(paths.state_db_file.clone());
+    if !claimed {
+        return Ok(());
+    }
+    let _scanning_guard = ScanningGuard(paths.state_db_file.clone());
     let mut cache = ScanCache::load(Some(&paths.app_cache_dir), db)?;
     let mut conversations = scan(home, paths.isolated_agent_home_dir.is_none(), &mut cache)?;
     conversations.extend(hermes::read_bot_conversations(db, server_id, paths)?);
@@ -124,7 +150,11 @@ pub(crate) fn discover(
         if cache.save(true).is_ok() {
             let _ = clear_legacy_state_db_scan_cache(db);
         }
-        scanned.insert(paths.state_db_file.clone());
+        SCANNED
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(error)?
+            .insert(paths.state_db_file.clone());
         return Ok(());
     }
     if !conversations.is_empty() {
@@ -242,7 +272,11 @@ pub(crate) fn discover(
     if cache.save(true).is_ok() {
         let _ = clear_legacy_state_db_scan_cache(db);
     }
-    scanned.insert(paths.state_db_file.clone());
+    SCANNED
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(error)?
+        .insert(paths.state_db_file.clone());
     Ok(())
 }
 

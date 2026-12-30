@@ -1,4 +1,6 @@
 use serde_json::Value;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -9,6 +11,44 @@ use crate::{
 };
 
 use super::*;
+
+fn launching_automations() -> &'static Mutex<HashSet<String>> {
+    static LAUNCHING: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    LAUNCHING.get_or_init(Default::default)
+}
+
+fn launch_permits() -> &'static Arc<tokio::sync::Semaphore> {
+    static PERMITS: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    PERMITS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4)))
+}
+
+struct LaunchGuard(String);
+
+impl LaunchGuard {
+    fn claim(automation_id: &str) -> Option<Self> {
+        let mut launching = launching_automations()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        launching
+            .insert(automation_id.to_string())
+            .then(|| Self(automation_id.to_string()))
+    }
+}
+
+impl Drop for LaunchGuard {
+    fn drop(&mut self) {
+        if let Ok(mut launching) = launching_automations().lock() {
+            launching.remove(&self.0);
+        }
+    }
+}
+
+fn is_launching(automation_id: &str) -> bool {
+    launching_automations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(automation_id)
+}
 
 #[derive(Clone)]
 pub struct AutomationRuntime {
@@ -155,13 +195,45 @@ impl AutomationRuntime {
                 let _ = self.routine_due(&repository, &db, &automation);
                 continue;
             }
-            if has_active_run(&db, &automation.id)? {
+            if has_active_run(&db, &automation.id)? || is_launching(&automation.id) {
                 upsert_run(&db, &skipped_run_record(&db, &automation)?)?;
                 update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
                 continue;
             }
-            let _ = queue_automation_run(self, &repository, &db, &automation);
             update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            let is_worktree = automation
+                .execution_mode
+                .get("kind")
+                .and_then(Value::as_str)
+                == Some("worktree");
+            if is_worktree {
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    let Some(guard) = LaunchGuard::claim(&automation.id) else {
+                        continue;
+                    };
+                    let runtime = self.clone();
+                    let permits = launch_permits().clone();
+                    // Run slow worktree creation + setup commands off the scheduler loop so one
+                    // 20-minute worktree setup never freezes other due automations or reminders.
+                    handle.spawn(async move {
+                        let _guard = guard;
+                        let Ok(_permit) = permits.acquire_owned().await else {
+                            return;
+                        };
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Ok(db) = open_gxserver_database(&runtime.paths) {
+                                let repository =
+                                    DomainRepository::new(&db, runtime.server_id.as_str());
+                                let _ =
+                                    queue_automation_run(&runtime, &repository, &db, &automation);
+                            }
+                        })
+                        .await;
+                    });
+                    continue;
+                }
+            }
+            let _ = queue_automation_run(self, &repository, &db, &automation);
         }
         Ok(())
     }
@@ -210,10 +282,17 @@ impl AutomationRuntime {
         pending_prompt: Option<PendingPrompt>,
     ) -> Result<(), DomainStateError> {
         let run_created_at = {
-            let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
-            read_run(&db, &project_id, &run_id)
-                .ok()
-                .map(|run| run.created_at)
+            let paths = self.paths.clone();
+            let project_id = project_id.clone();
+            let run_id = run_id.clone();
+            tokio::task::spawn_blocking(move || -> Result<Option<String>, DomainStateError> {
+                let db = open_gxserver_database(&paths).map_err(internal_error)?;
+                Ok(read_run(&db, &project_id, &run_id)
+                    .ok()
+                    .map(|run| run.created_at))
+            })
+            .await
+            .map_err(|error| internal_error(error.to_string()))??
         };
         if let Some(prompt) = pending_prompt {
             if let Err(message) = self
@@ -226,11 +305,19 @@ impl AutomationRuntime {
                 )
                 .await
             {
-                let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
-                if is_run_active(&db, &project_id, &run_id)? {
-                    fail_run(&db, &project_id, &run_id, &message, "failed")?;
-                    self.routine_run_settled(&project_id, &run_id);
-                }
+                let runtime = self.clone();
+                let project_id = project_id.clone();
+                let run_id = run_id.clone();
+                tokio::task::spawn_blocking(move || -> Result<(), DomainStateError> {
+                    let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
+                    if is_run_active(&db, &project_id, &run_id)? {
+                        fail_run(&db, &project_id, &run_id, &message, "failed")?;
+                        runtime.routine_run_settled(&project_id, &run_id);
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|error| internal_error(error.to_string()))??;
                 return Ok(());
             }
         }
@@ -238,43 +325,73 @@ impl AutomationRuntime {
         let mut turn = TurnWatch::default();
         for _ in 0..AUTOMATION_RUN_POLL_LIMIT {
             tokio::time::sleep(Duration::from_secs(AUTOMATION_RUN_POLL_SECONDS)).await;
-            let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
-            let repository = DomainRepository::new(&db, self.server_id.as_str());
-            if !is_run_active(&db, &project_id, &run_id)? {
-                return Ok(());
-            }
-            if let Some((status, summary)) = read_automation_result_from_session(
-                &repository,
-                &session_project_id,
-                &session_id,
-                run_created_at.as_deref(),
-            )? {
-                complete_run(&db, &project_id, &run_id, &status, summary.as_deref())?;
-                self.routine_run_settled(&project_id, &run_id);
-                return Ok(());
-            }
-            let session = repository.get_session(&session_project_id, &session_id)?;
-            if session.is_some_and(|session| turn.ended(&session, since_ms)) {
-                fail_run(
-                    &db,
-                    &project_id,
-                    &run_id,
-                    "The agent finished its turn without reporting an AUTOMATION_RESULT line.",
-                    "needs_attention",
-                )?;
-                self.routine_run_settled(&project_id, &run_id);
+            let runtime = self.clone();
+            let project_id_step = project_id.clone();
+            let run_id_step = run_id.clone();
+            let session_project_id_step = session_project_id.clone();
+            let session_id_step = session_id.clone();
+            let run_created_at_step = run_created_at.clone();
+            let (next_turn, finished) = tokio::task::spawn_blocking(
+                move || -> Result<(TurnWatch, bool), DomainStateError> {
+                    let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
+                    let repository = DomainRepository::new(&db, runtime.server_id.as_str());
+                    if !is_run_active(&db, &project_id_step, &run_id_step)? {
+                        return Ok((turn, true));
+                    }
+                    if let Some((status, summary)) = read_automation_result_from_session(
+                        &repository,
+                        &session_project_id_step,
+                        &session_id_step,
+                        run_created_at_step.as_deref(),
+                    )? {
+                        complete_run(
+                            &db,
+                            &project_id_step,
+                            &run_id_step,
+                            &status,
+                            summary.as_deref(),
+                        )?;
+                        runtime.routine_run_settled(&project_id_step, &run_id_step);
+                        return Ok((turn, true));
+                    }
+                    let session =
+                        repository.get_session(&session_project_id_step, &session_id_step)?;
+                    if session.is_some_and(|session| turn.ended(&session, since_ms)) {
+                        fail_run(
+                            &db,
+                            &project_id_step,
+                            &run_id_step,
+                            "The agent finished its turn without reporting an AUTOMATION_RESULT line.",
+                            "needs_attention",
+                        )?;
+                        runtime.routine_run_settled(&project_id_step, &run_id_step);
+                        return Ok((turn, true));
+                    }
+                    Ok((turn, false))
+                },
+            )
+            .await
+            .map_err(|error| internal_error(error.to_string()))??;
+            turn = next_turn;
+            if finished {
                 return Ok(());
             }
         }
-        let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
-        fail_run(
-            &db,
-            &project_id,
-            &run_id,
-            "Automation did not report an AUTOMATION_RESULT marker before the watcher timeout.",
-            "needs_attention",
-        )?;
-        self.routine_run_settled(&project_id, &run_id);
+        let runtime = self.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), DomainStateError> {
+            let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
+            fail_run(
+                &db,
+                &project_id,
+                &run_id,
+                "Automation did not report an AUTOMATION_RESULT marker before the watcher timeout.",
+                "needs_attention",
+            )?;
+            runtime.routine_run_settled(&project_id, &run_id);
+            Ok(())
+        })
+        .await
+        .map_err(|error| internal_error(error.to_string()))??;
         Ok(())
     }
 
@@ -301,21 +418,30 @@ impl AutomationRuntime {
         prompt: &PendingPrompt,
     ) -> Result<(), String> {
         let prompt_id = {
-            let db = open_gxserver_database(&self.paths).map_err(|error| error.to_string())?;
-            crate::session_chat_queue::enqueue_session_chat_prompt(
-                &db,
-                session_project_id,
-                session_id,
-                &prompt.text,
-                prompt.startup_send,
-            )
-            .map_err(|error| {
-                format!(
-                    "The automation's prompt could not be queued: {}",
-                    error.message
+            let paths = self.paths.clone();
+            let session_project_id = session_project_id.to_string();
+            let session_id = session_id.to_string();
+            let prompt_text = prompt.text.clone();
+            let startup_send = prompt.startup_send;
+            tokio::task::spawn_blocking(move || -> Result<String, String> {
+                let db = open_gxserver_database(&paths).map_err(|error| error.to_string())?;
+                Ok(crate::session_chat_queue::enqueue_session_chat_prompt(
+                    &db,
+                    &session_project_id,
+                    &session_id,
+                    &prompt_text,
+                    startup_send,
                 )
-            })?
-            .id
+                .map_err(|error| {
+                    format!(
+                        "The automation's prompt could not be queued: {}",
+                        error.message
+                    )
+                })?
+                .id)
+            })
+            .await
+            .map_err(|error| error.to_string())??
         };
         self.publish_chat_queue(session_project_id, session_id);
         let limit_seconds = if prompt.startup_send {
@@ -326,50 +452,75 @@ impl AutomationRuntime {
         let started = std::time::Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(AUTOMATION_PROMPT_POLL_SECONDS)).await;
-            let Ok(db) = open_gxserver_database(&self.paths) else {
-                continue;
-            };
-            let run_active = is_run_active(&db, project_id, run_id).unwrap_or(true);
-            let row = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
-                &db,
-                session_project_id,
-                session_id,
-            )
-            .queue
-            .into_iter()
-            .find(|row| row.id == prompt_id);
-            drop(db);
-            // Gone from the queue: the agent took it.
-            let Some(row) = row else {
-                return Ok(());
-            };
-            if row.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED {
-                return Err(format!(
-                    "The automation's prompt was not sent to the agent: {}",
-                    row.error_message
-                        .as_deref()
-                        .unwrap_or("the chat queue gave no reason.")
-                ));
-            }
             let timed_out = started.elapsed().as_secs() >= limit_seconds;
-            if (timed_out || !run_active)
-                && row.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
-                && crate::session_chat_queue::drop_queued_prompt(
-                    &self.paths,
-                    session_project_id,
-                    session_id,
-                    &prompt_id,
+            let paths = self.paths.clone();
+            let project_id_step = project_id.to_string();
+            let run_id_step = run_id.to_string();
+            let session_project_id_step = session_project_id.to_string();
+            let session_id_step = session_id.to_string();
+            let prompt_id_step = prompt_id.clone();
+            enum PromptPoll {
+                Continue,
+                Delivered,
+                Failed(String),
+                Dropped(String),
+            }
+            let outcome = tokio::task::spawn_blocking(move || {
+                let Ok(db) = open_gxserver_database(&paths) else {
+                    return PromptPoll::Continue;
+                };
+                let run_active = is_run_active(&db, &project_id_step, &run_id_step).unwrap_or(true);
+                let row = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+                    &db,
+                    &session_project_id_step,
+                    &session_id_step,
                 )
-            {
-                self.publish_chat_queue(session_project_id, session_id);
-                let waiting = row
-                    .wait_reason
-                    .map(|reason| format!(" ({})", reason.trim_end_matches('.')))
-                    .unwrap_or_default();
-                return Err(format!(
-                    "The automation's prompt waited {} and never reached the agent{waiting}.",
-                    ghostex_gx_protocol::plural(limit_seconds / 60, "minute", "minutes")
-                ));
+                .queue
+                .into_iter()
+                .find(|row| row.id == prompt_id_step);
+                drop(db);
+                // Gone from the queue: the agent took it.
+                let Some(row) = row else {
+                    return PromptPoll::Delivered;
+                };
+                if row.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_FAILED {
+                    return PromptPoll::Failed(format!(
+                        "The automation's prompt was not sent to the agent: {}",
+                        row.error_message
+                            .as_deref()
+                            .unwrap_or("the chat queue gave no reason.")
+                    ));
+                }
+                if (timed_out || !run_active)
+                    && row.state == crate::session_chat_queue::SESSION_CHAT_QUEUE_STATE_QUEUED
+                    && crate::session_chat_queue::drop_queued_prompt(
+                        &paths,
+                        &session_project_id_step,
+                        &session_id_step,
+                        &prompt_id_step,
+                    )
+                {
+                    let waiting = row
+                        .wait_reason
+                        .map(|reason| format!(" ({})", reason.trim_end_matches('.')))
+                        .unwrap_or_default();
+                    return PromptPoll::Dropped(format!(
+                        "The automation's prompt waited {} and never reached the agent{waiting}.",
+                        ghostex_gx_protocol::plural(limit_seconds / 60, "minute", "minutes")
+                    ));
+                }
+                PromptPoll::Continue
+            })
+            .await
+            .unwrap_or(PromptPoll::Continue);
+            match outcome {
+                PromptPoll::Continue => {}
+                PromptPoll::Delivered => return Ok(()),
+                PromptPoll::Failed(message) => return Err(message),
+                PromptPoll::Dropped(message) => {
+                    self.publish_chat_queue(session_project_id, session_id);
+                    return Err(message);
+                }
             }
         }
     }

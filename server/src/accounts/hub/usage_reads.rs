@@ -78,17 +78,13 @@ fn swap_twin(paths: &GxserverPaths, account: &AccountReading) -> Option<Vec<Usag
         .map(|found| found.usage.clone())
 }
 
-/// Fills each account's usage from its last reading, a Swap twin's reading or a new read when one
-/// is due, reading the due ones one after another. `publish` is called after each new read, so the
-/// readings already taken show while later ones wait.
-pub(super) fn fill(
+/// Fills each account's usage from its last cached reading or a Swap twin's reading without
+/// performing any network I/O, returning the indices of accounts whose usage reading is due.
+pub(super) fn fill_cached(
     paths: &GxserverPaths,
     hub: &store::Hub,
-    key_text: &str,
     accounts: &mut [AccountReading],
-    files: &[Value],
-    mut publish: impl FnMut(&[AccountReading]),
-) {
+) -> Vec<usize> {
     let mut due = Vec::new();
     for (index, account) in accounts.iter_mut().enumerate() {
         if account.status == "disabled" {
@@ -120,11 +116,26 @@ pub(super) fn fill(
             due.push(index);
         }
     }
+    due
+}
+
+/// Fetches usage for each due account one after another (honoring `GAP` and rate-limit TTLs),
+/// calling `publish` after each new read so readings appear progressively without blocking callers.
+pub(super) fn fetch_due(
+    hub: &store::Hub,
+    key_text: &str,
+    accounts: &mut [AccountReading],
+    files: &[Value],
+    due: Vec<usize>,
+    mut publish: impl FnMut(&[AccountReading]),
+) {
     for (turn, index) in due.into_iter().enumerate() {
         if turn > 0 {
             std::thread::sleep(GAP);
         }
-        let account = &mut accounts[index];
+        let Some(account) = accounts.get_mut(index) else {
+            continue;
+        };
         let Some(file) = files.iter().find(|file| {
             file.get("auth_index").and_then(Value::as_str) == Some(&account.auth_index)
         }) else {

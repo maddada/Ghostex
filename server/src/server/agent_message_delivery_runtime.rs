@@ -47,6 +47,7 @@ struct WatchMemory {
 
 pub(crate) fn start_agent_message_delivery_runtime(state: Arc<AppState>) {
     let memory = Arc::new(Mutex::new(WatchMemory::default()));
+    let remote_permits = Arc::new(tokio::sync::Semaphore::new(4));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let loading = state.clone();
@@ -64,11 +65,33 @@ pub(crate) fn start_agent_message_delivery_runtime(state: Arc<AppState>) {
             }
             let ticking = state.clone();
             let ticking_memory = memory.clone();
-            let senders = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
-                .await
-                .unwrap_or_default();
+            let (senders, remote_notices) =
+                tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
+                    .await
+                    .unwrap_or_default();
             for (project_id, session_id) in senders {
                 republish_session_chat(&state, &project_id, &session_id);
+            }
+            for (server_id, project_id, session_id, notice) in remote_notices {
+                let permits = remote_permits.clone();
+                tokio::spawn(async move {
+                    let Ok(_permit) = permits.acquire_owned().await else {
+                        return;
+                    };
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Some(computer) = crate::connected_computers::find(&server_id) {
+                            let _ = super::coordinator_remote_runtime::remote_rpc(
+                                &computer,
+                                "/api/sendSessionChatMessage",
+                                json!({
+                                    "projectId": project_id, "sessionId": session_id,
+                                    "text": notice, "withNext": true,
+                                }),
+                            );
+                        }
+                    })
+                    .await;
+                });
             }
         }
     });
@@ -78,10 +101,15 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-/// One pass over the waiting sends; returns the senders whose chat must be republished.
-fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<SessionKey> {
+/// One pass over the waiting sends; returns the senders whose chat must be republished and remote
+/// `--with-next` notices to deliver off the tick loop so sleeping computers do not stall local
+/// delivery tracking.
+fn tick(
+    state: &AppState,
+    memory: &Mutex<WatchMemory>,
+) -> (Vec<SessionKey>, Vec<(String, String, String, String)>) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut republish = expire_unwatched_sends(&db);
     // What `--with-next` held for a session that was closed is dropped, and each sender told
@@ -95,22 +123,20 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<SessionKey> {
             republish.push(sender);
         }
     }
-    // A sender on another computer gets its "Not delivered" held there, for its own next message.
-    for notice in remote {
-        if let Some(computer) = crate::connected_computers::find(&notice.server_id) {
-            let _ = super::coordinator_remote_runtime::remote_rpc(
-                &computer,
-                "/api/sendSessionChatMessage",
-                json!({
-                    "projectId": notice.sender.0, "sessionId": notice.sender.1,
-                    "text": notice.notice, "withNext": true,
-                }),
-            );
-        }
-    }
+    let remote_notices: Vec<(String, String, String, String)> = remote
+        .into_iter()
+        .map(|notice| {
+            (
+                notice.server_id,
+                notice.sender.0,
+                notice.sender.1,
+                notice.notice,
+            )
+        })
+        .collect();
     let sends = waiting_sends(&db);
     let Ok(mut memory) = memory.lock() else {
-        return republish;
+        return (republish, remote_notices);
     };
     let watched: HashSet<(SessionKey, String)> = sends.iter().map(WatchedSend::key).collect();
     memory.checked_at.retain(|key, _| watched.contains(key));
@@ -121,7 +147,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<SessionKey> {
         .transcript_paths
         .retain(|key, _| recipients.contains(key));
     if sends.is_empty() {
-        return republish;
+        return (republish, remote_notices);
     }
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let now = now_ms();
@@ -376,7 +402,7 @@ fn tick(state: &AppState, memory: &Mutex<WatchMemory>) -> Vec<SessionKey> {
             );
         }
     }
-    republish
+    (republish, remote_notices)
 }
 
 fn settle_watched_send(
