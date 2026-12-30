@@ -388,24 +388,25 @@ fn ghostex_update_icon_face(
     accent: gpui::Hsla,
     others: usize,
     downloaded: bool,
+    scale: f32,
 ) -> impl IntoElement {
     // How far the dot sticks out past the icon's right edge. The plain arrow is narrow, so its dot
     // sits close in; the restart icon's arc reaches the top-right corner, so its dot sits further
     // out to stay clear of the stroke. The margin keeps the count the same 3px from either dot.
-    let overhang = if downloaded { 3.0 } else { 1.0 };
+    let overhang = if downloaded { 3.0 } else { 1.0 } * scale;
     gpui_component::h_flex()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(3.0 * scale))
         .child(
             div()
                 .relative()
                 .flex()
-                .ml(px(1.0))
+                .ml(px(1.0 * scale))
                 .mr(px(overhang))
-                .mt(px(0.5))
+                .mt(px(0.5 * scale))
                 .child(
                     gpui::svg()
-                        .size(px(TITLEBAR_UPDATE_ICON_SIZE))
+                        .size(px(TITLEBAR_UPDATE_ICON_SIZE * scale))
                         .path(if downloaded {
                             TITLEBAR_ICON_RESTART_UPDATE
                         } else {
@@ -416,15 +417,15 @@ fn ghostex_update_icon_face(
                 .child(
                     div()
                         .absolute()
-                        .top(px(-2.0))
+                        .top(px(-2.0 * scale))
                         .right(px(-overhang))
-                        .size(px(6.0))
+                        .size(px(6.0 * scale))
                         .rounded_full()
                         .bg(accent),
                 ),
         )
         .when(others > 0, |this| {
-            this.child(super::updates_menu_rows::update_button_count(others))
+            this.child(super::updates_menu_rows::update_button_count(others, scale))
         })
 }
 
