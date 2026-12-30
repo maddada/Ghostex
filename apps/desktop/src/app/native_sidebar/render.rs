@@ -7,11 +7,23 @@ use gpui::{
 use gpui_component::v_flex;
 
 use super::appearance::SidebarAppearance;
+use super::model::{NativeSidebarGroup, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
 
 thread_local! {
     /// Set while the floating reveal draws the sidebar (`render_native_sidebar_in_reveal`).
     static IN_FLOATING_REVEAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The space under a project's block: about 15pt between its last row and the next header
+/// (sections.rs, 2026-11-21). GBots next to each other stand close together.
+fn block_space(content: &NativeSidebarSnapshot, group: &NativeSidebarGroup, next: usize) -> f32 {
+    let next = content.order.get(next).filter(|item| item.kind == "group");
+    let next = next.and_then(|item| content.groups.iter().find(|it| it.group_id == item.id));
+    match group.is_gbot() && next.is_some_and(NativeSidebarGroup::is_gbot) {
+        true => 4.0,
+        false => 14.0,
+    }
 }
 
 impl GhostexGpuiApp {
@@ -516,8 +528,9 @@ impl GhostexGpuiApp {
                                             content
                                                 .order
                                                 .iter()
+                                                .enumerate()
                                                 .filter(|_| list_classic)
-                                                .filter_map(|item| {
+                                                .filter_map(|(at, item)| {
                                                     if item.kind == "collection" {
                                                         content
                                                             .collections
@@ -541,15 +554,15 @@ impl GhostexGpuiApp {
                                                             .filter(|group| {
                                                                 !session_groups.nests(group)
                                                             })
-                                                            // A GBot is drawn inside Main Hub's group (gbots_rows.rs).
-                                                            .filter(|group| group.gbot().is_none())
+                                                            // All GBots draws its own (gbots_space.rs).
+                                                            .filter(|_| !content.gbots_mode)
                                                             .map(|group| {
+                                                                let under = block_space(&content, group, at + 1);
                                                                 // CDXC:Spaces 2026-10-06 WHY: padding, not a margin, so this block's measured bounds (where a press is a row's and not the empty list space that starts a Space drag) cover the project header's box, which reaches left over its chevron; as a margin, a click on the chevron armed the Space drag and showed the grabbing hand.
                                                                 div()
                                                             .pl(px(18.0 * appearance.scale))
                                                             .mr(px(5.0 * appearance.scale))
-                                                            // About 15pt between a project's last row and the next header (sections.rs, 2026-11-21).
-                                                            .mb(px(14.0 * appearance.scale))
+                                                            .mb(px(under * appearance.scale))
                                                             .relative()
                                                             .child(
                                                                 self.render_native_sidebar_group(
@@ -564,7 +577,7 @@ impl GhostexGpuiApp {
                                                             .child(super::drag::block_gap(
                                                                 super::drag::GROUP_GAP,
                                                                 &group.group_id,
-                                                                14.0,
+                                                                under,
                                                                 appearance.scale,
                                                                 cx,
                                                             ))

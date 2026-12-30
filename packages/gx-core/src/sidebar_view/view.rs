@@ -42,9 +42,7 @@ pub struct SidebarView {
     pub autopilot_available: bool,
     /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
     pub autopilot_mode: bool,
-    /// GBots are on and some computer has one, so the rail draws the GBots button (gbots.rs).
-    pub gbots_available: bool,
-    /// The list shows only the GBots, the rail's GBots space (`SidebarMode::Gbots`).
+    /// The list shows only the GBots: All GBots (`SidebarMode::Gbots`).
     pub gbots_mode: bool,
     /// How the Autopilot rows count, for the Autopilot button's dot.
     pub autopilot_counts: MachineSummary,

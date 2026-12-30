@@ -145,6 +145,10 @@ mod feedback_modal;
 mod flow_hello_demo;
 #[path = "../app/window/flow_hello_modal/mod.rs"]
 mod flow_hello_modal;
+/// A GBot's face, which project_tile.rs draws for its project.
+#[allow(dead_code)]
+#[path = "../app/native_sidebar/gbot_face.rs"]
+mod gbot_face;
 #[path = "native_modal_demo/gbot_settings.rs"]
 mod gbot_settings_demo;
 #[path = "../app/window/gbot_settings_modal/mod.rs"]

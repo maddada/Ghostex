@@ -1,5 +1,5 @@
 //! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next, with Approve for a page that waits for it at its end (page_bar.rs). And
+//! Dismiss, and Seen or Next, with Seen or Merge for a page for review at its end (page_bar.rs). And
 //! the last thing done with its Undo, at the bottom of the list.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
@@ -47,7 +47,7 @@ const BAR_FOOT: f32 = 6.0;
 pub(super) const BAR_BUTTON: f32 = 30.0;
 /// The bar with the line over it.
 pub(super) const BAR_HEIGHT: f32 = BAR_TOP + BAR_BUTTON + BAR_FOOT + 1.0;
-/// Seats narrower than this can't be read beside Approve, which then stands over the row.
+/// Seats narrower than this can't be read beside Seen or Merge, which then stands over the row.
 const SEAT_LEAST: f32 = 56.0;
 /// The last thing done's distance from the page's bottom.
 pub(super) const NOTICE_FOOT: f32 = 14.0;
@@ -606,7 +606,7 @@ impl InboxPage {
         self.page_width() - list - 2.0 * BAR_EDGE
     }
 
-    /// Whether the bar has room for Approve beside the seats.
+    /// Whether the bar has room for Seen or Merge beside the seats.
     pub(super) fn row_takes_approve(&self) -> bool {
         seat_sizes(self.run_bar_width() - 2.0 * OWN_ROOM).seat >= SEAT_LEAST
     }

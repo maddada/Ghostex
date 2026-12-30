@@ -90,6 +90,7 @@ mod voice_remote_sessions;
 mod work_item_number_race;
 #[cfg(unix)]
 mod work_mode_pass;
+mod worker_folders;
 mod worktree_projects;
 mod worktree_session_routes;
 mod zmx_and_sidecars;

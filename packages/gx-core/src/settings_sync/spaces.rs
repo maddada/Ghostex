@@ -864,7 +864,22 @@ fn noun(field: &str) -> &str {
     }
 }
 
+/// The key a GBot's place syncs under, among the repositories': the bot's id, which it keeps when
+/// it moves to another computer.
+pub fn gbot_key(bot_id: &str) -> String {
+    format!("{GBOT_KEY}{bot_id}")
+}
+
+pub fn is_gbot_key(repo: &str) -> bool {
+    repo.starts_with(GBOT_KEY)
+}
+
+const GBOT_KEY: &str = "gbot:";
+
 fn repo_label(repo: &str) -> String {
+    if is_gbot_key(repo) {
+        return "a GBot".to_string();
+    }
     let repository = crate::unified_sidebar::repository_of_project_key(repo);
     let name = repository
         .trim_start_matches("dir:")

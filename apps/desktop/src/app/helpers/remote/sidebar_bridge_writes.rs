@@ -227,9 +227,7 @@ pub(crate) fn gpui_remote_sidebar_workspace_groups_state(
     let mut seen = std::collections::HashSet::new();
     for project_id in source_order {
         let project_id = project_id.as_str()?.trim();
-        if !gpui_remote_sidebar_project_id_allowed(project_id)
-            || !seen.insert(project_id.to_string())
-        {
+        if !order_name_allowed(project_id) || !seen.insert(project_id.to_string()) {
             return None;
         }
         project_order.push(serde_json::Value::String(project_id.to_string()));
@@ -264,6 +262,24 @@ pub(crate) fn gpui_remote_sidebar_workspace_groups_state(
         );
     }
     Some(serde_json::json!({ "projectOrder": project_order, "projects": projects }))
+}
+
+/// What the project order may name: a project by its id, or a GBot the user put somewhere, which is
+/// `gbot:` before the id (gx-core sidebar_view/gbots.rs `PLACED_BOT`). That computer's own list can
+/// hold bots of a third one, as `gbot:remote:<machine>:project:<id>`.
+fn order_name_allowed(name: &str) -> bool {
+    let Some(bot) = name.strip_prefix("gbot:") else {
+        return gpui_remote_sidebar_project_id_allowed(name);
+    };
+    ghostex_gx_core::ProjectKey::parse_workspace_project_id(bot).is_some_and(|bot| {
+        let machine_allowed = match &bot.machine {
+            ghostex_gx_core::MachineId::Local => true,
+            ghostex_gx_core::MachineId::Remote(machine) => {
+                bounded_label(machine, GPUI_REMOTE_SIDEBAR_MAX_ID_CHARS).is_some()
+            }
+        };
+        machine_allowed && gpui_remote_sidebar_project_id_allowed(&bot.project_id)
+    })
 }
 
 fn gpui_remote_sidebar_workspace_group(group: &serde_json::Value) -> Option<serde_json::Value> {
@@ -444,5 +460,31 @@ mod space_icon_tests {
         let untouched = sent(json!({})).expect("sent");
         assert!(untouched.get("hidden").is_none() && untouched.get("workspaceId").is_none());
         assert!(sent(json!({ "hidden": "yes" })).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// One name that isn't allowed drops the whole order, the projects' places with it.
+    #[test]
+    fn an_order_with_a_bot_in_it_is_saved_on_another_computer() {
+        let kept = |order: serde_json::Value| {
+            let state = json!({ "projectOrder": order, "projects": {} });
+            Some(gpui_remote_sidebar_workspace_groups_state(&state)?["projectOrder"].clone())
+        };
+        let order = json!(["P1a", "gbot:P2b", "gbot:remote:arch:project:P3c", "P4d"]);
+        assert_eq!(kept(order.clone()), Some(order));
+        for name in [
+            "gbot:",
+            "gbot:../x",
+            "gbot:gbot:P1a",
+            "gbot:remote::project:P1a",
+            "bot:P1a",
+        ] {
+            assert_eq!(kept(json!(["P1a", name])), None, "{name}");
+        }
     }
 }
