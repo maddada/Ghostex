@@ -592,6 +592,28 @@ mod tests {
         answer(host, "/api/readSlackFlowSettings", Ok(flow), cx);
     }
 
+    /// The page's cards in a view: buttons, tooltips and text boxes ask which one they are in.
+    struct Cards {
+        page: Entity<WorkspacesTab>,
+        heights: Rc<RefCell<Vec<gpui::Pixels>>>,
+    }
+
+    impl Render for Cards {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let cards = self.page.update(cx, |page, cx| {
+                let p = page.store.read(cx).palette();
+                page.cards(&p, window, cx)
+            });
+            let seen = self.heights.clone();
+            gpui_component::v_flex()
+                .w_full()
+                .children(cards.into_iter().map(|card| card.element))
+                .on_children_prepainted(move |cards, _, _| {
+                    *seen.borrow_mut() = cards.iter().map(|card| card.size.height).collect();
+                })
+        }
+    }
+
     /// How high each card and section is, so wide that no words wrap.
     fn heights(
         page: &Entity<WorkspacesTab>,
@@ -599,18 +621,13 @@ mod tests {
     ) -> Vec<gpui::Pixels> {
         let heights = Rc::new(RefCell::new(Vec::new()));
         let (seen, page) = (heights.clone(), page.clone());
+        let cards = window.new(|_| Cards {
+            page,
+            heights: seen,
+        });
         let space = gpui::size(px(2400.0), px(20_000.0));
-        window.draw(gpui::Point::default(), space, move |window, cx| {
-            let cards = page.update(cx, |page, cx| {
-                let p = page.store.read(cx).palette();
-                page.cards(&p, window, cx)
-            });
-            gpui_component::v_flex()
-                .w_full()
-                .children(cards.into_iter().map(|card| card.element))
-                .on_children_prepainted(move |cards, _, _| {
-                    *seen.borrow_mut() = cards.iter().map(|card| card.size.height).collect();
-                })
+        window.draw(gpui::Point::default(), space, move |_, _| {
+            cards.into_element()
         });
         heights.take()
     }
