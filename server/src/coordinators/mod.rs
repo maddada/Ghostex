@@ -123,7 +123,6 @@ pub use auto_sleep::*;
 pub use board::*;
 pub use brief::*;
 pub(crate) use card_wake::*;
-pub(crate) use screen_questions::*;
 pub use card_words::*;
 pub(crate) use clear_yes::{approval_on_page, approval_with_note, note_agrees, Approval};
 pub use close::*;
@@ -215,6 +214,7 @@ pub use role_addresses::{
     PreviousRoleTarget, RoleAddressRecord, RolePolicy, VerifiedSuccessor, ROLE_ADDRESSES_ENDPOINT,
 };
 pub use rollover::{lookup_rollover_chain, RolloverHop, ROLLOVER_DIVIDER_TEXT};
+pub(crate) use screen_questions::*;
 pub(crate) use seen_threads::*;
 pub use session_cache::*;
 pub use session_work::{
