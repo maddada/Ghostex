@@ -15,6 +15,7 @@
 //! SEE-ALSO: server/src/voice_agent/http.rs, server/src/voice_agent/keys.rs, server/src/voice_agent/memory.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
+use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
     ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key,
     keep_answer, last_answer, reset_key, row_card, select_field, setting_row, settings_button,
@@ -1002,6 +1003,11 @@ impl VoiceAgentTab {
             return blocks;
         }
         if self.unread() {
+            let coming = [SPEED, CALL_MODE];
+            let shown = coming
+                .into_iter()
+                .filter(|key| search.row_visible("provider", key));
+            note_followed_coming(shown, cx);
             blocks.push(PageBlock::plain(static_note(p, "Reading…", false)));
             return blocks;
         }

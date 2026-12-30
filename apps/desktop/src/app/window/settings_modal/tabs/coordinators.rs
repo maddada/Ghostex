@@ -14,6 +14,7 @@
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
+use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, keep_answer, last_answer, reset_key,
     segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
@@ -907,6 +908,9 @@ impl Render for CoordinatorsTab {
             !result.is_searching || result.has_visible()
         };
         if self.view.is_none() && self.error.is_none() {
+            if shown("playbook") && self.machine.is_none() {
+                note_followed_coming(["closeFinishedWorkers"].into_iter(), cx);
+            }
             blocks.push(PageBlock::plain(static_note(
                 &p,
                 "Reading the coordinator setup…",
