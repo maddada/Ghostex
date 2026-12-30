@@ -5,12 +5,15 @@
 //! Coordinator, on the user's behalf (security review of #762, findings B1 and B2): the relay is the one place every DevTools caller passes, so the limits live here and not in `ghostex browser mcp`, which an agent can skip by opening the page socket itself. A session's own token (`gxs_`) reaches only its own project's Browser tabs (the app's `listBrowserPages` answer, never Ghostex's own pages, Live pages or another project's tabs) and only the commands the browser tools send (`SESSION_METHODS`); `Browser.*`, `Target.*`, cookie reads, download behaviour and file drags are refused, a navigation must be http, https or about:blank, and an upload may only name files in the session's project folder, its own folder (worktree) or Ghostex's attachment folders, resolved after symlinks and checked with gxserver's own paths, never the CLI's `HOME` or `GHOSTEX_HOME`. The token file, the owner session and a paired phone keep the full protocol (the same user, by design). Every upload goes into the security log with its files, the page's host and who asked.
 //! Coordinator, on the user's behalf (re-check of #762, N2): `ghostex_click` decides its mouse press through DevTools' DOM domain instead of the page's script (server/src/ghostex_cli/browser_mcp/click_hit_test.rs), so a session may also read the DOM: find an element (`DOM.getDocument` without piercing, `DOM.querySelector`), describe a node and its subtree (`DOM.describeNode`, which may pierce shadow roots and the documents of frames the page holds in its own process, that is same-site frames: cross-site frames run in other processes and stay out of reach), its boxes (`DOM.getContentQuads`), the node at a point (`DOM.getNodeForLocation`), and the page's frames and view size (`Page.getFrameTree`, `Page.getLayoutMetrics`). All of them only read.
 //! Coordinator, on the user's behalf (re-check 8 of #762, S5): the click's `:active` and `:disabled` checks list the matching elements with `DOM.querySelectorAll` (which only reads, like `DOM.querySelector`) instead of splicing the agent's selector into another one.
-//! SEE-ALSO: server/src/ghostex_cli/browser_mcp/mcp_tools.rs (the tools these commands serve), apps/desktop/src/cef/shell/devtools_relay.rs (the host, which attaches a scoped session only by the page's DevTools target id).
+//! User (Q997, 2026-12-09): `ghostex_screenshot` takes `width` and `height` (200 to 4000) to lay out and picture a page before restoring its own size, so a session may also send `Emulation.setDeviceMetricsOverride` (only with integer `width` and `height` in 200..=4000, `deviceScaleFactor` 0, `mobile` false, and no other fields) and `Emulation.clearDeviceMetricsOverride` (with no fields).
+//! SEE-ALSO: server/src/ghostex_cli/browser_mcp/mcp_tools.rs (the tools these commands serve), apps/desktop/src/cef/shell/devtools_relay.rs (the host, which attaches a scoped session only by the page's DevTools target id), apps/desktop/src/cef/shell/agent_page_size.rs (caps how long a size override may hold a visible page).
 
 use super::*;
 
 /// The most files one upload may put in a field.
 const MAX_UPLOAD_FILES: usize = 20;
+/// The layout width and height `ghostex_screenshot` may ask a page for (`mcp_tools.rs`).
+const SCREENSHOT_SIZE_RANGE: std::ops::RangeInclusive<u64> = 200..=4000;
 /// How long the relay waits for the app's list of a project's pages.
 const PROJECT_PAGES_TIMEOUT_MS: u64 = 5_000;
 
@@ -23,6 +26,8 @@ const SESSION_METHODS: &[&str] = &[
     "DOM.querySelector",
     "DOM.querySelectorAll",
     "DOM.setFileInputFiles",
+    "Emulation.clearDeviceMetricsOverride",
+    "Emulation.setDeviceMetricsOverride",
     "Input.dispatchKeyEvent",
     "Input.dispatchMouseEvent",
     "Log.enable",
@@ -352,6 +357,36 @@ pub(super) fn check_command(text: &str, limits: &RelayLimits) -> Checked {
                 );
             }
         }
+        "Emulation.setDeviceMetricsOverride" => {
+            let Some((width, height)) = checked_device_metrics_override(command.get("params"))
+            else {
+                return refuse(
+                    "Emulation.setDeviceMetricsOverride accepts only integer width and height from 200 to 4000, deviceScaleFactor 0, and mobile false, with no other fields."
+                        .to_string(),
+                );
+            };
+            command["params"] = json!({
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": 0,
+                "mobile": false,
+            });
+            return Checked::Forward(command.to_string());
+        }
+        "Emulation.clearDeviceMetricsOverride" => {
+            let empty = match command.get("params") {
+                None | Some(Value::Null) => true,
+                Some(Value::Object(map)) => map.is_empty(),
+                _ => false,
+            };
+            if !empty {
+                return refuse(
+                    "Emulation.clearDeviceMetricsOverride takes no parameters.".to_string(),
+                );
+            }
+            command["params"] = json!({});
+            return Checked::Forward(command.to_string());
+        }
         "DOM.setFileInputFiles" => {
             let given = string_list(command.pointer("/params/files"));
             return match checked_upload_files(&given, limits) {
@@ -377,6 +412,28 @@ pub(super) fn check_command(text: &str, limits: &RelayLimits) -> Checked {
 
 fn method_of(command: &Value) -> Option<&str> {
     command.get("method").and_then(Value::as_str)
+}
+
+/// Validates `Emulation.setDeviceMetricsOverride` params against the exact shape
+/// `ghostex_screenshot` sends: integer `width` and `height` in `SCREENSHOT_SIZE_RANGE`,
+/// `deviceScaleFactor` 0, `mobile` false, and no extra fields.
+fn checked_device_metrics_override(params: Option<&Value>) -> Option<(u64, u64)> {
+    let map = params?.as_object()?;
+    if map.len() != 4 {
+        return None;
+    }
+    let width = map.get("width")?.as_u64()?;
+    let height = map.get("height")?.as_u64()?;
+    let scale = map.get("deviceScaleFactor")?.as_u64()?;
+    let mobile = map.get("mobile")?.as_bool()?;
+    if !SCREENSHOT_SIZE_RANGE.contains(&width)
+        || !SCREENSHOT_SIZE_RANGE.contains(&height)
+        || scale != 0
+        || mobile
+    {
+        return None;
+    }
+    Some((width, height))
 }
 
 fn string_list(value: Option<&Value>) -> Vec<String> {
@@ -747,6 +804,134 @@ mod tests {
         assert_eq!(
             page_ids_of_answer(&answer),
             HashSet::from(["A".to_string()])
+        );
+    }
+
+    #[test]
+    fn device_metrics_override_is_checked_for_exact_tool_shape() {
+        let limits = session_limits(vec![], vec![]);
+        for (width, height) in [(200, 200), (1650, 962), (4000, 4000)] {
+            let text = command(
+                "Emulation.setDeviceMetricsOverride",
+                json!({
+                    "width": width,
+                    "height": height,
+                    "deviceScaleFactor": 0,
+                    "mobile": false,
+                }),
+            );
+            match check_command(&text, &limits) {
+                Checked::Forward(forwarded) => {
+                    let parsed: Value = serde_json::from_str(&forwarded).expect("json");
+                    assert_eq!(parsed["params"]["width"], width);
+                    assert_eq!(parsed["params"]["height"], height);
+                    assert_eq!(parsed["params"]["deviceScaleFactor"], 0);
+                    assert_eq!(parsed["params"]["mobile"], false);
+                    assert_eq!(parsed["params"].as_object().unwrap().len(), 4);
+                }
+                other => panic!("{width}x{height} must be allowed: {other:?}"),
+            }
+        }
+        for bad in [
+            json!({ "width": 199, "height": 962, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": 4001, "height": 962, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": 1650, "height": 199, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": 1650, "height": 4001, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": 1650.5, "height": 962, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": -200, "height": 962, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": "1650", "height": 962, "deviceScaleFactor": 0, "mobile": false }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 2, "mobile": false }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 0.0, "mobile": false }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 0, "mobile": true }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 0 }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 0, "mobile": false, "screenWidth": 1650 }),
+            json!({ "width": 1650, "height": 962, "deviceScaleFactor": 0, "mobile": false, "dontSetVisibleSize": true }),
+            json!({}),
+            Value::Null,
+        ] {
+            let text = command("Emulation.setDeviceMetricsOverride", bad.clone());
+            assert!(refused(&check_command(&text, &limits)), "must refuse {bad}");
+        }
+        // Clear accepts empty params (object, null or omitted) and refuses any field.
+        for ok in [
+            command("Emulation.clearDeviceMetricsOverride", json!({})),
+            command("Emulation.clearDeviceMetricsOverride", Value::Null),
+            json!({ "id": 7, "method": "Emulation.clearDeviceMetricsOverride" }).to_string(),
+        ] {
+            assert!(
+                matches!(check_command(&ok, &limits), Checked::Forward(_)),
+                "must allow {ok}"
+            );
+        }
+        for bad in [json!({ "extra": true }), json!([])] {
+            let text = command("Emulation.clearDeviceMetricsOverride", bad.clone());
+            assert!(refused(&check_command(&text, &limits)), "must refuse {bad}");
+        }
+    }
+
+    #[test]
+    fn every_browser_mcp_cdp_command_is_in_session_methods() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ghostex_cli/browser_mcp");
+        let mut used = HashSet::new();
+        for entry in fs::read_dir(&dir).expect("browser_mcp dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let source = fs::read_to_string(&path).expect("read rs");
+            let code = source.split("#[cfg(test)]").next().unwrap_or(&source);
+            let mut rest = code;
+            while let Some(pos) = rest.find("client_call(") {
+                rest = &rest[pos + "client_call(".len()..];
+                // Find the 3rd argument (the method string literal): skip 2 top-level commas.
+                let mut depth = 0usize;
+                let mut commas = 0usize;
+                let mut method_start = None;
+                for (i, ch) in rest.char_indices() {
+                    match ch {
+                        '(' | '[' | '{' => depth += 1,
+                        ')' | ']' | '}' => {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        }
+                        ',' if depth == 0 => {
+                            commas += 1;
+                            if commas == 2 {
+                                method_start = Some(i + 1);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(start) = method_start else { continue };
+                let tail = rest[start..].trim_start();
+                if let Some(after_quote) = tail.strip_prefix('"') {
+                    if let Some(end) = after_quote.find('"') {
+                        let method = &after_quote[..end];
+                        if method.contains('.') {
+                            used.insert(method.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            used.len() >= 18,
+            "expected to find browser_mcp CDP calls, only found: {used:?}"
+        );
+        let allowed: HashSet<String> = SESSION_METHODS.iter().map(|m| (*m).to_string()).collect();
+        let missing: Vec<_> = used.difference(&allowed).collect();
+        assert!(
+            missing.is_empty(),
+            "browser_mcp sends CDP commands missing from SESSION_METHODS: {missing:?}"
+        );
+        let unused: Vec<_> = allowed.difference(&used).collect();
+        assert!(
+            unused.is_empty(),
+            "SESSION_METHODS contains commands no browser_mcp tool sends: {unused:?}"
         );
     }
 }

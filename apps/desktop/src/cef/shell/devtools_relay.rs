@@ -416,9 +416,21 @@ fn send_to_page(session: u64, message: &str) {
         });
     // A size change on a page the user can see waits until the page is behind its picture
     // (agent_page_size.rs).
-    if let Some(message) = hold_agent_page_command(browser_id, session, method.as_deref(), message)
-    {
-        relay_send_to_page(session, &message);
+    match hold_agent_page_command(browser_id, session, method.as_deref(), message) {
+        AgentPageCommand::Forward(message) => relay_send_to_page(session, &message),
+        AgentPageCommand::Queued => {}
+        AgentPageCommand::Refuse(reason) => {
+            let id = serde_json::from_str::<Value>(message)
+                .ok()
+                .and_then(|command| command.get("id").cloned())
+                .unwrap_or(Value::Null);
+            let reply = json!({
+                "id": id,
+                "error": { "code": -32000, "message": reason },
+            })
+            .to_string();
+            relay_send(json!({ "type": "message", "session": session, "message": reply }));
+        }
     }
 }
 
@@ -445,12 +457,12 @@ pub(crate) fn relay_send_to_page(session: u64, message: &str) {
         id
     });
     command["id"] = json!(relay_id);
-    if command
+    let method = command
         .get("method")
         .and_then(Value::as_str)
-        .is_some_and(acts_on_the_page)
-    {
-        let browser_id = browser.identifier();
+        .map(str::to_string);
+    let browser_id = browser.identifier();
+    if method.as_deref().is_some_and(acts_on_the_page) {
         stamp_agent_input(browser_id);
         RELAY_AGENT_PENDING.with(|pending| pending.borrow_mut().insert(relay_id, browser_id));
     }
@@ -462,6 +474,15 @@ pub(crate) fn relay_send_to_page(session: u64, message: &str) {
         RELAY_PENDING.with(|pending| pending.borrow_mut().remove(&relay_id));
         RELAY_AGENT_PENDING.with(|pending| pending.borrow_mut().remove(&relay_id));
         close_session(session, "The page closed.");
+        return;
+    }
+    match method.as_deref() {
+        Some("Emulation.setDeviceMetricsOverride") => note_agent_size_sent(browser_id, session),
+        Some("Emulation.clearDeviceMetricsOverride") => {
+            note_agent_size_cleared(browser_id);
+            reapply_browser_mobile_metrics(&browser);
+        }
+        _ => {}
     }
 }
 
@@ -479,7 +500,7 @@ fn detach_session(session: u64) {
     // it stays pending, so its answer re-stamps, and until then the page's choosers are the
     // agent's unless a real press on it comes after this hang-up.
     let browser_id = detached.browser_id;
-    agent_page_session_ended(browser_id);
+    agent_page_session_ended(browser_id, session);
     if has_orphans(browser_id) {
         RELAY_ORPHANED.with(|orphaned| orphaned.borrow_mut().insert(browser_id, Instant::now()));
     }
