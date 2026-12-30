@@ -132,6 +132,10 @@ fn stored(chat: &Chat, session: &str) -> Value {
 }
 
 async fn press(chat: &Chat, id: &str) -> (StatusCode, Value) {
+    press_with(chat, id, false).await
+}
+
+async fn press_with(chat: &Chat, id: &str, over: bool) -> (StatusCode, Value) {
     let user = crate::security::Principal::Owner {
         device_id: "desk".to_string(),
     };
@@ -142,7 +146,7 @@ async fn press(chat: &Chat, id: &str) -> (StatusCode, Value) {
         uuid::Uuid::new_v4().to_string(),
         &json!({ "params": {
             "projectId": chat.project, "sessionId": chat.session, "toolUseId": id,
-            "confirmed": true, "everyChat": true,
+            "confirmed": true, "everyChat": true, "requestOver": over,
         } }),
     )
     .await;
@@ -326,4 +330,28 @@ async fn a_computer_lowered_before_the_reply_ends_raises_nobody() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert_eq!(own.held.lock().unwrap().level, "auto");
     assert_eq!(stored(&chat, &chat.session)["acpApprovalLevel"], "auto");
+}
+
+/// The user confirmed, then pressed Deny: the host may still wait when this call comes first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_that_is_over_for_the_app_is_never_allowed() {
+    let chat = Chat::new("claude", json!({ "acpApprovalLevel": "auto" }));
+    let state = chat.state.clone();
+    let follower = another(&chat, json!({}));
+    let waiting = vec![approval("t1", "git push")];
+    let own = host(&state, &chat.project, &chat.session, asking(waiting)).await;
+    let followed = host(&state, &chat.project, &follower, asking(vec![])).await;
+    computer(&state, "skip-permissions");
+    let (status, answer) = press_with(&chat, "t1", true).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(answer["result"]["allowed"], false);
+    // Also when its card is stored again: "Never stop for approvals" leaves it to the user.
+    store_card(&chat, &chat.session, &approval("t1", "git push"));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for host in [&own, &followed] {
+        let held = host.held.lock().unwrap();
+        assert_eq!(held.level, "full-access");
+        assert!(held.allowed.is_empty());
+    }
+    assert_eq!(own.held.lock().unwrap().waiting.len(), 1);
 }

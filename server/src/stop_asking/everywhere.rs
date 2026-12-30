@@ -187,6 +187,12 @@ async fn bring_along(state: AppState, chat: Chat, tell: Tell) {
     end(project_id, session_id, number);
 }
 
+/// Brings one chat along once more, with nobody waiting for word of it.
+pub(super) fn again(state: &AppState, chat: Chat) {
+    let (tell, _) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(bring_along(state.clone(), chat, tell));
+}
+
 /// The running chats other than `pressed` on their way to Skip permissions.
 pub(super) struct Others {
     told: tokio::sync::mpsc::UnboundedReceiver<Took>,

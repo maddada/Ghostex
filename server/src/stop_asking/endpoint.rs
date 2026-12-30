@@ -149,6 +149,8 @@ fn check_front(
 /// `everyChat: true` is "In all chats": this computer must count as Skip permissions already, by the
 /// app's own raise. The running chats that follow it are brought along (everywhere.rs), also when
 /// the request itself could not be allowed, since the computer did change; the error says both.
+/// `requestOver: true` with it: the app shows no such request anymore, or has another answer to it on
+/// its way. Then no request is allowed, whatever the host waits on; only the chats come along.
 ///
 /// CDXC:Permissions 2026-12-30 WHY: a call of its own instead of a field on answerSessionChatPrompt: only the user's own devices may make it (`is_users_own_caller`). The request is read from the agent's host, never from the stored card, and the level is raised only after the host took the answer, so nothing else is let through by a card that changed. `agentPermissionLevelConfirmedAt` stays as it is: the notice confirms one chat, not the computer.
 pub(crate) async fn handle_stop_asking_in_chat_http(
@@ -243,7 +245,14 @@ async fn stop_asking(
         session_id,
         named,
     };
-    if params.get("everyChat") != Some(&Value::Bool(true)) {
+    let says = |key: &str| params.get(key) == Some(&Value::Bool(true));
+    let request_over = says("requestOver");
+    if !says("everyChat") {
+        if request_over {
+            return Err(DomainStateError::bad_request(
+                "Only In all chats goes on without its request.",
+            ));
+        }
         return allow_and_raise(state, &actor, &press, false).await;
     }
     let skips = {
@@ -266,6 +275,14 @@ async fn stop_asking(
         }
     };
     log_everywhere(&actor, None);
+    // The host may still wait on that request, with the user's own Deny on its way: never allowed.
+    if request_over {
+        others.also(state, chat);
+        let message = everywhere::words(others.reached().await);
+        return Ok(
+            json!({ "allowed": false, "stopped": true, "counts": "now", "message": message }),
+        );
+    }
     match allow_and_raise(state, &actor, &press, true).await {
         Ok(answer) if answer["message"] == CHANGED_MEANWHILE => Ok(answer),
         Ok(mut answer) => {
@@ -349,6 +366,7 @@ async fn allow_and_raise(
     };
     // Begun before the answer, so a pick of the user's own right after it ends the wait.
     let after_reply = counts == "afterReply";
+    let follower = !follows && super::after_reply::follower_waits(&project_id, &session_id);
     let wait = after_reply
         .then(|| super::after_reply::begin(&project_id, &session_id, follows))
         .flatten();
@@ -365,6 +383,10 @@ async fn allow_and_raise(
     {
         if let Some(wait) = wait {
             super::after_reply::end(&project_id, &session_id, wait);
+            // This press took the place of a wait that follows the computer: that one goes on.
+            if follower {
+                everywhere::again(state, (project_id.clone(), session_id.clone()));
+            }
         }
         return Err(refuse(error.code, &error.message));
     }

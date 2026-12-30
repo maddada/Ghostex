@@ -297,8 +297,9 @@ pub(crate) fn relayed(state: &ChatState, card: &Value) -> Option<Value> {
     ))
 }
 
-/// "In all chats" was confirmed for a request that is over: says so, and still tells gxserver, which
-/// refuses the request and brings the running chats that follow the computer along.
+/// "In all chats" was confirmed for a request that is over here: says so, and still tells gxserver to
+/// bring the running chats that follow the computer along. `requestOver` keeps it from allowing the
+/// request, which its host may still wait on while the user's own Deny is on its way.
 fn ended_meanwhile(state: &mut ChatState, id: &str) -> Vec<Effect> {
     let request_id = crate::questions::actions::allocate(state);
     vec![
@@ -317,6 +318,7 @@ fn ended_meanwhile(state: &mut ChatState, id: &str) -> Vec<Effect> {
                 "toolUseId": id,
                 "confirmed": true,
                 "everyChat": true,
+                "requestOver": true,
             })),
         },
     ]
@@ -565,7 +567,10 @@ mod tests {
         assert!(
             matches!(&late[0], Effect::Toast { message, .. } if message.starts_with("Skip permissions is on"))
         );
-        assert!(sends(&late), "the running chats come along all the same");
+        let Effect::SendRpc { params, .. } = &late[1] else {
+            panic!("the running chats come along all the same");
+        };
+        assert_eq!(params["requestOver"], true, "and nothing is allowed");
         assert!(press(&mut state, "raised").is_empty(), "once");
         state.session.prompt = prompt;
 

@@ -47,6 +47,13 @@ pub(super) fn begin(project_id: &str, session_id: &str, follows: bool) -> Option
     Some(number)
 }
 
+/// Whether a wait that only follows the computer runs for this chat.
+pub(super) fn follower_waits(project_id: &str, session_id: &str) -> bool {
+    waits()
+        .get(&(project_id.to_string(), session_id.to_string()))
+        .is_some_and(|(_, follows)| *follows)
+}
+
 pub(super) fn still_waits(project_id: &str, session_id: &str, number: u64) -> bool {
     waits()
         .get(&(project_id.to_string(), session_id.to_string()))
