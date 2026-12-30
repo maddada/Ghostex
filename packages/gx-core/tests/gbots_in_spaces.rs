@@ -5,9 +5,10 @@
 
 use ghostex_gx_core::protocol::SidebarSpacesState;
 use ghostex_gx_core::{
-    plan_project_move, plan_project_order_write, CollectionsDocument, Core, Event, Intent,
-    MachineId, MachineTabInput, OrderWrite, ProjectWrite, SideStateUpdate, SidebarInputs,
-    SidebarViewModel, SpacesDocument, WorkspaceGroupsDocument, ACTIVE_SPACE_ID, HOME_SPACE_ID,
+    plan_merged_project_move, plan_project_move, plan_project_order_write, plan_project_step,
+    CollectionsDocument, Core, Event, Intent, MachineId, MachineTabInput, OrderWrite,
+    ProjectStepDirection, ProjectWrite, SideStateUpdate, SidebarInputs, SidebarViewModel,
+    SpacesDocument, WorkspaceGroupsDocument, ACTIVE_SPACE_ID, HOME_SPACE_ID,
     MACHINE_STATE_CONNECTED, OTHER_SPACE_ID,
 };
 use serde_json::{json, Value};
@@ -306,6 +307,99 @@ fn the_star_has_a_bot_the_user_wrote_to_and_none_that_ran_by_itself() {
     ));
 }
 
+/// The project order a drag saves.
+fn order_of(core: &Core, inputs: &SidebarInputs, write: &ProjectWrite) -> Option<Vec<String>> {
+    let ProjectWrite::GroupOrder { group_ids, dropped } = write else {
+        return None;
+    };
+    let message = json!({
+        "type": "syncGroupOrder",
+        "groupIds": group_ids,
+        "droppedGroupId": dropped,
+    });
+    let saved = WorkspaceGroupsDocument::default();
+    let plan = plan_project_order_write(core, inputs, &saved, &message)?;
+    plan.writes.into_iter().find_map(|write| match write {
+        OrderWrite::EditDocument { document } => Some(document.project_order),
+        _ => None,
+    })
+}
+
+/// The order after `project` was dropped above or below `target`: in this computer's own list, and
+/// in the one of every computer.
+fn order_after(setup: &Setup, project: &str, position: &str, target: &str) -> Vec<String> {
+    let core = setup.core();
+    let inputs = inputs(HOME_SPACE_ID);
+    let command = json!({
+        "type": "moveGroup",
+        "groupId": format!("combined-project:{project}"),
+        "targetGroupId": format!("combined-project:{target}"),
+        "position": position,
+    });
+    let none = CollectionsDocument::empty();
+    let plan = plan_project_move(&core, &inputs, &none, None, &command, 1).expect("a plan");
+    let own = plan
+        .writes
+        .iter()
+        .find_map(|write| order_of(&core, &inputs, write));
+    let view = SidebarViewModel::build_from_scratch(&core, &inputs, NOW_MS);
+    let rows = &view.merged_project_rows;
+    if !rows.is_empty() {
+        let plan = plan_merged_project_move(&core, &inputs, rows, &none, None, &command, 1);
+        let merged = plan
+            .expect("a plan")
+            .writes
+            .into_iter()
+            .find_map(|write| match write {
+                ProjectWrite::MergedGroupOrder { project_ids, .. } => Some(project_ids),
+                _ => None,
+            });
+        assert_eq!(merged, own);
+    }
+    own.expect("an order")
+}
+
+/// Pinning a new bot brings it to the top; one with a place stays there.
+#[test]
+fn a_drag_gives_no_place_to_the_new_bots_above_it() {
+    let mut setup = Setup {
+        order: vec!["shop", "site", "loose"],
+        ..Setup::default()
+    };
+    assert_eq!(
+        order_after(&setup, "site", "before", "shop"),
+        ["bo", "ada", "site", "shop", "loose"]
+    );
+    assert_eq!(
+        order_after(&setup, "ada", "after", "shop"),
+        ["bo", "shop", "gbot:ada", "site", "loose"]
+    );
+    // Dropped above a new bot it stays there only when that one has a place too.
+    assert_eq!(
+        order_after(&setup, "ada", "before", "bo"),
+        ["gbot:ada", "gbot:bo", "shop", "site", "loose"]
+    );
+    setup.order = vec!["shop", "gbot:ada", "site", "loose"];
+    assert_eq!(
+        order_after(&setup, "loose", "before", "shop"),
+        ["bo", "loose", "shop", "gbot:ada", "site"]
+    );
+}
+
+/// Move Project Up and Down never step over a bot, which can be in another Space.
+#[test]
+fn a_project_steps_over_projects_only() {
+    let setup = Setup {
+        order: vec!["shop", "gbot:ada", "site", "loose"],
+        ..Setup::default()
+    };
+    let (core, inputs) = (setup.core(), inputs(WORK));
+    let step = |project| plan_project_step(&core, &inputs, project, ProjectStepDirection::Up);
+    let over = step("site").expect("a plan").expect("a step");
+    assert_eq!(over.target_group_id, "combined-project:shop");
+    assert_eq!(step("shop"), Ok(None));
+}
+
 /// What dropping `project` on the tile of `space` writes; `None` when it takes no such drop.
 fn dropped(setup: &Setup, project: &str, space: &str) -> Option<(Value, Vec<String>)> {
     let core = setup.core();
@@ -327,18 +421,9 @@ fn dropped(setup: &Setup, project: &str, space: &str) -> Option<(Value, Vec<Stri
     let mut document = None;
     let mut order = Vec::new();
     for write in plan.writes {
-        match write {
+        match &write {
             ProjectWrite::EditSpaces { document: spaces } => document = Some(spaces.to_wire_json()),
-            ProjectWrite::GroupOrder { group_ids } => {
-                let message = json!({ "type": "syncGroupOrder", "groupIds": group_ids });
-                let saved = WorkspaceGroupsDocument::default();
-                let plan = plan_project_order_write(&core, &inputs, &saved, &message)?;
-                for write in plan.writes {
-                    if let OrderWrite::EditDocument { document } = write {
-                        order = document.project_order;
-                    }
-                }
-            }
+            ProjectWrite::GroupOrder { .. } => order = order_of(&core, &inputs, &write)?,
             _ => {}
         }
     }
@@ -351,7 +436,8 @@ fn a_drop_on_a_space_moves_the_bot_there_and_one_on_home_takes_it_back() {
     let (spaces, order) = dropped(&setup, "ada", WORK).expect("Work takes it");
     let members = &spaces["spaces"][WORK]["memberProjectIds"];
     assert_eq!(*members, json!(["ada", "shop", "site"]));
-    assert_eq!(order.first().map(String::as_str), Some("gbot:ada"));
+    // It leads there as a new one: nobody said where among the others it goes.
+    assert_eq!(order.first().map(String::as_str), Some("ada"));
     let placed = Setup {
         spaces,
         ..Setup::default()

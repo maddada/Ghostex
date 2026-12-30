@@ -63,8 +63,12 @@ pub enum ProjectWrite {
     EditSpaces { document: SpacesDocument },
     /// `sidebarStore.setState({ groupOrder })` plus `post({ type: 'syncGroupOrder', groupIds })`.
     /// The order goes into the store so the rows move under the user's finger, and the message is
-    /// what edits the workspace session groups document's `projectOrder`.
-    GroupOrder { group_ids: Vec<String> },
+    /// what edits the workspace session groups document's `projectOrder`. `dropped` is the row that
+    /// was dropped above or below another, the message's `droppedGroupId`.
+    GroupOrder {
+        group_ids: Vec<String>,
+        dropped: Option<String>,
+    },
     /// The one list's order after a drag there (`merged_project_move.rs`): `group_ids` as the list
     /// draws them, for the drop line, and `project_ids`, every computer's projects by workspace
     /// project id, for this computer's own project order
@@ -105,7 +109,7 @@ impl ProjectWrite {
             Self::EditSpaces { document } => {
                 json!({ "write": "editSpaces", "wire": document.to_wire_json() })
             }
-            Self::GroupOrder { group_ids } => {
+            Self::GroupOrder { group_ids, .. } => {
                 json!({ "write": "groupOrder", "groupIds": group_ids })
             }
             Self::MergedGroupOrder {
@@ -336,7 +340,10 @@ fn plan_move_group(
         target_group_id,
         &next,
     );
-    writes.push(ProjectWrite::GroupOrder { group_ids: next });
+    writes.push(ProjectWrite::GroupOrder {
+        group_ids: next,
+        dropped: Some(group_id.to_string()),
+    });
     Some(ProjectMovePlan::of(writes))
 }
 
@@ -503,7 +510,10 @@ fn plan_move_to_space(
         .filter(|id| !moved_group_ids.contains(id))
         .collect();
     let group_ids: Vec<String> = moved_group_ids.into_iter().chain(remaining).collect();
-    writes.push(ProjectWrite::GroupOrder { group_ids });
+    writes.push(ProjectWrite::GroupOrder {
+        group_ids,
+        dropped: None,
+    });
     Some(ProjectMovePlan::of(writes))
 }
 
@@ -571,6 +581,7 @@ fn plan_move_collection(
     };
     let mut group_ids = remaining;
     let at = at.min(group_ids.len());
+    let dropped = moved_group_ids.first().cloned();
     for (offset, group_id) in moved_group_ids.into_iter().enumerate() {
         group_ids.insert(at + offset, group_id);
     }
@@ -579,6 +590,7 @@ fn plan_move_collection(
     // really does land there until the next projection rebuilds the order.
     Some(ProjectMovePlan::of(vec![ProjectWrite::GroupOrder {
         group_ids,
+        dropped,
     }]))
 }
 

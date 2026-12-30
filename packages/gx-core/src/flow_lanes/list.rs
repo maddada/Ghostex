@@ -10,6 +10,7 @@ use crate::unified_sidebar::UnifiedStatus;
 
 use super::document::FlowSpaceRef;
 use super::edits::{FlowChatMove, FlowEdit, FlowNames};
+use super::keys::founder_of;
 
 /// A project of one computer, in the order Ghostex Classic lists it (this computer's first).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -149,9 +150,14 @@ impl FlowLane {
     /// Whether it is a GBot's, or one of its chats'. It takes no accounts and no sign-ins from the
     /// Space it stands in.
     pub fn is_gbots(&self) -> bool {
+        self.gbot().is_some()
+    }
+
+    /// The key of the GBot it is of.
+    fn gbot(&self) -> Option<&str> {
         let first = self.projects.first().map(|project| project.key.as_str());
         let of = first.or_else(|| self.coordinator.as_ref()?.project_key.as_deref());
-        of.is_some_and(is_gbot_key)
+        of.filter(|key| is_gbot_key(key))
     }
 
     /// How many chats it holds. The threads of a coordinator go with it, as in its row's fold.
@@ -362,6 +368,23 @@ impl FlowList {
             }
         }
         Some(edits)
+    }
+
+    /// Whether a chat can be put in a lane, or out of all lanes for `None`. A GBot's chats stay in
+    /// the lanes of that bot and no other chat goes there: where a chat is says which Space's
+    /// accounts it uses, and a bot's uses none.
+    pub fn takes_chat(&self, chat: &str, lane: Option<&str>) -> bool {
+        let all = self.chats();
+        let chat = all.iter().map(|(_, known)| known).find(|it| it.id == chat);
+        if chat.is_some_and(|chat| lane == Some(chat.home.as_str())) {
+            return true;
+        }
+        let of_chat = chat.and_then(|chat| chat.project_key.as_deref());
+        let of_lane = lane.and_then(|lane| match self.lane(lane) {
+            Some(lane) => lane.gbot(),
+            None => founder_of(lane).filter(|key| is_gbot_key(key)),
+        });
+        of_chat.filter(|key| is_gbot_key(key)) == of_lane
     }
 
     /// The edit that puts chats in a lane, or out of all lanes for `None`.

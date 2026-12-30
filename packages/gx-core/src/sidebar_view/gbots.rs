@@ -17,6 +17,8 @@
 use ghostex_gx_protocol::presentation::{PresentationGbotsBot, PresentationProject};
 
 use super::spaces::{space_claims_project, SpacesState};
+use crate::keys::{MachineId, ProjectKey};
+use crate::presentation_store::PresentationStore;
 
 /// The GBots space's list: the bot groups, pinned first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,6 +141,18 @@ pub(crate) fn place_name(is_gbot: bool, project_id: &str) -> String {
         true => format!("{PLACED_BOT}{project_id}"),
         false => project_id.to_string(),
     }
+}
+
+/// Whether the user put a bot somewhere among the projects: its place is in the order of its own
+/// computer, or in this one's by a drag in the list of all of them.
+pub(crate) fn has_place(store: &PresentationStore, bot: &ProjectKey) -> bool {
+    let placed = |machine: &MachineId, project_id: &str| {
+        let entry = store.machine(machine);
+        let groups = entry.and_then(|entry| entry.side_state().workspace_groups.as_ref());
+        groups.is_some_and(|groups| groups.project_order.contains(&place_name(true, project_id)))
+    };
+    placed(&bot.machine, &bot.project_id)
+        || placed(&MachineId::Local, &bot.to_workspace_project_id())
 }
 
 /// The project a name of the saved order stands for.

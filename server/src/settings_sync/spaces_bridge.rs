@@ -109,8 +109,8 @@ pub(super) struct RepoKeys {
 /// CDXC:SettingsSync 2026-11-08 WHY:
 /// Issue #488: Spaces keyed by the repository alone gave every folder project of one monorepo one `repo/place` entry, so the first sync filed all of them in the Space of the first one (and took the rest out of theirs). Spaces now key a project as the one list does since #461 (`project_repo_key`): its repository plus its folder inside it, so `monorepo/trading` on one computer shares a place with `monorepo/trading` on another and with nothing else. A repository's root keeps the bare key it had.
 ///
-/// `bots` has the key of each GBot's project: two computers can each have a bot in a folder "ada",
-/// and those are two bots.
+/// `bots` has the key of each GBot's project: the bot itself, which keeps its id when it moves to
+/// another main computer, so it keeps its Space too.
 fn repo_keys(
     projects: &[Value],
     entries: &BTreeMap<String, SyncEntry>,

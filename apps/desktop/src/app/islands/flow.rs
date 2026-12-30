@@ -378,8 +378,12 @@ impl GhostexGpuiApp {
             let (Some(lane), Some(session), Some(place)) = (lane, session, place) else {
                 continue;
             };
-            // Nothing goes in or out of Ghostex AI, as in the sidebar.
-            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP) || place.lane == lane {
+            // Nothing goes in or out of Ghostex AI or a GBot, as in the sidebar.
+            let project = Some(lane).filter(|lane| *lane != NO_PROJECT_STRIP);
+            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP)
+                || place.lane == lane
+                || !list.takes_chat(&place.chat, project)
+            {
                 continue;
             }
             beside = Some(session.to_sidebar_session_id());

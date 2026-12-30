@@ -42,9 +42,19 @@ pub(super) fn new_lane(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             .iter()
             .map(|chat| loaded.chat(chat))
             .collect::<CliResult<_>>()?;
-        edits.push(loaded.list.put_chats(&chats, Some(&lane)));
+        edits.push(put_chats(&loaded, &chats, Some(&lane))?);
     }
     send(&loaded, edits, &parsed.flags)
+}
+
+/// The edit that puts chats in a lane, or out of all lanes for `None`.
+fn put_chats(loaded: &Loaded, chats: &[String], lane: Option<&str>) -> CliResult<FlowEdit> {
+    match chats.iter().all(|chat| loaded.list.takes_chat(chat, lane)) {
+        true => Ok(loaded.list.put_chats(chats, lane)),
+        false => Err(CliError::Other(
+            "A GBot's chats stay in the GBot's lane, and no other chat goes there.".to_string(),
+        )),
+    }
 }
 
 pub(super) fn rename(parsed: &ParsedArgs) -> CliResult<()> {
@@ -185,7 +195,7 @@ pub(super) fn add(parsed: &ParsedArgs) -> CliResult<()> {
         });
     }
     if !chats.is_empty() {
-        edits.push(loaded.list.put_chats(&chats, Some(&lane)));
+        edits.push(put_chats(&loaded, &chats, Some(&lane))?);
     }
     send(&loaded, edits, &parsed.flags)
 }
@@ -236,7 +246,7 @@ pub(super) fn remove(parsed: &ParsedArgs) -> CliResult<()> {
     if !chats.is_empty() {
         edits.push(match parsed.flags.contains("to-project") {
             true => FlowEdit::FollowProject { chats },
-            false => loaded.list.put_chats(&chats, None),
+            false => put_chats(&loaded, &chats, None)?,
         });
     }
     send(&loaded, edits, &parsed.flags)

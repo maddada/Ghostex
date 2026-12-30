@@ -61,7 +61,10 @@ pub fn update_workspace_session_groups(
             )
         })?;
     let mut normalized = normalize_workspace_session_groups_state(state);
-    let stored = read_workspace_session_groups(db)?;
+    let mut stored = read_workspace_session_groups(db)?;
+    let here = project_ids(db)?;
+    drop_gone_gbots(&mut normalized["projectOrder"], &here);
+    drop_gone_gbots(&mut stored["projectOrder"], &here);
     keep_gbot_places(
         &mut normalized["projectOrder"],
         &stored["projectOrder"],
@@ -84,6 +87,31 @@ pub fn update_workspace_session_groups(
         message: format!("SQLite workspace groups error: {error}"),
     })?;
     Ok(normalized)
+}
+
+fn project_ids(db: &Connection) -> Result<std::collections::HashSet<String>, DomainStateError> {
+    let read = || -> rusqlite::Result<_> {
+        let mut projects = db.prepare_cached("SELECT projectId FROM projects")?;
+        let ids = projects.query_map([], |row| row.get(0))?;
+        ids.collect()
+    };
+    read().map_err(|error| DomainStateError {
+        code: "internalError",
+        message: format!("SQLite projects error: {error}"),
+    })
+}
+
+/// Takes the places of bots out that were deleted or moved to another main computer: nobody would
+/// ever, and the order holds only so many names. What a third computer has, this one can't know
+/// (`gbot:remote:…`).
+fn drop_gone_gbots(order: &mut Value, here: &std::collections::HashSet<String>) {
+    let is_gone = |name: &str| {
+        let bot = name.strip_prefix("gbot:");
+        bot.is_some_and(|bot| !bot.starts_with("remote:") && !here.contains(bot))
+    };
+    if let Some(order) = order.as_array_mut() {
+        order.retain(|name| !name.as_str().is_some_and(is_gone));
+    }
 }
 
 /// Puts the bots' places (`gbot:<project id>`) that `order` lacks back where `stored` has them:
@@ -218,5 +246,16 @@ mod tests {
         let dragged = json!(["gbot:bo", "shop", "site", "gbot:ada"]);
         assert_eq!(kept(dragged.clone()), dragged);
         assert_eq!(kept(json!([])), json!(["gbot:ada", "gbot:bo"]));
+    }
+
+    #[test]
+    fn the_place_of_a_bot_that_is_gone_goes_with_it() {
+        let here = ["shop".to_string(), "ada".to_string()].into();
+        let mut order = json!(["gone", "gbot:bo", "gbot:ada", "gbot:remote:arch:project:bo"]);
+        drop_gone_gbots(&mut order, &here);
+        assert_eq!(
+            order,
+            json!(["gone", "gbot:ada", "gbot:remote:arch:project:bo"])
+        );
     }
 }
