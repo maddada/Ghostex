@@ -195,7 +195,7 @@ impl NativeChatView {
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
         let unsend_ms = super::unsend::wait_ms();
         submission["unsendMs"] = json!(unsend_ms);
-        // Whoever has Unsend on is asked about it once (native_sidebar/unsend_card.rs).
+        // Whoever has Unsend on is asked about it once, after a few of these (native_sidebar/unsend_card.rs).
         if unsend_ms > 0
             && !send_now
             && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
