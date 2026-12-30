@@ -2,7 +2,7 @@
 //! the session, and a newer pick made on another device, which every chat read carries
 //! (`chatView`), is taken in place of this device's.
 //!
-//! The four view records stay this device's own, read at boot and written when they change
+//! The three view records stay this device's own, read at boot and written when they change
 //! (`composer/storage.rs`), so a chat opens in its view at once and keeps working while the
 //! computer cannot be reached. Beside them the `viewSync` record keeps, per record, when its value
 //! was picked and whether the computer has it ([`Stamp`]). A pick is stamped and handed over at
@@ -26,15 +26,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::composer::storage::{
-    encode_summary, encode_verbose, quiet_view_key, simple_key, summary_key, verbose_key,
-    QUIET_VIEW_STORE, SIMPLE_STORE, SUMMARY_STORE, VERBOSE_STORE,
+    encode_summary, encode_verbose, simple_key, summary_key, verbose_key, SIMPLE_STORE,
+    SUMMARY_STORE, VERBOSE_STORE,
 };
 use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
-/// The records kept across devices: the chat's view level and its Quiet View choice.
-pub const RECORDS: [&str; 4] = [SUMMARY_STORE, SIMPLE_STORE, VERBOSE_STORE, QUIET_VIEW_STORE];
+/// The records kept across devices: the chat's view level.
+pub const RECORDS: [&str; 3] = [SUMMARY_STORE, SIMPLE_STORE, VERBOSE_STORE];
 
 /// When one record's value here was picked, and whether the computer has that pick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,10 +59,13 @@ pub struct ViewSyncState {
     pub incoming: Option<ChatViewPick>,
 }
 
-/// The boot read's `viewSync` record.
+/// The boot read's `viewSync` record. A stamp of a record no longer kept (`quietView`, until
+/// 2026-12-30) is dropped, or it would be handed over again after every read.
 pub fn adopt_boot(state: &mut ChatState, raw: &Value) {
-    state.transcript_view.view_sync.stamps =
+    let mut stamps: BTreeMap<String, Stamp> =
         serde_json::from_value(raw.clone()).unwrap_or_default();
+    stamps.retain(|record, _| RECORDS.contains(&record.as_str()));
+    state.transcript_view.view_sync.stamps = stamps;
 }
 
 /// A read (or a snapshot synthesized from one) carried the computer's pick.
@@ -83,9 +86,6 @@ fn current(state: &ChatState, record: &str) -> Option<bool> {
         VERBOSE_STORE => view
             .pending_verbose_override
             .unwrap_or(view.verbose_override),
-        QUIET_VIEW_STORE => view
-            .pending_quiet_view_override
-            .unwrap_or(view.quiet_view_override),
         _ => None,
     }
 }
@@ -197,13 +197,6 @@ fn set_value(state: &mut ChatState, record: &str, value: Option<bool>) -> Option
             view.verbose_override = value;
             view.projection_inputs = None;
             (verbose_key(&session_key), value.map(encode_verbose))
-        }
-        QUIET_VIEW_STORE => {
-            if view.quiet_view_override == value {
-                return None;
-            }
-            view.quiet_view_override = value;
-            (quiet_view_key(&session_key), value.map(encode_summary))
         }
         _ => return None,
     };

@@ -296,10 +296,6 @@ pub struct ComposerBootRead {
     /// The Simple override, or absent to follow the setting (`state/transcript_view.rs`).
     #[serde(default)]
     pub simple_override: Value,
-    /// The chat's own Quiet View choice, or absent to follow the default
-    /// (`transcript/quiet_view.rs`).
-    #[serde(default)]
-    pub quiet_view: Value,
     /// The `viewSync` record: when each view record was picked and whether the session's computer
     /// has the pick (`transcript/view_sync.rs`); absent from an older host.
     #[serde(default)]

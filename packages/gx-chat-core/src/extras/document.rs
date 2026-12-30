@@ -147,8 +147,6 @@ pub fn document_with_board(
     } else {
         Vec::new()
     };
-    into.view_chips
-        .extend(crate::transcript::quiet_view::view_chip(state));
     into.working_card = working_card::working_card(state, &into.working_strip, &into.chat_pills);
     into.agent_fleet_strip = Tri::Value(fleet_strip);
     into.agent_tasks_panel = Tri::Value(tasks_panel);

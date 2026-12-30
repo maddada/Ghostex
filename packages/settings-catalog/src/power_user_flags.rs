@@ -122,7 +122,6 @@ pub const PAGES: &[PageFlags] = &[
             "chatUserMessageStyle",
             "chatMessageSpacing",
             "chatVariedWorkingWords",
-            "chatQuietViewCalm",
             "chatTypeToReply",
             "sessionChatFileEditPreviews",
             "chatAgentReplyBubble",
