@@ -10,6 +10,8 @@ use std::{
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Dense pages at double density produce large base64 PNG replies; match the pipe limit.
+const MESSAGE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
 pub(super) struct Link {
     socket: tungstenite::WebSocket<TcpStream>,
@@ -86,9 +88,16 @@ fn connect(
             .map_err(|error| error.to_string())?;
     let _ = stream.set_read_timeout(Some(CONNECT_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONNECT_TIMEOUT));
-    tungstenite::client::client(format!("ws://127.0.0.1:{port}{path}"), stream)
-        .map(|(socket, _)| socket)
-        .map_err(|error| error.to_string())
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(MESSAGE_MAX_BYTES))
+        .max_frame_size(Some(MESSAGE_MAX_BYTES));
+    tungstenite::client::client_with_config(
+        format!("ws://127.0.0.1:{port}{path}"),
+        stream,
+        Some(config),
+    )
+    .map(|(socket, _)| socket)
+    .map_err(|error| error.to_string())
 }
 
 /// The port and the browser's socket path, once Chrome has written both lines.

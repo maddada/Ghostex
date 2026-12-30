@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
-use super::{limits, Inspected, PageCheck, PageCheckResult};
+use super::{limits, Inspected, PageCheck, PageCheckResult, PageCheckRun};
 use crate::{
     domain::{read_domain_rpc_params, DomainStateError},
     ghostex_cli::{
@@ -61,11 +61,17 @@ pub(crate) async fn handle_check_visual_page_http(
         Err(error) => Err(CliError::from(error)),
     };
     match outcome {
-        Ok(results) => routed_json(
-            Some(endpoint_path),
-            StatusCode::OK,
-            rpc_success(request_id, json!({ "results": results })),
-        ),
+        Ok((results, error)) => {
+            let mut data = json!({ "results": results });
+            if let Some(error) = error {
+                data["error"] = json!(error);
+            }
+            routed_json(
+                Some(endpoint_path),
+                StatusCode::OK,
+                rpc_success(request_id, data),
+            )
+        }
         Err(error) => domain_error_response(
             endpoint_path,
             request_id,
@@ -129,10 +135,10 @@ fn read_request(body: &Value) -> Result<(String, Vec<PageCheck>), DomainStateErr
     Ok((html.to_string(), checks))
 }
 
-fn run(html: &str, checks: &[PageCheck]) -> CliResult<Vec<Value>> {
+fn run(html: &str, checks: &[PageCheck]) -> CliResult<(Vec<Value>, Option<String>)> {
     let mut results = Vec::new();
     let mut total = 0;
-    super::inspect_page(html, checks, |_, inspected| {
+    let outcome = super::inspect_page(html, checks, |_, inspected| {
         let report = inspected.report.to_string().len();
         if report > REPORT_MAX_BYTES {
             return Err(CliError::Other(
@@ -149,24 +155,40 @@ fn run(html: &str, checks: &[PageCheck]) -> CliResult<Vec<Value>> {
         if total > ANSWER_MAX_BYTES && !results.is_empty() {
             return Ok(false);
         }
-        results.push(json!({ "report": inspected.report, "screenshots": screenshots }));
+        let mut entry = json!({ "report": inspected.report, "screenshots": screenshots });
+        if let Some(cut) = inspected.screenshot_cut {
+            entry["screenshotCut"] = json!(cut);
+        }
+        results.push(entry);
         Ok(true)
-    })?;
-    Ok(results)
+    });
+    match outcome {
+        Ok(()) => Ok((results, None)),
+        Err(error) if !results.is_empty() => Ok((results, Some(error.to_string()))),
+        Err(error) => Err(error),
+    }
 }
 
 /// Checks a prepared page for a `ghostex` command: gxserver runs the browser and this process
-/// writes the screenshots.
+/// writes the screenshots. Any widths finished before a failure are returned alongside the error.
 pub(super) fn check_from_cli(
     prepared_html: &str,
     checks: &[PageCheck],
     flags: &Flags,
     approved_folder: Option<&str>,
-) -> CliResult<Vec<PageCheckResult>> {
+) -> PageCheckRun {
     if cfg!(windows) {
-        return super::check_prepared_html(prepared_html, checks);
+        return super::check_prepared_html_partial(prepared_html, checks, approved_folder);
     }
-    let target = rpc::resolve_gxserver_server_target(flags, &json!({}))?;
+    let target = match rpc::resolve_gxserver_server_target(flags, &json!({})) {
+        Ok(target) => target,
+        Err(error) => {
+            return PageCheckRun {
+                results: Vec::new(),
+                error: Some(error),
+            };
+        }
+    };
     let mut flags = flags.clone();
     let limit =
         limits::TURN_TIME_LIMIT + limits::RUN_TIME_LIMIT + std::time::Duration::from_secs(15);
@@ -187,24 +209,57 @@ pub(super) fn check_from_cli(
                 })
             })
             .collect();
-        let answer = rpc::request_gxserver_rpc(
+        let answer = match rpc::request_gxserver_rpc(
             &target,
             CHECK_VISUAL_PAGE_ENDPOINT,
             &json!({ "html": prepared_html, "checks": asked }),
             &flags,
-        )?;
+        ) {
+            Ok(answer) => answer,
+            Err(error) => {
+                return PageCheckRun {
+                    results,
+                    error: Some(error),
+                };
+            }
+        };
         let answered = answer
             .get("results")
             .and_then(Value::as_array)
-            .filter(|answered| !answered.is_empty())
-            .ok_or_else(|| {
-                CliError::Other("gxserver did not answer the page check.".to_string())
-            })?;
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         for (check, result) in left.iter().zip(answered) {
-            results.push(read_result(result)?.saved(check, approved_folder)?);
+            let saved =
+                match read_result(result).and_then(|item| item.saved(check, approved_folder)) {
+                    Ok(saved) => saved,
+                    Err(error) => {
+                        return PageCheckRun {
+                            results,
+                            error: Some(error),
+                        };
+                    }
+                };
+            results.push(saved);
+        }
+        if let Some(error) = answer.get("error").and_then(Value::as_str) {
+            return PageCheckRun {
+                results,
+                error: Some(CliError::Other(error.to_string())),
+            };
+        }
+        if answered.is_empty() {
+            return PageCheckRun {
+                results,
+                error: Some(CliError::Other(
+                    "gxserver did not answer the page check.".to_string(),
+                )),
+            };
         }
     }
-    Ok(results)
+    PageCheckRun {
+        results,
+        error: None,
+    }
 }
 
 fn read_result(result: &Value) -> CliResult<Inspected> {
@@ -219,5 +274,9 @@ fn read_result(result: &Value) -> CliResult<Inspected> {
     Ok(Inspected {
         report: result.get("report").cloned().unwrap_or(Value::Null),
         screenshots,
+        screenshot_cut: result
+            .get("screenshotCut")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }

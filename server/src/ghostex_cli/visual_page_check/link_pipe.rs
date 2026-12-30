@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A message larger than this ends the link; a screenshot part is a few MB.
-const MESSAGE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// A message larger than this ends the link; dense pages at double density can reach tens of MB.
+const MESSAGE_MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 pub(super) struct Link {
     commands: PipeWriter,
