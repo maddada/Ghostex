@@ -12,7 +12,7 @@ use crate::coordinators::{
 };
 use crate::domain::DomainRepository;
 use crate::joined_chat::record::JoinedChat;
-use crate::joined_chat::{dividers, history, switch};
+use crate::joined_chat::{computer, dividers, history, switch};
 use crate::server::AppState;
 use crate::storage::GxserverDatabase;
 use ledger::{Place, State};
@@ -342,6 +342,28 @@ fn a_running_agent_keeps_the_key_here() {
     assert!(leaving::let_go(&old.state, &db, id, &there, &parcel.seal, |_| false).is_err());
     let row = ledger::known(&db, id).expect("the move");
     assert_eq!(row.state, State::Packed);
+}
+
+/// Its late failure pauses what waits here, and not what was packed already.
+#[tokio::test]
+async fn it_stays_while_it_goes_back_to_an_earlier_message() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let session = || {
+        DomainRepository::new(&old.db(), old.id())
+            .get_session(&here.0, &here.1)
+            .expect("read")
+            .expect("there")
+    };
+    let going_back = crate::session_chat_rewind::going_back(&here.0, &here.1);
+    let refused = leaving::not_movable(&old.db(), &session(), &here).expect_err("goes back");
+    assert!(refused.message.contains("earlier message"), "{refused:?}");
+    // One that began while the move waited for the turn to end.
+    let quiet = computer::quiet(&here).await.expect("quiet");
+    let still = computer::stand_still(&old.state, &here, &session(), quiet).await;
+    assert!(still.is_err(), "its agent was stopped");
+    drop(going_back);
+    leaving::not_movable(&old.db(), &session(), &here).expect("movable");
 }
 
 #[test]
@@ -787,7 +809,9 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     };
     let here = old.with_coordinator();
     let gives = |key: &Key, text: &str, ago: i64| {
-        handed_over::note(&row(&old, key), [text; 3], &[], now_ms() - ago);
+        let by = handed_over::Handing::begin();
+        handed_over::note(&by, &row(&old, key), [text; 3], &[], now_ms() - ago);
+        by
     };
 
     // Not what is long over, what waits anyway, a command, or a send that failed.
@@ -797,18 +821,20 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     gives(&here, &waiting[0], 2_000);
     gives(&here, "/compact", 2_000);
     gives(&here, "Order the glass", 2_000);
-    gives(&here, "Never got there", 0);
-    handed_over::forget(&here, now_ms() - 1_000);
+    // One that began later went through before the other failed.
+    let failed = gives(&here, "Never got there", 1_000);
+    gives(&here, "Paint the door", 500);
+    handed_over::forget(&here, &failed);
     assert!(
         back(&old, &here, false).is_err(),
         "its agent may still write"
     );
     assert!(marked(&old, &here).is_empty());
     back(&old, &here, true).expect("back");
-    assert_eq!(marked(&old, &here), ["Order the glass"]);
-    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+    assert_eq!(marked(&old, &here), ["Order the glass", "Paint the door"]);
+    assert_eq!(old.queued(&here).len(), waiting.len() + 2);
     back(&old, &here, true).expect("back");
-    assert_eq!(old.queued(&here).len(), waiting.len() + 1);
+    assert_eq!(old.queued(&here).len(), waiting.len() + 2);
 
     // An agent that works, waits for the user or was stopped can hold one from long before. What
     // went to an earlier conversation isn't looked for in this one.
@@ -842,7 +868,7 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
     let secret = old.let_go(&parcel, &on).expect("the key");
     new.open(&parcel, &secret).expect("open");
     let there = key(&on);
-    assert_eq!(marked(&new, &there), ["Order the glass"]);
+    assert_eq!(marked(&new, &there), ["Order the glass", "Paint the door"]);
     let queue = crate::session_chat_queue::read_snapshot(&new.db(), &there.0, &there.1);
     let next = queue.expect("queue").deliverable_head().cloned();
     assert_eq!(next.expect("next").text, waiting[0]);

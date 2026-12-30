@@ -42,6 +42,12 @@ mod step;
 
 pub(crate) use latest::rewind_last_message_for_input_rejected;
 pub(crate) use native::{go_back_to, rewind_in_flight};
+/// A chat that is going back, until the answer is dropped.
+#[cfg(test)]
+pub(crate) fn going_back(project_id: &str, session_id: &str) -> impl Sized {
+    RewindInFlightGuard::claim(project_id, session_id).expect("nothing goes back there yet")
+}
+
 pub(crate) use step::{stopped_at, went_on_since, StoppedPart};
 
 #[cfg(test)]

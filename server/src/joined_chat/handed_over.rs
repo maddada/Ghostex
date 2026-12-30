@@ -10,6 +10,7 @@
 //! The list is in memory only: a restart of gxserver during the turn is not covered.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use ghostex_gx_chat_core::session::appended_notes::without_added_notes;
@@ -40,6 +41,18 @@ struct Handed {
     images: Vec<String>,
     at_ms: i64,
     went_to: Conversation,
+    by: u64,
+}
+
+/// One send to an agent. When it fails, only what it noted itself is forgotten: another one that
+/// began later can have gone through before it.
+pub(crate) struct Handing(u64);
+
+impl Handing {
+    pub(crate) fn begin() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 /// Which agent of the chat, in which of its conversations: `/clear` and a change of the agent leave
@@ -75,7 +88,7 @@ fn all() -> MutexGuard<'static, HashMap<Key, Vec<Handed>>> {
 
 /// The agent of this chat is being handed a message: as written, with its pills written out, and as
 /// the agent gets it.
-pub(crate) fn note(session: &Value, words: [&str; 3], images: &[String], at_ms: i64) {
+pub(crate) fn note(by: &Handing, session: &Value, words: [&str; 3], images: &[String], at_ms: i64) {
     if words.into_iter().any(runs_itself) {
         return;
     }
@@ -94,6 +107,7 @@ pub(crate) fn note(session: &Value, words: [&str; 3], images: &[String], at_ms: 
         images: images.to_vec(),
         at_ms,
         went_to: Conversation::of(session),
+        by: by.0,
     });
     if handed.len() > KEPT {
         handed.remove(0);
@@ -109,10 +123,10 @@ fn runs_itself(text: &str) -> bool {
             .is_some_and(|name| !name.contains('/'))
 }
 
-/// The messages handed over since `since_ms` never got there: whoever sent them has them still.
-pub(crate) fn forget(key: &Key, since_ms: i64) {
+/// The message of this send never got there: whoever sent it has it still.
+pub(crate) fn forget(key: &Key, by: &Handing) {
     if let Some(handed) = all().get_mut(key) {
-        handed.retain(|one| one.at_ms < since_ms);
+        handed.retain(|one| one.by != by.0);
     }
 }
 
