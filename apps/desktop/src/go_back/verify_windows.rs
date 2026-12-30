@@ -13,18 +13,19 @@ use sha2::{Digest as _, Sha256};
 /// Hard upper bound for a Ghostex Windows full `.nupkg` (real packages are ~120–200 MB).
 pub(crate) const MAX_NUPKG_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-/// Publisher subject substring checked alongside Authenticode `Status == Valid` and timestamp.
-pub(crate) const WINDOWS_PUBLISHER_NAME: &str = "Open Source Developer, Mohamad Yahia Youssef";
+/// Exact Common Name (`CN=`) of Ghostex's Certum code-signing certificate (`docs/code-signing.md`),
+/// checked alongside Authenticode `Status == Valid` and a valid RFC 3161 timestamp.
+pub(crate) const WINDOWS_PUBLISHER_CN: &str = "Open Source Developer Mohamad Yahia Youssef";
 
-/// Critical binaries inside `lib/app/` that must all carry Valid, timestamped Authenticode
-/// signatures before swapping (matches `tooling/release-gpui/certum-verify-package.ps1`).
+/// Core binaries inside `lib/app/` that must exist in the verified set (in addition, every `.exe`,
+/// `.dll`, and `.node` outside `code-server/` is Authenticode-verified, matching
+/// `tooling/release-gpui/certum-verify-package.ps1`).
 pub(crate) const WINDOWS_REQUIRED_SIGNED_BINARIES: &[&str] = &[
     "Ghostex.exe",
     "ghostex-gpui-runtime.exe",
     "ghostex-gpui-cef-helper.exe",
     "resources/native/gxserver.exe",
     "resources/native/wmx.exe",
-    "resources/native/ghostex-tray.exe",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -262,19 +262,29 @@ pub(crate) fn parse_policy(json_text: &str) -> Option<GoBackPolicy> {
     })
 }
 
-/// Merges a base (compiled-in) policy with an extra (cached or live) policy. The stricter
-/// (higher) `noGoBackBelow` always wins, and `withdrawn_versions` is the union.
-pub(crate) fn merge_policies(base: &GoBackPolicy, extra: &GoBackPolicy) -> GoBackPolicy {
-    let no_go_back_below = match (&base.no_go_back_below, &extra.no_go_back_below) {
+/// Merges a base (compiled-in) policy with an extra (cached or live) policy for `current_version`.
+/// The stricter (higher) `noGoBackBelow` wins ONLY when it is not newer than `current_version`
+/// (a later release raising `noGoBackBelow` on `main` for its own future schema must never lock
+/// older clients out of downgrading). `withdrawn_versions` is always the union.
+pub(crate) fn merge_policies(
+    base: &GoBackPolicy,
+    extra: &GoBackPolicy,
+    current_version: &str,
+) -> GoBackPolicy {
+    let extra_floor = extra
+        .no_go_back_below
+        .as_deref()
+        .filter(|floor| !older(current_version, floor));
+    let no_go_back_below = match (base.no_go_back_below.as_deref(), extra_floor) {
         (Some(a), Some(b)) => {
             if older(a, b) {
-                Some(b.clone())
+                Some(b.to_string())
             } else {
-                Some(a.clone())
+                Some(a.to_string())
             }
         }
-        (Some(a), None) => Some(a.clone()),
-        (None, Some(b)) => Some(b.clone()),
+        (Some(a), None) => Some(a.to_string()),
+        (None, Some(b)) => Some(b.to_string()),
         (None, None) => None,
     };
     let mut withdrawn_versions = base.withdrawn_versions.clone();
@@ -322,6 +332,7 @@ pub(crate) fn load_release_index() -> LoadedReleaseIndex {
             no_go_back_below: cached.no_go_back_below.clone(),
             withdrawn_versions: cached.withdrawn_versions.iter().cloned().collect(),
         },
+        super::THIS_VERSION,
     );
 
     let live_appcast = fetch_text(APPCAST_URL, Duration::from_secs(15), FEED_MAX_BYTES).ok();
@@ -337,7 +348,7 @@ pub(crate) fn load_release_index() -> LoadedReleaseIndex {
         .map(parse_appcast_releases)
         .filter(|list| !list.is_empty());
     if let Some(live_policy) = live_policy_text.as_deref().and_then(parse_policy) {
-        policy = merge_policies(&policy, &live_policy);
+        policy = merge_policies(&policy, &live_policy, super::THIS_VERSION);
     }
 
     let offline = live_releases.is_none();
@@ -671,20 +682,31 @@ mod tests {
     }
 
     #[test]
-    fn policy_merge_keeps_stricter_floor_and_unions_withdrawn() {
+    fn policy_merge_keeps_stricter_applicable_floor_ignores_future_floor_and_unions_withdrawn() {
         let base =
             parse_policy(r#"{"noGoBackBelow":"14.3.0","withdrawnVersions":["15.0.0"]}"#).unwrap();
         let weaker =
             parse_policy(r#"{"noGoBackBelow":"14.1.0","withdrawnVersions":["15.0.1"]}"#).unwrap();
-        let merged = merge_policies(&base, &weaker);
+        let merged = merge_policies(&base, &weaker, "15.1.0");
         assert_eq!(merged.no_go_back_below.as_deref(), Some("14.3.0"));
         assert!(merged.withdrawn_versions.contains("15.0.0"));
         assert!(merged.withdrawn_versions.contains("15.0.1"));
 
         let stricter = parse_policy(r#"{"noGoBackBelow":"15.0.2"}"#).unwrap();
         assert_eq!(
-            merge_policies(&base, &stricter).no_go_back_below.as_deref(),
+            merge_policies(&base, &stricter, "15.1.0")
+                .no_go_back_below
+                .as_deref(),
             Some("15.0.2")
         );
+
+        // A future release raising noGoBackBelow on main (e.g. 15.3.0) must not block 15.1.0,
+        // while any newly withdrawn version in that policy still takes effect.
+        let future =
+            parse_policy(r#"{"noGoBackBelow":"15.3.0","withdrawnVersions":["15.0.1"]}"#).unwrap();
+        let merged_future = merge_policies(&base, &future, "15.1.0");
+        assert_eq!(merged_future.no_go_back_below.as_deref(), Some("14.3.0"));
+        assert!(merged_future.withdrawn_versions.contains("15.0.0"));
+        assert!(merged_future.withdrawn_versions.contains("15.0.1"));
     }
 }

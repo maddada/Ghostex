@@ -4,6 +4,8 @@
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -20,8 +22,17 @@ use super::{THIS_VERSION, note_going_back, parse_plain_version, release_page, sw
 
 const APPIMAGE_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const AUR_PACKAGE: &str = "ghostex-bin";
+const APPIMAGE_INSTALL_STAMP: &str = ".ghostex-appimage";
 
+static INSTALL_KIND: OnceLock<InstallKind> = OnceLock::new();
+
+/// Cached Linux install kind so main-thread callers of `downgrade_support()` never run
+/// `rpm -q` / `pacman -Q` repeatedly; the install method cannot change while Ghostex runs.
 pub(crate) fn detect_install_kind() -> InstallKind {
+    *INSTALL_KIND.get_or_init(detect_install_kind_uncached)
+}
+
+fn detect_install_kind_uncached() -> InstallKind {
     if cfg!(feature = "local-start") {
         return InstallKind::DevBuild;
     }
@@ -242,16 +253,121 @@ pub(crate) fn resolve_version_plan(
     }
 }
 
+/// Verifies a locally kept Linux AppImage copy matches `target_version` before backing up data.
+pub(crate) fn verify_kept_swap_ready(
+    kept_dir: &Path,
+    target_version: &str,
+) -> Result<(), DowngradeError> {
+    let stamp_path = kept_dir.join(APPIMAGE_INSTALL_STAMP);
+    let stamp =
+        fs::read_to_string(&stamp_path).map_err(|_| DowngradeError::VerificationFailed {
+            detail: "Kept Linux version is missing its .ghostex-appimage stamp.".to_string(),
+        })?;
+    if !appimage_stamp_matches_version(&stamp, target_version) {
+        return Err(DowngradeError::VerificationFailed {
+            detail: format!(
+                "Kept Linux AppImage stamp '{}' does not match chosen version '{target_version}'.",
+                stamp.trim()
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// Returns `true` if a `.ghostex-appimage` payload stamp (`<ver>-<16-hex-digest>`) matches
+/// `expected_version`.
+pub(crate) fn appimage_stamp_matches_version(stamp: &str, expected_version: &str) -> bool {
+    let trimmed = stamp.trim();
+    let Some((ver, digest)) = trimmed.split_once('-') else {
+        return false;
+    };
+    ver == expected_version
+        && !digest.is_empty()
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Verifies that an ALREADY OpenPGP-signature-verified AppImage actually contains `expected_version`
+/// (rejecting a signed copy of a different or withdrawn release served at the wrong URL).
+/// Uses `--appimage-extract .ghostex-appimage` (no FUSE required, does not execute `AppRun`).
+pub(crate) fn verify_signed_appimage_version(
+    verified_appimage: &Path,
+    work_parent: &Path,
+    expected_version: &str,
+) -> Result<(), DowngradeError> {
+    let extract_dir = work_parent.join(format!(".verify-version-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&extract_dir);
+    fs::create_dir_all(&extract_dir).map_err(|error| DowngradeError::VerificationFailed {
+        detail: format!("Could not create version check folder: {error}"),
+    })?;
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(extract_dir.clone());
+
+    let output = Command::new(verified_appimage)
+        .args(["--appimage-extract", APPIMAGE_INSTALL_STAMP])
+        .current_dir(&extract_dir)
+        .output()
+        .map_err(|error| DowngradeError::VerificationFailed {
+            detail: format!("Could not inspect downloaded AppImage version: {error}"),
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(DowngradeError::VerificationFailed {
+            detail: if stderr.is_empty() {
+                "Could not extract version stamp from downloaded AppImage.".to_string()
+            } else {
+                format!("Could not extract version stamp from downloaded AppImage: {stderr}")
+            },
+        });
+    }
+    let stamp_path = extract_dir
+        .join("squashfs-root")
+        .join(APPIMAGE_INSTALL_STAMP);
+    let meta =
+        fs::symlink_metadata(&stamp_path).map_err(|_| DowngradeError::VerificationFailed {
+            detail: "Downloaded AppImage does not contain a .ghostex-appimage version stamp."
+                .to_string(),
+        })?;
+    if !meta.file_type().is_file() {
+        return Err(DowngradeError::VerificationFailed {
+            detail: "Downloaded AppImage version stamp is not a regular file.".to_string(),
+        });
+    }
+    let stamp =
+        fs::read_to_string(&stamp_path).map_err(|error| DowngradeError::VerificationFailed {
+            detail: format!("Could not read downloaded AppImage version stamp: {error}"),
+        })?;
+    if !appimage_stamp_matches_version(&stamp, expected_version) {
+        return Err(DowngradeError::VerificationFailed {
+            detail: format!(
+                "Downloaded AppImage stamp '{}' does not match chosen version '{expected_version}'.",
+                stamp.trim()
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Runs a Linux downgrade for `version` (either downloaded AppImage or system package command).
 pub(crate) fn run_download_or_package(
     install_kind: InstallKind,
     version: &str,
     cancel: &AtomicBool,
     events: &Sender<DowngradeEvent>,
-) -> Result<(), DowngradeError> {
+) -> Result<bool, DowngradeError> {
     match install_kind {
-        InstallKind::LinuxAppImage => run_appimage_download(version, cancel, events),
-        InstallKind::LinuxPackage(manager) => run_package_command(manager, version, cancel, events),
+        InstallKind::LinuxAppImage => {
+            run_appimage_download(version, cancel, events)?;
+            Ok(true)
+        }
+        InstallKind::LinuxPackage(manager) => {
+            run_package_command(manager, version, cancel, events)?;
+            Ok(false)
+        }
         InstallKind::LinuxManual => Err(DowngradeError::NotReleaseInstall),
         _ => Err(DowngradeError::NotReleaseInstall),
     }
@@ -366,11 +482,15 @@ fn run_appimage_download(
             crate::appimage_signature::GHOSTEX_SIGNING_FINGERPRINT,
         )
         .map_err(|detail| DowngradeError::VerificationFailed { detail })?;
+        drop(image);
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o755)).map_err(|error| {
             DowngradeError::SwapLaunchFailed {
                 detail: format!("Could not mark downloaded AppImage executable: {error}"),
             }
         })?;
+        // Only after the OpenPGP signature verified against Ghostex's release key, prove the
+        // image carries the exact version the user chose (not another signed release).
+        verify_signed_appimage_version(&partial, &directory, version)?;
         fs::rename(&partial, &finished).map_err(|error| DowngradeError::SwapLaunchFailed {
             detail: format!("Could not finalize downloaded AppImage: {error}"),
         })?;
@@ -398,8 +518,10 @@ fn run_appimage_download(
         return Err(DowngradeError::Cancelled);
     }
 
-    // Point of no return: release lock so the swap script can acquire it, mark skip, spawn swap.
+    // Point of no return: sleep incompatible Native chats (if target < 15.1), release lock so
+    // the swap script can acquire it, mark skip, spawn swap.
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    super::downgrade::sleep_running_native_chats_best_effort(version);
     drop(lock);
     swap::start_appimage_downgrade(version, &finished).map_err(|detail| {
         let _ = fs::remove_file(&finished);
@@ -429,6 +551,7 @@ fn run_package_command(
         return Err(DowngradeError::Cancelled);
     }
     let _ = events.send(DowngradeEvent::Stage(DowngradeStage::PreparingInstall));
+    super::downgrade::sleep_running_native_chats_best_effort(version);
     note_going_back(version);
     let run_in_terminal_id = gxserver_reachable().then(|| "linuxGoBack".to_string());
     let _ = events.send(DowngradeEvent::ReadyForPackageCommand {
@@ -549,4 +672,48 @@ fn gxserver_reachable() -> bool {
         Duration::from_millis(500),
     )
     .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appimage_stamp_matches_exact_version_and_rejects_other_versions() {
+        assert!(appimage_stamp_matches_version(
+            "15.0.2-31b9333461de676d\n",
+            "15.0.2"
+        ));
+        assert!(appimage_stamp_matches_version(
+            "14.3.0-4df76e7fc1e1d40a",
+            "14.3.0"
+        ));
+        assert!(!appimage_stamp_matches_version(
+            "15.0.0-abcdef0123456789",
+            "15.0.2"
+        ));
+        assert!(!appimage_stamp_matches_version("15.0.2", "15.0.2"));
+        assert!(!appimage_stamp_matches_version("15.0.2-nothex!", "15.0.2"));
+    }
+
+    #[test]
+    #[ignore]
+    fn real_appimage_verifies_signature_and_embedded_version() {
+        let path = PathBuf::from(
+            std::env::var("GHOSTEX_VERIFY_APPIMAGE").expect("GHOSTEX_VERIFY_APPIMAGE"),
+        );
+        let expected = std::env::var("GHOSTEX_VERIFY_VERSION").expect("GHOSTEX_VERIFY_VERSION");
+        let mut image = File::open(&path).unwrap();
+        crate::appimage_signature::verify_appimage(
+            &mut image,
+            crate::appimage_signature::GHOSTEX_SIGNING_PUBLIC_KEY,
+            crate::appimage_signature::GHOSTEX_SIGNING_FINGERPRINT,
+        )
+        .unwrap();
+        let work = std::env::temp_dir().join(format!("ghostex-ai-ver-{}", std::process::id()));
+        let _ = fs::create_dir_all(&work);
+        verify_signed_appimage_version(&path, &work, &expected).unwrap();
+        assert!(verify_signed_appimage_version(&path, &work, "15.0.0").is_err());
+        let _ = fs::remove_dir_all(&work);
+    }
 }
