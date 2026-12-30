@@ -16,6 +16,8 @@ use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLES};
 
 /// The address of the window that had the keyboard before the card.
 static BEFORE: Mutex<Option<String>> = Mutex::new(None);
+/// The same for an area picture, which can open over the card.
+static BEFORE_AREA: Mutex<Option<String>> = Mutex::new(None);
 /// The last request is the one that counts.
 static REQUESTS: AtomicU64 = AtomicU64::new(0);
 /// A card that just opened is on the screen a moment later.
@@ -45,7 +47,8 @@ fn takes_no_typing(title: &str) -> bool {
     TITLES.contains(&title) || title.starts_with(BUTTON_TITLE)
 }
 
-/// The address of the window used last of those that take typing, on a workspace that is shown.
+/// The address of the window used last of those that take typing, on a workspace that is shown, a
+/// scratchpad too.
 fn last_used(directory: &PathBuf) -> Option<String> {
     let read = |what: &str| -> Option<Value> {
         serde_json::from_str(&send_request(directory, what).ok()?).ok()
@@ -54,7 +57,9 @@ fn last_used(directory: &PathBuf) -> Option<String> {
     let shown: Vec<_> = monitors
         .as_array()?
         .iter()
-        .map(|monitor| &monitor["activeWorkspace"]["id"])
+        .flat_map(|monitor| {
+            ["activeWorkspace", "specialWorkspace"].map(|kind| &monitor[kind]["id"])
+        })
         .collect();
     clients
         .as_array()?
@@ -98,6 +103,8 @@ pub(crate) fn take(once: bool) {
             request,
             CARD_TITLE,
             if once { 1 } else { TRIES },
+            &BEFORE,
+            |title| !takes_no_typing(title),
         );
     });
 }
@@ -105,20 +112,30 @@ pub(crate) fn take(once: bool) {
 /// Gives the window of an area picture the keyboard, and the mouse that rests over it.
 pub(crate) fn take_for_area(title: String) {
     start(move |directory, request| {
-        take_for(&directory, request, &title, TRIES);
+        // Hey Ghostex's card can be typed in, so it is one to go back to.
+        let typed_in = |title: &str| title == CARD_TITLE || !takes_no_typing(title);
+        take_for(&directory, request, &title, TRIES, &BEFORE_AREA, typed_in);
         look_under_mouse(&directory, request);
     });
 }
 
-fn take_for(directory: &PathBuf, request: u64, title: &str, tries: u32) {
+/// Gives the window `title` the keyboard and keeps in `before` which one had it, of those `typed_in`.
+fn take_for(
+    directory: &PathBuf,
+    request: u64,
+    title: &str,
+    tries: u32,
+    before: &Mutex<Option<String>>,
+    typed_in: impl Fn(&str) -> bool,
+) {
     for _ in 0..tries {
         let front = active(directory);
         if !is_last(request) || matches!(&front, Some((front, _)) if front == title) {
             return;
         }
         // A click on one of the pen's pictures of the screens gave it to that.
-        if let Some((_, address)) = front.filter(|(title, _)| !takes_no_typing(title))
-            && let Ok(mut before) = BEFORE.lock()
+        if let Some((_, address)) = front.filter(|(title, _)| typed_in(title))
+            && let Ok(mut before) = before.lock()
         {
             *before = Some(address);
         }
@@ -178,7 +195,7 @@ pub(crate) fn give_back_after_area() {
         if !is_last(request) {
             return;
         }
-        let before = BEFORE.lock().ok().and_then(|mut before| before.take());
+        let before = BEFORE_AREA.lock().ok().and_then(|mut before| before.take());
         if let Some(address) = before {
             focus(&directory, &format!("address:{address}"));
         }
