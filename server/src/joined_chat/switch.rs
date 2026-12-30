@@ -177,7 +177,7 @@ async fn has_no_conversation(state: &Arc<AppState>, params: &Map<String, Value>)
 }
 
 /// Why this chat keeps its agent.
-fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
+pub(crate) fn keeps_its_agent(db: &Connection, session: &Value) -> Option<&'static str> {
     if session.get("kind").and_then(Value::as_str) != Some("agent") {
         Some("Only an agent's chat can change its agent.")
     } else if crate::agentbox::is_agentbox_session(session)
@@ -240,7 +240,7 @@ struct Plan {
     running: bool,
 }
 
-pub(super) fn open(state: &AppState) -> Result<GxserverDatabase, DomainStateError> {
+pub(crate) fn open(state: &AppState) -> Result<GxserverDatabase, DomainStateError> {
     open_gxserver_database(&state.paths)
         .map_err(|error| DomainStateError::corrupt_state(error.to_string()))
 }
@@ -686,7 +686,7 @@ fn write_row(
     )
 }
 
-pub(super) async fn lifecycle(
+pub(crate) async fn lifecycle(
     state: &Arc<AppState>,
     path: &str,
     project_id: &str,
@@ -700,7 +700,7 @@ pub(super) async fn lifecycle(
     .await
 }
 
-pub(super) async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainStateError> + Send + 'static,
 ) -> Result<T, DomainStateError> {
     tokio::task::spawn_blocking(work)

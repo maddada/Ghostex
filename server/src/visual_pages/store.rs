@@ -347,6 +347,14 @@ pub(super) fn write_moved_page(
         }
         write_record(gxserver_state_dir, id, &record)?;
         super::gone::forget(gxserver_state_dir, id);
+        // Windows syncs only a file that is open for writing.
+        let mut open = fs::File::options();
+        for path in [html_path, record_path(gxserver_state_dir, id)] {
+            open.write(true).open(path)?.sync_all()?;
+        }
+        // And their names, which Windows keeps safe by itself.
+        #[cfg(not(windows))]
+        fs::File::open(&dir)?.sync_all()?;
     }
     if let Some(req_ms) = change_request_ms {
         super::user_actions::note_active_change_request(gxserver_state_dir, id, req_ms);
