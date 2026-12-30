@@ -92,6 +92,8 @@ impl Ledger {
         let Ok(boundary) = boundary_fingerprint(&self.path, offset) else {
             return;
         };
+        let mut notified: Vec<_> = self.notified.iter().cloned().collect();
+        notified.sort();
         let saved = SavedLedger {
             format: SAVED_LEDGER_FORMAT,
             path: self.path.clone(),
@@ -103,7 +105,7 @@ impl Ledger {
             answered: self.answered.clone(),
             answers_at: self.answers_at.clone(),
             turns: self.turns,
-            notified: self.notified.iter().cloned().collect(),
+            notified,
             entries: self.entries.clone(),
         };
         let Ok(bytes) = serde_json::to_vec(&saved) else {

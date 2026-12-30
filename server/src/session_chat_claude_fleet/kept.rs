@@ -21,7 +21,8 @@ use crate::transcript_incremental::{file_number, forget_unused_files, Transcript
 
 /// Raise it when `read_parent_record` keeps something else from a transcript than before, or when
 /// `Parent` or a type in it changes: what was kept the old way is then read again. The test
-/// `what_is_kept_keeps_its_format` fails when a kept file looks different under the same number.
+/// `what_is_kept_keeps_its_format` fails when a kept file looks different under the same number, but
+/// it sees only the records of its example chat.
 const FORMAT: u32 = 1;
 const EVERY: Duration = Duration::from_secs(60);
 const UNUSED_FOR: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -55,6 +56,13 @@ pub(super) fn folder() -> Option<PathBuf> {
             .app_cache_dir
             .join("claude-fleet")
     })
+}
+
+/// When a file read at a start counts as written: up to a minute ago, another time for each chat,
+/// so the running chats aren't all written again in the same second.
+fn spread(transcript: &Path) -> Option<Instant> {
+    let digest = Sha256::digest(transcript.as_os_str().as_encoded_bytes());
+    Instant::now().checked_sub(EVERY * u32::from(digest[0]) / 256)
 }
 
 fn file_for(folder: &Path, transcript: &Path) -> PathBuf {
@@ -133,7 +141,7 @@ pub(super) fn restore(
         kept: Written {
             consumed_to: kept.consumed_to,
             applied_starts: kept.applied_starts.clone(),
-            at: Some(Instant::now()),
+            at: spread(transcript),
         },
         applied_starts: kept.applied_starts,
         parent: Arc::new(kept.parent),
@@ -374,6 +382,13 @@ mod tests {
             &entry.applied_starts[2..],
             i64::MAX,
         );
+        // Left out of the file while empty, so the example has to have them.
+        let child = Arc::make_mut(&mut entry.parent)
+            .children
+            .get_mut("a1")
+            .unwrap();
+        child.model.model = Some("claude-opus-5-6".to_string());
+        child.model.effort = Some("high".to_string());
         save(Some(&folder), &path, &mut entry);
         let bytes = fs::read(file_for(&folder, &path)).unwrap();
         let mut kept: Value = serde_json::from_slice(&bytes).unwrap();

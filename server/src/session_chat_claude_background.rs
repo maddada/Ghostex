@@ -4,7 +4,7 @@
 //! CDXC:AgentScreenDetection 2026-10-11 SEE-ALSO:
 //! packages/gx-chat-core/src/extras/background_tasks.rs words the rows; apps/desktop/src/app/native_chat/working_strip.rs and apps/mobile/app/src/chat/native/cards/WorkingStrip.tsx draw them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -40,7 +40,7 @@ pub(crate) struct ClaudeBackgroundLaunches {
     /// Tasks started and not yet ended, by Claude's task id.
     running: HashMap<String, Launch>,
     /// TaskStop calls waiting for their result, by tool-use id.
-    stops: HashSet<String>,
+    stops: BTreeSet<String>,
 }
 
 fn kept_kind<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Kind, D::Error> {

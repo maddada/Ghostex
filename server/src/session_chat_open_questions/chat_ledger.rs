@@ -179,6 +179,8 @@ fn text_of(message: &SessionChatMessage) -> String {
 }
 
 impl Ledger {
+    /// Keeping something else or a new kind of message: raise `SAVED_LEDGER_FORMAT` in
+    /// saved_ledger.rs. Its test sees only the messages of its example chat.
     pub(crate) fn observe(&mut self, messages: Vec<SessionChatMessage>) {
         for message in messages.into_iter().filter(|message| !message.queued) {
             match message.role {

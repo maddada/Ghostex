@@ -282,6 +282,8 @@ fn teammate_messages(parent: &mut Parent, record: &Value, at: i64) {
     }
 }
 
+/// Keeping something else or a new kind of record: raise `FORMAT` in session_chat_claude_fleet/kept.rs.
+/// Its test sees only the records of its example chat.
 fn read_parent_record(parent: &mut Parent, record: &Value) {
     let Some(at) = timestamp(record) else {
         return;
@@ -469,6 +471,7 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
 /// `ClaudeBackgroundLaunches::observe` can inspect. Lines without any of these markers cannot
 /// change `Parent` (and any pending process starts are applied on the next matching record or
 /// at `i64::MAX` after the loop), so giant `Read`/`Grep`/`progress` rows skip `serde_json`.
+/// A new marker also needs a higher `FORMAT` in session_chat_claude_fleet/kept.rs.
 fn parent_line_may_be_relevant(line: &[u8], has_pending_background: bool) -> bool {
     let text = String::from_utf8_lossy(line);
     const MARKERS: &[&str] = &[
