@@ -1458,7 +1458,14 @@ async fn app_item(state: &AppState) -> Value {
     } else if available {
         // Short enough for two lines of Settings > Updates' card (the remote tile audit, finding 9:
         // the longer note ended "your agents keep runni…").
-        Some("Restarts Ghostex once; agents keep running.".to_string())
+        // In native Windows they run from the folder the update replaces
+        // (apps/desktop/src/app/updates/ends_sessions.rs).
+        let note = if cfg!(windows) {
+            "Restarts Ghostex once; running terminals and agents end."
+        } else {
+            "Restarts Ghostex once; agents keep running."
+        };
+        Some(note.to_string())
     } else {
         None
     };

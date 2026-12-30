@@ -1,4 +1,5 @@
-//! Preview of the native Ghostex Update dialog. States: `ready`, `portable`,
+//! Preview of the native Ghostex Update dialog. States: `ready`, `ready-ends` and `ready-ends-one`
+//! (Windows, where the update ends what runs), `portable`,
 //! `nonotes`, `notify` (a Linux tarball: the download page only), `notify-command` (a Linux
 //! package: its update command with Copy command, and Release page); the default shows an available update with real release notes
 //! read from the repository CHANGELOG.
@@ -21,7 +22,7 @@ fn demo_release_notes() -> String {
 
 pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = match demo.state.as_str() {
-        "ready" | "portable" => UpdateAvailableState::Ready,
+        "ready" | "ready-ends" | "ready-ends-one" | "portable" => UpdateAvailableState::Ready,
         "notify" | "notify-command" => UpdateAvailableState::Notify,
         _ => UpdateAvailableState::Available,
     };
@@ -44,6 +45,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             demo_release_notes()
         },
         portable: demo.state == "portable",
+        ends_sessions: match demo.state.as_str() {
+            "ready-ends-one" => 1,
+            "ready-ends" => 4,
+            _ => 0,
+        },
         linux_command: (demo.state == "notify-command").then(|| {
             "yay -S --noconfirm --answerclean All --answerdiff None --answeredit None ghostex-bin && /opt/ghostex/gxserver/bin/ghostex app-update restart".to_string()
         }),

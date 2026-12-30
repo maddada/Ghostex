@@ -163,6 +163,13 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
             }
             _ if available.is_some() && !supported => text(status, "unsupportedReason")
                 .map(|reason| format!("{} is out. {reason}", available.unwrap_or_default())),
+            // updates/ends_sessions.rs
+            _ if available.is_some() && text(status, "platform") == Some("windows") => {
+                Some(format!(
+                    "Ghostex {} is available. Updating ends the terminals and agents running there.",
+                    available.unwrap_or_default()
+                ))
+            }
             _ if available.is_some() => Some(format!(
                 "Ghostex {} is available",
                 available.unwrap_or_default()
@@ -193,6 +200,7 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
         "action": action,
         "busy": update.busy || in_progress,
         "progress": progress,
+        "endsSessions": text(status, "platform") == Some("windows"),
         "autoUpdate": supported.then(|| status.get("autoUpdate").and_then(Value::as_bool).unwrap_or(false)),
         "updateAvailable": available.is_some() && supported && !in_progress,
     })

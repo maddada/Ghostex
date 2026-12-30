@@ -551,6 +551,7 @@ impl GhostexGpuiApp {
             "notesMarkdown": update.notes_markdown(),
             "portable": portable,
             "state": if ready { "ready" } else { "available" },
+            "endsSessions": self.sessions_app_update_ends(),
             "type": "open",
             "version": update.version(),
         });

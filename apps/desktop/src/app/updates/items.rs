@@ -160,7 +160,14 @@ impl GhostexGpuiApp {
                 } else if available {
                     item.insert(
                         "note".into(),
-                        json!("Restarts Ghostex there; its agents keep running."),
+                        // Its gxserver's own system: in WSL the sessions run inside Linux
+                        // (ends_sessions.rs).
+                        json!(match text(status, "platform").as_deref() {
+                            Some("windows") => {
+                                "Restarts Ghostex there; its running terminals and agents end."
+                            }
+                            _ => "Restarts Ghostex there; its agents keep running.",
+                        }),
                     );
                 }
                 let supported = status["supported"] == true;

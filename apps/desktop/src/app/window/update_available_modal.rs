@@ -26,6 +26,10 @@ const TITLE_READY: &str = "Ghostex is ready to update";
 const TITLE_AVAILABLE: &str = "A Ghostex update is available";
 const FALLBACK_NOTES: &str = "This update includes improvements and fixes for Ghostex.";
 const PORTABLE_NOTE: &str = "This portable copy will be updated in place and remain portable.";
+const ENDS_ONE_SESSION: &str = "1 terminal or agent is running on this computer. The update ends it. Your chats, projects and settings stay.";
+const ENDS_SESSIONS: &str = "{count} terminals and agents are running on this computer. The update ends them. Your chats, projects and settings stay.";
+/// The line's height in the body: two lines at 13/19.5 in the notes' width.
+const ENDS_SESSIONS_HEIGHT: f32 = 12.0 + 19.5 * 2.0;
 const LATER: &str = "Later";
 const CANCEL: &str = "Cancel";
 const RESTART_AND_UPDATE: &str = "Restart and update";
@@ -117,6 +121,8 @@ pub(crate) struct UpdateAvailableModalConfig {
     pub(crate) state: UpdateAvailableState,
     pub(crate) notes_markdown: String,
     pub(crate) portable: bool,
+    /// How many terminals and agents run now and end with the update (app/updates/ends_sessions.rs).
+    pub(crate) ends_sessions: usize,
     /// Linux packages: the command that updates this install, shown with Copy command (gxserver's `linuxUpdate.command`).
     pub(crate) linux_command: Option<String>,
     /// Run in terminal's id for that command, when this computer's gxserver offers it.
@@ -351,6 +357,7 @@ pub(crate) struct GpuiUpdateAvailableModalWindow {
     version: String,
     state: UpdateAvailableState,
     portable: bool,
+    ends_sessions: usize,
     linux_command: Option<String>,
     linux_run_in_terminal: Option<String>,
     /// Copy command was pressed: its label says Copied.
@@ -383,6 +390,7 @@ impl GpuiUpdateAvailableModalWindow {
             version: config.version,
             state: config.state,
             portable: config.portable,
+            ends_sessions: config.ends_sessions,
             linux_command: config
                 .linux_command
                 .filter(|_| config.state == UpdateAvailableState::Notify),
@@ -802,6 +810,10 @@ impl GpuiUpdateAvailableModalWindow {
     fn render_body(&self, window: &Window) -> AnyElement {
         let p = self.palette;
         let portable_height = if self.portable { 12.0 + 19.5 } else { 0.0 };
+        let ends_sessions_height = match self.ends_sessions {
+            0 => 0.0,
+            _ => ENDS_SESSIONS_HEIGHT,
+        };
         let command_height = self.linux_command.as_deref().map_or(0.0, |command| {
             // The body is the window less the shell's side padding, the box less its own.
             let text_width = (f32::from(window.viewport_size().width) - 2.0 * 20.0 - 18.0).max(1.0);
@@ -821,6 +833,7 @@ impl GpuiUpdateAvailableModalWindow {
             - CARD_PADDING * 2.0
             - 2.0
             - portable_height
+            - ends_sessions_height
             - command_height
             - GO_BACK_LINE_HEIGHT)
             .max(0.0);
@@ -843,6 +856,23 @@ impl GpuiUpdateAvailableModalWindow {
                     .map(|command| self.render_command(command)),
             )
             .child(self.render_go_back_line())
+            .when(self.ends_sessions > 0, |this| {
+                let line = match self.ends_sessions {
+                    1 => ENDS_ONE_SESSION,
+                    _ => ENDS_SESSIONS,
+                };
+                let count = self.ends_sessions.to_string();
+                // Last, right over the button that does it.
+                this.child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(19.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        // The amber of the share link's notices.
+                        .text_color(gpui::rgb(if p.light { 0xb45309 } else { 0xfbbf24 }))
+                        .child(ghostex_i18n::tr_args(line, &[("count", &count)])),
+                )
+            })
             .into_any_element()
     }
 

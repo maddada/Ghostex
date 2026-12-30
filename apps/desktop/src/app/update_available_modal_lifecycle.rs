@@ -41,6 +41,10 @@ impl GhostexGpuiApp {
                 .unwrap_or_default()
                 .to_string(),
             portable: message.get("portable").and_then(serde_json::Value::as_bool) == Some(true),
+            ends_sessions: message
+                .get("endsSessions")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or_default() as usize,
             linux_command: message
                 .get("linuxCommand")
                 .and_then(serde_json::Value::as_str)
