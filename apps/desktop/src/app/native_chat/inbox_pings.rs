@@ -10,7 +10,7 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxPings.tsx).
 
 use super::row_rest::header_buttons;
-use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_L, dock_group_label};
+use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::native_sidebar::tooltips::compact_card_tooltip;
@@ -52,7 +52,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .text_color(p.muted)

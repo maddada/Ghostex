@@ -120,7 +120,7 @@ impl NativeChatView {
                     .border_l_2()
                     .border_color(ring)
                     // The line is part of the row, so its text stays where it is.
-                    .pl(px(DOCK_ROW_PAD_L * s) - px(2.0))
+                    .pl(px(DOCK_ROW_PAD_X * s) - px(2.0))
             })
             .on_click(cx.listener(|this, _, window, cx| {
                 this.open_dock_ask_modal("computer", window, cx);

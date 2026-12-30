@@ -19,21 +19,19 @@ pub(in crate::app::native_chat) const OPENED_ROW_GAP: f32 = 12.0;
 pub(super) const DOCK_WINDOW_SHARE: f32 = 0.4;
 /// A dock row's metrics (unscaled): its side paddings, the gap between its parts, and the glyph
 /// with its gap that leads every line. The list has no inset of its own, so a row's hover fill
-/// covers it from one side of the Inbox to the other; what a row ends with ends where a header's
-/// chevron does.
+/// covers it from one side of the Inbox to the other.
 ///
 /// CDXC:Inbox 2026-12-30 DECISION:
 /// User, of the open Inbox's rows: "Please make the rows, when I hover over them, fill completely, and shift the checkmark here so it matches the alignment of the chevrons." Rows and section headers touch each other and the Inbox's sides, with square corners; the list clips them to the card's own rounded bottom. The same goes for the Inbox in the docked Work panel.
-pub(in crate::app::native_chat) const DOCK_ROW_PAD_L: f32 = 12.0;
-pub(in crate::app::native_chat) const DOCK_ROW_PAD_R: f32 = super::pills_strip::STRIP_PAD_X;
+pub(in crate::app::native_chat) const DOCK_ROW_PAD_X: f32 = 12.0;
 /// Both sides of a row drawn as a Work panel card, which has a border of its own.
 pub(super) const CARD_ROW_PAD_X: f32 = 8.0;
-/// A row's left and right padding: in the Inbox (`in_dock`), or as a Work panel card.
-pub(super) fn dock_row_pads(in_dock: bool) -> (f32, f32) {
+/// A row's side padding: in the Inbox (`in_dock`), or as a Work panel card.
+pub(super) fn dock_row_pad(in_dock: bool) -> f32 {
     if in_dock {
-        (DOCK_ROW_PAD_L, DOCK_ROW_PAD_R)
+        DOCK_ROW_PAD_X
     } else {
-        (CARD_ROW_PAD_X, CARD_ROW_PAD_X)
+        CARD_ROW_PAD_X
     }
 }
 pub(in crate::app::native_chat) const DOCK_GAP: f32 = 10.0;
@@ -60,7 +58,7 @@ pub(in crate::app::native_chat) const DOCK_HEADER_PAD_R: f32 =
 /// of the row which is wrong". Supersedes the 2026-12-07 rule that pulled the trailing icons past
 /// the row's padding onto the group chevrons' centre line ("make this check mark align with the
 /// chevrons please"); the Seen check keeps the ⋯'s spot so the two still line up. Since 2026-12-30
-/// (`DOCK_ROW_PAD_L`) both are on the chevrons' line again, now with a gap to the row's right edge as
+/// (`DOCK_ROW_PAD_X`) both are on the chevrons' line again, now with a gap to the row's right edge as
 /// wide as the one above and below them.
 pub(in crate::app::native_chat) fn dock_trail_button() -> f32 {
     NativeChatView::tone_button_height()
@@ -68,7 +66,7 @@ pub(in crate::app::native_chat) fn dock_trail_button() -> f32 {
 /// How far a trailing button reaches past the end of its row's text, so its icon stands under the
 /// group chevrons.
 pub(in crate::app::native_chat) fn dock_trail_out() -> f32 {
-    (dock_trail_button() - DOCK_CHEVRON) / 2.0
+    DOCK_ROW_PAD_X + dock_trail_button() / 2.0 - (DOCK_HEADER_PAD_R + DOCK_CHEVRON_BOX / 2.0)
 }
 /// The least room of the age a trailing button takes the place of: the rest of the button.
 pub(in crate::app::native_chat) fn dock_trail_slot() -> f32 {

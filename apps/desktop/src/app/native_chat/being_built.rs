@@ -9,8 +9,8 @@
 
 use super::chat_text_look::PROSE_SIZE;
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_L, DOCK_ROW_PAD_R, DockLists, dock_group_label, dock_group_line,
-    dock_rows_width, dock_text_cut, dock_text_width,
+    DOCK_GAP, DOCK_ROW_PAD_X, DockLists, dock_group_label, dock_group_line, dock_rows_width,
+    dock_text_cut, dock_text_width,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -77,7 +77,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .text_color(p.muted)
@@ -137,7 +137,7 @@ impl NativeChatView {
         let s = p.scale;
         // Every line is one line, so the rows keep one height; a cut title or description shows
         // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards/sizes.rs `dock_text_cut`).
-        let lines_room = dock_rows_width(self) - DOCK_ROW_PAD_L - DOCK_ROW_PAD_R - ICON - DOCK_GAP;
+        let lines_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - ICON - DOCK_GAP;
         // At rest one word at its right: its state, or its age without one. Pointed at, both, or its
         // buttons (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
         let rest_name = format!("built:{index}");
@@ -320,8 +320,7 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .gap(px(2.0 * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
-            .pr(px(DOCK_ROW_PAD_R * s))
+            .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
             .child(top)
             .when(open.is_object() || thread.is_object(), |row| {

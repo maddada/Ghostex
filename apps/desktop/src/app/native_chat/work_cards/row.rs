@@ -107,7 +107,7 @@ impl NativeChatView {
         let key = text(row, "key");
         let wrap = look.wrap;
         let in_dock = look.age.is_none();
-        let (pad_l, pad_r) = dock_row_pads(in_dock);
+        let pad_x = dock_row_pad(in_dock);
         // A Ghostex page's row never opens to a second line: a click opens the page, and its other
         // actions are the ⋯ menu that takes the age's place under the pointer (`row_menu`).
         //
@@ -176,8 +176,7 @@ impl NativeChatView {
         let row_width = match look.width {
             Some(width) => width,
             None => dock_rows_width(self),
-        } - pad_l
-            - pad_r;
+        } - 2.0 * pad_x;
         // The age's slot, which the ⋯ takes under the pointer (`row_age_menu`): never narrower
         // than the ⋯, so the two swap without anything moving.
         let age_width = dock_text_width(&age, PROSE_SIZE, p, cx).max(dock_trail_slot()) + DOCK_GAP;
@@ -639,7 +638,7 @@ impl NativeChatView {
                     .border_l_2()
                     .border_color(pink_dot)
                     // The line is part of the row, so its text stays where it is.
-                    .pl(px(pad_l * s) - px(2.0))
+                    .pl(px(pad_x * s) - px(2.0))
             })
             .when(in_dock, |press| {
                 press
@@ -677,8 +676,8 @@ impl NativeChatView {
                             .w_full()
                             .min_w_0()
                             // The line down their left stands under the row's own mark.
-                            .pl(px((pad_l + 14.0) * s))
-                            .pr(px(pad_r * s))
+                            .pl(px((pad_x + 14.0) * s))
+                            .pr(px(pad_x * s))
                             .text_size(px(PROSE_SIZE * 0.92 * s))
                             .text_color(p.card_muted)
                             .chat_cursor_pointer()
@@ -747,8 +746,8 @@ impl NativeChatView {
                 .children(after_command.map(|answers| {
                     answers
                         .pt_0()
-                        .pl(px((pad_l + DOCK_LEAD) * s))
-                        .pr(px(pad_r * s))
+                        .pl(px((pad_x + DOCK_LEAD) * s))
+                        .pr(px(pad_x * s))
                         .pb(px(6.0 * s))
                 }))
                 .into_any_element();
@@ -780,8 +779,8 @@ impl NativeChatView {
             .autopilot_card_line(&key, &row["autopilot"], autopilot_buttons, p, cx)
             .map(|line| {
                 div()
-                    .pl(px((pad_l + DOCK_LEAD) * s))
-                    .pr(px(pad_r * s))
+                    .pl(px((pad_x + DOCK_LEAD) * s))
+                    .pr(px(pad_x * s))
                     .pb(px(8.0 * s))
                     .child(line)
             });
@@ -794,8 +793,8 @@ impl NativeChatView {
             .children(after_command.map(|answers| {
                 answers
                     .pt_0()
-                    .pl(px((pad_l + DOCK_LEAD) * s))
-                    .pr(px(pad_r * s))
+                    .pl(px((pad_x + DOCK_LEAD) * s))
+                    .pr(px(pad_x * s))
                     .pb(px(6.0 * s))
             }))
             .children(autopilot)
@@ -811,14 +810,13 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> gpui::Stateful<gpui::Div> {
         let s = p.scale;
-        let (pad_l, pad_r) = dock_row_pads(in_dock);
+        let pad_x = dock_row_pad(in_dock);
         div()
             .id(gpui::SharedString::from(format!("dock-row-head:{key}")))
             .role(gpui::Role::Button)
             .w_full()
             .min_w_0()
-            .pl(px(pad_l * s))
-            .pr(px(pad_r * s))
+            .px(px(pad_x * s))
             .py(px(6.0 * s))
             // A card's corners; the Inbox's rows fill it from side to side.
             .when(!in_dock, |press| press.rounded(px(8.0 * s)))

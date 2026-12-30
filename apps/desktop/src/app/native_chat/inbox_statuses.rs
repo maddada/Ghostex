@@ -14,9 +14,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_GAP, DOCK_ROW_PAD_L, DOCK_ROW_PAD_R, StatusSection, dock_group_label, dock_group_line,
-    dock_rows_width, dock_text_cut, dock_text_width, dock_trail_button, dock_trail_out,
-    dock_trail_slot,
+    DOCK_GAP, DOCK_ROW_PAD_X, StatusSection, dock_group_label, dock_group_line, dock_rows_width,
+    dock_text_cut, dock_text_width, dock_trail_button, dock_trail_out, dock_trail_slot,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -193,8 +192,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
-            .pr(px(DOCK_ROW_PAD_R * s))
+            .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
             .text_color(p.muted)
             .child(
@@ -243,7 +241,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .text_color(p.muted)
@@ -342,8 +340,7 @@ impl NativeChatView {
                 body = body.child(
                     div()
                         .w_full()
-                        .pl(px(DOCK_ROW_PAD_L * s))
-                        .pr(px(DOCK_ROW_PAD_R * s))
+                        .px(px(DOCK_ROW_PAD_X * s))
                         .pt(px(4.0 * s))
                         .pb(px(5.0 * s))
                         .child(
@@ -423,7 +420,7 @@ impl NativeChatView {
             + super::row_rest::repeats(&text(row, "count"))
                 .map_or(0.0, |words| dock_text_width(&words, 14.0, p, cx) + DOCK_GAP);
         let whole = dock_rows_width(self)
-            - DOCK_ROW_PAD_L
+            - DOCK_ROW_PAD_X
             - DOCK_ROW_PAD_R
             - 13.0
             - DOCK_GAP
@@ -557,8 +554,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
-            .pr(px(DOCK_ROW_PAD_R * s))
+            .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))
@@ -657,8 +653,7 @@ impl NativeChatView {
                 + dock_text_width(&sent, 14.0, p, cx).max(dock_trail_slot())
                 + 2.0 * DOCK_GAP
         };
-        let title_room =
-            dock_rows_width(self) - DOCK_ROW_PAD_L - DOCK_ROW_PAD_R - 13.0 - DOCK_GAP - end_room;
+        let title_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room;
         let title_cut = dock_text_cut(&title, 14.0, medium, title_room, p, cx);
         let label = div()
             .id(gpui::SharedString::from(format!("dock-review-title:{key}")))
@@ -718,8 +713,7 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .flex()
-            .pl(px(DOCK_ROW_PAD_L * s))
-            .pr(px(DOCK_ROW_PAD_R * s))
+            .px(px(DOCK_ROW_PAD_X * s))
             .py(px(3.0 * s))
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.04)))

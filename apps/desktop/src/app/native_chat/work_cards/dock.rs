@@ -391,8 +391,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(8.0 * s))
-                    .pl(px(DOCK_ROW_PAD_L * s))
-                    .pr(px(DOCK_ROW_PAD_R * s))
+                    .px(px(DOCK_ROW_PAD_X * s))
                     .pt(px(4.0 * s))
                     .pb(px(5.0 * s))
                     .child(
@@ -544,7 +543,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .pl(px(DOCK_ROW_PAD_L * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .text_color(p.muted)
