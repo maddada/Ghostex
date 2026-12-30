@@ -33,15 +33,35 @@ pub const ASKS_GROUP_PLURAL: &str = "pings";
 pub const INBOX_NAME: &str = "Inbox";
 pub const INBOX_FULL_NAME: &str = "Session Inbox";
 
-/// An Inbox row (`work_cards::dock`'s `rows`) the Work panel lists too: a work item's ask, an item
-/// waiting on the user, a blocked item. While the panel is docked beside the chat the Inbox leaves
-/// these to it, and Catch up and the Inbox's keys skip them (CDXC:Coordinators 2026-12-09 in
-/// apps/desktop/src/app/native_chat/work_cards/dock.rs `render_work_dock`). A to-do is an `ask` row too,
-/// marked `needsYou`; the panel never lists it.
-pub fn lists_inbox_row(row: &Value) -> bool {
-    match row.get("kind").and_then(Value::as_str) {
-        Some("ask") => row["needsYou"] != true,
-        Some("item" | "blocked") => true,
+/// The one fold at the panel's bottom that holds the groups the user has no part in, by the id its
+/// open state is kept under (`toggleCoordinatorBoardGroup`).
+///
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// User, of the Work panel beside the chat: "please let's show eveyrting in the inbox inside this
+/// work panel and collapse to hide the stuff at the bottom like not being worked on waiting later
+/// those are more for the agent". The docked panel's top is the whole Inbox (`in_inbox` says which
+/// groups it already lists; apps/desktop/src/app/native_chat/work_cards/panel_inbox.rs draws it),
+/// and these groups sit under it in one line, folded until clicked, each still folded inside.
+/// Supersedes 2026-12-09, which left the asks and blocked work to the panel's own cards and the
+/// rest of the Inbox on the chat box.
+pub const AGENT_FOLD: &str = "agent";
+pub const AGENT_FOLD_LABEL: &str = "For the agent";
+
+/// Whether `group` sits inside the bottom fold ([`AGENT_FOLD`]).
+pub fn in_agent_fold(group: &str) -> bool {
+    matches!(group, "idle" | "hold" | "later" | "done")
+}
+
+/// Whether the Inbox lists everything `group` holds, so a panel that shows the Inbox leaves the
+/// group out: what waits on the user and blocked work are pings. What is in progress is there only
+/// when gxserver sends it (`beingBuilt`), which it does for a coordinator, not for an ordinary
+/// session's own items.
+pub fn in_inbox(group: &str, work: &Value) -> bool {
+    match group {
+        "needs" | "blocked" => true,
+        "moving" => work["beingBuilt"]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty()),
         _ => false,
     }
 }
