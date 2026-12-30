@@ -202,7 +202,8 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let held = self.cloud.held("agentLogins");
-        let busy = self.cloud.busy.contains(&login.account_id) || held.is_some();
+        let busy = self.cloud.busy.contains(&login.account_id);
+        let off = self.cloud.off("agentLogins", cx).or(busy);
         let agent = if login.agent == "codex" {
             "Codex"
         } else {
@@ -327,7 +328,7 @@ impl CloudBoxesTab {
                     } else {
                         ButtonVariant::Ghost
                     },
-                    busy,
+                    off,
                     held.map(Into::into),
                     move |page: &mut Self, _window, cx| {
                         if ask {
@@ -372,7 +373,7 @@ impl CloudBoxesTab {
                     },
                     None,
                     ButtonVariant::Outline,
-                    busy || !self.rpc_available(cx),
+                    off.or(!self.rpc_available(cx)),
                     Some(held.unwrap_or("Working…").into()),
                     move |page: &mut Self, _window, cx| page.set_agent_login(id.clone(), true, cx),
                     cx,
@@ -381,7 +382,7 @@ impl CloudBoxesTab {
         }
         if may_paste {
             let id = account_id.clone();
-            let enabled = !busy && self.rpc_available(cx);
+            let off = off.or(!self.rpc_available(cx));
             controls.push(settings_more_menu(
                 self,
                 p,
@@ -395,7 +396,7 @@ impl CloudBoxesTab {
                     MenuRow::action_in("Paste a Token", move |page: &mut Self, window, cx| {
                         page.open_token_paste(id.clone(), window, cx)
                     })
-                    .enabled(enabled),
+                    .off(off),
                 ],
                 cx,
             ));

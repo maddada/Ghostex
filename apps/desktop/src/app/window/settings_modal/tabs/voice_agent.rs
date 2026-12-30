@@ -17,7 +17,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
 use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key,
+    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, Wait, bool_segmented_key,
     keep_answer, last_answer, reset_key, row_card, select_field, setting_row, settings_button,
     settings_section, settings_text_input, settings_text_input_with_disabled, static_note,
     with_row_card,
@@ -171,6 +171,8 @@ pub(crate) struct VoiceAgentTab {
     /// The status shown is this visit's own answer. Until then what the last visit knew is only
     /// drawn: the turn words wait, because they are saved as one list.
     own_status: bool,
+    /// Since when they wait.
+    wait: Wait,
     /// The remembered last conversation (`memory` of `/api/readVoiceAgent`); `None` until read.
     memory: Option<serde_json::Value>,
     memory_pending: bool,
@@ -275,6 +277,7 @@ impl VoiceAgentTab {
             remote_note: None,
             read_error: None,
             own_status: false,
+            wait: Wait::begin(cx),
             language: None,
             languages: Vec::new(),
             turn_words: serde_json::Value::Null,
@@ -324,6 +327,7 @@ impl VoiceAgentTab {
             // Another computer: nothing of the last one's keys stays on screen.
             self.forget_status();
             self.keys_machine = machine.clone();
+            self.wait = Wait::begin(cx);
         }
         if self.unread()
             && let Some(status) = last_answer("voiceAgent", machine.as_deref(), "status")
@@ -1303,7 +1307,9 @@ impl VoiceAgentTab {
         } else {
             format!("Words for {label}.")
         };
-        let busy = self.language_busy || !self.own_status;
+        let failed = self.read_error.is_some();
+        let unread = self.wait.off(self.own_status, failed, cx);
+        let busy = unread.or(self.language_busy);
         let note = self.turn_words_note.clone();
         let save_id = SharedString::from(format!("{TURN_WORDS}-save"));
         let reset_id = SharedString::from(format!("{TURN_WORDS}-reset"));
@@ -1321,7 +1327,7 @@ impl VoiceAgentTab {
                         &self.turn_words_input,
                         None,
                         false,
-                        !self.own_status,
+                        unread,
                         window,
                         cx,
                     ))

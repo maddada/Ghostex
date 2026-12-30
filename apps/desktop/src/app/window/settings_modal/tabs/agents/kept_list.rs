@@ -5,12 +5,12 @@
 //! there, nothing that saves a row runs. It usually is before anyone can click, so what waits is
 //! dimmed only once the answer takes long or failed.
 
+use super::super::super::fields::LATE_AFTER;
 use super::AgentsTab;
 use super::model::AgentButton;
 use gpui::{Context, SharedString};
 use std::time::Duration;
 
-pub(super) const LATE_AFTER: Duration = Duration::from_millis(300);
 /// A read that failed runs again, as the page has no button for it.
 const READ_AGAIN_AFTER: Duration = Duration::from_secs(5);
 

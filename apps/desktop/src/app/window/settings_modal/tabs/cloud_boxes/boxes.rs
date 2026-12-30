@@ -211,7 +211,8 @@ impl CloudBoxesTab {
         } else {
             self.cloud.held(AGENTBOX_BOXES).map(SharedString::from)
         };
-        let busy = wait.is_some();
+        let working = self.busy_boxes.contains(&row.name);
+        let off = self.cloud.off(AGENTBOX_BOXES, cx).or(working);
         let running = is_running(row);
         let mut facts: Vec<String> = Vec::new();
         if let Some(agent) = &row.agent {
@@ -238,7 +239,7 @@ impl CloudBoxesTab {
             "Open Web App",
             Some(ICON_EXTERNAL),
             ButtonVariant::Outline,
-            busy || !has_web_app,
+            off.or(!has_web_app),
             Some((wait.clone()).unwrap_or_else(|| "This box has no web app.".into())),
             move |page: &mut Self, _window, cx| page.open_box_web_app(open_row.clone(), cx),
             cx,
@@ -251,7 +252,7 @@ impl CloudBoxesTab {
                 "Stop",
                 Some(ICON_STOP),
                 ButtonVariant::Ghost,
-                busy,
+                off,
                 wait.clone(),
                 move |page: &mut Self, _window, cx| page.change_box(stop_name.clone(), "stop", cx),
                 cx,
@@ -264,7 +265,7 @@ impl CloudBoxesTab {
             "Destroy",
             Some(ICON_TRASH),
             ButtonVariant::Ghost,
-            busy,
+            off,
             wait,
             move |page: &mut Self, _window, cx| {
                 page.confirm_destroy = if page.confirm_destroy.as_deref() == Some(&destroy_name) {

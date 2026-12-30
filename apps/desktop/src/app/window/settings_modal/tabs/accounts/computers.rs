@@ -157,7 +157,7 @@ impl AccountsTab {
         if account.user_disabled() && rows.len() == 1 {
             return Vec::new();
         }
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         rows.into_iter()
             .map(|(machine, name, standing)| {
                 let key = machine.clone().unwrap_or_else(|| "local".into());

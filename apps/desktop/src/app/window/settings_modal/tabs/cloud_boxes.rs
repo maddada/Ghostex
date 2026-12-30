@@ -18,7 +18,7 @@
 use super::super::super::native_modal_kit::ui_focus_ring_inset;
 use super::super::fields::{
     ButtonVariant, FieldStates, HasMoreMenu, ListItemStatus, MenuRow, MoreMenu, OpenMenu,
-    SettingsPage, card_inset, description_info_button, info_button, plain_fold_header,
+    SettingsPage, Wait, card_inset, description_info_button, info_button, plain_fold_header,
     settings_button, settings_icon, settings_list_item, settings_more_menu, settings_section,
     tooltip_text, unseen,
 };
@@ -185,6 +185,7 @@ impl CloudBoxesTab {
             prices_open,
             prices_focus: cx.focus_handle(),
         };
+        page.cloud.wait = Wait::begin(cx);
         // The Add Server form the last visit left open (settings_modal/restore.rs).
         if let Some(form) = page.store.update(cx, |store, _| {
             store.open_forms_mut().take(SettingsTabId::CloudBoxes)
@@ -612,13 +613,14 @@ impl CloudBoxesTab {
         let missing = summary.installed == Some(false) || summary.too_old.is_some();
         if connected && (missing || (checking && !was_on)) && summary.supported {
             let held = self.cloud.held(AGENTBOX_STATUS);
+            let off = self.cloud.off(AGENTBOX_STATUS, cx);
             let button = settings_button(
                 p,
                 "cloud-boxes-install",
                 if installed { "Update…" } else { "Install…" },
                 None,
                 ButtonVariant::Outline,
-                held.is_some(),
+                off,
                 held.map(Into::into),
                 |page: &mut Self, _window, cx| page.run_terminal_command("install", &[], cx),
                 cx,

@@ -232,15 +232,22 @@ impl CloudBoxesTab {
                     page.connect_provider(id, json!({ "method": "browser" }), cx);
                 }
             });
-            let wait = self.cloud.busy.contains(id) || self.cloud.held("providers").is_some();
-            let kind = if wait { PillKind::Off } else { PillKind::Main };
+            let off = self
+                .cloud
+                .off("providers", cx)
+                .or(self.cloud.busy.contains(id));
+            let kind = if off.dimmed() {
+                PillKind::Off
+            } else {
+                PillKind::Main
+            };
             Some(air_pill(
                 p,
                 format!("air-cloud-{id}"),
                 "Connect",
                 None,
                 kind,
-                connect,
+                off.press(connect),
             ))
         };
         let picture = settings_icon("modals/settings/cloud.svg", 19.0, p.muted);
@@ -370,11 +377,7 @@ impl CloudBoxesTab {
             .gap(px(6.0))
             .child(air_small(p, "$"))
             .child(settings_number_input(p, &input, 96.0, window, cx));
-        let end = if self.cloud.held("runLimit").is_some() {
-            only_shown(end)
-        } else {
-            end
-        };
+        let end = only_shown(end, self.cloud.off("runLimit", cx));
         Some(air_row(
             p,
             "air-cloud-limit",

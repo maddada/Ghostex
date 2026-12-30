@@ -94,7 +94,10 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let held = self.cloud.held("runs");
-        let busy = self.cloud.busy.contains(&row.id) || held.is_some();
+        let off = self
+            .cloud
+            .off("runs", cx)
+            .or(self.cloud.busy.contains(&row.id));
         let hidden = screenshot_mode_on();
         let state = state(row);
         let words = match (&state, row.sleeps_at_ms) {
@@ -136,7 +139,7 @@ impl CloudBoxesTab {
                 "Stop",
                 None,
                 ButtonVariant::Outline,
-                busy,
+                off,
                 Some(held.unwrap_or("Working…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.change_run_box(
@@ -167,7 +170,7 @@ impl CloudBoxesTab {
             "It holds only a copy of your files."
         })
         .destructive()
-        .enabled(!busy && !working);
+        .off(off.or(working));
         controls.push(settings_more_menu(
             self,
             p,

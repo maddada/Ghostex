@@ -51,7 +51,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
-            self.client.read(cx).busy,
+            self.client.read(cx).off(cx),
             None,
             move |page: &mut Self, _, cx| page.start_reconnect(&login, cx),
             cx,

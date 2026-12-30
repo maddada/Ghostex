@@ -206,7 +206,7 @@ pub(super) fn ssh_off_line(
                         28.0,
                         14.0,
                         None,
-                        !rpc || enabling || !tab.is_fresh(Answer::Access),
+                        tab.waits_for(Answer::Access, cx).or(!rpc || enabling),
                         None,
                         |tab: &mut RemoteTab, _window, cx| tab.enable_ssh_access(cx),
                         cx,

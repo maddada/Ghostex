@@ -364,7 +364,8 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let held = self.cloud.held("list");
-        let busy = self.cloud.busy.contains(&row.box_id) || held.is_some();
+        let waits = self.cloud.off("list", cx);
+        let off = waits.or(self.cloud.busy.contains(&row.box_id));
         let hidden = screenshot_mode_on();
         let chat = main_chat(row);
         let title = (chat.map(|chat| chat.title.trim()))
@@ -420,7 +421,7 @@ impl CloudBoxesTab {
                 "Open Chat",
                 None,
                 ButtonVariant::Outline,
-                held.is_some(),
+                waits,
                 held.map(Into::into),
                 move |page: &mut Self, _window, cx| {
                     post_store_message(
@@ -440,7 +441,7 @@ impl CloudBoxesTab {
                 "Stop",
                 None,
                 ButtonVariant::Outline,
-                busy,
+                off,
                 Some(held.unwrap_or("Working…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.change_cloud_box(id.clone(), "stop", false, cx)
@@ -466,7 +467,7 @@ impl CloudBoxesTab {
                         cx.notify();
                     })
                     .destructive()
-                    .enabled(!busy),
+                    .off(off),
                 ],
                 cx,
             ));

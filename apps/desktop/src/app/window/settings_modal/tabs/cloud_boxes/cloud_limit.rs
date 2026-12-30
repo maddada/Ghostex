@@ -279,6 +279,7 @@ impl CloudBoxesTab {
             .items_center()
             .gap(px(8.0));
         let held = self.cloud.held("runLimit");
+        let off = self.cloud.off("runLimit", cx);
         if let Some(limit) = self.cloud.limit.clone() {
             if limit.limit_usd != limit.kept_usd {
                 let today = amount(limit.limit_usd);
@@ -295,7 +296,7 @@ impl CloudBoxesTab {
                     ghostex_i18n::tr_args("Back to ${limit}", &[("limit", &amount(kept))]),
                     None,
                     ButtonVariant::Ghost,
-                    self.cloud.busy.contains(BUSY) || held.is_some(),
+                    off.or(self.cloud.busy.contains(BUSY)),
                     held.map(Into::into),
                     move |page: &mut Self, _window, cx| page.save_cloud_limit(kept, cx),
                     cx,
@@ -319,9 +320,7 @@ impl CloudBoxesTab {
                 window,
                 cx,
             ));
-            if held.is_some() {
-                controls = only_shown(controls);
-            }
+            controls = only_shown(controls, off);
         } else if self.cloud.limit_error.is_none() {
             controls = controls.child(
                 div()

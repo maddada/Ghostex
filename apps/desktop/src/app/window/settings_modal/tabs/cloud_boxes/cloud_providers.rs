@@ -346,7 +346,10 @@ impl CloudBoxesTab {
         let line = (self.failed_line(id)).unwrap_or_else(|| self.provider_line(id, cx));
         let provider = self.cloud.provider(id).cloned();
         let held = self.cloud.held("providers");
-        let busy = self.cloud.busy.contains(id) || held.is_some();
+        let off = self
+            .cloud
+            .off("providers", cx)
+            .or(self.cloud.busy.contains(id));
         let form_open = matches!(&self.cloud.connect, Some((open, _)) if open == id);
         let state = provider.as_ref().map(|provider| provider.state.clone());
         let mut controls: Vec<AnyElement> = (self.cloud.about(id))
@@ -366,7 +369,7 @@ impl CloudBoxesTab {
                     "Connect…",
                     None,
                     ButtonVariant::Outline,
-                    busy,
+                    off,
                     Some(held.unwrap_or("Starting the sign-in…").into()),
                     move |page: &mut Self, _window, cx| page.start_connect(id, cx),
                     cx,
@@ -384,14 +387,14 @@ impl CloudBoxesTab {
                         MenuRow::action(words, move |page: &mut Self, cx| {
                             page.start_connect(id, cx)
                         })
-                        .enabled(!busy),
+                        .off(off),
                     );
                 }
                 menu.push(
                     MenuRow::action("Disconnect", move |page: &mut Self, cx| {
                         page.disconnect_provider(id, cx)
                     })
-                    .enabled(!busy)
+                    .off(off)
                     .group(),
                 );
                 controls.push(settings_more_menu(

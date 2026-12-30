@@ -1,13 +1,14 @@
 //! The rows of the page's groups: an icon, a name, a quiet line under it that starts with a status
 //! dot and wraps, and at the right a price and the buttons.
 use super::super::super::fields::{
-    LIST_ITEM_DOT, ListItemStatus, RoomSide, description_info_button, room_for, settings_icon,
-    settings_list_item_wrapped_with_icon, tooltip_text,
+    LIST_ITEM_DOT, ListItemStatus, Off, RoomSide, description_info_button, locked_cover, room_for,
+    settings_icon, settings_list_item_wrapped_with_icon, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
 use super::CloudBoxesTab;
 use crate::app::window::native_modal_kit::{tr_text, ui_focus_ring_inset};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -190,11 +191,12 @@ pub(super) fn try_again_words(
 }
 
 /// Controls filled from what an earlier visit knew: to look at until this visit has read it.
-pub(super) fn only_shown(controls: Div) -> Div {
+pub(super) fn only_shown(controls: Div, off: Off) -> Div {
     controls
-        .relative()
-        .opacity(0.5)
-        .child(div().absolute().inset_0().occlude())
+        .when(off.dimmed(), |controls| controls.opacity(0.5))
+        .when(off.locked(), |controls| {
+            controls.relative().child(locked_cover())
+        })
 }
 
 /// The row that says what could not be read, in the place of what is missing.

@@ -57,7 +57,7 @@ mod tailscale;
 mod your_computers;
 pub(crate) mod your_devices;
 
-use super::super::fields::{FieldStates, QrGrid, SettingsPage, static_note};
+use super::super::fields::{FieldStates, QrGrid, SettingsPage, Wait, static_note};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
@@ -236,6 +236,9 @@ pub(crate) struct RemoteTab {
     stood: std::collections::HashSet<&'static str>,
     /// What this computer answered since the page opened.
     fresh: std::collections::HashSet<Answer>,
+    /// What it couldn't say, and since when the page waits for the rest ([`Self::waits_for`]).
+    unread: std::collections::HashSet<Answer>,
+    wait: Wait,
     /// It was said that what the page draws is from the last time.
     said_old: bool,
     /// Easy Connect as the last opening knew it, only to draw it until it answers: without its
@@ -452,6 +455,8 @@ impl RemoteTab {
             under_the_phones: None,
             stood: Default::default(),
             fresh: Default::default(),
+            unread: Default::default(),
+            wait: Wait::begin(cx),
             said_old: false,
             easy_before: None,
             followed: None,
@@ -544,6 +549,7 @@ impl RemoteTab {
         }
         let rpc = self.rpc_available(cx);
         if active && rpc && self.polling.is_none() {
+            self.wait = Wait::begin(cx);
             self.refresh_fast(cx);
             self.refresh_slow(cx);
             let fast = cx.spawn(async move |this, cx| {
@@ -773,6 +779,7 @@ impl RemoteTab {
             {
                 Err(error) => {
                     this.slow_in_flight = false;
+                    this.unread.extend([Answer::Access, Answer::Paired]);
                     this.say_it_is_old(Answer::Paired, &error, cx);
                     this.request_error = Some(error);
                     cx.notify();
@@ -799,6 +806,7 @@ impl RemoteTab {
                                 this.still_open = still_open.unwrap_or_default();
                             }
                             Err(error) => {
+                                this.unread.extend([Answer::Access, Answer::Paired]);
                                 this.say_it_is_old(Answer::Paired, &error, cx);
                                 this.request_error = Some(error);
                             }

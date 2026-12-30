@@ -7,7 +7,7 @@
 //! The coordinator, for the user (Live page Q3318, Q3319): computers whose settings differ today are never overwritten silently, so someone who already has several computers sees what will change first. Nothing is asked when nothing would change.
 //! SEE-ALSO: server/src/settings_sync/own_report.rs (the answer), follow_main.rs (the copy and Go back).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, SettingsDialogSpec, dialog_footer, setting_row, settings_button,
+    ButtonVariant, RowSpec, SettingsDialogSpec, Wait, dialog_footer, setting_row, settings_button,
     settings_dialog, settings_section, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -566,6 +566,9 @@ impl AsksFirst for SyncTab {
 
     fn reading(&mut self, reading: bool) {
         self.loading = reading;
+        if reading {
+            self.wait = Wait::default();
+        }
     }
 
     fn failed(&mut self, error: String, _cx: &mut Context<Self>) {
@@ -590,7 +593,7 @@ impl SyncTab {
             return None;
         }
         let main = primary_name(Some(&status))?;
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let later = settings_button(
             p,
             "sync-everything-else-later",

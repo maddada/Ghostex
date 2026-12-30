@@ -42,7 +42,8 @@ impl AccountsTab {
             .into_iter()
             .filter(|w| !main.iter().any(|a| a.id == w.id && a.model == w.model));
         let windows: Vec<UsageWindow> = main.iter().cloned().chain(extra).collect();
-        let busy = self.client.read(cx).busy || self.client.read(cx).refreshing;
+        let client = self.client.read(cx);
+        let busy = client.off(cx).or(client.refreshing);
         let mut rows = usage_rows(p, &windows, window);
         // A one-year sign-in can't read its own usage: a refresh finds nothing newer.
         let own_reading = account.raw["longToken"].is_null();
@@ -134,7 +135,7 @@ impl AccountsTab {
                     ));
                 }
                 buttons=buttons.child(settings_sized_button(p,"use-account-reset",if draft.reset_busy {"Applying…"}else if confirm {"Use one reset"}else{"Use a reset…"},None,None,
-                    if confirm{SizedButtonVariant::Primary}else{SizedButtonVariant::Outline},SizedButtonSize::Sm,busy || draft.reset_busy,None,
+                    if confirm{SizedButtonVariant::Primary}else{SizedButtonVariant::Outline},SizedButtonSize::Sm,busy.or(draft.reset_busy),None,
                     move |page:&mut Self,_,cx|{
                         if !confirm {
                             page.update_editor(&id,cx,|d|{d.confirm_reset=Some(key.clone());d.reset_notice=None;});

@@ -12,7 +12,7 @@
 //!   - Warning or error card beneath the row if Core Audio still needs a reload or an action fails.
 
 use super::super::super::fields::{
-    RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
+    Off, RowCardTone, RowSpec, editor_row, reset_key, row_card, toggle_field_with, with_row_card,
 };
 use super::RemoteTab;
 use super::style::*;
@@ -155,6 +155,9 @@ impl RemoteTab {
                         .map_err(|e| e.to_string())
                 });
                 this.remote_screen_mic.failed = driver.is_err();
+                if driver.is_err() {
+                    this.unread.insert(Answer::Microphone);
+                }
                 if let Ok(driver) = driver {
                     this.answered(Answer::Microphone);
                     // Only clear an existing warning/error notice when the driver transitions from
@@ -379,7 +382,7 @@ fn driver_button(
     id: &'static str,
     label: &'static str,
     running: bool,
-    disabled: bool,
+    disabled: Off,
     reason: Option<SharedString>,
     press: fn(&mut RemoteTab, &mut Context<RemoteTab>),
     cx: &mut Context<RemoteTab>,
@@ -404,7 +407,7 @@ fn driver_sub_row(
 ) -> AnyElement {
     let busy = tab.remote_screen_mic.busy;
     // Nothing is changed from what was remembered of the last time.
-    let is_busy = busy.is_some() || !tab.is_fresh(Answer::Microphone);
+    let off = tab.waits_for(Answer::Microphone, cx).or(busy.is_some());
     let driver = tab.remote_screen_mic.driver.as_ref();
     let platform = driver
         .map(|driver| driver.platform.as_str())
@@ -418,7 +421,7 @@ fn driver_sub_row(
             "remote-screen-mic-remove",
             "Remove",
             busy == Some(MicDriverBusy::Removing),
-            is_busy,
+            off,
             None,
             RemoteTab::uninstall_remote_screen_mic,
             cx,
@@ -430,7 +433,7 @@ fn driver_sub_row(
             "remote-screen-mic-update",
             "Update",
             busy == Some(MicDriverBusy::Installing),
-            is_busy,
+            off,
             None,
             RemoteTab::install_remote_screen_mic,
             cx,
@@ -503,7 +506,7 @@ fn driver_sub_row(
                     "remote-screen-mic-reload",
                     "Restart sound",
                     busy == Some(MicDriverBusy::Reloading),
-                    is_busy,
+                    off,
                     None,
                     RemoteTab::reload_remote_screen_mic,
                     cx,
@@ -524,7 +527,7 @@ fn driver_sub_row(
                     "remote-screen-mic-install",
                     "Install",
                     busy == Some(MicDriverBusy::Installing),
-                    is_busy || !driver.driver_bundled,
+                    off.or(!driver.driver_bundled),
                     (!driver.driver_bundled)
                         .then(|| "This version of Ghostex doesn't include it.".into()),
                     RemoteTab::install_remote_screen_mic,

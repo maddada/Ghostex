@@ -223,7 +223,7 @@ fn paired_row(
     let name = shown_device_name(&device.name, &device.platform, Some(index));
     let connected = is_paired_device_connected_now(device, tab.now);
     let removing = tab.removing_device.as_deref() == Some(device.id.as_str());
-    let can_remove = rpc && tab.is_fresh(Answer::Paired);
+    let off = tab.waits_for(Answer::Paired, cx).or(!rpc);
     let id: SharedString = device.id.clone().into();
     let mut line = format_paired_device_detail(device, tab.now);
     if device.all_computers {
@@ -235,7 +235,7 @@ fn paired_row(
         SharedString::from(format!("remote-device-{id}-remove")),
         "Remove…",
         removing,
-        !can_remove,
+        off,
         None,
         move |tab: &mut RemoteTab, _window, cx| {
             tab.confirming_device = Some(asked.clone());

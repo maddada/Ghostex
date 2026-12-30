@@ -10,7 +10,7 @@
 //! CDXC:AgentProviders 2026-11-18 SEE-ALSO: the user's decision on the `cliProxyApi` entry in packages/settings-catalog/src/data/official_extensions.rs and in server/src/accounts/hub/mod.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
+    FieldStates, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
     settings_sized_button, settings_text_input, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -474,7 +474,7 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let draft = self.hub_draft("new");
         let rows = vec![
             self.hub_field(p, "new", "url", "Address", "Where the hub answers, as you'd open it in a browser.", "http://127.0.0.1:8317", false, window, cx),
@@ -491,7 +491,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Default,
-            busy || !ready,
+            busy.or(!ready),
             None,
             |page: &mut Self, _window, cx| page.add_hub(cx),
             cx,
@@ -617,7 +617,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = hub.id();
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         self.hub_drafts
             .entry(id.clone())
             .or_default()
@@ -761,7 +761,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            busy || !changed || draft.url.is_empty(),
+            busy.or(!changed || draft.url.is_empty()),
             None,
             move |page: &mut Self, _window, cx| page.save_hub(&save_id, cx),
             cx,
@@ -789,7 +789,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         hub: &Hub,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -852,7 +852,7 @@ impl AccountsTab {
                     SizedButtonVariant::Primary
                 },
                 SizedButtonSize::Sm,
-                busy || oauth_busy,
+                busy.or(oauth_busy),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.update_hub_draft(&toggle_hub_id, cx, |draft| {
@@ -909,7 +909,7 @@ impl AccountsTab {
                                 None,
                                 SizedButtonVariant::Primary,
                                 SizedButtonSize::Sm,
-                                busy || oauth_busy,
+                                busy.or(oauth_busy),
                                 None,
                                 move |page: &mut Self, _window, cx| {
                                     page.update_hub_draft(&claude_hub_id, cx, |draft| {
@@ -927,7 +927,7 @@ impl AccountsTab {
                                 None,
                                 SizedButtonVariant::Outline,
                                 SizedButtonSize::Sm,
-                                busy || oauth_busy,
+                                busy.or(oauth_busy),
                                 None,
                                 move |page: &mut Self, _window, cx| {
                                     page.update_hub_draft(&codex_hub_id, cx, |draft| {
@@ -1098,7 +1098,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         hub: &Hub,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hub_id = hub.id();
@@ -1690,7 +1690,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         id: &str,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let remove_id = id.to_string();
@@ -1842,7 +1842,7 @@ impl AccountsTab {
             .as_str()
             .filter(|message| !message.is_empty() && account.status() != "ready")
             .map(str::to_string);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let account_id = account.id();
         if !bars.is_empty() || account.usage_error().is_some() || note.is_some() || cooling {
             let clear_id = account_id.clone();

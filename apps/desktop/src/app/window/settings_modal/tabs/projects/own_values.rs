@@ -2,7 +2,7 @@
 //! in its new worktrees, its extra docs folder and, while Beads is on, its ticket key and Beads
 //! folder. A repository's own setup file (`/api/projectFile`) is a third place the worktree command
 //! can come from.
-use super::super::super::fields::{keep_answer, last_answer};
+use super::super::super::fields::{Wait, keep_answer, last_answer};
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_gxserver_rpc};
 use super::items::ProjectItem;
@@ -310,6 +310,7 @@ impl ProjectsTab {
         {
             return;
         }
+        self.setup_files_wait = Wait::begin(cx);
         let id = project_id.to_string();
         if let Some(file) = last_answer(PAGE, None, &setup_file_key(&id)) {
             self.setup_files.insert(id.clone(), file);
@@ -416,7 +417,8 @@ impl ProjectsTab {
             ));
         }
         // An earlier visit's file is only shown.
-        let waiting = from_file.is_some() && !self.setup_files_read.contains(&project.project_id);
+        let read = from_file.is_none() || self.setup_files_read.contains(&project.project_id);
+        let waiting = self.setup_files_wait.off(read, false, cx);
         controls.push({
             let (key, seed) = (key.clone(), shown.clone());
             row_button(

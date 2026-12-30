@@ -577,7 +577,7 @@ impl AccountsTab {
         self.load_helper_tools(false, false, cx);
         // With the accounts, not once they are drawn: its card stands above them.
         if !self.sign_ins_denied(cx) && !self.store.read(cx).request().air {
-            self.year.visit();
+            self.year.visit(cx);
             self.read_year(cx);
         }
     }

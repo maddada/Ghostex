@@ -8,7 +8,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::steady::{keep_answer, last_answer};
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, card_inset, settings_button_sized, settings_dialog_surface,
+    ButtonSize, ButtonVariant, Off, card_inset, settings_button_sized, settings_dialog_surface,
 };
 use super::super::super::model::SettingsTabId;
 use super::machine_dialog_list::{dialog_header, list_group, list_row, list_switch_row};
@@ -117,6 +117,12 @@ impl RemoteTab {
     /// it can be pressed.
     pub(super) fn is_fresh(&self, answer: Answer) -> bool {
         self.fresh.contains(&answer)
+    }
+
+    /// Whether what is drawn of it is off, until [`Self::is_fresh`].
+    pub(super) fn waits_for(&self, answer: Answer, cx: &App) -> Off {
+        let failed = self.unread.contains(&answer);
+        self.wait.off(self.is_fresh(answer), failed, cx)
     }
 
     pub(super) fn answered(&mut self, answer: Answer) {

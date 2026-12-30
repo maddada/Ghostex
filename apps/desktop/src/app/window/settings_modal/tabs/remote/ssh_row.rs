@@ -125,7 +125,7 @@ pub(super) fn ssh_access_row(
         24.0,
         14.0,
         None,
-        !rpc || enabling || !tab.is_fresh(Answer::Access),
+        tab.waits_for(Answer::Access, cx).or(!rpc || enabling),
         (!rpc).then(|| "This action needs the Ghostex server connection.".into()),
         |tab: &mut RemoteTab, _window, cx| tab.enable_ssh_access(cx),
         cx,

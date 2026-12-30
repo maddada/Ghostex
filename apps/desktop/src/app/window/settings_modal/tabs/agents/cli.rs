@@ -9,8 +9,9 @@
 //! The row action and the page's controls keep separate job states, as their two React hooks do. Every request goes to the machine the page's machine picker shows (tabs/machine_picker.rs): this computer's gxserver, or a connected remote machine's through its tunnel.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, MenuRow, ROW_PADDING_X, keep_answer, run_in_terminal_button,
-    settings_button_sized, settings_icon, settings_list_item, settings_text_width, tooltip_text,
+    ButtonSize, ButtonVariant, MenuRow, Off, ROW_PADDING_X, Wait, keep_answer,
+    run_in_terminal_button, settings_button_sized, settings_icon, settings_list_item,
+    settings_text_width, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -389,6 +390,8 @@ pub(super) struct CliModel {
     pub(super) list: HashMap<String, CliState>,
     /// `list` was read on this visit; until then it is what was known last.
     fresh: bool,
+    /// Since when that is waited for.
+    wait: Wait,
     /// Why the last `list` read failed (a remote machine not connected, or too old to answer).
     pub(super) list_error: Option<String>,
     list_seq: u64,
@@ -792,6 +795,9 @@ impl AgentsTab {
         if !self.active || !self.cli_connected(cx) {
             return;
         }
+        if self.cli.list_seq == 0 {
+            self.cli.wait = Wait::begin(cx);
+        }
         self.cli.list_seq += 1;
         let seq = self.cli.list_seq;
         self.cli_request(
@@ -953,12 +959,9 @@ impl AgentsTab {
         let update_failed = self.cli_update_failed(agent_id);
         let password_update = state.password_update();
         // How it is updated may have changed since the last visit.
-        let waits = !self.cli.fresh
-            && self
-                .cli
-                .jobs
-                .get(&(CliSlot::Row, agent_id.to_string()))
-                .is_none_or(|job| job.state.is_none());
+        let job = self.cli.jobs.get(&(CliSlot::Row, agent_id.to_string()));
+        let known = self.cli.fresh || job.is_some_and(|job| job.state.is_some());
+        let waits = (self.cli.wait).off(known, self.cli.list_error.is_some(), cx);
         if !state.update_offered() && password_update.is_none() && !update_failed {
             return None;
         }
@@ -1858,10 +1861,12 @@ fn cli_icon_button(
     id: SharedString,
     label: &'static str,
     icon: AnyElement,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     h_flex()
         .id(id)
@@ -1887,9 +1892,7 @@ fn cli_icon_button(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, move |page, window, cx| {
-                    on_click(page, window, cx);
-                })
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(icon)
         .child(label)
@@ -1916,10 +1919,12 @@ fn cli_quiet_link(
     id: SharedString,
     label: &'static str,
     title: String,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {
+    let off = disabled.into();
+    let disabled = off.dimmed();
     let fills = neutral_button_fills(p.light);
     let label = ghostex_i18n::tr(label);
     h_flex()
@@ -1947,9 +1952,7 @@ fn cli_quiet_link(
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))
                 .active(move |this| this.bg(hsla(fills.pressed)))
-                .on_press(cx, move |page, window, cx| {
-                    on_click(page, window, cx);
-                })
+                .on_bound_press(off.press(bind_press(cx, on_click)))
         })
         .child(settings_icon(icons::REFRESH, 14.0, p.foreground))
         .child(label)
@@ -1975,7 +1978,7 @@ fn cli_titled_button(
     label: &'static str,
     icon: &'static str,
     title: String,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_click: impl Fn(&mut AgentsTab, &mut Window, &mut Context<AgentsTab>) + 'static,
     cx: &mut Context<AgentsTab>,
 ) -> AnyElement {

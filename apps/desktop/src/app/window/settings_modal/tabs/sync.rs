@@ -9,9 +9,9 @@
 use super::super::fields::notice::{greyed_out, is_service_unreachable, service_unreachable_state};
 use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, keep_answer, last_answer,
-    reset_key, setting_row, settings_button, settings_list_item, settings_section, short_id,
-    static_note, switch_control, toggle_field_with,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, keep_answer,
+    last_answer, reset_key, setting_row, settings_button, settings_list_item, settings_section,
+    short_id, static_note, switch_control, toggle_field_with,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -61,6 +61,8 @@ pub(crate) struct SyncTab {
     calls: u64,
     /// `status` is this visit's own answer.
     own_answer: bool,
+    /// Since when the page waits for a read; never begun while a change is under way.
+    wait: Wait,
     newest: Newest,
     /// Switches the user turned on before it was known whether there is a main computer: they wait
     /// for the newest call's answer ([`Self::turn_on_switches`]).
@@ -94,6 +96,7 @@ impl SyncTab {
             if active && !page.was_active {
                 page.own_answer = false;
                 page.reload(cx);
+                page.wait = Wait::begin(cx);
             }
             if !active && page.was_active {
                 // What was pressed and still waits for an answer ends with the visit.
@@ -124,6 +127,7 @@ impl SyncTab {
             status: last_answer(PAGE, None, "status"),
             calls: 0,
             own_answer: false,
+            wait: Wait::begin(cx),
             newest: Newest::OnItsWay,
             turn_on_once_read: Vec::new(),
             error: None,
@@ -145,8 +149,11 @@ impl SyncTab {
 
     /// The lists' buttons wait: for an answer on its way, or since this visit has none yet. What an
     /// earlier visit read is only drawn, also when this one's read failed.
-    fn waits(&self, cx: &App) -> bool {
-        self.loading || !self.own_answer || !self.rpc_available(cx)
+    fn waits(&self, cx: &App) -> Off {
+        let available = self.rpc_available(cx);
+        let answered = self.own_answer && !self.loading && available;
+        let failed = self.newest == Newest::Failed || !available;
+        self.wait.off(answered, failed, cx)
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -159,12 +166,18 @@ impl SyncTab {
         let call = self.calls;
         if !self.rpc_available(cx) {
             self.newest = Newest::Failed;
+            self.loading = false;
             self.turn_on_once_read.clear();
             self.error = Some("Ghostex's background service is not reachable.".to_string());
             cx.notify();
             return;
         }
         self.newest = Newest::OnItsWay;
+        if path != READ_PATH {
+            self.wait = Wait::default();
+        } else if self.own_answer && !self.loading {
+            self.wait = Wait::begin(cx);
+        }
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
@@ -188,13 +201,13 @@ impl SyncTab {
                         }
                         return;
                     }
-                    page.loading = false;
                     match result {
                         Ok(result) if result.get("computers").is_some() => {
                             remember_followed_settings(&result, cx);
                             keep_answer(PAGE, None, "status", result.clone());
                             page.status = Some(result);
                             page.newest = Newest::Good;
+                            page.loading = false;
                             page.own_answer = true;
                             page.error = None;
                             let waiting = std::mem::take(&mut page.turn_on_once_read);
@@ -202,9 +215,11 @@ impl SyncTab {
                                 page.turn_on_switches(waiting, cx);
                             }
                         }
+                        // A change is under way until the read after it.
                         Ok(_) => page.reload(cx),
                         Err(error) => {
                             page.newest = Newest::Failed;
+                            page.loading = false;
                             page.turn_on_once_read.clear();
                             page.error = Some(error);
                         }
@@ -351,7 +366,7 @@ impl SyncTab {
             options,
             &current,
             ComputerDropdownLook {
-                disabled: disabled.into(),
+                disabled,
                 ..ComputerDropdownLook::fixed(240.0)
             },
             |page: &mut Self, value, _window, cx| {
@@ -526,7 +541,7 @@ impl SyncTab {
                 if undone { "Undone" } else { "Undo" },
                 None,
                 ButtonVariant::Outline,
-                disabled || undone,
+                disabled.or(undone),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.call("/api/undoSettingsSyncChange", json!({ "id": undo_id }), cx)
@@ -621,17 +636,15 @@ impl Render for SyncTab {
             )));
             return settings_page(&self.store, SettingsTabId::Sync, &p, blocks, cx);
         }
+        // The visit's first read doesn't lock Refresh before it takes long.
+        let reading = self.loading && self.waits(cx).dimmed();
         let refresh = settings_button(
             &p,
             "sync-reload",
-            if self.loading {
-                "Reading…"
-            } else {
-                "Refresh"
-            },
+            if reading { "Reading…" } else { "Refresh" },
             Some("modals/settings/refresh.svg"),
             ButtonVariant::Outline,
-            self.loading || !self.rpc_available(cx),
+            reading || !self.rpc_available(cx),
             None,
             |page: &mut Self, _window, cx| page.reload(cx),
             cx,
@@ -1002,7 +1015,8 @@ pub(crate) mod tests {
     #[gpui::test]
     fn known_lists_wait_until_a_read_works(cx: &mut TestAppContext) {
         let (page, host) = open(cx);
-        let waits = |cx: &mut TestAppContext| page.read_with(cx, |page, cx| page.waits(cx));
+        let waits =
+            |cx: &mut TestAppContext| page.read_with(cx, |page, cx| page.waits(cx).locked());
         assert!(waits(cx));
         answer(&host, Err("no answer".to_string()), cx);
         assert!(waits(cx));
@@ -1013,6 +1027,71 @@ pub(crate) mod tests {
         page.update(cx, |page, cx| page.reload(cx));
         answer(&host, Err("no answer".to_string()), cx);
         assert!(!waits(cx));
+    }
+
+    /// The list of computers alone, so a sweep of clicks finds only its buttons.
+    struct Computers(Entity<SyncTab>);
+
+    impl Render for Computers {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update(cx, |page, cx| {
+                let p = page.store.read(cx).palette();
+                div().w(px(480.0)).children(page.computers(&p, cx))
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_before_the_first_answer_sends_nothing(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let known = json!({
+            "computers": [
+                { "serverId": "a", "name": "Atlas", "thisComputer": true },
+                { "serverId": "b", "name": "Beta", "connected": true },
+            ],
+            "primary": null,
+        });
+        keep_answer(PAGE, None, "status", known.clone());
+        let page = cx.update(|cx| cx.new(|cx| SyncTab::new(store, cx)));
+        let shown = page.clone();
+        let (_view, cx) = cx.add_window_view(|_, cx| {
+            cx.observe(&shown, |_, _, cx| cx.notify()).detach();
+            Computers(shown)
+        });
+        cx.run_until_parked();
+        let press_everything = |cx: &mut gpui::VisualTestContext| {
+            for y in (0..260).step_by(12) {
+                for x in (0..480).step_by(24) {
+                    let at = gpui::point(px(x as f32), px(y as f32));
+                    cx.simulate_click(at, gpui::Modifiers::default());
+                }
+            }
+            for key in ["enter", "space"] {
+                cx.update(|window, cx| window.focus_next(cx));
+                cx.simulate_keystrokes(key);
+            }
+        };
+        let sent = |host: &Rc<RefCell<Host>>| {
+            let asked: Vec<String> = host
+                .borrow()
+                .asked
+                .iter()
+                .map(|ask| ask.0.clone())
+                .collect();
+            asked
+        };
+        let waits = page.read_with(cx, |page, cx| page.waits(cx));
+        assert_eq!(waits, Off::Waits);
+        press_everything(cx);
+        assert_eq!(sent(&host), [READ_PATH]);
+
+        let (_, reply) = host.borrow_mut().asked.remove(0);
+        cx.update(|_, cx| reply(Ok(known), cx));
+        cx.run_until_parked();
+        assert_eq!(sent(&host), Vec::<String>::new());
+        press_everything(cx);
+        assert_eq!(sent(&host), ["/api/removeSettingsSyncComputer"]);
     }
 
     #[gpui::test]

@@ -118,7 +118,7 @@ impl AccountsTab {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         // It saves each agent's whole rule, so it waits until this visit has read them.
-        let waits = !self.client.read(cx).answered;
+        let waits = self.client.read(cx).unread(cx).dimmed();
         air_switch_row(
             p,
             "air-next-account",

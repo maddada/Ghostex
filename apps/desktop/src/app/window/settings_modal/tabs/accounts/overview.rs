@@ -209,8 +209,8 @@ impl AccountsTab {
                 })
                 .max();
             let failed = client.data.is_some() && !client.error.is_empty();
-            // After a failed read this is the way to try again.
-            let busy = client.busy && (client.answered || !failed);
+            // The way to try again doesn't wait for the page's first read.
+            let busy = client.busy && client.answered;
             (busy, client.refreshing, failed, updated)
         };
         const REFRESHING: &str = "Refreshing…";
@@ -643,7 +643,7 @@ impl AccountsTab {
         );
         let mut rows = vec![identity];
         if !usage_only && account.registered() {
-            let busy = self.client.read(cx).busy;
+            let busy = self.client.read(cx).off(cx);
             rows.push(self.render_use_row(p, account, busy, window, cx));
         }
         // Start chatting opens a chat on this account; offered for an agent's first account, where

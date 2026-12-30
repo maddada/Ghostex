@@ -205,16 +205,16 @@ impl RemoteTab {
         let p = &t.p;
         let name = shown_device_name(&device.name, &device.platform, Some(index));
         let removing = self.removing_device.as_deref() == Some(device.id.as_str());
-        let can_remove = !removing && self.is_fresh(Answer::Paired);
+        let off = self.waits_for(Answer::Paired, cx).or(removing);
         let asking = self.confirming_device.as_deref() == Some(device.id.as_str());
-        let pill = |what: &str, label: &'static str, kind, press| {
+        let pill = |what: &str, label: &'static str, kind, press: BoundPress| {
             air_pill(
                 p,
                 format!("air-phone-{}-{what}", device.id),
                 label,
                 None,
-                if can_remove { kind } else { PillKind::Off },
-                press,
+                if off.dimmed() { PillKind::Off } else { kind },
+                off.press(press),
             )
         };
         let id = device.id.clone();

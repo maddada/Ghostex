@@ -371,7 +371,8 @@ impl ProjectsTab {
             )
         };
         if self.linear.keys.is_some() {
-            let waiting = !self.linear.own_keys || !self.linear.names_read;
+            let read = self.linear.own_keys && self.linear.names_read;
+            let waiting = self.wait.off(read, false, cx);
             if own {
                 let project_id = project_id.clone();
                 controls.push(row_button(

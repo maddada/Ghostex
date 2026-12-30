@@ -21,9 +21,9 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
-    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, keep_answer,
-    last_answer, row_card, setting_row, settings_button, settings_segmented, settings_select,
-    toggle_field_with, with_row_card,
+    ButtonVariant, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
+    keep_answer, last_answer, row_card, setting_row, settings_button, settings_segmented,
+    settings_select, toggle_field_with, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -74,6 +74,8 @@ pub(crate) struct DictateState {
     hex_removable: Option<u64>,
     /// `hex_removable` is this visit's own answer; until then Remove waits.
     hex_checked: bool,
+    /// Since when it waits.
+    wait: Wait,
     hex_remove_confirm: bool,
     hex_remove_focus: gpui::FocusHandle,
     hex_removing: Option<Task<()>>,
@@ -92,6 +94,7 @@ impl DictateState {
             devices_requested: false,
             hex_removable: None,
             hex_checked: false,
+            wait: Wait::default(),
             hex_remove_confirm: false,
             hex_remove_focus: cx.focus_handle(),
             hex_removing: None,
@@ -150,6 +153,7 @@ impl VoiceAgentTab {
         self.dictate.hex_removable =
             last_answer::<Option<u64>>("dictation", machine.as_deref(), "hexRemovable").flatten();
         self.dictate.hex_checked = false;
+        self.dictate.wait = Wait::begin(cx);
         self.dictate.held = None;
         self.dictate.machine = machine;
         self.dictate.read_error = None;

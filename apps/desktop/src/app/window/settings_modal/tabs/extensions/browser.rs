@@ -2,14 +2,14 @@
 //! the catalog read from gxserver, the extension being shown on the detail page, the one waiting
 //! for install consent, the operations in flight, the README and changelog of a Store entry, and
 //! the extension icons (`extensionStaticAssetUrl`).
-use super::super::super::fields::{keep_answer, last_answer};
+use super::super::super::fields::{Off, Wait, keep_answer, last_answer};
 use super::super::super::store::{store_gxserver_rpc, store_http_get};
 use super::ExtensionsTab;
 use super::data::{
     CatalogEntry, InstalledExtension, catalog_asset_url, extension_static_asset_path,
     replace_installed, sort_installed,
 };
-use gpui::{Context, Image, ImageFormat};
+use gpui::{App, Context, Image, ImageFormat};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -67,6 +67,8 @@ pub(crate) struct BrowserState {
     catalog_loading: bool,
     /// `installed` is this visit's own answer: a form may be filled from it.
     pub(crate) fresh: bool,
+    /// Since when this visit waits for it.
+    wait: Wait,
     /// What went wrong with something that was pressed here.
     pub(crate) error: Option<String>,
     /// An install whose payload download failed, shown as a card with why and Try again
@@ -191,10 +193,21 @@ impl BrowserState {
     }
 
     /// The page was opened: what it shows until its read answers is from an earlier visit.
-    pub(crate) fn begin_visit(&mut self) {
+    pub(crate) fn begin_visit(&mut self, cx: &Context<ExtensionsTab>) {
+        self.wait = Wait::begin(cx);
+        self.start_over();
+    }
+
+    /// Nothing is read yet. What waited too long already stays dimmed.
+    fn start_over(&mut self) {
         self.fresh = false;
         self.list_error = None;
         self.catalog_error = None;
+    }
+
+    /// Whether a form filled from the installed list is off, until this visit's own list.
+    pub(crate) fn waits(&self, cx: &App) -> Off {
+        self.wait.off(self.fresh, self.outdated(), cx)
     }
 
     /// What couldn't be read is on its way again. The installed list doesn't wait for a slow
@@ -293,7 +306,7 @@ impl ExtensionsTab {
             return;
         }
         if self.browser.catalog.is_none() {
-            self.browser.begin_visit();
+            self.browser.start_over();
         }
         self.read_lists(cx);
     }

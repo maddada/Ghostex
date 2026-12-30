@@ -363,7 +363,7 @@ impl VoiceAgentTab {
             "Remove…",
             None,
             ButtonVariant::Outline,
-            !self.dictate.hex_checked,
+            (self.dictate.wait).off(self.dictate.hex_checked, false, cx),
             None,
             |page: &mut Self, window, cx| {
                 page.dictate.hex_remove_confirm = true;

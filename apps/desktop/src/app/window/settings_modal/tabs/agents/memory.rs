@@ -118,7 +118,7 @@ impl AgentsTab {
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
-                .timer(super::kept_list::LATE_AFTER)
+                .timer(super::super::super::fields::LATE_AFTER)
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.memory.asking && !page.memory.late {

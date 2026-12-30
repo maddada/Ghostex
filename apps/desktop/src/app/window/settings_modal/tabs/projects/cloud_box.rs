@@ -8,7 +8,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonVariant, MenuRow, MoreMenu, checkbox_control, icon, keep_answer, last_answer,
+    ButtonVariant, MenuRow, MoreMenu, Off, Wait, checkbox_control, icon, keep_answer, last_answer,
     settings_button, settings_more_menu, settings_section, settings_select,
 };
 use super::super::super::model::SettingsTabId;
@@ -47,6 +47,8 @@ pub(super) struct ProjectCloudBoxState {
     /// `settings` is this visit's own answer. What the last visit knew is only drawn: a save made
     /// from it would put old values back.
     own_answer: bool,
+    /// Since when this project's answers are waited for.
+    wait: Wait,
     /// How often the settings were read here. Only the newest read's answer counts.
     reads: u64,
     env_files: Vec<String>,
@@ -79,6 +81,13 @@ impl ProjectCloudBoxState {
     /// Whether the rows can be changed: they show this visit's answer and no save is out.
     fn may_change(&self) -> bool {
         self.own_answer && !self.busy.contains("settings")
+    }
+
+    /// Whether the rows' controls are off, as [`Self::may_change`] says.
+    fn off(&self, cx: &App) -> Off {
+        let failed = self.settings_error.is_some();
+        let unread = self.wait.off(self.own_answer, failed, cx);
+        unread.or(self.busy.contains("settings"))
     }
 
     /// The settings to show. Known ones make way for the error when this visit couldn't read them.
@@ -219,6 +228,7 @@ impl ProjectsTab {
             });
             // Counted on across projects: an answer to an earlier look at this one stays old.
             self.cloud_box.reads = reads;
+            self.cloud_box.wait = Wait::begin(cx);
         }
         let read = self.cloud_box.start_read();
         let id = project_id.to_string();
@@ -664,7 +674,7 @@ impl ProjectsTab {
                 value: size.clone(),
             });
         }
-        let waiting = !self.cloud_box.may_change();
+        let waiting = self.cloud_box.off(cx);
         let provider_select = settings_select(
             self,
             p,
@@ -799,7 +809,10 @@ impl ProjectsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = snapshot.snapshot_id.clone();
-        let busy = self.cloud_box.busy.contains(&id) || !self.cloud_box.own_snapshots;
+        let cloud = &self.cloud_box;
+        let failed = cloud.snapshots_error.is_some();
+        let unread = cloud.wait.off(cloud.own_snapshots, failed, cx);
+        let busy = unread.or(cloud.busy.contains(&id));
         let mut controls: Vec<AnyElement> = Vec::new();
         if snapshot.is_default {
             let reason: SharedString = if running_box.is_some() {
@@ -814,7 +827,7 @@ impl ProjectsTab {
                 "Update",
                 None,
                 ButtonVariant::Outline,
-                busy || running_box.is_none(),
+                busy.or(running_box.is_none()),
                 Some(reason),
                 move |page: &mut Self, _window, cx| {
                     if let Some(box_id) = running_box.clone() {
@@ -857,7 +870,7 @@ impl ProjectsTab {
                 )
             })
             .destructive()
-            .enabled(!busy)
+            .off(busy)
         };
         let key = format!("snapshot-{id}");
         controls.push(settings_more_menu(
@@ -920,7 +933,7 @@ impl ProjectsTab {
                 format!("{key}-change"),
                 "Change",
                 // The form starts from these lists and saves them whole.
-                !self.cloud_box.may_change(),
+                self.cloud_box.off(cx),
                 move |page, _window, cx| {
                     page.file_drafts.insert(
                         project_id.clone(),
@@ -1046,7 +1059,7 @@ impl ProjectsTab {
             format!("{key}-save"),
             "Save",
             true,
-            !self.cloud_box.may_change(),
+            self.cloud_box.off(cx),
             save.clone(),
             cx,
         );

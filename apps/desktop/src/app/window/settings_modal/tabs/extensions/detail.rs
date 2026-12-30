@@ -7,7 +7,7 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::RowControl;
 use super::super::super::fields::{
-    FieldStates, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
+    FieldStates, Off, SizedButtonSize, SizedButtonVariant, settings_icon, settings_select,
     settings_sized_button, settings_square_button, settings_text_input_with_disabled,
     small_switch_control, stock_segmented, switch_control,
 };
@@ -329,9 +329,9 @@ impl ExtensionsTab {
         );
         let definitions = extension.preferences();
         // What the app remembers of an earlier visit has no values: they come with this one's list.
-        let waits = !self.browser.fresh;
+        let waits = self.browser.waits(cx);
         self.preferences_draft.take_if(|draft| draft.id != id);
-        if !waits {
+        if !waits.locked() {
             let read = preference_values(&definitions, &extension.stored_preferences());
             match &mut self.preferences_draft {
                 Some(draft) => draft.follow(read),
@@ -426,7 +426,7 @@ impl ExtensionsTab {
             );
         }
         if !definitions.is_empty() {
-            let missing = if waits {
+            let missing = if waits.locked() {
                 extension.missing_preferences()
             } else {
                 missing_required_preferences(&definitions, &draft)
@@ -451,7 +451,7 @@ impl ExtensionsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Sm,
-                    pending || waits || !missing.is_empty(),
+                    waits.or(pending || !missing.is_empty()),
                     None,
                     move |page: &mut Self, _window, cx| {
                         let draft = page.preferences_draft.as_ref();
@@ -720,7 +720,7 @@ impl ExtensionsTab {
         definitions: &[Preference],
         values: &Map<String, Value>,
         missing: &[String],
-        waits: bool,
+        waits: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -824,7 +824,7 @@ impl ExtensionsTab {
                     div()
                         .w_full()
                         .flex()
-                        .when(waits, |this| this.opacity(0.5))
+                        .when(waits.dimmed(), |this| this.opacity(0.5))
                         .child(input)
                         .into_any_element()
                 }

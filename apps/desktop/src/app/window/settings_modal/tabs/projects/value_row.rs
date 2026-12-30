@@ -3,9 +3,9 @@
 //! where the text stays a draft until one of its Save buttons (or Enter) saves it.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    ButtonVariant, FieldStates, PageAction, ROW_PADDING_X, ROW_PADDING_Y, RoomSide, icon, room_for,
-    settings_button, settings_icon, settings_list_item, settings_text_input, settings_textarea,
-    tooltip_text, waiting_bar,
+    ButtonVariant, FieldStates, Off, PageAction, ROW_PADDING_X, ROW_PADDING_Y, RoomSide, icon,
+    room_for, settings_button, settings_icon, settings_list_item, settings_text_input,
+    settings_textarea, tooltip_text, waiting_bar,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ProjectsTab;
@@ -434,7 +434,7 @@ pub(super) fn row_button(
     p: &SettingsPalette,
     id: String,
     label: &'static str,
-    disabled: bool,
+    disabled: impl Into<Off>,
     on_press: impl Fn(&mut ProjectsTab, &mut Window, &mut Context<ProjectsTab>) + 'static,
     cx: &mut Context<ProjectsTab>,
 ) -> AnyElement {
@@ -457,7 +457,7 @@ pub(super) fn save_button(
     id: String,
     label: impl Into<SharedString>,
     primary: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     save: PageAction<ProjectsTab>,
     cx: &mut Context<ProjectsTab>,
 ) -> AnyElement {

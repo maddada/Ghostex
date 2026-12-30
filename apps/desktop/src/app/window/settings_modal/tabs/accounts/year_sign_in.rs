@@ -94,7 +94,7 @@ impl AccountsTab {
                 SizedButtonVariant::Outline
             },
             SizedButtonSize::Sm,
-            self.year.held(),
+            self.year.held(cx),
             None,
             move |page: &mut Self, window, cx| press(page, window, cx),
             cx,
@@ -296,7 +296,7 @@ impl AccountsTab {
                 SizedButtonVariant::Outline
             },
             SizedButtonSize::Sm,
-            self.year.held(),
+            self.year.held(cx),
             None,
             move |page: &mut Self, window, cx| press(page, window, cx),
             cx,
@@ -751,7 +751,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            self.year.held() || picked.is_empty(),
+            self.year.held(cx).or(picked.is_empty()),
             picked
                 .is_empty()
                 .then(|| "Pick at least one computer.".into()),
@@ -1600,7 +1600,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            chosen.is_empty() || self.year.held(),
+            self.year.held(cx).or(chosen.is_empty()),
             None,
             {
                 let params = json!({ "operation": "longTokenBack", "accounts": chosen });
@@ -1776,7 +1776,7 @@ impl AccountsTab {
                     SizedButtonVariant::Primary
                 },
                 SizedButtonSize::Sm,
-                id.is_none() || self.year.held(),
+                self.year.held(cx).or(id.is_none()),
                 id.is_none().then(|| "Pick the computer first.".into()),
                 move |page: &mut Self, window, cx| {
                     let Some(id) = id.clone() else {

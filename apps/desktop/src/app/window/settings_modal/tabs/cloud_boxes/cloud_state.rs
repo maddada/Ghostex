@@ -1,7 +1,7 @@
 //! What the Cloud Boxes part of the page (Instabox, Boat, and the debug-only Local provider)
 //! reads from gxserver's `/api/cloudBoxes`, and the reads themselves. The shapes are
 //! `ghostex_gx_protocol::cloud_box`; a read that fails keeps the last answer and shows the error.
-use super::super::super::fields::{ListItemStatus, OpenMenu};
+use super::super::super::fields::{ListItemStatus, Off, OpenMenu, Wait};
 use super::super::super::store::store_gxserver_rpc;
 use super::CloudBoxesTab;
 use super::rows::Line;
@@ -84,6 +84,8 @@ pub(super) struct CloudState {
     pub(super) overtaken: HashSet<&'static str>,
     /// The reads that answered on this visit, by name, and whether one of each worked.
     pub(super) heard: HashMap<&'static str, bool>,
+    /// Since when this visit waits for them.
+    pub(super) wait: Wait,
     /// The first reads that haven't answered: until then the page isn't drawn (last_answers.rs).
     pub(super) unanswered: HashSet<&'static str>,
     /// A deep link's section, kept until the page is drawn.
@@ -160,6 +162,12 @@ impl CloudState {
             Some(false) => Some("Last check failed"),
             None => Some("Checking…"),
         }
+    }
+
+    /// Whether what acts on `read` is off, as [`Self::held`] says why.
+    pub(super) fn off(&self, read: &'static str, cx: &App) -> Off {
+        let heard = self.heard.get(read).copied();
+        (self.wait).off(heard == Some(true), heard == Some(false), cx)
     }
 
     /// A change made here is done: `read`, if it is out, is from before it.

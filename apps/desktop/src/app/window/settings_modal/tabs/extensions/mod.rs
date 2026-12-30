@@ -351,7 +351,7 @@ impl ExtensionsTab {
         self.browser.selected_installed = None;
         self.browser.selected_store = None;
         self.browser.consent = None;
-        self.browser.begin_visit();
+        self.browser.begin_visit(cx);
         self.load_browser(cx);
         super::machine_picker::request_machine_states(&self.store, cx);
         // Back on the page with a machine picked: read its switches afresh (the first read is

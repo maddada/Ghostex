@@ -8,7 +8,7 @@
 use super::super::super::super::native_modal_kit::{NoticeCard, bind_press};
 use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, settings_button, settings_section,
+    ButtonVariant, ListItemStatus, Off, Wait, settings_button, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
@@ -19,7 +19,7 @@ use super::{
     skill_invocation, trycua_name,
 };
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
+    AnyElement, App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
@@ -37,6 +37,8 @@ pub(super) struct RemoteIntegrations {
     own_answer: bool,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
+    /// Since when the read under way is waited for.
+    wait: Wait,
     /// The skill whose install or uninstall is in flight, or `<skill>:<agent>` for a Fix.
     pub(super) busy_skill: Option<String>,
 }
@@ -75,6 +77,13 @@ impl RemoteIntegrations {
                 self.error = Some(error);
             }
         }
+    }
+
+    /// Whether the buttons are off: a read or a change is under way.
+    pub(super) fn off(&self, cx: &App) -> Off {
+        let failed = self.error.is_some();
+        let reading = self.wait.off(!self.loading, failed, cx);
+        reading.or(self.busy_skill.is_some())
     }
 
     pub(super) fn unread(&self) -> bool {
@@ -147,6 +156,9 @@ impl IntegrationsTab {
     /// notice on Windows (`can_create_symlinks`) and the agent lines under each skill
     /// (skill_agents.rs) read.
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
+        if !self.remote.loading {
+            self.remote.wait = Wait::begin(cx);
+        }
         self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
     }
 
@@ -281,7 +293,7 @@ impl IntegrationsTab {
                     "Refresh",
                     Some(ICON_REFRESH),
                     ButtonVariant::Ghost,
-                    loading,
+                    self.remote.off(cx).dimmed(),
                     Some("Checking…".into()),
                     |page: &mut Self, _window, cx| page.load_remote_integrations(cx),
                     cx,
@@ -444,7 +456,7 @@ impl IntegrationsTab {
         machine: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.remote.loading || self.remote.busy_skill.is_some();
+        let busy = self.remote.off(cx);
         let installed = remote.get("installed").and_then(Value::as_bool) == Some(true);
         let unavailable = remote
             .get("unavailableReason")

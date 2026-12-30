@@ -145,6 +145,7 @@ impl RemoteTab {
                 let status: Result<RemoteScreenStatus, String> = answer
                     .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string()));
                 if let Err(error) = &status {
+                    this.unread.insert(Answer::Screen);
                     this.say_it_is_old(Answer::Screen, error, cx);
                 }
                 // An older gxserver has no Remote screen: the row then shows its switch only.
@@ -661,7 +662,7 @@ fn capture_row(
                 "remote-screen-reset-permission",
                 "Reset permission",
                 tab.remote_screen.resetting,
-                !tab.is_fresh(Answer::Screen),
+                tab.waits_for(Answer::Screen, cx),
                 None,
                 |tab: &mut RemoteTab, _window, cx| tab.reset_remote_screen_permission(cx),
                 cx,
@@ -814,7 +815,7 @@ fn approved_device_rows(
                 format!("remote-screen-remove-{}", device.device_id),
                 "Remove",
                 removing,
-                !tab.is_fresh(Answer::Screen),
+                tab.waits_for(Answer::Screen, cx),
                 None,
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.remove_remote_screen_device(device_id.clone(), cx)

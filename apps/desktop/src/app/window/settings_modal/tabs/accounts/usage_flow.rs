@@ -641,7 +641,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let id = account.id();
         let provider = account.provider();
         let connected = self
@@ -717,7 +717,7 @@ impl AccountsTab {
             } else {
                 "Hide it from the sidebar and stop usage checks. Keep the login."
             })
-            .enabled(!busy),
+            .off(busy),
         );
         let remove_id = id.clone();
         menu.push(

@@ -11,7 +11,7 @@
 //! older gxserver has no such route and the card does not show.
 //! SEE-ALSO: server/src/remote_access/server_links.rs, server/src/remote_access/server_link_dialer.rs.
 
-use super::super::super::fields::card_inset;
+use super::super::super::fields::{Off, card_inset};
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::RemoteTab;
 use super::style::*;
@@ -177,6 +177,9 @@ impl RemoteTab {
                     let view = tab.server_links.entry(slot).or_default();
                     view.busy = None;
                     view.loaded = true;
+                    if this_computer && result.is_err() {
+                        tab.unread.insert(Answer::Links);
+                    }
                     match result {
                         Ok(answer) => {
                             view.rows = read_rows(&answer);
@@ -240,7 +243,10 @@ fn link_rows(
 ) -> Option<Vec<AnyElement>> {
     let view = tab.server_links.get(&key(machine.as_deref()))?;
     // Only this computer's are drawn from the last time.
-    let old = machine.is_none() && !tab.is_fresh(Answer::Links);
+    let old = match machine {
+        None => tab.waits_for(Answer::Links, cx),
+        Some(_) => Off::No,
+    };
     let rows: Vec<AnyElement> = view
         .rows
         .iter()
@@ -331,14 +337,14 @@ pub(super) fn server_links_panel(
 fn link_row(
     t: &RemoteTokens,
     view: &LinksView,
-    old: bool,
+    old: Off,
     row: &LinkRow,
     machine: Option<String>,
     menu: Option<&str>,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let id = format!("{}-{}", key(machine.as_deref()), row.server_id);
-    let busy = old || view.busy.as_deref() == Some(row.server_id.as_str());
+    let off = old.or(view.busy.as_deref() == Some(row.server_id.as_str()));
     let confirming = view.confirming.as_deref() == Some(row.server_id.as_str());
     let settled = row.state == "linked" || row.state == "incomingOnly";
     let on = row.agent_access;
@@ -383,7 +389,7 @@ fn link_row(
                 24.0,
                 14.0,
                 None,
-                busy,
+                off,
                 None,
                 move |tab: &mut RemoteTab, _window, cx| {
                     tab.remove_server_link(remove_machine.clone(), remove_id.clone(), cx);
@@ -420,7 +426,7 @@ fn link_row(
             24.0,
             14.0,
             Some(t.muted),
-            busy,
+            off,
             None,
             move |tab: &mut RemoteTab, _window, cx| {
                 if let Some(view) = tab.server_links.get_mut(&key(machine.as_deref())) {
@@ -445,8 +451,8 @@ fn link_row(
     }
     let mut body = v_flex()
         .w_full()
-        .child(row.child(super::computer_menu::trigger(t, menu_id.clone(), busy, cx)));
-    if !busy && menu == Some(menu_id.as_str()) {
+        .child(row.child(super::computer_menu::trigger(t, menu_id.clone(), off, cx)));
+    if !off.locked() && menu == Some(menu_id.as_str()) {
         body = body.child(super::computer_menu::actions(
             t,
             &menu_id,
