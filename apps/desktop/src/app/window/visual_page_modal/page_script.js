@@ -162,7 +162,7 @@
   /** The arrows go this long after the pointer stopped. */
   const ARROWS_MS = 3000;
   /** What the small pictures at the bottom take of the window's height. */
-  const STRIP_ROOM = 97;
+  const STRIP_ROOM = 84;
   /** How far a sideways swipe or drag goes for the next picture. */
   const SWIPE = 60;
   /** Wheel events this close together are one gesture: a swipe goes one picture on, however long it rolls out. */
@@ -243,10 +243,10 @@
     .light .arrow button { border: 1px solid var(--edge); }
     .arrow svg { width: 22px; height: 22px; }
     .strip { position: absolute; left: 0; right: 0; bottom: 14px; box-sizing: border-box; width: fit-content;
-      max-width: calc(100% - 32px); margin: 0 auto; padding: 3px; display: flex; gap: 10px; overflow-x: auto;
+      max-width: calc(100% - 32px); margin: 0 auto; padding: 3px; display: flex; gap: 8px; overflow-x: auto;
       scrollbar-width: none; }
     .strip::-webkit-scrollbar { display: none; }
-    .strip button { flex: none; width: 95px; height: 65px; border-radius: 10px; overflow: hidden; opacity: 0.7;
+    .strip button { flex: none; width: 76px; height: 52px; border-radius: 9px; overflow: hidden; opacity: 0.62;
       background: rgba(127, 127, 127, 0.35); }
     .strip button:hover, .strip button:focus-visible { opacity: 0.9; }
     .strip button[aria-current=true] { opacity: 1; box-shadow: 0 0 0 2px #fff; }

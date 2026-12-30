@@ -26,9 +26,9 @@ const ARROW_INSET: f32 = 16.0;
 const ARROW_FADE: Duration = Duration::from_millis(160);
 
 /// A small picture's size.
-pub(crate) const SMALL: (f32, f32) = (95.0, 65.0);
-const SMALL_GAP: f32 = 10.0;
-const SMALL_RADIUS: f32 = 10.0;
+pub(crate) const SMALL: (f32, f32) = (76.0, 52.0);
+const SMALL_GAP: f32 = 8.0;
+const SMALL_RADIUS: f32 = 9.0;
 /// The ring around the shown one, and the room for it around the row.
 const RING: f32 = 2.0;
 const STRIP_PAD: f32 = 3.0;
@@ -334,7 +334,7 @@ impl Gallery {
                             .bg(gpui::hsla(0.0, 0.0, 0.5, 0.35))
                             .chat_cursor_pointer()
                             .when(!shown, |this| {
-                                this.opacity(0.7).hover(|style| style.opacity(0.9))
+                                this.opacity(0.62).hover(|style| style.opacity(0.9))
                             })
                             .children(small(at, cx).map(|picture| {
                                 picture
