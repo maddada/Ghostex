@@ -74,8 +74,8 @@ impl ConnectorsTab {
         let agents = list(program, "agents")
             .iter()
             .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" and ");
+            .collect::<Vec<_>>();
+        let agents = crate::app::window::settings_modal::fields::and_list(&agents);
         let id = SharedString::from(format!("connectors-start-{name}"));
         let options = [
             (WHEN_USED, "When used"),

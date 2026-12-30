@@ -72,7 +72,7 @@ pub(super) fn plan_text(provider: &CloudProvider) -> Option<String> {
         if let Some(first) = plan.get_mut(..1) {
             first.make_ascii_uppercase();
         }
-        parts.push(format!("{plan} plan"));
+        parts.push(ghostex_i18n::tr_args("{plan} plan", &[("plan", &plan)]));
     }
     // The one limit that matters day to day. The provider's own note names the plan again, and one
     // saved by an older Ghostex can be out of date.
@@ -83,7 +83,10 @@ pub(super) fn plan_text(provider: &CloudProvider) -> Option<String> {
             .map(|seconds| seconds / 3600)
             .filter(|hours| *hours > 0)
         {
-            parts.push(format!("Boxes stop after {hours} hours"));
+            parts.push(ghostex_i18n::tr_args(
+                "Boxes stop after {hours} hours",
+                &[("hours", &hours.to_string())],
+            ));
         }
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -565,15 +568,21 @@ impl CloudBoxesTab {
         cx: &mut Context<Self>,
     ) {
         let answer = result.and_then(|value| {
-            serde_json::from_value::<ConnectResult>(value)
-                .map_err(|error| format!("Unexpected answer: {error}"))
+            serde_json::from_value::<ConnectResult>(value).map_err(|error| {
+                ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+            })
         });
         match answer {
             Ok(answer) if answer.state == CloudProviderConnectionState::Connected => {
                 self.close_connect_form(cx);
                 self.air_picking = false;
                 self.cloud.regroup = true;
-                self.toast("success", &format!("{} connected", label_of(id)), "", cx);
+                self.toast(
+                    "success",
+                    &ghostex_i18n::tr_args("{service} connected", &[("service", &label_of(id))]),
+                    "",
+                    cx,
+                );
                 self.read_after_change("providers", cx);
                 self.load_cloud_spend(true, cx);
             }
@@ -658,8 +667,9 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(id);
                 match result.and_then(|value| {
-                    serde_json::from_value::<ProvidersResult>(value)
-                        .map_err(|error| format!("Unexpected answer: {error}"))
+                    serde_json::from_value::<ProvidersResult>(value).map_err(|error| {
+                        ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                    })
                 }) {
                     Ok(answer) => {
                         page.cloud.providers = Some(answer.providers);
@@ -722,21 +732,21 @@ impl CloudBoxesTab {
                     .get_or_insert_with(|| {
                         cx.new(|cx| {
                             InputState::new(window, cx).masked(true).placeholder(
-                                if id == "agent37" {
+                                crate::app::window::native_modal_kit::tr_text(if id == "agent37" {
                                     "sk_live_…"
                                 } else if id == "boat" {
                                     "boat_…"
                                 } else {
                                     "ibk_…"
-                                },
+                                }),
                             )
                         })
                     })
                     .clone();
                 body = body
-                    .child(muted(format!(
-                        "Paste an API key from your {} account settings.",
-                        label_of(id)
+                    .child(muted(ghostex_i18n::tr_args(
+                        "Paste an API key from your {service} account settings.",
+                        &[("service", &label_of(id))],
                     )))
                     .child(settings_text_input(p, &input, None, true, window, cx));
                 buttons.push(settings_button(
@@ -827,10 +837,7 @@ impl CloudBoxesTab {
                 ..
             } => {
                 body = body.child(muted(match &user_code {
-                    Some(_) => format!(
-                        "Type this code on {}'s page in your browser. This page updates by itself.",
-                        label_of(id)
-                    ),
+                    Some(_) => ghostex_i18n::tr_args("Type this code on {service}'s page in your browser. This page updates by itself.", &[("service", &label_of(id))]),
                     None => "Finish signing in in your browser. This page updates by itself."
                         .to_string(),
                 }));

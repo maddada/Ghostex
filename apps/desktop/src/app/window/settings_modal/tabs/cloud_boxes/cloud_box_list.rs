@@ -208,8 +208,9 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(&box_id);
                 match result.and_then(|value| {
-                    serde_json::from_value::<BoxResult>(value)
-                        .map_err(|error| format!("Unexpected answer: {error}"))
+                    serde_json::from_value::<BoxResult>(value).map_err(|error| {
+                        ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                    })
                 }) {
                     Ok(answer) => {
                         page.cloud.needs_force.remove(&box_id);
@@ -657,7 +658,7 @@ impl CloudBoxesTab {
                     } else {
                         p.muted
                     }))
-                    .child(text),
+                    .child(crate::app::window::native_modal_kit::tr_text(text)),
             )
             .child(
                 h_flex()

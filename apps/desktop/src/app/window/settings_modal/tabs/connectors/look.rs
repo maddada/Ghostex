@@ -58,23 +58,27 @@ pub(super) fn how(row: &Value, agent: &Value) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     if has_way(c, "hub") {
         parts.push(if native_only(row, agent) {
-            "Shared in Native chats".into()
+            ghostex_i18n::tr("Shared in Native chats").into()
         } else {
-            "Shared".into()
+            ghostex_i18n::tr("Shared").into()
         });
     }
     if has_way(c, "claudeAi") {
-        parts.push(format!("its own claude.ai {name}"));
+        parts.push(ghostex_i18n::tr_args(
+            "its own claude.ai {name}",
+            &[("name", &name)],
+        ));
     }
     if has_way(c, "own") {
-        parts.push("its own settings".into());
+        parts.push(ghostex_i18n::tr("its own settings").into());
     }
     if has_way(c, "signedIn") {
-        parts.push("signed in for this workspace".into());
+        parts.push(ghostex_i18n::tr("signed in for this workspace").into());
     }
     let mut line = parts.join(" · ");
-    if let Some(first) = line.get_mut(0..1) {
-        first.make_ascii_uppercase();
+    // The first letter of any alphabet: a translated line may begin with "é" or "с".
+    if let Some(first) = line.chars().next().filter(|first| first.is_lowercase()) {
+        line.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
     }
     (!line.is_empty()).then_some(line)
 }
@@ -83,9 +87,15 @@ pub(super) fn how(row: &Value, agent: &Value) -> Option<String> {
 pub(super) fn audience(row: &Value, agents: &[Value]) -> String {
     let reached = agents.iter().filter(|a| reaches(cell(row, a))).count();
     if !agents.is_empty() && reached == agents.len() {
-        "All agents".into()
+        ghostex_i18n::tr("All agents").into()
     } else {
-        format!("{reached} of {} agents", agents.len())
+        ghostex_i18n::tr_args(
+            "{reached} of {count} agents",
+            &[
+                ("reached", &reached.to_string()),
+                ("count", &agents.len().to_string()),
+            ],
+        )
     }
 }
 
@@ -105,10 +115,10 @@ fn source_under(app: &str, source: &str) -> String {
         return source_name(source);
     }
     if source == app {
-        return "its MCP server".into();
+        return ghostex_i18n::tr("its MCP server").into();
     }
     match source.strip_prefix(&format!("{app} · ")) {
-        Some(label) => format!("its MCP server ({label})"),
+        Some(label) => ghostex_i18n::tr_args("its MCP server ({name})", &[("name", label)]),
         None => source.to_string(),
     }
 }
@@ -123,8 +133,14 @@ pub(super) fn through(row: &Value) -> String {
         .collect();
     match names.len() {
         0 => String::new(),
-        1 => format!("Through {}", names[0]),
-        n => format!("Through {} and {}", names[..n - 1].join(", "), names[n - 1]),
+        1 => ghostex_i18n::tr_args("Through {source}", &[("source", &names[0])]),
+        n => ghostex_i18n::tr_args(
+            "Through {source}",
+            &[(
+                "source",
+                &crate::app::window::settings_modal::fields::and_list(&names),
+            )],
+        ),
     }
 }
 
@@ -133,10 +149,12 @@ pub(super) fn some_names(names: &[String], shown: usize) -> String {
     if names.len() <= shown {
         return names.join(", ");
     }
-    format!(
-        "{} and {} more",
-        names[..shown].join(", "),
-        names.len() - shown
+    ghostex_i18n::tr_args(
+        "{names} and {count} more",
+        &[
+            ("names", &names[..shown].join(", ")),
+            ("count", &(names.len() - shown).to_string()),
+        ],
     )
 }
 
@@ -241,7 +259,7 @@ pub(super) fn view_header(
                     16.0,
                     p.muted,
                 ))
-                .child("Connectors"),
+                .child(ghostex_i18n::tr("Connectors")),
         )
         .child(
             h_flex().gap(px(14.0)).items_center().child(icon).child(

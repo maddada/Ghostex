@@ -322,9 +322,9 @@ impl Render for ConnectorsTab {
         {
             blocks.push(PageBlock::plain(static_note(
                 &p,
-                format!(
-                    "For Executor, select {} in the computer picker at the top of Sign-ins.",
-                    data::text(main, "name")
+                ghostex_i18n::tr_args(
+                    "For Executor, select {name} in the computer picker at the top of Sign-ins.",
+                    &[("name", &data::text(main, "name"))],
                 ),
                 false,
             )));

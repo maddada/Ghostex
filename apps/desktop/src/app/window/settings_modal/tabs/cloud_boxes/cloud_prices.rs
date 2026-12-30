@@ -31,7 +31,7 @@ pub(super) fn an_hour(usd: f64) -> String {
 /// "25 December 2026".
 fn plain_day(iso: &str) -> String {
     chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d")
-        .map(|day| day.format("%-d %B %Y").to_string())
+        .map(|day| crate::app::window::settings_modal::fields::dates::day(day, "%-d %B %Y"))
         .unwrap_or_else(|_| iso.to_string())
 }
 
@@ -165,7 +165,12 @@ fn price_table(p: &SettingsPalette, services: &[CloudPrices]) -> AnyElement {
     let head = line()
         .pb(px(6.0))
         .text_color(muted)
-        .child(div().w(px(SIZE_WIDTH)).flex_shrink_0().child("Size"))
+        .child(
+            div()
+                .w(px(SIZE_WIDTH))
+                .flex_shrink_0()
+                .child(ghostex_i18n::tr("Size")),
+        )
         .children(services.iter().map(|service| {
             div()
                 .flex_1()
@@ -210,7 +215,7 @@ fn price_cell(price: Option<&CloudPrice>, ink: Hsla, muted: Hsla) -> AnyElement 
             .into_any_element();
     };
     let more: Vec<String> = (price.heavy_work == Some(1))
-        .then(|| "builds and tests".to_string())
+        .then(|| ghostex_i18n::tr("builds and tests").to_string())
         .into_iter()
         .chain(price.needs.clone())
         .collect();

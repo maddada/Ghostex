@@ -29,10 +29,16 @@ impl ConnectorsTab {
         let line = if !signed_in {
             "Needs a new sign-in".to_string()
         } else if !error.is_empty() {
-            format!("Couldn't list its tools: {error}")
+            ghostex_i18n::tr_args("Couldn't list its tools: {error}", &[("error", &error)])
         } else {
             match connection.get("toolCount").and_then(Value::as_u64) {
-                Some(count) => format!("{count} tools · {}", text(connection, "url")),
+                Some(count) => ghostex_i18n::tr_args(
+                    "{count} tools · {address}",
+                    &[
+                        ("count", &count.to_string()),
+                        ("address", &text(connection, "url")),
+                    ],
+                ),
                 None => text(connection, "url"),
             }
         };

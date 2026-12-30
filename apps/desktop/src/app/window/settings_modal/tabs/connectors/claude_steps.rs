@@ -134,9 +134,9 @@ impl ConnectorsTab {
             let login = steps.logins.get(steps.index)?.clone();
             steps.way = Way::Browser;
             steps.check_on_return = true;
-            steps.line = Some(format!(
-                "Connect {} on claude.ai in the page that opened for {}, then come back to Settings.",
-                steps.name, login.label
+            steps.line = Some(ghostex_i18n::tr_args(
+                "Connect {name} on claude.ai in the page that opened for {label}, then come back to Settings.",
+                &[("name", &steps.name), ("label", &login.label)],
             ));
             Some(login)
         }) else {
@@ -162,7 +162,10 @@ impl ConnectorsTab {
             let steps = steps.as_mut()?;
             let login = steps.logins.get(steps.index)?;
             steps.busy = true;
-            steps.line = Some(format!("Checking {}…", login.label));
+            steps.line = Some(ghostex_i18n::tr_args(
+                "Checking {label}…",
+                &[("label", &login.label)],
+            ));
             Some((login.id.clone(), steps.service.clone()))
         }) else {
             return;
@@ -188,13 +191,13 @@ impl ConnectorsTab {
                         }
                         Ok(_) => {
                             steps.line = Some(match steps.way {
-                                Way::Browser => format!(
-                                    "{} isn't on {} yet. Connect it on claude.ai, then press Check again.",
-                                    steps.name, login.label
+                                Way::Browser => ghostex_i18n::tr_args(
+                                    "{name} isn't on {label} yet. Connect it on claude.ai, then press Check again.",
+                                    &[("name", &steps.name), ("label", &login.label)],
                                 ),
-                                Way::Chat => format!(
-                                    "{} isn't signed in on {} yet. Finish in the Claude chat, then press Check again.",
-                                    steps.name, login.label
+                                Way::Chat => ghostex_i18n::tr_args(
+                                    "{name} isn't signed in on {label} yet. Finish in the Claude chat, then press Check again.",
+                                    &[("name", &steps.name), ("label", &login.label)],
                                 ),
                             });
                             Some(false)
@@ -246,7 +249,10 @@ impl ConnectorsTab {
             let server = steps.server.clone()?;
             steps.busy = true;
             steps.check_on_return = false;
-            steps.line = Some(format!("Adding {} to {}…", steps.name, login.label));
+            steps.line = Some(ghostex_i18n::tr_args(
+                "Adding {name} to {label}…",
+                &[("name", &steps.name), ("label", &login.label)],
+            ));
             Some((login.id.clone(), server))
         }) else {
             return;
@@ -267,9 +273,9 @@ impl ConnectorsTab {
                     match result {
                         Ok(answer) => {
                             steps.way = Way::Chat;
-                            steps.line = Some(format!(
-                                "Sign in to {} in the Claude chat that opened for {label}, then press Check.",
-                                steps.name
+                            steps.line = Some(ghostex_i18n::tr_args(
+                                "Sign in to {name} in the Claude chat that opened for {label}, then press Check.",
+                                &[("name", &steps.name), ("label", &label)],
                             ));
                             Some(answer)
                         }
@@ -310,12 +316,21 @@ impl ConnectorsTab {
         let done = steps.index >= total;
         if done {
             let mut line = if steps.landed.is_empty() {
-                format!("{} wasn't added to any Claude login.", steps.name)
+                ghostex_i18n::tr_args(
+                    "{name} wasn't added to any Claude login.",
+                    &[("name", &steps.name)],
+                )
             } else {
-                format!("{} is on {}.", steps.name, steps.landed.join(", "))
+                ghostex_i18n::tr_args(
+                    "{name} is on {logins}.",
+                    &[("name", &steps.name), ("logins", &steps.landed.join(", "))],
+                )
             };
             if !steps.skipped.is_empty() {
-                line.push_str(&format!(" Skipped: {}.", steps.skipped.join(", ")));
+                line.push_str(&ghostex_i18n::tr_args(
+                    " Skipped: {names}.",
+                    &[("names", &steps.skipped.join(", "))],
+                ));
             }
             rows.push(note_row(p, &line));
         } else if let Some(login) = steps.logins.get(steps.index) {
@@ -368,15 +383,18 @@ impl ConnectorsTab {
                     cx,
                 ));
             }
-            let title = crate::app::screenshot_mode::masked_string(format!(
-                "{} of {total} · {}",
-                steps.index + 1,
-                login.label
+            let title = crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args(
+                "{step} of {count} · {name}",
+                &[
+                    ("step", &(steps.index + 1).to_string()),
+                    ("count", &total.to_string()),
+                    ("name", &login.label),
+                ],
             ));
             let line = steps.line.clone().unwrap_or_else(|| {
-                format!(
-                    "Connect {} on claude.ai for {}, then press Check.",
-                    steps.name, login.label
+                ghostex_i18n::tr_args(
+                    "Connect {name} on claude.ai for {label}, then press Check.",
+                    &[("name", &steps.name), ("label", &login.label)],
                 )
             });
             rows.push(settings_list_item_wrapped_with_status(
@@ -389,7 +407,10 @@ impl ConnectorsTab {
             if !steps.landed.is_empty() {
                 rows.push(note_row(
                     p,
-                    &format!("Already there: {}.", steps.landed.join(", ")),
+                    &ghostex_i18n::tr_args(
+                        "Already there: {names}.",
+                        &[("names", &steps.landed.join(", "))],
+                    ),
                 ));
             }
         }
@@ -409,7 +430,7 @@ impl ConnectorsTab {
         );
         settings_section(
             p,
-            crate::app::screenshot_mode::masked_string(format!("Add {} to your Claude logins", steps.name)),
+            crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args("Add {name} to your Claude logins", &[("name", &steps.name)])),
             Some(
                 "Each Claude login keeps its own claude.ai connectors. Ghostex opens claude.ai in each login's own browser, one after another, and checks it landed."
                     .into(),
@@ -465,9 +486,9 @@ impl ConnectorsTab {
             } else {
                 "Connect other Claude accounts"
             },
-            detail(format!(
-                "Set up {} on claude.ai, one account at a time.",
-                names.join(", ")
+            detail(ghostex_i18n::tr_args(
+                "Set up {names} on claude.ai, one account at a time.",
+                &[("names", &names.join(", "))],
             )),
             Some(control),
         ))

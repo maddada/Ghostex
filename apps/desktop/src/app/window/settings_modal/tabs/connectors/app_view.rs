@@ -95,14 +95,15 @@ impl ConnectorsTab {
                     if service == "slack" {
                         "Slack for this workspace".to_string()
                     } else {
-                        format!("Share {name} with all agents")
+                        ghostex_i18n::tr_args("Share {name} with all agents", &[("name", &name)])
                     },
                     detail(if service == "slack" {
                         "Sign in your Claude accounts, or connect it for every agent through Composio."
                             .to_string()
                     } else {
-                        format!(
-                            "Sign in once and every agent gets it. Agents that have their own {name} keep it too."
+                        ghostex_i18n::tr_args(
+                            "Sign in once and every agent gets it. Agents that have their own {name} keep it too.",
+                            &[("name", &name)],
                         )
                     }),
                     Some(share),
@@ -318,7 +319,8 @@ impl ConnectorsTab {
                 text(&found, "address")
             };
             if flag(&found, "secretsInline") {
-                line.push_str(" · a key is written in this file");
+                line.push_str(" · ");
+                line.push_str(ghostex_i18n::tr("a key is written in this file"));
             }
             let share = found
                 .get("moveToHub")
@@ -379,7 +381,10 @@ impl ConnectorsTab {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then share {service} from its page in Connectors."),
+                    &ghostex_i18n::tr_args(
+                        "Then share {service} from its page in Connectors.",
+                        &[("service", &service)],
+                    ),
                     cx,
                 )
             });

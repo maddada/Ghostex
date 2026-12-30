@@ -107,24 +107,30 @@ impl CloudBoxesTab {
                 let _ = this.update(cx, |page, cx| {
                     page.busy_boxes.remove(&name);
                     let (done, failed) = if action == "destroy" {
-                        ("destroyed", "Couldn't destroy")
+                        (
+                            ghostex_i18n::tr_args("{name} destroyed", &[("name", &name)]),
+                            ghostex_i18n::tr_args("Couldn't destroy {name}", &[("name", &name)]),
+                        )
                     } else {
-                        ("stopped", "Couldn't stop")
+                        (
+                            ghostex_i18n::tr_args("{name} stopped", &[("name", &name)]),
+                            ghostex_i18n::tr_args("Couldn't stop {name}", &[("name", &name)]),
+                        )
                     };
                     match result {
                         Ok(answer) if answer["ok"] != false => {
                             page.show_changed_box(&name, action, cx);
-                            page.toast("success", &format!("{name} {done}"), "", cx)
+                            page.toast("success", &done, "", cx)
                         }
                         Ok(answer) => page.toast(
                             "error",
-                            &format!("{failed} {name}"),
+                            &failed,
                             answer["output"]
                                 .as_str()
                                 .unwrap_or("agentbox reported a failure."),
                             cx,
                         ),
-                        Err(error) => page.toast("error", &format!("{failed} {name}"), &error, cx),
+                        Err(error) => page.toast("error", &failed, &error, cx),
                     }
                     page.boxes_overtaken = page.boxes_loading;
                     page.load_boxes(cx);
@@ -172,7 +178,10 @@ impl CloudBoxesTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         // Rows from before, or their skeletons, stay, with why beside the heading.
         let stale = self.boxes_error.as_ref().map(|error| {
-            let why = format!("Ghostex could not read your boxes: {error}");
+            let why = ghostex_i18n::tr_args(
+                "Ghostex could not read your boxes: {error}",
+                &[("error", &error)],
+            );
             stale_note(p, "cloud-boxes-list-stale", why)
         });
         match &self.boxes {
@@ -278,7 +287,7 @@ impl CloudBoxesTab {
         }
         if row.session_id.is_some() {
             facts.push(match &row.session_title {
-                Some(title) => format!("Session: {title}"),
+                Some(title) => ghostex_i18n::tr_args("Session: {title}", &[("title", &title)]),
                 None => "Linked to a Ghostex session".to_string(),
             });
         }
@@ -339,8 +348,9 @@ impl CloudBoxesTab {
             }),
             ICON_BOX,
             name.clone(),
-            format!(
-                "The agentbox box {name}. Open Web App opens the app it serves on this computer. Stop keeps its work; Destroy deletes it, and a cloud box stops billing."
+            ghostex_i18n::tr_args(
+                "The agentbox box {name}. Open Web App opens the app it serves on this computer. Stop keeps its work; Destroy deletes it, and a cloud box stops billing.",
+                &[("name", &name)],
             ),
             Some(facts.join(" · ")),
             controls,
@@ -386,7 +396,7 @@ impl CloudBoxesTab {
             p,
             Some(ListItemStatus::Warning),
             None,
-            format!("Destroy {name}?"),
+            ghostex_i18n::tr_args("Destroy {name}?", &[("name", &name)]),
             Some(
                 div()
                     .whitespace_normal()

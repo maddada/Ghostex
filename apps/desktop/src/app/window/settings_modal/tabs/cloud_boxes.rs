@@ -430,8 +430,11 @@ pub(super) fn info_row(
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     let title = info_title(p, id, title, tooltip);
-    let state = (state.filter(|state| !state.is_empty()))
-        .map(|state| div().child(state).into_any_element());
+    let state = (state.filter(|state| !state.is_empty())).map(|state| {
+        div()
+            .child(crate::app::window::native_modal_kit::tr_text(state))
+            .into_any_element()
+    });
     info_row_of(p, id, status, icon, title, state, controls)
 }
 
@@ -452,7 +455,11 @@ fn info_title(
         .min_w_0()
         .items_center()
         .gap(px(4.0))
-        .child(div().min_w_0().child(title.into()))
+        .child(
+            div()
+                .min_w_0()
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
+        )
         .child(info)
         .into_any_element()
 }
@@ -566,8 +573,14 @@ impl CloudBoxesTab {
         } else if let Some(error) = self.status_error.as_ref().filter(|_| self.status.is_none()) {
             (
                 ListItemStatus::Warning,
-                format!("Ghostex could not read agentbox status: {error}"),
-                format!("Ghostex could not read agentbox status: {error}"),
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read agentbox status: {error}",
+                    &[("error", &error)],
+                ),
+                ghostex_i18n::tr_args(
+                    "Ghostex could not read agentbox status: {error}",
+                    &[("error", &error)],
+                ),
             )
         } else if checking {
             to_come = Some(if was_on {
@@ -593,7 +606,7 @@ impl CloudBoxesTab {
             let version = summary.version.as_deref().unwrap_or("here");
             (
                 ListItemStatus::Warning,
-                format!("Version {version} is too old"),
+                ghostex_i18n::tr_args("Version {version} is too old", &[("version", &version)]),
                 String::new(),
             )
         } else {
@@ -616,7 +629,8 @@ impl CloudBoxesTab {
             let error = self.status_error.as_ref().or(summary.error.as_ref());
             if let Some(error) = error {
                 state.push("Last check failed".to_string());
-                full = format!("The last check failed: {error}");
+                full =
+                    ghostex_i18n::tr_args("The last check failed: {error}", &[("error", &error)]);
             }
             let dot = if error.is_some() || (!clouds && summary.docker_ready == Some(false)) {
                 ListItemStatus::Warning
@@ -628,7 +642,7 @@ impl CloudBoxesTab {
         if full.is_empty()
             && let Some(error) = &self.status_error
         {
-            full = format!("The last check failed: {error}");
+            full = ghostex_i18n::tr_args("The last check failed: {error}", &[("error", &error)]);
         }
         let installed = summary.installed == Some(true);
         let price = self.service_price(p, "agentbox", cx);
@@ -722,7 +736,7 @@ impl CloudBoxesTab {
             info_button(
                 p,
                 ElementId::Name(format!("cloud-boxes-about-{id}").into()),
-                format!("About {name}"),
+                ghostex_i18n::tr_args("About {name}", &[("name", &name)]),
                 lines,
                 window,
                 cx,

@@ -44,12 +44,15 @@ const NOTHING_YET: &str = "Nothing yet. When a card asks in a chat, Always allow
 /// "2 tools allowed", "Everything, and 1 tool with its own rule": what a workspace set for an app.
 fn summary(app: &Value) -> String {
     let count = list(app, "tools").len();
-    let tools = if count == 1 { "tool" } else { "tools" };
     match (flag(app, "everything"), count) {
-        (true, 0) => "everything".to_string(),
-        (true, 1) => "everything, and 1 tool with its own rule".to_string(),
-        (true, _) => format!("everything, and {count} tools with their own rules"),
-        _ => format!("{count} {tools}"),
+        (true, 0) => ghostex_i18n::tr("everything").to_string(),
+        (true, 1) => ghostex_i18n::tr("everything, and 1 tool with its own rule").to_string(),
+        (true, _) => ghostex_i18n::tr_args(
+            "everything, and {count} tools with their own rules",
+            &[("count", &count.to_string())],
+        ),
+        (false, 1) => ghostex_i18n::tr("1 tool").to_string(),
+        _ => ghostex_i18n::tr_args("{count} tools", &[("count", &count.to_string())]),
     }
 }
 
@@ -259,7 +262,10 @@ impl ConnectorsTab {
         settings_section(
             p,
             title,
-            Some(format!("Through {}", text(app, "through")).into()),
+            Some(
+                ghostex_i18n::tr_args("Through {source}", &[("source", &text(app, "through"))])
+                    .into(),
+            ),
             take_back,
             rows,
         )

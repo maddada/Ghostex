@@ -6,8 +6,11 @@ use gpui::{AnyElement, IntoElement, ParentElement as _, Styled as _, div, px};
 
 /// A list item's one-line detail, masked in Broadcast mode (server names, paths, accounts and errors come through here).
 pub(super) fn detail(text: impl Into<String>) -> AnyElement {
+    let text: String = text.into();
     div()
-        .child(crate::app::screenshot_mode::masked_string(text))
+        .child(crate::app::screenshot_mode::masked_string(
+            ghostex_i18n::tr(&text),
+        ))
         .into_any_element()
 }
 

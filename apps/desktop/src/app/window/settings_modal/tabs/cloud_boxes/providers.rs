@@ -69,17 +69,32 @@ fn provider_state(
 /// What a provider row's info icon explains: the provider and what its buttons do.
 fn provider_tooltip(row: &ProviderRow, extra: Option<String>) -> String {
     let base = match row.kind {
-        ProviderKind::Local => format!("{} Set Up builds the box image once.", row.description),
+        ProviderKind::Local => format!(
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr("Set Up builds the box image once.")
+        ),
         ProviderKind::Cloud => format!(
-            "{} Log In asks for an API token from your {} account; Prepare builds its base image once. Cloud boxes bill while they exist.",
-            row.description, row.label
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr_args(
+                "Log In asks for an API token from your {label} account; Prepare builds its base image once. Cloud boxes bill while they exist.",
+                &[("label", &row.label)]
+            )
         ),
         ProviderKind::RemoteDocker => {
-            format!("{} Check tests that boxes can run there.", row.description)
+            format!(
+                "{} {}",
+                ghostex_i18n::tr(&row.description),
+                ghostex_i18n::tr("Check tests that boxes can run there.")
+            )
         }
         ProviderKind::RemoteDockerSetup => format!(
-            "{} Add Server registers it by a name and its SSH address (user@host, host:port, or a name from ~/.ssh/config). The server needs Docker, and the terminal may ask you to trust its key.",
-            row.description
+            "{} {}",
+            ghostex_i18n::tr(&row.description),
+            ghostex_i18n::tr(
+                "Add Server registers it by a name and its SSH address (user@host, host:port, or a name from ~/.ssh/config). The server needs Docker, and the terminal may ask you to trust its key."
+            )
         ),
     };
     match extra {
@@ -348,7 +363,7 @@ impl CloudBoxesTab {
                 .flex_shrink_0()
                 .text_size(px(13.0))
                 .text_color(gpui::Hsla::from(p.muted))
-                .child(text.to_string())
+                .child(ghostex_i18n::tr(text).to_string())
         };
         let cancel = settings_button(
             p,
@@ -426,7 +441,7 @@ impl CloudBoxesTab {
                             .min_w_0()
                             .text_size(px(13.0))
                             .text_color(gpui::Hsla::from(p.destructive))
-                            .children(problem),
+                            .children(problem.map(ghostex_i18n::tr)),
                     )
                     .child(
                         h_flex()

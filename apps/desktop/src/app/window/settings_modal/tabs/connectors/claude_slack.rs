@@ -250,16 +250,14 @@ impl ConnectorsTab {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
                     .child(match &name {
-                        Some(name) => format!("Claude accounts in {name}"),
+                        Some(name) => ghostex_i18n::tr_args("Claude accounts in {name}", &[("name", &name)]),
                         None => "Claude accounts".to_string(),
                     }),
             )
             .child(self.slack_text(
                 p,
                 match &name {
-                    Some(name) => format!(
-                        "Each account signs in once on this computer. On Slack's page, pick the Slack that belongs to {name}: only chats there get it."
-                    ),
+                    Some(name) => ghostex_i18n::tr_args("Each account signs in once on this computer. On Slack's page, pick the Slack that belongs to {name}: only chats there get it.", &[("name", &name)]),
                     None => "Each account signs in once on this computer.".to_string(),
                 },
             ))
@@ -276,7 +274,7 @@ impl ConnectorsTab {
             .text_size(px(13.0))
             .line_height(px(19.0))
             .text_color(hsla(p.muted))
-            .child(words.into())
+            .child(crate::app::window::native_modal_kit::tr_text(words))
             .into_any_element()
     }
 }

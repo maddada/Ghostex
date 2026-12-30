@@ -49,7 +49,7 @@ impl ConnectorsTab {
         let subtitle = if account.is_empty() {
             reach.to_string()
         } else {
-            format!("{account} · {reach}")
+            format!("{account} · {}", ghostex_i18n::tr(reach))
         };
         let header = view_header(
             p,
@@ -107,8 +107,9 @@ impl ConnectorsTab {
             p,
             "In its own settings",
             (!settings_path.is_empty()).then(|| {
-                crate::app::screenshot_mode::masked_string(format!(
-                    "From {settings_path}. Ghostex never edits it."
+                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_args(
+                    "From {path}. Ghostex never edits it.",
+                    &[("path", &settings_path)],
                 ))
                 .into()
             }),

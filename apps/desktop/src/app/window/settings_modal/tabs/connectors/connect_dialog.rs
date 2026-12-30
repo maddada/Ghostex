@@ -44,7 +44,11 @@ impl ConnectorsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Optional, like acme"));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::app::window::native_modal_kit::tr_text(
+                "Optional, like acme",
+            ))
+        });
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://example.com/mcp"));
         let slack_address = cx
             .new(|cx| InputState::new(window, cx).placeholder("http://localhost:3118/callback?…"));
@@ -103,7 +107,10 @@ impl ConnectorsTab {
                 store.toast(
                     "error",
                     "Sign in to Composio first",
-                    &format!("Then choose Connect app to connect {name}."),
+                    &ghostex_i18n::tr_args(
+                        "Then choose Connect app to connect {name}.",
+                        &[("name", &name)],
+                    ),
                     cx,
                 )
             });
@@ -318,7 +325,7 @@ impl ConnectorsTab {
         let mut footer = vec![back];
         let title = match path.as_str() {
             "custom" => "Connect an MCP server".to_string(),
-            _ => format!("Connect {name}"),
+            _ => ghostex_i18n::tr_args("Connect {name}", &[("name", &name)]),
         };
         match path.as_str() {
             "server" | "custom" => {
@@ -339,9 +346,7 @@ impl ConnectorsTab {
                         .child(if path == "custom" {
                             "A name tells your connections apart, like acme or clients.".to_string()
                         } else {
-                            format!(
-                                "A name tells two {name} connections apart, like {name} · acme and {name} · clients."
-                            )
+                            ghostex_i18n::tr_args("A name tells two {name} connections apart, like {name} · acme and {name} · clients.", &[("name", &name)])
                         })
                         .into_any_element(),
                 );
@@ -353,7 +358,7 @@ impl ConnectorsTab {
                     if custom {
                         "Connect".to_string()
                     } else {
-                        format!("Sign in to {name}")
+                        ghostex_i18n::tr_args("Sign in to {name}", &[("name", &name)])
                     },
                     None,
                     ButtonVariant::Primary,
@@ -393,7 +398,9 @@ impl ConnectorsTab {
                                 .text_size(px(14.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
-                                .child(title.to_string()),
+                                .child(crate::app::window::native_modal_kit::tr_text(
+                                    title.to_string(),
+                                )),
                         )
                         .child(
                             div()

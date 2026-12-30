@@ -40,7 +40,7 @@ impl ConnectorsTab {
             let line = if !installed {
                 "Not installed on this computer".to_string()
             } else if signed_in && !account.is_empty() {
-                format!("Signed in as {account}")
+                ghostex_i18n::tr_args("Signed in as {account}", &[("account", &account)])
             } else if signed_in {
                 "Signed in".to_string()
             } else if flag(state, "needsSignInAgain") {
@@ -49,8 +49,9 @@ impl ConnectorsTab {
                 if account.is_empty() {
                     "Sign-in needs redoing: its token is in the keychain, not this workspace's folder. Agents use your usual sign-in until you sign in again".to_string()
                 } else {
-                    format!(
-                        "{account}'s sign-in needs redoing: its token is in the keychain, not this workspace's folder. Agents use your usual sign-in until you sign in again"
+                    ghostex_i18n::tr_args(
+                        "{account}'s sign-in needs redoing: its token is in the keychain, not this workspace's folder. Agents use your usual sign-in until you sign in again",
+                        &[("account", &account)],
                     )
                 }
             } else {
@@ -62,14 +63,20 @@ impl ConnectorsTab {
                 Some(client) => {
                     let project = text(client, "project");
                     let whose = if flag(client, "own") {
-                        "this workspace's own"
+                        ghostex_i18n::tr("this workspace's own")
                     } else {
-                        "your usual"
+                        ghostex_i18n::tr("your usual")
                     };
                     if project.is_empty() {
-                        format!("{line} · Google OAuth client: {whose}")
+                        ghostex_i18n::tr_args(
+                            "{line} · Google OAuth client: {whose}",
+                            &[("line", &line), ("whose", &whose)],
+                        )
                     } else {
-                        format!("{line} · Google OAuth client: {whose} ({project})")
+                        ghostex_i18n::tr_args(
+                            "{line} · Google OAuth client: {whose} ({project})",
+                            &[("line", &line), ("whose", &whose), ("project", &project)],
+                        )
                     }
                 }
                 None => line,

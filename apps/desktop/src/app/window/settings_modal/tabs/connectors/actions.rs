@@ -170,7 +170,10 @@ impl ConnectorsTab {
                     workspace,
                     section,
                     PendingSignIn {
-                        title: format!("Finish connecting {name}"),
+                        title: ghostex_i18n::tr_args(
+                            "Finish connecting {name}",
+                            &[("name", &name)],
+                        ),
                         url: url.to_string(),
                         code: None,
                         done_when,
@@ -178,7 +181,11 @@ impl ConnectorsTab {
                     cx,
                 );
             }
-            _ => self.note(workspace, section, format!("{name} is already connected.")),
+            _ => self.note(
+                workspace,
+                section,
+                ghostex_i18n::tr_args("{name} is already connected.", &[("name", &name)]),
+            ),
         }
     }
 
@@ -286,7 +293,10 @@ impl ConnectorsTab {
                     workspace,
                     "servers",
                     PendingSignIn {
-                        title: format!("Finish signing in to {name}"),
+                        title: ghostex_i18n::tr_args(
+                            "Finish signing in to {name}",
+                            &[("name", &name)],
+                        ),
                         url: url.to_string(),
                         code: None,
                         done_when: DoneWhen::Server(data::text(&connection, "id")),
@@ -297,7 +307,10 @@ impl ConnectorsTab {
             None => self.note(
                 workspace,
                 "servers",
-                format!("{name} is connected. Agents in this workspace can use it now."),
+                ghostex_i18n::tr_args(
+                    "{name} is connected. Agents in this workspace can use it now.",
+                    &[("name", &name)],
+                ),
             ),
         }
     }
@@ -507,8 +520,8 @@ impl ConnectorsTab {
         cx: &mut Context<Self>,
     ) {
         let tool_name = match tool {
-            "gh" => "the GitHub CLI",
-            "gws" => "the Google Workspace CLI",
+            "gh" => ghostex_i18n::tr("the GitHub CLI"),
+            "gws" => ghostex_i18n::tr("the Google Workspace CLI"),
             _ => tool,
         };
         let url = data::text(&result, "url");
@@ -521,7 +534,10 @@ impl ConnectorsTab {
             workspace,
             &format!("cli-{tool}"),
             PendingSignIn {
-                title: format!("Finish signing in to {tool_name}"),
+                title: ghostex_i18n::tr_args(
+                    "Finish signing in to {name}",
+                    &[("name", &tool_name)],
+                ),
                 url,
                 code,
                 done_when: DoneWhen::Cli(tool.to_string()),

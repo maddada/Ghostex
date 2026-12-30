@@ -219,7 +219,7 @@ impl ConnectorsTab {
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(hsla(p.foreground))
-                    .child(hint),
+                    .child(crate::app::window::native_modal_kit::tr_text(hint)),
             )
             .child(buttons);
         Some(panel.into_any_element())

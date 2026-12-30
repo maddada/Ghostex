@@ -176,7 +176,7 @@ impl ConnectorsTab {
                 p,
                 ListItemStatus::Warning,
                 "Connectors are paused",
-                detail(text(main, "message")),
+                detail(ghostex_i18n::tr_sent(&text(main, "message"))),
                 Some(settings_button(
                     p,
                     "connectors-attention-main",
@@ -194,10 +194,13 @@ impl ConnectorsTab {
             rows.push(settings_list_item_wrapped_with_status(
                 p,
                 ListItemStatus::Warning,
-                format!("{} didn't start in Codex", text(&failure, "name")),
-                detail(format!(
-                    "{}. It's in Codex's own settings, so fix it there.",
-                    text(&failure, "reason").trim_end_matches('.')
+                ghostex_i18n::tr_args(
+                    "{name} didn't start in Codex",
+                    &[("name", &text(&failure, "name"))],
+                ),
+                detail(ghostex_i18n::tr_args(
+                    "{reason}. It's in Codex's own settings, so fix it there.",
+                    &[("reason", text(&failure, "reason").trim_end_matches('.'))],
                 )),
                 None,
             ));
@@ -248,7 +251,10 @@ impl ConnectorsTab {
                 rows.push(settings_list_item_wrapped_with_status(
                     p,
                     ListItemStatus::Warning,
-                    prefix(format!("{} needs a new sign-in", text(&connection, "name"))),
+                    prefix(ghostex_i18n::tr_args(
+                        "{name} needs a new sign-in",
+                        &[("name", &text(&connection, "name"))],
+                    )),
                     detail("Agents can't use it until you sign in again."),
                     Some(
                         gpui_component::h_flex()
@@ -289,7 +295,10 @@ impl ConnectorsTab {
         settings_section(
             p,
             if count > 1 {
-                format!("Needs attention · {count}")
+                ghostex_i18n::tr_args(
+                    "Needs attention · {count}",
+                    &[("count", &count.to_string())],
+                )
             } else {
                 "Needs attention".to_string()
             },
@@ -352,7 +361,10 @@ impl ConnectorsTab {
             self.titled(
                 workspace,
                 &if count > 0 {
-                    format!("Shared with all agents · {count}")
+                    ghostex_i18n::tr_args(
+                        "Shared with all agents · {count}",
+                        &[("count", &count.to_string())],
+                    )
                 } else {
                     "Shared with all agents".to_string()
                 },

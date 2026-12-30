@@ -40,8 +40,9 @@ impl CloudBoxesTab {
             move |page, result, cx| {
                 page.cloud.busy.remove(&account_id);
                 match result.and_then(|value| {
-                    serde_json::from_value::<AgentLoginsResult>(value)
-                        .map_err(|error| format!("Unexpected answer: {error}"))
+                    serde_json::from_value::<AgentLoginsResult>(value).map_err(|error| {
+                        ghostex_i18n::tr_args("Unexpected answer: {error}", &[("error", &error)])
+                    })
                 }) {
                     Ok(answer) => {
                         page.cloud.logins = Some(answer.logins);
@@ -232,9 +233,10 @@ impl CloudBoxesTab {
             .as_deref()
             .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
             .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%-d %b %Y")
-                    .to_string()
+                crate::app::window::settings_modal::fields::dates::date(
+                    at.with_timezone(&chrono::Local),
+                    "%-d %b %Y",
+                )
             });
         let (dot, state) = match &login.state {
             CloudAgentLoginState::Ready if removing => (

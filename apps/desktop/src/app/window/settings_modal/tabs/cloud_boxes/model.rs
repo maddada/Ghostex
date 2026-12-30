@@ -166,12 +166,16 @@ pub(super) fn location_options(rows: &[ProviderRow], saved: &str) -> Vec<(String
             continue;
         };
         let label = match (row.kind, row.ready) {
-            (ProviderKind::Local, _) => format!("Docker on {computer}"),
-            (ProviderKind::RemoteDocker, _) => format!("{} (your server)", row.label),
+            (ProviderKind::Local, _) => {
+                ghostex_i18n::tr_args("Docker on {computer}", &[("computer", &computer)])
+            }
+            (ProviderKind::RemoteDocker, _) => {
+                ghostex_i18n::tr_args("{computer} (your server)", &[("computer", &row.label)])
+            }
             _ => row.label.clone(),
         };
         let label = if row.ready == Some(false) {
-            format!("{label} (not set up)")
+            ghostex_i18n::tr_args("{label} (not set up)", &[("label", &label)])
         } else {
             label
         };
@@ -180,7 +184,7 @@ pub(super) fn location_options(rows: &[ProviderRow], saved: &str) -> Vec<(String
     if !options.iter().any(|(_, value)| value == saved) {
         let label = saved
             .strip_prefix("agentbox:docker:")
-            .map(|alias| format!("{alias} (your server)"))
+            .map(|alias| ghostex_i18n::tr_args("{computer} (your server)", &[("computer", &alias)]))
             .unwrap_or_else(|| saved.to_string());
         options.push((label, saved.to_string()));
     }
