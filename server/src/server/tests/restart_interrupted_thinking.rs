@@ -147,7 +147,8 @@ async fn startup_settles_dead_working_session_and_marks_turn_interrupted() {
                 "workingSource": "explicit",
                 "workingStartedAt": ts_iso,
                 "backgroundOnlySince": ts_iso,
-                "lastChangedAt": ts_iso
+                "lastChangedAt": ts_iso,
+                "userInterrupted": true
             }),
             None,
         ),
@@ -222,6 +223,16 @@ async fn startup_settles_dead_working_session_and_marks_turn_interrupted() {
         crate::session_chat_agent_restarts::read_agent_restarted_at(&db, &dead.project, &bg_sid)
             .unwrap();
     assert!(bg_marks.is_empty());
+
+    // A Stop the user pressed before the restart is still known, so messages the dead host held
+    // wait for the user; a turn nobody stopped gets no such flag.
+    let bg_after = DomainRepository::new(&db, dead.state.metadata.server_id.as_str())
+        .get_session(&dead.project, &bg_sid)
+        .unwrap()
+        .unwrap();
+    let stopped = "/runtimeSettings/agentActivity/userInterrupted";
+    assert_eq!(bg_after.pointer(stopped), Some(&json!(true)));
+    assert_eq!(dead_stored.pointer(stopped), None);
 
     // Alive session: untouched (still exists, still working, no interrupted mark).
     let repo = DomainRepository::new(&db, dead.state.metadata.server_id.as_str());

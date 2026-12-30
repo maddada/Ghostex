@@ -323,6 +323,11 @@ fn settled_dead_session_activity(fresh: &Value, project_id: &str, session_id: &s
                 }
             }
         }
+        // "terminalExited" drops the user's Stop, but the next start still asks for it: messages a
+        // dead host held wait for the user after a Stop (`session_chat_native_watch::host_died`).
+        if prev.get("userInterrupted") == Some(&Value::Bool(true)) {
+            next.insert("userInterrupted".to_string(), Value::Bool(true));
+        }
     }
     activity_update.activity
 }
