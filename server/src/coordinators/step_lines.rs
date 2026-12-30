@@ -4,12 +4,14 @@
 //!
 //! CDXC:Coordinators 2026-12-30 DECISION:
 //! User, on the page about how much a coordinator should say, picked "It keeps you posted" (Q4005: a line for each step on the way, day and night) over a line only for what the user asked for: "i think i love the 1 line updates because user will be able to see what's going on sort of unlike now". Before, a coordinator said that work had started and only the Inbox heard how it ended. The agent itself still answers a thread's report with `ok` (Q1125, 2026-12-18), so the chatter about reports, merges and checks stays out; what replaces the silence is this one line. It supersedes "chat should just reply confirming that something was started" (2026-12-18) for these lines.
-//! The page promised about 60 lines a day in the busiest chat and 20 to 56 in the others, so results of ten minutes share a line, a chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown. A result that a thread sent to the Inbox, or that has a Live page, gets no line: its row or card is in the chat already (`inbox_deliveries.rs`).
+//! The page promised about 60 lines a day in the busiest chat and 20 to 56 in the others, so results of ten minutes share a line, a chat gets one progress line in half an hour, and an item one in an hour. A step in an agent's own shorthand (a commit, a file, a session) is left out, never shown. A result with a Live page gets no line, and neither does one whose row in the chat says what came out of it, because its worker gave it a headline (`inbox_deliveries.rs`).
 //! SEE-ALSO: packages/gx-chat-core/src/transcript/step_lines.rs (draws them, placed by time), panel.rs (rides as `work.stepLines`), control_direct.rs (the switch that turns them off).
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use chrono::DateTime;
+use ghostex_gx_protocol::InboxDelivery;
 use regex::Regex;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -372,23 +374,53 @@ pub(crate) fn write_due_lines(db: &Connection) {
     }
 }
 
-/// `rows` without the finished work a thread sent to the Inbox: that has a row in the chat, which
-/// says the same (inbox_deliveries.rs).
+/// `rows` without the finished work whose row in the chat already says what came out of it
+/// (inbox_deliveries.rs).
 fn without_delivered(db: &Connection, key: &SessionKey, mut rows: Vec<Pending>) -> Vec<Pending> {
     let sent = crate::inbox_deliveries::read_stored(db, &key.0, &key.1).unwrap_or_default();
+    if sent.is_empty() {
+        return rows;
+    }
+    // A card of `item done` names its work item and no thread; one a thread sent itself names the
+    // thread.
+    let items: HashMap<String, String> = crate::domain::DomainRepository::new(db, "")
+        .get_session(&key.0, &key.1)
+        .ok()
+        .flatten()
+        .map(|session| {
+            crate::session_needs_you::NeedsYouRecord::of(&session)
+                .statuses
+                .into_iter()
+                .map(|note| (note.id, note.item))
+                .collect()
+        })
+        .unwrap_or_default();
     rows.retain(|row| {
         row.kind != Kind::Result
-            || !sent.iter().any(|it| {
-                matches!(it.place.as_str(), "finished" | "review")
-                    && (it.at_ms - row.at).abs() <= GATHER_MS
-                    && it
-                        .thread_ref
-                        .rsplit(':')
-                        .next()
-                        .is_some_and(|session| row.threads.iter().any(|it| it == session))
-            })
+            || !sent
+                .iter()
+                .any(|it| is_told_by(row, it, items.get(&it.id).map_or("", String::as_str)))
     });
     rows
+}
+
+/// Whether the chat's row of `sent`, a card about work item `item`, says what came out of `row`. A
+/// worker that finishes without a headline leaves a row with only the item's title, so the line
+/// is the one place in the chat that says more.
+fn is_told_by(row: &Pending, sent: &InboxDelivery, item: &str) -> bool {
+    let from_its_thread = sent
+        .thread_ref
+        .rsplit(':')
+        .next()
+        .is_some_and(|session| row.threads.iter().any(|it| it == session));
+    let title = clip(
+        &clean(&super::done_guard::clean_done_headline(&sent.title)),
+        TITLE_MAX_CHARS,
+    );
+    matches!(sent.place.as_str(), "finished" | "review")
+        && (sent.at_ms - row.at).abs() <= GATHER_MS
+        && (from_its_thread || item.eq_ignore_ascii_case(&row.of))
+        && (row.text.is_empty() || !title.eq_ignore_ascii_case(&row.title))
 }
 
 fn waiting(db: &Connection) -> Result<Vec<(SessionKey, Vec<Pending>)>, DomainStateError> {
@@ -545,6 +577,33 @@ mod tests {
         ] {
             assert_eq!(plain_words(shorthand), "", "{shorthand}");
         }
+    }
+
+    #[test]
+    fn a_result_is_said_once_and_never_left_at_its_title() {
+        let result = row(Kind::Result, "W1", "The water is in.", 9 * MINUTE);
+        let card = |title: &str| InboxDelivery {
+            id: "S1".to_string(),
+            place: "finished".to_string(),
+            title: title.to_string(),
+            at_ms: result.at,
+            ..Default::default()
+        };
+        assert!(is_told_by(&result, &card("The lake has water"), "W1"));
+        assert!(!is_told_by(&result, &card("The lake has water"), "W2"));
+        // Only the item's title: the line still says what came out of it.
+        assert!(!is_told_by(&result, &card("Item W1"), "W1"));
+        let wordless = row(Kind::Result, "W1", "", result.at);
+        assert!(is_told_by(&wordless, &card("Item W1"), "W1"));
+        // A card its thread sent itself names the thread instead.
+        let mut by_hand = card("The lake has water");
+        by_hand.thread_ref = "P1:G2".to_string();
+        assert!(!is_told_by(&result, &by_hand, ""));
+        let mut with_thread = result.clone();
+        with_thread.threads = vec!["G2".to_string()];
+        assert!(is_told_by(&with_thread, &by_hand, ""));
+        by_hand.at_ms += 5 * MINUTE;
+        assert!(!is_told_by(&with_thread, &by_hand, ""));
     }
 
     #[test]
