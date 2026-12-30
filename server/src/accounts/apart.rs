@@ -343,13 +343,12 @@ fn codex_swap(home: &Path, account: &SavedAccount, apart: bool) -> Result<(), Do
     let executable = helpers::executable(home, account.provider.helper())
         .ok_or_else(|| refused("Install Codex Swap in Settings > Accounts first."))?;
     let mut command = crate::platform::process::background_command(executable);
-    command.args([
-        "run",
-        &account.selector,
-        launch::history_flag(apart),
-        "--",
-        "--version",
-    ]);
+    command.args(["run", &account.selector, launch::history_flag(apart)]);
+    if !apart {
+        // Without it, Codex Swap refuses to show an account's own history to the others.
+        command.arg("--merge-history");
+    }
+    command.args(["--", "--version"]);
     let output = crate::managed_tools::run::output_within(command, Duration::from_secs(60))
         .map_err(|_| refused("Codex Swap didn't answer. Try again."))?;
     if output.status.success() {
