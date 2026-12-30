@@ -8333,6 +8333,7 @@
   "Return connection saved": "Connexion de retour enregistrée",
   "Reuse an existing SSH connection": "Réutiliser une connexion SSH existante",
   "Reuse prompt": "Réutiliser le texte",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "Réutiliser une connexion SSH nécessite ControlPath et ControlMaster auto pour {target} dans votre configuration SSH. Ajoutez-les, connectez-vous une fois dans un terminal, puis reconnectez-vous. Ou désactivez « Réutiliser une connexion SSH existante » dans Paramètres > Appareils (ouvrez cet ordinateur, puis Power User Flags).",
   "Reveal Active Session in Sidebar": "Afficher la session active dans la barre latérale",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "Déplie une ligne Projets repliée avant de lui donner le focus depuis les raccourcis Aller au projet.",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "Déplie une ligne de projet repliée avant de lui donner le focus depuis les raccourcis Aller au projet.",

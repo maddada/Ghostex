@@ -8027,6 +8027,7 @@
  "Return",
  "Reuse an existing SSH connection",
  "Reuse prompt",
+ "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).",
  "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.",
  "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.",
  "Reverse mouse scrolling",

@@ -8333,6 +8333,7 @@
   "Return connection saved": "Koneksi balik disimpan",
   "Reuse an existing SSH connection": "Pakai ulang koneksi SSH yang ada",
   "Reuse prompt": "Pakai lagi teksnya",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "Memakai ulang koneksi SSH memerlukan ControlPath dan ControlMaster auto untuk {target} di konfigurasi SSH Anda. Tambahkan keduanya, masuk sekali di terminal, lalu sambungkan ulang. Atau matikan \"Pakai ulang koneksi SSH yang ada\" di Pengaturan > Perangkat (buka komputer ini, lalu Flag Power User).",
   "Reveal Active Session in Sidebar": "Tampilkan Sesi Aktif di Bilah Sisi",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "Tampilkan baris Proyek yang diciutkan sebelum memfokuskannya dari hotkey Lompat ke Proyek.",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "Tampilkan baris proyek yang diciutkan sebelum memfokuskannya dari hotkey Lompat ke Proyek.",

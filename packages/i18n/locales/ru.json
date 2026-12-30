@@ -8336,6 +8336,7 @@
   "Return connection saved": "Обратное подключение сохранено",
   "Reuse an existing SSH connection": "Использовать существующее соединение SSH",
   "Reuse prompt": "Использовать текст снова",
+  "Reusing an SSH connection needs ControlPath and ControlMaster auto for {target} in your SSH config. Add them, sign in once in a terminal, then reconnect. Or turn off \"Reuse an existing SSH connection\" in Settings > Devices (open this computer, then Power User Flags).": "Для повторного использования соединения SSH нужны ControlPath и ControlMaster auto для {target} в вашей конфигурации SSH. Добавьте их, один раз войдите в терминале, затем подключитесь снова. Или выключите «Использовать существующее соединение SSH» в Настройки > Устройства (откройте этот компьютер, затем Флаги для опытных пользователей).",
   "Reveal Active Session in Sidebar": "Показать активную сессию на боковой панели",
   "Reveal a collapsed Projects row before focusing it from Jump to Project hotkeys.": "Показывать свёрнутую строку «Проекты» перед фокусом на ней из горячих клавиш «Перейти к проекту».",
   "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.": "Показывать свёрнутую строку проекта перед фокусом на ней из горячих клавиш «Перейти к проекту».",
