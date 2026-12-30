@@ -441,6 +441,8 @@ pub(super) struct Late {
     images: Vec<String>,
     /// The user paused it.
     paused: bool,
+    /// What the user was writing when a tapped answer took its place in the chat box.
+    comes_back: bool,
     /// Nobody knows whether its agent took it (joined_chat/handed_over.rs).
     unsure: bool,
     /// It isn't sent: it is what the box held before this, when it holds something else now.
@@ -469,8 +471,9 @@ impl Late {
         }
         json!({
             "id": self.id, "text": text, "images": images, "unsure": self.unsure,
-            // A computer that doesn't know the mark doesn't send it by itself either.
-            "paused": self.paused || self.unsure,
+            // A computer that doesn't know `comesBack` or `unsure` still keeps it paused.
+            "paused": self.paused || self.comes_back || self.unsure,
+            "comesBack": self.comes_back,
             "typed": self.instead_of.is_some(), "insteadOf": self.instead_of.flatten(),
         })
     }
@@ -501,6 +504,7 @@ pub(super) fn waiting(
             text: prompt.text,
             images: prompt.image_paths,
             paused: prompt.paused,
+            comes_back: prompt.comes_back,
             instead_of: None,
         })
         .collect();
@@ -512,6 +516,7 @@ pub(super) fn waiting(
             text,
             images: Vec::new(),
             paused: false,
+            comes_back: false,
             unsure: false,
             instead_of: Some(typed_before),
         });

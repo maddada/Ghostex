@@ -27,6 +27,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("dictation", "Talk instead of typing: the engine that turns speech into text, the hotkey and past recordings."),
     ("voiceAgent", "A spoken conversation about your sessions: its provider, voice, speed and memory."),
     ("freefall", "Say what you want done on your computer and Freefall does it: its models, how it acts and its keys."),
+    ("gxAir", "How Bots mode looks and behaves: project pictures, where Live pages open, and when quiet projects archive."),
     ("hotkeys", "Every keyboard shortcut in Ghostex, to look up or change."),
     ("agents", "The agents your chats run on, and how each one starts."),
     ("backgroundModel", "Small, fast model for Ghostex's automatic and on-demand jobs."),

@@ -49,7 +49,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 4] = [
 
 /// The pages of the app `ghostex open-page <page>` may open, by the word the command takes, with
 /// what the user calls each. Settings and the docs have their own commands.
-pub const APP_PAGES: [(&str, &str); 15] = [
+pub const APP_PAGES: [(&str, &str); 16] = [
     ("usage", "Usage"),
     ("notifications", "Notifications"),
     ("inbox", "the Inbox"),
@@ -57,6 +57,7 @@ pub const APP_PAGES: [(&str, &str); 15] = [
     ("agents-hub", "Agents Hub"),
     ("automations", "All Automations"),
     ("storage", "Storage"),
+    ("library", "the Library"),
     ("media", "Media Gen"),
     ("achievements", "Achievements"),
     ("live-pages", "the Live pages"),
@@ -256,10 +257,23 @@ pub enum RendererVerb {
     OpenExtensionView {
         extension_id: String,
         project_id: String,
+        /// The chat it opens beside in Ghostex Flow.
+        session_id: Option<String>,
         mode: ExtensionViewOpenMode,
         /// Bring the project on screen when it is not (the user asked, or clicked Open).
         switch_project: bool,
+        /// Who opens it without a click of the user's, which a toast then says.
+        asked_by: Option<ExtensionViewAskedBy>,
     },
+}
+
+/// Who opens a view without a click of the user's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExtensionViewAskedBy {
+    /// An agent, by its chat's title when it has one.
+    Agent(Option<String>),
+    /// The extension's own server.
+    Extension,
 }
 
 /// How `openExtensionView` opens the view (server/src/extensions/open_view.rs `OpenViewMode`).
@@ -519,8 +533,17 @@ pub fn plan_renderer_command(
             Ok(RendererVerb::OpenExtensionView {
                 extension_id,
                 project_id,
+                session_id: trimmed(payload, "sessionId"),
                 mode,
                 switch_project: payload.get("switchProject").and_then(Value::as_bool) == Some(true),
+                asked_by: match string(payload, "askedBy") {
+                    Some("agent") => Some(ExtensionViewAskedBy::Agent(trimmed(
+                        payload,
+                        "askedByTitle",
+                    ))),
+                    Some("extension") => Some(ExtensionViewAskedBy::Extension),
+                    _ => None,
+                },
             })
         }
         _ => Err(RendererCommandError::Unsupported),

@@ -11,7 +11,7 @@ use gpui_component::tooltip::{ManagedTooltipExt as _, ManagedTooltipPlacement};
 use serde_json::Value;
 
 /// React caps the fitted picture at 75% of the window height; the same cap keeps the toolbar clear.
-const FIT_HEIGHT: f32 = 0.75;
+pub(super) const FIT_HEIGHT: f32 = 0.75;
 const FIT_WIDTH: f32 = 0.9;
 
 /**
@@ -58,6 +58,12 @@ impl super::window::ImageViewerRequest {
 }
 
 impl ImageViewerWindow {
+    /// Shows another picture of the list.
+    fn go(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.chat
+            .update(cx, |chat, cx| chat.show_viewer_picture(index, cx));
+    }
+
     /// One segment of React's joined image-actions ButtonGroup: Copy path, Save image, Copy image,
     /// each swapping its glyph for a tick once it has run.
     fn action_button(
@@ -187,6 +193,7 @@ impl Render for ImageViewerWindow {
             self.shown_index = index;
             self.stage.reset();
         }
+        self.stage.among(index, count);
         let copyable = !text(&image, "copyPath").is_empty();
         let markup = self.chat.read(cx).picture_markup_available();
         let source = self.chat.update(cx, |chat, cx| chat.chat_image(&image, cx));
@@ -233,6 +240,7 @@ impl Render for ImageViewerWindow {
                         framed.child(picture).into_any_element()
                     },
                     |this: &mut Self| &mut this.stage,
+                    Self::go,
                     |this, cx| this.chat.update(cx, |chat, cx| chat.close_image_viewer(cx)),
                     cx,
                 )
@@ -252,6 +260,23 @@ impl Render for ImageViewerWindow {
                     .into_any_element(),
             },
         };
+        let chat = self.chat.clone();
+        let small = move |at: usize, cx: &mut Context<Self>| {
+            chat.update(cx, |chat, cx| {
+                let image = chat.image_viewer.request.as_ref()?.images.get(at)?.clone();
+                chat.chat_image_small(&image, super::gallery::SMALL, cx)
+            })
+        };
+        let gallery = self.gallery.draw(
+            index,
+            count,
+            viewport,
+            &p,
+            small,
+            |this: &mut Self| &mut this.gallery,
+            Self::go,
+            cx,
+        );
         let stop = |element: gpui::Div, cx: &Context<Self>| {
             element.on_mouse_down(
                 gpui::MouseButton::Left,
@@ -394,16 +419,9 @@ impl Render for ImageViewerWindow {
             .flex_col()
             .items_center()
             .justify_center()
-            // Under glass the window blurs the chat behind the picture, so a veil of the chat's own
-            // colour at 60% (as `glass_veil`) dims it instead of black (CDXC:Theming 2026-11-20 in
-            // helpers/chrome_palette.rs; supersedes the black 45% dim under glass).
-            .bg(
-                if crate::app::helpers::window_glass_active_for(self.chat.read(cx).main_window) {
-                    p.background.opacity(0.6)
-                } else {
-                    gpui::Hsla::from(gpui::rgb(0x000000)).opacity(0.7)
-                },
-            )
+            // Very dark black backdrop with slight transparency in both glass and opaque modes
+            // (CDXC:SessionChat 2026-12-30 DECISION on `BACKDROP_OPACITY`, Q3973).
+            .bg(gpui::black().opacity(super::gallery::BACKDROP_OPACITY))
             // With a picture the stage tells a click from a drag (pan.rs).
             .when(!has_picture, |viewer| {
                 viewer.on_mouse_down(
@@ -450,7 +468,7 @@ impl Render for ImageViewerWindow {
                 }
             }))
             .child(body)
-            .children(self.step_arrows(index, count, &p, cx))
+            .children(gallery)
             .when(failure.is_none(), |viewer| viewer.child(toolbar))
             .child(close)
             .into_any_element()

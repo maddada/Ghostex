@@ -21,6 +21,8 @@ pub const EVERYTHING_ELSE_SWITCH: &str = "syncEverythingElse";
 /// Settings an export carries (the user moves a file on purpose) that never sync by themselves,
 /// because they are about the computer they are set on.
 pub const STAYS_ON_EACH_COMPUTER: &[&str] = &[
+    // A folder of that computer.
+    "agentsFolder",
     // What agents may do there.
     "agentPermissionLevel",
     "agentAcceptAllEnabled",

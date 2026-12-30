@@ -473,6 +473,7 @@ impl Render for GhostexGpuiApp {
                 }
             }))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                crate::app::render::window_drag_region::handle_window_drag_move(event, window);
                 this.handle_sidebar_root_mouse_move(event, window, cx);
                 this.handle_command_pane_resize_drag_move(event, window, cx);
                 this.handle_workspace_split_resize_drag_move(event, window, cx);
@@ -483,6 +484,7 @@ impl Render for GhostexGpuiApp {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                    crate::app::render::window_drag_region::clear_window_drag_press();
                     this.handle_sidebar_drag_mouse_up(event, window, cx);
                     this.handle_command_pane_resize_mouse_up(event, window, cx);
                     this.handle_workspace_split_resize_mouse_up(event, window, cx);
@@ -529,6 +531,17 @@ impl Render for GhostexGpuiApp {
                     // The work area frame's gutter runs above the sidebar too, so the sidebar's
                     // top row stays level with the card's header (helpers/work_area_frame.rs).
                     .pt(px(if alone { 0.0 } else { WORK_AREA_FRAME_MARGIN }))
+                    .when(!alone, |row| {
+                        row.child(crate::app::render::window_drag_region::window_drag_region(
+                            div()
+                                .id("window-top-gutter-drag")
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(WORK_AREA_FRAME_MARGIN)),
+                        ))
+                    })
                     /*
                     CDXC:FocusRouting 2026-09-28 WHY:
                     GPUI focuses a `track_focus` element on every mouse-down no child claims, so tracking the context menus' fallback handle on the whole body row took keyboard focus from a terminal on any click beside or around it (its margins, the agent bar). Keys then went through the root fallback, which forwards only committed text: Backspace did nothing and Pinyin never composed (reported on 10.5.0). The handle only has to be drawn inside the root that owns the app's `on_action` listeners, so it sits on a zero-size child that can never be hovered or clicked.

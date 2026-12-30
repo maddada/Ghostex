@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+- **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Ghostex** > **What's New**. Classic, Air and Web show a blue button in the top bar instead.
+- **See what's new before you update.** The Update button now shows the same pictures and summary of the coming version, starting with the next update.
+- **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the five versions before. Your data is copied first, and your chats and projects stay.
 - **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
 - **Move a coordinator to another computer.** Right-click it, then **Coordinator > Move Coordinator...**, and pick the computer. The chat, goal, notes, rules and open work go along; its workers stay where they are and keep reporting to it. If the connection breaks on the way, the move goes on by itself later. Both computers need this version ([#1604](https://github.com/maddada/Ghostex/issues/1604)).
+- **One folder for everything your agents make.** Pictures, videos, sounds, documents and Live pages they show you are kept in **Agents** in your home folder, sorted by project and type. The originals stay where they are, so old chats and links keep working. Nothing is overwritten, and Ghostex never deletes from it by itself. You can pick another folder in Settings > Projects.
+- **The Library shows all of it in the app.** As thumbnails by day or as a list with details, of every project and every connected computer. Filter by project or type, search, open, rename, download, or go to the chat a file came from. Media Gen is part of it now: one click shows what it made and the box to make more.
 - **A Download button on every file.** Pictures, films, sounds, PDFs, documents and archives in a chat, the picture viewers, Files and Media Gen all have one. The file lands in your Downloads folder, wherever it was: copied from this computer, or fetched from the other one. Then Show in Folder takes you to it. Nothing is overwritten: a name that is there already gets a number.
 - **Films, PDFs, documents and archives a message links have a card.** It shows the name and the kind; click it to open the file. The phone has the same cards and the same button.
 - **P0 to P3 have their own light colors.** Every rating stands in the same place, right before the time. Point at it to read how high it is; on the phone, hold the row.
@@ -14,6 +19,8 @@
 - **Live pages are written for you, not for the code.** Agents say what changes for you and what a choice costs. Details that only some want are folded, also inside a question.
 - **A gallery on Live pages.** Swipe through many pictures, or drag them with the mouse, with small ones below. The pictures stay on the computer that has them and come as you swipe, so a big gallery uses little mobile data; a page you keep online takes them along.
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
+- **Expanded rail icons close right after you leave the rail.** They stay open while your pointer is on the rail or its overflow column, while you drag an icon, or while a rail menu or attached panel is open, and fold away right after instead of lingering for 8 seconds ([#3458](https://github.com/maddada/Ghostex/pull/3458)).
+- **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
 
 ### 🌊 Ghostex Flow
 
@@ -26,6 +33,7 @@
 
 ### 🩹 Fixes
 
+- **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
 - **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.

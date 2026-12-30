@@ -120,7 +120,8 @@ impl GhostexGpuiApp {
         cx: &Context<Self>,
     ) -> HashMap<LaneId, EmptyProject> {
         let lanes = &stage.read(cx).scene.lanes;
-        let others = lanes.list().len() > 1;
+        let here = |lane: &&Lane| !lanes.is_elsewhere(lane.id);
+        let others = lanes.list().iter().filter(here).count() > 1;
         let in_view = lanes.current().map(|lane| lane.id);
         let empty = lanes.list().iter().filter(|lane| lane.is_empty());
         let empty = empty.map(|lane| {
@@ -145,20 +146,22 @@ impl GhostexGpuiApp {
         empty.collect()
     }
 
-    /// Which projects the empty strips stand for, while the sidebar has them. Returns those strips.
+    /// Which projects the strips stand for, while the sidebar has them: it knows nothing of those of
+    /// another workspace. Returns the empty strips.
     pub(super) fn empty_projects_note(
         &mut self,
         stage: &Entity<IslandsStage>,
         cx: &Context<Self>,
     ) -> Vec<LaneId> {
         let lanes = &stage.read(cx).scene.lanes;
+        let open: Vec<LaneId> = lanes.all().map(|lane| lane.id).collect();
         let empty: Vec<LaneId> = lanes.all().filter(|l| l.is_empty()).map(|l| l.id).collect();
-        self.islands.lanes.of.retain(|lane, _| empty.contains(lane));
-        for lane in &empty {
-            let strip = self.islands.lanes.flow(*lane).unwrap_or_default();
+        self.islands.lanes.of.retain(|lane, _| open.contains(lane));
+        for lane in open {
+            let strip = self.islands.lanes.flow(lane).unwrap_or_default();
             let projects = self.gx_store_flow_projects_of(strip);
             if !projects.is_empty() {
-                self.islands.lanes.of.insert(*lane, projects);
+                self.islands.lanes.of.insert(lane, projects);
             }
         }
         empty
