@@ -3092,6 +3092,7 @@
  "The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove.": "O desktop não confirmou a abertura. No host, vá em Configurações → Dispositivos → Computadores salvos e escolha Remover.",
  "The devices you answered Always allow. Remove one and it asks again next time.": "Os dispositivos para os quais você respondeu Sempre permitir. Remova um e ele pergunta de novo na próxima vez.",
  "The docs didn't load": "Os docs não carregaram",
+ "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.": "O esforço com que os novos chats e threads de um agente começam com o Modelo padrão dele, escolhido na lista Raciocínio do seletor de Modelo padrão. Se o modelo não tem o nível, começa no do próprio modelo.",
  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "O esforço com que os novos chats e threads de um agente começam com o Modelo padrão dele, escolhido no controle deslizante do seletor de Modelo padrão. Se o modelo não tem o nível, começa no do próprio modelo.",
  "The exact page to open: a project, a workspace or a filtered list.": "A página exata a abrir: um projeto, um workspace ou uma lista filtrada.",
  "The guest page isn't working": "A página de convidados não está funcionando",
@@ -11110,5 +11111,9 @@
  "Saved in your pictures, videos and sounds.": "Salvo nas suas imagens, vídeos e sons.",
  "{price} / 1,000 letters": "{price} / 1.000 letras",
  "This goes past today's limit of {limit}.": "Isso ultrapassa o limite de hoje de {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Não é possível alcançar o computador. Verifique se ele está ligado. Se estiver, ative o Ghostex em Ajustes do Sistema > Privacidade e Segurança > Rede Local."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Não é possível alcançar o computador. Verifique se ele está ligado. Se estiver, ative o Ghostex em Ajustes do Sistema > Privacidade e Segurança > Rede Local.",
+ "Favorite: keeps it under the star tab": "Favorito: fica na aba da estrela",
+ "Fetch latest models": "Buscar os modelos mais recentes",
+ "Icons and hotkeys": "Ícones e atalhos",
+ "Use it": "Usar"
 }

@@ -3062,6 +3062,7 @@
  "The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove.": "Приложение на компьютере не подтвердило открытие. На хосте перейдите в Настройки → Устройства → Сохранённые компьютеры и выберите «Удалить».",
  "The devices you answered Always allow. Remove one and it asks again next time.": "Устройства, которым вы ответили «Всегда разрешать». Удалите устройство, и в следующий раз оно снова спросит.",
  "The docs didn't load": "Документация не загрузилась",
+ "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.": "Усилие, на котором начинаются новые чаты и потоки агента с его моделью по умолчанию; выбирается в списке «Рассуждение» окна выбора «Модель по умолчанию». Если у модели нет такого уровня, она начинает со своего.",
  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Усилие, на котором начинаются новые чаты и потоки агента с его моделью по умолчанию; выбирается ползунком в окне выбора «Модель по умолчанию». Если у модели нет такого уровня, она начинает со своего.",
  "The exact page to open: a project, a workspace or a filtered list.": "Точная страница, которая откроется: проект, рабочее пространство или отфильтрованный список.",
  "The guest page isn't working": "Страница для гостей не работает",
@@ -11113,5 +11114,9 @@
  "Saved in your pictures, videos and sounds.": "Сохранено в ваших картинках, видео и звуках.",
  "{price} / 1,000 letters": "{price} / 1000 знаков",
  "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Не удаётся связаться с компьютером. Проверьте, что он включён. Если да, включите Ghostex в разделе Системные настройки > Конфиденциальность и безопасность > Локальная сеть."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Не удаётся связаться с компьютером. Проверьте, что он включён. Если да, включите Ghostex в разделе Системные настройки > Конфиденциальность и безопасность > Локальная сеть.",
+ "Favorite: keeps it under the star tab": "Избранное: остаётся на вкладке со звездой",
+ "Fetch latest models": "Загрузить новейшие модели",
+ "Icons and hotkeys": "Значки и горячие клавиши",
+ "Use it": "Использовать"
 }

@@ -3063,6 +3063,7 @@
  "The desktop didn’t confirm opening. On the host, go to Settings → Devices → Saved computers and choose Remove.": "Masaüstü, açıldığını onaylamadı. Ana makinede Ayarlar → Cihazlar → Kayıtlı bilgisayarlar'a gidin ve Kaldır'ı seçin.",
  "The devices you answered Always allow. Remove one and it asks again next time.": "Her zaman izin ver yanıtını verdiğiniz cihazlar. Birini kaldırırsanız bir dahaki sefere yeniden sorar.",
  "The docs didn't load": "Belgeler yüklenmedi",
+ "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.": "Bir ajanın yeni sohbetlerinin ve iş parçacıklarının Varsayılan modeliyle başladığı efor; Varsayılan model seçicisinin Akıl yürütme listesinden seçilir. Modelde olmayan bir düzey, modelin kendi düzeyinde başlar.",
  "The effort new chats and threads of an agent start on with its Default model, picked on the slider in the Default model picker. A level the model lacks starts on the model's own.": "Bir ajanın yeni sohbetlerinin ve iş parçacıklarının Varsayılan modeliyle başladığı efor; Varsayılan model seçicisindeki kaydırıcıyla seçilir. Modelde olmayan bir düzey, modelin kendi düzeyinde başlar.",
  "The exact page to open: a project, a workspace or a filtered list.": "Açılacak tam sayfa: bir proje, bir çalışma alanı veya filtrelenmiş bir liste.",
  "The guest page isn't working": "Konuk sayfası çalışmıyor",
@@ -11111,5 +11112,9 @@
  "Saved in your pictures, videos and sounds.": "Resimlerinize, videolarınıza ve seslerinize kaydedildi.",
  "{price} / 1,000 letters": "{price} / 1.000 harf",
  "This goes past today's limit of {limit}.": "Bu, bugünün {limit} sınırını aşar.",
- "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın."
+ "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Bilgisayara ulaşılamıyor. Açık olduğunu kontrol edin. Açıksa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ içinde Ghostex'i açın.",
+ "Favorite: keeps it under the star tab": "Sık kullanılan: yıldız sekmesinde durur",
+ "Fetch latest models": "En yeni modelleri getir",
+ "Icons and hotkeys": "Simgeler ve kısayollar",
+ "Use it": "Kullan"
 }
