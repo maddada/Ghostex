@@ -258,7 +258,10 @@ impl AutopilotTab {
         if let Some(view) = &self.view {
             return (view.clone(), false);
         }
-        let on = self.store.read(cx).skeleton_rows(SCOPE_ROWS, 0) > 0;
+        // Before there is a last time, whoever has used it most likely has it on.
+        let store = self.store.read(cx);
+        let used = store.set_up_here(SettingsTabId::Autopilot);
+        let on = store.skeleton_rows(SCOPE_ROWS, usize::from(used)) > 0;
         let likely = json!({
             "config": { "enabled": on, "scope": "all" },
             "supervisorLabels": {},

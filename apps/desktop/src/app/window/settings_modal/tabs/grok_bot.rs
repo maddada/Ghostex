@@ -1217,7 +1217,8 @@ impl GrokBotTab {
         cx: &mut Context<Self>,
     ) -> (bool, Vec<AnyElement>) {
         let store = self.store.read(cx);
-        let connected = store.skeleton_rows(CONNECTED_ROWS, 0) > 0;
+        let known = usize::from(store.set_up_here(SettingsTabId::GrokBot));
+        let connected = store.skeleton_rows(CONNECTED_ROWS, known) > 0;
         let all_steps = store.skeleton_rows(STEP_ROWS, ALL_STEP_ROWS) >= ALL_STEP_ROWS;
         let mut likely = Setup::from_answer(&json!({ "connected": connected, "app": "missing" }));
         likely.brief_seen = !all_steps;

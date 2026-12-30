@@ -5,6 +5,7 @@ use super::super::fields::{
     settings_log_dialog, settings_log_row, settings_log_row_coming, settings_section, skeleton,
     skeleton_item,
 };
+use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
 use super::autopilot::{AutopilotTab, LOG_PAGE, list, padded_text, text, when};
 use gpui::{
@@ -50,7 +51,8 @@ impl AutopilotTab {
         coming: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let last_time = self.store.read(cx).skeleton_rows(SUMMARY_ROWS, 0);
+        let used = self.store.read(cx).set_up_here(SettingsTabId::Autopilot);
+        let last_time = (self.store.read(cx)).skeleton_rows(SUMMARY_ROWS, usize::from(used));
         let summary = &view["summary"];
         let count = |key: &str| summary[key].as_u64().unwrap_or(0);
         let on = view["config"]["enabled"].as_bool() == Some(true);
