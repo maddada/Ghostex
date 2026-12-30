@@ -820,6 +820,7 @@ pub(crate) fn tag_menu_items(state: &PromptsTabState, prompt: &Value) -> Vec<Qui
                 hotkey: String::new(),
                 danger: false,
                 confirm: false,
+                asking: false,
                 disabled: false,
                 separator: false,
             }
@@ -835,6 +836,7 @@ pub(crate) fn tag_menu_items(state: &PromptsTabState, prompt: &Value) -> Vec<Qui
         hotkey: String::new(),
         danger: false,
         confirm: false,
+        asking: false,
         disabled: false,
         separator: false,
     });

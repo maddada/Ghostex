@@ -114,7 +114,8 @@ pub use read_only::{
     REMOTE_SSH_OPEN_TARGET_IDS,
 };
 pub use recently_closed::{
-    session_history_id, session_is_restorable_on_close, RecentlyClosedSessions,
+    session_history_id, session_is_restorable_on_close, session_key_from_history_id,
+    RecentlyClosedSessions,
 };
 pub use reload::{
     owns_reload_message, plan_full_reload, reload_continues_after, ReloadPlan, RELOAD_MESSAGE_TYPES,

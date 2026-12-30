@@ -883,6 +883,9 @@ pub(crate) fn select_presentation_sessions(sessions: Vec<Value>) -> Vec<Value> {
     let mut active = Vec::new();
     let mut pinned_stopped = Vec::new();
     for session in sessions {
+        if crate::session_delete::is_deleted_session(&session) {
+            continue;
+        }
         if is_active(&session) {
             active.push(session);
         } else if should_include_presentation_session(&session) {

@@ -11,6 +11,14 @@ use std::time::Duration;
 /// What an armed row reads instead of its label.
 pub const CONFIRM_IN_PLACE_LABEL: &str = "Are you sure?";
 
+/// What the armed row of a menu's JSON reads: its own question (`confirmLabel`, a Delete that also
+/// stops work) or `CONFIRM_IN_PLACE_LABEL`.
+pub fn question(row: &serde_json::Value) -> &str {
+    row["confirmLabel"]
+        .as_str()
+        .unwrap_or(CONFIRM_IN_PLACE_LABEL)
+}
+
 /// The shortest wait between the first press and the one that runs the row.
 pub const CONFIRM_IN_PLACE_MIN_GAP: Duration = Duration::from_millis(200);
 

@@ -66,6 +66,8 @@ pub(crate) struct AtomicClosePlan {
     /// Descendants intentionally kept open (e.g., working/unmerged subworkers of a standalone
     /// worker) so clients that optimistically hid them can unhide immediately without leaking IDs.
     kept_open: Vec<SessionKey>,
+    /// Whether what is open under the roots closes with them, also on other computers.
+    takes_along: bool,
 }
 
 pub(crate) struct AtomicCloseOutcome {
@@ -101,7 +103,16 @@ pub(crate) fn execute_atomic_close(
     primary_root: Option<&SessionKey>,
     respect_root_claude_cloud_sleep: bool,
 ) -> Result<AtomicCloseOutcome, ZmxEndpointError> {
-    let plan = plan_atomic_close(db, repository, roots, respect_root_claude_cloud_sleep)?;
+    // The removal of a chat the user deleted takes nothing along (session_delete_http.rs).
+    let takes_along = params.get("closeSource").and_then(Value::as_str)
+        != Some(super::session_delete_http::CLOSE_SOURCE);
+    let plan = plan_atomic_close(
+        db,
+        repository,
+        roots,
+        respect_root_claude_cloud_sleep,
+        takes_along,
+    )?;
     // Until its workers are closed with it, a closing coordinator's workers go nowhere else.
     let projects: BTreeSet<&String> = plan.closing_coordinators.iter().map(|c| &c.0).collect();
     let mut closing: Vec<ClosingCoordinator> = projects
@@ -531,7 +542,9 @@ fn commit_atomic_close(
     }
 
     // Close remote threads and remote subworkers of every closing coordinator in the background.
-    if !closed_coordinators.is_empty() || !plan.closing_remote_subworkers.is_empty() {
+    if plan.takes_along
+        && (!closed_coordinators.is_empty() || !plan.closing_remote_subworkers.is_empty())
+    {
         close_remote_children_for_coordinators(
             state,
             closed_coordinators,
@@ -551,12 +564,15 @@ fn commit_atomic_close(
 }
 
 /// Plans all local sessions to close (bottom-up: leaves first, parents last) and any subworkers
-/// to reparent up to an open coordinator, BEFORE entering the SQLite write transaction.
+/// to reparent up to an open coordinator, BEFORE entering the SQLite write transaction. Without
+/// `takes_along` only the roots close; a deleted chat below them is never closed along, because an
+/// Undo gives it back as it was.
 fn plan_atomic_close(
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     roots: &[SessionKey],
     respect_root_claude_cloud_sleep: bool,
+    takes_along: bool,
 ) -> Result<AtomicClosePlan, ZmxEndpointError> {
     let mut origin_by_key: HashMap<SessionKey, (CloseOrigin, bool)> = HashMap::new();
     let mut closing_coordinators: Vec<SessionKey> = Vec::new();
@@ -596,12 +612,18 @@ fn plan_atomic_close(
         if !closing_coordinators.contains(&current) {
             closing_coordinators.push(current.clone());
         }
+        if !takes_along {
+            continue;
+        }
         in_closing_coordinator_tree.insert(current.clone());
         let Ok(threads) = crate::coordinators::threads_open_under(db, repository, &current) else {
             continue;
         };
         for thread in threads {
             let key = thread.key();
+            if crate::session_delete::is_deleted(&key.0, &key.1) {
+                continue;
+            }
             let respect_sleep = origin_by_key.get(&key).map(|(_, r)| *r).unwrap_or(true);
             let thread_keeps_asleep = respect_sleep
                 && repository
@@ -694,7 +716,9 @@ fn plan_atomic_close(
                 continue;
             }
             let sw_key = link.key();
-            if origin_by_key.contains_key(&sw_key) {
+            if origin_by_key.contains_key(&sw_key)
+                || crate::session_delete::is_deleted(&sw_key.0, &sw_key.1)
+            {
                 continue;
             }
             // Skip stale `subworker_links` rows whose session has since been adopted into a
@@ -755,7 +779,8 @@ fn plan_atomic_close(
                     subworker_state(&sw_session, &now_iso),
                     ThreadState::Finished | ThreadState::Sleeping
                 );
-                let safe = is_finished
+                let safe = takes_along
+                    && is_finished
                     && link.closed_at.is_none()
                     && super::session_keep_open::subworker_keep_open_reason(
                         db,
@@ -896,6 +921,7 @@ fn plan_atomic_close(
         closing_coordinators,
         closing_remote_subworkers,
         kept_open,
+        takes_along,
     })
 }
 

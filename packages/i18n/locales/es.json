@@ -13230,5 +13230,22 @@
   "~{words} words": "~{words} palabras",
   "~{words} words · Inheriting default": "~{words} palabras · Hereda el valor predeterminado",
   "~{words} words · {characters} chars": "~{words} palabras · {characters} caracteres",
-  " repo. Reviewed and tested by @maddada.": " (repositorio). Revisadas y probadas por @maddada."
+  " repo. Reviewed and tested by @maddada.": " (repositorio). Revisadas y probadas por @maddada.",
+  "Are you sure?": "¿Seguro?",
+  "Chat deleted": "Chat eliminado",
+  "Couldn't bring the chat back": "No se pudo recuperar el chat",
+  "Couldn't delete the chat": "No se pudo eliminar el chat",
+  "Delete? Its threads stay": "¿Eliminar? Sus hilos se quedan",
+  "Deleted {count} chats": "{count} chats eliminados",
+  "Deleted “{title}”": "«{title}» eliminado",
+  "Stop and delete? Threads stay": "¿Detener y eliminar? Los hilos se quedan",
+  "Stop it and delete?": "¿Detenerlo y eliminarlo?",
+  "This chat was deleted.": "Este chat se eliminó.",
+  "The main coordinator can't be deleted. Close it first.": "El coordinador principal no se puede eliminar. Ciérralo primero.",
+  "Ghostex AI's chat can't be deleted.": "El chat de Ghostex AI no se puede eliminar.",
+  "The chat with Flow can't be deleted.": "El chat con Flow no se puede eliminar.",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "El chat de un GBot no se puede eliminar. Quita el GBot en su lugar.",
+  "Autopilot's own chat can't be deleted.": "El chat del Piloto automático no se puede eliminar.",
+  "Delete a side chat in the Side chats of its chat.": "Elimina un chat lateral en los chats laterales de su chat.",
+  "If it disappears, Undo brings it back.": "Si desaparece, Deshacer lo recupera."
 }

@@ -341,6 +341,9 @@ pub(crate) fn turn_end_waits_on_user(session: &Value, generated_at: &str) -> boo
 }
 
 pub(crate) fn should_include_presentation_session(session: &Value) -> bool {
+    if crate::session_delete::is_deleted_session(session) {
+        return false;
+    }
     is_active(session)
         || session.get("isPinned").and_then(Value::as_bool) == Some(true)
         || session.get("isParked").and_then(Value::as_bool) == Some(true)

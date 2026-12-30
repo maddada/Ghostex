@@ -13233,5 +13233,22 @@
   "~{words} words": "約{words}語",
   "~{words} words · Inheriting default": "約{words}語 · デフォルトを継承中",
   "~{words} words · {characters} chars": "約{words}語 · {characters}文字",
-  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。"
+  " repo. Reviewed and tested by @maddada.": " リポジトリ。@maddada がレビューとテストを行っています。",
+  "Are you sure?": "本当によろしいですか？",
+  "Chat deleted": "チャットを削除しました",
+  "Couldn't bring the chat back": "チャットを元に戻せませんでした",
+  "Couldn't delete the chat": "チャットを削除できませんでした",
+  "Delete? Its threads stay": "削除しますか？スレッドは残ります",
+  "Deleted {count} chats": "{count} 件のチャットを削除しました",
+  "Deleted “{title}”": "「{title}」を削除しました",
+  "Stop and delete? Threads stay": "停止して削除しますか？スレッドは残ります",
+  "Stop it and delete?": "停止して削除しますか？",
+  "This chat was deleted.": "このチャットは削除されました。",
+  "The main coordinator can't be deleted. Close it first.": "メインのコーディネーターは削除できません。先に閉じてください。",
+  "Ghostex AI's chat can't be deleted.": "Ghostex AI のチャットは削除できません。",
+  "The chat with Flow can't be deleted.": "Flow とのチャットは削除できません。",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "GBot のチャットは削除できません。代わりに GBot を削除してください。",
+  "Autopilot's own chat can't be deleted.": "オートパイロットのチャットは削除できません。",
+  "Delete a side chat in the Side chats of its chat.": "サイドチャットは、元のチャットのサイドチャットから削除してください。",
+  "If it disappears, Undo brings it back.": "消えた場合は「元に戻す」で戻せます。"
 }

@@ -62,6 +62,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
     request_id: String,
     params: Map<String, Value>,
 ) -> RoutedResponse {
+    if let Some(error) = crate::session_delete::refused_start(&endpoint_path, &params) {
+        return domain_error_response(endpoint_path, request_id, error);
+    }
     crate::session_chat_native_watch::before_start(state, &endpoint_path, &params);
     let db_result = if endpoint_path == "/api/createWorkspaceTerminal" {
         /*
@@ -181,6 +184,7 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
             );
         }
         let mut roots: Vec<(String, String)> = Vec::with_capacity(raw_sessions.len());
+        let mut deleted: Vec<(String, String)> = Vec::new();
         for entry in raw_sessions {
             let Some(obj) = entry.as_object() else {
                 return domain_error_response(
@@ -194,9 +198,15 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                 Err(error) => return domain_error_response(endpoint_path, request_id, error),
             };
             let key = (lifecycle.project_id, lifecycle.session_id);
-            if !roots.contains(&key) {
+            if crate::session_delete::is_deleted(&key.0, &key.1) {
+                deleted.push(key);
+            } else if !roots.contains(&key) {
                 roots.push(key);
             }
+        }
+        // A deleted chat is closed by its own removal (crate::session_delete); the others close.
+        if roots.is_empty() && !deleted.is_empty() {
+            return domain_error_response(endpoint_path, request_id, crate::session_delete::gone());
         }
         let respect_claude_cloud = params
             .get("respectClaudeCloudSleep")
@@ -223,9 +233,12 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                     .iter()
                     .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
                     .collect();
+                let gone = crate::session_delete::gone().message;
                 let failed_sessions: Vec<Value> = outcome
                     .failed_sessions
                     .iter()
+                    .map(|(key, error)| (key, error))
+                    .chain(deleted.iter().map(|key| (key, &gone)))
                     .map(|((pid, sid), error)| {
                         json!({ "projectId": pid, "sessionId": sid, "error": error })
                     })

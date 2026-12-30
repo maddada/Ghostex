@@ -13235,5 +13235,22 @@
   "~{words} words": "约 {words} 词",
   "~{words} words · Inheriting default": "约 {words} 词 · 继承默认",
   "~{words} words · {characters} chars": "约 {words} 词 · {characters} 个字符",
-  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。"
+  " repo. Reviewed and tested by @maddada.": " 仓库。由 @maddada 审核和测试。",
+  "Are you sure?": "确定吗？",
+  "Chat deleted": "聊天已删除",
+  "Couldn't bring the chat back": "无法恢复聊天",
+  "Couldn't delete the chat": "无法删除聊天",
+  "Delete? Its threads stay": "删除？其线程会保留",
+  "Deleted {count} chats": "已删除 {count} 个聊天",
+  "Deleted “{title}”": "已删除“{title}”",
+  "Stop and delete? Threads stay": "停止并删除？线程会保留",
+  "Stop it and delete?": "停止并删除？",
+  "This chat was deleted.": "此聊天已删除。",
+  "The main coordinator can't be deleted. Close it first.": "无法删除主协调器。请先关闭它。",
+  "Ghostex AI's chat can't be deleted.": "无法删除 Ghostex AI 的聊天。",
+  "The chat with Flow can't be deleted.": "无法删除与 Flow 的聊天。",
+  "A GBot's chat can't be deleted. Remove the GBot instead.": "无法删除 GBot 的聊天。请改为移除该 GBot。",
+  "Autopilot's own chat can't be deleted.": "无法删除自动驾驶自己的聊天。",
+  "Delete a side chat in the Side chats of its chat.": "请在所属聊天的侧边聊天中删除侧边聊天。",
+  "If it disappears, Undo brings it back.": "如果它消失了，“撤销”可以恢复。"
 }

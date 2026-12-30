@@ -222,6 +222,7 @@ mod port_takeover_linux;
 mod security_http;
 mod session_auto_sleep_sweep;
 mod session_clear_http;
+mod session_delete_http;
 mod session_idle_compaction_sweep;
 mod session_links_auto_watch;
 mod session_links_sync;
