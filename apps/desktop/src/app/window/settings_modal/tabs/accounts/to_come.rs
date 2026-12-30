@@ -115,29 +115,54 @@ impl ToCome {
     ) -> Self {
         // Without a single account in the sidebar nothing is known, and one of each is likely.
         let likely = usize::from(known.accounts().is_empty());
-        let (asking, usage) = split(known, known.usage_providers());
-        let asking = asking + split(known, providers).0;
+        let (usage_asking, usage) = split(known, known.usage_providers());
+        let asking = usage_asking + split(known, providers).0;
         let mut asked = last(NEEDS_YOU, 0).saturating_sub(asking);
         let mut to_come = Self {
             others: last(OTHERS, 0).saturating_sub(usage),
             hubs: last(HUBS, 0),
             ..Self::default()
         };
+        let mut hidden: Vec<Option<usize>> = Vec::with_capacity(providers.len());
         let mut unsure = false;
         for &provider in providers {
-            let rows = match known.count_in_sidebar(provider) {
-                // The hidden ones. As many as asked for a sign-in the last time stand in Needs you.
-                Some(count) => {
-                    let hidden = count.saturating_sub(known.registered(provider).len());
-                    let asks = hidden.min(asked);
-                    asked -= asks;
-                    to_come.needs_you += asks;
-                    hidden - asks
-                }
-                None => {
-                    unsure = true;
-                    last(list_of(provider), likely).saturating_sub(split(known, &[provider]).1)
-                }
+            let count = known.count_in_sidebar(provider);
+            unsure |= count.is_none();
+            hidden.push(count.map(|count| count.saturating_sub(known.registered(provider).len())));
+        }
+        // First give each agent the hidden Needs-you rows it had the last time (`saved - listed`),
+        // so one agent doesn't take another's.
+        let mut chat_had = 0;
+        let mut all_known = true;
+        for (&provider, left) in providers.iter().zip(&mut hidden) {
+            let saved = last(saved_of(provider), 0);
+            all_known &= saved > 0;
+            let had = saved.saturating_sub(last(list_of(provider), 0));
+            chat_had += had;
+            let Some(left) = left else { continue };
+            let asks = had
+                .saturating_sub(split(known, &[provider]).0)
+                .min(*left)
+                .min(asked);
+            asked -= asks;
+            *left -= asks;
+            to_come.needs_you += asks;
+        }
+        // Where an agent's own total wasn't remembered, fall back to its hidden rows.
+        for (&provider, left) in providers.iter().zip(&mut hidden) {
+            let Some(left) = left else { continue };
+            if last(saved_of(provider), 0) > 0 {
+                continue;
+            }
+            let asks = (*left).min(asked);
+            asked -= asks;
+            *left -= asks;
+            to_come.needs_you += asks;
+        }
+        for (&provider, left) in providers.iter().zip(hidden) {
+            let rows = match left {
+                Some(rows) => rows,
+                None => last(list_of(provider), likely).saturating_sub(split(known, &[provider]).1),
             };
             let saved = !known.registered(provider).is_empty()
                 || rows > 0
@@ -150,6 +175,12 @@ impl ToCome {
         }
         if unsure {
             to_come.needs_you += asked;
+        } else if all_known {
+            // Any Needs-you rows beyond every agent's own came from usage-only accounts.
+            let usage_asked = last(NEEDS_YOU, 0)
+                .saturating_sub(chat_had)
+                .saturating_sub(usage_asking);
+            to_come.needs_you += usage_asked.min(asked);
         }
         to_come
     }
@@ -428,6 +459,67 @@ mod tests {
         // Two asked for a sign-in the last time and one is shown: the hidden one is the other.
         let asked = to_come(&shown, &[(NEEDS_YOU, 2), ("accounts/codex", 0)]);
         assert_eq!((asked.of("claude"), asked.needs_you), (0, 1));
+    }
+
+    #[test]
+    fn each_agent_keeps_its_own_needs_you_rows() {
+        let shown = [
+            account("c1", "claude", 5, json!({})),
+            account("x1", "codex", 3, json!({})),
+        ];
+        // One Claude and one Codex account ask for a sign-in: Claude doesn't take both.
+        let both = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 2),
+                (CLAUDE, 4),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 2),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (both.needs_you, both.of("claude"), both.of("codex")),
+            (2, 3, 1)
+        );
+        // Only Codex asks for a sign-in: Claude keeps all four hidden rows.
+        let only_codex = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 1),
+                (CLAUDE, 5),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 2),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (
+                only_codex.needs_you,
+                only_codex.of("claude"),
+                only_codex.of("codex")
+            ),
+            (1, 4, 1)
+        );
+        // Only a usage-only account asks for a sign-in: neither Claude nor Codex loses a row.
+        let only_usage = to_come(
+            &shown,
+            &[
+                (NEEDS_YOU, 1),
+                (CLAUDE, 5),
+                (CLAUDE_SAVED, 5),
+                (CODEX, 3),
+                (CODEX_SAVED, 3),
+            ],
+        );
+        assert_eq!(
+            (
+                only_usage.needs_you,
+                only_usage.of("claude"),
+                only_usage.of("codex")
+            ),
+            (1, 4, 2)
+        );
     }
 
     #[test]
