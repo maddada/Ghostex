@@ -1326,6 +1326,32 @@ fn member_from(ready: &Value, server: &str) -> Result<Member, String> {
 }
 
 impl GhostexGpuiApp {
+    /// Settings opened: what Devices keeps of the group is read again before the user is there, so a
+    /// computer that joined since the last visit stands in its row from the first frame. The page
+    /// reads it once more itself.
+    pub(crate) fn read_group_ahead(&mut self, cx: &mut Context<Self>) {
+        let checks = &self.native_sidebar.checks;
+        let Some(kept) = checks.mesh.shown.as_ref().filter(|_| !checks.open) else {
+            return;
+        };
+        let own = kept.own.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = status(true).await else {
+                return;
+            };
+            let now = executor.spawn(async move { Shown::new(answer, own).to_keep() });
+            let now = now.await;
+            let _ = this.update(cx, |app, _| {
+                let checks = &mut app.native_sidebar.checks;
+                if !checks.open && checks.mesh.shown.is_some() {
+                    checks.mesh.shown = Some(now);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Reads the mesh now and every few seconds while Devices is open.
     pub(super) fn poll_mesh(&mut self, cx: &mut Context<Self>) {
         static PAGES: AtomicU64 = AtomicU64::new(0);

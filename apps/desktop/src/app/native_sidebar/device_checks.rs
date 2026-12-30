@@ -1106,6 +1106,28 @@ fn drop_forgotten(c: &mut Checks, saved: &[Value]) {
         }
     }
 }
+/// Gives each of the `saved` computers a row that has none yet: one added since the page was last open
+/// stands in the list and on the map from the first frame.
+#[cfg(not(ghostex_web))]
+fn add_new(c: &mut Checks, saved: Vec<Computer>) {
+    let there = computers(c);
+    let Some((_, Ok(data))) = c.reports.first_mut() else {
+        return;
+    };
+    let Some(devices) = data.get_mut("devices").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for one in saved {
+        if !there.iter().any(|known| known.id == one.id) {
+            devices.push(json!({
+                "kind": "computer",
+                "id": one.id,
+                "machineId": one.id,
+                "name": one.name,
+            }));
+        }
+    }
+}
 fn local_id(id: &str) -> bool {
     id == ghostex_gx_core::LOCAL_MACHINE_ID
 }
@@ -1401,6 +1423,12 @@ impl GhostexGpuiApp {
                     .all(|one| there.iter().any(|m| one["id"] == m.id.as_str()))
             };
             checks.quiet_followup = !known;
+            #[cfg(not(ghostex_web))]
+            if !known {
+                let saved = self.known_computers();
+                add_new(&mut self.native_sidebar.checks, saved);
+            }
+            let checks = &mut self.native_sidebar.checks;
             if checks.reports.is_empty() {
                 checks.waits_since = Some(web_time::Instant::now());
                 cx.spawn(async move |this, cx| {
@@ -1673,5 +1701,48 @@ mod tests {
         // What a check found counts more.
         let paused = json!({ "kind": "computer", "machineId": "m1", "state": "off" });
         assert_eq!(word(&paused, false, Some("connecting")), "Paused");
+    }
+
+    #[cfg(not(ghostex_web))]
+    #[test]
+    fn a_computer_added_since_the_last_visit_has_its_row_at_once() {
+        let computer = |id: &str, name: &str| Computer {
+            id: id.to_owned(),
+            name: name.to_owned(),
+        };
+        let saved = || {
+            vec![
+                computer(ghostex_gx_core::LOCAL_MACHINE_ID, "Laptop"),
+                computer("m1", "Studio"),
+                computer("m2", "Mini"),
+            ]
+        };
+        let names = |c: &Checks| {
+            let all = computers(c).into_iter().map(|one| one.name);
+            all.collect::<Vec<_>>()
+        };
+        let mut checks = Checks {
+            reports: vec![(
+                "This computer".to_owned(),
+                Ok(json!({ "schemaVersion": 1, "devices": [
+                    { "kind": "local", "id": "Slaptop", "name": "Laptop" },
+                    { "kind": "computer", "id": "a", "machineId": "m1", "name": "Studio", "state": "live" },
+                ]})),
+            )],
+            ..Default::default()
+        };
+        add_new(&mut checks, saved());
+        assert_eq!(names(&checks), ["Laptop", "Studio", "Mini"]);
+        assert_eq!(direct_row(&checks, "m1").unwrap()["state"], "live");
+        assert!(direct_row(&checks, "m2").unwrap()["state"].is_null());
+        // Once only, and gone again with its saved entry.
+        add_new(&mut checks, saved());
+        assert_eq!(names(&checks).len(), 3);
+        drop_saved(&mut checks, "m2");
+        assert_eq!(names(&checks), ["Laptop", "Studio"]);
+        // Nothing answered here yet: the skeletons stand for all of them.
+        let mut first = Checks::default();
+        add_new(&mut first, saved());
+        assert!(first.reports.is_empty());
     }
 }

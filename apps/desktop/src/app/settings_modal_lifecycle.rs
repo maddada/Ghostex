@@ -179,6 +179,8 @@ impl GhostexGpuiApp {
             self.prepare_devices(request.clone(), cx);
             request.initial_tab = Some(page);
         }
+        #[cfg(not(ghostex_web))]
+        self.read_group_ahead(cx);
         request.account_launch_group = self.local_account_launch_group();
         request.sidebar_accounts = self.titlebar_accounts.clone();
         if let Some(view) = self.focused_native_chat()
