@@ -410,7 +410,7 @@ fn refused(
 
 #[cfg(test)]
 mod tests {
-    use super::super::store::{read_record_shared, retire_page, write_page};
+    use super::super::store::{note_retired, read_record_shared, write_page};
     use serde_json::Value;
 
     #[test]
@@ -423,8 +423,7 @@ mod tests {
         let open = read_record_shared(dir.path(), &id).unwrap();
         assert!(open.get("retiredAt").is_none());
 
-        let replacement = write_page(dir.path(), "Newer page", "<p>v2</p>", None, None).unwrap();
-        assert!(retire_page(dir.path(), &id, Some(&replacement)).unwrap());
+        note_retired(dir.path(), &id);
         let retired = read_record_shared(dir.path(), &id).unwrap();
         assert!(retired.get("retiredAt").and_then(Value::as_str).is_some());
     }
