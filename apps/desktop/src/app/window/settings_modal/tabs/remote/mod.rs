@@ -236,6 +236,8 @@ pub(crate) struct RemoteTab {
     from_app: your_devices::FromApp,
     /// What needed the user when the page was first drawn: only that stands on top.
     on_top: Option<Vec<&'static str>>,
+    /// The parts of Your devices under the computers, in the order they have while the page is open.
+    below: Vec<&'static str>,
     /// What this computer answered since the page opened.
     fresh: std::collections::HashSet<Answer>,
     /// What it couldn't say, and since when the page waits for the rest ([`Self::waits_for`]).
@@ -454,6 +456,7 @@ impl RemoteTab {
             this_computer_open: false,
             from_app: Default::default(),
             on_top: None,
+            below: Vec::new(),
             fresh: Default::default(),
             unread: Default::default(),
             wait: Wait::begin(cx),
