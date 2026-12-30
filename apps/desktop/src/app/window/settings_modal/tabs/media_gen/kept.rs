@@ -2,7 +2,7 @@
 //! folder on it.
 use super::super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, card_inset, computer_dropdown,
-    settings_button, settings_section, settings_text_input,
+    settings_button, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
@@ -63,7 +63,7 @@ impl MediaGenTab {
                 rows.push(self.folder_form(p, media, window, cx));
             }
         }
-        settings_section(p, "Where everything is kept", None, None, rows)
+        self.card(p, "Where everything is kept", None, rows)
     }
 
     /// The computers to choose from; `None` while there is only this one.
@@ -104,8 +104,9 @@ impl MediaGenTab {
             SAVE_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if let Err(error) = result {
-                        page.toast_error("The computer wasn't changed", &error, cx);
+                    match result {
+                        Ok(_) => page.acted = true,
+                        Err(error) => page.toast_error("The computer wasn't changed", &error, cx),
                     }
                     page.reload(cx);
                 });

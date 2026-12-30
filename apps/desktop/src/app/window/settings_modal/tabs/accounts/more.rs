@@ -3,7 +3,7 @@
 use super::super::super::fields::{OpenRow, settings_open_row, settings_section};
 use super::super::super::palette::SettingsPalette;
 use super::AccountsTab;
-use super::data::{AccountsState, HelperTool, PROVIDERS, action_words, helper_label};
+use super::data::{AccountsState, HelperTool, PROVIDERS, helper_label, running_words};
 use super::overview::AccountsView;
 use gpui::{AnyElement, Context, IntoElement as _, SharedString};
 
@@ -81,7 +81,7 @@ impl AccountsTab {
             .find_map(|tool| tool.running_action().map(|action| (tool, action)))
         {
             let name = helper_label(&tool.provider());
-            return format!("{} {name}…", action_words(&action).0);
+            return running_words(&action, name);
         }
         let updates = tools
             .iter()
@@ -89,7 +89,7 @@ impl AccountsTab {
             .count();
         match updates {
             1 => "1 update".to_string(),
-            n if n > 1 => format!("{n} updates"),
+            n if n > 1 => ghostex_i18n::tr_args("{count} updates", &[("count", &n.to_string())]),
             _ if tools.is_empty() && self.helpers.checking => "Checking…".to_string(),
             _ if tools.iter().all(|tool| !tool.installed()) => "Not installed".to_string(),
             _ if tools

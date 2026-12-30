@@ -2,6 +2,7 @@
 //! default and puts the exception in each computer's menu. Expand in place
 //! so the actions stay inside even the narrowest Settings sheet.
 use super::super::super::super::native_modal_kit::*;
+use super::super::super::fields::Off;
 use super::{RemoteTab, style::*};
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled,
@@ -12,7 +13,7 @@ use gpui_component::h_flex;
 pub(super) fn trigger(
     t: &RemoteTokens,
     id: String,
-    busy: bool,
+    off: Off,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     compact_button(
@@ -24,7 +25,7 @@ pub(super) fn trigger(
         26.,
         13.,
         None,
-        busy,
+        off,
         None,
         move |tab: &mut RemoteTab, _, cx| {
             tab.computer_menu = (tab.computer_menu.as_ref() != Some(&id)).then(|| id.clone());

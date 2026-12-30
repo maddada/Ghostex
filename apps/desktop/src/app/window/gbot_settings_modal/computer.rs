@@ -301,7 +301,7 @@ impl GpuiGbotSettingsModalWindow {
                 wanted,
                 ComputerDropdownLook {
                     placeholder: Some("A Cloud Box".into()),
-                    disabled: self.computer.busy,
+                    disabled: self.computer.busy.into(),
                     ..ComputerDropdownLook::fill()
                 },
                 |this: &mut Self, id, window, cx| {

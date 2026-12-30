@@ -186,6 +186,7 @@ impl ExtensionsTab {
                                 .map(super::browser::skill_left_out_message);
                             replace_installed(&mut page.browser.installed, extension);
                             page.browser.folder_install = None;
+                            page.installed_changed(cx);
                         }
                         Ok(_) => {
                             if let Some(install) = page.browser.folder_install.as_mut() {

@@ -418,7 +418,7 @@ impl AccountsTab {
                 options,
                 target.as_deref().unwrap_or(THIS_COMPUTER),
                 ComputerDropdownLook {
-                    disabled: running,
+                    disabled: running.into(),
                     footer: Some("Only connected computers shown".into()),
                     ..ComputerDropdownLook::fixed(272.0)
                 },

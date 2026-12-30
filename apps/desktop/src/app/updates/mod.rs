@@ -22,6 +22,7 @@ pub(crate) use password::is_password_update;
 pub(crate) use remote::THIS_COMPUTER;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,9 @@ use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
 use crate::app::helpers::board_gxserver::gxserver_health_and_daemon::*;
+use crate::app::window::settings_modal::fields::primary_line;
+use crate::app::window::settings_modal::store as settings_store;
+use crate::app::window::settings_modal::tabs::extensions::know_extensions;
 
 const ENDPOINT: &str = "/api/updates";
 const RPC_TIMEOUT: Duration = Duration::from_secs(90);
@@ -123,6 +127,58 @@ fn without_dismissed_failure(mut item: Value, dismissed: &HashMap<String, String
     item
 }
 
+/// Asks once an app run, at its start, which pages Settings lists on this computer and which
+/// computer is the main one, so its first window opens with the rail (settings_modal/page_listing.rs)
+/// and the main computer's lines (settings_modal/fields/primary_line.rs) complete. The same for the
+/// cards of Settings > Extensions, with the catalog gxserver read last: nothing is downloaded.
+fn ask_for_settings_rail(cx: &gpui::AsyncApp, gxserver_answered: bool) {
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        // A gxserver that took too long to start is asked once more when it answers.
+        if !read_settings_rail(cx).await && !gxserver_answered {
+            ASKED.store(false, Ordering::Relaxed);
+        }
+    })
+    .detach();
+}
+
+/// Whether the rail's pages came.
+async fn read_settings_rail(cx: &mut gpui::AsyncApp) -> bool {
+    let background = cx.background_executor().clone();
+    let ask = |path, params| gpui_gxserver_rpc_result(path, &params, Duration::from_secs(10)).ok();
+    // What the rail needs is kept first: Settings may open at any moment.
+    let (pages, components) = background
+        .spawn(async move {
+            let pages = gpui_gxserver_rpc_result_waiting_out_restart(
+                "/api/readSettingsPagesInUse",
+                &json!({}),
+                Duration::from_secs(30),
+            );
+            let components = ask("/api/extensionComponents", json!({ "op": "list" }));
+            (pages.ok(), components)
+        })
+        .await;
+    let came = pages.is_some();
+    settings_store::keep_rail_answers(components.as_ref(), pages);
+    let (sync, installed, catalog) = background
+        .spawn(async move {
+            (
+                ask("/api/readSettingsSync", json!({})),
+                ask("/api/listExtensions", json!({})),
+                ask("/api/extensionsCatalog", json!({ "cached": true })),
+            )
+        })
+        .await;
+    know_extensions(installed, catalog);
+    if let Some(status) = sync {
+        cx.update(|cx| primary_line::know_main_computer(&status, cx));
+    }
+    came
+}
+
 impl GhostexGpuiApp {
     /// Every item the Updates page lists, problems first, then updates, then the rest.
     pub(crate) fn updates_items(&self) -> Vec<Value> {
@@ -208,6 +264,7 @@ impl GhostexGpuiApp {
 
     /// Reads the list every few minutes, and every few seconds while an update runs.
     pub(crate) fn start_updates_watch(&mut self, cx: &mut gpui::Context<Self>) {
+        ask_for_settings_rail(&cx.to_async(), false);
         let waker: std::rc::Rc<std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>> =
             std::rc::Rc::default();
         let sleep_deadline: std::rc::Rc<std::cell::Cell<Option<Instant>>> =
@@ -342,6 +399,9 @@ impl GhostexGpuiApp {
             let result = background
                 .spawn(async move { gpui_gxserver_rpc_result(ENDPOINT, &params, RPC_TIMEOUT) })
                 .await;
+            if result.is_ok() {
+                ask_for_settings_rail(cx, true);
+            }
             with_snapshot(|snapshot| {
                 snapshot.in_flight = false;
                 snapshot.refreshed_at = Some(Instant::now());
@@ -468,6 +528,9 @@ impl GhostexGpuiApp {
             // Settings > Updates > Go back (go_back.rs).
             "goBack": go_back::offer_payload(),
         });
+        if with_snapshot(|snapshot| snapshot.refreshed_at.is_some()) {
+            settings_store::keep_updates(&message);
+        }
         // CDXC:Updates 2026-11-19 WHY: the watch publishes whenever a computer's list comes back,
         // and each publish redrew every workspace window whole even when nothing it shows had
         // moved. A Settings window is still handed the list every time (one that just opened asked

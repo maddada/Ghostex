@@ -9,9 +9,11 @@ use std::time::Duration;
 use gpui::Context;
 use serde_json::{Map, Value, json};
 
+use super::super::super::fields::keep_answer;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
 use super::model::HookStatus;
+use super::still;
 
 /// A remote install probes every agent CLI there and writes their config files.
 const REMOTE_HOOKS_TIMEOUT: Duration = Duration::from_secs(120);
@@ -60,6 +62,7 @@ impl AgentsTab {
                     page.remote_hooks_loading = false;
                     match result {
                         Ok(status) => {
+                            keep_answer(still::PAGE, Some(&machine), still::HOOKS, status.clone());
                             page.remote_hooks = Some(status);
                             page.remote_hooks_error = None;
                         }

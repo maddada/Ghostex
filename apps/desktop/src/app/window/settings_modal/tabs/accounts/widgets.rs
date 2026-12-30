@@ -365,7 +365,10 @@ fn usage_line(
                 .child(
                     div()
                         .text_color(hsla(p.foreground))
-                        .child(format!("{}% used", window.used_percent.round() as i64)),
+                        .child(ghostex_i18n::tr_args(
+                            "{percent}% used",
+                            &[("percent", &format!("{:.0}", window.used_percent.round()))],
+                        )),
                 )
                 .children(
                     window

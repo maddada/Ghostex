@@ -190,7 +190,7 @@ impl AccountsTab {
                 None,
                 super::super::super::fields::SizedButtonVariant::Outline,
                 super::super::super::fields::SizedButtonSize::Sm,
-                self.client.read(cx).busy,
+                self.client.read(cx).off(cx),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.register_existing(provider, selector.clone(), cx)

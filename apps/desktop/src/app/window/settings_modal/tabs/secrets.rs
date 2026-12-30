@@ -15,9 +15,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, card_inset, setting_row,
-    settings_button, settings_icon_button, settings_list_item, settings_note_row, settings_section,
-    settings_section_heading, settings_text_input,
+    ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, card_inset,
+    keep_answer, last_answer, setting_row, settings_button, settings_icon_button,
+    settings_list_item, settings_note_row, settings_section, settings_section_heading,
+    settings_text_input,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -76,6 +77,10 @@ pub(crate) struct SecretsTab {
     fields: FieldStates,
     /// `None` until the first read answered.
     providers: Option<Vec<ProviderRow>>,
+    /// `providers` is this visit's own answer; until then their buttons wait.
+    own_answer: bool,
+    /// Since when that is waited for.
+    wait: Wait,
     cli_installed: bool,
     read_error: Option<String>,
     add_open: bool,
@@ -128,11 +133,17 @@ impl SecretsTab {
         let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
+        let (providers, cli_installed) = match last_answer("secrets", None, "accounts") {
+            Some((providers, cli_installed)) => (Some(providers), cli_installed),
+            None => (None, true),
+        };
         let mut tab = Self {
             store,
             fields: FieldStates::default(),
-            providers: None,
-            cli_installed: true,
+            providers,
+            own_answer: false,
+            wait: Wait::begin(cx),
+            cli_installed,
             read_error: None,
             add_open: false,
             name: input("Name, e.g. Personal", window, cx),
@@ -149,6 +160,11 @@ impl SecretsTab {
         };
         tab.read(cx);
         tab
+    }
+
+    /// Whether what acts on the accounts is off, while this visit hasn't read them.
+    fn unread(&self, cx: &App) -> Off {
+        (self.wait).off(self.own_answer, self.read_error.is_some(), cx)
     }
 
     /// Follows the computer picker; another computer's accounts are read from its Ghostex.
@@ -265,21 +281,33 @@ impl SecretsTab {
                         Ok(answer) => {
                             page.read_error = None;
                             page.cli_installed = answer["onePasswordCliInstalled"] != false;
-                            page.providers = Some(
-                                answer["providers"]
-                                    .as_array()
-                                    .map_or(&[][..], Vec::as_slice)
-                                    .iter()
-                                    .map(|row| ProviderRow {
-                                        id: text(row, "id"),
-                                        label: text(row, "label"),
-                                        account: text(row, "account"),
-                                        status: text(row, "status"),
-                                    })
-                                    .collect(),
+                            let providers: Vec<ProviderRow> = answer["providers"]
+                                .as_array()
+                                .map_or(&[][..], Vec::as_slice)
+                                .iter()
+                                .map(|row| ProviderRow {
+                                    id: text(row, "id"),
+                                    label: text(row, "label"),
+                                    account: text(row, "account"),
+                                    status: text(row, "status"),
+                                })
+                                .collect();
+                            keep_answer(
+                                "secrets",
+                                None,
+                                "accounts",
+                                (providers.clone(), page.cli_installed),
                             );
+                            page.providers = Some(providers);
+                            page.own_answer = true;
                         }
-                        Err(error) => page.read_error = Some(error),
+                        Err(error) => {
+                            // Known accounts make way for the error: they may be old.
+                            if !page.own_answer {
+                                page.providers = None;
+                            }
+                            page.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
@@ -441,7 +469,7 @@ impl SecretsTab {
                 24.0,
                 ButtonVariant::Ghost,
                 Some("Remove".into()),
-                false,
+                self.unread(cx),
                 move |page: &mut Self, _window, cx| page.remove(id.clone(), cx),
                 cx,
             );
@@ -653,7 +681,7 @@ impl SecretsTab {
                 label,
                 None,
                 ButtonVariant::Outline,
-                self.check_busy,
+                self.unread(cx).or(self.check_busy),
                 None,
                 move |page: &mut Self, _window, cx| page.check(id.clone(), cx),
                 cx,
@@ -728,6 +756,8 @@ impl Render for SecretsTab {
             )
         };
         self.follow_picked_machine(cx);
+        // How many accounts there are decides where everything under them stands.
+        let unread = self.providers.is_none() && self.read_error.is_none();
         let mut blocks = Vec::new();
         if self.machine.is_some() {
             blocks.extend(self.remote_blocks(&p, cx));
@@ -738,7 +768,9 @@ impl Render for SecretsTab {
         let show_providers = search.row_visible("providers", PROVIDERS);
         let show_check = search.row_visible("providers", CHECK);
         if (show_providers || show_check) && Self::catalog_row(PROVIDERS).is_some() {
-            let mut rows = if show_providers {
+            let mut rows = if unread {
+                vec![settings_note_row(&p, "Reading…")]
+            } else if show_providers {
                 self.provider_rows(&p, window, cx)
             } else {
                 Vec::new()
@@ -781,7 +813,8 @@ impl Render for SecretsTab {
                 blocks.push(block);
             }
         }
-        if search.row_visible("requests", REQUESTS)
+        if !unread
+            && search.row_visible("requests", REQUESTS)
             && let Some((title, subtitle)) = Self::catalog_row(REQUESTS)
             && let Some(section) =
                 settings_section(&p, title, None, None, vec![settings_note_row(&p, subtitle)])

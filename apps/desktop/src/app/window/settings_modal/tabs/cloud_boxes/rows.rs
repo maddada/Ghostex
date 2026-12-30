@@ -1,15 +1,18 @@
 //! The rows of the page's groups: an icon, a name, a quiet line under it that starts with a status
 //! dot and wraps, and at the right a price and the buttons.
 use super::super::super::fields::{
-    LIST_ITEM_DOT, ListItemStatus, description_info_button, settings_icon,
-    settings_list_item_wrapped_with_icon,
+    LIST_ITEM_DOT, ListItemStatus, Off, RoomSide, description_info_button, locked_cover, room_for,
+    settings_icon, settings_list_item_wrapped_with_icon, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::agents::logos::agent_logo;
-use crate::app::window::native_modal_kit::tr_text;
+use super::CloudBoxesTab;
+use crate::app::window::native_modal_kit::{tr_text, ui_focus_ring_inset};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ElementId, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, StyledText, div, px,
+    AnyElement, Context, Div, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    StyledText, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -20,6 +23,8 @@ pub(super) struct Line {
     pub(super) facts: Vec<String>,
     /// The last fact, in the text's full colour: what it cost.
     pub(super) strong: Option<String>,
+    /// What will most likely stand here once it is known; the line already takes its room.
+    pub(super) awaited: Option<String>,
 }
 
 impl Line {
@@ -28,6 +33,7 @@ impl Line {
             dot,
             facts: vec![text.into()],
             strong: None,
+            awaited: None,
         }
     }
 
@@ -48,6 +54,10 @@ impl Line {
             };
             (start..text.len(), style)
         });
+        let text = in_room_of(
+            StyledText::new(text).with_highlights(highlight),
+            self.awaited,
+        );
         h_flex()
             .w_full()
             .items_start()
@@ -61,13 +71,7 @@ impl Line {
                     .rounded_full()
                     .bg(Hsla::from(self.dot.dot_color(p))),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(StyledText::new(text).with_highlights(highlight)),
-            )
+            .child(div().flex_1().min_w_0().whitespace_normal().child(text))
             .into_any_element()
     }
 }
@@ -128,13 +132,81 @@ impl Row<'_> {
     }
 }
 
-/// The row that says what could not be read, above what is known.
+/// `text` with the room of `other`, when there is one, also where that takes more lines.
+pub(super) fn in_room_of(text: impl IntoElement, other: Option<String>) -> AnyElement {
+    let line = |text: AnyElement| {
+        div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .child(text)
+            .into_any_element()
+    };
+    let text = line(text.into_any_element());
+    match other {
+        Some(other) => {
+            let other = line(other.into_any_element());
+            room_for(RoomSide::Start, Some(text), vec![other]).into_any_element()
+        }
+        None => text,
+    }
+}
+
+/// Beside a heading whose rows are from before, because they couldn't be read again.
+pub(super) fn stale_note(p: &SettingsPalette, id: &'static str, why: String) -> AnyElement {
+    div()
+        .id(id)
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.muted))
+        .child(ghostex_i18n::tr("Last check failed"))
+        .tooltip(tooltip_text(why))
+        .into_any_element()
+}
+
+/// Reads everything again after a failed check: words, no higher than the heading they stand in, so
+/// nothing under it moves when they come.
+pub(super) fn try_again_words(
+    p: &SettingsPalette,
+    id: &'static str,
+    cx: &mut Context<CloudBoxesTab>,
+) -> AnyElement {
+    let words = ghostex_i18n::tr("Try Again");
+    let ring = ui_focus_ring_inset(p.ring);
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(words)
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| this.rounded(px(4.0)).shadow(ring))
+        .text_size(px(13.0))
+        .line_height(px(18.85))
+        .text_color(Hsla::from(p.foreground))
+        .underline()
+        .cursor_pointer()
+        .child(words)
+        .on_click(cx.listener(|page, _, _, cx| page.refresh_all(cx)))
+        .into_any_element()
+}
+
+/// Controls filled from what an earlier visit knew: to look at until this visit has read it.
+pub(super) fn only_shown(controls: Div, off: Off) -> Div {
+    controls
+        .when(off.dimmed(), |controls| controls.opacity(0.5))
+        .when(off.locked(), |controls| {
+            controls.relative().child(locked_cover())
+        })
+}
+
+/// The row that says what could not be read, in the place of what is missing.
 pub(super) fn failed_row(
     p: &SettingsPalette,
     id: &str,
     icon: &'static str,
     title: &'static str,
     error: String,
+    retry: Option<AnyElement>,
 ) -> AnyElement {
     Row {
         id,
@@ -142,7 +214,7 @@ pub(super) fn failed_row(
         title: tr_text(title).into_any_element(),
         info: None,
         line: Line::new(ListItemStatus::Warning, error),
-        controls: Vec::new(),
+        controls: retry.into_iter().collect(),
     }
     .render(p)
 }
