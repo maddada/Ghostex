@@ -155,16 +155,26 @@ impl SessionChatStream {
     /// Atomically starts a new generation (`epoch = next_stream_epoch()`, `seq = 1`), records
     /// the snapshot frame as the generation's opening entry in `recent`, and broadcasts it while
     /// holding `emit_order` so no state frame can interleave ahead of `seq == 1`.
+    ///
+    /// Returns `(epoch, raced)` where `raced` is `true` if a state update arrived before the
+    /// snapshot (`dirty_before_snapshot`) or advanced the stream away from `before` while the
+    /// snapshot's inputs were being read.
     pub fn emit_generation_snapshot<Build, Broadcast>(
         &self,
+        before: (i64, i64),
         build: Build,
         broadcast: Broadcast,
-    ) -> i64
+    ) -> (i64, bool)
     where
         Build: FnOnce(i64, i64) -> Value,
         Broadcast: FnOnce(Value),
     {
         let _order = self.lock_emit_order();
+        let current = (
+            self.epoch.load(Ordering::SeqCst),
+            self.seq.load(Ordering::SeqCst),
+        );
+        let raced = self.dirty_before_snapshot.swap(false, Ordering::SeqCst) || current != before;
         *self.lock_recent() = RecentFrames::default();
         let epoch = next_stream_epoch();
         self.epoch.store(epoch, Ordering::SeqCst);
@@ -172,7 +182,7 @@ impl SessionChatStream {
         let frame = build(epoch, 1);
         self.lock_recent().push(1, &frame);
         broadcast(frame);
-        epoch
+        (epoch, raced)
     }
 
     /// Publishes the next sequenced frame in the current generation, or records

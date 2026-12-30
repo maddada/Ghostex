@@ -268,10 +268,14 @@ pub(crate) fn emit_session_chat_options_state_frame(
         (!followable).then(|| read_non_running_screen_state(&session, project_id, session_id));
     let screen = if let Some(non_running) = non_running.as_ref() {
         crate::session_chat::SessionChatScreenState {
-            notice: screen.notice.or(non_running.notice.as_ref()),
-            workflows: screen.workflows.or(non_running.workflows.as_ref()),
+            prompt: None,
+            notice: non_running.notice.as_ref(),
+            activity: None,
+            fleet: None,
+            tasks: None,
+            workflows: non_running.workflows.as_ref(),
             probed: true,
-            ..screen
+            agent_gone: false,
         }
     } else {
         crate::session_chat::SessionChatScreenState {

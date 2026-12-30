@@ -71,6 +71,12 @@ async fn emit_sleeping_session_chat_snapshot(
     stream: Arc<SessionChatStream>,
 ) {
     let observer_key = session_observer_key(&project_id, &session_id);
+    // Clear the pre-snapshot latch and capture `(epoch, seq)` before reading any snapshot inputs
+    // so any concurrent `republish_session_chat` (whether `epoch == 0` or an already-active
+    // generation that advanced `seq`) is detected atomically under `emit_order` below.
+    stream.take_dirty_before_snapshot();
+    let before = stream.current();
+
     let prep_state = state.clone();
     let prep_project = project_id.clone();
     let prep_session = session_id.clone();
@@ -98,10 +104,6 @@ async fn emit_sleeping_session_chat_snapshot(
         return;
     }
 
-    // Clear the concurrent-mutation latch before reading the queue snapshot so any
-    // `republish_session_chat` racing between this DB read and `emit_generation_snapshot` sets it
-    // back to true and gets emitted immediately as `(epoch, 2)`.
-    stream.take_dirty_before_snapshot();
     let queue_paths = state.paths.clone();
     let queue_project = project_id.clone();
     let queue_session = session_id.clone();
@@ -138,7 +140,8 @@ async fn emit_sleeping_session_chat_snapshot(
 
     let server_id = state.metadata.server_id.clone();
     let event_hub = state.event_hub.clone();
-    stream.emit_generation_snapshot(
+    let (_, raced) = stream.emit_generation_snapshot(
+        before,
         |epoch, seq| {
             let mut frame = Map::new();
             frame.insert("type".to_string(), json!("sessionChatSnapshot"));
@@ -250,7 +253,7 @@ async fn emit_sleeping_session_chat_snapshot(
         |frame| event_hub.broadcast(frame),
     );
 
-    if stream.take_dirty_before_snapshot() {
+    if raced {
         let republish_state = state.clone();
         let republish_project = project_id.clone();
         let republish_session = session_id.clone();
@@ -277,7 +280,12 @@ fn prepare_sleeping_snapshot(
     if is_session_chat_followable_session(&session) {
         return None;
     }
-    crate::session_chat_read::ensure_coordinator_panels_built(state, &db, &repository);
+    crate::session_chat_read::ensure_coordinator_panels_built_except(
+        state,
+        &db,
+        &repository,
+        Some((project_id, session_id)),
+    );
     crate::session_chat_resources::ensure_indexed(state, &db, project_id, session_id);
 
     let agent = session_chat_display_agent_for_session(&session);

@@ -287,6 +287,18 @@ pub(crate) fn sync_session_chat_follower_for_session(
         if let Some(task) = entry.task.take() {
             task.abort();
         }
+        // If a subscribed session transitioned `running -> sleeping` before its live follower
+        // emitted `seq == 1`, establish a sleeping generation right away so subsequent state
+        // frames are not dropped waiting for a resubscribe.
+        let needs_sleeping_snapshot = entry.stream.current().1 == 0
+            && entry
+                .snapshot_task
+                .as_ref()
+                .is_none_or(|task| task.is_finished());
+        drop(followers);
+        if needs_sleeping_snapshot {
+            spawn_sleeping_session_chat_snapshot(state, &project_id, &session_id);
+        }
         return;
     }
     let fingerprint = session_chat_identity_fingerprint(session);
@@ -1039,7 +1051,8 @@ pub(crate) fn resume_session_chat_follower(
         return false;
     };
     let task_alive = entry.task.as_ref().is_some_and(|task| !task.is_finished());
-    let stream_active = entry.stream.current().0 != 0;
+    let (epoch, seq) = entry.stream.current();
+    let stream_active = epoch != 0 && seq > 0;
     if (!task_alive && !stream_active) || limit > entry.limit {
         return false;
     }

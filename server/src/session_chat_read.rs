@@ -112,17 +112,21 @@ pub(crate) fn session_transcript(
 }
 
 /// Warms cold coordinator panels once after a gxserver start (single mutex check once built) and
-/// notifies any newly built coordinators so the first chat read or sleeping snapshot after a
-/// restart carries `coordinatorThreads` before the supervisor's first tick runs.
-pub(crate) fn ensure_coordinator_panels_built(
+/// notifies any newly built coordinators (except `skip_republish`, e.g. a sleeping snapshot about
+/// to publish itself) so the first chat read or sleeping snapshot after a restart carries
+/// `coordinatorThreads` before the supervisor's first tick runs.
+pub(crate) fn ensure_coordinator_panels_built_except(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
+    skip_republish: Option<(&str, &str)>,
 ) {
     for (project_id, session_id) in
         crate::coordinators::build_missing_coordinator_panels(db, repository)
     {
-        crate::server::republish_session_chat(state, &project_id, &session_id);
+        if skip_republish != Some((project_id.as_str(), session_id.as_str())) {
+            crate::server::republish_session_chat(state, &project_id, &session_id);
+        }
         let _ = crate::server::presentation_delta::schedule_presentation_session_delta(
             state,
             db,
@@ -131,6 +135,14 @@ pub(crate) fn ensure_coordinator_panels_built(
             &session_id,
         );
     }
+}
+
+pub(crate) fn ensure_coordinator_panels_built(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+) {
+    ensure_coordinator_panels_built_except(state, db, repository, None);
 }
 
 pub(crate) fn resolve_session_chat_read_state(
