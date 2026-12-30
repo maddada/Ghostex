@@ -2,7 +2,7 @@
 //! setting the New Thread picker starts on.
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, RowSpec, reset_key, select_field, settings_button,
+    ButtonVariant, ListItemStatus, Off, RowSpec, reset_key, select_field, settings_button,
     settings_section,
 };
 use super::super::super::palette::SettingsPalette;
@@ -22,13 +22,7 @@ impl CloudBoxesTab {
         show: impl Fn(&str) -> bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let blocked: Option<SharedString> = match summary.installed {
-            Some(false) => Some("Install agentbox first.".into()),
-            _ if !self.rpc_available(cx) => {
-                Some("Ghostex could not reach its server on this computer.".into())
-            }
-            _ => None,
-        };
+        let blocked = self.agentbox_blocked(summary, cx);
         let mut rows = Vec::new();
         if show("agentboxClaudeSignIn") {
             rows.push(self.sign_in_row(
@@ -70,7 +64,7 @@ impl CloudBoxesTab {
         title: &str,
         signed_in: Option<bool>,
         tooltip: &str,
-        blocked: Option<SharedString>,
+        (off, blocked): (Off, Option<SharedString>),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let dot = match signed_in {
@@ -92,7 +86,7 @@ impl CloudBoxesTab {
             } else {
                 ButtonVariant::Outline
             },
-            blocked.is_some(),
+            off,
             blocked,
             move |page: &mut Self, _window, cx| {
                 page.run_terminal_command("agentLogin", &[("agent", agent)], cx)

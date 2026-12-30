@@ -217,7 +217,7 @@ pub(super) fn refresh_thread_screen_waits(
     // reading its card is built from, so this pass reads its screen itself (the detector's own
     // cache keeps that to one read every few seconds, and only while that computer asks).
     let watched = coordinators::watched_peer_threads();
-    let waits = threads
+    let running: Vec<_> = threads
         .iter()
         .filter(|(project_id, session_id)| {
             let key = (project_id.clone(), session_id.clone());
@@ -248,21 +248,12 @@ pub(super) fn refresh_thread_screen_waits(
             }
             true
         })
-        .filter_map(|(project_id, session_id)| {
-            let screen = crate::session_chat_options::cached_session_chat_screen_state(
-                state, project_id, session_id,
-            );
-            coordinators::ThreadScreenWait::from_screen(
-                screen.notice.as_ref(),
-                screen.prompt.as_ref(),
-                &crate::ids::create_global_session_ref(
-                    state.metadata.server_id.as_str(),
-                    project_id,
-                    session_id,
-                ),
-            )
-            .map(|wait| ((project_id.clone(), session_id.clone()), wait))
-        })
+        .cloned()
         .collect();
-    coordinators::replace_thread_screen_waits(waits);
+    coordinators::follow_thread_screens(running.iter().cloned().collect());
+    // Each reading is recorded as it is made; this is for a thread that is followed since, and for
+    // what became of a reading without a new one (a hidden notice, an account that was switched).
+    for (project_id, session_id) in &running {
+        coordinators::screen_was_read(state, project_id, session_id);
+    }
 }

@@ -66,9 +66,8 @@ impl GhostexGpuiApp {
         description: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        // A native GPUI modal has no toast layer, and the React host's toast
-        // dies with its window; after a native modal closes, its outcome goes
-        // to the bottom-center app toast window instead of being dropped.
+        // The React host's toast dies with its window; what a native modal did goes to the app's
+        // toasts, which Settings draws itself while it is open (window/toast/placement.rs).
         // The onboarding draws app toasts in its own toast, above its buttons
         // (`GpuiOnboardingWindow::receive_app_toast`).
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {

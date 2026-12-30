@@ -4,6 +4,7 @@
 //! repaint what the user is typing.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
+use super::steady::{Off, locked_cover};
 use super::{FieldStates, SettingsPage};
 use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
@@ -90,10 +91,11 @@ pub(crate) fn settings_textarea(
     state: &Entity<TextareaState>,
     min_height: f32,
     monospace: bool,
-    disabled: bool,
+    disabled: impl Into<Off>,
     window: &Window,
     cx: &gpui::App,
 ) -> AnyElement {
+    let off = disabled.into();
     let focused = state.read(cx).focus_handle(cx).is_focused(window);
     div()
         .w_full()
@@ -105,14 +107,15 @@ pub(crate) fn settings_textarea(
         .border_1()
         .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.input_background()))
-        .when(disabled, |this| this.opacity(0.5))
+        .when(off.dimmed(), |this| this.opacity(0.5))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))
         .child(
             Textarea::new(state)
                 .appearance(false)
                 .bordered(false)
                 .focus_bordered(false)
-                .disabled(disabled)
+                .disabled(off.dimmed())
+                .readonly(off.waits())
                 .placeholder_color(hsla(p.muted))
                 .caret_color(hsla(p.foreground))
                 .w_full()
@@ -122,5 +125,6 @@ pub(crate) fn settings_textarea(
                 .line_height(px(20.0))
                 .text_color(hsla(p.foreground)),
         )
+        .when(off.waits(), |this| this.relative().child(locked_cover()))
         .into_any_element()
 }

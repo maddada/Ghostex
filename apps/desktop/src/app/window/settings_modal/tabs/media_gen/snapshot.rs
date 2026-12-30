@@ -205,6 +205,48 @@ static NO_CHOICE: Choice = Choice {
 };
 
 impl Snapshot {
+    /// A page like most: only for the room of its cards until the first answer.
+    /// `other_computers`: there is another one that could keep everything.
+    pub(super) fn likely(other_computers: bool) -> Self {
+        let service = |id: &str, mode: &str, configured: bool| Service {
+            id: id.to_string(),
+            mode: mode.to_string(),
+            configured,
+            enabled: true,
+            ..Service::default()
+        };
+        let models = ["openrouter", "fal", "gemini"].into_iter().map(|id| Model {
+            provider: id.to_string(),
+            kinds: vec!["image".to_string(), "video".to_string()],
+            recommended: true,
+            est_cost_usd: Some(0.04),
+            est_cost_per_sec_usd: Some(0.05),
+            ..Model::default()
+        });
+        Self {
+            config: Config {
+                audio: Some(Choice::default()),
+                daily_cap_usd: 5.0,
+                confirm_above_usd: 0.25,
+                ..Config::default()
+            },
+            providers: vec![
+                service("openrouter", "api", true),
+                service("gemini", "api", false),
+                service("fal", "api", true),
+                service("antigravity", "worker", true),
+                service("codex", "worker", true),
+            ],
+            models: models.collect(),
+            effective_output_dir: "~/.ghostex/media/files".to_string(),
+            media_main: other_computers.then(|| MainComputer {
+                choices: vec![ComputerChoice::default(); 2],
+                ..MainComputer::default()
+            }),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn has_sound(&self) -> bool {
         self.config.audio.is_some()
     }
@@ -289,13 +331,6 @@ impl Snapshot {
                 service.enabled = on;
             }
         }
-    }
-
-    /// Only what a plan says about its sign-in decides whether this is a first visit.
-    pub(super) fn waits_for_sign_in(&self) -> bool {
-        self.untouched()
-            && !self.first_visit()
-            && (self.plans()).any(|plan| plan.configured && plan.signed_in.is_none())
     }
 
     fn untouched(&self) -> bool {

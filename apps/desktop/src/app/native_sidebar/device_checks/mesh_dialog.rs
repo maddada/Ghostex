@@ -187,12 +187,17 @@ impl GhostexGpuiApp {
         if panel.busy {
             return;
         }
+        if panel.old {
+            self.native_sidebar.checks.notice = Some("Can’t check right now".into());
+            return cx.notify();
+        }
         let leaves = match &ask {
             Ask::Add(new, _, None, _) if new.target.is_some() => Some(new.clone()),
             _ => None,
         };
         panel.ask = Some(ask);
         panel.notice.clear();
+        panel.told.clear();
         let focus = panel.focus.get_or_insert_with(|| cx.focus_handle());
         window.focus(focus, cx);
         self.native_sidebar.checks.notice = None;
@@ -292,7 +297,7 @@ impl GhostexGpuiApp {
             options,
             picked,
             ComputerDropdownLook {
-                disabled: busy,
+                disabled: busy.into(),
                 ..ComputerDropdownLook::fill()
             },
             |app: &mut Self, id, _, cx| {

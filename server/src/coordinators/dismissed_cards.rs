@@ -124,6 +124,11 @@ pub(super) fn stored(session: Option<&Value>) -> Vec<DismissedCard> {
         .unwrap_or_default()
 }
 
+/// Tells a client that this gxserver keeps a Dismiss of the open `card`.
+pub(super) fn can_be_dismissed(card: &mut Value) {
+    card["canDismiss"] = json!(true);
+}
+
 /// Marks the open `cards` that were dismissed (`dismissedAt`), and every open one as dismissible
 /// (`canDismiss`, which tells a client this gxserver keeps a Dismiss). Returns the dismissals that
 /// are left when some are over: their thread has run again, or its card was answered.
@@ -150,7 +155,7 @@ pub(super) fn mark(
         if card["status"] != "open" {
             continue;
         }
-        card["canDismiss"] = json!(true);
+        can_be_dismissed(card);
         if let Some(gone) = left.iter_mut().find(|gone| gone.is(card)) {
             card["dismissedAt"] = json!(gone.at);
             // Its key of now, so it goes by that too from here on.

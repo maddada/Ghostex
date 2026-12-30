@@ -13,6 +13,7 @@ use super::super::super::palette::SettingsPalette;
 use super::model::{PairedDevice, is_paired_device_connected_now, is_phone_platform};
 use super::paired_devices::{pending_device_row, shown_device_name};
 use super::style::*;
+use super::your_devices::Answer;
 use super::{RemoteTab, no_server_line};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -204,15 +205,16 @@ impl RemoteTab {
         let p = &t.p;
         let name = shown_device_name(&device.name, &device.platform, Some(index));
         let removing = self.removing_device.as_deref() == Some(device.id.as_str());
+        let off = self.waits_for(Answer::Paired, cx).or(removing);
         let asking = self.confirming_device.as_deref() == Some(device.id.as_str());
-        let pill = |what: &str, label: &'static str, kind, press| {
+        let pill = |what: &str, label: &'static str, kind, press: BoundPress| {
             air_pill(
                 p,
                 format!("air-phone-{}-{what}", device.id),
                 label,
                 None,
-                if removing { PillKind::Off } else { kind },
-                press,
+                if off.dimmed() { PillKind::Off } else { kind },
+                off.press(press),
             )
         };
         let id = device.id.clone();

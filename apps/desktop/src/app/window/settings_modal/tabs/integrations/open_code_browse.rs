@@ -23,6 +23,10 @@ pub(super) const OPEN_CODE_BROWSE_TITLE: &str = "Your own Chrome";
 impl IntegrationsTab {
     /// Opens a Main Hub terminal on this computer with Browse command `command_id` typed in.
     fn open_browse_terminal(&mut self, command_id: &str, cx: &mut Context<Self>) {
+        // Whether it is set up isn't known before the first answer.
+        if self.first_check && command_id == SETUP_COMMAND {
+            return;
+        }
         post_store_message(
             &self.store,
             json!({

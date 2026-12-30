@@ -172,8 +172,11 @@ impl ExtensionsTab {
     }
 
     /// Each tab's count for the strip, in `PageTab::ALL` order: what it lists, or its matches
-    /// while a search is typed.
-    pub(crate) fn page_tab_counts(&self, cx: &gpui::App) -> Vec<usize> {
+    /// while a search is typed. Blank digits stand for the counts that wait for the lists, so no
+    /// tab moves when they come.
+    pub(crate) fn page_tab_counts(&self, cx: &gpui::App) -> Vec<String> {
+        let unread = self.browser.unread();
+        let once_read = |count: usize| late_count((!unread).then_some(count));
         use super::page_tabs::PageTab;
         let filter = self.page_filter(cx);
         let built_in = |tab: PageTab| {
@@ -204,12 +207,12 @@ impl ExtensionsTab {
         PageTab::ALL
             .iter()
             .map(|tab| match tab {
-                PageTab::StaffPicks => self.staff_picks_count(cx),
-                PageTab::On => self.on_count(cx),
-                PageTab::Views => built_in(*tab) + custom,
-                PageTab::Installed => installed + collab,
-                PageTab::Community => community,
-                _ => built_in(*tab),
+                PageTab::StaffPicks => once_read(self.staff_picks_count(cx)),
+                PageTab::On => once_read(self.on_count(cx)),
+                PageTab::Views => (built_in(*tab) + custom).to_string(),
+                PageTab::Installed => once_read(installed + collab),
+                PageTab::Community => once_read(community),
+                _ => built_in(*tab).to_string(),
             })
             .collect()
     }
@@ -249,7 +252,7 @@ impl ExtensionsTab {
     pub(crate) fn render_page_tabs(
         &mut self,
         p: &SettingsPalette,
-        counts: &[usize],
+        counts: &[String],
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -263,7 +266,7 @@ impl ExtensionsTab {
             .zip(counts)
             .map(|(tab, count)| ModalRailItem {
                 label: tab.label().into(),
-                trailing: Some(count.to_string().into()),
+                trailing: Some(count.clone().into()),
                 dot: None,
             })
             .collect();

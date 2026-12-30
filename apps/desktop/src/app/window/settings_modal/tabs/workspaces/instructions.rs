@@ -26,6 +26,21 @@ pub(crate) struct WorkspaceInstructionsState {
     pub(crate) load_failed: bool,
 }
 
+/// For the next visit: the text gives each box its height, and stays locked until it was read
+/// again.
+pub(super) fn to_keep(
+    states: &HashMap<String, WorkspaceInstructionsState>,
+) -> HashMap<String, WorkspaceInstructionsState> {
+    let kept = |state: &WorkspaceInstructionsState| WorkspaceInstructionsState {
+        content: state.content.clone(),
+        path: state.path.clone(),
+        exists: state.exists,
+        ..Default::default()
+    };
+    let kept = states.iter().map(|(id, state)| (id.clone(), kept(state)));
+    kept.collect()
+}
+
 impl WorkspacesTab {
     pub(super) fn reload_all_workspace_instructions(&mut self, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
@@ -43,6 +58,7 @@ impl WorkspacesTab {
                         Ok(result) => result,
                         Err(_) => {
                             page.instructions_failed = true;
+                            page.read_ended(Read::Instructions, "", false);
                             cx.notify();
                             return;
                         }
@@ -76,8 +92,9 @@ impl WorkspacesTab {
                                 page.fields.textareas.remove(&input_id);
                             }
                         }
-                        cx.notify();
                     }
+                    page.read_ended(Read::Instructions, "", true);
+                    cx.notify();
                 });
             },
             cx,

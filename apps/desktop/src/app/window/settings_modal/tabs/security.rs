@@ -163,7 +163,7 @@ impl SecurityTab {
             check: None,
             entries: None,
             error: None,
-            changes: Default::default(),
+            changes: agent_changes::AgentChanges::of_the_last_visit(cx),
             was_active: true,
             log_dialog: None,
             _refresh: Some(refresh),
