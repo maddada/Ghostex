@@ -124,10 +124,10 @@ pub(super) fn tailscale_sections(
         Vec::new()
     };
     [
-        devices_section(t, "", None, None, vec![toggle]),
+        devices_section(t, "If you use Tailscale", None, None, vec![toggle]),
         devices_section(
             t,
-            "Connect your phone",
+            "Connect a phone over Tailscale",
             Some("Your phone joins your tailnet and connects over SSH.".into()),
             None,
             steps,

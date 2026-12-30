@@ -197,8 +197,8 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(enabled) = settings.tool_cards {
                 crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
             }
-            if let Some(detailed) = settings.detailed_default {
-                state.transcript_view.detailed_default = detailed;
+            if let Some(level) = crate::transcript::view_level::default_from(settings) {
+                state.transcript_view.default_level = level;
             }
             if let Some(look) = &settings.chat_look {
                 crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);
@@ -340,6 +340,7 @@ pub fn boot_read(
     // where the two settings FIRST arrive, before any push. Without it the core masked no account
     // text until a `chatSettings` broker message came, which on a real session never does.
     if let Ok(settings) = serde_json::from_value::<ChatSettings>(read.chat_settings.clone()) {
+        let default_level = crate::transcript::view_level::default_from(&settings);
         state.core.hide_account_emails = settings.hide_account_emails;
         state.core.title = settings.title;
         if let Some(screenshot_mode) = settings.screenshot_mode {
@@ -383,8 +384,8 @@ pub fn boot_read(
         if let Some(enabled) = settings.tool_cards {
             crate::transcript::tool_card::set_enabled(&mut state.transcript_view, enabled);
         }
-        if let Some(detailed) = settings.detailed_default {
-            state.transcript_view.detailed_default = detailed;
+        if let Some(level) = default_level {
+            state.transcript_view.default_level = level;
         }
         if let Some(look) = &settings.chat_look {
             crate::transcript::chat_look::apply_from_host(&mut state.transcript_view, look);

@@ -36,6 +36,7 @@ pub(crate) struct ServiceRow {
     line: SharedString,
     price: Option<(SharedString, SharedString)>,
     action: Option<AnyElement>,
+    action_stays: bool,
 }
 
 impl ServiceRow {
@@ -54,6 +55,7 @@ impl ServiceRow {
             line: line.into(),
             price: None,
             action: None,
+            action_stays: false,
         }
     }
 
@@ -79,8 +81,16 @@ impl ServiceRow {
         self
     }
 
+    /// The last control. Its label is longer in some languages, so it goes under the price when a
+    /// narrow window has no room for both.
     pub(crate) fn action(mut self, action: AnyElement) -> Self {
         self.action = Some(action);
+        self
+    }
+
+    /// The last control is as small as a ⋯: it always stays beside the price.
+    pub(crate) fn action_stays(mut self, stays: bool) -> Self {
+        self.action_stays = stays;
         self
     }
 
@@ -126,6 +136,7 @@ impl ServiceRow {
                     ),
             );
         let priced = self.price.is_some();
+        let action_stays = self.action_stays;
         let text_room = if priced { TEXT_ROOM } else { TEXT_ROOM_ALONE };
         let room = text_room + SERVICE_MARK + MARK_GAP;
         let price = self.price.map(|(price, under)| {
@@ -150,13 +161,16 @@ impl ServiceRow {
                 .flex_shrink_0()
                 .max_w_full()
                 .ml_auto()
+                .when(!action_stays, |this| this.flex_wrap())
                 .items_center()
                 .justify_end()
-                .gap(px(14.0))
+                .gap_x(px(14.0))
+                .gap_y(px(8.0))
                 .children(price)
                 .children(self.action.map(|action| {
                     h_flex()
-                        .when(priced, |this| this.min_w(px(ACTION_WIDTH)))
+                        .when(priced && action_stays, |this| this.w(px(ACTION_WIDTH)))
+                        .when(priced && !action_stays, |this| this.min_w(px(ACTION_WIDTH)))
                         .justify_end()
                         .gap(px(8.0))
                         .child(action)

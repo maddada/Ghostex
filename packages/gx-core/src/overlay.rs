@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_protocol::{
     LifecycleState, PresentationProject, PresentationSession, SessionActivity, SessionKind,
+    SidebarProjectCollectionsState, SidebarSpacesState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -544,11 +545,69 @@ pub(crate) struct Overlays {
     pub(crate) hidden_projects: BTreeSet<String>,
     /// Names the user just gave projects, until their computer publishes them.
     pub(crate) project_renames: BTreeMap<String, ProjectRename>,
+    /// The project groups and the Spaces the user just changed on another computer.
+    pub(crate) project_collections: Option<DocumentEdit<SidebarProjectCollectionsState>>,
+    pub(crate) spaces: Option<DocumentEdit<SidebarSpacesState>>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
     /// What is being done to a session, said on its row.
     pub(crate) row_work: ProjectSessionMap<RowWork>,
     /// Sessions created locally before the daemon's response and delta arrive.
     pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
+}
+
+/// A whole document as the user just changed it, until the computer it belongs to publishes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DocumentEdit<T> {
+    shown: T,
+    /// What that computer published last.
+    published: Option<T>,
+    /// Earlier changes that may still be published before `shown`.
+    earlier: Vec<T>,
+}
+
+impl<T: Clone + PartialEq> DocumentEdit<T> {
+    /// `document` is shown from now on, over what `held` is now.
+    pub(crate) fn show(edit: &mut Option<Self>, held: &mut Option<T>, document: T) {
+        let before = held.replace(document.clone());
+        *edit = Some(match edit.take() {
+            Some(mut edit) => {
+                edit.earlier
+                    .push(std::mem::replace(&mut edit.shown, document));
+                edit
+            }
+            None => Self {
+                shown: document,
+                published: before,
+                earlier: Vec::new(),
+            },
+        });
+    }
+
+    /// `document` failed, or had its time to be published: what the computer says counts again,
+    /// unless the user has changed it once more since.
+    pub(crate) fn end(edit: &mut Option<Self>, held: &mut Option<T>, document: &T) {
+        if let Some(ended) = edit.take_if(|edit| edit.shown == *document) {
+            *held = ended.published;
+        }
+    }
+
+    /// What to show now that the computer published `document`. One it had before the change is on
+    /// its way out; any other is the change itself or something newer, and ends it.
+    pub(crate) fn arriving(edit: &mut Option<Self>, document: T) -> T {
+        match edit {
+            Some(known)
+                if known.published.as_ref() == Some(&document)
+                    || known.earlier.contains(&document) =>
+            {
+                known.published = Some(document);
+                known.shown.clone()
+            }
+            _ => {
+                *edit = None;
+                document
+            }
+        }
+    }
 }
 
 /// A project's new name, and the one its computer still sends.

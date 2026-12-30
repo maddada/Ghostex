@@ -182,7 +182,7 @@ impl GpuiChatUndoToast {
     /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
     /// the toast doesn't wait for the pointer.
     pub(crate) fn ends_on_time(&self) -> bool {
-        ["undoPageSend", "undoCaptureSend"]
+        ["undoPageSend", "undoCaptureSend", "undoInboxAnswer"]
             .iter()
             .any(|own| self.command[own].is_string())
             || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))

@@ -1,6 +1,6 @@
 //! The players under a message: the sounds an agent's tool made and the sound files the message
 //! links (`sounds`, packages/gx-chat-core/src/transcript/sounds.rs). The player itself is the
-//! app's one (`sound_player/`); a right-click on it opens the menu of a file link.
+//! app's one (`sound_player/`), with Download; a right-click on it opens the menu of a file link.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -15,6 +15,7 @@ use super::appearance::ChatAppearance;
 use super::file_actions::FileMenuExt as _;
 use super::state::{NativeChatConfig, NativeChatView};
 use super::transcript::text;
+use crate::app::helpers::download_button::DownloadPress;
 use crate::app::sound_player::{SoundLoad, SoundLook, SoundSource, sound_player};
 
 /// What the keys of a chat's sounds start with (`SoundStage::playing_key`).
@@ -68,7 +69,11 @@ impl NativeChatView {
                         .max_w(px(420.0 * s))
                         .min_w_0()
                         .file_menu(Some(path.to_string()), cx)
-                        .child(sound_player(self.sound_source(path, sound), sound_look(p)))
+                        .child(sound_player(
+                            self.sound_source(path, sound)
+                                .download(self.sound_download(path, sound, cx)),
+                            sound_look(p),
+                        ))
                         .into_any_element()
                 }
                 (line, _) => div()
@@ -79,6 +84,16 @@ impl NativeChatView {
             });
         }
         Some(column.into_any_element())
+    }
+
+    /// Download on a sound that is there already.
+    fn sound_download(
+        &self,
+        path: &str,
+        sound: &Value,
+        cx: &Context<Self>,
+    ) -> Option<DownloadPress> {
+        (sound["state"] != "coming").then(|| self.file_download_press(path, cx))?
     }
 
     fn sound_source(&self, path: &str, sound: &Value) -> SoundSource {

@@ -65,7 +65,8 @@ pub async fn run_session_chat_follower(
             heartbeat.unpark();
         }
     };
-    let decode = session_chat_line_decoder(transcript_agent);
+    // The follower only runs while >=1 chat viewer is subscribed, so inline screenshots are saved.
+    let decode = session_chat_line_decoder_with_pictures(transcript_agent, DecodePictures::Save);
     let decode_lifecycle = session_chat_lifecycle_decoder(transcript_agent);
 
     let mut epoch = stream.begin_generation();

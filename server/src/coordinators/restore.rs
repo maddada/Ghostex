@@ -33,6 +33,7 @@ pub fn carry_coordinator_metadata(
     }
     super::held_done_cards::carry_held_done_cards(db, from, to)?;
     super::drift::carry_coordinator_drift(db, from, to)?;
+    super::work::carry_work_number_floor(db, from, to)?;
     Ok(())
 }
 

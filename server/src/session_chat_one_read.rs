@@ -324,8 +324,15 @@ pub(crate) type PageRead = (
     Option<crate::session_chat_fork_stitch::SessionChatStitchedPage>,
 );
 
-/// What `readSessionChat` reads: the chat, its transcript, the window and the cursor.
-pub(crate) type PageKey = (String, std::path::PathBuf, usize, Option<u64>);
+/// What `readSessionChat` reads: the chat, its transcript, the window, the cursor, and what becomes
+/// of its pictures (a reader that may not save them must not get, or bring, another's answer).
+pub(crate) type PageKey = (
+    String,
+    std::path::PathBuf,
+    usize,
+    Option<u64>,
+    crate::session_chat::DecodePictures,
+);
 
 pub(crate) fn pages() -> &'static OneRead<PageKey, PageRead> {
     static PAGES: OnceLock<OneRead<PageKey, PageRead>> = OnceLock::new();

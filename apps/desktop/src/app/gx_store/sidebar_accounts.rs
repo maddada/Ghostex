@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use ghostex_gx_core::{
     AGENT_ACCOUNTS_PATH, AccountMenuHost, AccountMenuStep, AccountsRequest, AccountsTarget,
-    MenuItem, SessionKey, SidebarAccountMenus, account_session_working, plan_agent_run,
+    MenuItem, RowWork, SessionKey, SidebarAccountMenus, account_session_working, plan_agent_run,
 };
 use serde_json::{Value, json};
 
@@ -170,6 +170,24 @@ impl GhostexGpuiApp {
                     agent_id,
                     account_id,
                 } => self.launch_from_sidebar_accounts(&group_id, &agent_id, account_id, cx),
+                AccountMenuStep::Switching {
+                    session,
+                    over,
+                    failed,
+                } => {
+                    let work = (!over).then_some(RowWork::SwitchingAccount);
+                    self.gx_store_say_row_work(&session, work, cx);
+                    if let Some(why) = failed {
+                        let why = super::chat_places::why_not_changed(why);
+                        let why = format!("{why} The old account stays.");
+                        self.dispatch_gpui_app_modal_toast(
+                            "error",
+                            "Couldn't switch the account",
+                            &why,
+                            cx,
+                        );
+                    }
+                }
                 AccountMenuStep::SwitchProgress { session, progress } => {
                     let counters = &mut self.gx_store.sidebar_accounts.counters;
                     if progress.is_some() {

@@ -173,6 +173,26 @@ pub(crate) fn delayed_send(
     })
 }
 
+/// `SessionRow::counts_its_crew` off the store, where a row's project says whether it is muted or
+/// Autopilot's.
+pub(crate) fn session_counts_its_crew(session: &PresentationSession) -> bool {
+    !session_is_worker(session)
+        && (session.is_chief
+            || session.is_lead
+            || session.coordinator_role.as_deref() == Some("coordinator"))
+}
+
+/// `SessionRow::has_unseen_finished_turn` off the store.
+pub(crate) fn session_has_unseen_finished_turn(session: &PresentationSession) -> bool {
+    session.activity.as_str() == "attention" && !attention_needs_input(session)
+}
+
+fn attention_needs_input(session: &PresentationSession) -> bool {
+    session.attention.as_ref().is_some_and(|attention| {
+        attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
+    })
+}
+
 /// [`SessionRow::is_worker`] read off the session itself: a coordinator's thread (not a session
 /// linked to a lead, not a browser tab). The machine tabs count with it (`machines.rs`).
 pub(crate) fn session_is_worker(session: &PresentationSession) -> bool {
@@ -204,6 +224,20 @@ pub(crate) fn session_failed(session: &PresentationSession) -> bool {
                 .program_status
                 .as_ref()
                 .is_some_and(|status| status.governs && status.state == "error"))
+}
+
+/// The title of the chat that opened this terminal, while that chat is still listed.
+fn opened_by_title(
+    session: &PresentationSession,
+    machine: &MachineId,
+    store: &PresentationStore,
+) -> Option<String> {
+    let opener = store.loaded(machine)?.server_session(
+        session.opened_by_project_id.as_deref()?,
+        session.opened_by_session_id.as_deref()?,
+    )?;
+    let title = js_trim(opener.display_title.as_deref().unwrap_or(&opener.title));
+    (!title.is_empty()).then(|| title.to_string())
 }
 
 pub(crate) fn session_row(
@@ -336,6 +370,11 @@ pub(crate) fn session_row(
         },
         None => tooltip,
     };
+    // An agent's terminal names the chat that opened it, on the card's last line.
+    let tooltip = match opened_by_title(session, &key.machine, context.store) {
+        Some(title) => format!("{tooltip}\nOpened by {title}"),
+        None => tooltip,
+    };
     let program_status_failed = program_status.is_some_and(|status| status.state == "error")
         && session.activity.as_str() == "attention";
     // A stuck session says why its dot is red, right under its heading. gxserver decides it: a
@@ -388,9 +427,8 @@ pub(crate) fn session_row(
         },
         title_tooltip: tooltip,
         activity: session.activity.as_str().to_string(),
-        attention_needs_input: session.attention.as_ref().is_some_and(|attention| {
-            attention.kind == Some(ghostex_gx_protocol::presentation::AttentionKind::NeedsInput)
-        }),
+        attention_needs_input: attention_needs_input(session),
+        finished_turn_held: false,
         has_background_work: session.background_work_detected_at.is_some(),
         // One red dot says something went wrong and needs the user, whichever it was.
         model_selection_failed: failure.is_some(),
@@ -552,6 +590,7 @@ pub(crate) fn session_row(
         machine_short_name: None,
         thread_project: None,
         is_out_of_reach: None,
+        ghostex_ai_elsewhere: Vec::new(),
         worktree: None,
         agentbox: session
             .agentbox

@@ -470,6 +470,13 @@ impl GhostexGpuiApp {
             self.gx_store.remote.tabs(),
             Some(&self.gx_store.sidebar_list.changes.sessions_changed),
         );
+        // The pill of an open Ghostex AI chat draws what the other computers' ones want. By id: the
+        // chat may be what is being updated right now.
+        if crate::app::gx_chat::session_directory::take_ghostex_ai_moved() {
+            for view in self.native_chat_views.values() {
+                gpui::App::notify(cx, view.entity_id());
+            }
+        }
         let list = &mut self.gx_store.sidebar_list;
         let Some(waits) = waits.filter(|_| !list.directory_booked) else {
             return;

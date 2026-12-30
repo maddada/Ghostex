@@ -164,6 +164,7 @@ async fn read_child(lead: &Lead, selector: &str) -> (StatusCode, Value) {
         selector,
         300,
         None,
+        crate::session_chat::DecodePictures::Skip,
     )
     .await;
     let status = response.response.status();

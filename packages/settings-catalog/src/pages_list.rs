@@ -38,11 +38,7 @@ pub const SETTINGS_PAGES: &[&str] = &[
     "accounts",
     "remote",
     "easyConnect",
-    "remoteMachines",
-    "currentMachine",
-    "tailscale",
     "remoteScreen",
-    "remoteAdvanced",
     "sync",
     "collab",
     "sharing",
@@ -79,6 +75,12 @@ pub const OLD_SETTINGS_PAGES: &[(&str, &str)] = &[
     ("sizeZoom", "experience"),
     ("windowLayout", "experience"),
     ("browserProfiles", "browser"),
+    // Parts of Your devices and Ways to connect since 2026-12-28 (CDXC:Settings in
+    // pages/remote.rs): the ids are still their sections'.
+    ("remoteMachines", "remote"),
+    ("currentMachine", "remote"),
+    ("tailscale", "easyConnect"),
+    ("remoteAdvanced", "easyConnect"),
 ];
 
 /// The page `id` opens: itself, or what an old id became. `None` when there is no such page.
