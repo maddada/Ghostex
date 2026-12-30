@@ -95,6 +95,10 @@ fn open_cloud_subworkers(
             let session = repository
                 .get_session(&link.project_id, &link.session_id)
                 .ok()??;
+            // Its link says closed only a few seconds later.
+            if session.get("lifecycleState").and_then(Value::as_str) == Some("stopped") {
+                return None;
+            }
             let record = session_cloud_record(&session)?;
             (!matches!(record.state, CloudState::Moved | CloudState::Failed))
                 .then_some((link, record))

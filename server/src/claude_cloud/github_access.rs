@@ -21,8 +21,9 @@ pub(super) fn check(
         RepoAccess::Readable => Ok(()),
         RepoAccess::NotReadable => Err(NOT_FROM_GITHUB.to_string()),
         RepoAccess::Unknown if subworker => Err(format!(
-            "Ghostex could not check that this Claude account reads the repository from GitHub, so nothing was started or uploaded.{} Try again in a minute.",
-            login.err().map(|why| format!(" {why}")).unwrap_or_default()
+            "Ghostex could not check that this Claude account reads the repository from GitHub, so nothing was started or uploaded. {}",
+            // Waiting helps only when Claude's servers gave no answer.
+            login.err().unwrap_or_else(|| "Try again in a minute.".to_string())
         )),
         RepoAccess::Unknown => Ok(()),
     }
