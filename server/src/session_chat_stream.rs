@@ -201,6 +201,9 @@ waits are exempt, so the deadline never has to clear MAX_RESOLVE_POLL.
 pub struct SessionChatFollowerHeartbeat {
     last_progress_ms: AtomicI64,
     parked: AtomicBool,
+    /// The transcript read the task waits for: while it moves, the task does too
+    /// (session_chat_one_read.rs).
+    reading: std::sync::Mutex<Option<Arc<crate::session_chat_one_read::ReadProgress>>>,
 }
 
 impl SessionChatFollowerHeartbeat {
@@ -208,6 +211,7 @@ impl SessionChatFollowerHeartbeat {
         Self {
             last_progress_ms: AtomicI64::new(now_epoch_ms()),
             parked: AtomicBool::new(false),
+            reading: std::sync::Mutex::new(None),
         }
     }
 
@@ -228,13 +232,46 @@ impl SessionChatFollowerHeartbeat {
         self.stamp();
     }
 
+    /// The task waits for this transcript read.
+    pub(crate) fn reading(&self, read: Arc<crate::session_chat_one_read::ReadProgress>) {
+        self.stamp();
+        *self.reading_now() = Some(read);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stamp_for_test(&self, at_ms: i64) {
+        self.last_progress_ms.store(at_ms, Ordering::SeqCst);
+    }
+
+    /// The transcript read answered.
+    pub(crate) fn read_done(&self) {
+        *self.reading_now() = None;
+        self.stamp();
+    }
+
+    fn reading_now(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<Arc<crate::session_chat_one_read::ReadProgress>>> {
+        self.reading
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// True when the task is running (not parked) but has not made progress
-    /// within `deadline` — i.e. it is stuck in an inline await.
+    /// within `deadline` — i.e. it is stuck in an inline await. A read that still
+    /// gets pieces of the transcript is progress, however long it takes.
     pub fn is_wedged(&self, deadline: Duration) -> bool {
         if self.parked.load(Ordering::SeqCst) {
             return false;
         }
-        let elapsed_ms = now_epoch_ms() - self.last_progress_ms.load(Ordering::SeqCst);
+        let mut elapsed_ms = now_epoch_ms() - self.last_progress_ms.load(Ordering::SeqCst);
+        if let Some(still_ms) = self
+            .reading_now()
+            .as_ref()
+            .and_then(|read| read.still_for_ms())
+        {
+            elapsed_ms = elapsed_ms.min(still_ms);
+        }
         elapsed_ms > deadline.as_millis() as i64
     }
 }
