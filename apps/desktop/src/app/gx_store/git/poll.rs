@@ -13,6 +13,7 @@ use ghostex_gx_core::{MachineId, ProjectDiffStats, ProjectKey};
 
 use super::calls::{self, Remote};
 use super::hud::GitReadOptions;
+use super::scope::GitScope;
 use crate::GhostexGpuiApp;
 
 /// One project a cycle probes.
