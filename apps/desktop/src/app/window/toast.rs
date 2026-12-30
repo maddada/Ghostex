@@ -9,6 +9,7 @@ use crate::*;
 mod card;
 mod placement;
 mod switch_request;
+mod undo_clock;
 
 pub(crate) use card::{
     PressableToast, StandingUndo, TOAST_CARD_HEIGHT, list_behind_toast, pressable_toast,
@@ -16,9 +17,11 @@ pub(crate) use card::{
 };
 use card::{
     behind_divider, one_line, sidebar_toast_expand_button, sidebar_toast_left_column,
-    sidebar_toast_row, toast_detail_line, toast_dot, toast_row, toast_surface,
+    sidebar_toast_row, toast_countdown, toast_detail_line, toast_dot, toast_row, toast_surface,
     toast_surface_compact, toast_title_line, toast_undo_icon_button, toast_word,
 };
+
+pub(crate) use undo_clock::UndoClock;
 
 pub(crate) use placement::{BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker};
 
@@ -177,18 +180,12 @@ pub(crate) struct GpuiChatUndoToast {
     /// An Undo that is not a chat's: the chat list's (native_sidebar/undo.rs). Run instead of the
     /// chat's command; `chat` is then an invalid handle and `command` names the Undo.
     pub(crate) run: Option<std::rc::Rc<dyn Fn(&mut gpui::App)>>,
+    /// The time it has. It starts when its toast is raised; `UndoClock::on_time` where it is too late
+    /// once that is over.
+    pub(crate) clock: UndoClock,
 }
 
 impl GpuiChatUndoToast {
-    /// Whether what it takes back goes out by itself when the toast is over: it is then too late, so
-    /// the toast doesn't wait for the pointer.
-    pub(crate) fn ends_on_time(&self) -> bool {
-        ["undoPageSend", "undoCaptureSend", "undoInboxAnswer"]
-            .iter()
-            .any(|own| self.command[own].is_string())
-            || matches!(self.command["op"].as_str(), Some("undoHeld" | "undoPage"))
-    }
-
     pub(crate) fn run(&self, cx: &mut gpui::App) {
         if let Some(run) = &self.run {
             run(cx);
@@ -236,11 +233,16 @@ pub(crate) fn gpui_chat_undo_toast_from_bridge_message(
         .map(str::trim)
         .filter(|label| !label.is_empty())
         .map(str::to_string);
+    let clock = match message["chatUndoEndsOnTime"] == true {
+        true => UndoClock::on_time(),
+        false => UndoClock::default(),
+    };
     toast.action = Some(GpuiAppToastAction::ChatUndo(Box::new(GpuiChatUndoToast {
         chat,
         command: command.clone(),
         label,
         run: None,
+        clock,
     })));
     Some(toast)
 }
@@ -535,6 +537,24 @@ pub(crate) fn gpui_app_toast_without_repeats_at(
 }
 
 impl GpuiAppToast {
+    /// The clock of a toast with Undo, which closes with it. `None` for one that stays, and for one
+    /// whose button says something else (Move, Copy link).
+    pub(crate) fn undo_clock(&self) -> Option<&UndoClock> {
+        match &self.action {
+            Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                (!self.persistent && undo.label.is_none()).then_some(&undo.clock)
+            }
+            _ => None,
+        }
+    }
+
+    /// Its Undo's time starts: it is being shown.
+    pub(crate) fn start_undo_clock(&self) {
+        if let Some(clock) = self.undo_clock() {
+            clock.start(std::time::Duration::from_millis(self.shown_ms()));
+        }
+    }
+
     /// How long the toast stays: a plain one as long as Settings > Interface says (`popUpSeconds`),
     /// one raised for a multiple of the default for that multiple of it. A toast with an action
     /// (Undo, a switch request) or any other time keeps its own. Read when the toast is raised, so
@@ -731,6 +751,7 @@ pub(crate) struct GpuiAppToastWindow {
 
 impl GpuiAppToastWindow {
     pub(crate) fn set_toasts(&mut self, toasts: Vec<GpuiAppToast>, cx: &mut gpui::Context<Self>) {
+        self.let_undo_clocks_run();
         self.toasts = toasts;
         if self.hovered_toast_id.as_ref().is_some_and(|hovered_id| {
             !self
@@ -752,7 +773,25 @@ impl GpuiAppToastWindow {
         {
             self.hovered_switch_button = None;
         }
+        // One that took the place of the toast under the pointer.
+        self.hold_undo_clocks();
         cx.notify();
+    }
+
+    /// A toast that goes while the pointer is on it leaves its clock running: Cmd+Z goes by it too.
+    fn let_undo_clocks_run(&self) {
+        for clock in self.toasts.iter().filter_map(GpuiAppToast::undo_clock) {
+            clock.hold(false);
+        }
+    }
+
+    /// The countdown of the toast under the pointer stands still, and the others' run.
+    fn hold_undo_clocks(&self) {
+        for toast in &self.toasts {
+            if let Some(clock) = toast.undo_clock() {
+                clock.hold(self.hovered_toast_id.as_ref() == Some(&toast.id));
+            }
+        }
     }
 
     fn set_hovered_toast(&mut self, toast_id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
@@ -775,6 +814,7 @@ impl GpuiAppToastWindow {
         if hovered {
             if self.hovered_toast_id.as_deref() != Some(toast_id) {
                 self.hovered_toast_id = Some(toast_id.to_string());
+                self.hold_undo_clocks();
                 if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
                     let app = self.app.clone();
                     cx.defer(move |cx| {
@@ -789,6 +829,7 @@ impl GpuiAppToastWindow {
         }
         if self.hovered_toast_id.as_deref() == Some(toast_id) {
             self.hovered_toast_id = None;
+            self.hold_undo_clocks();
             if toast_id == GPUI_SWITCH_REQUEST_TOAST_ID {
                 self.hovered_switch_button = None;
                 let app = self.app.clone();
@@ -816,7 +857,7 @@ impl GpuiAppToastWindow {
         cx.notify();
     }
 
-    /// Compact Undo icon button rendered directly below the status dot inside sidebar toasts.
+    /// Compact Undo icon button inside sidebar toasts, in the status dot's place under the pointer.
     fn render_chat_undo_icon(
         &self,
         toast_id: String,
@@ -1159,7 +1200,7 @@ impl Render for GpuiAppToastWindow {
                                     }
                                     _ => None,
                                 };
-                                let left = sidebar_toast_left_column(indicator, undo_icon);
+                                let left = sidebar_toast_left_column(indicator, undo_icon, hovered);
                                 let title_div = toast_title_line(&colors);
                                 let title = if expanded {
                                     title_div
@@ -1284,7 +1325,12 @@ impl Render for GpuiAppToastWindow {
                                 });
                                 card.child(toast_row(indicator, title, detail, inline_action))
                             }
-                        }),
+                        })
+                        .children(
+                            toast
+                                .undo_clock()
+                                .map(|clock| toast_countdown(clock, light, compact_sidebar)),
+                        ),
                     )
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
