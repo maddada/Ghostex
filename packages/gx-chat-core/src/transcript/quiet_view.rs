@@ -32,7 +32,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::document::TranscriptItem;
-use crate::effect::Effect;
 use crate::state::{ChatContext, ChatState};
 use crate::transcript::chat_look::{asks_in_words, waits_on_approval};
 
@@ -702,7 +701,7 @@ fn worker(state: &ChatState) -> bool {
 /// Whether the chat is in Detailed view, which is Quiet View with every line open.
 ///
 /// CDXC:SessionChat 2026-11-13 DECISION:
-/// The user answered the chat view modes page, Q2772 "rebuild": Detailed becomes Quiet View with every line open, so switching views only opens or shuts lines. Wherever Quiet View is available (the host sent its settings), a chat in Detailed draws the quiet lines whatever its own Quiet View choice, each starting open (`Inputs::all_open`), over the rows Detailed already projects; a line the reader shuts stays shut. Normal is the chat's Quiet View choice (on by default since Q2771), and Summary is Normal with the older replies shut (2026-12-28, `reply_folds.rs`).
+/// The user answered the chat view modes page, Q2772 "rebuild": Detailed becomes Quiet View with every line open, so switching views only opens or shuts lines. A chat in Detailed draws the quiet lines, each starting open (`Inputs::all_open`), over the rows Detailed already projects; a line the reader shuts stays shut. Normal draws them shut (since 2026-12-30 in every chat, [`QuietViewSettings`]), and Summary is Normal with the older replies shut (2026-12-28, `reply_folds.rs`).
 fn detailed(state: &ChatState) -> bool {
     crate::transcript::view_level::view_level(&state.transcript_view)
         == crate::transcript::view_level::DETAILED
