@@ -2098,6 +2098,20 @@ fn rebuild_coordinator_panels(
                 "builder": builder,
             }));
         }
+        // A row whose worker has a Claude cloud subworker open carries the cloud mark.
+        for entry in &mut being_built_entries {
+            let builder = &mut entry["builder"];
+            let on_cloud = builder["kind"] == "thread"
+                && subworkers.iter().any(|subworker| {
+                    builder["projectId"] == subworker.opener.0.as_str()
+                        && builder["sessionId"] == subworker.opener.1.as_str()
+                        && subworker.row["agent"] == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID
+                        && matches!(subworker.row["state"].as_str(), Some("working" | "waiting"))
+                });
+            if on_cloud {
+                builder["claudeCloud"] = json!(true);
+            }
+        }
         if !being_built_entries.is_empty() {
             super::coming_pages::decorate_being_built(
                 &mut being_built_entries,

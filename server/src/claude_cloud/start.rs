@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 
 use super::github::task_with_branch;
 use super::record::{session_cloud_record, write_cloud_record, CloudRecord, CloudState};
+use super::remote;
 use crate::cloud_runner::{claude_code_on_the_web, CloudStartRequest, MAX_CLOUD_PROMPT_CHARS};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
@@ -203,6 +204,13 @@ fn start_inner(
             "The task is {length} characters; a cloud session starts with at most {MAX_CLOUD_PROMPT_CHARS}. Shorten it and try again."
         )));
     }
+    // Another agent's subworker is told how its work gets back (subworker.rs).
+    let subworker = super::subworker::is_subworker(&db, project_id, session_id);
+    let prompt = match subworker {
+        true => super::subworker::with_rules(&prompt),
+        false => prompt,
+    };
+    let login = remote::login_for(&state.paths.home_dir, &db, &record);
     let runner = runner_for(state, &db, &record)?;
     record.state = CloudState::Starting;
     record.error = None;
@@ -228,11 +236,16 @@ fn start_inner(
     let on_branch = branch
         .clone()
         .filter(|_| record.raw.get("onBranch").and_then(Value::as_bool) == Some(true));
-    let started = runner.start(&CloudStartRequest {
-        repo_dir: Path::new(&repo_dir),
-        prompt: &prompt,
-        on_branch: on_branch.as_deref(),
-    });
+    let model = text(&record.raw, "model");
+    let started =
+        super::github_access::check(login, record.repo.as_deref(), subworker).and_then(|()| {
+            runner.start(&CloudStartRequest {
+                repo_dir: Path::new(&repo_dir),
+                prompt: &prompt,
+                on_branch: on_branch.as_deref(),
+                model: model.as_deref(),
+            })
+        });
     let db = open(state)?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let (_, mut record) = load(&repository, project_id, session_id)?;

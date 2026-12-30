@@ -172,7 +172,12 @@ async fn a_coordinator_changes_its_own_switches_and_the_change_is_recorded() {
     );
     assert!(panel.call(&me, "undo", json!({})).await.is_err());
 
-    for switch in ["work-items", "inbox-and-pages", "automatic-recovery"] {
+    for switch in [
+        "work-items",
+        "inbox-and-pages",
+        "automatic-recovery",
+        "cloud-subworkers",
+    ] {
         for value in ["off", "on", "default"] {
             panel.set(&me, switch, value).await.expect(switch);
         }

@@ -88,6 +88,7 @@ pub(super) fn idle_wait_report(
     thread: &ThreadRecord,
     session: &Value,
     turn_open: bool,
+    resting: bool,
     now: i64,
 ) -> Option<ReportKind> {
     let since = parse_iso_ms_opt(
@@ -121,6 +122,12 @@ pub(super) fn idle_wait_report(
         .get(&key)
         .is_some_and(|turn| turn.answered_job_reminder);
     let watch = memory.idle_waits.get_mut(&key)?;
+    // Its Claude cloud subworkers work, and Ghostex wakes it when they are done
+    // (claude_cloud/subworker.rs): nothing to nudge, and the idle clock starts after.
+    if resting {
+        watch.hold(now);
+        return None;
+    }
     let due = watch.observe(session, thread, turn_open, answered, now);
     if let Some(progress) = watch.unsaved() {
         if coordinators::save_idle_progress(db, &thread.project_id, &thread.session_id, progress)

@@ -364,6 +364,7 @@ pub(crate) fn start_cloud_work(
             repo_dir: Path::new(&plan.project_path),
             prompt: &prompt,
             on_branch: plan.branch_on_remote.then_some(plan.branch.as_str()),
+            model: None,
         })
         .map_err(DomainStateError::bad_request)?;
     let started_at = SystemTime::now()

@@ -140,6 +140,7 @@ pub(crate) fn cloud_create_params(
 pub(crate) fn prepare_cloud_runtime(
     db: &Connection,
     project: &Value,
+    params: &Map<String, Value>,
     runtime_settings: &mut Map<String, Value>,
 ) -> Result<(), DomainStateError> {
     let path = project
@@ -174,6 +175,13 @@ pub(crate) fn prepare_cloud_runtime(
     }
     let mut record = CloudRecord::new(CloudState::Draft);
     record.repo = Some(repo);
+    // `agents create claude-cloud --model`: Claude Code takes an alias (`sonnet`) or a full name.
+    if let Some(model) = text(params, "agentModel") {
+        if model.starts_with('-') || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(DomainStateError::bad_request("That is not a Claude model."));
+        }
+        record.raw.insert("model".to_string(), json!(model));
+    }
     if let Some(task) = task {
         record.raw.insert("task".to_string(), json!(task));
     }

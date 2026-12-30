@@ -55,6 +55,8 @@ struct Watched {
     branch: Option<String>,
     /// The last GitHub look found the branch's pull request merged.
     merged: bool,
+    /// A worker opened it and waits for its pull request, so GitHub is read every minute.
+    subworker: bool,
 }
 
 /// When a cloud session's branch was last read on GitHub, and what claude.ai said about the
@@ -128,6 +130,7 @@ fn watched_sessions(state: &AppState) -> Vec<Watched> {
             .and_then(Value::as_str)
             .is_some_and(|seen| seen.ends_with(":MERGED"));
         watched.push(Watched {
+            subworker: super::subworker::is_subworker(&db, &project_id, &session_id),
             project_id,
             session_id,
             repo: record.repo.clone(),
@@ -205,6 +208,7 @@ fn read_remote(
         )
     };
     let session = remote::read_session(&login, &cloud_session_id).ok()?;
+    super::subworker::note_read(&watched.project_id, &watched.session_id);
     let observed = Observed {
         status: session
             .status
@@ -293,12 +297,14 @@ pub(crate) fn start_claude_cloud_poller(state: Arc<AppState>) {
                     let Ok(mut looks) = github_looks().lock() else {
                         return status;
                     };
-                    if !github_look_due(
-                        looks.get(&key),
-                        status,
-                        remote_updated_at.as_deref(),
-                        session.merged,
-                    ) {
+                    if !(session.subworker && !session.merged)
+                        && !github_look_due(
+                            looks.get(&key),
+                            status,
+                            remote_updated_at.as_deref(),
+                            session.merged,
+                        )
+                    {
                         return status;
                     }
                     looks.insert(
@@ -328,6 +334,8 @@ pub(crate) fn start_claude_cloud_poller(state: Arc<AppState>) {
                 .flatten();
                 working |= status == Some(RemoteStatus::Working);
             }
+            // Also with none running: a start that failed is news too.
+            super::subworker::tell_workers(&state, github_due).await;
             let delay = if idle {
                 IDLE_WAIT
             } else if working {

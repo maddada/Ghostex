@@ -266,6 +266,21 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let custom_obj = &coordinator["customization"];
     let owns_ticket =
         remote_server_id.is_none() && agents::text(coordinator, "version").trim().starts_with('2');
+    // `--cloud-subworkers`, or the user's lasting yes (`panel set cloud-subworkers on`): the thread
+    // may give parts of its task to Claude's cloud (claude_cloud/subworker.rs). Only a thread here:
+    // its subworkers' news comes from this computer.
+    let task = if remote_server_id.is_none()
+        && (parsed.flags.truthy("cloudSubworkers")
+            || custom_obj["cloudSubworkers"].as_bool().unwrap_or(false))
+    {
+        format!(
+            "{}{}",
+            task.trim_end(),
+            crate::claude_cloud::CLOUD_SUBWORKER_BRIEF
+        )
+    } else {
+        task
+    };
     let build_brief = |task: &str| {
         crate::coordinators::thread_brief_with_custom(
             &BriefContext {

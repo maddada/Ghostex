@@ -343,6 +343,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c28fe6143886679f",
         changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
     },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "3e5f880af483b08d",
+        changes: "- **Claude cloud subworkers:** when the user asks for Claude's cloud, the thread stays on this computer and gives parts of its task to the cloud itself, checks them and reports once. Add `--cloud-subworkers` to `start-thread` for one task; when the user wants it from now on, run `ghostex coordinator panel set cloud-subworkers on` (`off` ends it) and say so in one line. Stop starting cloud sessions yourself (`create-agent claude-cloud`), and don't use the cloud unless the user asked.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

@@ -126,6 +126,7 @@ fn start(
             repo_dir: std::path::Path::new(&project_path),
             prompt: &prompt,
             on_branch: head_branch.as_deref(),
+            model: None,
         })?;
         return Ok(json!({
             "runPlace": "cloud",

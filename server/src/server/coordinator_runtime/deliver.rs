@@ -611,9 +611,22 @@ pub(super) async fn deliver(
                         .get(&report.thread.key())
                         .is_some_and(|turn| turn.answered_reminder)
                 });
+                let (rest_state, rest_key) = (state.clone(), report.thread.key());
+                let rests_on_cloud = tokio::task::spawn_blocking(move || {
+                    open_gxserver_database(&rest_state.paths).is_ok_and(|db| {
+                        let repository =
+                            DomainRepository::new(&db, rest_state.metadata.server_id.as_str());
+                        crate::claude_cloud::waits_on_cloud_subworkers(&db, &repository, &rest_key)
+                    })
+                })
+                .await
+                .unwrap_or(false);
                 let hold_check = |text: &str| {
                     !v2_must_deliver
                         && (hold_check(text)
+                            // Its cloud subworkers still work, so this turn is not the result
+                            // (claude_cloud/subworker.rs).
+                            || (rests_on_cloud && !coordinators::report_needs_user_or_blocked(text))
                             || (answered_reminder
                                 && coordinators::reminder_answer_has_nothing_new(text)))
                 };

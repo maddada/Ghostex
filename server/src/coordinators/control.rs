@@ -50,6 +50,9 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
+    /// Its workers may use Claude cloud subworkers without being told each time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_subworkers: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
     _fresh_chat_rollover: serde::de::IgnoredAny,
@@ -86,6 +89,9 @@ impl Config {
         if let Some(v) = self.reply_length_check {
             c.reply_length_check = v;
             c.has_explicit_reply_length = true
+        }
+        if let Some(v) = self.cloud_subworkers {
+            c.cloud_subworkers = v
         }
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;

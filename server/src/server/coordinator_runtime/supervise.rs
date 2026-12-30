@@ -498,52 +498,67 @@ pub(super) fn supervise(
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
-                idle_wait_report(db, memory, &thread, &session, turn_open, now).or_else(|| {
-                    let (max_age_reached, idle_flush_due) = {
-                        let held = memory.held_reports.get(&key)?;
-                        // An answer to Ghostex's own reminder that said nothing new waits for the
-                        // thread's next report (`reminder_answer_has_nothing_new`).
-                        if held.is_empty()
-                            || memory
-                                .turns
-                                .get(&key)
-                                .is_some_and(|turn| turn.answered_reminder)
-                        {
+                let resting = !turn_open
+                    && crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &key);
+                idle_wait_report(db, memory, &thread, &session, turn_open, resting, now).or_else(
+                    || {
+                        if resting {
                             return None;
                         }
-                        let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
-                            watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
-                        });
-                        let oldest_held_at =
-                            held.first().map(|item| item.held_at_ms).unwrap_or(now);
-                        let last_held_at = held.last().map(|item| item.held_at_ms).unwrap_or(now);
-                        let max_age_reached =
-                            now - oldest_held_at >= coordinators::held_report_max_age_ms();
-                        let idle_flush_due = !job_runs
-                            && crate::presentation::session_background_work_detected_at(&session)
+                        let (max_age_reached, idle_flush_due) = {
+                            let held = memory.held_reports.get(&key)?;
+                            // An answer to Ghostex's own reminder that said nothing new waits for the
+                            // thread's next report (`reminder_answer_has_nothing_new`).
+                            if held.is_empty()
+                                || memory
+                                    .turns
+                                    .get(&key)
+                                    .is_some_and(|turn| turn.answered_reminder)
+                            {
+                                return None;
+                            }
+                            let job_runs = memory.idle_waits.get(&key).is_some_and(|watch| {
+                                watch.reason() == Some(coordinators::IdleWaitReason::JobRunning)
+                            });
+                            let oldest_held_at =
+                                held.first().map(|item| item.held_at_ms).unwrap_or(now);
+                            let last_held_at =
+                                held.last().map(|item| item.held_at_ms).unwrap_or(now);
+                            let max_age_reached =
+                                now - oldest_held_at >= coordinators::held_report_max_age_ms();
+                            let idle_flush_due = !job_runs
+                                && crate::presentation::session_background_work_detected_at(
+                                    &session,
+                                )
                                 .is_none()
-                            && now - last_held_at >= coordinators::held_report_idle_flush_ms();
-                        (max_age_reached, idle_flush_due)
-                    };
-                    if !(max_age_reached || idle_flush_due) {
-                        return None;
-                    }
-                    // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 hold-polling-turns`):
-                    // On v2 coordinators, intermediate polling/in-between turns already update the
-                    // passive digest when held and must not flush into a coordinator wake-up after
-                    // 10/30 minutes while CI, TestFlight, or builds are still running. Prune stale
-                    // held entries quietly; genuine stalls/unfinished waits still wake via
-                    // `idle_wait_report` round 2+. v1 coordinators keep `HeldIdleFlush` unchanged.
-                    if coordinators::is_coordinator_v2(db, &coordinator_key) {
-                        memory.held_reports.remove(&key);
-                        memory.held_reports_version = memory.held_reports_version.saturating_add(1);
-                        let snapshot = memory.held_reports.clone();
-                        let version = memory.held_reports_version;
-                        coordinators::save_held_reports_versioned(&state.paths, &snapshot, version);
-                        return None;
-                    }
-                    Some(ReportKind::HeldIdleFlush)
-                })
+                                && now - last_held_at >= coordinators::held_report_idle_flush_ms();
+                            (max_age_reached, idle_flush_due)
+                        };
+                        if !(max_age_reached || idle_flush_due) {
+                            return None;
+                        }
+                        // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 hold-polling-turns`):
+                        // On v2 coordinators, intermediate polling/in-between turns already update the
+                        // passive digest when held and must not flush into a coordinator wake-up after
+                        // 10/30 minutes while CI, TestFlight, or builds are still running. Prune stale
+                        // held entries quietly; genuine stalls/unfinished waits still wake via
+                        // `idle_wait_report` round 2+. v1 coordinators keep `HeldIdleFlush` unchanged.
+                        if coordinators::is_coordinator_v2(db, &coordinator_key) {
+                            memory.held_reports.remove(&key);
+                            memory.held_reports_version =
+                                memory.held_reports_version.saturating_add(1);
+                            let snapshot = memory.held_reports.clone();
+                            let version = memory.held_reports_version;
+                            coordinators::save_held_reports_versioned(
+                                &state.paths,
+                                &snapshot,
+                                version,
+                            );
+                            return None;
+                        }
+                        Some(ReportKind::HeldIdleFlush)
+                    },
+                )
             }
             _ => None,
         };

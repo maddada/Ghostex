@@ -239,6 +239,9 @@ impl NativeChatView {
         // full "asked 33m ago" and why a page stopped are in its tooltip (core `ageTooltip`).
         let agent = text(entry, "agent");
         let agent_icon = crate::app::helpers::workspace_tab_agent_icon_path(&agent);
+        let cloud_icon = (entry["claudeCloud"] == true)
+            .then(|| crate::app::helpers::workspace_tab_agent_icon_path("claude-cloud"))
+            .flatten();
         let ages = match at_rest {
             true => !states,
             false => !has_buttons,
@@ -260,6 +263,16 @@ impl NativeChatView {
                             .flex_shrink_0()
                             .size(px(12.0 * s))
                             .text_color(super::new_session_welcome::brand_logo_color(&agent, p))
+                    }))
+                    .children(cloud_icon.map(|asset| {
+                        svg()
+                            .path(asset)
+                            .flex_shrink_0()
+                            .size(px(12.0 * s))
+                            .text_color(super::new_session_welcome::brand_logo_color(
+                                "claude-cloud",
+                                p,
+                            ))
                     }))
                     .child(age.to_string())
                     .when(!tooltip.is_empty(), |age| {

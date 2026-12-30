@@ -224,6 +224,11 @@ pub(super) async fn route_sessions_http(
                 let params = &placed;
                 // A Claude cloud create goes to the repo's main checkout project (claude_cloud/create.rs).
                 let cloud_params = crate::claude_cloud::cloud_create_params(repository, params)?;
+                if cloud_params.is_some()
+                    && crate::agents::subworker_links::create_makes_subworker(params)
+                {
+                    crate::claude_cloud::refuse_one_more_subworker(db, repository, &caller)?;
+                }
                 let params = cloud_params.as_ref().unwrap_or(params);
                 // `create-agent --group-id` needs the session in the group's own project, and a
                 // cloud session moves to the main checkout's, so that create is refused up front.
