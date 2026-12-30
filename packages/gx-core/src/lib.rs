@@ -18,6 +18,7 @@ mod agentbox;
 pub mod alert_rule;
 mod app_lifecycle;
 mod attention;
+pub mod background_model;
 /// The Beads view's rules; used module-qualified (`beads_view::build_tree`).
 pub mod beads_view;
 pub mod bot_feed;

@@ -32,6 +32,7 @@ use super::agents::model::{
     agents_from_hud, resolve_title_generation_command, title_generation_options,
     title_generation_preview,
 };
+use ghostex_gx_core::background_model::heavy_pick_warning;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Window, div, px, rgb, svg,
@@ -695,9 +696,11 @@ impl BackgroundModelTab {
                 let fallback_message = known
                     .as_ref()
                     .and_then(|label| label["fallback"]["message"].as_str().map(str::to_owned));
-                let warning = known
-                    .as_ref()
-                    .and_then(|label| label["warning"].as_str().map(str::to_owned));
+                // Before the answer by the same rule, so the row doesn't grow when it comes.
+                let warning = match &known {
+                    Some(label) => label["warning"].as_str().map(str::to_owned),
+                    None => heavy_pick_warning(&model, &effort).map(str::to_owned),
+                };
 
                 let mut model_hints: Vec<String> = Vec::new();
                 if let Some(error) = self.picker_error.clone() {

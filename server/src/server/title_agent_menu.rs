@@ -28,6 +28,7 @@ use ghostex_gx_chat_core::menus::picker::model_picker::{
 use ghostex_gx_chat_core::menus::picker::standalone::{
     standalone_model_menu, standalone_pick_row, standalone_pick_trait, StandalonePick,
 };
+use ghostex_gx_core::background_model::heavy_pick_warning;
 use serde_json::{json, Map, Value};
 
 use super::autopilot_supervisor_menu::{catalog, favorites, model_pick_label, view};
@@ -203,8 +204,8 @@ fn label_for(state: &AppState, agent: &str, pick: Option<&StandalonePick>) -> Va
     let mut label = match pick {
         Some(pick) => {
             let mut label = model_pick_label(pick);
-            if let (Some(warning), Some(object)) = (heavy_pick_warning(pick), label.as_object_mut())
-            {
+            let warning = heavy_pick_warning(&pick.model, &pick.effort);
+            if let (Some(warning), Some(object)) = (warning, label.as_object_mut()) {
                 object.insert("warning".to_string(), json!(warning));
             }
             label
@@ -223,29 +224,6 @@ fn label_for(state: &AppState, agent: &str, pick: Option<&StandalonePick>) -> Va
         );
     }
     label
-}
-
-/// Model names that mark a big, slow or costly model (a flagship), matched as whole words of the
-/// model's id or label.
-const HEAVY_MODEL_WORDS: [&str; 6] = ["opus", "fable", "pro", "ultra", "sol", "astra"];
-/// Efforts too high for a background job.
-const HEAVY_EFFORTS: [&str; 4] = ["high", "xhigh", "max", "ultra"];
-
-/// The hint under the row when the pick is a big model or a high effort.
-///
-/// CDXC:SessionTitles 2026-12-09 DECISION:
-/// User (Q974, "Warn when a heavy model or high effort is picked"): the Background model row says so when its pick is a flagship model or a high effort, since Catch me up can read about 10,000 tokens a click and GBot reflection runs in the background. The rule lives here so every client shows the same hint; the word list needs a look when a new model family ships.
-pub(crate) fn heavy_pick_warning(pick: &StandalonePick) -> Option<&'static str> {
-    let words = |text: &str| {
-        text.to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| HEAVY_MODEL_WORDS.contains(&word))
-    };
-    let heavy_model = words(&pick.model);
-    let heavy_effort = HEAVY_EFFORTS.contains(&pick.effort.to_ascii_lowercase().as_str());
-    (heavy_model || heavy_effort).then_some(
-        "Big models and high effort make background jobs slower and costlier: Catch Me Up reads up to ~10,000 tokens a click and GBot memory runs automatically. A small model at low effort is enough.",
-    )
 }
 
 fn status_payload(state: &AppState) -> Value {
@@ -621,53 +599,5 @@ pub(crate) async fn handle_title_agent_menu_http(
             StatusCode::BAD_REQUEST,
             rpc_error(error.code, error.message, Some(request_id)),
         ),
-    }
-}
-
-#[cfg(test)]
-mod heavy_pick_tests {
-    use super::heavy_pick_warning;
-    use ghostex_gx_chat_core::menus::picker::standalone::StandalonePick;
-
-    fn pick(agent: &str, model: &str, effort: &str) -> StandalonePick {
-        StandalonePick {
-            agent: agent.to_string(),
-            model: model.to_string(),
-            effort: effort.to_string(),
-        }
-    }
-
-    #[test]
-    fn small_models_at_low_effort_get_no_warning() {
-        for (agent, model, effort) in [
-            ("claude", "haiku", "low"),
-            ("claude", "sonnet", "medium"),
-            ("codex", "gpt-6-luna", "low"),
-            ("grok", "grok-4.5", "low"),
-            ("pi", "", "low"),
-            ("cursor", "cursor-grok-4.5-low", ""),
-        ] {
-            assert!(
-                heavy_pick_warning(&pick(agent, model, effort)).is_none(),
-                "{model}"
-            );
-        }
-    }
-
-    #[test]
-    fn flagship_models_or_high_effort_warn() {
-        for (agent, model, effort) in [
-            ("claude", "opus[1m]", "low"),
-            ("claude", "claude-fable-5-2", ""),
-            ("codex", "gpt-6.2-sol", "low"),
-            ("cursor", "gemini-3.1-pro", ""),
-            ("claude", "haiku", "high"),
-            ("codex", "gpt-6-luna", "xhigh"),
-        ] {
-            assert!(
-                heavy_pick_warning(&pick(agent, model, effort)).is_some(),
-                "{model} {effort}"
-            );
-        }
     }
 }
