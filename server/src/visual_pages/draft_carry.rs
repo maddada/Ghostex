@@ -466,6 +466,7 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
         let mut leftover: Vec<String> = Vec::new();
         let mut used: Vec<usize> = Vec::new();
         let mut landed: Vec<&str> = Vec::new();
+        let mut answered: Vec<&str> = Vec::new();
         for edit in &edits {
             let old_question = old_questions.iter().find(|q| q.key == edit.key);
             let Some(at) = match_question(edit, &old_questions, &new_questions, mode)
@@ -502,12 +503,15 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                             json!(valid[0])
                         },
                     );
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Text(text)) if question.choices.is_empty() => {
                     kit.insert(question.key.clone(), json!(text));
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Menus(menus)) if question.choices.is_empty() => {
                     kit.insert(question.key.clone(), menus.clone());
+                    answered.push(question.key.as_str());
                 }
                 Some(Answer::Picks(_)) | Some(Answer::Text(_)) => {
                     // The question changed kind: what was given becomes its note.
@@ -597,13 +601,15 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                     normal(&old_question.title) == normal(&question.title)
                         && same_choices(old_question, question)
                 })
-                .filter(|question| !landed.contains(&question.key.as_str()))
+                .filter(|question| !answered.contains(&question.key.as_str()))
             else {
                 continue;
             };
             if !touched_by_reader(&old, &old_question.key)
                 || super::cards::is_reopened(&old, &old_question.key)
                 || super::cards::is_sent(record, &question.key)
+                || (mode != Mode::Forward
+                    && answered_here.iter().any(|done| done.key == question.key))
             {
                 continue;
             }
@@ -619,7 +625,9 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                 kit.insert(question.key.clone(), json!(SKIPPED));
                 // The next version, or the Inbox's count, may read this before the page is opened.
                 draft.entry("touched").or_insert_with(|| json!([]));
-                landed.push(question.key.as_str());
+                if !landed.contains(&question.key.as_str()) {
+                    landed.push(question.key.as_str());
+                }
                 cleared += 1;
             } else if mode == Mode::Forward && here.is_some_and(|here| here == SKIPPED) {
                 // Picked again on the old page after it was handed on without the pick.
@@ -634,8 +642,10 @@ fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
                         json!(picks[0])
                     };
                     kit.insert(question.key.clone(), pick);
-                    landed.push(question.key.as_str());
-                    count += 1;
+                    if !landed.contains(&question.key.as_str()) {
+                        landed.push(question.key.as_str());
+                        count += 1;
+                    }
                 }
             }
         }
@@ -1051,6 +1061,54 @@ mod tests {
         };
         assert_eq!(late(json!(["Bench"])), json!("skipped"));
         assert_eq!(late(json!(["Bench", "Shed"])), json!("Green"));
+    }
+
+    /// A cleared pick that also has a note on the same question ("None of these, use oak") stays
+    /// cleared in the new version alongside its note, and a late re-pick of the recommended choice
+    /// with a note restores both.
+    #[test]
+    fn a_cleared_pick_with_a_note_stays_cleared_and_late_repick_with_note_restores_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let draft = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Shed (note)": "Oak instead"},
+            "touched": ["Shed"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], draft);
+        page(
+            dir.path(),
+            NEW,
+            "Q2",
+            &["Stone"],
+            json!({"title": "Garden"}),
+        );
+
+        carry_to_replacement(dir.path(), &[OLD.to_string()], NEW);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(
+            record["draft"]["kit"],
+            json!({"Shed": "skipped", "Shed (note)": "Oak instead"})
+        );
+        assert_eq!(record["draft"]["touched"], json!(["Shed"]));
+        assert_eq!(record["draftCarried"]["count"], json!(1));
+        assert_eq!(record["draftCarried"]["cleared"], json!(1));
+
+        // Now the reader re-picks the recommended choice on the old page and changes the note.
+        let dir = tempfile::tempdir().unwrap();
+        let old = json!({"title": "Garden", "draftEditedAt": 9, "draft": {
+            "kit": {"Shed": "Green", "Shed (note)": "Green fits", "Path": "Gravel", "Bench": "Tree"},
+            "touched": ["Shed"],
+        }});
+        let new = json!({"title": "Garden", "draftEditedAt": 5, "draft": {
+            "kit": {"Shed": "skipped", "Path": "Gravel", "Bench": "Tree"},
+            "touched": ["Shed"],
+        }});
+        page(dir.path(), OLD, "Q1", &["Stone"], old);
+        page(dir.path(), NEW, "Q2", &["Stone"], new);
+        note_replaced(dir.path(), OLD, NEW);
+        forward_late_draft(dir.path(), OLD);
+        let record = read_record(dir.path(), NEW).unwrap();
+        assert_eq!(record["draft"]["kit"]["Shed"], json!("Green"));
+        assert_eq!(record["draft"]["kit"]["Shed (note)"], json!("Green fits"));
     }
 
     /// A question under the same tag that asks something else opens with its own suggestion.
