@@ -486,6 +486,8 @@ fn opens_own_turn(row: &ChatMessage, turns: &NoteTurns) -> bool {
 /// short explicit list) is dropped from a turn a report opened, the same way a note's turn is read:
 /// only right after the agent's finished reply does the report open a turn, and the user's own
 /// words end it. A real reply is never hidden, nor anything in a turn the user's message opened.
+/// One exception (user, 2026-12-30, GitHub #3376): in a turn the user's message opened, a bare "ok"
+/// after a report that joined it no longer replaces the real answer, so that "ok" is dropped.
 /// A turn a note opened already goes whole, its "ok" with it.
 ///
 /// CDXC:Coordinators 2026-12-05 WHY:
