@@ -223,8 +223,12 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The app's zoom is `by` times what it was, with the button or the prompt box open.
+    /// The app's zoom is `by` times what it was, with the button, the prompt box or an area picture
+    /// open.
     pub(crate) fn zoom_ghostex_capture(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(area) = self.ghostex_capture.area.as_mut() {
+            area.zoom(by);
+        }
         if let Some(prompt) = self.ghostex_capture.prompt.window.as_mut() {
             // It keeps its place and size, as every window with a frame of its own.
             prompt.scale *= by;

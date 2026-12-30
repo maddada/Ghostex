@@ -371,8 +371,8 @@ pub(crate) fn workspace_in_use() -> Option<i64> {
 /// How long a window of the app's own may take to open.
 const OPENS_WITHIN: Duration = Duration::from_secs(10);
 
-/// Shows a main window or a session's own window, which opened from the workspace `in_use`, at
-/// `frame`, where it was last (in the X server's pixels).
+/// Shows a main window, a session's own window or one of Ghostex Capture's, which opened from the
+/// workspace `in_use`, at `frame`, where it was last (in the X server's pixels).
 ///
 /// CDXC:Workarea 2026-12-29 WHY:
 /// Hyprland opens a window on the monitor in use and takes the place it asks for as one on that monitor, so a floating window left on the other monitor came back at the same spot of the wrong one, against the 2026-09-19 decision (app/helpers/os_cli/app_state_persistence.rs). A tiled one, and one that a rule of the reader's or Omarchy's floating workspaces put somewhere else, stay where they are.

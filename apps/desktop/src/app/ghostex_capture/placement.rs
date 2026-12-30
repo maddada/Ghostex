@@ -353,7 +353,8 @@ pub(crate) fn restore_frame(
         .find(|screen| screen.key == saved.display)?;
     let visible = screen.visible;
     // Saved in the display's points, so the window stays put when the app's zoom changes.
-    let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()));
+    let now = crate::app::window::screen_points::kept_on(Some(&saved.display)).kept();
+    let ours = |length: f32| px(crate::app::app_zoom::from_system_points(length.into()) * now);
     let extent = size(
         saved
             .width
@@ -381,7 +382,9 @@ pub(crate) fn save_frame(
     cx: &App,
 ) -> Option<SavedWindowFrame> {
     let screen = screen_at(frame.center(), cx).or_else(|| screen_at(frame.origin, cx))?;
-    let on_screen = |length: Pixels| crate::app::app_zoom::system_points(length.into()) as f32;
+    let own = crate::app::window::screen_points::kept_on(Some(&screen.key)).to_keep();
+    let on_screen =
+        |length: Pixels| crate::app::app_zoom::system_points(length.into()) as f32 * own;
     Some(SavedWindowFrame {
         x: on_screen(frame.origin.x - screen.bounds.left()),
         y: on_screen(frame.origin.y - screen.bounds.top()),

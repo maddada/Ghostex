@@ -1,4 +1,5 @@
-//! The keyboard for Hey Ghostex's card, and back to the window that had it.
+//! The keyboard for Hey Ghostex's card and Ghostex Capture's area picture, and back to the window
+//! that had it.
 //!
 //! CDXC:HeyGhostex 2026-12-26 WHY: the card is an XWayland window no window manager looks after, and asks X11 for the keyboard itself. With a Wayland app in front Hyprland never hears of that: the card showed a cursor while everything typed went into the user's terminal. So Hyprland is asked. Its focus dispatcher also puts the mouse in the middle of the window, so that is off for this request. Putting the mouse back afterwards counted as a move, and gave the keyboard to the window under it again.
 
@@ -10,6 +11,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{instance_directory, running_on_hyprland, send_request};
+use crate::app::ghostex_capture::platform::AREA_TITLE;
 use crate::app::hey_ghostex::floating::{CARD_TITLE, TITLES};
 
 /// The address of the window that had the keyboard before the card.
@@ -55,19 +57,25 @@ fn start(work: impl FnOnce(PathBuf, u64) + Send + 'static) {
 /// Gives the card the keyboard. With `once` it is asked for one time: where the focus follows the
 /// mouse, the app under it has it back at once, and would lose it again and again.
 pub(crate) fn take(once: bool) {
+    take_for(CARD_TITLE.to_string(), once);
+}
+
+/// `take` for the window with this title.
+pub(crate) fn take_for(title: String, once: bool) {
     start(move |directory, request| {
         for _ in 0..if once { 1 } else { TRIES } {
             let front = active(&directory);
-            if !is_last(request) || matches!(&front, Some((title, _)) if title == CARD_TITLE) {
+            if !is_last(request) || matches!(&front, Some((front, _)) if *front == title) {
                 return;
             }
             // A click on one of the pen's pictures of the screens gave it to that.
-            if let Some((_, address)) = front.filter(|(title, _)| !TITLES.contains(&title.as_str()))
-                && let Ok(mut before) = BEFORE.lock()
+            if let Some((_, address)) = front.filter(|(title, _)| {
+                !TITLES.contains(&title.as_str()) && !title.starts_with(AREA_TITLE)
+            }) && let Ok(mut before) = BEFORE.lock()
             {
                 *before = Some(address);
             }
-            focus(&directory, &format!("title:^({CARD_TITLE})$"));
+            focus(&directory, &format!("title:^({title})$"));
             std::thread::sleep(BETWEEN);
         }
     });
@@ -83,6 +91,20 @@ pub(crate) fn give_back() {
         }
         let before = BEFORE.lock().ok().and_then(|mut before| before.take());
         if let Some(address) = before.filter(|_| on_card) {
+            focus(&directory, &format!("address:{address}"));
+        }
+    });
+}
+
+/// After an area picture, whose windows close with a key or a click of the user's. They may be gone
+/// before Hyprland answers, and what it gave the keyboard to by itself doesn't count.
+pub(crate) fn give_back_after_area() {
+    start(|directory, request| {
+        if !is_last(request) {
+            return;
+        }
+        let before = BEFORE.lock().ok().and_then(|mut before| before.take());
+        if let Some(address) = before {
             focus(&directory, &format!("address:{address}"));
         }
     });

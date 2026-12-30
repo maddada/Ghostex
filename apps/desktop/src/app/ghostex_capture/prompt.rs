@@ -177,6 +177,8 @@ impl GhostexGpuiApp {
                 Default::default();
             let slot_in = slot.clone();
             let (bounds, display_id) = crate::app::window::popup_frame::place_global(frame, cx);
+            #[cfg(target_os = "linux")]
+            let in_use = crate::linux_hyprland::usable_areas::workspace_in_use();
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -221,6 +223,10 @@ impl GhostexGpuiApp {
             };
             let found = handle
                 .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    if let Some(in_use) = in_use {
+                        crate::app::window::screen_points::return_to(window, frame, in_use);
+                    }
                     let native = crate::app::helpers::cef_parent_native_view(window)
                         .ok()
                         .map(|view| view as usize);

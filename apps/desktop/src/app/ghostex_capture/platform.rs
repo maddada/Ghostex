@@ -14,6 +14,10 @@ use gpui::{Bounds, Pixels, Point, point, px};
 /// A native window reference: the NSView on macOS, the HWND on Windows, the X11 window id on Linux.
 pub(crate) type NativeWindow = usize;
 
+/// What the windows of an area picture are called, with the screen's number after it.
+#[cfg(target_os = "linux")]
+pub(crate) const AREA_TITLE: &str = "Ghostex Capture, screen ";
+
 /// The app the user was in before Ghostex Capture was used, to capture as "current app".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrontmostApp {
@@ -252,6 +256,19 @@ pub(crate) fn give_keyboard_back(native: NativeWindow) {
     }
 }
 
+/// The window that has X11's keyboard, for `return_keyboard`: 0 with a Wayland app in front.
+#[cfg(target_os = "linux")]
+pub(crate) fn keyboard_owner() -> Option<NativeWindow> {
+    x11::keyboard_owner()
+}
+
+/// Gives the keyboard back to the window that had it before `native`, unless it is elsewhere now.
+#[cfg(target_os = "linux")]
+pub(crate) fn return_keyboard(native: NativeWindow, before: NativeWindow) {
+    x11::return_keyboard(native, before);
+    crate::linux_hyprland::keyboard::give_back_after_area();
+}
+
 /// Puts a prepared window over the ones `cover_screen` laid on the screens. On macOS its level does
 /// that (`Piece` in hey_ghostex/floating.rs).
 pub(crate) fn raise_window(native: NativeWindow) {
@@ -353,7 +370,11 @@ pub(crate) fn window_frame(native: NativeWindow) -> Option<Bounds<Pixels>> {
             )
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        x11::window_frame(native)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = native;
         None
@@ -1004,6 +1025,61 @@ mod x11 {
                 connection.set_input_focus(InputFocus::PARENT, native as u32, x11rb::CURRENT_TIME);
         }
         let _ = connection.flush();
+    }
+
+    /// Only on Hyprland, where a window has no shadow of its own around it.
+    ///
+    /// CDXC:GhostexCapture 2026-12-30 WHY:
+    /// A window can't be asked by GPUI while it handles a key, and Escape is how the prompt box and the picture editor are closed. So where they were left was never kept, and they came back on the main window's monitor.
+    pub(super) fn window_frame(native: usize) -> Option<Bounds<Pixels>> {
+        if !crate::linux_hyprland::running_on_hyprland() {
+            return None;
+        }
+        let (connection, root) = connection()?;
+        let window = native as u32;
+        let size = connection.get_geometry(window).ok()?;
+        let corner = connection
+            .translate_coordinates(window, *root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let size = size.reply().ok()?;
+        let pixels = crate::app::window::screen_points::pixels_in_a_point();
+        let ours = |length: f32| px(length / pixels);
+        Some(Bounds::new(
+            point(ours(corner.dst_x.into()), ours(corner.dst_y.into())),
+            gpui::size(ours(size.width.into()), ours(size.height.into())),
+        ))
+    }
+
+    pub(super) fn keyboard_owner() -> Option<usize> {
+        let (connection, _) = connection()?;
+        Some(connection.get_input_focus().ok()?.reply().ok()?.focus as usize)
+    }
+
+    /// GPUI types into a small window inside its own, so `native` has the keyboard through that too.
+    pub(super) fn return_keyboard(native: usize, before: usize) {
+        let Some((connection, _)) = connection() else {
+            return;
+        };
+        let Some(owner) = keyboard_owner().map(|owner| owner as u32) else {
+            return;
+        };
+        let inside = || {
+            let tree = connection.query_tree(owner).ok()?.reply().ok()?;
+            (tree.parent == native as u32).then_some(())
+        };
+        if owner == native as u32 || inside().is_some() {
+            let give = |to: u32| {
+                connection
+                    .set_input_focus(InputFocus::PARENT, to, x11rb::CURRENT_TIME)
+                    .is_ok_and(|given| given.check().is_ok())
+            };
+            // That window may have closed meanwhile.
+            if !give(before as u32) {
+                give(x11rb::NONE);
+            }
+        }
     }
 
     /// Only when `native` has it: the user may be somewhere else by now.
