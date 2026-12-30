@@ -9,7 +9,7 @@
 //! 2026-12-30 it is no line above the chat box but a pill floating over the transcript's end; the
 //! user's words are on the desktop file.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/saved_copy_line.rs,
-//! apps/mobile/app/src/chat/components/SavedCopyLine.tsx.
+//! apps/mobile/app/src/chat/native/composer/SavedCopyLine.tsx.
 
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
