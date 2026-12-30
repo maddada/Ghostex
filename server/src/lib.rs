@@ -164,6 +164,7 @@ pub mod project_git_state;
 pub mod project_icon;
 pub(crate) mod project_views;
 pub mod protocol;
+pub(crate) mod phone_net_log;
 pub(crate) mod push;
 pub(crate) mod read_on;
 pub mod remote_access;

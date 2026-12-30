@@ -1,0 +1,445 @@
+//! Turns the stored timings into what `ghostex phone-log` prints: one waterfall per connection, and
+//! the usual and the slow times per step, route and network.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+/// What makes the phone connect or open something: each one begins a waterfall.
+const TRIGGERS: &[&str] = &[
+    "app.start",
+    "app.resume",
+    "app.front",
+    "net.changed",
+    "drop.detected",
+    "chat.open",
+];
+/// Coming back to the front and a new network arrive as several records of one moment.
+const SAME_MOMENT_MS: f64 = 1_500.0;
+/// What the person waits for, in the order they matter.
+const GOALS: &[&str] = &["chat.live", "list.fresh", "chat.painted", "list.painted"];
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Step {
+    pub(crate) name: String,
+    /// After the waterfall's start.
+    pub(crate) start_ms: f64,
+    /// `None`: it never ended.
+    pub(crate) ms: Option<f64>,
+    pub(crate) outcome: Option<String>,
+    /// Timed by this computer.
+    pub(crate) computer: bool,
+    /// Happened at one moment.
+    pub(crate) moment: bool,
+    pub(crate) attrs: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Connection {
+    pub(crate) phone: String,
+    pub(crate) run: String,
+    /// On this computer's clock.
+    pub(crate) at: i64,
+    pub(crate) trigger: String,
+    pub(crate) network: String,
+    pub(crate) route: String,
+    /// Until the first of what the person waited for, and which that was.
+    pub(crate) ready_ms: Option<f64>,
+    pub(crate) ready: Option<String>,
+    pub(crate) steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Usual {
+    pub(crate) step: String,
+    pub(crate) route: String,
+    pub(crate) network: String,
+    pub(crate) count: usize,
+    pub(crate) failed: usize,
+    pub(crate) median_ms: f64,
+    /// 95 of 100 were quicker.
+    pub(crate) slow_ms: f64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Report {
+    pub(crate) phones: Vec<Value>,
+    pub(crate) connections: Vec<Connection>,
+    pub(crate) usual: Vec<Usual>,
+    pub(crate) drops: Vec<Value>,
+}
+
+struct Run {
+    phone: String,
+    context: Value,
+    /// This computer's clock minus the phone's.
+    offset_ms: Option<f64>,
+    records: BTreeMap<u64, Value>,
+}
+
+/// Everything stored since `since_ms` (this computer's clock), oldest first.
+pub(crate) fn report(entries: &[Value], phone: Option<&str>, since_ms: Option<u64>) -> Report {
+    let mut runs: BTreeMap<(String, String), Run> = BTreeMap::new();
+    // By phone and the id the phone gave the socket.
+    let mut ours: HashMap<(String, String), Vec<&Value>> = HashMap::new();
+    for entry in entries {
+        let Some(device) = entry["device"].as_str() else {
+            continue;
+        };
+        if phone.is_some_and(|wanted| !device.starts_with(wanted)) {
+            continue;
+        }
+        if let Some(link) = entry["server"]["link"].as_str() {
+            let key = (device.to_string(), link.to_string());
+            ours.entry(key).or_default().push(entry);
+            continue;
+        }
+        let Some(id) = entry["run"]["id"].as_str() else {
+            continue;
+        };
+        let run = runs
+            .entry((id.to_string(), device.to_string()))
+            .or_insert_with(|| Run {
+                phone: device.to_string(),
+                context: entry["run"].clone(),
+                offset_ms: None,
+                records: BTreeMap::new(),
+            });
+        if let Some(offset) = entry["clock"]["offsetMs"].as_f64() {
+            run.offset_ms = Some(offset);
+        }
+        for record in entry["records"].as_array().into_iter().flatten() {
+            if let Some(seq) = record["seq"].as_u64() {
+                run.records.insert(seq, record.clone());
+            }
+        }
+    }
+    let mut report = Report::default();
+    for ((id, _), run) in &runs {
+        let mut found = connections(id, run, &ours);
+        found.retain(|one| since_ms.is_none_or(|since| one.at >= since as i64));
+        if found.is_empty() {
+            continue;
+        }
+        let mut about = run.context.clone();
+        about["phone"] = Value::from(run.phone.clone());
+        about["clockOffsetMs"] = json!(run.offset_ms);
+        report.phones.push(about);
+        report.connections.append(&mut found);
+    }
+    report.connections.sort_by_key(|one| one.at);
+    report.usual = usual(&report.connections);
+    report.drops = drops(&report.connections);
+    report
+}
+
+fn connections(
+    id: &str,
+    run: &Run,
+    ours: &HashMap<(String, String), Vec<&Value>>,
+) -> Vec<Connection> {
+    let offset = run.offset_ms.unwrap_or(0.0);
+    // Ends by span; a step the native side timed is recorded after ones that began later, so the
+    // order is the clock's and not the records'.
+    let mut ends: HashMap<u64, &Value> = HashMap::new();
+    let mut begun: Vec<&Value> = vec![];
+    for record in run.records.values() {
+        match (record["kind"].as_str(), record["span"].as_u64()) {
+            (Some("end"), Some(span)) => {
+                ends.insert(span, record);
+            }
+            _ => begun.push(record),
+        }
+    }
+    let mono = |record: &Value| record["mono"].as_f64().unwrap_or_default();
+    begun.sort_by(|a, b| mono(a).total_cmp(&mono(b)));
+
+    let mut found: Vec<Connection> = vec![];
+    // The current waterfall's start, and until when a dial of it runs.
+    let mut from = 0.0;
+    let mut dialling_until = f64::MIN;
+    let mut network = "unknown".to_string();
+    let mut route = "unknown".to_string();
+    for record in begun {
+        let (Some(name), at) = (record["name"].as_str(), mono(record)) else {
+            continue;
+        };
+        let end = record["span"].as_u64().and_then(|span| ends.get(&span));
+        let mut attrs = record["attrs"].as_object().cloned().unwrap_or_default();
+        if let Some(more) = end.and_then(|end| end["attrs"].as_object()) {
+            attrs.extend(more.clone());
+        }
+        if name == "net.kind" {
+            network = network_name(&attrs);
+            if let Some(one) = found.last_mut().filter(|_| at - from < SAME_MOMENT_MS) {
+                one.network = network.clone();
+            }
+            continue;
+        }
+        let joins = match name {
+            // Opened while the phone is still connecting: that is what it waits for.
+            "chat.open" => at < dialling_until,
+            _ => found.last().is_some_and(|one| {
+                at - from < SAME_MOMENT_MS
+                    && one
+                        .steps
+                        .iter()
+                        .all(|step| TRIGGERS.contains(&step.name.as_str()))
+            }),
+        };
+        if found.is_empty() || (TRIGGERS.contains(&name) && !joins) {
+            from = at;
+            dialling_until = f64::MIN;
+            found.push(Connection {
+                phone: run.phone.clone(),
+                run: id.to_string(),
+                at: (record["at"].as_f64().unwrap_or_default() + offset) as i64,
+                trigger: name.to_string(),
+                network: network.clone(),
+                route: route.clone(),
+                ready_ms: None,
+                ready: None,
+                steps: vec![],
+            });
+        }
+        let Some(one) = found.last_mut() else {
+            continue;
+        };
+        let ms = end.map(|end| end["ms"].as_f64().unwrap_or_else(|| mono(end) - at));
+        if name.starts_with("dial.") {
+            dialling_until = dialling_until.max(ms.map_or(f64::MAX, |ms| at + ms));
+            if end.is_some_and(|end| end["outcome"] == "ok") {
+                let named = attrs.get("route").and_then(Value::as_str);
+                if let Some(taken) = named.or(match name {
+                    "dial.tailscale" => Some("tailscale"),
+                    "dial.easyConnect" => Some("easyConnect"),
+                    _ => None,
+                }) {
+                    route = taken.to_string();
+                    one.route = route.clone();
+                }
+            }
+        }
+        if name == "link.id" {
+            let link = attrs
+                .get("link")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            // This computer's clock to the phone's monotonic one.
+            let shift = at - (record["at"].as_f64().unwrap_or_default() + offset);
+            for entry in ours
+                .get(&(run.phone.clone(), link.to_string()))
+                .into_iter()
+                .flatten()
+            {
+                let server = &entry["server"];
+                let ms = server["ms"].as_f64().unwrap_or_default();
+                let mut attrs = server["attrs"].as_object().cloned().unwrap_or_default();
+                attrs.insert("stream".to_string(), server["stream"].clone());
+                one.steps.push(Step {
+                    name: server["name"].as_str().unwrap_or_default().to_string(),
+                    start_ms: entry["at"].as_f64().unwrap_or_default() + shift - ms - from,
+                    ms: Some(ms),
+                    outcome: Some("ok".to_string()),
+                    computer: true,
+                    moment: false,
+                    attrs,
+                });
+            }
+            continue;
+        }
+        one.steps.push(Step {
+            name: name.to_string(),
+            start_ms: at - from,
+            ms,
+            outcome: end
+                .and_then(|end| end["outcome"].as_str())
+                .map(str::to_string),
+            computer: false,
+            moment: record["kind"] == "event",
+            attrs,
+        });
+    }
+    // A trigger nothing followed says nothing about a connection.
+    found.retain(|one| one.trigger == "drop.detected" || one.steps.iter().any(|step| !step.moment));
+    for one in &mut found {
+        one.steps.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
+        let reached = GOALS.iter().find_map(|goal| {
+            let step = one.steps.iter().find(|step| {
+                step.name == *goal && (step.moment || step.outcome.as_deref() == Some("ok"))
+            })?;
+            Some((step.start_ms + step.ms.unwrap_or(0.0), goal.to_string()))
+        });
+        if let Some((ms, goal)) = reached {
+            one.ready_ms = Some(ms);
+            one.ready = Some(goal);
+        }
+    }
+    found
+}
+
+fn network_name(attrs: &Map<String, Value>) -> String {
+    let kind = attrs
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    if attrs.get("vpn").and_then(Value::as_bool) == Some(true) {
+        format!("{kind}+vpn")
+    } else {
+        kind.to_string()
+    }
+}
+
+/// The value `share` of the way through the sorted `values` (0.5 is the median).
+fn at_share(values: &[f64], share: f64) -> f64 {
+    let index = (values.len() as f64 * share).ceil() as usize;
+    values[index.clamp(1, values.len()) - 1]
+}
+
+fn usual(connections: &[Connection]) -> Vec<Usual> {
+    let mut times: BTreeMap<(String, String, String), (Vec<f64>, usize)> = BTreeMap::new();
+    for one in connections {
+        let mut add = |step: String, ms: f64, failed: bool| {
+            let held = times
+                .entry((step, one.route.clone(), one.network.clone()))
+                .or_default();
+            if failed {
+                held.1 += 1;
+            } else {
+                held.0.push(ms);
+            }
+        };
+        if let (Some(ms), Some(ready)) = (one.ready_ms, &one.ready) {
+            add(format!("{} -> {ready}", one.trigger), ms, false);
+        }
+        for step in one.steps.iter().filter(|step| !step.moment) {
+            if let Some(ms) = step.ms {
+                let failed = step.outcome.as_deref() != Some("ok");
+                // A dial called off because another won did not fail.
+                if step.outcome.as_deref() != Some("cancelled") {
+                    add(step.name.clone(), ms, failed);
+                }
+            }
+        }
+    }
+    let mut usual: Vec<Usual> = times
+        .into_iter()
+        .map(|((step, route, network), (mut ms, failed))| {
+            ms.sort_by(f64::total_cmp);
+            let share = |share| {
+                if ms.is_empty() {
+                    0.0
+                } else {
+                    at_share(&ms, share)
+                }
+            };
+            Usual {
+                step,
+                route,
+                network,
+                count: ms.len(),
+                failed,
+                median_ms: share(0.5),
+                slow_ms: share(0.95),
+            }
+        })
+        .collect();
+    usual.sort_by(|a, b| b.median_ms.total_cmp(&a.median_ms));
+    usual
+}
+
+fn drops(connections: &[Connection]) -> Vec<Value> {
+    connections
+        .iter()
+        .flat_map(|one| {
+            one.steps
+                .iter()
+                .filter(|step| step.name == "drop.detected")
+                .map(move |step| {
+                    json!({
+                        "at": one.at + step.start_ms as i64, "phone": one.phone,
+                        "network": one.network, "route": one.route,
+                        "attrs": step.attrs, "backMs": one.ready_ms, "back": one.ready,
+                    })
+                })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(seq: u64, span: u64, name: &str, from: f64, ms: f64, attrs: Value) -> [Value; 2] {
+        [
+            json!({ "seq": seq, "kind": "start", "name": name, "span": span, "at": 1_000.0 + from, "mono": from }),
+            json!({
+                "seq": seq + 1, "kind": "end", "name": name, "span": span, "at": 1_000.0 + from + ms,
+                "mono": from + ms, "ms": ms, "outcome": "ok", "attrs": attrs,
+            }),
+        ]
+    }
+
+    fn event(seq: u64, name: &str, at: f64, attrs: Value) -> Value {
+        json!({ "seq": seq, "kind": "event", "name": name, "at": 1_000.0 + at, "mono": at, "attrs": attrs })
+    }
+
+    #[test]
+    fn a_connection_holds_the_phone_s_and_the_computer_s_steps_on_one_clock() {
+        let mut records = vec![
+            event(1, "app.start", 0.0, json!({})),
+            event(2, "net.kind", 5.0, json!({ "kind": "cellular" })),
+            event(20, "link.id", 900.0, json!({ "link": "abc" })),
+            event(30, "chat.live", 1_500.0, json!({})),
+        ];
+        records.extend(step(3, 1, "dial.easyConnect", 10.0, 800.0, json!({})));
+        let entries = [
+            json!({ "at": 1, "device": "p", "run": { "id": "r" }, "clock": { "offsetMs": 5_000 }, "records": records }),
+            // Sent on the computer at the phone's 1,000: 50 ms after the socket was asked for.
+            json!({ "at": 7_000, "device": "p", "server": { "link": "abc", "name": "server.signIn", "ms": 50 } }),
+        ];
+        let report = report(&entries, None, None);
+        assert_eq!(report.connections.len(), 1);
+        let one = &report.connections[0];
+        assert_eq!((one.trigger.as_str(), one.at), ("app.start", 6_000));
+        assert_eq!(
+            (one.network.as_str(), one.route.as_str()),
+            ("cellular", "easyConnect")
+        );
+        assert_eq!(
+            (one.ready_ms, one.ready.as_deref()),
+            (Some(1_500.0), Some("chat.live"))
+        );
+        let ours = one.steps.iter().find(|step| step.computer).unwrap();
+        assert_eq!(
+            (ours.name.as_str(), ours.start_ms),
+            ("server.signIn", 950.0)
+        );
+    }
+
+    #[test]
+    fn a_chat_opened_while_connecting_belongs_to_that_connection() {
+        let mut records = vec![
+            event(1, "app.start", 0.0, json!({})),
+            event(5, "chat.open", 400.0, json!({})),
+            event(9, "chat.open", 9_000.0, json!({})),
+        ];
+        records.extend(step(2, 1, "dial.tailscale", 10.0, 800.0, json!({})));
+        records.extend(step(11, 2, "chat.live", 9_000.0, 90.0, json!({})));
+        let entries = [json!({ "at": 1, "device": "p", "run": { "id": "r" }, "records": records })];
+        let report = report(&entries, None, None);
+        let triggers: Vec<_> = report
+            .connections
+            .iter()
+            .map(|one| one.trigger.as_str())
+            .collect();
+        assert_eq!(triggers, ["app.start", "chat.open"]);
+        assert_eq!(report.connections[1].route, "tailscale");
+        assert_eq!(report.connections[1].ready_ms, Some(90.0));
+    }
+}
