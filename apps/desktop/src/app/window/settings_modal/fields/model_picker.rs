@@ -1411,7 +1411,7 @@ impl ModelPickerField {
             SharedString::from(format!("{}-effort", self.config.id)),
             steps,
             current,
-            "Default",
+            ghostex_i18n::tr("Default"),
             &picker.effort_drag,
             EffortLook {
                 text: tones.text,

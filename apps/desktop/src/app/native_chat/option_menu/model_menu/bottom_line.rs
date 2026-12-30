@@ -109,8 +109,7 @@ impl ChatOptionMenuPanel {
             .and_then(|choices| choices.iter().position(|choice| choice["selected"] == true));
         let none = effort["valueLabel"]
             .as_str()
-            .unwrap_or("Default")
-            .to_owned();
+            .map_or_else(|| tr("Default").to_owned(), str::to_owned);
         let values: Vec<String> = steps.iter().map(|step| step.value.clone()).collect();
         let panel = cx.weak_entity();
         let slider = effort_slider(
