@@ -41,6 +41,9 @@ pub const SHOW_ONLY_TAGGED_LABEL: &str = "Show only tagged";
 /// The menu's Commands row, which opens Quick Access on its Commands tab; the host adds the
 /// hotkey's current binding as the row's hint.
 pub const COMMANDS_ACTION: &str = "commands";
+/// New Space, while there is none: the desktop makes it in the sidebar's own place
+/// (apps/desktop/src/app/native_sidebar/space_start/).
+pub const NEW_SPACE_ACTION: &str = "newSpace";
 /// Opens the Import Chats window (CDXC:ChatImport).
 pub const IMPORT_CHATS_ACTION: &str = "importChats";
 
@@ -400,6 +403,9 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         let (label, icon) = crate::fold_all::fold_all_look(any_expanded);
         more.push(intent(label, icon, TOGGLE_PROJECTS_ACTION));
     }
+    if input.host.new_space_offered && is_local {
+        more.push(intent("New Space", "stack", NEW_SPACE_ACTION));
+    }
     if !is_local && !lanes {
         more.push(intent("Edit Machine", "pencil", "editMachine"));
     }
@@ -674,6 +680,19 @@ mod tests {
         // The tag rows are one submenu at the end (CDXC:Sidebar 2026-12-05 above).
         assert_eq!(sort[12], SHOW_ONLY_TAGGED_LABEL);
         assert_eq!(sort.len(), 13, "the tag rows are in the submenu: {sort:?}");
+    }
+
+    #[test]
+    fn the_menu_offers_a_space_only_while_there_is_none() {
+        let settings = SidebarSettings::default();
+        let (without, _) = page(&settings, &MenuHost::default());
+        assert!(!without.iter().any(|label| label == "New Space"));
+        let host = MenuHost {
+            new_space_offered: true,
+            ..MenuHost::default()
+        };
+        let (with, _) = page(&settings, &host);
+        assert!(with.iter().any(|label| label == "New Space"));
     }
 
     #[test]
