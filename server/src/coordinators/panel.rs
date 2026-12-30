@@ -1282,14 +1282,19 @@ fn open_subworker_rows(
 
 /// A Claude cloud subworker's question goes to its worker with its words
 /// (claude_cloud/subworker.rs), and the worker asks the user when it can't answer: no ping of its own.
+/// It has no card on this computer, so its waiting reads as an approval (`thread_needs_user_approval`)
+/// though there is nothing to approve here. A secret or a sign-in stays the user's.
 fn leave_cloud_question_to_worker(row: &mut Value) {
     if row["agent"] == crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID
         && row["state"] == "waiting"
-        && row["needsApproval"] != true
-        && matches!(row["waitKind"].as_str(), None | Some("other"))
+        && !matches!(row["waitKind"].as_str(), Some("secret" | "signIn"))
     {
         row["waitKind"] = json!("question");
+        row["waitSummary"] = json!("Waiting for an answer");
         row["waitNeedsUser"] = json!(false);
+        if let Some(row) = row.as_object_mut() {
+            row.remove("needsApproval");
+        }
     }
 }
 
@@ -2514,25 +2519,53 @@ mod tests {
         assert!(working.get("preview").is_none());
     }
 
-    /// Otherwise a question the worker is already answering also pings the user, and a sign-in or
-    /// approval only the user can give must still reach them.
+    /// Otherwise a question the worker is already answering also pings the user, and a sign-in only
+    /// the user can do must still reach them.
     #[test]
     fn a_cloud_subworkers_question_is_no_ping() {
-        let needs_user = |mut row: Value| {
+        let now = chrono::Utc::now();
+        let link = crate::agents::lead_links::LeadLink {
+            project_id: "P1".into(),
+            session_id: "G2".into(),
+            lead_project_id: "P1".into(),
+            lead_session_id: "G1".into(),
+            owed_since: None,
+            observed_working: false,
+            reported_at: None,
+            reported_prompt_key: None,
+            reported_quiet_since: None,
+            created_at: now.to_rfc3339(),
+            reported_owed_since: None,
+            reported_reply_at: None,
+            report_marker: None,
+        };
+        let waiting_row = |agent: &str| {
+            let session = json!({
+                "projectId": "P1",
+                "sessionId": "G2",
+                "agentId": agent,
+                "lifecycleState": "running",
+                "runtimeSettings": { "agentActivity": {
+                    "activity": "attention", "hasSeenWorking": true, "isAcknowledged": false,
+                    "lastChangedAt": now.to_rfc3339(),
+                } },
+            });
+            let mut row = build_lead_row("S1", &link, Some(&session), &now.to_rfc3339(), now);
+            assert_eq!(row["state"], "waiting");
             leave_cloud_question_to_worker(&mut row);
-            super::super::work::thread_wait_needs_user(&row)
+            row
         };
         let cloud = crate::claude_cloud::CLAUDE_CLOUD_AGENT_ID;
-        assert!(!needs_user(json!({ "agent": cloud, "state": "waiting" })));
-        assert!(!needs_user(
-            json!({ "agent": cloud, "state": "waiting", "waitKind": "other", "waitNeedsUser": true })
-        ));
-        assert!(needs_user(
-            json!({ "agent": cloud, "state": "waiting", "waitKind": "signIn", "waitNeedsUser": true })
-        ));
-        assert!(needs_user(
-            json!({ "agent": cloud, "state": "waiting", "needsApproval": true })
-        ));
-        assert!(needs_user(json!({ "agent": "claude", "state": "waiting" })));
+        assert!(!super::super::work::thread_wait_needs_user(&waiting_row(
+            cloud
+        )));
+        assert!(super::super::work::thread_wait_needs_user(&waiting_row(
+            "claude"
+        )));
+        let mut sign_in = json!({
+            "agent": cloud, "state": "waiting", "waitKind": "signIn", "waitNeedsUser": true
+        });
+        leave_cloud_question_to_worker(&mut sign_in);
+        assert!(super::super::work::thread_wait_needs_user(&sign_in));
     }
 }
