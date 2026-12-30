@@ -10,7 +10,7 @@ use ghostex_gx_protocol::year_sign_in::{
     YearAccount, YearAccountState, YearCheck, YearComputer, YearReach, YearSignInResult, YearUse,
     YearUseState,
 };
-use gpui::{App, AppContext as _, Context};
+use gpui::{App, Context};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

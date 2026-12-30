@@ -11,7 +11,7 @@ use super::super::fields::primary_line::remember_followed_settings;
 use super::super::fields::{
     ButtonVariant, FieldStates, ListItemStatus, Off, RowSpec, SettingsPage, Wait, keep_answer,
     last_answer, reset_key, setting_row, settings_button, settings_list_item, settings_section,
-    short_id, static_note, switch_control, toggle_field_with,
+    short_id, static_note, switch_control, toggle_field_with, tooltip_text,
 };
 use super::super::fields::{ComputerDropdownLook, ComputerOption, computer_dropdown};
 use super::super::model::SettingsTabId;
@@ -21,8 +21,9 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, store_gxserver_rpc};
 use ghostex_gx_core::settings_sync::{EVERYTHING_ELSE_CATEGORY, SYNC_CATEGORIES};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -650,12 +651,30 @@ impl Render for SyncTab {
             |page: &mut Self, _window, cx| page.reload(cx),
             cx,
         );
+        let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
+        // With the lists on the page already, an error stands in the free room beside Refresh: it
+        // comes late and mustn't move them.
+        let beside = (self.error.as_ref())
+            .filter(|_| self.status.is_some() && !unreachable)
+            .map(|error| {
+                let error = SharedString::from(crate::app::screenshot_mode::masked_string(
+                    ghostex_i18n::tr_sent(error),
+                ));
+                div()
+                    .id("sync-error")
+                    .truncate()
+                    .text_size(px(14.0))
+                    .text_color(Hsla::from(p.destructive))
+                    .tooltip(tooltip_text(error.clone()))
+                    .child(error)
+            });
+        let card = self.error.clone().filter(|_| beside.is_none());
         blocks.push(PageBlock::plain(
             h_flex()
                 .w_full()
                 .gap(px(12.0))
                 .items_center()
-                .child(div().flex_1())
+                .child(div().flex_1().min_w_0().children(beside))
                 .child(refresh),
         ));
         // What the page has, and in which order, depends on the first answer: nothing stands here
@@ -663,7 +682,6 @@ impl Render for SyncTab {
         if self.status.is_none() && self.error.is_none() && !search.tab.is_searching {
             return settings_page(&self.store, SettingsTabId::Sync, &p, blocks, cx);
         }
-        let unreachable = self.error.as_deref().is_some_and(is_service_unreachable);
         if unreachable {
             blocks.push(PageBlock::plain(service_unreachable_state(
                 &p,
@@ -671,7 +689,7 @@ impl Render for SyncTab {
                 |page: &mut Self, _window, cx| page.reload(cx),
                 cx,
             )));
-        } else if let Some(error) = self.error.clone() {
+        } else if let Some(error) = card {
             blocks.push(PageBlock::plain(static_note(
                 &p,
                 ghostex_i18n::tr_sent(&error),

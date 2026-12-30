@@ -1747,6 +1747,10 @@ impl IntegrationsTab {
             for (anchor, element) in self.remote_sections(p, cx) {
                 blocks.push(PageBlock::section(anchor, element));
             }
+            // What stands above Tools comes with both answers, so it waits for them.
+            if self.managed.reading() || self.remote.unread() {
+                return;
+            }
             blocks.extend(
                 self.managed_tools_section(p, cx)
                     .map(|element| PageBlock::section("managedTools", element)),
