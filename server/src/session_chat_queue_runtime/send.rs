@@ -1480,6 +1480,7 @@ async fn send_session_chat_message_to_agent(
             );
         }
         schedule_session_chat_option_redetect(state, project_id, session_id, Some("opencode"));
+        settle_wake_recovery_after_send(state, project_id, session_id, source).await;
         return Ok(text.len());
     }
     // The terminal, the delivery watchdog and the local-command archive see what the agent is
@@ -1750,28 +1751,13 @@ async fn send_session_chat_message_to_agent(
                         draft_before_send.as_ref(),
                     );
                 }
-                if source == SessionChatMessageSource::Composer {
-                    crate::session_chat_send_failure::clear_send_failure(
-                        state,
-                        &target.project_id,
-                        &target.session_id,
-                    );
-                }
-                {
-                    let (recover_state, pid, sid) = (
-                        state.clone(),
-                        target.project_id.clone(),
-                        target.session_id.clone(),
-                    );
-                    let _ = tokio::task::spawn_blocking(move || {
-                        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
-                            &recover_state,
-                            &pid,
-                            &sid,
-                        );
-                    })
-                    .await;
-                }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
                 Ok(text.len())
             }
             Err(error) => Err(error),
@@ -1797,6 +1783,13 @@ async fn send_session_chat_message_to_agent(
                 if let Some(prompt_source) = prompt_source_for_message_source(source) {
                     crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -1824,6 +1817,13 @@ async fn send_session_chat_message_to_agent(
                 if let Some(prompt_source) = prompt_source_for_message_source(source) {
                     crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -2674,6 +2674,30 @@ pub(super) fn prompt_source_for_message_source(
         | SessionChatMessageSource::ManualQueue => Some("queue"),
         SessionChatMessageSource::GhostexNote => None,
     }
+}
+
+async fn settle_wake_recovery_after_send(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    source: SessionChatMessageSource,
+) {
+    if source == SessionChatMessageSource::Composer {
+        crate::session_chat_send_failure::clear_send_failure(state, project_id, session_id);
+    }
+    let (recover_state, pid, sid) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+            &recover_state,
+            &pid,
+            &sid,
+        );
+    })
+    .await;
 }
 
 fn combine_still_wanted(

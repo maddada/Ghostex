@@ -19,9 +19,9 @@
 //!   transcript, older than `STARTUP_SEND_WAKE_MAX_AGE_HOURS`, a stale quiet report, from a
 //!   resolved/closed/deleted thread, or a delivery notice whose target prompt is no longer failed)
 //!   are dropped cleanly instead of staying stranded at the bottom of the chat.
-//! - Real user messages and non-automatic agent messages are NEVER dropped (unless already recorded
-//!   in the session's transcript); if too old to auto-requeue (> 24 h), they stay for manual Retry
-//!   or Remove, and manual Retry refreshes their wake window.
+//! - Real user messages and non-automatic agent messages are NEVER dropped automatically; if
+//!   recent (< 24 h) and wake-failed they are requeued (capped per prompt), and if older (> 24 h)
+//!   they stay for manual Retry or Remove (and manual Retry refreshes their wake window).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -183,15 +183,20 @@ pub(crate) fn recover_wake_failed_prompts_on_session_ready_with_db(
             session_id,
             prompt_id,
         );
-        crate::session_chat_send_failure::clear_send_failure_for_prompt(
-            state, project_id, session_id, prompt_id,
-        );
     }
-    for prompt_id in &outcome.dropped {
-        crate::session_chat_send_failure::clear_send_failure_for_prompt(
-            state, project_id, session_id, prompt_id,
-        );
-    }
+    let settled_ids: Vec<String> = outcome
+        .requeued
+        .iter()
+        .chain(outcome.dropped.iter())
+        .cloned()
+        .collect();
+    crate::session_chat_send_failure::clear_send_failure_for_prompts_with_db(
+        state,
+        db,
+        project_id,
+        session_id,
+        &settled_ids,
+    );
     crate::session_chat_send_diagnostics::record_send_recovery(
         state,
         "sessionChatWakeRecoveredPrompts",
@@ -287,7 +292,20 @@ fn decide_row_action(
     cutoff: DateTime<Utc>,
     now_iso: &str,
 ) -> RowAction {
-    // If the session's transcript already recorded this message, drop the failed row.
+    let young_enough =
+        DateTime::parse_from_rfc3339(&prompt.created_at).is_ok_and(|created| created >= cutoff);
+
+    if !is_automatic_ghostex_report_or_notice(&prompt.text) {
+        // Real user messages and direct agent messages are NEVER dropped automatically — not even
+        // by a transcript substring check, which can false-match short prompts like "fix it".
+        return if wake_failed && young_enough {
+            RowAction::Requeue
+        } else {
+            RowAction::KeepFailed
+        };
+    }
+
+    // If the session's transcript already recorded this automatic report or notice, drop it.
     if let (Some(session), Ok(created)) =
         (session, DateTime::parse_from_rfc3339(&prompt.created_at))
     {
@@ -302,18 +320,6 @@ fn decide_row_action(
         {
             return RowAction::Drop;
         }
-    }
-
-    let young_enough =
-        DateTime::parse_from_rfc3339(&prompt.created_at).is_ok_and(|created| created >= cutoff);
-
-    if !is_automatic_ghostex_report_or_notice(&prompt.text) {
-        // Real user messages and direct agent messages are never dropped automatically.
-        return if wake_failed && young_enough {
-            RowAction::Requeue
-        } else {
-            RowAction::KeepFailed
-        };
     }
 
     // Automatic Ghostex delivery notice (`<ghostex-delivery-notice>` or legacy).
@@ -816,5 +822,60 @@ mod tests {
                 .queue
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn short_user_message_is_never_dropped_on_transcript_substring_match() {
+        let env = test_env();
+        let now = Utc::now();
+        let old = (now - Duration::hours(30)).to_rfc3339();
+        let later = (now - Duration::hours(1)).to_rfc3339();
+        let transcript = env._dir.path().join("claude-transcript.jsonl");
+        std::fs::write(
+            &transcript,
+            format!(
+                "{}\n",
+                json!({
+                    "type": "user",
+                    "timestamp": later,
+                    "message": { "role": "user", "content": "please fix it in bar.rs" }
+                })
+            ),
+        )
+        .unwrap();
+        env.db
+            .execute(
+                "UPDATE sessions SET agentId = 'claude', runtimeSettingsJson = json_set(COALESCE(runtimeSettingsJson, '{}'), '$.agentSessionPath', ?3, '$.agentName', 'claude') WHERE projectId = ?1 AND sessionId = ?2",
+                rusqlite::params![
+                    env.project_id,
+                    env.coord_id,
+                    transcript.to_string_lossy().as_ref()
+                ],
+            )
+            .unwrap();
+        insert_failed(
+            &env,
+            "Qrec_short_user",
+            &env.coord_id,
+            "fix it",
+            "The session could not be started after 5 tries: daemon failed",
+            &old,
+        );
+
+        let outcome = recover_wake_failed_prompts_in_db(
+            &env.db,
+            &env.paths,
+            "S1u",
+            &env.project_id,
+            &env.coord_id,
+            now,
+        );
+        assert!(outcome.dropped.is_empty(), "must never drop user prompt");
+        assert!(outcome.requeued.is_empty());
+        let snapshot =
+            read_session_chat_queue_snapshot_with(&env.db, &env.project_id, &env.coord_id);
+        assert_eq!(snapshot.queue.len(), 1);
+        assert_eq!(snapshot.queue[0].id, "Qrec_short_user");
+        assert_eq!(snapshot.queue[0].state, "failed");
     }
 }

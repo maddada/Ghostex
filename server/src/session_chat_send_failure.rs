@@ -677,36 +677,61 @@ fn publish(state: &AppState, project_id: &str, session_id: &str) {
     )();
 }
 
-/// Clears the session's send-failure card, red dot and notification when `prompt_id` matches the
-/// stored failure record (or when no `failed` row remains in the session's queue).
+/// Clears the session's send-failure card, red dot and notification when any of `prompt_ids`
+/// matches the active failure record, or when the active failure record came from a queued prompt
+/// (non-empty `prompt_id`) and no `failed` row remains in the session's queue.
+///
+/// Leaves direct-send failures with an empty `prompt_id` untouched when an unrelated queue row is
+/// removed or retried.
 pub(crate) fn clear_send_failure_for_prompt(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     prompt_id: &str,
 ) {
-    let matches_card = registry()
+    let prompt_ids = [prompt_id.to_string()];
+    if let Ok(db) = open_gxserver_database(&state.paths) {
+        clear_send_failure_for_prompts_with_db(state, &db, project_id, session_id, &prompt_ids);
+    }
+}
+
+/// Same as [`clear_send_failure_for_prompt`], batched for multiple prompt IDs on a caller's DB
+/// connection.
+pub(crate) fn clear_send_failure_for_prompts_with_db(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_ids: &[String],
+) {
+    if prompt_ids.is_empty() {
+        return;
+    }
+    let active_prompt_id = registry()
         .lock()
         .ok()
         .and_then(|registry| {
             registry
                 .cards
                 .get(&card_key(project_id, session_id))
-                .map(|failure| failure.prompt_id == prompt_id)
+                .map(|failure| failure.prompt_id.clone())
         })
-        .unwrap_or(false);
-    let clear = matches_card
-        || open_gxserver_database(&state.paths).is_ok_and(|db| {
-            let stored_matches = DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .or_else(|| {
+            DomainRepository::new(db, state.metadata.server_id.as_str())
                 .get_session(project_id, session_id)
                 .ok()
                 .flatten()
                 .and_then(|session| session_send_failure(&session))
-                .is_some_and(|failure| failure.prompt_id == prompt_id);
-            stored_matches
-                || !crate::session_chat_queue::has_failed_prompts_in(&db, project_id, session_id)
+                .map(|failure| failure.prompt_id)
         });
-    if clear {
+    let Some(active_prompt_id) = active_prompt_id else {
+        return;
+    };
+    if active_prompt_id.is_empty() {
+        return;
+    }
+    let matches = prompt_ids.iter().any(|id| id == &active_prompt_id);
+    if matches || !crate::session_chat_queue::has_failed_prompts_in(db, project_id, session_id) {
         clear_send_failure(state, project_id, session_id);
     }
 }
