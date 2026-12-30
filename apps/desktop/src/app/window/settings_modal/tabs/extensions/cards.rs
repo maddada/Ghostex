@@ -81,13 +81,14 @@ pub(crate) fn grid_columns(width: f32) -> usize {
     if width <= 420.0 { 1 } else { 2 }
 }
 
-/// The width of the page column the grids fill: the page column, or less in a narrow window
-/// (the Settings body's 16px padding and gap around the dual navigation rail, and the page's 20px
-/// gutters).
 /// The Extensions page's cards (Built-in, Installed, Store, Sharing and the user's own views)
 /// stand one to a row (CDXC:Extensions 2026-11-11 in `grid_card`).
 pub(crate) const EXTENSION_LIST_COLUMNS: usize = 1;
 
+/// The width of the page column: what a page beside its group's list fills, or less in a narrow
+/// window (the Settings body's 16px padding and gap around the dual navigation rail, and the page's
+/// 20px gutters). Known before the page is drawn: one that measures itself starts from it, or its
+/// first picture is laid out for another width and the page jumps.
 pub(crate) fn page_column_width(window: &Window) -> f32 {
     let viewport = f32::from(window.viewport_size().width);
     let area = viewport

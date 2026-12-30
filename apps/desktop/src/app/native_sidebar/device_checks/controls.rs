@@ -162,7 +162,12 @@ impl GhostexGpuiApp {
                 cx.notify();
                 return page;
             }
-            self.request_device_checks(false, cx);
+            // What it has stays drawn; only what is too old is read again.
+            let known = !checks.reports.is_empty();
+            let mut answers = checks.reports.iter().filter_map(|(_, r)| r.as_ref().ok());
+            if !known || checks.stale || answers.any(expired_report) {
+                self.request_device_checks(known, cx);
+            }
         }
         let checks = &mut self.native_sidebar.checks;
         request.initial_tab = Some(page.unwrap_or(SettingsTabId::Remote));

@@ -36,6 +36,8 @@ pub(super) struct CopyState {
     done: Option<String>,
     can_undo: bool,
     error: Option<String>,
+    /// Which copy this is: an answer to an ended one doesn't count.
+    number: u64,
 }
 
 /// An older Ghostex answers 404 for the request: the copy needs a newer one on both computers.
@@ -49,7 +51,18 @@ fn worded(error: String) -> String {
 
 impl CoordinatorsTab {
     pub(super) fn reset_copy(&mut self) {
-        self.copy = CopyState::default();
+        self.copy = CopyState {
+            number: self.copy.number + 1,
+            ..CopyState::default()
+        };
+    }
+
+    /// The page is left: a copy still being read ends. One being applied goes on.
+    pub(super) fn leave_copy(&mut self) {
+        let reading = self.copy.preview.is_none() && self.copy.done.is_none();
+        if self.copy.busy && reading {
+            self.reset_copy();
+        }
     }
 
     fn copy_call(
@@ -62,6 +75,7 @@ impl CoordinatorsTab {
         self.copy.busy = true;
         self.copy.error = None;
         let edited = self.machine.clone();
+        let number = self.copy.number;
         let this = cx.weak_entity();
         store_machine_gxserver_rpc(
             &self.store.clone(),
@@ -71,7 +85,7 @@ impl CoordinatorsTab {
             TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    if page.machine != edited {
+                    if page.machine != edited || page.copy.number != number {
                         return;
                     }
                     page.copy.busy = false;
@@ -88,10 +102,8 @@ impl CoordinatorsTab {
 
     /// Reads what `from` has, then asks the edited computer what that would change.
     fn start_copy(&mut self, from: Option<String>, name: String, cx: &mut Context<Self>) {
-        self.copy = CopyState {
-            from: Some((from.clone(), name)),
-            ..CopyState::default()
-        };
+        self.reset_copy();
+        self.copy.from = Some((from.clone(), name));
         self.copy_call(
             from,
             json!({ "op": "source" }),
@@ -236,7 +248,7 @@ impl CoordinatorsTab {
                     "",
                     ComputerDropdownLook {
                         placeholder: Some("Copy from…".into()),
-                        disabled: busy,
+                        disabled: busy.into(),
                         ..ComputerDropdownLook::fixed(200.0)
                     },
                     move |page: &mut Self, value, _window, cx| {

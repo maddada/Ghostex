@@ -363,7 +363,7 @@ impl VoiceAgentTab {
             "Remove…",
             None,
             ButtonVariant::Outline,
-            false,
+            (self.dictate.wait).off(self.dictate.hex_checked, false, cx),
             None,
             |page: &mut Self, window, cx| {
                 page.dictate.hex_remove_confirm = true;
@@ -386,15 +386,9 @@ impl VoiceAgentTab {
     }
 
     /// Asks the shown computer whether its Hex is Ghostex's to remove, and what that frees.
-    pub(super) fn read_hex_removable(&mut self, cx: &mut Context<Self>) {
-        let installed = self.dictate.answer.as_ref().is_some_and(|answer| {
-            matches!(
-                answer["hex"]["state"].as_str(),
-                Some("ready" | "notRunning")
-            )
-        });
+    pub(super) fn read_hex_removable(&mut self, installed: bool, cx: &mut Context<Self>) {
         if !installed {
-            self.dictate.hex_removable = None;
+            self.take_hex_removable(None);
             return;
         }
         let machine = self.dictate.machine.clone();
@@ -411,8 +405,8 @@ impl VoiceAgentTab {
                         return;
                     }
                     // Older Ghostex versions there have no Remove Hex.
-                    page.dictate.hex_removable =
-                        result.ok().and_then(|view| view["removableBytes"].as_u64());
+                    let bytes = result.ok().and_then(|view| view["removableBytes"].as_u64());
+                    page.take_hex_removable(bytes);
                     cx.notify();
                 });
             },

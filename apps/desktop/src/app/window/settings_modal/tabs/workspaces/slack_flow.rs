@@ -22,7 +22,7 @@ use gpui_component::v_flex;
 const MAX_INSTRUCTIONS_CHARS: usize = 50_000;
 
 /// The Slack flow settings of one workspace's team.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SlackFlowState {
     loading: bool,
     /// `teamFlow:get` as last read or saved.
@@ -32,6 +32,22 @@ pub(crate) struct SlackFlowState {
 }
 
 impl SlackFlowState {
+    pub(super) fn to_keep(&self) -> Self {
+        Self {
+            settings: self.settings.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.settings = None;
+    }
+
+    #[cfg(all(test, feature = "modal-demo-snapshot"))]
+    pub(super) fn failed(&self) -> bool {
+        self.settings.is_none() && self.error.is_some()
+    }
+
     fn string(&self, key: &str) -> String {
         self.settings
             .as_ref()
@@ -57,8 +73,9 @@ impl WorkspacesTab {
             TEAM_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
-                    let state = page.slack_flows.entry(workspace_id).or_default();
+                    let state = page.slack_flows.entry(workspace_id.clone()).or_default();
                     state.loading = false;
+                    let worked = result.is_ok();
                     match result {
                         Ok(settings) => {
                             state.settings = Some(settings);
@@ -66,6 +83,7 @@ impl WorkspacesTab {
                         }
                         Err(error) => state.error = Some(error),
                     }
+                    page.read_ended(Read::SlackFlow, &workspace_id, worked);
                     cx.notify();
                 });
             },

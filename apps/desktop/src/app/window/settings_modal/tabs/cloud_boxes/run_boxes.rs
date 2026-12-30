@@ -48,16 +48,18 @@ impl CloudBoxesTab {
             "runs",
             // Its list of past commands isn't shown here.
             json!({ "limit": 1 }),
-            |cloud, result| {
-                if let Ok(answer) = result {
+            |cloud, result| match result {
+                Ok(answer) => {
                     cloud.run_boxes = Some(answer.boxes);
+                    cloud.runs_error = None;
                 }
+                Err(error) => cloud.runs_error = Some(error),
             },
             cx,
         );
     }
 
-    fn change_run_box(
+    pub(super) fn change_run_box(
         &mut self,
         box_id: String,
         action: &'static str,
@@ -76,13 +78,28 @@ impl CloudBoxesTab {
             CHANGE_TIMEOUT,
             move |page, result, cx| {
                 page.cloud.busy.remove(&box_id);
-                if let Err(error) = result {
-                    page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx);
+                match result {
+                    Ok(_) => page.show_changed_run_box(&box_id, action),
+                    Err(error) => page.fail(&box_id, ghostex_i18n::tr(failed), &error, cx),
                 }
-                page.load_run_boxes(cx);
+                page.read_after_change("runs", cx);
             },
             cx,
         );
+    }
+
+    /// What a `runStop` or `runDrop` that worked did shows at once, before the next read.
+    fn show_changed_run_box(&mut self, id: &str, action: &str) {
+        let Some(boxes) = self.cloud.run_boxes.as_mut() else {
+            return;
+        };
+        if action == "runDrop" {
+            boxes.retain(|row| row.id != id);
+        } else if let Some(row) = boxes.iter_mut().find(|row| row.id == id) {
+            // When it goes to sleep, the read says.
+            row.state = CloudRunBoxState::Awake;
+            row.run_id = None;
+        }
     }
 
     pub(super) fn run_box_row(
@@ -91,7 +108,11 @@ impl CloudBoxesTab {
         row: &CloudRunBox,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.cloud.busy.contains(&row.id);
+        let held = self.cloud.held("runs");
+        let off = self
+            .cloud
+            .off("runs", cx)
+            .or(self.cloud.busy.contains(&row.id));
         let hidden = screenshot_mode_on();
         let state = state(row);
         let words = match (&state, row.sleeps_at_ms) {
@@ -133,8 +154,8 @@ impl CloudBoxesTab {
                 "Stop",
                 None,
                 ButtonVariant::Outline,
-                busy,
-                Some("Working…".into()),
+                off,
+                Some(held.unwrap_or("Working…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.change_run_box(
                         id.clone(),
@@ -164,7 +185,7 @@ impl CloudBoxesTab {
             "It holds only a copy of your files."
         })
         .destructive()
-        .enabled(!busy && !working);
+        .off(off.or(working));
         controls.push(settings_more_menu(
             self,
             p,

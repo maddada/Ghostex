@@ -10,18 +10,19 @@
 //! CDXC:AgentProviders 2026-11-18 SEE-ALSO: the user's decision on the `cliProxyApi` entry in packages/settings-catalog/src/data/official_extensions.rs and in server/src/accounts/hub/mod.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
+    FieldStates, Off, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row, settings_icon,
     settings_sized_button, settings_text_input, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{store_copy_to_clipboard, store_host_message};
 use super::client::AccountsClient;
-use super::data::{Account, AccountsState, provider_label};
+use super::data::{Account, AccountsState, Reset, provider_label};
 use super::editor::{DETAIL_CONTROL_WIDTH, DETAIL_INSET};
 use super::list::{list_item, list_item_with_title};
 use super::menus::MenuRow;
 use super::widgets::{TagTone, account_logo, account_text, status_tag, usage_bar, usage_lines};
 use super::{AccountsTab, Pane};
+use ghostex_i18n::{tr, tr_args};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -57,6 +58,9 @@ pub(crate) struct HubDraft {
     pub(crate) client_key: String,
     pub(crate) management_key: String,
     pub(crate) label: String,
+    /// The saved address and name `url` and `label` were filled from.
+    pub(super) saved_url: String,
+    pub(super) saved_label: String,
     /// The Remove confirmation is open.
     pub(crate) remove: bool,
     /// The inline Add account (Claude / Codex) picker is open.
@@ -69,6 +73,34 @@ impl HubDraft {
             && self.client_key.is_empty()
             && self.management_key.is_empty()
             && self.label.is_empty())
+    }
+
+    /// Takes the address and name saved now where the user typed no other.
+    fn follow(&mut self, url: String, label: String) {
+        if self.url == self.saved_url {
+            self.url = url.clone();
+        }
+        self.saved_url = url;
+        if self.label == self.saved_label {
+            self.label = label.clone();
+        }
+        self.saved_label = label;
+    }
+
+    /// What saves this draft of the hub `id`: only what the user changed.
+    fn update(&self, id: &str) -> Value {
+        let mut params = json!({ "operation": "hubUpdate", "hubId": id });
+        for (key, value, saved) in [
+            ("label", &self.label, self.saved_label.as_str()),
+            ("url", &self.url, self.saved_url.as_str()),
+            ("clientKey", &self.client_key, ""),
+            ("managementKey", &self.management_key, ""),
+        ] {
+            if value != saved {
+                params[key] = json!(value);
+            }
+        }
+        params
     }
 }
 
@@ -138,22 +170,14 @@ fn hub_account_can_manage(account: &Account) -> bool {
     account.raw["canManage"].as_bool() == Some(true)
 }
 
-fn hub_account_retry_text(account: &Account) -> Option<String> {
-    let raw = account.raw["nextRetryAfter"].as_str()?;
-    let at = chrono::DateTime::parse_from_rfc3339(raw).ok()?;
-    let seconds = at.timestamp() - chrono::Utc::now().timestamp();
-    if seconds <= 0 {
-        return Some("ready soon".to_string());
+/// "Cooling down" and when the hub uses the account again.
+fn cooling_words(account: &Account) -> String {
+    match account.raw["nextRetryAfter"].as_str().and_then(Reset::at) {
+        None => tr("Cooling down").to_string(),
+        Some(Reset::Now) => tr("Cooling down · ready soon").to_string(),
+        Some(Reset::In(time)) => tr_args("Cooling down · resets in {time}", &[("time", &time)]),
+        Some(Reset::At(day)) => tr_args("Cooling down · resets {day}", &[("day", &day)]),
     }
-    let minutes = seconds / 60;
-    Some(if minutes < 60 {
-        format!("resets in {}m", minutes.max(1))
-    } else if minutes < 24 * 60 {
-        format!("resets in {}h {}m", minutes / 60, minutes % 60)
-    } else {
-        let local = at.with_timezone(&chrono::Local);
-        format!("resets {}", local.format("%a %-H:%M"))
-    })
 }
 
 impl AccountsState {
@@ -181,22 +205,16 @@ impl AccountsState {
 /// What a hub account's state says, for its list row and pane.
 fn account_state(account: &Account) -> Option<(String, TagTone)> {
     match account.status().as_str() {
-        "disabled" => Some(("Disabled".into(), TagTone::Off)),
+        "disabled" => Some((tr("Disabled").into(), TagTone::Off)),
         "error" => Some((
             if account.raw["requiresSignIn"].as_bool() == Some(true) {
-                "Sign in needed".into()
+                tr("Sign in needed").into()
             } else {
-                "Not working".into()
+                tr("Not working").into()
             },
             TagTone::Warning,
         )),
-        "coolingDown" => Some((
-            match hub_account_retry_text(account) {
-                Some(reset) => format!("Cooling down · {reset}"),
-                None => "Cooling down".into(),
-            },
-            TagTone::Warning,
-        )),
+        "coolingDown" => Some((cooling_words(account), TagTone::Warning)),
         _ => None,
     }
 }
@@ -346,9 +364,9 @@ impl AccountsTab {
             (None, None) => muted(
                 p,
                 if account.usage_error().is_some() {
-                    "Usage can't be read"
+                    tr("Usage can't be read").to_string()
                 } else {
-                    "No usage yet"
+                    tr("No usage yet").to_string()
                 },
             ),
         };
@@ -443,7 +461,7 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let draft = self.hub_draft("new");
         let rows = vec![
             self.hub_field(p, "new", "url", "Address", "Where the hub answers, as you'd open it in a browser.", "http://127.0.0.1:8317", false, window, cx),
@@ -460,7 +478,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Default,
-            busy || !ready,
+            busy.or(!ready),
             None,
             |page: &mut Self, _window, cx| page.add_hub(cx),
             cx,
@@ -586,17 +604,11 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = hub.id();
-        let busy = self.client.read(cx).busy;
-        if !self.hub_drafts.contains_key(&id) {
-            self.hub_drafts.insert(
-                id.clone(),
-                HubDraft {
-                    url: hub.url(),
-                    label: hub.custom_label(),
-                    ..HubDraft::default()
-                },
-            );
-        }
+        let busy = self.client.read(cx).off(cx);
+        self.hub_drafts
+            .entry(id.clone())
+            .or_default()
+            .follow(hub.url(), hub.custom_label());
         let draft = self.hub_draft(&id);
         let mut menu = vec![
             MenuRow::action("Refresh hub", |page, cx| {
@@ -736,7 +748,7 @@ impl AccountsTab {
             None,
             SizedButtonVariant::Primary,
             SizedButtonSize::Sm,
-            busy || !changed || draft.url.is_empty(),
+            busy.or(!changed || draft.url.is_empty()),
             None,
             move |page: &mut Self, _window, cx| page.save_hub(&save_id, cx),
             cx,
@@ -764,7 +776,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         hub: &Hub,
-        busy: bool,
+        busy: Off,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -827,7 +839,7 @@ impl AccountsTab {
                     SizedButtonVariant::Primary
                 },
                 SizedButtonSize::Sm,
-                busy || oauth_busy,
+                busy.or(oauth_busy),
                 None,
                 move |page: &mut Self, _window, cx| {
                     page.update_hub_draft(&toggle_hub_id, cx, |draft| {
@@ -884,7 +896,7 @@ impl AccountsTab {
                                 None,
                                 SizedButtonVariant::Primary,
                                 SizedButtonSize::Sm,
-                                busy || oauth_busy,
+                                busy.or(oauth_busy),
                                 None,
                                 move |page: &mut Self, _window, cx| {
                                     page.update_hub_draft(&claude_hub_id, cx, |draft| {
@@ -902,7 +914,7 @@ impl AccountsTab {
                                 None,
                                 SizedButtonVariant::Outline,
                                 SizedButtonSize::Sm,
-                                busy || oauth_busy,
+                                busy.or(oauth_busy),
                                 None,
                                 move |page: &mut Self, _window, cx| {
                                     page.update_hub_draft(&codex_hub_id, cx, |draft| {
@@ -1073,7 +1085,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         hub: &Hub,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hub_id = hub.id();
@@ -1643,19 +1655,7 @@ impl AccountsTab {
     }
 
     fn save_hub(&mut self, id: &str, cx: &mut Context<Self>) {
-        let draft = self.hub_draft(id);
-        let mut params = json!({
-            "operation": "hubUpdate",
-            "hubId": id,
-            "label": draft.label,
-            "url": draft.url,
-        });
-        if !draft.client_key.is_empty() {
-            params["clientKey"] = json!(draft.client_key);
-        }
-        if !draft.management_key.is_empty() {
-            params["managementKey"] = json!(draft.management_key);
-        }
+        let params = self.hub_draft(id).update(id);
         let this = cx.weak_entity();
         let id = id.to_string();
         self.account_request(
@@ -1677,7 +1677,7 @@ impl AccountsTab {
         &mut self,
         p: &SettingsPalette,
         id: &str,
-        busy: bool,
+        busy: Off,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let remove_id = id.to_string();
@@ -1829,7 +1829,7 @@ impl AccountsTab {
             .as_str()
             .filter(|message| !message.is_empty() && account.status() != "ready")
             .map(str::to_string);
-        let busy = self.client.read(cx).busy;
+        let busy = self.client.read(cx).off(cx);
         let account_id = account.id();
         if !bars.is_empty() || account.usage_error().is_some() || note.is_some() || cooling {
             let clear_id = account_id.clone();
@@ -1843,7 +1843,9 @@ impl AccountsTab {
                 .bg(hsla(p.foreground_alpha(0.025)))
                 .children(usage_lines(p, &bars, window))
                 .children(account.usage_error().map(|error| muted(p, error)))
-                .children(note.map(|note| muted(p, format!("The hub says: {note}"))));
+                .children(note.map(|note| {
+                    muted(p, tr_args("The hub says: {message}", &[("message", &note)]))
+                }));
             if cooling && can_manage {
                 card = card.child(h_flex().child(settings_sized_button(
                     p,
@@ -2072,5 +2074,26 @@ impl AccountsTab {
             .gap(px(14.0))
             .children(blocks)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hub_form_follows_what_is_saved_and_sends_only_what_was_typed() {
+        let mut draft = HubDraft::default();
+        draft.follow("http://old:8317".into(), "Home".into());
+        draft.label = "Office".into();
+        draft.follow("http://new:8317".into(), "House".into());
+        assert_eq!(
+            (draft.url.as_str(), draft.label.as_str()),
+            ("http://new:8317", "Office")
+        );
+        assert_eq!(
+            draft.update("h"),
+            json!({ "operation": "hubUpdate", "hubId": "h", "label": "Office" })
+        );
     }
 }

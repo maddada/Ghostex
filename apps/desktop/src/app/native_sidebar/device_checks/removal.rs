@@ -136,7 +136,7 @@ impl What {
 #[cfg(not(ghostex_web))]
 const PAIRING_TIMEOUT: Duration = Duration::from_secs(300);
 
-fn saved() -> Vec<Value> {
+pub(super) fn saved() -> Vec<Value> {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("remoteMachines")
@@ -459,7 +459,7 @@ impl GhostexGpuiApp {
             copy || (keys.nobodys(key, pinned) && !remove.ends(&keys, one))
         };
         let view = self.native_sidebar.checks.controls.view.as_ref();
-        view.and_then(|view| view.read(cx).computers_let_in())
+        view.and_then(|view| view.read(cx).computers_let_in_now())
             .into_iter()
             .flatten()
             .filter(|one| !one.legacy && may(one))
@@ -493,7 +493,7 @@ impl GhostexGpuiApp {
         }
         lines.extend(remove.kept.clone());
         let view = c.controls.view.as_ref();
-        let let_in = view.and_then(|view| view.read(cx).computers_let_in());
+        let let_in = view.and_then(|view| view.read(cx).computers_let_in_now());
         let keys = ComputerKeys::now();
         let its = |one: &LetIn| remove.ends(&keys, one);
         match &let_in {
@@ -1062,6 +1062,7 @@ impl GhostexGpuiApp {
         if !checks.open {
             return;
         }
+        checks.removed = true;
         checks.notice = Some(if more.is_empty() {
             title
         } else {

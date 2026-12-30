@@ -19,10 +19,11 @@
 //! apps/desktop/src/app/voice_agent/dictate_hotkey.rs, microphones.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
+use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
-    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
-    setting_row, settings_button, settings_segmented, settings_select, toggle_field_with,
-    with_row_card,
+    ButtonVariant, RowCard, RowCardTone, RowSpec, Wait, card_inset, format_hotkey_label,
+    keep_answer, last_answer, row_card, setting_row, settings_button, settings_segmented,
+    settings_select, toggle_field_with, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -60,6 +61,9 @@ const DICTATE_HOTKEY_ID: &str = "toggleDictation";
 pub(crate) struct DictateState {
     /// `/api/readDictateSettings`' answer, `None` until it arrived.
     answer: Option<Value>,
+    /// The first answer, while Hex is asked whether Remove Hex has a row: both show at once, so
+    /// that row pushes nothing down (CDXC:Settings 2026-12-29 in fields/steady.rs).
+    held: Option<Value>,
     /// The machine `answer` is from (`None`: this computer).
     machine: Option<String>,
     read_error: Option<String>,
@@ -68,6 +72,10 @@ pub(crate) struct DictateState {
     devices_requested: bool,
     /// What Remove Hex would free, when the shown computer's Hex is Ghostex's to remove (`hex.rs`).
     hex_removable: Option<u64>,
+    /// `hex_removable` is this visit's own answer; until then Remove waits.
+    hex_checked: bool,
+    /// Since when it waits.
+    wait: Wait,
     hex_remove_confirm: bool,
     hex_remove_focus: gpui::FocusHandle,
     hex_removing: Option<Task<()>>,
@@ -79,11 +87,14 @@ impl DictateState {
     pub(crate) fn new(cx: &mut Context<VoiceAgentTab>) -> Self {
         Self {
             answer: None,
+            held: None,
             machine: None,
             read_error: None,
             action_error: None,
             devices_requested: false,
             hex_removable: None,
+            hex_checked: false,
+            wait: Wait::default(),
             hex_remove_confirm: false,
             hex_remove_focus: cx.focus_handle(),
             hex_removing: None,
@@ -96,6 +107,10 @@ impl DictateState {
     /// The machine shown (`None`: this computer).
     pub(crate) fn machine(&self) -> Option<&str> {
         self.machine.as_deref()
+    }
+
+    pub(super) fn unread(&self) -> bool {
+        self.answer.is_none() && self.read_error.is_none()
     }
 }
 
@@ -121,17 +136,26 @@ impl VoiceAgentTab {
                         return;
                     }
                     match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
-                        Err(error) => page.dictate.read_error = Some(error),
+                        Ok(answer) => page.take_dictate_answer(asked, answer, cx),
+                        // Known values make way for the error: they may be old.
+                        Err(error) => {
+                            page.dictate.answer = None;
+                            page.dictate.read_error = Some(error);
+                        }
                     }
                     cx.notify();
                 });
             },
             cx,
         );
+        // What the last answer said shows until this one comes.
+        self.dictate.answer = last_answer("dictation", machine.as_deref(), "settings");
+        self.dictate.hex_removable =
+            last_answer::<Option<u64>>("dictation", machine.as_deref(), "hexRemovable").flatten();
+        self.dictate.hex_checked = false;
+        self.dictate.wait = Wait::begin(cx);
+        self.dictate.held = None;
         self.dictate.machine = machine;
-        self.dictate.answer = None;
-        self.dictate.hex_removable = None;
         self.dictate.read_error = None;
         if !self.dictate.devices_requested {
             self.dictate.devices_requested = true;
@@ -146,10 +170,48 @@ impl VoiceAgentTab {
         }
     }
 
-    fn take_dictate_answer(&mut self, answer: Value, cx: &mut Context<Self>) {
+    /// Takes the settings of the computer `asked`, if it is still the one shown.
+    fn take_dictate_answer(
+        &mut self,
+        asked: Option<String>,
+        answer: Value,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dictate.machine != asked {
+            return;
+        }
         self.dictate.read_error = None;
+        let installed = matches!(
+            answer["hex"]["state"].as_str(),
+            Some("ready" | "notRunning")
+        );
+        if installed && self.dictate.answer.is_none() {
+            self.dictate.held = Some(answer);
+        } else {
+            self.show_dictate_answer(answer);
+        }
+        self.read_hex_removable(installed, cx);
+    }
+
+    fn show_dictate_answer(&mut self, answer: Value) {
+        keep_answer(
+            "dictation",
+            self.dictate.machine(),
+            "settings",
+            answer.clone(),
+        );
+        self.dictate.held = None;
         self.dictate.answer = Some(answer);
-        self.read_hex_removable(cx);
+    }
+
+    /// What Remove Hex would free, or that it has no row; the answer that waited for it shows now.
+    fn take_hex_removable(&mut self, bytes: Option<u64>) {
+        keep_answer("dictation", self.dictate.machine(), "hexRemovable", bytes);
+        self.dictate.hex_removable = bytes;
+        self.dictate.hex_checked = true;
+        if let Some(answer) = self.dictate.held.take() {
+            self.show_dictate_answer(answer);
+        }
     }
 
     /// Saves part of the settings (`/api/setDictateSettings`), which answers the whole object.
@@ -163,6 +225,14 @@ impl VoiceAgentTab {
         self.dictate.action_error = None;
         let machine = self.picked_machine(cx);
         let page = cx.entity().downgrade();
+        let asked = machine.clone();
+        let store = self.store.clone();
+        let computer = match machine.as_deref() {
+            Some(id) => super::machine_picker::machine_status(store.read(cx), id)
+                .map(|(name, _)| name)
+                .unwrap_or_else(|| "the remote machine".to_string()),
+            None => ghostex_i18n::tr("This computer").to_string(),
+        };
         store_machine_gxserver_rpc(
             &self.store,
             machine.as_deref(),
@@ -170,16 +240,35 @@ impl VoiceAgentTab {
             json!({ "patch": patch }),
             READ_TIMEOUT,
             move |result, cx| {
-                let _ = page.update(cx, |page, cx| {
-                    match result {
-                        Ok(answer) => page.take_dictate_answer(answer, cx),
-                        Err(error) => {
-                            page.dictate.action_error = Some(error);
-                            page.read_dictate(cx);
-                        }
+                let error = match result {
+                    Ok(answer) => {
+                        let _ = page.update(cx, |page, cx| {
+                            page.take_dictate_answer(asked, answer, cx);
+                            cx.notify();
+                        });
+                        return;
                     }
-                    cx.notify();
+                    Err(error) => error,
+                };
+                let shown = page.update(cx, |page, cx| {
+                    let shown = page.dictate.machine == asked;
+                    if shown {
+                        page.dictate.action_error = Some(error.clone());
+                        page.read_dictate(cx);
+                        cx.notify();
+                    }
+                    shown
                 });
+                // The page shows another computer by now, or Settings closed: a notice says it.
+                if !shown.unwrap_or(false) {
+                    let title = ghostex_i18n::tr_args(
+                        "Couldn't save {setting}",
+                        &[("setting", ghostex_i18n::tr("Dictation"))],
+                    );
+                    store.update(cx, |store, cx| {
+                        store.toast("error", &title, &format!("{computer}: {error}"), cx)
+                    });
+                }
             },
             cx,
         );
@@ -202,7 +291,7 @@ impl VoiceAgentTab {
                     if page.picked_machine(cx) == asked
                         && let Ok(answer) = result
                     {
-                        page.take_dictate_answer(answer, cx);
+                        page.take_dictate_answer(asked, answer, cx);
                         cx.notify();
                     }
                 });
@@ -251,6 +340,14 @@ impl VoiceAgentTab {
                     .child(text)
                     .into_any_element();
                 rows.push(with_row_card(line, action_card.take()));
+            }
+            // How many rows the engine needs decides where the others stand.
+            if self.dictate.unread() {
+                if self.dictate.machine.is_none() {
+                    let coming = [HOTKEY_MODE, SPACING];
+                    note_followed_coming(coming.into_iter().filter(|row| visible(row)), cx);
+                }
+                return rows;
             }
         } else {
             if visible(ENGINE) {
@@ -644,4 +741,61 @@ pub(crate) fn input_source_conflict(store: &Entity<SettingsStore>, cx: &gpui::Ap
         .host_payload("dictateDevices")
         .and_then(|devices| devices["inputSourceConflict"].as_bool())
         .unwrap_or(false)
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::sync::tests::settings;
+    use super::super::voice_agent::dictation_tab_view;
+    use super::*;
+    use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn settings_of_another_computer_are_neither_shown_nor_kept(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+        let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+            panic!("the Dictation page");
+        };
+        let answer = |engine: &str| json!({ "settings": { "engine": engine }, "hex": {} });
+        page.update(cx, |page, cx| {
+            page.dictate.machine = Some("B".to_string());
+            page.take_dictate_answer(Some("A".to_string()), answer("openai"), cx);
+            assert!(page.dictate.answer.is_none());
+            assert!(last_answer::<Value>("dictation", Some("B"), "settings").is_none());
+
+            page.take_dictate_answer(Some("B".to_string()), answer("xai"), cx);
+            assert_eq!(page.dictate.answer, Some(answer("xai")));
+        });
+    }
+
+    #[gpui::test]
+    fn a_failed_save_the_page_cannot_show_is_a_notice(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        for closed in [false, true] {
+            let (store, host) = settings(cx);
+            let cx = cx.add_empty_window();
+            let page = cx.update(|window, cx| dictation_tab_view(&store, window, cx));
+            let Ok(page) = page.downcast::<VoiceAgentTab>() else {
+                panic!("the Dictation page");
+            };
+            page.update(cx, |page, cx| {
+                page.set_dictate(json!({ "engine": "openai" }), cx);
+                page.dictate.machine = Some("B".to_string());
+            });
+            let asked = host.borrow_mut().asked.pop();
+            let Some((path, reply)) = asked else {
+                panic!("nothing was saved");
+            };
+            assert_eq!(path, "/api/setDictateSettings");
+            if closed {
+                drop(page);
+                cx.run_until_parked();
+            }
+            cx.update(|_, cx| reply(Err("no answer".to_string()), cx));
+            assert_eq!(host.borrow().told, ["This computer: no answer"]);
+        }
+    }
 }

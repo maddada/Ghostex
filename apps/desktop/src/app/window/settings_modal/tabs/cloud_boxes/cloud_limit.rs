@@ -9,7 +9,8 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::CloudBoxesTab;
 use super::cloud_spend::{CAP_KEY, usd, whole};
-use super::rows::{plain_title, row_info};
+use super::notices::DAY_REACHED;
+use super::rows::{in_room_of, only_shown, plain_title, row_info};
 use crate::app::window::hsla;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
@@ -65,13 +66,15 @@ pub(super) fn amount(usd: f64) -> String {
     }
 }
 
-/// A row of "What it costs": its name, a line that may wrap, and what stands at the right.
+/// A row of "What it costs": its name, a line that may wrap, and what stands at the right. `before`
+/// is what the line said until something came up during the visit; its room stays.
 pub(super) fn cost_row(
     p: &SettingsPalette,
     id: &str,
     title: &'static str,
     info: &'static str,
     line: String,
+    before: Option<String>,
     controls: AnyElement,
 ) -> AnyElement {
     let title = h_flex()
@@ -87,7 +90,7 @@ pub(super) fn cost_row(
         .child(settings_list_item_wrapped(
             p,
             title,
-            div().whitespace_normal().child(line).into_any_element(),
+            in_room_of(line, before),
             Some(controls),
         ))
         .into_any_element()
@@ -128,8 +131,11 @@ impl CloudBoxesTab {
                 // The box shows what is kept now, also when this was refused.
                 page.show_kept_limit(LimitBox::Day);
                 match result.map(serde_json::from_value::<DailyLimit>) {
-                    Ok(Ok(limit)) => page.cloud.limit = Some(limit),
-                    Ok(Err(_)) => page.load_cloud_limit(cx),
+                    Ok(Ok(limit)) => {
+                        page.cloud.limit = Some(limit);
+                        page.cloud.overtake("runLimit");
+                    }
+                    Ok(Err(_)) => page.read_after_change("runLimit", cx),
                     Err(error) => page.fail(
                         BUSY,
                         ghostex_i18n::tr("Daily limit not changed"),
@@ -167,12 +173,17 @@ impl CloudBoxesTab {
         }
     }
 
-    fn limit_typed(&mut self, which: LimitBox, typed: &str, cx: &mut Context<Self>) {
+    pub(super) fn limit_typed(&mut self, which: LimitBox, typed: &str, cx: &mut Context<Self>) {
         let typed = typed.trim().trim_start_matches('$').trim();
         let (kept, most) = match which {
             LimitBox::Day => match &self.cloud.limit {
-                Some(limit) => (limit.kept_usd, 1000.0),
-                None => return,
+                Some(limit) if self.cloud.held("runLimit").is_none() => (limit.kept_usd, 1000.0),
+                // Whether it is a higher one can't be said from what an earlier visit knew.
+                _ => {
+                    self.show_kept_limit(which);
+                    cx.notify();
+                    return;
+                }
             },
             LimitBox::Month => (self.store.read(cx).f64(CAP_KEY).max(0.0), 10_000.0),
         };
@@ -267,6 +278,8 @@ impl CloudBoxesTab {
             .justify_end()
             .items_center()
             .gap(px(8.0));
+        let held = self.cloud.held("runLimit");
+        let off = self.cloud.off("runLimit", cx);
         if let Some(limit) = self.cloud.limit.clone() {
             if limit.limit_usd != limit.kept_usd {
                 let today = amount(limit.limit_usd);
@@ -283,8 +296,8 @@ impl CloudBoxesTab {
                     ghostex_i18n::tr_args("Back to ${limit}", &[("limit", &amount(kept))]),
                     None,
                     ButtonVariant::Ghost,
-                    self.cloud.busy.contains(BUSY),
-                    None,
+                    off.or(self.cloud.busy.contains(BUSY)),
+                    held.map(Into::into),
                     move |page: &mut Self, _window, cx| page.save_cloud_limit(kept, cx),
                     cx,
                 ));
@@ -307,18 +320,26 @@ impl CloudBoxesTab {
                 window,
                 cx,
             ));
-        } else if let Some(error) = &self.cloud.limit_error {
-            line = ghostex_i18n::tr_args(
-                "Ghostex could not read today's costs: {error}",
-                &[("error", error)],
-            );
-        } else {
+            controls = only_shown(controls, off);
+        } else if self.cloud.limit_error.is_none() {
             controls = controls.child(
                 div()
                     .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("Reading…")),
             );
+        }
+        let reached = self.cloud.limit.as_ref().is_some_and(DailyLimit::reached);
+        let mut before = (reached && self.came_late(DAY_REACHED)).then(|| {
+            let reached = ghostex_i18n::tr("Today's limit is reached").to_string();
+            std::mem::replace(&mut line, reached)
+        });
+        if let Some(error) = &self.cloud.limit_error {
+            let failed = ghostex_i18n::tr_args(
+                "Ghostex could not read today's costs: {error}",
+                &[("error", error)],
+            );
+            before.get_or_insert(std::mem::replace(&mut line, failed));
         }
         if let Some(failed) = self.failure_of(BUSY) {
             line = failed.to_string();
@@ -329,6 +350,7 @@ impl CloudBoxesTab {
             "Today",
             "What the boxes agents run commands on and the chat boxes agents start may cost together in a day. The commands stop there, and an agent has to ask you before it starts another box. Only you can raise it.",
             line,
+            before,
             controls.into_any_element(),
         )
     }

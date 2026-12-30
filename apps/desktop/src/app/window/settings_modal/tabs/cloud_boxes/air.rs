@@ -12,6 +12,7 @@ use super::cloud_limit::{LimitBox, amount};
 use super::cloud_providers::plan_text;
 use super::cloud_spend::{IDLE_KEY, row_options, usd};
 use super::cloud_state::ConnectForm;
+use super::rows::only_shown;
 use ghostex_gx_protocol::cloud_box::{CloudAgentLogin, CloudProviderConnectionState};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -65,22 +66,53 @@ impl CloudBoxesTab {
         if !self.rpc_available(cx) {
             return page.child(air_intro(&p, "Gx can't reach its server on this computer."));
         }
-        if self.cloud.providers.is_none() {
-            let words = match &self.cloud.providers_error {
-                Some(error) => error.clone(),
-                None => "Looking for your cloud boxes…".to_string(),
+        let failed = self.air_failed(&p, cx);
+        if self.waits_for_answers(cx) || self.cloud.providers.is_none() {
+            return if self.cloud.providers_error.is_some() && !failed.is_empty() {
+                page.children(failed)
+            } else {
+                page.child(air_intro(&p, "Looking for your cloud boxes…"))
             };
-            return page.child(air_intro(&p, words));
         }
         let on = self.store.read(cx).bool(SWITCH_KEY)
             && SERVICES.iter().any(|(id, _)| self.air_connected(id));
         if self.air_picking || self.cloud.connect.is_some() {
-            return page.children(self.air_pick(&p, window, cx));
+            return page
+                .children(self.air_pick(&p, window, cx))
+                .children(failed);
         }
         if !on {
-            return page.child(self.air_nothing_yet(&p, cx));
+            return page.child(self.air_nothing_yet(&p, cx)).children(failed);
         }
         page.children(self.air_ready(&p, window, cx))
+            .children(failed)
+    }
+
+    /// What this visit could not read, at the end of the page: the rows it belongs to wait for it.
+    fn air_failed(&self, p: &SettingsPalette, cx: &Context<Self>) -> Vec<AnyElement> {
+        let reads = [
+            ("providers", &self.cloud.providers_error),
+            ("runLimit", &self.cloud.limit_error),
+            ("agentLogins", &self.cloud.logins_error),
+        ];
+        let failed = (reads.into_iter())
+            .find_map(|(read, error)| (error.as_ref()).filter(|_| self.cloud.held(read).is_some()));
+        let Some(error) = failed else {
+            return Vec::new();
+        };
+        let again = bind_press(cx, |page: &mut Self, _, cx| page.load_cloud_all(cx));
+        let again = air_pill(
+            p,
+            "air-cloud-again",
+            "Try again",
+            None,
+            PillKind::Plain,
+            again,
+        );
+        vec![
+            air_intro(p, error.clone()).into_any_element(),
+            h_flex().child(again).into_any_element(),
+        ]
     }
 
     fn air_go_pick(&self, cx: &Context<Self>) -> BoundPress {
@@ -200,7 +232,11 @@ impl CloudBoxesTab {
                     page.connect_provider(id, json!({ "method": "browser" }), cx);
                 }
             });
-            let kind = if self.cloud.busy.contains(id) {
+            let off = self
+                .cloud
+                .off("providers", cx)
+                .or(self.cloud.busy.contains(id));
+            let kind = if off.dimmed() {
                 PillKind::Off
             } else {
                 PillKind::Main
@@ -211,7 +247,7 @@ impl CloudBoxesTab {
                 "Connect",
                 None,
                 kind,
-                connect,
+                off.press(connect),
             ))
         };
         let picture = settings_icon("modals/settings/cloud.svg", 19.0, p.muted);
@@ -341,6 +377,7 @@ impl CloudBoxesTab {
             .gap(px(6.0))
             .child(air_small(p, "$"))
             .child(settings_number_input(p, &input, 96.0, window, cx));
+        let end = only_shown(end, self.cloud.off("runLimit", cx));
         Some(air_row(
             p,
             "air-cloud-limit",

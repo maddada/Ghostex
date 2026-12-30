@@ -700,7 +700,9 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
                 ),
                 (
                     "error",
-                    ghostex_i18n::tr(only["error"].as_str().unwrap_or("it stopped")),
+                    only["error"]
+                        .as_str()
+                        .map_or(ghostex_i18n::tr("it stopped"), ghostex_i18n::tr),
                 ),
             ],
         ),
@@ -798,6 +800,15 @@ fn checked_line(payload: &Value) -> String {
             ghostex_i18n::tr_args("{names} not checked yet", &[("names", &names)])
         ),
     }
+}
+
+/// gxserver's list hasn't come yet; the app's own rows can be there before it.
+fn first_check(payload: Option<&Value>) -> bool {
+    payload.is_none_or(|payload| {
+        payload["checkedAt"].is_null()
+            && payload["error"].is_null()
+            && payload["unchecked"].as_array().is_none_or(Vec::is_empty)
+    })
 }
 
 /// "Checked 4 min ago" from milliseconds since 1970.
@@ -908,7 +919,7 @@ impl Render for UpdatesTab {
                 grid_columns(page_column_width(window)),
             ));
         } else {
-            let message = match (&line, payload.is_none()) {
+            let message = match (&line, first_check(payload.as_ref())) {
                 (Some(line), _) => line.as_str(),
                 (None, true) => "Checking what can be updated…",
                 (None, false) if shown_id == THIS_COMPUTER => {
@@ -919,6 +930,11 @@ impl Render for UpdatesTab {
             top = top.child(plain_line(&p, message));
         }
         blocks.push(PageBlock::section("updates", top));
+        // How long the list is comes with the first check: nothing stands below that it would push
+        // down (CDXC:Settings 2026-12-29 in fields/steady.rs).
+        if line.is_none() && first_check(payload.as_ref()) && !search.tab.is_searching {
+            return settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx);
+        }
         if let Some(section) = self.up_to_date(&p, &shown, cx) {
             blocks.push(PageBlock::section("upToDate", section));
         }
@@ -956,5 +972,37 @@ impl Render for UpdatesTab {
                 )),
         ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_check;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn the_rest_of_the_page_waits_for_the_first_check_only() {
+        let sent = |checked: Value, unchecked: Value, error: Value| {
+            json!({
+                "items": [{ "id": "app" }],
+                "checkedAt": checked,
+                "unchecked": unchecked,
+                "error": error,
+            })
+        };
+        assert!(first_check(None));
+        assert!(first_check(Some(&sent(
+            json!(null),
+            json!([]),
+            json!(null)
+        ))));
+        // Checked, not checked by choice, or not to be had: the page is complete.
+        for known in [
+            sent(json!(1), json!([]), json!(null)),
+            sent(json!(null), json!(["agents"]), json!(null)),
+            sent(json!(null), json!([]), json!("no answer")),
+        ] {
+            assert!(!first_check(Some(&known)), "{known}");
+        }
     }
 }

@@ -34,8 +34,8 @@ impl SyncTab {
             return None;
         }
         // Without a main computer "Turn all on" saves at once, so that has to be what is true now.
-        let settled = self.has_main() || self.newest == super::Newest::Good;
-        let disabled = self.loading || !settled || !self.rpc_available(cx);
+        let settled = self.loading || self.has_main() || self.newest == super::Newest::Good;
+        let disabled = self.waits(cx).or(!settled);
         let accept = settings_button(
             p,
             "sync-offer-accept",
@@ -120,7 +120,7 @@ impl SyncTab {
             .to_string();
         let at = backup.get("atMs").and_then(Value::as_u64).unwrap_or(now);
         let count = backup.get("count").and_then(Value::as_u64).unwrap_or(0);
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let switches: Vec<String> = backup
             .get("switches")
             .and_then(Value::as_array)

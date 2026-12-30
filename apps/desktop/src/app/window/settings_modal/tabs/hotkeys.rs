@@ -659,7 +659,8 @@ impl HotkeysTab {
             if c.heights.len() == items.len() {
                 c.heights.iter().sum()
             } else {
-                items.len() as f32 * (ROW_MIN_HEIGHT + 12.0)
+                // Rows of one line, with a hairline between them.
+                items.len() as f32 * (ROW_MIN_HEIGHT + 1.0) - 1.0
             }
         };
         let items = Rc::new(items);

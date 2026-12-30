@@ -204,7 +204,8 @@ pub(super) struct StatusSummary {
 pub(super) fn status_summary(status: Option<&Value>) -> StatusSummary {
     let Some(status) = status else {
         return StatusSummary {
-            supported: true,
+            // gxserver refuses only on Windows (agentbox/status.rs).
+            supported: !cfg!(windows),
             installed: None,
             version: None,
             too_old: None,

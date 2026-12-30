@@ -3,15 +3,14 @@
 //! or its own one under each name.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    MenuRow, MoreMenu, SubPageHeader, push_power_user_flags, settings_more_menu, settings_section,
-    sub_page_header,
+    MenuRow, MoreMenu, SubPageHeader, settings_more_menu, settings_section, sub_page_header,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::{TabSearch, should_show_section};
 use super::items::{ProjectItem, parent_of, project_icon, worktree_label};
 use super::own_values::OwnValue;
-use super::{ProjectsTab, TAB, leads, linear_key, views};
+use super::{ProjectsTab, leads, linear_key, views};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, Window, div, px,
@@ -123,6 +122,8 @@ impl ProjectsTab {
         self.put_views_back(&views, &project.project_id, cx);
     }
 
+    /// The page's blocks, whether more is to come (then nothing may stand below them yet), and the
+    /// Power User Flags for the page's very end.
     /// `alone`: it is the only project, so there is no list to go back to and nothing to share with.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_blocks(
@@ -136,7 +137,7 @@ impl ProjectsTab {
         beads_on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<PageBlock> {
+    ) -> (Vec<PageBlock>, bool, Vec<PageBlock>) {
         self.read_setup_file(&project.project_id, cx);
         let changes = self.changes(projects, project, custom_views, beads_on);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
@@ -146,12 +147,6 @@ impl ProjectsTab {
         } else {
             Default::default()
         };
-        // Something wrong is said first, above the group it is about.
-        blocks.extend(
-            cloud_box
-                .notice
-                .map(|notice| PageBlock::section("projectNotice", notice)),
-        );
         if shows(SETTINGS_SECTION) {
             let mut rows = Vec::new();
             let mut row = |tab: &mut Self, value: OwnValue, cx: &mut Context<Self>| {
@@ -178,11 +173,22 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section(SETTINGS_SECTION, section)),
             );
         }
+        // Something wrong is said right above the group it is about: it comes with an answer, and
+        // nothing that comes later goes in at the top of a page (CDXC:Settings 2026-12-29 in
+        // fields/steady.rs).
+        blocks.extend(
+            cloud_box
+                .notice
+                .map(|notice| PageBlock::section("projectNotice", notice)),
+        );
         blocks.extend(
             cloud_box
                 .section
                 .map(|section| PageBlock::section(CLOUD_BOX_SECTION, section)),
         );
+        if cloud_box.unread {
+            return (blocks, true, Vec::new());
+        }
         // The custom views have no catalog rows: a search shows them only when it names the page.
         if !search.tab.is_searching || search.tab.group_title_matches {
             let rows = self.view_rows(p, projects, project, alone, custom_views, window, cx);
@@ -191,18 +197,13 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section("projectViews", section)),
             );
         }
-        // A search lists the flags it finds in place; the fold is for browsing.
-        if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
+        let flags = if !search.tab.is_searching || search.row_visible(leads::SECTION, leads::ROW) {
             let worktree = parent_of(projects, project).is_some();
-            let flags = self.flag_blocks(p, project, worktree, cx);
-            if search.tab.is_searching {
-                blocks.extend(flags);
-            } else {
-                let store = self.store.clone();
-                push_power_user_flags::<Self>(&store, p, TAB, &mut blocks, flags, cx);
-            }
-        }
-        blocks
+            self.flag_blocks(p, project, worktree, cx)
+        } else {
+            Vec::new()
+        };
+        (blocks, false, flags)
     }
 
     fn project_header(

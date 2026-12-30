@@ -7,7 +7,7 @@
 //! The coordinator, for the user (Live page Q3318, Q3319): computers whose settings differ today are never overwritten silently, so someone who already has several computers sees what will change first. Nothing is asked when nothing would change.
 //! SEE-ALSO: server/src/settings_sync/own_report.rs (the answer), follow_main.rs (the copy and Go back).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, SettingsDialogSpec, dialog_footer, setting_row, settings_button,
+    ButtonVariant, RowSpec, SettingsDialogSpec, Wait, dialog_footer, setting_row, settings_button,
     settings_dialog, settings_section, switch_control,
 };
 use super::super::super::palette::SettingsPalette;
@@ -46,6 +46,8 @@ struct Pending {
 
 pub(crate) struct TurnOnState {
     pending: Option<Pending>,
+    /// The newest question: an answer to an older or ended one doesn't open anything.
+    asked: u64,
     focus: FocusHandle,
 }
 
@@ -53,8 +55,15 @@ impl TurnOnState {
     pub(crate) fn new(focus: FocusHandle) -> Self {
         Self {
             pending: None,
+            asked: 0,
             focus,
         }
+    }
+
+    /// The page is left: a question that still waits for its answer doesn't come any more.
+    pub(super) fn end(&mut self) {
+        self.asked += 1;
+        self.pending = None;
     }
 }
 
@@ -184,6 +193,8 @@ pub(crate) trait AsksFirst: Sized + 'static {
         };
         self.reading(true);
         cx.notify();
+        self.question().asked += 1;
+        let asked = self.question().asked;
         let this = cx.weak_entity();
         store_gxserver_rpc(
             &store,
@@ -193,6 +204,10 @@ pub(crate) trait AsksFirst: Sized + 'static {
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
                     page.reading(false);
+                    if page.question().asked != asked {
+                        cx.notify();
+                        return;
+                    }
                     match result {
                         Ok(answer) => {
                             let chosen = match &ask {
@@ -561,6 +576,9 @@ impl AsksFirst for SyncTab {
 
     fn reading(&mut self, reading: bool) {
         self.loading = reading;
+        if reading {
+            self.wait = Wait::default();
+        }
     }
 
     fn failed(&mut self, error: String, _cx: &mut Context<Self>) {
@@ -585,7 +603,7 @@ impl SyncTab {
             return None;
         }
         let main = primary_name(Some(&status))?;
-        let disabled = self.loading || !self.rpc_available(cx);
+        let disabled = self.waits(cx);
         let later = settings_button(
             p,
             "sync-everything-else-later",

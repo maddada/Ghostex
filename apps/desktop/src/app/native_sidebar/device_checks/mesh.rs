@@ -71,6 +71,11 @@ pub(super) struct Panel {
     polling: Option<u64>,
     pub(super) shown: Option<Shown>,
     pub(super) notice: String,
+    /// The notices said since the last press: a round that fails the same way again is quiet.
+    pub(super) told: Vec<String>,
+    /// `shown` is from the last time Devices was open: only for drawing, a press asks again and no
+    /// question is asked from it.
+    pub(super) old: bool,
     /// The question on the screen (mesh_dialog.rs).
     pub(super) ask: Option<Ask>,
     pub(super) focus: Option<gpui::FocusHandle>,
@@ -81,7 +86,26 @@ impl Panel {
     pub(super) fn show(&mut self, now: Shown) {
         let came = matches!(&self.ask, Some(Ask::Add(new, ..)) if now.has(&new.server));
         self.ask.take_if(|_| came && !self.busy);
+        self.old &= now.stale;
         self.shown = Some(now);
+    }
+
+    /// What a page opened again starts with.
+    pub(super) fn known(self) -> Self {
+        Self {
+            shown: self.shown.map(Shown::to_keep),
+            old: true,
+            ..Default::default()
+        }
+    }
+
+    /// The notice, when it wasn't said yet.
+    pub(super) fn take_new_notice(&mut self) -> Option<String> {
+        let new = !self.notice.is_empty() && !self.told.contains(&self.notice);
+        new.then(|| {
+            self.told.push(self.notice.clone());
+            self.notice.clone()
+        })
     }
 }
 
@@ -180,6 +204,17 @@ impl Shown {
             status,
             own,
         }
+    }
+
+    /// What a page may remember to draw: no Easy Connect addresses, and no phone that waits, which
+    /// may be let in by then.
+    fn to_keep(mut self) -> Self {
+        for (part, field) in [("easy", "doors"), ("phones", "waiting")] {
+            if let Some(part) = self.status.get_mut(part).and_then(Value::as_object_mut) {
+                part.remove(field);
+            }
+        }
+        self
     }
 
     pub(super) fn server(&self) -> &str {
@@ -1325,6 +1360,7 @@ impl GhostexGpuiApp {
                     own = executor.spawn(async { read_own() }).await;
                     answer = status(true).await;
                 }
+                let answered = answer.is_ok();
                 let fresh = match answer {
                     Ok(answer)
                         if readable
@@ -1352,6 +1388,8 @@ impl GhostexGpuiApp {
                     {
                         checks.mesh.show(fresh);
                         cx.notify();
+                    } else if answered {
+                        checks.mesh.old = false;
                     }
                     if !checks.open {
                         checks.mesh.polling = None;
@@ -1373,13 +1411,14 @@ impl GhostexGpuiApp {
             return;
         }
         panel.notice.clear();
+        panel.told.clear();
         let confirmed = matches!(op, Operation::UseThisMesh(_));
         let removing = matches!(op, Operation::Remove(_));
         let adding = matches!(op, Operation::Add(..));
         if matches!(op, Operation::Easy(_)) {
             self.main_card.easy.said_elsewhere();
         }
-        let shown = panel.shown.clone();
+        let shown = panel.shown.clone().filter(|_| !panel.old);
         let executor = cx.background_executor().clone();
         let pressed = Instant::now();
         cx.notify();

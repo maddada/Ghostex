@@ -10,6 +10,7 @@ use super::model::{
     is_phone_platform,
 };
 use super::style::*;
+use super::your_devices::Answer;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
@@ -156,7 +157,11 @@ pub(super) fn phone_rows(
     let line =
         |text: &'static str| vec![remote_row(detail(t, text, true).into_any_element(), None)];
     let mut rows = match tab.paired_devices.clone() {
-        None => line("Looking for your phones…"),
+        // It stands in the list's place until an answer comes.
+        None => match tab.request_error.clone() {
+            Some(error) => vec![inset(error_line(t, error))],
+            None => line("Looking for your phones…"),
+        },
         Some(devices) => {
             // A confirmation for a device that went away is dropped.
             if !devices
@@ -186,11 +191,6 @@ pub(super) fn phone_rows(
         tab.still_open
             .iter()
             .map(|line| remote_row(detail(t, line.clone(), true).into_any_element(), None)),
-    );
-    rows.extend(
-        tab.request_error
-            .clone()
-            .map(|error| inset(error_line(t, error))),
     );
     rows
 }
@@ -223,6 +223,7 @@ fn paired_row(
     let name = shown_device_name(&device.name, &device.platform, Some(index));
     let connected = is_paired_device_connected_now(device, tab.now);
     let removing = tab.removing_device.as_deref() == Some(device.id.as_str());
+    let off = tab.waits_for(Answer::Paired, cx).or(!rpc);
     let id: SharedString = device.id.clone().into();
     let mut line = format_paired_device_detail(device, tab.now);
     if device.all_computers {
@@ -234,7 +235,7 @@ fn paired_row(
         SharedString::from(format!("remote-device-{id}-remove")),
         "Remove…",
         removing,
-        !rpc,
+        off,
         None,
         move |tab: &mut RemoteTab, _window, cx| {
             tab.confirming_device = Some(asked.clone());
@@ -276,7 +277,9 @@ fn paired_row(
                 .gap(px(8.0))
                 .px(px(20.0))
                 .pb(px(12.0))
-                .child(div().flex_1().flex_basis(px(260.0)).child(detail(
+                // Without `min_w_0` it takes the width of the sentence on one line and runs out of the
+                // row at its left end.
+                .child(div().flex_1().flex_basis(px(260.0)).min_w_0().child(detail(
                     t,
                     what_stops(device, &name),
                     true,

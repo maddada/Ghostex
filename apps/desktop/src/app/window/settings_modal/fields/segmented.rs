@@ -61,6 +61,8 @@ pub(crate) fn settings_segmented<V: 'static>(
     });
     h_flex()
         .id(SharedString::from(format!("{id}-segmented")))
+        // A count in a label that comes later (Extensions, Themes) moves no segment.
+        .font_features(digits_of_one_width())
         .flex_shrink_0()
         // Four long choices take two lines in a small window.
         .max_w_full()

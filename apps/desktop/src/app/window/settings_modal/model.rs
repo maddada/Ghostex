@@ -962,6 +962,9 @@ pub(crate) struct DefaultAgentFacts {
     pub(crate) others_are_spaces: bool,
 }
 
+/// What the Undo button of a notice does.
+pub(crate) type NoticeUndo = std::rc::Rc<dyn Fn(&mut gpui::App)>;
+
 /// What the Settings modal asks the app to do. The native twin of the React modal's props
 /// (`onPatch`, `onChange`, `onClose`) and of every `vscode.postMessage` it made.
 pub(crate) enum SettingsModalCommand {
@@ -982,11 +985,13 @@ pub(crate) enum SettingsModalCommand {
     /// while it is edited, or goes back to the computer's (`None`) (CDXC:Theming 2026-12-03 in
     /// helpers/titlebar/chrome_colors.rs).
     PreviewAppearance(Option<bool>),
-    /// A toast in the app's toast window.
+    /// One of the app's notices, over Settings while it is open (window/toast/placement.rs).
     Toast {
         level: String,
         title: String,
         description: String,
+        /// What its Undo button does; without one it has no button.
+        undo: Option<NoticeUndo>,
     },
     /// `ColorField`'s swatch (`<input type="color">`): the system colour panel, owned by the
     /// Settings window, starting at `initial` (`#rrggbb`). Each colour it picks comes back

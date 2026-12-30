@@ -14,9 +14,11 @@
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
+use super::super::fields::primary_line::note_followed_coming;
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
+    ButtonVariant, FieldStates, RowSpec, SettingsPage, keep_answer, last_answer, reset_key,
+    segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
+    switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -41,6 +43,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// The page's name for the answers it keeps while the app runs (fields/steady.rs).
+const PAGE: &str = "coordinators";
 /// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 /// The kinds of work: the setup's key, what the page sends, the row's title.
@@ -72,6 +76,8 @@ pub(crate) struct CoordinatorsTab {
     work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
+    /// `view` is this visit's own answer, not what an earlier one read.
+    own_answer: bool,
     /// The computer the page shows (`None` is this computer) and its name.
     machine: Option<String>,
     machine_name: Option<String>,
@@ -139,7 +145,11 @@ impl CoordinatorsTab {
             let active = store.read(cx).active_tab() == SettingsTabId::Coordinators;
             if active && !page.was_active {
                 machine_picker::request_machine_states(&page.store, cx);
+                page.own_answer = false;
                 page.reload(cx);
+            }
+            if !active && page.was_active {
+                page.leave_copy();
             }
             page.was_active = active;
             cx.notify();
@@ -162,7 +172,8 @@ impl CoordinatorsTab {
             customize: Default::default(),
             copy: Default::default(),
             work_pickers,
-            view: None,
+            view: last_answer(PAGE, None, "setup"),
+            own_answer: false,
             machine: None,
             machine_name: None,
             error: None,
@@ -254,10 +265,16 @@ impl CoordinatorsTab {
                     match result {
                         Ok(_) if read && page.saving > 0 => {}
                         Ok(answer) => {
+                            keep_answer(PAGE, machine.as_deref(), "setup", answer.clone());
                             page.view = Some(answer);
+                            page.own_answer = true;
                             page.error = None;
                         }
                         Err(error) => {
+                            // An earlier visit's setup makes way for the error: it may be old.
+                            if read && !page.own_answer {
+                                page.view = None;
+                            }
                             page.error = Some(error);
                             if !read {
                                 page.reload(cx);
@@ -309,7 +326,7 @@ impl CoordinatorsTab {
         );
     }
 
-    /// Follows the picker: a newly picked computer clears the page and reads its setup.
+    /// Follows the picker: a newly picked computer shows what is known of it and reads its setup.
     fn follow_picked_machine(&mut self, cx: &mut Context<Self>) {
         let choice = machine_picker::picked_machine_choice(&self.store, cx);
         let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
@@ -318,7 +335,8 @@ impl CoordinatorsTab {
             return;
         }
         self.machine = machine.clone();
-        self.view = None;
+        self.view = last_answer(PAGE, machine.as_deref(), "setup");
+        self.own_answer = false;
         self.error = None;
         self.reset_copy();
         for picker in self.work_pickers.clone() {
@@ -890,12 +908,17 @@ impl Render for CoordinatorsTab {
             !result.is_searching || result.has_visible()
         };
         if self.view.is_none() && self.error.is_none() {
+            if shown("playbook") && self.machine.is_none() {
+                note_followed_coming(["closeFinishedWorkers"].into_iter(), cx);
+            }
             blocks.push(PageBlock::plain(static_note(
                 &p,
                 "Reading the coordinator setup…",
                 false,
             )));
         }
+        // The Playbook stands under three sections of unknown height, so it waits for them.
+        let playbook = shown("playbook") && (self.view.is_some() || self.error.is_some());
         if self.view.is_some() {
             if shown("models") {
                 blocks.extend(self.thread_models_section(&p, cx));
@@ -908,14 +931,14 @@ impl Render for CoordinatorsTab {
             }
         }
         if let Some(name) = self.machine_name.clone().filter(|_| self.machine.is_some()) {
-            if shown("playbook") {
+            if playbook {
                 blocks.push(PageBlock::plain(static_note(
                     &p,
                     format!("The Playbook settings are kept by each computer. Change them in Settings on {name}."),
                     false,
                 )));
             }
-        } else if shown("playbook") {
+        } else if playbook {
             blocks.extend(self.playbook_section(&p, cx));
         }
         let customize_sheet = render_customize_sheet(self, &p, window, cx);

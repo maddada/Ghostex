@@ -57,7 +57,7 @@ mod tailscale;
 mod your_computers;
 pub(crate) mod your_devices;
 
-use super::super::fields::{FieldStates, QrGrid, SettingsPage, static_note};
+use super::super::fields::{FieldStates, QrGrid, SettingsPage, Wait, static_note};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
@@ -83,6 +83,7 @@ use std::rc::Rc;
 use std::time::Duration;
 use style::RemoteTokens;
 pub(crate) use tailscale::{TAILSCALE_OFF_NOTE, TailscaleCheck, tailscale_checklist_of_status};
+use your_devices::Answer;
 
 /// A request timeout for the polls and quick actions.
 const RPC_TIMEOUT: Duration = Duration::from_secs(15);
@@ -226,6 +227,23 @@ pub(crate) struct RemoteTab {
     /// The window of the computer you're on is open (your_devices.rs).
     this_computer_open: bool,
     from_app: your_devices::FromApp,
+    /// What needed the user when the page was first drawn: only that stands on top.
+    on_top: Option<Vec<&'static str>>,
+    /// What else needed them once this computer had said what it knows: that stands under the
+    /// phones, drawn together with all that follows it.
+    under_the_phones: Option<Vec<&'static str>>,
+    /// The parts whose height is known since the page opened ([`Self::stands`]).
+    stood: std::collections::HashSet<&'static str>,
+    /// What this computer answered since the page opened.
+    fresh: std::collections::HashSet<Answer>,
+    /// What it couldn't say, and since when the page waits for the rest ([`Self::waits_for`]).
+    unread: std::collections::HashSet<Answer>,
+    wait: Wait,
+    /// It was said that what the page draws is from the last time.
+    said_old: bool,
+    /// Easy Connect as the last opening knew it, only to draw it until it answers: without its
+    /// token and keys.
+    easy_before: Option<TailcatStatus>,
     /// The section and computer of a link followed since the page opened.
     followed: Option<(Option<String>, Option<String>)>,
     /// When a setup step's link last brought you to the SSH access row,
@@ -433,6 +451,14 @@ impl RemoteTab {
             kept_machine_form: None,
             this_computer_open: false,
             from_app: Default::default(),
+            on_top: None,
+            under_the_phones: None,
+            stood: Default::default(),
+            fresh: Default::default(),
+            unread: Default::default(),
+            wait: Wait::begin(cx),
+            said_old: false,
+            easy_before: None,
             followed: None,
             ssh_highlight: None,
             ssh_highlight_task: None,
@@ -452,6 +478,8 @@ impl RemoteTab {
             preview_applied: false,
             pair_again_waiting: 0,
         };
+        tab.start_with_the_last_answers();
+        cx.on_release(|tab, _| tab.keep_the_last_answers()).detach();
         tab.sync_activity(cx);
         tab.restore_open_form(window, cx);
         tab
@@ -521,6 +549,7 @@ impl RemoteTab {
         }
         let rpc = self.rpc_available(cx);
         if active && rpc && self.polling.is_none() {
+            self.wait = Wait::begin(cx);
             self.refresh_fast(cx);
             self.refresh_slow(cx);
             let fast = cx.spawn(async move |this, cx| {
@@ -658,7 +687,7 @@ impl RemoteTab {
                 let _ = weak.update(cx, |this, cx| {
                     this.approving_device = None;
                     if let Err(error) = outcome {
-                        this.request_error = Some(error);
+                        this.say_it_failed(&error, cx);
                     }
                     this.refresh_pending_devices(cx);
                     cx.notify();
@@ -688,7 +717,7 @@ impl RemoteTab {
             |this, result, cx| {
                 this.removing_device = None;
                 if let Err(error) = result {
-                    this.request_error = Some(error);
+                    this.say_it_failed(&error, cx);
                 }
                 this.refresh_pending_devices(cx);
                 cx.notify();
@@ -708,7 +737,7 @@ impl RemoteTab {
                     this.pending_devices = read_pending_devices(&value);
                     this.still_open = model::read_still_open(&value);
                     if let Ok(devices) = read_paired_devices_result(&value) {
-                        this.paired_devices = Some(devices);
+                        this.set_paired_devices(devices);
                     }
                     cx.notify();
                 }
@@ -730,9 +759,10 @@ impl RemoteTab {
             RPC_TIMEOUT,
             cx,
             |this, answer, cx| {
-                let waiting = answer
-                    .map(|answer| pair_again::waiting_of(&answer))
-                    .unwrap_or(0);
+                // A read that failed says nothing about them.
+                let Ok(waiting) = answer.map(|answer| pair_again::waiting_of(&answer)) else {
+                    return;
+                };
                 if this.pair_again_waiting != waiting {
                     this.pair_again_waiting = waiting;
                     cx.notify();
@@ -749,6 +779,8 @@ impl RemoteTab {
             {
                 Err(error) => {
                     this.slow_in_flight = false;
+                    this.unread.extend([Answer::Access, Answer::Paired]);
+                    this.say_it_is_old(Answer::Paired, &error, cx);
                     this.request_error = Some(error);
                     cx.notify();
                 }
@@ -768,11 +800,16 @@ impl RemoteTab {
                                 }
                                 tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
-                                this.paired_devices = Some(devices);
+                                this.answered(Answer::Access);
+                                this.set_paired_devices(devices);
                                 this.pending_devices = pending.unwrap_or_default();
                                 this.still_open = still_open.unwrap_or_default();
                             }
-                            Err(error) => this.request_error = Some(error),
+                            Err(error) => {
+                                this.unread.extend([Answer::Access, Answer::Paired]);
+                                this.say_it_is_old(Answer::Paired, &error, cx);
+                                this.request_error = Some(error);
+                            }
                         }
                         cx.notify();
                     },
@@ -940,12 +977,12 @@ impl RemoteTab {
                 let still_open = result.as_ref().ok().map(model::read_still_open);
                 match result.and_then(|value| read_paired_devices_result(&value)) {
                     Ok(devices) => {
-                        this.paired_devices = Some(devices);
+                        this.set_paired_devices(devices);
                         this.still_open = still_open.unwrap_or_default();
                         this.pending_devices = pending.unwrap_or_default();
                         this.request_error = None;
                     }
-                    Err(error) => this.request_error = Some(error),
+                    Err(error) => this.say_it_failed(&error, cx),
                 }
                 cx.notify();
             },

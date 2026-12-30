@@ -109,7 +109,7 @@ impl SettingsStore {
 
     /// gxserver's word on page `tab` (server/src/settings_pages_in_use.rs). Until it answers the
     /// page is left out; a gxserver that can't say (an older one, a failed read) leaves out none.
-    fn set_up_here(&self, tab: SettingsTabId) -> bool {
+    pub(super) fn set_up_here(&self, tab: SettingsTabId) -> bool {
         // The user may just have set it up on the page they are leaving: it stays until the read
         // that follows answers.
         if self.optional_page_left() == Some(tab) {
@@ -140,6 +140,13 @@ impl SettingsStore {
 /// Whether gxserver decides if the rail lists `tab`.
 pub(crate) fn asks_gxserver(tab: SettingsTabId) -> bool {
     SET_UP_PAGES.contains(&tab)
+}
+
+/// Keeps an answer the app asked for before Settings was opened, unless a window read one since.
+pub(crate) fn keep_pages_in_use(answer: Value) {
+    if answer["pages"].is_object() {
+        LAST_ANSWER.with(|last| _ = last.borrow_mut().get_or_insert(answer));
+    }
 }
 
 /// Asks this computer's gxserver what is set up here, when Settings opens and when a page that
