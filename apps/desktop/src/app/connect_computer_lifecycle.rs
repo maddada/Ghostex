@@ -107,7 +107,8 @@ impl GhostexGpuiApp {
             told |= modal.joined_others(machine_id, done.clone(), cx);
         });
         if let (false, true, Err(error)) = (told, self.main_card.is_new(machine_id), done) {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_workspace_action_toast_once(
+                &error,
                 "warning",
                 "Not connected to the others yet",
                 &error,

@@ -423,7 +423,8 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 for line in lines {
                     let line = ghostex_i18n::tr(&line).to_string();
-                    app.dispatch_gpui_workspace_action_toast("info", &line, "", cx);
+                    // A computer that was just added says the same in its own notice.
+                    app.dispatch_gpui_workspace_action_toast_once(&line, "info", &line, "", cx);
                 }
             });
         });
