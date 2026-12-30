@@ -299,6 +299,7 @@ impl Render for NativeChatView {
         let s = p.scale;
         // Docked, floating or none: decided before anything measures the transcript's width, and
         // before the hold below reads whether the docked column is sliding.
+        self.sync_board_width(&p);
         self.sync_session_details(&p, window, cx);
         self.sync_coordinator_board(&p, window, cx);
         self.sync_window_width(&p, window);

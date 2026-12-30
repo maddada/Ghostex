@@ -63,7 +63,7 @@ impl NativeChatView {
                 } else {
                     self.expanded.insert(name.to_string());
                 }
-                self.notify_composer(cx);
+                self.notify_inbox(cx);
                 return;
             }
             _ => {
