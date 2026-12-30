@@ -465,6 +465,32 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                // Settings > Background model's button and its line about today's runs.
+                if path == "/api/titleAgentMenu"
+                    && let Some(op @ ("label" | "status")) = params["op"].as_str()
+                {
+                    let activity = json!({ "runsToday": 14 });
+                    let label = json!({
+                        "agent": "claude",
+                        "agentName": "Claude",
+                        "icon": "claude",
+                        "label": "Haiku 4.5 · Low",
+                        "activity": activity.clone(),
+                    });
+                    let answer = if op == "label" {
+                        label
+                    } else {
+                        json!({
+                            "agent": "claude",
+                            "model": "",
+                            "effort": "",
+                            "label": label,
+                            "activity": activity,
+                        })
+                    };
+                    cx.defer(move |cx| reply(Ok(answer), cx));
+                    return;
+                }
                 if path == "/api/boosts" && host_state == "page-boosts" {
                     let result = forward_local_boosts(&params);
                     cx.defer(move |cx| reply(result, cx));
