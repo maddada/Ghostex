@@ -163,6 +163,22 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
             }
             _ if available.is_some() && !supported => text(status, "unsupportedReason")
                 .map(|reason| format!("{} is out. {reason}", available.unwrap_or_default())),
+            _ if phase == "ready"
+                && available.is_some()
+                && status.get("autoUpdate").and_then(Value::as_bool) == Some(true) =>
+            {
+                Some(format!(
+                    "Ghostex {} is downloaded; waits until you're away",
+                    available.unwrap_or_default()
+                ))
+            }
+            // updates/ends_sessions.rs
+            _ if available.is_some() && text(status, "platform") == Some("windows") => {
+                Some(format!(
+                    "Ghostex {} is available. Updating ends the terminals and agents running there.",
+                    available.unwrap_or_default()
+                ))
+            }
             _ if available.is_some() => Some(format!(
                 "Ghostex {} is available",
                 available.unwrap_or_default()
@@ -195,6 +211,7 @@ pub(crate) fn remote_app_update_view(update: &RemoteAppUpdate) -> Value {
         "progress": progress,
         "autoUpdate": supported.then(|| status.get("autoUpdate").and_then(Value::as_bool).unwrap_or(false)),
         "updateAvailable": available.is_some() && supported && !in_progress,
+        "platform": text(status, "platform"),
     })
 }
 
@@ -550,7 +567,7 @@ impl GhostexGpuiApp {
         let installed = result.is_some_and(|result| text(result, "outcome") == Some("installed"))
             || (from_version.is_some() && version != from_version);
         if installed {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "success",
                 ghostex_i18n::tr("Ghostex updated"),
                 &ghostex_i18n::tr_args(
@@ -568,7 +585,7 @@ impl GhostexGpuiApp {
                     .flatten()
             })
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 ghostex_i18n::tr("Update did not finish"),
                 &format!("{name}: {}", ghostex_i18n::tr_sent(message)),

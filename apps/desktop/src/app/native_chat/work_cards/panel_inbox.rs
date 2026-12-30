@@ -180,7 +180,6 @@ impl NativeChatView {
         let s = p.scale;
         let lists = self.dock_lists();
         self.inbox_sections(&lists, usize::MAX, p, cx)
-            .px(px(DOCK_LIST_PAD * s))
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .into_any_element()
