@@ -5,15 +5,6 @@ use ghostex_gx_chat_core::extras::work_panel;
 
 /// The column's width (unscaled): floating, and docked until its edge is dragged (width.rs).
 pub(crate) const BOARD_WIDTH: f32 = 380.0;
-/// The chat keeps at least this much (unscaled) beside a docked board; narrower, the board floats.
-const CHAT_MIN_WIDTH: f32 = 620.0;
-
-/// A pane `pane` wide (scaled) has room for a panel docked beside the chat: the Work panel's rule,
-/// which Session details follows too (session_details/mod.rs). One panel holds the spot at a time,
-/// so the other's width never counts.
-pub(in crate::app::native_chat) fn side_panel_fits(pane: f32, scale: f32) -> bool {
-    pane >= (BOARD_WIDTH + CHAT_MIN_WIDTH) * scale
-}
 /// The pill's menu-toggle key and its pill-menu id (chat_pills.rs).
 pub(in crate::app::native_chat) const BOARD_TRIGGER: &str = "chat-pill-board";
 pub(in crate::app::native_chat) const BOARD_MENU: &str =

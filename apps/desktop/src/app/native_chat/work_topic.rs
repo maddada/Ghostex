@@ -525,8 +525,8 @@ impl NativeChatView {
         }
     }
 
-    /// One docked panel takes the other's place: both have the same width (session_details/mod.rs
-    /// `PANEL_WIDTH`), so the next frame snaps them instead of sliding one out while the other
+    /// One docked panel takes the other's place: both have the same width (`board_width`),
+    /// so the next frame snaps them instead of sliding one out while the other
     /// slides in, and the chat beside them keeps its width.
     fn swap_side_panels_in_place(&mut self) {
         self.board.motion.reset();

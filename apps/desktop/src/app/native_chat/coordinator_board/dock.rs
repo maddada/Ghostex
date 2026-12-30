@@ -31,7 +31,6 @@ impl NativeChatView {
         if menu_lost {
             self.close_board_card_menu(cx);
         }
-        self.sync_board_width(p);
         let fits = self.board_fits(p);
         let docked = self.board.open
             && fits

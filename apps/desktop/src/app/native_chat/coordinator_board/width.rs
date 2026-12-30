@@ -10,8 +10,8 @@ use std::cell::Cell;
 
 /// The narrowest the panel gets (unscaled): its top row and an Inbox row still read.
 const MIN_WIDTH: f32 = 300.0;
-/// The chat keeps at least this much (unscaled) beside a panel dragged wider, or in a pane that got
-/// narrow while the panel stood there.
+/// The chat keeps at least this much (unscaled) beside the panel, which gets narrower for it in a
+/// narrow pane.
 const CHAT_KEEPS: f32 = 380.0;
 /// The part of the panel's left edge that takes the drag, unscaled.
 const EDGE: f32 = 8.0;
@@ -69,14 +69,16 @@ fn shown(wanted: f32, pane: f32) -> f32 {
     wanted.clamp(MIN_WIDTH, most)
 }
 
-/// Whether a pane `pane` wide (scaled) that got narrow keeps the panel docked, at a smaller width.
+/// Whether a pane `pane` wide (scaled) has room for a panel docked beside the chat, at its narrowest
+/// if need be; in less, Work is the floating card. Session details follows the same rule and width
+/// (session_details/mod.rs). One panel holds the spot at a time, so the other's never counts.
 ///
 /// CDXC:Coordinators 2026-12-30 WHY:
 /// A thread clicked in the panel opens beside the chat in Flow, which takes half of the chat's
-/// width. Below the width that docks a panel (`side_panel_fits`) it went away there, so it still
-/// looked closed by the click ("keep it open", `invoke_board_jump`). Opened in a pane that is
-/// narrow already it floats, as before.
-pub(super) fn narrowed_panel_fits(pane: f32, scale: f32) -> bool {
+/// width. The panel used to need room for its full width there, so it went away and still looked
+/// closed by the click ("keep it open", `invoke_board_jump`), and Work opened in such a half was
+/// the floating card, which a click does close.
+pub(in crate::app::native_chat) fn side_panel_fits(pane: f32, scale: f32) -> bool {
     pane >= (MIN_WIDTH + CHAT_KEEPS) * scale
 }
 
@@ -99,8 +101,9 @@ impl NativeChatView {
         }
     }
 
-    /// Decides this frame's width; called before anything measures the transcript's.
-    pub(super) fn sync_board_width(&mut self, p: &ChatAppearance) {
+    /// Decides this frame's width, for both panels that dock beside the chat; called before anything
+    /// measures the transcript's.
+    pub(in crate::app::native_chat) fn sync_board_width(&mut self, p: &ChatAppearance) {
         let wanted = match self.board.width_drag {
             Some(drag) => {
                 // The edge is under the pointer already: no slide towards it.
