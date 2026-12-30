@@ -82,9 +82,13 @@ pub(crate) fn asks_other_than(shown: &ShownRequest, tool: &str, summary: Option<
     !same_tool
         || summary.is_some_and(|summary| match shown.tool {
             "bash" => !same_command(summary, &shown.text),
-            // The dialog's path can be relative to a folder that is not known here.
-            _ => !std::path::Path::new(summary.trim()).ends_with(shown.text.trim()),
+            // The dialog's path can be relative to a folder that is not known here (`../../a/b.md`).
+            _ => file_name(summary) != file_name(&shown.text),
         })
+}
+
+fn file_name(path: &str) -> Option<&std::ffi::OsStr> {
+    std::path::Path::new(path.trim()).file_name()
 }
 
 /// The request the permission dialog `notice` shows, when all of it can be read off the screen.
