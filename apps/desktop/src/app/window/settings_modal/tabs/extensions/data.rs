@@ -899,7 +899,9 @@ pub(crate) fn permission_description(permission: &str) -> &'static str {
         "projects.read" => "Read your project names and folders on this computer.",
         "sessions.read" => "Read your sessions' titles and what they are doing.",
         "spaces.read" => "See your Spaces and switch between them.",
-        "inbox.read" => "See how many items wait in your Inbox, not what they say. It can open the Inbox.",
+        "inbox.read" => {
+            "See how many items wait in your Inbox, not what they say. It can open the Inbox."
+        }
         "sessions.open" => "Open a project or session when you click it in its panel.",
         "sessions.manage" => "Pin, rename, and park chats. It can never close or delete a chat.",
         "usage.read" => "See your AI provider usage percentages and reset times.",
