@@ -593,13 +593,20 @@ impl UpdatesTab {
         let auto = (item["canAuto"] == true).then(|| {
             let toggle = id.clone();
             let checked = self.auto(item);
+            let tooltip = matches!(item["kind"].as_str(), Some("app" | "machine")).then(|| {
+                SharedString::from(ghostex_i18n::tr(if item["endsSessions"] == true {
+                    "Installs Ghostex updates while you're away, nothing is working, and no terminal is open. Idle agents end, your chats stay."
+                } else {
+                    "Installs Ghostex updates while you're away and no agent is working."
+                }))
+            });
             let auto_switch = small_switch_control(
                 p,
                 SharedString::from(format!("updates-auto-{id}")),
                 ghostex_i18n::tr_args("Update {name} automatically", &[("name", &name)]),
                 checked,
                 false,
-                None,
+                tooltip,
                 move |tab: &mut Self, enabled, _window, cx| tab.set_auto(&toggle, enabled, cx),
                 cx,
             );
@@ -660,7 +667,7 @@ impl UpdatesTab {
                     .text_size(px(12.0))
                     .line_height(px(16.5))
                     .text_color(hsla(p.foreground_alpha(0.7)))
-                    .child(line)
+                    .child(ghostex_i18n::tr_sent(&line))
             }))
             .children(
                 linux

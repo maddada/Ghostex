@@ -92,8 +92,10 @@ pub enum AppUpdateOp {
     Status,
     /// Look for an update now.
     Check,
-    /// Download and install the update without asking, then restart.
-    Install,
+    /// Download and install the update without asking, then restart. When `auto` is true,
+    /// the app holds right before restarting so gxserver can re-check that nobody came back
+    /// during the download.
+    Install { auto: bool },
     /// Open the update window, for somebody at this computer.
     Show,
 }
@@ -491,7 +493,9 @@ pub fn plan_renderer_command(
         "appUpdate" => match trimmed(payload, "op").as_deref() {
             Some("status") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Status)),
             Some("check") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Check)),
-            Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install)),
+            Some("install") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Install {
+                auto: payload.get("auto").and_then(Value::as_bool) == Some(true),
+            })),
             Some("show") => Ok(RendererVerb::AppUpdate(AppUpdateOp::Show)),
             _ => Err(RendererCommandError::Unsupported),
         },

@@ -48,10 +48,14 @@ enum {
   GhostexGpuiSparkleUnattendedFailed = 3,
   GhostexGpuiSparkleUnattendedInstalling = 4,
   GhostexGpuiSparkleUnattendedEnded = 5,
+  GhostexGpuiSparkleUnattendedReady = 6,
+  GhostexGpuiSparkleUnattendedCleared = 7,
 };
 /* SPUUserUpdateChoiceInstall in Sparkle 2's SPUUserUpdateChoice. */
 static const NSInteger GhostexGpuiSparkleChoiceInstall = 1;
 static BOOL gGhostexGpuiSparkleUnattended = NO;
+static BOOL gGhostexGpuiSparkleAutoHold = NO;
+static void (^gGhostexGpuiSparkleHeldReply)(NSInteger) = nil;
 static BOOL gGhostexGpuiSparkleUnattendedSupported = NO;
 static Class gGhostexGpuiSparkleStandardDriverClass = Nil;
 
@@ -231,6 +235,8 @@ static void GhostexGpuiSparkleShowNotFound(id self, SEL _cmd, NSError *error,
                                            id acknowledgement) {
   if (gGhostexGpuiSparkleUnattended) {
     gGhostexGpuiSparkleUnattended = NO;
+    gGhostexGpuiSparkleAutoHold = NO;
+    gGhostexGpuiSparkleHeldReply = nil;
     GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedNotFound,
                                      nil);
     ((void (^)(void))acknowledgement)();
@@ -245,6 +251,8 @@ static void GhostexGpuiSparkleShowUpdaterError(id self, SEL _cmd,
                                                id acknowledgement) {
   if (gGhostexGpuiSparkleUnattended) {
     gGhostexGpuiSparkleUnattended = NO;
+    gGhostexGpuiSparkleAutoHold = NO;
+    gGhostexGpuiSparkleHeldReply = nil;
     GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedFailed,
                                      error.localizedDescription);
     ((void (^)(void))acknowledgement)();
@@ -256,6 +264,12 @@ static void GhostexGpuiSparkleShowUpdaterError(id self, SEL _cmd,
 
 static void GhostexGpuiSparkleShowReadyToInstall(id self, SEL _cmd,
                                                  id reply) {
+  if (gGhostexGpuiSparkleUnattended && gGhostexGpuiSparkleAutoHold) {
+    gGhostexGpuiSparkleHeldReply = [(void (^)(NSInteger))reply copy];
+    gGhostexGpuiSparkleAutoHold = NO;
+    GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedReady, nil);
+    return;
+  }
   if (gGhostexGpuiSparkleUnattended) {
     GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedInstalling,
                                      nil);
@@ -268,6 +282,8 @@ static void GhostexGpuiSparkleShowReadyToInstall(id self, SEL _cmd,
 static void GhostexGpuiSparkleDismissInstallation(id self, SEL _cmd) {
   if (gGhostexGpuiSparkleUnattended) {
     gGhostexGpuiSparkleUnattended = NO;
+    gGhostexGpuiSparkleAutoHold = NO;
+    gGhostexGpuiSparkleHeldReply = nil;
     GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedEnded, nil);
   }
   ((void (*)(id, SEL))GhostexGpuiSparkleSuperIMP(_cmd))(self, _cmd);
@@ -542,6 +558,23 @@ int32_t GhostexGpuiSparkleUpdaterStart(void) {
 void GhostexGpuiSparkleCheckForUpdates(void) {
   @autoreleasepool {
     GhostexGpuiSparkleRunOnMain(^{
+      if (gGhostexGpuiSparkleHeldReply != nil) {
+        void (^held)(NSInteger) = gGhostexGpuiSparkleHeldReply;
+        gGhostexGpuiSparkleHeldReply = nil;
+        gGhostexGpuiSparkleAutoHold = NO;
+        gGhostexGpuiSparkleUnattended = NO;
+        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedCleared,
+                                         nil);
+        SEL sel = @selector(showReadyToInstallAndRelaunch:);
+        IMP superImp = GhostexGpuiSparkleSuperIMP(sel);
+        if (superImp != NULL && gGhostexGpuiSparkleUserDriver != nil) {
+          ((void (*)(id, SEL, id))superImp)(gGhostexGpuiSparkleUserDriver, sel,
+                                            held);
+        } else {
+          held(GhostexGpuiSparkleChoiceInstall);
+        }
+        return;
+      }
       if (gGhostexGpuiSparkleUpdater == nil) {
         return;
       }
@@ -596,11 +629,15 @@ void GhostexGpuiSparkleSetAutomaticChecks(int32_t enabled,
 }
 
 /*
- Starts Sparkle's user-initiated check in unattended mode: 1 started, 0 no
- updater, 2 a Sparkle session (an update window) is already open, -1 this
- Sparkle cannot be answered unattended.
+ Starts Sparkle's user-initiated check in unattended mode (or finishes an
+ update that was held at ready-to-install): 1 started/restarting, 0 no updater,
+ 2 an interactive Sparkle session (an update window) is already open, -1 this
+ Sparkle cannot be answered unattended. When `holdAtReady` is non-zero,
+ `showReadyToInstallAndRelaunch:` saves its reply block and notifies gxserver
+ instead of restarting right away; a later call (manual or once away again)
+ invokes that held reply block.
 */
-int32_t GhostexGpuiSparkleInstallUnattended(void) {
+int32_t GhostexGpuiSparkleInstallUnattended(int32_t holdAtReady) {
   @autoreleasepool {
     __block int32_t result = 0;
     GhostexGpuiSparkleRunOnMain(^{
@@ -612,17 +649,35 @@ int32_t GhostexGpuiSparkleInstallUnattended(void) {
         result = -1;
         return;
       }
+      if (gGhostexGpuiSparkleHeldReply != nil) {
+        void (^held)(NSInteger) = gGhostexGpuiSparkleHeldReply;
+        gGhostexGpuiSparkleHeldReply = nil;
+        gGhostexGpuiSparkleAutoHold = NO;
+        GhostexGpuiSparkleEmitUnattended(GhostexGpuiSparkleUnattendedInstalling,
+                                         nil);
+        held(GhostexGpuiSparkleChoiceInstall);
+        result = 1;
+        return;
+      }
       BOOL busy = NO;
       @try {
         busy = [gGhostexGpuiSparkleUpdater sessionInProgress];
       } @catch (NSException *exception) {
         busy = NO;
       }
-      if (busy && !gGhostexGpuiSparkleUnattended) {
+      if (busy && gGhostexGpuiSparkleUnattended) {
+        if (!holdAtReady) {
+          gGhostexGpuiSparkleAutoHold = NO;
+        }
+        result = 1;
+        return;
+      }
+      if (busy) {
         result = 2;
         return;
       }
       gGhostexGpuiSparkleUnattended = YES;
+      gGhostexGpuiSparkleAutoHold = holdAtReady != 0;
       [gGhostexGpuiSparkleUpdater checkForUpdates];
       result = 1;
     });
