@@ -464,6 +464,7 @@ mod tests {
     fn test_env() -> TestEnv {
         let dir = tempfile::tempdir().unwrap();
         let paths = get_gxserver_paths(Some(dir.path().to_path_buf()));
+        crate::storage::initialize_gxserver_storage(&paths).unwrap();
         let db = open_gxserver_database(&paths).unwrap();
         let repo = DomainRepository::new(&db, "S1u");
         let project = repo
