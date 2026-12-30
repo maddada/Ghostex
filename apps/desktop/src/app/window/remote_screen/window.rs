@@ -92,6 +92,17 @@ pub(crate) fn notify_remote_screen_windows(cx: &mut gpui::App) {
     OPEN_WINDOWS.with(|windows| *windows.borrow_mut() = open);
 }
 
+/// Whether this app currently has any Remote screen viewer window open.
+pub(crate) fn any_open(cx: &gpui::App) -> bool {
+    let open_windows = cx.windows();
+    OPEN_WINDOWS.with(|open| {
+        open.borrow().iter().any(|handle| {
+            let any: gpui::AnyWindowHandle = (*handle).into();
+            open_windows.contains(&any)
+        })
+    })
+}
+
 /// The settings were read again: the open screens follow the ones about viewing another computer
 /// at once (scroll_direction.rs, key_map.rs, clipboard_sync.rs).
 pub(crate) fn remote_screen_settings_changed(

@@ -145,6 +145,14 @@ fn still_waits(any: bool, all: bool, failed: bool, waited: std::time::Duration) 
     (page, page || (!all && !failed && waited < LIST_GROWS_FOR))
 }
 
+impl Checks {
+    /// Whether the computer-removal confirmation question is currently open.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn has_open_removal(&self) -> bool {
+        self.open && self.removal.is_some()
+    }
+}
+
 /// The message a computer sends while another check is still running there: not a failure.
 const BUSY_ELSEWHERE: &str = "Checks already running. Try again shortly.";
 

@@ -11337,5 +11337,10 @@
  "{price} / 1,000 letters": "{price} / 1000 znaków",
  "This goes past today's limit of {limit}.": "To przekroczy dzisiejszy limit {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Nie można połączyć się z komputerem. Sprawdź, czy jest włączony. Jeśli tak, włącz Ghostex w Ustawieniach systemowych > Prywatność i ochrona > Sieć lokalna.",
- "{version} is available": "Dostępna jest wersja {version}"
+ "{version} is available": "Dostępna jest wersja {version}",
+ "A switch on each card, off by default: Ghostex installs that item's updates by itself, only while it isn't in use (an agent while none of its sessions is working, the other tools while no agent is working, Ghostex itself while you're away and no agent is working), once a check finds them. On Ghostex's own card it is Keep this machine up to date.": "Przełącznik na każdej karcie, domyślnie wyłączony: Ghostex sam instaluje aktualizacje tego elementu, tylko gdy nie jest używany (agent, gdy żadna z jego sesji nie pracuje, pozostałe narzędzia, gdy żaden agent nie pracuje, sam Ghostex, gdy nie ma cię przy komputerze i żaden agent nie pracuje), gdy sprawdzenie je znajdzie. Na karcie samego Ghostex jest to Aktualizuj tę maszynę automatycznie.",
+ "Installs Ghostex updates on that computer by itself while you're away and none of its agents is working. Sessions keep running through the restart.": "Samodzielnie instaluje aktualizacje Ghostex na tamtym komputerze, gdy nie ma cię przy komputerze i żaden z jego agentów nie pracuje. Sesje działają dalej podczas ponownego uruchomienia.",
+ "Auto-update waits until you're away; agents keep running.": "Automatyczna aktualizacja czeka, aż odejdziesz od komputera; agenty działają dalej.",
+ "Installs Ghostex updates while you're away and no agent is working.": "Instaluje aktualizacje Ghostex, gdy nie ma cię przy komputerze i żaden agent nie pracuje.",
+ "Downloaded; waits until you're away. Agents keep running.": "Pobrano; czeka, aż odejdziesz od komputera. Agenty działają dalej."
 }
