@@ -20,6 +20,14 @@ pub fn already_answered(allowed: bool, by_autopilot: bool) -> &'static str {
     }
 }
 
+/// Whether a refused Allow (`allows`) or Deny says that this very thing was picked already, so the
+/// press has nothing to report. [`ALREADY_OVER`] is none: it may have ended the other way.
+pub fn already_as_pressed(message: &str, allows: bool) -> bool {
+    [false, true]
+        .map(|by_autopilot| already_answered(allows, by_autopilot))
+        .contains(&message.trim())
+}
+
 /// Whether a refused answer says its approval is over, so its card has nothing left to ask.
 pub fn is_over(message: &str) -> bool {
     [

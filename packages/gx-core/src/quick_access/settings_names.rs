@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use ghostex_settings_catalog::{
     availability, built_in_extensions, default_value, extra_pages, general_navigation,
-    general_sections, Platform, Section, DEVICES_PAGES, GENERAL_GROUPS, J,
+    general_sections, settings_page, Platform, Section, DEVICES_PAGES, GENERAL_GROUPS, J,
 };
 use serde_json::Value;
 
@@ -78,9 +78,12 @@ fn build(platform: Platform) -> Vec<SettingName> {
     }
     for page in &extra_pages(platform) {
         for section in &page.sections {
-            let devices = (page.id == "remote" && section.id != "yourComputers")
+            // A section of Devices is listed under the page that shows it.
+            let devices = (page.id == "remote")
                 .then(|| DEVICES_PAGES.iter().find(|(id, _)| *id == section.id))
-                .flatten();
+                .flatten()
+                .and_then(|(id, title)| Some((settings_page(id)?, title)))
+                .filter(|(shown_on, _)| *shown_on != page.id);
             match devices {
                 Some((id, title)) => add(id, format!("{} › {title}", page.title), section),
                 None => add(page.id, page.title.to_string(), section),

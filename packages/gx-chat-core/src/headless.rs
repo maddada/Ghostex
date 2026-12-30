@@ -82,6 +82,11 @@ impl HeadlessChat {
         }))
     }
 
+    /// Makes the ids its calls carry from `ids`, so the same command run again makes the same ones.
+    pub fn named_by(&mut self, ids: [u128; 2]) {
+        self.context = std::mem::take(&mut self.context).with_random_ids(ids);
+    }
+
     /// `{pings, finished, snoozed}` (`extras/inbox_catch_up/items.rs`), or `None` with nothing open.
     pub fn items(&self) -> Option<Value> {
         items::items(self.chat.state(), &self.context)

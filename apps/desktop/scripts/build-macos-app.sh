@@ -610,9 +610,14 @@ stage_gpui_ghostex_microphone_driver() {
 	fi
 
 	echo "Building bundled GhostexMicrophone.driver for $GHOSTEX_MACOS_ARCH" >&2
-	bash "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh" \
-		--out "$GHOSTEX_MICROPHONE_DRIVER_DEST" \
-		--arch "$GHOSTEX_MACOS_ARCH"
+	microphone_args=(--out "$GHOSTEX_MICROPHONE_DRIVER_DEST" --arch "$GHOSTEX_MACOS_ARCH")
+	# The driver test dlopens the built plug-in. On Apple Silicon that test process
+	# is arm64, so an x86_64 plug-in cannot load. Native arm64 and native Intel
+	# builds still run the test. sysctl sees the physical CPU even under Rosetta.
+	if [[ "$GHOSTEX_MACOS_ARCH" == "x86_64" && "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" == "1" ]]; then
+		microphone_args+=(--no-test)
+	fi
+	bash "$GHOSTEX_MICROPHONE_SOURCE_DIR/build.sh" "${microphone_args[@]}"
 
 	if [[ ! -x "$driver_executable" ]]; then
 		echo "Packaged GhostexMicrophone.driver is missing or not executable: $driver_executable" >&2
@@ -1717,6 +1722,12 @@ cat >"$APP_INFO_PLIST_TMP" <<EOF_PLIST
 	<string>Ghostex turns what you dictate in the chat into text.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ghostex uses the camera only when you allow a website in a Chromium browser pane to use it, for features such as video calls.</string>
+	<!-- macOS 15 and later ask once before an app reaches the local network, for everything the app
+	starts itself: SSH to other computers and Chromium's network helper. Without this text the
+	question shows only macOS's generic one. The server and the sessions have their own
+	(package-macos-gxserver-bundles.sh). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ghostex uses your local network to connect your phone and your other computers, and to open pages on your network.</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUEnableDownloaderService</key>

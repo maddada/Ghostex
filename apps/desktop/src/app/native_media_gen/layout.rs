@@ -1,5 +1,5 @@
-//! How Media Gen is laid out: the title line with one row of tabs, the gallery, and the box that
-//! says what to make at the bottom.
+//! How Media Gen is laid out in the Library: one row of tabs above the list, and the box that says
+//! what to make under it.
 //!
 //! CDXC:MediaGen 2026-12-29 DECISION:
 //! User, about the top of Media Gen: "please this area not the best gimme live page how to make it better". Of three ways built in a test copy they picked "Pictures first, box at the bottom": the pictures get the page and the box stays in place under them, as in a chat; one row of tabs says both what you see and what you make; the model, its price and the one that steps in are in one menu; the button shows the price before it is pressed.
@@ -7,10 +7,7 @@
 use ghostex_gx_protocol::media_sound::SoundType;
 use ghostex_i18n::tr;
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::{h_flex, v_flex};
 
 use super::bar::{BarMenu, SHAPES, act, kind_icon};
@@ -23,49 +20,8 @@ use crate::app::window::native_modal_kit::{ModalPalette, hsla, modal_icon};
 const BOX_WIDTH: f32 = 860.0;
 
 impl MediaGenPage {
-    pub(super) fn page_body(
-        &self,
-        p: &ModalPalette,
-        gallery: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let tabs = self.tabs(p, cx);
-        let (middle, under) = if self.narrow() {
-            (None, Some(tabs))
-        } else {
-            (Some(tabs), None)
-        };
-        let content = v_flex()
-            .w_full()
-            .px(px(20.0))
-            .pb(px(20.0))
-            .gap(px(8.0))
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_end()
-                    .child(self.gallery_search(p, cx)),
-            )
-            .child(gallery);
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(self.page_header(p, middle, cx))
-            .children(under.map(|tabs| div().flex_none().px(px(16.0)).pb(px(6.0)).child(tabs)))
-            .child(
-                div()
-                    .id("ghostex-media-gen-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
-            .child(self.bottom(p, cx))
-            .into_any_element()
-    }
-
     /// What is shown and what is made next.
-    fn tabs(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_tabs(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let kinds = [
             GenKind::Image,
             GenKind::Edit,
@@ -94,7 +50,7 @@ impl MediaGenPage {
     }
 
     /// The box, with what needs an answer above it.
-    fn bottom(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn bottom(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let paused = self.pause_message.clone().map(|words| {
             div()
                 .text_size(px(12.5))
@@ -123,25 +79,22 @@ impl MediaGenPage {
     }
 
     fn the_box(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.first_spec(cx).map_or_else(
+        let model = self.first_spec().map_or_else(
             || tr("Choose a model").to_string(),
             |spec| self.spec_name(&spec),
         );
+        // CDXC:MediaGen 2026-12-30 DECISION:
+        // User (Q3954): "the media gen has an issue where it is not letting me change the type
+        // that I want to generate from the bottom left when I'm in All." The bottom-left type
+        // indicator is a menu button so the user can pick Picture / Edit / Video / Sound directly
+        // from the box without leaving the All view.
+        let kind_icon_el = Some(modal_icon(kind_icon(self.kind), 15.0, p.muted).into_any_element());
         let settings = h_flex()
             .flex_1()
             .min_w_0()
             .flex_wrap()
             .gap(px(2.0))
-            .child(
-                h_flex()
-                    .h(px(28.0))
-                    .px(px(9.0))
-                    .gap(px(6.0))
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(modal_icon(kind_icon(self.kind), 15.0, p.muted))
-                    .child(self.kind.label()),
-            )
+            .child(self.box_button(p, BarMenu::Kind, kind_icon_el, self.kind.label(), cx))
             .child(self.box_button(p, BarMenu::Model, None, model, cx))
             .children(self.setting_buttons(p, cx));
         v_flex()
@@ -205,11 +158,11 @@ impl MediaGenPage {
 
     fn voice_buttons(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        let (voices, now) = self.voice_choices(cx);
+        let (voices, now) = self.voice_choices();
         if let Some((name, _)) = now.and_then(|at| voices.get(at)) {
             out.push(self.box_button(p, BarMenu::Voice, None, name.clone(), cx));
         }
-        let (languages, now) = self.language_choices(cx);
+        let (languages, now) = self.language_choices();
         if languages.len() > 1
             && let Some(at) = now
         {
@@ -229,7 +182,7 @@ impl MediaGenPage {
         clock: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (lengths, now) = self.length_choices(cx);
+        let (lengths, now) = self.length_choices();
         let words = seconds_words(now?);
         if lengths.len() > 1 {
             return Some(self.box_button(p, BarMenu::Length, clock, words, cx));

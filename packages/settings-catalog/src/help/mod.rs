@@ -225,6 +225,11 @@ pub const HEY_GHOSTEX_SHORTCUT: &str = "cmd+ctrl+d";
 pub const HEY_GHOSTEX_PAUSE: (&str, &str) = ("heyGhostexSendAfterPause", "7");
 pub const HEY_GHOSTEX_PICKED_WAIT: (&str, &str) = ("heyGhostexSendToPicked", "5");
 
+/// Where agents' files go (server/src/library/).
+///
+/// CDXC:Library 2026-12-30 WHY: every chat's files are copied there, so an agent that could name the folder could send them to a shared or synced one.
+pub const AGENTS_FOLDER_SETTING: &str = "agentsFolder";
+
 fn agent_denied_key(key: &str) -> bool {
     if key == "analyticsEnabled"
         || key == AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING
@@ -232,6 +237,7 @@ fn agent_denied_key(key: &str) -> bool {
         || key == CHAT_STATUS_LINE_COMMAND_SETTING
         || BROADCAST_USER_ONLY_SETTINGS.contains(&key)
         || key == HEY_GHOSTEX_SETTING
+        || key == AGENTS_FOLDER_SETTING
     {
         return true;
     }
@@ -373,7 +379,7 @@ fn number_range(key: &str) -> Option<NumberRange> {
 }
 
 fn value_type(key: &str, has_options: bool) -> ValueType {
-    match default_value(key) {
+    match crate::new_chats_open_in::named_default(key).or_else(|| default_value(key)) {
         None => ValueType::Ui,
         Some(J::Bool(_)) => ValueType::Boolean,
         Some(J::Num(_)) => ValueType::Number,
@@ -415,7 +421,7 @@ fn catalog_entry(row: &SettingRow, location: &Location) -> CatalogEntry {
         default: if value_type == ValueType::Ui {
             None
         } else {
-            default_value(row.key)
+            crate::new_chats_open_in::named_default(row.key).or_else(|| default_value(row.key))
         },
         options: row.options.clone(),
         range: if value_type == ValueType::Number {

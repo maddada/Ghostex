@@ -372,10 +372,6 @@ impl GhostexGpuiApp {
         self.islands_on() && self.islands.view_pages.shown_panes.contains(&id)
     }
 
-    pub(super) fn view_pane_shown(&self, scope: &ViewScope) -> bool {
-        self.islands.view_pages.shown.contains(scope)
-    }
-
     /// What a pane's page needs may have changed. Many places say so, often several of them in one
     /// go, so it is looked at once they are done.
     pub(crate) fn island_view_pages_due(&mut self, cx: &mut Context<Self>) {

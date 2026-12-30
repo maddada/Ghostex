@@ -453,7 +453,7 @@ impl NativeChatView {
     }
 
     /// What still floats over the transcript's bottom edge: the Escape and "Agent was interrupted"
-    /// toasts. "Scroll to bottom" and "Previous question" are icon pills on the working card
+    /// toasts, and the saved copy's "Loading" pill (saved_copy_line.rs). "Scroll to bottom" and "Previous question" are icon pills on the working card
     /// (working_card.rs, chat_pills.rs).
     pub(super) fn scroll_bottom_button(&self, cx: &Context<Self>) -> AnyElement {
         let glass = crate::app::helpers::window_glass_active_for(self.main_window);
@@ -470,8 +470,11 @@ impl NativeChatView {
                 .child(self.scroll_bottom_window_placeholder(shown, label, &p, cx))
                 .into_any_element();
         }
+        // The saved copy's "Loading" pill has the same place while no toast needs it.
         let Some(toast) = toast else {
-            return div().into_any_element();
+            return self
+                .render_saved_copy_pill(&p, cx)
+                .unwrap_or_else(|| div().into_any_element());
         };
         let row = pill_row(&p);
         // The pill wears the composer's own chrome: the same opaque card fill, the 1px outline and
@@ -556,7 +559,19 @@ impl NativeChatView {
         } else {
             return (None, false);
         };
-        // The chat box's column (composer.rs footer), so the button's right edge is the dock's.
+        let row = self.floating_row(p, |column| column.justify_end().child(button));
+        (Some(row.into_any_element()), !glass)
+    }
+
+    /// The place of the ↓ button and of the saved copy's pill: the chat box's column (composer.rs
+    /// footer), so the button's right edge is the dock's, at the toasts' height over the
+    /// transcript's bottom edge, so with the stack's own gap it sits just above the dock or the box.
+    pub(super) fn floating_row(
+        &self,
+        p: &ChatAppearance,
+        fill: impl FnOnce(gpui::Div) -> gpui::Div,
+    ) -> gpui::Div {
+        let s = p.scale;
         let column = div()
             .w_full()
             .max_w(px(768.0 * s))
@@ -564,21 +579,15 @@ impl NativeChatView {
             .when(p.composer_matches_transcript, |column| {
                 self.with_transcript_width(column, p)
             })
-            .flex()
-            .justify_end()
-            .child(button);
-        // The toasts' height over the transcript's bottom edge, so with the stack's own gap it
-        // sits just above the dock or the box.
-        let element = div()
+            .flex();
+        div()
             .absolute()
             .bottom(px(SPEC.bottom * s))
             .left_0()
             .right_0()
             .flex()
             .justify_center()
-            .child(column)
-            .into_any_element();
-        (Some(element), !glass)
+            .child(fill(column))
     }
 
     fn jump_down_button(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
@@ -607,24 +616,40 @@ impl NativeChatView {
 }
 
 /// The ↓ button's diameter, unscaled: the pills' 16px glyph with room around it.
-const JUMP_DOWN_SIZE: f32 = 28.0;
+pub(super) const JUMP_DOWN_SIZE: f32 = 28.0;
 
-/// The ↓ button's look, in the pane and in its glass window: the open Inbox header's face (the
-/// chat box's fill under the pills bar's tint, work_cards/header.rs `work_dock_header`), the pills' 1px
-/// outline and hover (chat_pills.rs), and the down arrow. The tint is its own layer so it shows
-/// over the glass's see-through wash too.
+/// The ↓ button's look, in the pane and in its glass window: the shared floating face, the pills'
+/// hover (chat_pills.rs) and the down arrow.
 pub(super) fn jump_down_face(
     button: gpui::Stateful<gpui::Div>,
     p: &ChatAppearance,
 ) -> gpui::Stateful<gpui::Div> {
     let s = p.scale;
+    let button = button
+        .group("chat-jump-down")
+        .flex_shrink_0()
+        .size(px(JUMP_DOWN_SIZE * s));
+    floating_face(button, p, Some("chat-jump-down")).child(super::chat_pills::pill_glyph(
+        "titlebar/arrow-down.svg",
+        p.primary,
+        s,
+    ))
+}
+
+/// The face of what floats over the transcript's bottom edge (the ↓ button, the saved copy's pill):
+/// the open Inbox header's (the chat box's fill under the pills bar's tint, work_cards/header.rs
+/// `work_dock_header`) and the pills' 1px outline. The tint is its own layer so it shows over the
+/// glass's see-through wash too; it grows stronger while `hover_group` is hovered.
+pub(super) fn floating_face(
+    piece: gpui::Stateful<gpui::Div>,
+    p: &ChatAppearance,
+    hover_group: Option<&'static str>,
+) -> gpui::Stateful<gpui::Div> {
+    let s = p.scale;
     let tint = p.foreground.opacity(super::pills_strip::STRIP_TINT);
     let hover = p.foreground.opacity(super::pills_strip::STRIP_TINT + 0.06);
-    button
-        .group("chat-jump-down")
+    piece
         .relative()
-        .flex_shrink_0()
-        .size(px(JUMP_DOWN_SIZE * s))
         .flex()
         .items_center()
         .justify_center()
@@ -632,7 +657,7 @@ pub(super) fn jump_down_face(
         .overflow_hidden()
         .border(px(s))
         .border_color(p.foreground.opacity(0.1))
-        .map(|button| {
+        .map(|piece| {
             // Over an art theme the button shows the blurred artwork under the chat box's colour
             // (helpers/floating_glass.rs); its frosted window has its own blur instead.
             match (!p.window_glass)
@@ -645,8 +670,8 @@ pub(super) fn jump_down_face(
                 })
                 .flatten()
             {
-                Some(backdrop) => button.bg(gpui::transparent_black()).child(backdrop),
-                None => button.bg(p.composer_background),
+                Some(backdrop) => piece.bg(gpui::transparent_black()).child(backdrop),
+                None => piece.bg(p.composer_background),
             }
         })
         .child(
@@ -655,13 +680,10 @@ pub(super) fn jump_down_face(
                 .inset_0()
                 .rounded_full()
                 .bg(tint)
-                .group_hover("chat-jump-down", move |style| style.bg(hover)),
+                .when_some(hover_group, |tint, group| {
+                    tint.group_hover(group, move |style| style.bg(hover))
+                }),
         )
-        .child(super::chat_pills::pill_glyph(
-            "titlebar/arrow-down.svg",
-            p.primary,
-            s,
-        ))
 }
 
 /// The centred row the toasts sit in, at the transcript's bottom edge, just above the working card

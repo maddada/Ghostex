@@ -12,8 +12,8 @@ use gpui_component::input::Input;
 use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 use serde_json::json;
 
-use super::bar::{Act, BarMenu, SHAPES, act, name_and_source};
-use super::model::{GenKind, MediaGenPage, ModelOption};
+use super::bar::{Act, BarMenu, SHAPES, act, kind_icon, name_and_source};
+use super::model::{GalleryFilter, GenKind, MediaGenPage, ModelOption};
 use crate::app::gx_store::gx_rpc;
 use crate::app::window::native_modal_kit::{
     ModalPalette, UI_RADIUS_PANEL, UI_RADIUS_SMALL, hsla, modal_icon,
@@ -30,6 +30,7 @@ impl MediaGenPage {
         let trigger = self.bar.anchors[menu as usize].get();
         let view = window.viewport_size();
         let (width, card) = match menu {
+            BarMenu::Kind => (185.0, self.kind_menu(p, cx)),
             BarMenu::Model => {
                 let wide = if self.kind == GenKind::Audio {
                     490.0_f32
@@ -162,7 +163,7 @@ impl MediaGenPage {
     fn listed_models(&self, cx: &App) -> (Option<String>, [Vec<ModelOption>; 3]) {
         let typed = self.bar.search.read(cx).value().trim().to_string();
         let wanted = typed.to_lowercase();
-        let first = self.first_spec(cx);
+        let first = self.first_spec();
         let models = self.all_models().into_iter().filter(|model| {
             (model.label.to_lowercase().contains(&wanted)
                 || model.spec.to_lowercase().contains(&wanted))
@@ -172,18 +173,28 @@ impl MediaGenPage {
             model
                 .est_cost_usd
                 .or(model.est_cost_per_sec_usd)
+                .filter(|_| !model.price_is_a_guess)
                 .unwrap_or(f64::MAX)
         };
         let (ready, locked): (Vec<_>, Vec<_>) = models.partition(|model| model.ready);
         let (plan, mut paid): (Vec<_>, Vec<_>) =
             ready.into_iter().partition(|model| model.included_in_plan);
         paid.sort_by(|a, b| cost(a).total_cmp(&cost(b)));
-        let is_new = typed.contains(':') && self.model_of(&typed).is_none();
+        let whole = typed
+            .split_once(':')
+            .is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty());
+        let is_new = whole && self.model_of(&typed).is_none();
         (is_new.then_some(typed), [plan, paid, locked])
     }
 
+    /// The listed model Enter picks: the one the arrows are on, else what a search found first.
+    fn model_at(&self, cx: &App) -> Option<usize> {
+        let searched = !self.bar.search.read(cx).value().trim().is_empty();
+        self.bar.key_at.or(searched.then_some(0))
+    }
+
     /// Up and Down move through the listed models and stop at both ends, Enter picks, as in the
-    /// chat's model picker. Before an arrow, Enter picks what a search found first.
+    /// chat's model picker.
     pub(super) fn model_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         if self.bar.menu != Some(BarMenu::Model) || !matches!(key, "up" | "down" | "enter") {
             return false;
@@ -196,9 +207,7 @@ impl MediaGenPage {
             .chain(locked.into_iter().map(|model| (model.spec, false)))
             .collect();
         if key == "enter" {
-            let searched = !self.bar.search.read(cx).value().trim().is_empty();
-            let at = self.bar.key_at.or(searched.then_some(0));
-            if let Some((spec, usable)) = at.and_then(|at| stops.get(at)).cloned() {
+            if let Some((spec, usable)) = self.model_at(cx).and_then(|at| stops.get(at)).cloned() {
                 self.press_model(spec, usable, cx);
             }
             return true;
@@ -206,11 +215,10 @@ impl MediaGenPage {
         let on = if self.bar.picks_fallback {
             self.fallback_spec()
         } else {
-            self.first_spec(cx)
+            self.first_spec()
         };
         let from = self
-            .bar
-            .key_at
+            .model_at(cx)
             .or_else(|| stops.iter().position(|(spec, _)| Some(spec) == on.as_ref()));
         self.bar.key_at = match (from, key) {
             (None, _) => (!stops.is_empty()).then_some(0),
@@ -235,7 +243,7 @@ impl MediaGenPage {
     fn model_menu(&self, p: &ModalPalette, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let picks_fallback = self.bar.picks_fallback;
         let count = self.count_now();
-        let first = self.first_spec(cx);
+        let first = self.first_spec();
         let fallback = self.fallback_spec();
         let on = if picks_fallback {
             fallback.clone()
@@ -249,6 +257,7 @@ impl MediaGenPage {
         } else {
             72.0
         };
+        let at = self.model_at(cx);
         let mut shown_row = None;
         let mut rows = Vec::new();
         let mut stop = 0;
@@ -260,7 +269,7 @@ impl MediaGenPage {
                 Some(modal_icon("titlebar/plus.svg", 14.0, p.muted).into_any_element()),
                 words,
                 Some(tr("Price unknown").to_string()),
-                self.bar.key_at == Some(0),
+                at == Some(0),
                 act(move |this, _, cx| this.choose_model(spec.clone(), cx)),
                 cx,
             ));
@@ -286,9 +295,9 @@ impl MediaGenPage {
                 let chosen = on.as_ref() == Some(&model.spec);
                 let spec = model.spec.clone();
                 let hover = hsla(p.raised_hover);
-                let reached = self.bar.key_at == Some(stop);
+                let lit = at.map_or(chosen, |at| at == stop);
                 stop += 1;
-                if reached || (chosen && self.bar.key_at.is_none()) {
+                if lit {
                     shown_row = Some(rows.len());
                 }
                 rows.push(
@@ -304,9 +313,7 @@ impl MediaGenPage {
                         .cursor_pointer()
                         .text_size(px(13.0))
                         .hover(move |style| style.bg(hover))
-                        .when(reached || (chosen && self.bar.key_at.is_none()), |el| {
-                            el.bg(hsla(p.menu_selected_background()))
-                        })
+                        .when(lit, |el| el.bg(hsla(p.menu_selected_background())))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.press_model(spec.clone(), usable, cx)
                         }))
@@ -355,7 +362,8 @@ impl MediaGenPage {
             ));
         }
 
-        if self.bar.finds_chosen.replace(false)
+        if self.bar.list.bounds().size.height > px(0.0)
+            && self.bar.finds_chosen.replace(false)
             && let Some(row) = shown_row
         {
             self.bar.list.scroll_to_item(row);
@@ -520,15 +528,48 @@ impl MediaGenPage {
         .detach();
     }
 
+    fn kind_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
+        let kinds = [
+            GenKind::Image,
+            GenKind::Edit,
+            GenKind::Video,
+            GenKind::Audio,
+        ];
+        let rows = kinds
+            .into_iter()
+            .map(|kind| {
+                self.row(
+                    p,
+                    format!("mg-kind-{}", kind.id()),
+                    Some(modal_icon(kind_icon(kind), 14.0, p.muted).into_any_element()),
+                    kind.label(),
+                    None,
+                    self.kind == kind,
+                    act(move |this, _, cx| {
+                        if this.kind != kind {
+                            this.set_kind(kind, cx);
+                        }
+                        if this.filter != GalleryFilter::All {
+                            this.set_filter(kind.filter(), cx);
+                        }
+                        this.close_menu(cx);
+                    }),
+                    cx,
+                )
+            })
+            .collect();
+        self.rows("mg-kinds", rows)
+    }
+
     /// The gallery's own pictures first, then a file.
     fn source_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
         let mut grid = h_flex().flex_wrap().gap(px(6.0)).p(px(8.0));
         let mut any = false;
         for item in &self.bar.sources {
-            let (Some(thumb), Some(path)) = (self.thumbs.get(&item.id), item.file_path.clone())
-            else {
+            let Some(path) = item.file_path.clone() else {
                 continue;
             };
+            let thumb = self.thumbs.get(&item.id).cloned();
             any = true;
             let outline = hsla(p.foreground);
             grid = grid.child(
@@ -539,14 +580,24 @@ impl MediaGenPage {
                     .size(px(64.0))
                     .rounded(px(6.0))
                     .overflow_hidden()
+                    .bg(hsla(p.raised))
                     .border_1()
                     .border_color(hsla(p.hairline))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .cursor_pointer()
                     .hover(move |style| style.border_color(outline))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.set_source(&path, window, cx)),
                     )
-                    .child(img(thumb.clone()).size_full().object_fit(ObjectFit::Cover)),
+                    .child(match thumb {
+                        Some(thumb) => img(thumb)
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                        None => modal_icon("titlebar/photo.svg", 18.0, p.muted).into_any_element(),
+                    }),
             );
         }
         let mut menu = v_flex().min_h_0();
@@ -729,7 +780,7 @@ impl MediaGenPage {
     }
 
     fn voice_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let (voices, now) = self.voice_choices(cx);
+        let (voices, now) = self.voice_choices();
         let rows = voices
             .into_iter()
             .enumerate()
@@ -749,7 +800,7 @@ impl MediaGenPage {
         v_flex()
             .min_h_0()
             .child(self.rows("mg-voices", rows))
-            .children(self.voice_sample(p, cx).map(|sample| {
+            .children(self.voice_sample(p).map(|sample| {
                 div()
                     .flex_none()
                     .p(px(8.0))
@@ -761,7 +812,7 @@ impl MediaGenPage {
     }
 
     fn language_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let (languages, now) = self.language_choices(cx);
+        let (languages, now) = self.language_choices();
         let rows = languages
             .into_iter()
             .enumerate()
@@ -785,7 +836,7 @@ impl MediaGenPage {
     }
 
     fn length_menu(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let (lengths, now) = self.length_choices(cx);
+        let (lengths, now) = self.length_choices();
         let mut rows: Vec<AnyElement> = lengths
             .into_iter()
             .map(|seconds| {
@@ -804,7 +855,7 @@ impl MediaGenPage {
                 )
             })
             .collect();
-        if self.length_is_a_wish(cx) {
+        if self.length_is_a_wish() {
             rows.push(self.heading(p, tr("The model may make it a little longer or shorter.")));
         }
         self.rows("mg-lengths", rows)

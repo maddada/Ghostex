@@ -259,6 +259,12 @@ fn images_of(action: &UserAction) -> Vec<String> {
         .collect()
 }
 
+/// The words of the messages that wait, as they were typed.
+pub(crate) fn waiting_texts(state: &ChatState) -> impl Iterator<Item = &str> {
+    let waiting = &state.composer.unsend.waiting;
+    waiting.iter().map(|waiting| text_of(&waiting.action))
+}
+
 fn version_of(action: &UserAction) -> Option<DraftVersion> {
     serde_json::from_value(action.param("draftVersion")?.clone()).ok()
 }
@@ -275,8 +281,9 @@ fn wait_ms(action: &UserAction) -> Option<i64> {
 
 /// What the echo shows: the text the transcript will record (`send::draw_at_enter`).
 fn drawn_text(text: &str) -> String {
+    let cards = crate::questions::answer_pills::expand_cards(text);
     crate::composer::quote_pills::expand_quote_pills(
-        &crate::composer::review_comments::expand_held_pills(text),
+        &crate::composer::review_comments::expand_held_pills(cards.as_deref().unwrap_or(text)),
     )
 }
 
@@ -359,6 +366,8 @@ pub fn intercept(
     let wait_ms = wait.unwrap_or(0);
     let mut action = action.clone();
     let queues = action.kind == ActionKind::Queue
+        || (action.kind == ActionKind::Send
+            && crate::composer::send::answers_queue(state, text_of(&action)))
         || (action.kind == ActionKind::Send
             && !flag(&action, "interrupt")
             && !flag(&action, "sendNow")
@@ -492,15 +501,19 @@ fn keep_copy(state: &mut ChatState, context: &ChatContext, at: usize) -> Vec<Eff
     }
     let queues = waiting.pending_id.is_none();
     let (id, due_ms) = (waiting.id.clone(), waiting.due_ms);
-    // The skill pills `send::begin_named` writes, as the draft's next revision there too.
+    // A question card's pill and the skill pills as `send::begin_named` writes them, each as the
+    // draft's next revision there too.
+    let cards = crate::questions::answer_pills::expand_cards(&typed);
+    let opened = cards.is_some();
+    let typed = cards.unwrap_or(typed);
     let pilled = crate::composer::skill_invocation::pill_typed_skills(
         &typed,
         state.composer.sources.skills.as_deref().unwrap_or_default(),
         state.session.agent.as_deref(),
     );
     let mut version = version_of(&action);
-    if let (Some(_), Some(version)) = (&pilled, version.as_mut()) {
-        version.revision += 1;
+    if let Some(version) = version.as_mut() {
+        version.revision += i64::from(opened) + i64::from(pilled.is_some());
     }
     let text = pilled.unwrap_or(typed);
     let can_push = crate::composer::document::queue(state)
@@ -721,6 +734,16 @@ pub fn send_now(
     context: &ChatContext,
     message: Option<&str>,
 ) -> Vec<Effect> {
+    // Paused while its picture was on its way, it is not paused any more. The ones before it stay so.
+    if let Some(at) = message.and_then(|message| position(state, message)) {
+        let id = state.composer.unsend.waiting[at].id.clone();
+        crate::composer::queue_early::resume_waiting(state, &id);
+    }
+    end_wait(state, context, message)
+}
+
+/// [`send_now`] without its press: what the user paused stays paused.
+fn end_wait(state: &mut ChatState, context: &ChatContext, message: Option<&str>) -> Vec<Effect> {
     let at = match message {
         Some(message) => position(state, message),
         None => state.composer.unsend.waiting.len().checked_sub(1),
@@ -742,6 +765,62 @@ pub fn send_now(
     }
     state.core.request_render();
     release(state, context)
+}
+
+/// Pause on a waiting row of the queue strip: it goes to the queue now, paused. The messages typed
+/// before it keep their wait, since a paused one stands below them all anyway. One whose picture is
+/// still on its way stays here meanwhile, and Resume (`paused` false) undoes its pause.
+pub fn pause(
+    state: &mut ChatState,
+    context: &ChatContext,
+    message: &str,
+    paused: bool,
+) -> Vec<Effect> {
+    let Some(at) = position(state, message) else {
+        // Its wait ended between the press and now, so its row has the queue's name.
+        let name = message.trim_start_matches(UNSENDING_PROMPT_ID_PREFIX);
+        let mut action = UserAction::new(ActionKind::PauseQueue);
+        action.params.insert(
+            "promptId".to_string(),
+            json!(format!(
+                "{}{name}",
+                crate::composer::document::QUEUEING_PROMPT_ID_PREFIX
+            )),
+        );
+        action.params.insert("paused".to_string(), json!(paused));
+        return crate::composer::queue_early::press(state, &action, context).unwrap_or_else(|| {
+            // Gone to the agent, so there is nothing left to resume.
+            if paused {
+                vec![too_late()]
+            } else {
+                Vec::new()
+            }
+        });
+    };
+    let id = state.composer.unsend.waiting[at].id.clone();
+    if !paused {
+        crate::composer::queue_early::resume_waiting(state, &id);
+        return Vec::new();
+    }
+    crate::composer::queue_early::pause_waiting(state, &id);
+    let mut effects = Vec::new();
+    // gxserver's copy does not know that it is paused.
+    let copy = std::mem::take(&mut state.composer.unsend.waiting[at].copy);
+    if let Copy::Kept { until_ms, .. } = copy {
+        effects.push(cancel(state, &id, until_ms, false));
+    }
+    state.core.request_render();
+    if state.composer.unsend.waiting[at].attaching.is_some() {
+        // It leaves when its picture is in.
+        let now = context.now_millis();
+        let waiting = &mut state.composer.unsend.waiting[at];
+        waiting.due_ms = waiting.due_ms.min(now);
+        return effects;
+    }
+    let waiting = state.composer.unsend.waiting.remove(at);
+    effects.extend(leave(state, context, waiting));
+    effects.extend(release(state, context));
+    effects
 }
 
 /// The chat is about to change its agent, its project or its computer, which would leave behind
@@ -768,7 +847,7 @@ pub fn send_uncopied(state: &mut ChatState, context: &ChatContext) -> Vec<Effect
         )
     });
     match last.map(|at| shown_id(&state.composer.unsend.waiting[at])) {
-        Some(message) => send_now(state, context, Some(&message)),
+        Some(message) => end_wait(state, context, Some(&message)),
         None => Vec::new(),
     }
 }
@@ -1129,6 +1208,12 @@ fn settle_rpc(
                 sends::drop_send(state, echo);
             }
             return give_back(state, "", left.text);
+        }
+        // Answers from the chat box went after the app closed: what the reader was writing before
+        // them still waits to come back.
+        if crate::questions::box_answers::is_answers(&left.text) {
+            let version = left.version.as_ref();
+            return crate::questions::box_answers::sent(state, context, &left.text, version);
         }
     }
     Vec::new()

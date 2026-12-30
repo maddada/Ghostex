@@ -491,7 +491,11 @@ pub(crate) fn render_editor(
         if editor.name_placeholder != Some(action_type) {
             editor.name_placeholder = Some(action_type);
             name_state.update(cx, |input, cx| {
-                input.set_placeholder(placeholder, window, cx)
+                input.set_placeholder(
+                    crate::app::window::native_modal_kit::tr_text(placeholder),
+                    window,
+                    cx,
+                )
             });
         }
         if focus_name {
@@ -550,7 +554,7 @@ pub(crate) fn render_editor(
             "action-editor-url-row",
             RowSpec::new("URL").wide(),
             None,
-            settings_textarea(p, &state, 64.0, false, false, window, cx),
+            settings_textarea(p, &state, 64.0, 12, false, false, window, cx),
             cx,
         ));
     } else {
@@ -574,7 +578,7 @@ pub(crate) fn render_editor(
             "action-editor-command-row",
             RowSpec::new("Command").wide(),
             None,
-            settings_textarea(p, &state, 64.0, false, false, window, cx),
+            settings_textarea(p, &state, 64.0, 12, false, false, window, cx),
             cx,
         ));
         rows.push(switch_row(

@@ -2,7 +2,8 @@
 //! everyone, and the line under it while some projects keep starting another agent
 //! (CDXC:AgentLauncher 2026-12-20 in packages/settings-catalog/src/default_agent.rs).
 use super::super::super::fields::{
-    ButtonVariant, RowSpec, setting_row, settings_button, static_note,
+    ButtonVariant, RowSpec, fitted_select_width, keep_answer, setting_row, settings_button,
+    static_note,
 };
 use super::super::super::model::{DefaultAgentAction, DefaultAgentFacts, SettingsModalCommand};
 use super::super::super::palette::SettingsPalette;
@@ -11,6 +12,7 @@ use super::AgentsTab;
 use super::model::AgentButton;
 use super::roster::lower_first;
 use super::select::DropdownOption;
+use super::still;
 use gpui::{AnyElement, Context, Window};
 use serde_json::json;
 use std::rc::Rc;
@@ -21,6 +23,10 @@ pub(super) const DEFAULT_AGENT: &str =
 pub(super) const PROMPT_AGENT_LABEL: &str = "Agent for Ghostex's own prompts";
 /// Wide enough for "Last one you picked" beside its logo.
 const CONTROL_WIDTH: f32 = 224.0;
+/// The same in the longest language.
+const CONTROL_WIDTH_MAX: f32 = 300.0;
+/// The logo and its gap.
+const LOGO_ROOM: f32 = 24.0;
 /// How many projects the line under the row names before it counts the rest.
 const NAMED_OTHERS: usize = 3;
 /// A select with this many options gets a search box.
@@ -46,7 +52,10 @@ fn names_line(names: &[String]) -> String {
         .join(", ");
     match names.len().saturating_sub(NAMED_OTHERS) {
         0 => named,
-        more => format!("{named} and {more} more"),
+        more => ghostex_i18n::tr_args(
+            "{names} and {count} more",
+            &[("names", &named), ("count", &more.to_string())],
+        ),
     }
 }
 
@@ -62,18 +71,26 @@ impl AgentsTab {
     pub(super) fn terminal_agent_hidden(&self, agent_id: &str, cx: &Context<Self>) -> bool {
         !self.terminal_agents_shown(cx)
             && self
-                .roster
+                .known_agents(cx)
                 .iter()
-                .flatten()
                 .any(|agent| agent.agent_id == agent_id && agent.terminal_only)
+    }
+
+    /// The saved agent was deleted. The choice stays saved, so Undo brings it back too.
+    pub(super) fn agent_deleted(&self, agent_id: &str) -> bool {
+        !agent_id.is_empty()
+            && self
+                .roster
+                .as_ref()
+                .is_some_and(|roster| !roster.iter().any(|agent| agent.agent_id == agent_id))
     }
 
     /// How a saved agent reads that the launcher's list left out: that list has no agent that is
     /// off and, while those are hidden, none that only runs in a terminal
     /// (server/src/agents/terminal_only.rs). The page's own list still knows both by name.
     pub(super) fn unlisted_agent_label(&self, agent_id: &str, cx: &Context<Self>) -> String {
-        let roster = self.roster.as_deref().unwrap_or_default();
-        let name = agent_name(roster, agent_id);
+        let roster = self.known_agents(cx);
+        let name = agent_name(&roster, agent_id);
         if self.terminal_agent_hidden(agent_id, cx) {
             return format!(
                 "{name} ({})",
@@ -98,6 +115,7 @@ impl AgentsTab {
                 action,
                 reply: Box::new(move |facts: DefaultAgentFacts, cx| {
                     let _ = page.update(cx, |page, cx| {
+                        keep_answer(still::PAGE, None, still::DEFAULT_AGENT, facts.clone());
                         if page.default_agent_facts != facts {
                             page.default_agent_facts = facts;
                             cx.notify();
@@ -124,9 +142,10 @@ impl AgentsTab {
         let everywhere = values.string("newSessionAgentScope") == "everywhere";
         // An agent that only runs in a terminal can't start a chat while those are hidden, so new
         // chats start with the last one picked. The choice stays saved for Daily (CDXC:Settings
-        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs).
+        // 2026-12-28 in packages/settings-catalog/src/agents_in_terminal.rs). One that was deleted
+        // has no name to show any more, and new chats do without it as well.
         let terminal_shown = self.terminal_agents_shown(cx);
-        let saved = if self.terminal_agent_hidden(&saved, cx) {
+        let saved = if self.terminal_agent_hidden(&saved, cx) || self.agent_deleted(&saved) {
             String::new()
         } else {
             saved
@@ -146,7 +165,8 @@ impl AgentsTab {
             .collect();
         let spec = RowSpec::new("New chats start with")
             .hint("In every project where you haven't picked another agent.");
-        if options.is_empty() {
+        let unknown = self.agents_unknown(cx);
+        if options.is_empty() && !unknown {
             return vec![setting_row(
                 p,
                 DEFAULT_AGENT,
@@ -168,10 +188,7 @@ impl AgentsTab {
                     value: shown.clone(),
                     label: ghostex_i18n::tr_args(
                         "{name} (turned off)",
-                        &[(
-                            "name",
-                            &agent_name(self.roster.as_deref().unwrap_or(agents), &shown),
-                        )],
+                        &[("name", &agent_name(&self.known_agents(cx), &shown))],
                     ),
                     icon: Some(icon.unwrap_or_else(|| "custom".to_string())),
                 },
@@ -191,6 +208,13 @@ impl AgentsTab {
                     .filter(|_| saved.is_empty()),
             },
         );
+        let width = LOGO_ROOM
+            + fitted_select_width(
+                options.iter().map(|option| option.label.as_str()),
+                CONTROL_WIDTH - LOGO_ROOM,
+                CONTROL_WIDTH_MAX - LOGO_ROOM,
+                window,
+            );
         let control = self.dropdown(
             p,
             DEFAULT_AGENT,
@@ -198,7 +222,7 @@ impl AgentsTab {
             Some(&shown),
             "",
             options.len() >= SEARCHABLE_OPTIONS,
-            Some(CONTROL_WIDTH),
+            Some(width),
             false,
             None,
             |page, value, _window, cx| page.pick_default_agent(value, cx),
@@ -208,7 +232,7 @@ impl AgentsTab {
         let mut rows = vec![setting_row(
             p,
             DEFAULT_AGENT,
-            spec.modified(!saved.is_empty()),
+            spec.modified(!saved.is_empty()).coming(unknown),
             Some(Rc::new(|page: &mut Self, _window, cx| {
                 page.pick_default_agent(String::new(), cx)
             })),
@@ -219,15 +243,24 @@ impl AgentsTab {
         if !saved.is_empty() && !facts.others.is_empty() {
             let count = facts.others.len();
             let title = match (facts.others_are_spaces, count) {
-                (false, 1) => "1 project starts another agent".to_string(),
-                (false, _) => format!("{count} projects start another agent"),
-                (true, 1) => "1 Space starts another agent".to_string(),
-                (true, _) => format!("{count} Spaces start another agent"),
+                (false, 1) => ghostex_i18n::tr("1 project starts another agent").to_string(),
+                (false, _) => ghostex_i18n::tr_args(
+                    "{count} projects start another agent",
+                    &[("count", &count.to_string())],
+                ),
+                (true, 1) => ghostex_i18n::tr("1 Space starts another agent").to_string(),
+                (true, _) => ghostex_i18n::tr_args(
+                    "{count} Spaces start another agent",
+                    &[("count", &count.to_string())],
+                ),
             };
             let button = settings_button(
                 p,
                 "default-agent-use-everywhere",
-                format!("Use {} everywhere", agent_name(agents, &saved)),
+                ghostex_i18n::tr_args(
+                    "Use {agent} everywhere",
+                    &[("agent", &agent_name(agents, &saved))],
+                ),
                 None,
                 ButtonVariant::Outline,
                 false,
@@ -240,9 +273,9 @@ impl AgentsTab {
             rows.push(setting_row(
                 p,
                 "default-agent-others",
-                RowSpec::new(title).dependent().hint(format!(
-                    "You picked one there: {}.",
-                    names_line(&facts.others)
+                RowSpec::new(title).dependent().hint(ghostex_i18n::tr_args(
+                    "You picked one there: {names}.",
+                    &[("names", &names_line(&facts.others))],
                 )),
                 None,
                 button,

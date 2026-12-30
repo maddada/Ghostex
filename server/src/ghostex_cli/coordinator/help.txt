@@ -475,7 +475,7 @@ IN PROGRESS
   start it again on the same brief) and Drop; page drop <id> takes one off.
 
 ONE CARD OF A LIVE PAGE
-  On a page with five or more questions the user can send one card before the
+  On a page with two or more questions the user can send one card before the
   rest. You get it as <ghostex-page-card>, and the other cards are still open:
   act on that card only. start-thread --card <page id>#<Q12> starts its thread
   and shows the card as Working with a link to it; the card says Finished when

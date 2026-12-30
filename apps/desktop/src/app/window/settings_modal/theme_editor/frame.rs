@@ -150,7 +150,7 @@ impl GpuiThemeEditorWindow {
                 Some(theme) => link(
                     "theme-editor-reset",
                     ICON_RESET,
-                    format!("Reset to {theme}").into(),
+                    ghostex_i18n::tr_args("Reset to {theme}", &[("theme", &theme)]).into(),
                 )
                 .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
                     let page = editor.page.clone();

@@ -162,6 +162,13 @@ pub struct InboxRunEntry {
     returning: bool,
 }
 
+impl InboxRunEntry {
+    /// Whether this item's Live page was sent and is still leaving the list.
+    pub fn is_leaving(&self) -> bool {
+        self.leaving
+    }
+}
+
 /// What is shown beside the list: the key of its entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxStepId(pub String);
@@ -676,6 +683,11 @@ impl InboxRun {
             id,
             entry,
         })
+    }
+
+    /// The one project this run is filtered to, if any.
+    pub fn within(&self) -> Option<&str> {
+        self.within.as_deref()
     }
 
     pub fn current(&self) -> Option<&InboxStepId> {

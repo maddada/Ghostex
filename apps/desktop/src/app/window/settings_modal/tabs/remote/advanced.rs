@@ -8,10 +8,11 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     FieldStates, RowCardTone, RowSpec, editor_row, full_value_tooltip, row_card, settings_textarea,
-    short_id, short_path, short_version, with_row_card,
+    short_id, short_path, short_version, skeleton, waiting_bar, with_row_card,
 };
 use super::RemoteTab;
 use super::model::*;
+use super::reach::shown_status;
 use super::style::*;
 use super::tailscale::copy_icon_button;
 use gpui::prelude::FluentBuilder as _;
@@ -51,8 +52,12 @@ fn commit_ports(tab: &mut RemoteTab, cx: &mut Context<RemoteTab>) {
         return;
     };
     let Some(ports) = parse_easy_connect_ports_input(&draft) else {
-        tab.advanced.ports_error = Some(format!(
-            "Ports must be numbers between {EASY_CONNECT_MIN_PORT} and {EASY_CONNECT_MAX_PORT}, separated by commas."
+        tab.advanced.ports_error = Some(ghostex_i18n::tr_args(
+            "Ports must be numbers between {min} and {max}, separated by commas.",
+            &[
+                ("min", &EASY_CONNECT_MIN_PORT.to_string()),
+                ("max", &EASY_CONNECT_MAX_PORT.to_string()),
+            ],
         ));
         cx.notify();
         return;
@@ -104,7 +109,7 @@ fn ports_input(
     let initial = value.to_string();
     let input = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder(placeholder)
+            .placeholder(crate::app::window::native_modal_kit::tr_text(placeholder))
             .default_value(initial)
     });
     let subscription = cx.subscribe_in(
@@ -113,9 +118,7 @@ fn ports_input(
         |tab: &mut RemoteTab, input, event: &InputEvent, _window, cx| match event {
             InputEvent::Change => {
                 let text = input.read(cx).value().to_string();
-                let shown = tab
-                    .easy_connect
-                    .as_ref()
+                let shown = shown_status(tab)
                     .map(|status| format_easy_connect_ports(&status.ports))
                     .unwrap_or_default();
                 if tab.advanced.ports_draft.is_some() || text != shown {
@@ -147,8 +150,15 @@ fn row_value(t: &RemoteTokens, mono: bool) -> gpui::Div {
         .when(mono, |this| this.font_family(MODAL_MONO_FONT))
 }
 
+/// What stands for a value that only Easy Connect's answer tells. Never "Not found" or "Turn on Easy
+/// Connect", which only an answer can say.
+fn not_known_yet(t: &RemoteTokens, width: f32) -> AnyElement {
+    waiting_bar(&t.p, width, 18.57).into_any_element()
+}
+
 /// The page's rows: the Relay picker, then the ports, keys, pairing address, binary, gxserver and
-/// raw status.
+/// raw status. Until Easy Connect answers they show what the last opening knew, and nothing can be
+/// changed.
 pub(super) fn advanced_rows(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
@@ -157,6 +167,7 @@ pub(super) fn advanced_rows(
 ) -> Vec<AnyElement> {
     let rpc = tab.rpc_available(cx);
     let status = tab.easy_connect.clone();
+    let shown = shown_status(tab).cloned();
     let api_port = tab
         .pairing
         .as_ref()
@@ -165,13 +176,13 @@ pub(super) fn advanced_rows(
         .unwrap_or(GXSERVER_LOCAL_API_PORT);
     let ports_value = tab.advanced.ports_draft.clone().unwrap_or_else(|| {
         format_easy_connect_ports(
-            status
+            shown
                 .as_ref()
                 .map(|status| status.ports.as_slice())
                 .unwrap_or(&[]),
         )
     });
-    let fields_disabled = !rpc || status.is_none();
+    let off = tab.waits_for_easy_connect(cx).or(!rpc);
     let input = ports_input(tab, &ports_value, &api_port.to_string(), window, cx);
     let mut rows = super::relay::relay_rows(tab, t, rpc, window, cx);
     let ports_row = info_row(
@@ -179,17 +190,23 @@ pub(super) fn advanced_rows(
         "servedPorts",
         "Easy Connect served ports",
         "Comma-separated local ports exposed to paired phones.",
-        remote_input(
-            &t.p,
-            &input,
-            32.0,
-            12.0,
-            Some(220.0),
-            false,
-            fields_disabled,
-            window,
-            cx,
-        ),
+        {
+            let input = remote_input(
+                &t.p,
+                &input,
+                32.0,
+                12.0,
+                Some(220.0),
+                false,
+                off,
+                window,
+                cx,
+            );
+            match shown {
+                Some(_) => input,
+                None => skeleton(&t.p, input).into_any_element(),
+            }
+        },
     );
     let ports_card = tab.advanced.ports_error.clone().map(|error| {
         row_card(
@@ -206,13 +223,14 @@ pub(super) fn advanced_rows(
         t,
         "allowedClientKeys",
         "Allowed client keys",
-        "Empty lets no device in; paired phones are added by themselves and listed under Pairing & access. Add a computer that connects with Easy Connect here.",
+        "Empty lets no device in; paired phones are added by themselves and listed on Your devices. Add a computer that connects with Easy Connect here.",
         row_button(
             t,
             "remote-advanced-keys-toggle",
             if keys_open { "Hide list" } else { "Edit list" },
             false,
-            false,
+            // An empty box would say that no device is let in.
+            off,
             None,
             |tab: &mut RemoteTab, _window, cx| {
                 tab.advanced.keys_open = !tab.advanced.keys_open;
@@ -279,13 +297,7 @@ pub(super) fn advanced_rows(
                         ))
                     } else {
                         this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                            &t.p,
-                            &textarea,
-                            64.0,
-                            true,
-                            fields_disabled,
-                            window,
-                            cx,
+                            &t.p, &textarea, 64.0, 12, true, off, window, cx,
                         )))
                     }
                 })
@@ -332,13 +344,18 @@ pub(super) fn advanced_rows(
                 cx,
             ))
             .into_any_element(),
-        None => row_value(t, false)
-            .child(if status.as_ref().is_some_and(|status| status.enabled) {
-                "Not published yet"
-            } else {
-                "Turn on Easy Connect"
-            })
-            .into_any_element(),
+        None => match &status {
+            Some(status) => row_value(t, false)
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    if status.enabled {
+                        "Not published yet"
+                    } else {
+                        "Turn on Easy Connect"
+                    },
+                ))
+                .into_any_element(),
+            None => not_known_yet(t, 110.0),
+        },
     };
     rows.push(info_row(
         t,
@@ -348,7 +365,7 @@ pub(super) fn advanced_rows(
         pairing_value,
     ));
     // Its path cut to the last two folders and its version number; both whole on hover.
-    let binary = status
+    let binary = shown
         .as_ref()
         .filter(|status| status.binary_found)
         .and_then(|status| {
@@ -375,6 +392,7 @@ pub(super) fn advanced_rows(
                 on_screen(full).to_string(),
             ))
             .into_any_element(),
+        None if shown.is_none() => not_known_yet(t, 140.0),
         None => row_value(t, true)
             .child(ghostex_i18n::tr("Not found"))
             .into_any_element(),
@@ -390,17 +408,21 @@ pub(super) fn advanced_rows(
         "gxserver",
         "gxserver",
         "Local API the app and phones talk to.",
-        row_value(t, true)
-            .max_w_full()
-            .child(format!(
-                "127.0.0.1:{api_port} · {}",
-                if rpc && status.is_some() {
-                    "running"
-                } else {
-                    "unreachable"
-                }
-            ))
-            .into_any_element(),
+        if status.is_none() && rpc {
+            not_known_yet(t, 160.0)
+        } else {
+            row_value(t, true)
+                .max_w_full()
+                .child(format!(
+                    "127.0.0.1:{api_port} · {}",
+                    if rpc && status.is_some() {
+                        ghostex_i18n::tr("running")
+                    } else {
+                        ghostex_i18n::tr("unreachable")
+                    }
+                ))
+                .into_any_element()
+        },
     ));
     let raw_open = tab.advanced.raw_open;
     rows.push(editor_row(
@@ -412,7 +434,7 @@ pub(super) fn advanced_rows(
             "remote-advanced-raw-toggle",
             if raw_open { "Hide JSON" } else { "Show JSON" },
             false,
-            status.is_none(),
+            off,
             None,
             |tab: &mut RemoteTab, _window, cx| {
                 tab.advanced.raw_open = !tab.advanced.raw_open;

@@ -108,10 +108,10 @@ pub(crate) fn plan(
     session: &Value,
 ) -> Result<RestartPlan, DomainStateError> {
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
-        .filter(|agent| matches!(agent.as_str(), "claude" | "codex"))
+        .filter(|agent| matches!(agent.as_str(), "claude" | "codex" | "grok"))
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "Only Claude and Codex sessions can switch accounts while running.",
+                "Only Claude, Codex and Grok sessions can switch accounts while running.",
             )
         })?;
     let settings = crate::agents::read_agent_settings(repository.db)?;
@@ -216,6 +216,7 @@ pub(crate) fn prepare_non_cli_in_place_launch_command(
         crate::acp::channel::write_one_shot_channel_secret_file(
             &paths.auth_dir,
             auth_token,
+            crate::security::token_of_session(project_id, session_id).as_deref(),
             project_id,
             session_id,
         )
@@ -298,7 +299,7 @@ fn typed_resume_command(
             command,
         );
     }
-    if command.len() <= TYPED_COMMAND_LIMIT {
+    if command.len() <= TYPED_COMMAND_LIMIT && !command.contains('\n') {
         return Ok((command, TempFilesGuard(Vec::new())));
     }
     let dir = state.paths.root_dir.join("account-switch");
@@ -361,6 +362,11 @@ pub(crate) fn start(
         crate::acp::approval::follow_settings_level(&mut runtime, *approval_level);
     }
     endpoint::update_session_changes(repository, session, &runtime, Map::new())?;
+    super::live_usage::session_account_changed(
+        &project_id,
+        &session_id,
+        plan.account_settings["accountId"].as_str(),
+    );
     let cwd = session["cwd"].as_str().map(str::to_string).or_else(|| {
         repository
             .get_project(&project_id)
@@ -607,6 +613,11 @@ async fn finish(
             else {
                 return;
             };
+            super::live_usage::session_account_changed(
+                &project_id,
+                &session_id,
+                account_settings["accountId"].as_str(),
+            );
             if let Some(since) = account_settings["accountSuppressedUsageNoticeAt"]
                 .as_str()
                 .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())

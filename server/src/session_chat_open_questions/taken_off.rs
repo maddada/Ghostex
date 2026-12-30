@@ -179,7 +179,7 @@ pub(crate) fn remove_without_refresh(
         .any(|known| known == id)
     {
         let dropped = HashSet::from([id.to_string()]);
-        forget_later(state, db, project_id, session_id, &dropped, true)?;
+        forget_later(state, db, project_id, session_id, &dropped)?;
     }
     // A removed page is no longer opened either (`set_opened`).
     let mut opened = read_opened_page_ids(db, project_id, session_id);

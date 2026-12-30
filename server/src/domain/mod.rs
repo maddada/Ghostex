@@ -18,6 +18,7 @@ pub(crate) use path::*;
 pub(crate) use repository::session::{
     note_sessions_write_finished, note_sessions_write_started, note_sessions_written,
     running_sessions_index_stamp, sessions_active_writers, sessions_write_generation,
+    SessionsWriteGuard,
 };
 pub(crate) use row::*;
 pub(crate) use types::*;

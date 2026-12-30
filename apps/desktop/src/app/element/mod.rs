@@ -3,6 +3,7 @@
 pub(crate) mod cef_surface;
 pub(crate) mod clip_above;
 pub(crate) mod count_badge;
+pub(crate) mod deferred_in_clip;
 // A windowless web page drawn as a picture (chat extension slots); needs the CEF shell.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod offscreen_page;
@@ -23,6 +24,7 @@ pub(crate) mod work_area_frame;
 pub(crate) use cef_surface::*;
 pub(crate) use clip_above::*;
 pub(crate) use count_badge::*;
+pub(crate) use deferred_in_clip::*;
 pub(crate) use on_screen::{FollowsFocus, on_screen};
 pub(crate) use page_cover::page_cover;
 pub(crate) use rows_on_screen::{RowHeights, RowKind, RowKinds, rows_on_screen};

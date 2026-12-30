@@ -340,10 +340,19 @@ impl UsageWindowRoot {
         p: Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let failed = account["usageError"]
-            .as_str()
-            .is_some_and(|error| !error.trim().is_empty());
         let key = text(account, "titlebarKey").to_string();
+        let retry_error = self.retry_errors.get(&key);
+        let failed = retry_error.is_some()
+            || account["usageError"]
+                .as_str()
+                .is_some_and(|error| !error.trim().is_empty());
+        let message = if let Some(error) = retry_error {
+            crate::app::screenshot_mode::masked_string(error.as_str())
+        } else if failed {
+            "Could not read its limits.".to_string()
+        } else {
+            "No limits reported yet.".to_string()
+        };
         let trying = self.retrying.contains(&key);
         v_flex()
             .mt(px(14.0))
@@ -354,15 +363,7 @@ impl UsageWindowRoot {
                     .when(failed, |this| {
                         this.child(div().size(px(6.0)).rounded_full().bg(p.dim))
                     })
-                    .child(label(
-                        if failed {
-                            "Could not read its limits."
-                        } else {
-                            "No limits reported yet."
-                        },
-                        12.5,
-                        p.muted,
-                    )),
+                    .child(label(message, 12.5, p.muted)),
             )
             .when(try_again, |this| {
                 this.child(

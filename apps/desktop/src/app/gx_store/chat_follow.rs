@@ -204,7 +204,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// The chat that sent a Live page, from the page window's bar (window/visual_page_modal/sender.rs):
+    /// The chat that sent a Live page, from the page window's menu (window/visual_page_modal/sender.rs):
     /// where the page was sent, without waking it. The page's own chat published it; `open` names the
     /// worker a coordinator's chat got it from, and when.
     #[cfg(not(ghostex_web))]

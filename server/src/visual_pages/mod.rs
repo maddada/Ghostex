@@ -11,6 +11,7 @@ mod autofix;
 mod broadcast_mask;
 mod broadcast_unmask;
 mod builtin;
+mod card_pages;
 mod cards;
 mod change_pictures;
 mod change_send;
@@ -28,6 +29,8 @@ mod forward;
 mod gone;
 mod guards;
 mod guest;
+#[cfg(test)]
+mod hand_over_tests;
 mod held;
 mod images;
 mod import;
@@ -41,6 +44,7 @@ mod names;
 mod notice;
 mod outside_carry;
 mod over;
+pub(crate) mod parts;
 mod people;
 mod pick_markdown;
 mod picture_maker;
@@ -82,6 +86,7 @@ pub(crate) use answers::{
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
+pub(crate) use card_pages::note_removed_from_queue as note_card_request_removed;
 pub use cards::REPORT_VISUAL_PAGE_CARD_ENDPOINT;
 pub(crate) use cards::{
     handle_report_http as handle_report_visual_page_card_http, is_card_route,
@@ -89,6 +94,8 @@ pub(crate) use cards::{
 };
 pub(crate) use claude_copy::handle_send_page_to_claude_http;
 pub use claude_copy::SEND_PAGE_TO_CLAUDE_ENDPOINT;
+#[cfg(test)]
+pub(crate) use delivery::thread_target_session_for_test;
 pub(crate) use delivery::{
     is_retried_answer_send, plain_reason as plain_send_reason, resume as resume_answer_deliveries,
     retry as retry_answer_delivery, shared_status as shared_answer_status,
@@ -99,8 +106,8 @@ pub(crate) use draft_carry::has_unsent_edits;
 pub(crate) use drafts::{is_draft_route, read as read_draft, save as save_draft};
 pub use exported::EXPORT_VISUAL_PAGE_ENDPOINT;
 pub(crate) use exported::{
-    download as download_exported_page, handle_export_http as handle_export_visual_page_http,
-    is_export_route,
+    download as download_exported_page, exported_page,
+    handle_export_http as handle_export_visual_page_http, is_export_route,
 };
 pub(crate) use file_page::{linked_page_summary, page_for_file};
 pub(crate) use forward::{
@@ -135,6 +142,7 @@ pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use over::{
     forget_over_reason, note_page_over, over_page_waits, page_asks, page_markup, PageAsks,
 };
+pub use parts::guide::answer as parts_guide;
 pub(crate) use people::{is_people_route, note_seen as note_people_seen, read as read_page_people};
 pub use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use prepare::{picture_source, prepare_written_page, PAGE_CONTENT_SECURITY_POLICY};
@@ -170,6 +178,16 @@ pub(crate) use source::{
     handle_refresh_http as handle_refresh_visual_page_http, READ_VISUAL_PAGE_SOURCE_ENDPOINT,
     REFRESH_VISUAL_PAGE_ENDPOINT,
 };
+
+/// A page for a browser that can't ask this Ghostex for the pictures kept beside it: the page check
+/// and the pictures of a page's card.
+pub(crate) fn with_pictures_inside(html: &str) -> String {
+    // Enough for a check to see them; more than this and it gets smaller ones.
+    let mut room = 48 * 1024 * 1024;
+    videos::inside::pictures_inside(html.to_string(), &mut room, &videos::inside::local_film)
+}
+
+pub(crate) use status_page::block_markdown;
 pub use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::each_page_record;
 pub(crate) use store::{
@@ -183,21 +201,25 @@ pub(crate) use take_back::{
     handle_http as handle_take_back_visual_page_answers_http, taken_back_pages,
     TAKE_BACK_ENDPOINT as TAKE_BACK_VISUAL_PAGE_ANSWERS_ENDPOINT,
 };
+pub(crate) use thumbnail::stored_picture;
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,
     handle_store_http as handle_store_visual_page_thumbnail_http,
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
+#[cfg(test)]
+pub(crate) use user_actions::resolve_page_target;
 pub(crate) use user_actions::{
-    active_change_request_titles_for_coordinator, clear_stale_change_requests_for_session,
-    handle_request_changes_http, handle_undo_withdraw_http, handle_withdraw_http,
-    hydrate_page_resource_entry, is_request_changes_route, resume_pending_withdrawals,
+    active_change_request_titles_for_coordinator, handle_request_changes_http,
+    handle_undo_withdraw_http, handle_withdraw_http, hydrate_page_resource_entry,
+    is_request_changes_route, resume_pending_withdrawals, return_forgotten_change_requests,
     strip_page_action_envelopes, submit_request_changes_http, REQUEST_VISUAL_PAGE_CHANGES_ENDPOINT,
     UNDO_WITHDRAW_VISUAL_PAGE_ENDPOINT, WITHDRAW_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub(crate) use videos::film_picture;
 pub use videos::inside::MAX_FILM_BYTES;
 pub(crate) use videos::{
-    carry_videos, check_page_video, is_video_check_route, is_video_route,
-    serve_video as serve_page_video, MediaReport,
+    carry_videos, check_page_video, check_shared_video, is_video_check_route, is_video_route,
+    serve_video as serve_page_video, shared_copy, MediaReport,
 };

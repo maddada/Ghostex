@@ -18,11 +18,21 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             return super::agent_controls::computers(verb, &args[1..])
         }
         Some("check") => return super::device_checks::run(&args[1..]),
-        Some("add") => return super::server_links_cli::add(&args[1..]),
-        Some("remove") => return super::server_links_cli::remove(&args[1..]),
-        Some("access") => return super::server_links_cli::access(&args[1..]),
+        Some("add") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers add")?;
+            return super::server_links_cli::add(&args[1..]);
+        }
+        Some("remove") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers remove")?;
+            return super::server_links_cli::remove(&args[1..]);
+        }
+        Some("access") => {
+            super::computers::refuse_other_computer(&args[1..], "ghostex computers access")?;
+            return super::server_links_cli::access(&args[1..]);
+        }
         _ => {}
     }
+    super::computers::refuse_other_computer(args, "ghostex computers")?;
     let json = args.iter().any(|arg| arg == "--json");
     let local = super::rpc::resolve_local_gxserver_target()?;
     let computers = connected_computers(&local);
@@ -72,7 +82,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     );
     if computers.is_empty() {
         println!(
-            "No computer is connected to this one. Open Settings > Devices > Saved computers (`ghostex settings open --tab remoteMachines`) so the user can connect one."
+            "No computer is connected to this one. Open Settings > Devices (`ghostex settings open --tab remote`) so the user can connect one."
         );
         return Ok(());
     }
@@ -244,7 +254,7 @@ Pass --computer auto to coordinator start-thread or agents create to use the fre
 the most room that has this project and the agent, and tell the user where the work ran.
 
 Then names this computer and its server id (the start of its session refs), and lists the computers
-this one is connected to (Settings > Devices > Saved computers on either
+this one is connected to (Settings > Devices on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its
 Agent access switch is off.

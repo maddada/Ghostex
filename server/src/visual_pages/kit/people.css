@@ -47,7 +47,8 @@ button.gx-face:focus-visible{outline:2px solid var(--gx-who-color);outline-offse
 html[data-gx-bar=bottom] #gx-used{bottom:calc(var(--gx-bar-bottom,57px) + 12px)}
 @media(pointer:coarse){button.gx-face{position:relative;width:28px;height:28px;font-size:12.5px}button.gx-face::after{content:"";position:absolute;inset:-7px -4px}.gx-people{gap:8px}}
 @media(max-width:600px){.gx-q-heading:has(>.gx-some),.gx-notes>.gx-q-head:has(>.gx-some){flex-wrap:wrap}.gx-people.gx-some{order:3;flex:1 0 100%}}
-@media(max-width:760px){html:not([data-gx-bar=bottom]) #gx-used{bottom:74px;width:max-content}}
+/* Above Ask for changes and Send, which float in the same place on a computer. */
+html:not([data-gx-bar=bottom]) #gx-used{bottom:74px;width:max-content}
 /* Answers that came since the user last looked, marked in that person's colour until a moment after they were seen. */
 :is(.gx-face,.gx-outside-chip)[data-gx-new]{box-shadow:0 0 0 3px color-mix(in srgb,var(--gx-who-color) 42%,transparent)}
 @media(prefers-reduced-motion:no-preference){:is(.gx-face,.gx-outside-chip)[data-gx-new]{animation:gx-who-came .45s cubic-bezier(.2,.8,.3,1.2) both}}

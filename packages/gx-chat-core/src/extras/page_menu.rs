@@ -15,6 +15,9 @@ use crate::state::ChatState;
 /// What a row of a page's menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageAction {
+    /// Opens the chat that sent the page. The open page's only: a list's row has a row of its own for
+    /// it (inbox_menu.rs), in the same words.
+    OpenSender,
     TakeBack,
     PutBack,
     Snooze,
@@ -40,6 +43,7 @@ impl PageAction {
     /// Its name on a row's `menu`.
     pub fn name(self) -> &'static str {
         match self {
+            Self::OpenSender => "openThread",
             Self::TakeBack => "takeBack",
             Self::PutBack => "putBack",
             Self::Snooze => "snooze",
@@ -80,6 +84,8 @@ impl PageAction {
 
     pub fn label(self) -> &'static str {
         match self {
+            // The client draws "Go to" and the chat's name.
+            Self::OpenSender => "Open chat",
             Self::TakeBack => "Take back answer",
             Self::PutBack => "Put answer back",
             Self::Snooze => "Snooze",
@@ -104,6 +110,8 @@ impl PageAction {
 
     pub fn icon(self) -> &'static str {
         match self {
+            // The client draws the agent's logo where it knows it.
+            Self::OpenSender => "titlebar/message.svg",
             Self::TakeBack => "titlebar/arrow-back-up.svg",
             Self::PutBack => "titlebar/circle-check.svg",
             Self::Snooze | Self::Dark => "modals/settings/moon.svg",
@@ -165,6 +173,8 @@ pub enum PageAnswer {
 /// Which rows a page has now.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PageOffers {
+    /// The chat that sent the page is known and still there.
+    pub sender: bool,
     pub answer: PageAnswer,
     /// The page still waits for answers.
     pub snooze: bool,
@@ -220,7 +230,11 @@ fn elsewhere_lines(offers: &PageOffers) -> Vec<PageLine> {
 
 /// The open page's menu.
 pub fn lines(offers: &PageOffers) -> Vec<PageLine> {
-    let mut lines = answer_lines(offers.answer);
+    let mut lines = Vec::new();
+    if offers.sender {
+        lines.push(PageLine::Row(PageAction::OpenSender));
+    }
+    lines.extend(answer_lines(offers.answer));
     if offers.snooze || offers.dismiss {
         lines.push(PageLine::Heading("Off my list"));
     }

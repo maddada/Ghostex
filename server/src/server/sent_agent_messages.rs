@@ -268,6 +268,7 @@ fn remote_rows(
             "projectId": project_id,
             "sessionId": session_id,
             "limit": PAGE_ROWS,
+            "omitPictures": true,
         });
         // The first page is the verbatim tail, older ones are verbatim by themselves.
         match before {

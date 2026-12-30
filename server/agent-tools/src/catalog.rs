@@ -107,6 +107,7 @@ pub const TOOLS: &[Tool] = &[
             flag("title", Takes::Text, "The page's title; the file's own <title> without it."),
             flag("purpose", Takes::Text, "What the page is for, only when it truly is that (`ghostex show --help` lists the words)."),
             flag("replaces", Takes::List, "Older pages this one replaces: a page id, its URL or its HTML file."),
+            flag("keep-local", Takes::Switch, "For a worker of a lead: keep the page in this chat instead of forwarding it to the lead (refused for coordinator threads)."),
             flag("browser", Takes::Switch, "Open it in the browser instead of the page window."),
             flag("allow-broken", Takes::Switch, "Rare emergency: publish although the check fails. Needs reason."),
             flag("reason", Takes::Text, "Why the failing check is skipped."),

@@ -267,19 +267,7 @@ pub(super) fn page_for_cover_link(
     if let Some(from_thread) = cover.get("fromThread").filter(|v| v.is_object()) {
         marks.push(("fromThread", from_thread.clone()));
         if !awaits_seen {
-            let reply_ref = cover
-                .get("replyToSessionRef")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|r| !r.is_empty())
-                .or_else(|| {
-                    from_thread
-                        .get("globalRef")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|r| !r.is_empty())
-                });
-            if let Some(reply_ref) = reply_ref {
+            if let Some(reply_ref) = super::store::reply_session_ref(&cover) {
                 marks.push(("replyToSessionRef", serde_json::json!(reply_ref)));
             }
         }

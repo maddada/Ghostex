@@ -98,7 +98,7 @@ impl GpuiSettingsModalWindow {
                 .store
                 .update(cx, |store, cx| store.switch_to_gx_max(cx));
         });
-        let max = "Switch to Gx Max";
+        let max = "Switch to Sessions mode";
         v_flex()
             .w(px(LIST_WIDTH))
             .h_full()
@@ -278,7 +278,17 @@ fn list_item(
                 .justify_center()
                 .child(settings_icon(picture, picture_size, ink)),
         )
-        .child(div().flex_1().min_w_0().truncate().child(title))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                // The way to the other mode is a whole sentence, longer still in other languages.
+                .map(|words| match picked.is_some() {
+                    true => words.truncate(),
+                    false => words.line_height(gpui::relative(1.2)).line_clamp(2),
+                })
+                .child(title),
+        )
 }
 
 fn round_button(

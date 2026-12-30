@@ -175,7 +175,8 @@ pub fn send_gxserver_cli_action(action: &str, payload: &Value, flags: &Flags) ->
             rpc::call_gxserver_rpc("/api/resolveAgentPromptLaunch", payload, flags)
         }
         "readSessionChat" => {
-            let params = with_resolved_gxserver_session_params(payload, flags)?;
+            let mut params = with_resolved_gxserver_session_params(payload, flags)?;
+            params["omitPictures"] = json!(true);
             rpc::call_gxserver_rpc("/api/readSessionChat", &params, flags)
         }
         "readSessionChatSkills" => {

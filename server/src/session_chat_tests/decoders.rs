@@ -522,11 +522,21 @@ fn shared_block_mapper_accepts_responses_api_text_spellings() {
 fn base64_images_render_as_a_pasted_image_chip() {
     // A pasted screenshot has no url and no path; returning no block at all
     // made an image-only user turn vanish from chat entirely.
-    let pasted = decode_claude_transcript_line(
-        r#"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#,
-        "fb",
-    )
-    .expect("base64 image decodes");
+    let line = r#"{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#;
+    // Default (unopened/background) decoding skips writing `<data>/i/` and keeps the chip.
+    let skipped = decode_claude_transcript_line(line, "fb").expect("base64 image decodes");
+    assert_eq!(skipped.role, SessionChatRole::User);
+    assert_eq!(
+        skipped.blocks,
+        vec![SessionChatBlock::ImageRef {
+            path: None,
+            url: None,
+            alt: Some(PASTED_IMAGE_ALT.to_string()),
+        }]
+    );
+    // Opened chats save the bytes once as `ghostex-paste-…` and emit `[Image #N](path)`.
+    let pasted = decode_claude_transcript_line_saving_pictures(line, "fb")
+        .expect("base64 image decodes when saving pictures");
     assert_eq!(pasted.role, SessionChatRole::User);
     // Since 12.14.0 the bytes are kept once as a `ghostex-paste-…` file and the turn carries the
     // `[Image #N](path)` reference a Ghostex paste does, so every client draws the same chip.

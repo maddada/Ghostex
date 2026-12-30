@@ -8,6 +8,7 @@ mod dialog;
 mod dialog_render;
 mod drafts;
 mod host;
+mod layout;
 mod lists;
 mod model;
 mod reminders;

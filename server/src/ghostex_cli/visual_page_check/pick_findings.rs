@@ -205,6 +205,23 @@ pub(crate) fn card_findings(report: &Value) -> Vec<String> {
             ));
         }
     }
+    for item in list("badTies") {
+        let verdict = item
+            .get("verdict")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if verdict {
+            findings.push(format!(
+                "{} is a yes/change question, not designs to choose between, so its pictures must not carry data-question / data-choice (or \"pick\" in a spec). Leave them as plain sections or figures.",
+                name(&item)
+            ));
+        } else {
+            findings.push(format!(
+                "{} has pictures tied to only one choice, which shows a stray Pick button on older Ghostex versions. Tie every competing option to its choice, or remove data-question / data-choice (and \"pick\") if the pictures are only context.",
+                name(&item)
+            ));
+        }
+    }
     for card in list("loose") {
         let label = text(&card, "label").unwrap_or_else(|| "an option card".to_string());
         let ribbon = card.get("ribbon").and_then(Value::as_bool).unwrap_or(false);

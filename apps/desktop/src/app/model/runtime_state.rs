@@ -21,6 +21,7 @@ use crate::component_store;
 use crate::prelude::*;
 use crate::shared_settings;
 use crate::support_logs;
+use ghostex_paths::lasting_program::LastingChild;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GpuiKeepAwakeRuntimeSource {
@@ -119,7 +120,7 @@ pub(crate) struct GpuiRemoteGxserverConnection {
     pub(crate) machine_id: String,
     /// The tunnel's ssh process, which owns the forward; `None` when the forward lives in the
     /// user's own SSH master (GitHub #496).
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Option<LastingChild>,
     /// The tunnel's forward in the user's SSH master, taken back when this connection ends
     /// (GitHub #496); `None` unless the machine reuses an existing connection.
     pub(crate) forward: Option<crate::app::helpers::GpuiRemoteSharedSshForward>,
@@ -725,6 +726,16 @@ impl ProjectWorkareaRuntimeCefSurface {
         self.page_loaded.load(std::sync::atomic::Ordering::Relaxed)
             || self.created_at.elapsed() >= PROJECT_WORKAREA_PAGE_SKELETON_MAX
     }
+
+    /// Whether an extension's page lost its server a moment ago.
+    ///
+    /// CDXC:Extensions 2026-12-30 WHY:
+    /// An update of the extension ends its server, and a page that loads itself again then showed Chromium's "This site can't be reached" until the page of the new server took its place. The view's skeleton stands there instead. A server that is still away after that ended for another reason, so the error page may say so.
+    pub(crate) fn server_just_gone(&self, cx: &gpui::App) -> bool {
+        let page = self.surface.read(cx).browser();
+        let gone = page.and_then(|page| page.extension_server_gone_for());
+        gone.is_some_and(|gone| gone < PROJECT_WORKAREA_PAGE_SKELETON_MAX)
+    }
 }
 
 impl ProjectWorkareaRuntimeCefSurface {
@@ -915,6 +926,10 @@ pub(crate) enum SourceCodeServerRuntimeFailure {
     InstallOther,
     #[cfg(windows)]
     NativeEditorMissing,
+    /// CDXC:CodeEditor 2026-12-30 DECISION:
+    /// User (PR #3424 triage, Q3928): Intel macOS builds do not need VS Code (`code-server`) for now and should just tell the user it is not supported yet.
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    IntelMacUnsupported,
     /// CDXC:CodeEditor 2026-09-30 WHY:
     /// A Linux dev build with no sealed manifest and an unbuilt `.dependencies/code-server` has nothing to launch or install; reporting that as a launch timeout sent debugging after a startup problem that did not exist.
     EditorMissing,
@@ -996,6 +1011,8 @@ impl SourceCodeServerRuntimeFailure {
             Self::NativeEditorMissing => {
                 "The native Windows editor is missing from this build. Install a build that includes the Windows editor."
             }
+            #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+            Self::IntelMacUnsupported => "VS Code isn’t supported on Intel Macs yet.",
             Self::EditorMissing => "This Ghostex build doesn’t include the VS Code IDE component.",
             Self::RemoteEditorMissing => {
                 "Ghostex on the remote computer doesn’t have the VS Code IDE yet. Open the VS Code view on that computer once to install it, or update Ghostex there, then try again."
@@ -1018,7 +1035,7 @@ impl SourceCodeServerRuntimeFailure {
 pub(crate) struct SharedSourceCodeServerChild(Rc<RefCell<OwnedSourceCodeServerChild>>);
 
 pub(crate) struct OwnedSourceCodeServerChild {
-    child: Child,
+    child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back when the process goes (GitHub #496).
     _forward: Option<GpuiRemoteSharedSshForward>,
 }
@@ -1031,7 +1048,7 @@ impl Drop for OwnedSourceCodeServerChild {
 }
 
 impl SharedSourceCodeServerChild {
-    fn new(child: Child, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
+    fn new(child: LastingChild, forward: Option<GpuiRemoteSharedSshForward>) -> Self {
         Self(Rc::new(RefCell::new(OwnedSourceCodeServerChild {
             child,
             _forward: forward,
@@ -1300,7 +1317,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Child,
+        child: LastingChild,
         // The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
         forward: Option<GpuiRemoteSharedSshForward>,
         started_at: Instant,
@@ -1320,7 +1337,7 @@ impl SourceCodeServerRuntimeOwner {
         &mut self,
         target: SourceCodeServerRuntimeTarget,
         settings: SourceCodeServerRuntimeSettings,
-        child: Option<(Child, Option<GpuiRemoteSharedSshForward>)>,
+        child: Option<(LastingChild, Option<GpuiRemoteSharedSshForward>)>,
         started_at: Option<Instant>,
         failure: SourceCodeServerRuntimeFailure,
     ) {
@@ -1416,7 +1433,7 @@ impl SourceCodeServerRuntimeOwner {
     /// Dropping the previous handle stops its process unless another window still uses it.
     pub(crate) fn replace_child(
         &mut self,
-        child: Child,
+        child: LastingChild,
         forward: Option<GpuiRemoteSharedSshForward>,
     ) {
         self.child = Some(SharedSourceCodeServerChild::new(child, forward));
@@ -1529,7 +1546,7 @@ impl SourceCodeServerRuntimeOwner {
 }
 
 pub(crate) struct SourceCodeServerRuntimeStartOutput {
-    pub(crate) child: Child,
+    pub(crate) child: LastingChild,
     /// The tunnel's forward in the user's SSH master, taken back with the process (GitHub #496).
     pub(crate) forward: Option<GpuiRemoteSharedSshForward>,
     pub(crate) runtime_origin: String,

@@ -1,5 +1,5 @@
-//! The Overview's "Your computers" card among search results on several pages: the app
-//! draws that card on the Overview only, so its result is a line that opens it there.
+//! Your devices among search results on several pages: the app draws that page itself, so its result
+//! is a line that opens it.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::store::post_store_message;
 use super::style::*;

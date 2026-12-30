@@ -20,15 +20,19 @@ use serde_json::Value;
 use crate::ghostex_cli::rpc::{CliError, CliResult};
 use crate::visual_pages::{inline_markdown, render_status_page, StatusPage};
 
+/// What every page written here has in its head.
+const GENERATOR: &str = "content=\"ghostex visual build\"";
+
 const BUILD_HELP: &str = "Usage: ghostex visual build <spec.json> [--out page.html]
        ghostex visual build --example [status]
 
-Writes a Live page from a short JSON spec: a working example the reader tries
+Writes a Live page from a short JSON spec. `ghostex visual parts` lists the
+ready-made parts a page can be made of (`parts`), and `ghostex show spec.json`
+builds and publishes such a page in one step. The older spec has `sections`: a working example the reader tries
 (`example`: its html, named screens and script), option cards with Pick buttons,
 a Recommended ribbon, each question right under its cards, report text and cards.
-Then check it and publish it:
+Then publish it (`ghostex show` checks it first and says what to fix):
 
-  ghostex visual check page.html
   ghostex show page.html
 
 --out      Where to write the page (default: the spec's path with .html).
@@ -36,7 +40,7 @@ Then check it and publish it:
            page: title, summary, chips, bullets and left, no sections).
 
 Pictures are paths to image files (relative to the spec's folder, or absolute),
-or `html` with a small mockup of your own. Run `ghostex visual guide pages` for
+or `html` with a small mockup of your own. Run `ghostex visual guide pages html` for
 the spec's fields.";
 
 const EXAMPLE_SPEC: &str = r#"{
@@ -134,7 +138,7 @@ const STATUS_EXAMPLE_SPEC: &str = r#"{
 }
 "#;
 
-pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
+pub fn build_command(args: &[String]) -> CliResult<()> {
     let mut spec_path: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut index = 0;
@@ -181,32 +185,89 @@ pub(crate) fn build_command(args: &[String]) -> CliResult<()> {
     let text = fs::read_to_string(&spec_path).map_err(|error| {
         CliError::Other(format!("Could not read {}: {error}", spec_path.display()))
     })?;
-    let spec: Value = serde_json::from_str(&text).map_err(|error| {
-        CliError::Other(format!(
-            "{} is not valid JSON: {error}. Run `ghostex visual build --example` for the shape.",
-            spec_path.display()
-        ))
-    })?;
-    let folder = spec_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default();
-    let folder = fs::canonicalize(if folder.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        &folder
-    })
-    .unwrap_or(folder);
-    let html = build_page(&spec, &folder).map_err(CliError::Other)?;
+    let spec = read_spec(&text, &spec_path)?;
+    let html = build_page(&spec, &spec_folder(&spec_path)).map_err(CliError::Other)?;
     let out = out.unwrap_or_else(|| spec_path.with_extension("html"));
-    fs::write(&out, html)
-        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))?;
+    write_page(&out, &html)?;
     println!("Wrote {}", out.display());
+    if let Some(note) = context_picture_note(&spec) {
+        println!("{note}");
+    }
     println!(
-        "Next: ghostex visual check {0}, then ghostex show {0}",
+        "Next: ghostex show {0} (it checks the page before it publishes it)",
         shell_word(&out.display().to_string())
     );
     Ok(())
+}
+
+/// Writes a page beside its spec, over the one written there before, never over a file of the agent's
+/// own: a drawing called like the spec (`plan.json` and `plan.html`) would be lost, and go into the
+/// next page as a page inside itself.
+fn write_page(out: &Path, html: &str) -> CliResult<()> {
+    let own = out.is_file()
+        && fs::read(out).is_ok_and(|bytes| {
+            let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+            !bytes.is_empty() && !head.contains(GENERATOR)
+        });
+    if own {
+        return Err(CliError::Other(format!(
+            "{} is a file of your own, and the page would be written over it. Give the spec another name than your drawing, such as page.json.",
+            out.display()
+        )));
+    }
+    fs::write(out, html)
+        .map_err(|error| CliError::Other(format!("Could not write {}: {error}", out.display())))
+}
+
+fn read_spec(text: &str, path: &Path) -> CliResult<Value> {
+    serde_json::from_str(text).map_err(|error| {
+        CliError::Other(format!(
+            "{} is not valid JSON: {error}. Run `ghostex visual parts` or `ghostex visual build --example` for the shape.",
+            path.display()
+        ))
+    })
+}
+
+/// Where a spec's files are looked for: beside it.
+fn spec_folder(path: &Path) -> PathBuf {
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// `ghostex show page.json`: the page of a spec made of parts, written beside it. `None` for any
+/// other file.
+pub(crate) fn page_of_spec(file: &str) -> CliResult<Option<PathBuf>> {
+    let path = crate::ghostex_cli::show::absolute_path(file);
+    if !path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+    {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
+    let spec = read_spec(&text, &path)?;
+    let html = build_page(&spec, &spec_folder(&path)).map_err(CliError::Other)?;
+    let out = path.with_extension("html");
+    write_page(&out, &html)?;
+    Ok(Some(out))
+}
+
+/// [`page_of_spec`] for a list of parts only: any other JSON is a ```visual block or a form.
+pub fn page_of_parts(file: &str) -> CliResult<Option<PathBuf>> {
+    let is_list = file.to_ascii_lowercase().ends_with(".json")
+        && fs::read_to_string(crate::ghostex_cli::show::absolute_path(file))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .is_some_and(|spec: Value| crate::visual_pages::parts::page::is_spec(&spec));
+    if is_list {
+        page_of_spec(file)
+    } else {
+        Ok(None)
+    }
 }
 
 fn shell_word(text: &str) -> String {
@@ -225,6 +286,15 @@ pub(crate) fn build_page(spec: &Value, folder: &Path) -> Result<String, String> 
     let title = text(spec, "title").ok_or_else(|| {
         "The spec needs a \"title\": what the page asks or shows, such as \"Sidebar: where the pin button goes\".".to_string()
     })?;
+    if crate::visual_pages::parts::page::is_spec(spec) {
+        if spec.get("sections").is_some() {
+            return Err(
+                "The spec has \"parts\" and \"sections\": put everything into \"parts\"."
+                    .to_string(),
+            );
+        }
+        return crate::visual_pages::parts::page::build(spec, folder);
+    }
     let sections = spec
         .get("sections")
         .and_then(Value::as_array)
@@ -448,6 +518,11 @@ fn build_section(
             "Section {number} needs at least two options or choices to pick from."
         ));
     }
+    if cards && section_is_verdict(section) {
+        return Err(format!(
+            "Section {number} asks a yes/change question (\"{question}\"): use \"choices\", not \"options\", and put any pictures in plain sections above it."
+        ));
+    }
     let mut values: Vec<String> = Vec::new();
     let mut choices = String::new();
     let mut row = String::new();
@@ -592,6 +667,11 @@ fn check_picks(sections: &[Value]) -> Result<(), String> {
                 "The \"pick\" of section {number} names the choice \"{choice}\", which the question \"{question}\" does not list: use that choice's \"value\"."
             ));
         }
+        if section_is_verdict(asked) {
+            return Err(format!(
+                "The \"pick\" of section {number} targets \"{question}\", which is a yes/change question rather than designs to choose between: remove \"pick\" and leave it as a plain section."
+            ));
+        }
         if let Some((_, choices)) = picks_per_question
             .iter_mut()
             .find(|(asked_name, _)| *asked_name == question)
@@ -611,6 +691,317 @@ fn check_picks(sections: &[Value]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether `section`'s question is a yes/change verdict or single-choice acknowledgement
+/// (mirroring `isVerdictLabels` in `server/src/visual_pages/kit.rs`).
+fn section_is_verdict(section: &Value) -> bool {
+    if section.get("multiple").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    let labels: Vec<String> = ["options", "choices"]
+        .iter()
+        .filter_map(|key| section.get(*key).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|item| text(item, "title").or_else(|| text(item, "value")))
+        .map(str::to_string)
+        .collect();
+    if labels.is_empty() || labels.len() > 4 {
+        return false;
+    }
+    if labels.len() == 1 {
+        return true;
+    }
+    let mut yes = 0usize;
+    let mut no = 0usize;
+    for label in &labels {
+        let plain = strip_choice_letter(label);
+        if plain.is_empty() {
+            return false;
+        }
+        let is_no = is_verdict_no(&plain);
+        let is_yes = is_verdict_yes(&plain);
+        if !is_no && !is_yes {
+            return false;
+        }
+        if is_no {
+            no += 1;
+        } else {
+            yes += 1;
+        }
+    }
+    yes == 1 && no >= 1
+}
+
+fn strip_choice_letter(label: &str) -> String {
+    let trimmed = label.trim();
+    let rest = match trimmed.split_once(char::is_whitespace) {
+        Some((word, tail))
+            if matches!(
+                word.to_ascii_lowercase().as_str(),
+                "option" | "variant" | "choice" | "design" | "idea" | "proposal"
+            ) =>
+        {
+            tail.trim_start()
+        }
+        _ => trimmed,
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    if first.is_ascii_alphabetic() {
+        let after = chars.as_str();
+        if let Some(tail) = after
+            .strip_prefix('.')
+            .or_else(|| after.strip_prefix(')'))
+            .or_else(|| after.strip_prefix(':'))
+        {
+            let tail = tail.trim();
+            if !tail.is_empty() {
+                return tail.to_string();
+            }
+        } else if after.starts_with(char::is_whitespace) {
+            let after_ws = after.trim_start();
+            if let Some(tail) = after_ws
+                .strip_prefix('-')
+                .or_else(|| after_ws.strip_prefix('\u{2013}'))
+                .or_else(|| after_ws.strip_prefix('\u{2014}'))
+            {
+                if tail.is_empty() || tail.starts_with(char::is_whitespace) {
+                    let tail = tail.trim();
+                    if !tail.is_empty() {
+                        return tail.to_string();
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn starts_with_word(lower: &str, prefix: &str) -> bool {
+    lower.strip_prefix(prefix).is_some_and(|rest| {
+        rest.is_empty() || !rest.chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
+fn is_verdict_yes(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    const WORDS: &[&str] = &[
+        "yes",
+        "yep",
+        "yeah",
+        "sure",
+        "ok",
+        "okay",
+        "lgtm",
+        "ready",
+        "seen",
+        "got it",
+        "understood",
+        "noted",
+        "done",
+        "looks good",
+        "look good",
+        "looks right",
+        "look right",
+        "good to go",
+        "approve",
+        "accept",
+        "merge",
+        "ship",
+        "land",
+        "build",
+        "repair",
+        "fix",
+        "apply",
+        "go ahead",
+        "proceed",
+        "continue",
+        "do it",
+        "start it",
+        "make it",
+        "add it",
+        "create it",
+        "push it",
+        "commit it",
+        "open it",
+        "send",
+        "publish",
+        "post",
+        "deploy",
+        "release",
+        "enable",
+        "turn on",
+        "install",
+        "update",
+        "upgrade",
+        "run it",
+        "delete it",
+        "remove it",
+        "close it",
+        "reopen",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    if lower.starts_with("approve") || lower.starts_with("accept") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "keep"
+            | "keep it"
+            | "keep this"
+            | "keep them"
+            | "keep the fix"
+            | "keep the change"
+            | "keep the changes"
+    ) || starts_with_word(&lower, "keep the new")
+}
+
+fn is_verdict_no(plain: &str) -> bool {
+    let lower = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+        .replace('\u{2019}', "'");
+    const WORDS: &[&str] = &[
+        "no",
+        "nope",
+        "not yet",
+        "not now",
+        "not quite",
+        "not ready",
+        "not right",
+        "not good",
+        "wait",
+        "hold",
+        "pause",
+        "defer",
+        "later",
+        "skip",
+        "leave",
+        "keep as is",
+        "keep it as is",
+        "keep this as is",
+        "keep current",
+        "keep the current",
+        "keep existing",
+        "keep the existing",
+        "keep today",
+        "keep the today",
+        "keep old",
+        "keep the old",
+        "keep previous",
+        "keep the previous",
+        "keep original",
+        "keep the original",
+        "do nothing",
+        "do not",
+        "don't",
+        "dont",
+        "cancel",
+        "stop",
+        "abort",
+        "decline",
+        "reject",
+        "revert",
+        "undo",
+        "roll back",
+        "rollback",
+        "back out",
+        "back it out",
+        "changes",
+        "need change",
+        "need changes",
+        "needs change",
+        "needs changes",
+        "need work",
+        "needs work",
+        "need fix",
+        "need fixes",
+        "needs fix",
+        "needs fixes",
+        "ask for change",
+        "ask for changes",
+        "request change",
+        "request changes",
+        "something's off",
+        "somethings off",
+        "discuss",
+        "check first",
+        "test first",
+        "try first",
+    ];
+    if WORDS.iter().any(|w| starts_with_word(&lower, w)) {
+        return true;
+    }
+    const CHANGE_VERBS: &[&str] = &["change", "edit", "revise", "tweak", "adjust", "redo"];
+    for verb in CHANGE_VERBS {
+        if let Some(rest) = lower.strip_prefix(verb) {
+            let rest = rest.trim();
+            if matches!(
+                rest,
+                "" | "it"
+                    | "this"
+                    | "something"
+                    | "anything"
+                    | "a bit"
+                    | "a few things"
+                    | "first"
+                    | "it first"
+                    | "this first"
+                    | "something first"
+                    | "anything first"
+                    | "a bit first"
+                    | "a few things first"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// One-line CLI note when `visual build` marked report-section pictures with `data-gx-no-pick`
+/// on a page that also asks a non-verdict question, reminding the author to add `"pick"` if the
+/// reader is choosing between those sections.
+fn context_picture_note(spec: &Value) -> Option<String> {
+    let sections = spec.get("sections").and_then(Value::as_array)?;
+    let has_non_verdict_question = sections
+        .iter()
+        .any(|section| text(section, "question").is_some() && !section_is_verdict(section));
+    if !has_non_verdict_question {
+        return None;
+    }
+    let marked: Vec<String> = sections
+        .iter()
+        .enumerate()
+        .filter(|(_, section)| {
+            text(section, "question").is_none()
+                && section_pick(section).is_none()
+                && (text(section, "picture").is_some() || text(section, "html").is_some())
+        })
+        .map(|(at, _)| (at + 1).to_string())
+        .collect();
+    if marked.is_empty() {
+        return None;
+    }
+    let which = if marked.len() == 1 {
+        format!("Section {} counts", marked[0])
+    } else {
+        format!("Sections {} count", marked.join(", "))
+    };
+    Some(format!(
+        "Note: {which} as context pictures; if the reader chooses between them, give each a \"pick\" or use \"options\"."
+    ))
 }
 
 /// A section's working example: `html` (the example's markup) in a `<gx-example>` with its named
@@ -850,6 +1241,32 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn a_page_is_never_written_over_a_drawing_with_the_same_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        fs::write(at("plan.html"), "<p>my drawing</p>").unwrap();
+        let list = json!({ "title": "A plan to look at", "parts": [{ "canvas": { "html": "plan.html" } }] });
+        fs::write(at("plan.json"), list.to_string()).unwrap();
+        let refused = page_of_spec(at("plan.json").to_str().unwrap()).unwrap_err();
+        assert!(
+            refused.to_string().contains("a file of your own"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read_to_string(at("plan.html")).unwrap(),
+            "<p>my drawing</p>"
+        );
+        // Under another name it is written, and written again after a change.
+        fs::write(at("page.json"), list.to_string()).unwrap();
+        for _ in 0..2 {
+            let page = page_of_spec(at("page.json").to_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(fs::read_to_string(page).unwrap().contains("my drawing"));
+        }
+    }
+
     fn spec(pick_a: Value, pick_b: Option<Value>) -> Value {
         let mut second = json!({ "heading": "One long page", "text": "All in one list." });
         if let Some(pick) = pick_b {
@@ -994,5 +1411,50 @@ mod tests {
             2,
             "{html}"
         );
+        let note = context_picture_note(&report_spec).expect("context picture note");
+        assert!(note.contains("Sections 1, 2"), "{note}");
+
+        // Refuses `"pick"` even on both choices of a yes/change verdict question.
+        let verdict_pick_spec = json!({
+            "title": "Background notice",
+            "sections": [
+                {
+                    "heading": "Before",
+                    "picture": "before.png",
+                    "pick": { "question": "merge", "choice": "merge" }
+                },
+                {
+                    "heading": "After",
+                    "picture": "after.png",
+                    "pick": { "question": "merge", "choice": "change" }
+                },
+                {
+                    "question": "Merge it?",
+                    "name": "merge",
+                    "choices": [
+                        { "title": "Merge it", "value": "merge" },
+                        { "title": "Change something", "value": "change" }
+                    ]
+                }
+            ]
+        });
+        let err = build_page(&verdict_pick_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("yes/change question"), "{err}");
+
+        // Refuses `"options"` on a yes/change verdict question so the builder never writes
+        // option cards that `visual check` would then refuse.
+        let verdict_options_spec = json!({
+            "title": "Merge approval",
+            "sections": [{
+                "question": "Merge it?",
+                "name": "merge",
+                "options": [
+                    { "title": "Merge it", "value": "merge", "picture": "after.png", "recommended": true },
+                    { "title": "Change something", "value": "change", "picture": "before.png" }
+                ]
+            }]
+        });
+        let err = build_page(&verdict_options_spec, Path::new("/tmp")).unwrap_err();
+        assert!(err.contains("use \"choices\", not \"options\""), "{err}");
     }
 }

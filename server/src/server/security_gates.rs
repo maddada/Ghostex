@@ -103,7 +103,7 @@ pub(crate) fn gate(
             return Some(forbidden(
                 endpoint_path,
                 request_id,
-                "Only your own devices can turn on accept-all defaults.",
+                accept_all_refusal(endpoint_path, &params),
             ));
         }
         if acp_agent_commands::refused(state, caller, endpoint_path, &params) {
@@ -826,6 +826,25 @@ fn custom_agent_identity_key(agent: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
+}
+
+/// What a call refused by [`accept_all_default_raise_refused`] is told: a step of Sync names the
+/// page where the user makes it.
+fn accept_all_refusal(endpoint_path: &str, params: &Map<String, Value>) -> &'static str {
+    let raises_the_default = params
+        .get("payload")
+        .and_then(|payload| payload.pointer("/patch/agentAcceptAllEnabled"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    match endpoint_path {
+        "/api/undoSettingsSyncChange" | "/api/restoreSettingsSyncComputer" => {
+            crate::settings_sync::STEP_REFUSAL
+        }
+        "/api/dispatchRendererCommand" if !raises_the_default => {
+            crate::settings_sync::RISKY_SWITCH_REFUSAL
+        }
+        _ => "Only your own devices can turn on accept-all defaults.",
+    }
 }
 
 /// Non-user-device callers (`Principal::Session`, guests, extensions) may not raise global,
