@@ -605,6 +605,14 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                 };
                 Ok(json!({ "check": check, "entries": entries }))
             }
+            // Settings > Agent Permissions: what agents changed here, and a GBot with its own level.
+            "/api/agentControls" if params["op"] == "changes" => Ok(json!({ "changes": [
+                { "id": 2, "title": "Theme", "detail": "Light to Dark", "who": "Fix login bug", "atMs": 1794268800000_i64, "undoneAtMs": null, "undoneBy": null, "canUndo": true },
+                { "id": 1, "title": "Terminal font size", "detail": "13 to 14", "who": "Release checks", "atMs": 1794261600000_i64, "undoneAtMs": 1794265200000_i64, "undoneBy": "You", "canUndo": false },
+            ] })),
+            "/api/gbots" if params["op"] == "list" => Ok(json!({ "bots": [
+                { "botId": "bot-demo", "name": "Researcher", "agentId": "claude", "projectId": "", "approval": "ask", "followsLevel": false, "followedLevel": "ask-risky", "followedLevelLabel": "Ask for risky things" },
+            ] })),
             other => {
                 // In the log too: a film of a page that only got this proves nothing about it.
                 eprintln!("no made-up answer: {other}");
