@@ -208,6 +208,13 @@ async fn submit_inner(
                 if seen_only {
                     return Some((answers, None));
                 }
+                // Words that did not arrive before go along (cards.rs `words_along`).
+                let answers = match answers.as_object() {
+                    Some(given) => {
+                        Value::Object(super::cards::words_along(record, given, &questions))
+                    }
+                    None => answers,
+                };
                 let change = match super::take_back::send_again(record, &answers, &questions) {
                     Again::First => None,
                     Again::Unchanged => {

@@ -213,7 +213,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     if change_send::is_change_job(&key) {
                         change_send::put_back(&state, &id, &key, &job, &reason);
                     }
-                    super::cards::put_words_back(&state, &id, &job);
+                    super::cards::put_words_back(&state, &id, &key, &job);
                     ensure_notice(&state, &record, &id, &key, &reason)
                 })
                 .await;
@@ -274,7 +274,7 @@ async fn run(state: Arc<AppState>, guard: Active) {
                     if change {
                         change_send::put_back(&saving, &page_id, &delivery_id, job, reason);
                     }
-                    super::cards::put_words_back(&saving, &page_id, job);
+                    super::cards::put_words_back(&saving, &page_id, &delivery_id, job);
                     ensure_notice(&saving, &record, &page_id, &delivery_id, reason);
                 } else if job.delivered && change {
                     change_send::note_sent(&saving, &page_id, &delivery_id);

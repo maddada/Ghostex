@@ -1037,6 +1037,11 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
             card.before = None;
         }
         write_cards(record, &cards);
+        // Words that did not arrive keep the page open, in its box, also when an open page saved
+        // its form over them.
+        for one in words_back(record) {
+            into_draft(record, &one.words);
+        }
         let last = !answered_in(record)
             && !questions.is_empty()
             && questions
@@ -1076,15 +1081,20 @@ pub(super) fn claim(state: &AppState, id: &str, batch: &str) -> Claim {
     }
 }
 
-/// Under which key the record keeps the words that went with a Send that left cards open, by answer
-/// key, so that none of them goes twice.
+/// Under which key the record keeps the words that went with a Send that left cards open: every text
+/// by answer key, so that none of them goes twice.
 const SENT_WORDS: &str = "sentWords";
+/// Words of Sends that did not arrive ([`BackWords`]). They are in the draft as well, but an open
+/// page saves its own form over that, so the next Send takes along what it doesn't hold.
+const WORDS_BACK: &str = "wordsBack";
+/// The failed jobs a later Send made up for, until `drop_failed_words` removed them.
+const WORDS_OVER: &str = "wordsOver";
 /// The Sends of that kind the page took, by the id each try of one press carries.
 const SEND_IDS: &str = "sendIds";
 const REMEMBERED_SENDS: usize = 20;
 
 pub(super) fn has_sent_words(record: &Value) -> bool {
-    record[SENT_WORDS].is_object()
+    record[SENT_WORDS].is_object() || record[WORDS_BACK].is_array()
 }
 
 /// Whether the page is open after a Send that left cards on it (`send_but`).
@@ -1121,6 +1131,7 @@ pub(super) fn send_but(
         return Ok(None);
     };
     check_page(record)?;
+    let given = &words_along(record, given, questions);
     let stays = |key: &str| stay.iter().any(|question| question.key == key);
     let own = |question: &PageQuestion| -> Map<String, Value> {
         given
@@ -1184,7 +1195,7 @@ pub(super) fn send_but(
             None => key.clone(),
         };
         let Some(text) = text else { continue };
-        if record[SENT_WORDS][key].as_str() != Some(text) {
+        if !sent_texts(record, key).iter().any(|sent| sent == text) {
             words.insert(key.clone(), json!(text));
             shown.insert(name, json!(text));
         }
@@ -1237,8 +1248,8 @@ pub(super) fn send_but(
     } else {
         Map::new()
     };
-    for (key, text) in words {
-        record[SENT_WORDS][key] = text;
+    for (key, text) in &words {
+        note_sent_text(record, key, text.as_str().unwrap_or_default());
     }
     // What went is out of the draft; the open cards look as the reader left them.
     if !record["draft"].is_object() {
@@ -1257,52 +1268,158 @@ pub(super) fn send_but(
     })))
 }
 
-/// Puts the words of a Send that failed back into the draft, in front of what was typed since;
-/// `key_of` says where they belong, if anywhere. False when the page is answered or has them.
-fn restore_words(
-    record: &mut Value,
-    words: &Map<String, Value>,
-    key_of: impl Fn(&str) -> Option<String>,
-) -> bool {
-    if answered_in(record) {
-        return false;
+fn sent_texts(record: &Value, key: &str) -> Vec<String> {
+    record[SENT_WORDS][key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|text| text.as_str().map(str::to_string))
+        .collect()
+}
+
+fn note_sent_text(record: &mut Value, key: &str, text: &str) {
+    let mut texts = sent_texts(record, key);
+    if !texts.iter().any(|sent| sent == text) {
+        texts.push(text.to_string());
+        record[SENT_WORDS][key] = json!(texts);
     }
-    let mut any = false;
+}
+
+/// The words of one Send that did not arrive, on the page its reader finds next.
+#[derive(Clone, Serialize, Deserialize)]
+struct BackWords {
+    /// The page and the job that failed.
+    page: String,
+    job: String,
+    /// What the draft did not hold any more, by answer key.
+    words: Map<String, Value>,
+}
+
+fn words_back(record: &Value) -> Vec<BackWords> {
+    (record.get(WORDS_BACK))
+        .and_then(|list| serde_json::from_value(list.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// Whether `part` stands in `whole` as paragraphs of its own.
+fn holds(whole: &str, part: &str) -> bool {
+    format!("\n\n{whole}\n\n").contains(&format!("\n\n{part}\n\n"))
+}
+
+fn joined(first: &str, then: &str) -> String {
+    match then.trim() {
+        "" => first.to_string(),
+        then => format!("{first}\n\n{then}"),
+    }
+}
+
+/// Puts words into the draft, in front of what was typed since, where it doesn't hold them.
+fn into_draft(record: &mut Value, words: &Map<String, Value>) {
     for (key, text) in words {
-        let (Some(key), Some(text)) = (key_of(key), text.as_str()) else {
+        let text = text.as_str().unwrap_or_default();
+        let since = record["draft"]["kit"][key]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if holds(since.trim(), text) {
             continue;
-        };
-        // Sent once more meanwhile, or back already.
-        if record[SENT_WORDS][&key].as_str() != Some(text) {
-            continue;
-        }
-        if let Some(sent) = record[SENT_WORDS].as_object_mut() {
-            sent.remove(&key);
         }
         if !record["draft"].is_object() {
             record["draft"] = json!({});
         }
-        let since = record["draft"]["kit"][&key]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        record["draft"]["kit"][&key] = json!(if since.is_empty() || since == text {
-            text.to_string()
-        } else {
-            format!("{text}\n\n{since}")
-        });
-        any = true;
-    }
-    if any {
+        record["draft"]["kit"][key] = json!(joined(text, &since));
         record["draftEditedAt"] = json!(now_ms());
     }
-    any
+}
+
+/// Takes back that `words` were sent: they stand in the draft again and wait for the next Send.
+/// `key_of` says where they belong here, if anywhere. False on an answered page, and the second time.
+fn restore_words(
+    record: &mut Value,
+    page: &str,
+    job: &str,
+    words: &Map<String, Value>,
+    key_of: impl Fn(&str) -> Option<String>,
+) -> bool {
+    let mut back = words_back(record);
+    if answered_in(record) || back.iter().any(|one| one.page == page && one.job == job) {
+        return false;
+    }
+    let mut lost = Map::new();
+    for (key, text) in words {
+        let Some(text) = text.as_str() else { continue };
+        let key = key_of(key);
+        // Not sent after all, so it is no repetition when it goes the next time.
+        if let Some(sent) = record[SENT_WORDS].as_object_mut() {
+            for (known, texts) in sent.iter_mut() {
+                if key.as_ref().is_none_or(|key| key == known) {
+                    if let Some(texts) = texts.as_array_mut() {
+                        texts.retain(|sent| sent.as_str() != Some(text));
+                    }
+                }
+            }
+        }
+        let Some(key) = key else { continue };
+        let since = record["draft"]["kit"][&key].as_str().unwrap_or_default();
+        if !holds(since.trim(), text) {
+            lost.insert(key, json!(text));
+        }
+    }
+    into_draft(record, &lost);
+    back.push(BackWords {
+        page: page.to_string(),
+        job: job.to_string(),
+        words: lost,
+    });
+    record[WORDS_BACK] = json!(back);
+    true
+}
+
+/// What the reader sends now, with the words that did not arrive before and are not in it. Their
+/// jobs are over then (`drop_failed_words`).
+pub(super) fn words_along(
+    record: &mut Value,
+    given: &Map<String, Value>,
+    questions: &[PageQuestion],
+) -> Map<String, Value> {
+    let mut given = given.clone();
+    let back = words_back(record);
+    if back.is_empty() {
+        return given;
+    }
+    let notes = super::draft_carry::notes_key(record, questions);
+    let mut over = record[WORDS_OVER].as_array().cloned().unwrap_or_default();
+    for one in back {
+        for (key, text) in &one.words {
+            let text = text.as_str().unwrap_or_default();
+            // A card that was sent since takes nothing more.
+            let gone = questions
+                .iter()
+                .any(|question| belongs_to(key, &question.key) && is_sent(record, &question.key));
+            let key = if gone { &notes } else { key };
+            let now = given
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|text| *text != ghostex_gx_visual::questions::SKIPPED)
+                .unwrap_or_default();
+            if !holds(now.trim(), text) && !sent_texts(record, key).iter().any(|sent| sent == text)
+            {
+                let both = joined(text, now);
+                given.insert(key.clone(), json!(both));
+            }
+        }
+        over.push(json!({"page": one.page, "job": one.job}));
+    }
+    record[WORDS_OVER] = json!(over);
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove(WORDS_BACK);
+    }
+    given
 }
 
 /// Words that went without a card and did not arrive are back on the page, or on the one that
 /// replaced it (delivery.rs).
-pub(super) fn put_words_back(state: &AppState, id: &str, job: &Delivery) {
+pub(super) fn put_words_back(state: &AppState, id: &str, key: &str, job: &Delivery) {
     if job.words.is_empty() {
         return;
     }
@@ -1320,30 +1437,31 @@ pub(super) fn put_words_back(state: &AppState, id: &str, job: &Delivery) {
             let on_a_card = was.iter().any(|question| belongs_to(key, &question.key));
             (!on_a_card).then(|| notes.clone())
         };
-        restore_words(record, &job.words, key_of).then(|| record.clone())
+        restore_words(record, id, key, &job.words, key_of).then(|| record.clone())
     });
     if let Some(record) = back {
         show_in_chats(state, &page, &record);
     }
 }
 
-/// The reader sends from the page again: a failure of words that were put back (`put_words_back`)
-/// is over, with its notice.
+/// A Send took the words of failed ones along (`words_along`): those jobs are over, with their
+/// notices.
 pub(super) fn drop_failed_words(state: &AppState, id: &str) {
-    let dropped = update_answers_record(&state.paths.root_dir, id, |record| {
-        let jobs = record["answerDeliveries"].as_object_mut()?;
-        let failed: Vec<(String, Delivery)> = jobs
-            .iter()
-            .filter_map(|(key, job)| Some((key.clone(), serde_json::from_value(job.clone()).ok()?)))
-            .filter(|(_, job): &(String, Delivery)| job.failure.is_some() && !job.words.is_empty())
-            .collect();
-        for (key, _) in &failed {
-            jobs.remove(key);
-        }
-        (!failed.is_empty()).then_some(failed)
+    let root = &state.paths.root_dir;
+    let over = update_answers_record(root, id, |record| {
+        record.as_object_mut()?.remove(WORDS_OVER)
     });
-    for (key, job) in dropped.into_iter().flatten() {
-        delivery::clear_notice(state, id, &key, Some(job));
+    for one in over.iter().filter_map(Value::as_array).flatten() {
+        let (Some(page), Some(key)) = (one["page"].as_str(), one["job"].as_str()) else {
+            continue;
+        };
+        let job = update_answers_record(root, page, |record| {
+            let job = record["answerDeliveries"].as_object_mut()?.remove(key)?;
+            serde_json::from_value::<Delivery>(job).ok()
+        });
+        if let Some(job) = job {
+            delivery::clear_notice(state, page, key, Some(job));
+        }
     }
 }
 
@@ -1356,20 +1474,45 @@ pub(super) fn carry_sent_words(
     same: impl Fn(&str, &str, &str) -> Option<(String, String, String)>,
 ) -> bool {
     let mut any = false;
-    for (key, text) in old[SENT_WORDS].as_object().into_iter().flatten() {
-        let on = (old_questions.iter()).find(|question| belongs_to(key, &question.key));
-        let key = match on {
+    let key_here = |new: &Value, key: &str| -> Option<String> {
+        match (old_questions.iter()).find(|question| belongs_to(key, &question.key)) {
             Some(on) => same(&on.key, on.tag.trim(), &on.title)
                 .map(|(new_key, _, _)| format!("{new_key}{}", &key[on.key.len()..])),
-            None if *key == super::draft_carry::notes_key(old, old_questions) => {
+            None if key == super::draft_carry::notes_key(old, old_questions) => {
                 Some(super::draft_carry::notes_key(new, new_questions))
             }
-            None => Some(key.clone()),
-        };
-        let Some(key) = key.filter(|key| new[SENT_WORDS][key].is_null()) else {
+            None => Some(key.to_string()),
+        }
+    };
+    let sent = old[SENT_WORDS].as_object();
+    for key in sent.into_iter().flat_map(|sent| sent.keys()) {
+        let Some(here) = key_here(new, key) else {
             continue;
         };
-        new[SENT_WORDS][key] = text.clone();
+        for text in sent_texts(old, key) {
+            note_sent_text(new, &here, &text);
+            any = true;
+        }
+    }
+    // What did not arrive waits for the next Send here.
+    let mut back = words_back(new);
+    for one in words_back(old) {
+        if (back.iter()).any(|known| known.page == one.page && known.job == one.job) {
+            continue;
+        }
+        let mut words = Map::new();
+        for (key, text) in &one.words {
+            let here = key_here(new, key)
+                .unwrap_or_else(|| super::draft_carry::notes_key(new, new_questions));
+            let text = text.as_str().unwrap_or_default();
+            let both = match words.get(&here).and_then(Value::as_str) {
+                Some(first) => joined(first, text),
+                None => text.to_string(),
+            };
+            words.insert(here, json!(both));
+        }
+        back.push(BackWords { words, ..one });
+        new[WORDS_BACK] = json!(back);
         any = true;
     }
     any
@@ -1389,7 +1532,8 @@ pub(super) fn keep_sent_words(record: &Value, questions: &[PageQuestion], keep: 
     let (Some(words), Some(keep)) = (record[SENT_WORDS].as_object(), keep.as_object_mut()) else {
         return;
     };
-    for (key, text) in words {
+    for key in words.keys() {
+        let text = sent_texts(record, key).join("\n\n");
         let on_a_card = questions
             .iter()
             .any(|question| belongs_to(key, &question.key));
@@ -1397,8 +1541,8 @@ pub(super) fn keep_sent_words(record: &Value, questions: &[PageQuestion], keep: 
             .get(key)
             .and_then(Value::as_str)
             .is_some_and(|text| !text.trim().is_empty());
-        if !on_a_card && !said {
-            keep.insert(key.clone(), text.clone());
+        if !on_a_card && !said && !text.is_empty() {
+            keep.insert(key.clone(), json!(text));
         }
     }
 }
@@ -1455,7 +1599,8 @@ pub(super) async fn submit_but(
         // The page could not be written (a full disk): nothing went, and the page must not be
         // answered as a whole instead.
         if sent.is_none() && !whole && refused.is_none() {
-            refused = Some(NOT_SAVED);
+            let there = read_record(&worker.paths.root_dir, &page).is_some();
+            refused = Some(if there { NOT_SAVED } else { GONE });
         }
         let sent = sent.map(|(job, record)| (job, !answered_in(&record)));
         (sent, refused)
@@ -2211,26 +2356,104 @@ mod tests {
             serde_json::from_value(record["answerDeliveries"][&key].clone()).unwrap();
         assert_eq!(job.words.get("Notes"), Some(&json!("be quick")), "{record}");
         assert!(record["draft"]["kit"].get("Notes").is_none());
-        // It goes to the page the reader finds next with that page's own key too.
         let mut newer = json!({"id": ID});
+        let nowhere = |_: &str, _: &str, _: &str| None;
         assert!(carry_sent_words(
             &record,
             &mut newer,
             &questions(),
             &questions(),
-            |_, _, _| None
+            nowhere
         ));
-        assert_eq!(newer[SENT_WORDS]["Notes"], "be quick");
+        assert_eq!(sent_texts(&newer, "Notes"), ["be quick"]);
 
         record["draft"]["kit"]["Notes"] = json!("and careful");
-        let same = |key: &str| Some(key.to_string());
-        assert!(restore_words(&mut record, &job.words, same));
+        assert!(fail(&mut record, &key));
         assert_eq!(record["draft"]["kit"]["Notes"], "be quick\n\nand careful");
-        // Once, and never on an answered page.
-        assert!(!restore_words(&mut record, &job.words, same));
-        // Sent again, they go again.
+        assert!(!fail(&mut record, &key), "once");
+        // Sent again, they go again, and once.
         given["Notes"] = json!("be quick\n\nand careful");
+        let key = send_rest(&mut record, &given, &["#2"]).flatten().unwrap();
+        let text = message_of(&record, &key);
+        assert_eq!(text.matches("be quick").count(), 1, "{text}");
+        assert!(record.get(WORDS_BACK).is_none());
+        assert_eq!(record[WORDS_OVER].as_array().map(Vec::len), Some(1));
+    }
+
+    /// The job's failure, as delivery.rs hands it over.
+    fn fail(record: &mut Value, key: &str) -> bool {
+        let job: Delivery =
+            serde_json::from_value(record["answerDeliveries"][key].clone()).unwrap();
+        restore_words(record, ID, key, &job.words, |key| Some(key.to_string()))
+    }
+
+    fn message_of(record: &Value, key: &str) -> String {
+        record["answerDeliveries"][key]["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// The chat can't be reached: two Sends with only words wait, and the first gives up last. The
+    /// open page saves its form over the draft meanwhile.
+    #[test]
+    fn no_words_are_lost_when_two_sends_fail_and_the_page_saves_over_the_draft() {
+        let mut record = page();
+        let mut given = json!({"#1": "merge", "#2": "yes"});
         assert!(send_rest(&mut record, &given, &["#2"]).flatten().is_some());
+        given["Notes"] = json!("a");
+        let first = send_rest(&mut record, &given, &["#2"]).flatten().unwrap();
+        given["Notes"] = json!("b");
+        let second = send_rest(&mut record, &given, &["#2"]).flatten().unwrap();
+        assert!(fail(&mut record, &second));
+        assert!(fail(&mut record, &first));
+        assert_eq!(record["draft"]["kit"]["Notes"], "a\n\nb");
+        // Typed on the open page, which knew nothing of the two.
+        record["draft"]["kit"] = json!({"#2": "yes", "Notes": "c"});
+        given["Notes"] = json!("c");
+        // They go along to a newer page as well.
+        let mut newer = json!({"id": ID});
+        let nowhere = |_: &str, _: &str, _: &str| None;
+        assert!(carry_sent_words(
+            &record,
+            &mut newer,
+            &questions(),
+            &questions(),
+            nowhere
+        ));
+        assert_eq!(words_back(&newer).len(), 2);
+        let mut whole = record.clone();
+
+        let key = send_rest(&mut record, &given, &["#2"]).flatten().unwrap();
+        let text = message_of(&record, &key);
+        assert!(text.contains(r#""Notes": "a\n\nb\n\nc""#), "{text}");
+        assert!(record.get(WORDS_BACK).is_none());
+        assert_eq!(record[WORDS_OVER].as_array().map(Vec::len), Some(2));
+        // The page's ordinary Send takes them as well.
+        let all = words_along(&mut whole, given.as_object().unwrap(), &questions());
+        assert_eq!(all["Notes"], "a\n\nb\n\nc");
+    }
+
+    /// The page is not settled by its last card while words wait that nobody got.
+    #[test]
+    fn words_that_did_not_arrive_are_put_into_the_box_again() {
+        let mut record = page();
+        let words = json!({"Notes": "a"});
+        let words = words.as_object().unwrap();
+        assert!(restore_words(&mut record, ID, "card-x", words, |key| Some(
+            key.to_string()
+        )));
+        record["draft"]["kit"] = json!({"Notes": "b"});
+        into_draft(&mut record, words);
+        into_draft(&mut record, words);
+        assert_eq!(record["draft"]["kit"]["Notes"], "a\n\nb");
+        assert!(holds("a\n\nb", "b") && !holds("ab", "b"));
+        // Never on a page that is answered.
+        let mut answered = page();
+        answered["answeredAt"] = json!("2026-12-30T08:00:00Z");
+        assert!(!restore_words(&mut answered, ID, "card-x", words, |key| {
+            Some(key.to_string())
+        }));
     }
 
     #[test]
