@@ -644,6 +644,48 @@ fn followed_banner(p: &SettingsPalette, text: String, _offline: bool) -> AnyElem
 mod tests {
     use super::*;
 
+    /// Why something couldn't be read, on one line, where a text of two or more lines stood: under the
+    /// page's title and under a section's.
+    #[gpui::test]
+    fn an_error_keeps_the_room_of_the_text_it_replaces(cx: &mut gpui::TestAppContext) {
+        use super::super::fields::settings_section_unread;
+        let (store, _host) = super::super::tabs::sync::tests::settings(cx);
+        let p = store.read_with(cx, |store, _| store.palette());
+        let cx = cx.add_empty_window();
+        let text =
+            "Words that need more than one line in a window as small as this one is. ".repeat(3);
+        let mut ends = |unread: bool| {
+            let text = text.clone();
+            cx.draw(
+                gpui::Point::default(),
+                gpui::size(px(500.0), px(600.0)),
+                move |_, _| {
+                    let error = || unread.then(|| div().h(px(19.0)).w_full().into_any_element());
+                    let part = |name: &'static str| div().debug_selector(move || name.into());
+                    let section = settings_section_unread(
+                        &p,
+                        "Tools",
+                        Some(text.clone().into()),
+                        error(),
+                        None,
+                        vec![div().h(px(40.0)).into_any_element()],
+                    );
+                    v_flex()
+                        .w_full()
+                        .child(part("head").children(head_line(&p, Some(text), error())))
+                        .child(part("section").children(section))
+                },
+            );
+            ["head", "section"].map(|name| cx.debug_bounds(name).expect("drawn").size.height)
+        };
+        let words = ends(false);
+        assert!(
+            words[0] >= px(2.0 * 19.0),
+            "the text has more than one line"
+        );
+        assert_eq!(ends(true), words);
+    }
+
     /// Where the preview, the line under it and the rows end in a page `height` high.
     fn ends(cx: &mut gpui::VisualTestContext, left: bool, height: f32) -> [f32; 3] {
         let size = gpui::size(px(900.0), px(height));
