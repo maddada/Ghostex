@@ -22,12 +22,16 @@ const SPIN: Duration = Duration::from_millis(900);
 const ACTION_HEIGHT: f32 = 20.0;
 
 impl NativeChatView {
-    /// The pill in its place, or `None` while the chat is live.
+    /// The pill in its place, or `None` while the chat is live. The enlarged chat box covers the
+    /// messages, so it hides the pill too.
     pub(super) fn render_saved_copy_pill(
         &self,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        if self.maximized_window.is_some() {
+            return None;
+        }
         let notice = self.snapshot["savedCopy"].as_object()?;
         let text = |key: &str| notice.get(key).and_then(Value::as_str).unwrap_or_default();
         let s = p.scale;
