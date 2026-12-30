@@ -16,6 +16,7 @@ mod checklist;
 mod coordinator;
 mod dock;
 pub(crate) use dock::ExtensionDockDrag;
+#[cfg(not(ghostex_web))]
 pub(crate) use icons::forget_extension_icons;
 mod empty;
 mod icons;

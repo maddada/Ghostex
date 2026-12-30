@@ -53,6 +53,7 @@ fn tinted_icons() -> &'static Mutex<HashMap<(String, u32), Option<Arc<Image>>>> 
 }
 
 /// An extension was installed, updated or removed: its icons are read again when next drawn.
+#[cfg(not(ghostex_web))]
 pub(crate) fn forget_extension_icons() {
     if let Ok(mut icons) = tinted_icons().lock() {
         icons.clear();
