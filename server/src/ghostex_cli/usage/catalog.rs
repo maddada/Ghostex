@@ -305,7 +305,10 @@ pub fn usage() -> String {
             "help [guide | ask \"<question>\" | --all]",
             "Show CLI help, print Ghostex Help's instructions, or ask a Ghostex Help session",
         ),
-        format_help_command("version | --version | -v", "Print the Ghostex version"),
+        format_help_command(
+            "version [--computer <name>] [--json]",
+            "Print the Ghostex version of this computer or a connected one (--version, -v)",
+        ),
     ]
     .join("\n");
 
@@ -663,7 +666,7 @@ Selectors:
   Running ghostex or gx with no subcommand launches or activates the Ghostex desktop app.
 
 Global flags:
-  --computer <name>     Run the command on a connected computer (ghostex computers lists them)
+  --computer <name>     Run the command on a connected computer (ghostex computers lists them); local-only commands refuse it
   --server <profile>    Run the command on another Ghostex server, by saved profile or address
   --port <number>       Port of the Ghostex app on this computer
   --token-stdin         Read a temporary remote gxserver token from stdin

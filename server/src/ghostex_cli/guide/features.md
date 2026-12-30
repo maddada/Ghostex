@@ -431,11 +431,14 @@ Answer "can my computers share projects, move a conversation to another computer
   ```bash
   ghostex computers                                      # connected computers & which are free
   ghostex sessions --computer <name>                     # its projects and sessions
+  ghostex version --computer <name>                      # its Ghostex version
+  ghostex coordinator list --computer <name>             # its coordinators
   ghostex agents create <agent> --computer <name> --project-id <id> --task "..."
   ghostex agents send <session-ref> "..."                # cross-computer ref routes automatically
   ghostex read-session-chat <session-ref> --last 2 --format text
   ghostex coordinator start-thread --computer auto --title "..." --task "..."
   ```
+  Commands that only run on this computer (such as `settings get|set`) refuse `--computer <name>` with an error instead of answering for this computer.
 - **Move a chat to another computer (yes)**: Click the project/branch pill above the chat box, click the computer at the top of its card, and pick another connected computer that has the project. Moves history, title, draft, attachments, open Live pages, to-dos, and reminders (code changes do not travel—commit/push first; secrets must be answered/dismissed first).
 - **Move a coordinator to another computer (yes)**: Right-click it in the sidebar > **Coordinator** > **Move Coordinator…** (desktop app; the row is there once another computer is listed), and pick a connected computer that has the project. Its chat, goal, notes, rules and open work go along, and it is never on two computers. Its workers stay where they run and report to it there; new ones start on the new computer unless you say otherwise. Both computers need this version of Ghostex, and the new one needs Agent access to the computers its workers run on. If the connection drops on the way, it goes on by itself when both are connected again.
 - **One sidebar, shared projects (yes, default)**: With **Computers** set to **One list** (`sidebarSeparateByMachine`, default), all connected computers' projects share one sidebar and Spaces. Right-click a project > **More > Clone on…** to clone it onto another computer.

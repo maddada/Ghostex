@@ -148,6 +148,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let rest = &parsed.rest;
     // The playbook a GBot chat runs by (gbots/playbook.md): printed from this build, on or off.
     if rest.first().map(String::as_str) == Some("guide") {
+        super::computers::refuse_other_computer(args, "ghostex gbots guide")?;
         print!("{}", crate::gbots::GBOT_PLAYBOOK_MD);
         return Ok(());
     }
