@@ -17,7 +17,7 @@ use super::server_links::{LinkRow, rows_to_keep};
 use super::style::*;
 use super::{RemoteTab, SECTION_GAP, machines, pair_again, paired_devices, remote_screen};
 use crate::app::helpers::titlebar_active_text_color;
-use ghostex_gx_protocol::remote_screen::RemoteScreenStatus;
+use ghostex_gx_protocol::remote_screen::{RemoteScreenMicDriver, RemoteScreenStatus};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -54,6 +54,7 @@ pub(super) enum Answer {
     Paired,
     Access,
     Screen,
+    Microphone,
     Links,
 }
 
@@ -372,6 +373,7 @@ impl RemoteTab {
         self.easy_before = last_answer(PAGE, None, "easy connect");
         let screen: Option<Option<RemoteScreenStatus>> = last_answer(PAGE, None, "screen");
         self.remote_screen.status = screen.flatten();
+        self.remote_screen_mic.driver = last_answer(PAGE, None, "microphone");
         let links: Option<Option<Vec<LinkRow>>> = last_answer(PAGE, None, "links");
         if let Some(rows) = links.flatten() {
             let links = self.server_links.entry(String::new()).or_default();
@@ -403,7 +405,18 @@ impl RemoteTab {
         }
         let screen = self.remote_screen.status.as_ref();
         if let Some(status) = screen.filter(|_| fresh(Answer::Screen)) {
-            keep_answer(PAGE, None, "screen", remote_screen::status_to_keep(status));
+            // Without its microphone the page would open with a row too few.
+            let whole = self.remote_screen_mic.is_known();
+            let status = remote_screen::status_to_keep(status).filter(|_| whole);
+            keep_answer(PAGE, None, "screen", status);
+        }
+        let microphone = self.remote_screen_mic.driver.as_ref();
+        if let Some(driver) = microphone.filter(|_| fresh(Answer::Microphone)) {
+            let driver = RemoteScreenMicDriver {
+                pipewire_fifo: None,
+                ..driver.clone()
+            };
+            keep_answer(PAGE, None, "microphone", driver);
         }
         // One that failed counts as loaded, too.
         let links = self.server_links.get("");
