@@ -1,4 +1,4 @@
-//! `ghostex role`: stable role addresses for coordinators, Chiefs, and GBots (GitHub #1604).
+//! `ghostex role`: stable role addresses for coordinators, Ghostex AI, and GBots (GitHub #1604).
 
 use serde_json::{json, Value};
 
@@ -11,7 +11,7 @@ use super::{
 };
 use crate::coordinators::ROLE_ADDRESSES_ENDPOINT;
 
-const HELP: &str = "Manage stable role addresses for coordinators, Chiefs, and GBots.
+const HELP: &str = "Manage stable role addresses for coordinators, Ghostex AI, and GBots.
 
 USAGE
   ghostex role list [--scope project|team|chief|gbot] [--scope-id <id>] [--role-kind coordinator|chief|gbot] [--computer <name>] [--json]
