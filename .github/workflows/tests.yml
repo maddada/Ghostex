@@ -260,7 +260,8 @@ jobs:
         include:
           - name: Desktop app
             crate: apps/desktop
-            tests: -p ghostex-gpui -p ghostex-gx-client -p ghostex-gx-chat-client
+            # The feature turns on the tests that draw the Settings pages; without it they are skipped silently.
+            tests: -p ghostex-gpui -p ghostex-gx-client -p ghostex-gx-chat-client --features ghostex-gpui/modal-demo-snapshot
           - name: Web app
             crate: apps/gpui-web
             tests: --lib
