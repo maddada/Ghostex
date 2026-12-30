@@ -12,6 +12,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SectionTracker;
+use super::row::{LIST_ITEM_ICON, ROW_GAP, ROW_PADDING_X};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _,
@@ -104,9 +105,10 @@ pub(crate) fn skeleton(p: &SettingsPalette, of: impl IntoElement) -> Div {
         )
 }
 
-/// A row that is still to come: as high as `row`, the real one with its likely content, with a quiet
-/// block for its icon, bars for its name and what stands under it, and one for its control. The
-/// name's width differs from row to row, so a list of them doesn't look like a table.
+/// A `settings_list_item` with an icon that is still to come: as high as `row`, the real one with
+/// its likely content, with a quiet block for its icon, bars for its name and what stands under it,
+/// and one for its control, each where the real one puts it. The name's width differs from row to
+/// row, so a list of them doesn't look like a table.
 pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElement) -> Div {
     const NAMES: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
     let name = NAMES[index % NAMES.len()];
@@ -116,14 +118,20 @@ pub(crate) fn skeleton_row(p: &SettingsPalette, index: usize, row: impl IntoElem
             .absolute()
             .inset_0()
             .items_center()
-            .gap(px(12.0))
-            .child(block().size(px(28.0)).rounded(px(MODAL_RADIUS_CONTROL)))
+            .px(px(ROW_PADDING_X))
+            .gap(px(ROW_GAP))
+            .child(
+                block()
+                    .size(px(LIST_ITEM_ICON))
+                    .rounded(px(MODAL_RADIUS_CONTROL)),
+            )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(waiting_bar(p, name, 20.0))
-                    .child(waiting_bar(p, name + 72.0, 18.0)),
+                    .gap(px(4.0))
+                    .child(waiting_bar(p, name, 18.9))
+                    .child(waiting_bar(p, name + 72.0, 18.2)),
             )
             .child(
                 block()
