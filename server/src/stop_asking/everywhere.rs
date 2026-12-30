@@ -68,16 +68,18 @@ pub(super) fn look(family: &str, host: Option<&Value>, keeps_waiting: bool) -> L
     Look::Raise
 }
 
-/// Whether this chat follows the computer still, read anew: a level picked meanwhile wins.
-pub(super) async fn follows_still(state: &AppState, project_id: &str, session_id: &str) -> bool {
+/// Whether the computer skips still and this chat follows it still, read anew: whatever the user
+/// lowered or picked meanwhile wins.
+pub(super) async fn follows_skipping(state: &AppState, project_id: &str, session_id: &str) -> bool {
     let (state, project_id, session_id) = (
         state.clone(),
         project_id.to_string(),
         session_id.to_string(),
     );
     tokio::task::spawn_blocking(move || {
-        read_session(&state, &project_id, &session_id)
-            .is_some_and(|session| follows(&state, &session))
+        computer_skips(&state)
+            && read_session(&state, &project_id, &session_id)
+                .is_some_and(|session| follows(&state, &session))
     })
     .await
     .unwrap_or(false)
@@ -135,7 +137,7 @@ async fn bring_along(state: AppState, chat: Chat, tell: Tell) {
     };
     let (project_id, session_id) = (chat.0.as_str(), chat.1.as_str());
     // Another card's press waits for this very chat already.
-    let Some(number) = begin(project_id, session_id) else {
+    let Some(number) = begin(project_id, session_id, true) else {
         say(Took::Later);
         return;
     };

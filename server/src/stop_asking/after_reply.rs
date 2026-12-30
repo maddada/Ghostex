@@ -20,7 +20,8 @@ pub(super) const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// A reply this long keeps its level; the next card offers the switch again.
 pub(super) const GIVE_UP_AFTER: Duration = Duration::from_secs(4 * 60 * 60);
 
-type Waits = HashMap<(String, String), u64>;
+/// One wait: its number, and whether the chat only follows the computer ([`raise`]).
+type Waits = HashMap<(String, String), (u64, bool)>;
 
 fn waits() -> MutexGuard<'static, Waits> {
     static WAITS: OnceLock<Mutex<Waits>> = OnceLock::new();
@@ -31,28 +32,35 @@ fn waits() -> MutexGuard<'static, Waits> {
 }
 
 /// Starts a wait for this chat and gives its number. `None` when one runs already, from another
-/// card of the same reply: it raises the chat for both, whatever becomes of this press.
-pub(super) fn begin(project_id: &str, session_id: &str) -> Option<u64> {
+/// card of the same reply: it raises the chat for both, whatever becomes of this press. A press for
+/// the chat itself takes the place of one that only `follows` the computer, which a lowered
+/// computer ends.
+pub(super) fn begin(project_id: &str, session_id: &str, follows: bool) -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let mut waits = waits();
     let key = (project_id.to_string(), session_id.to_string());
-    if waits.contains_key(&key) {
+    if waits.get(&key).is_some_and(|(_, other)| follows || !other) {
         return None;
     }
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
-    waits.insert(key, number);
+    waits.insert(key, (number, follows));
     Some(number)
 }
 
 pub(super) fn still_waits(project_id: &str, session_id: &str, number: u64) -> bool {
-    waits().get(&(project_id.to_string(), session_id.to_string())) == Some(&number)
+    waits()
+        .get(&(project_id.to_string(), session_id.to_string()))
+        .is_some_and(|(waiting, _)| *waiting == number)
 }
 
 /// Ends this wait, and only this one.
 pub(super) fn end(project_id: &str, session_id: &str, number: u64) {
     let key = (project_id.to_string(), session_id.to_string());
     let mut waits = waits();
-    if waits.get(&key) == Some(&number) {
+    if waits
+        .get(&key)
+        .is_some_and(|(waiting, _)| *waiting == number)
+    {
         waits.remove(&key);
     }
 }
@@ -133,12 +141,16 @@ pub(super) fn raise_after_reply(
             }
             let raised = raise(&state, &project_id, &session_id, follows, || async {
                 still_waits(&project_id, &session_id, number)
+                    && (!follows
+                        || super::everywhere::follows_skipping(&state, &project_id, &session_id)
+                            .await)
             })
             .await;
             match raised {
                 // The next reply had already begun, from a queued message.
                 Raised::Failed(why) if why.contains(crate::acp::GROK_WAIT_FOR_TURN) => continue,
-                Raised::NotWanted => return,
+                // Another pick, or the computer or the project was lowered while the reply ran.
+                Raised::NotWanted => {}
                 Raised::Now | Raised::Saved => {
                     log_raise(
                         &crate::audit::Actor::Ghostex,

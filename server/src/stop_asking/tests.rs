@@ -333,21 +333,29 @@ fn a_saved_level_is_never_told_as_still_asking() {
 #[test]
 fn a_pick_of_the_users_own_ends_the_waiting_switch() {
     let (project, session) = ("wait-p", "wait-s");
-    let first = begin(project, session).expect("a wait");
+    let first = begin(project, session, false).expect("a wait");
     assert!(still_waits(project, session, first));
     // A second card of the same reply joins it, so a failed answer there can't end it.
-    assert_eq!(begin(project, session), None);
+    assert_eq!(begin(project, session, false), None);
     assert!(still_waits(project, session, first));
     // Also a pick of the level the chat already has.
     level_was_picked(project, session);
     assert!(!still_waits(project, session, first));
     // The first one's loop, still running, neither counts for a newer wait nor ends it.
-    let second = begin(project, session).expect("a new wait");
+    let second = begin(project, session, false).expect("a new wait");
     assert!(!still_waits(project, session, first));
     end(project, session, first);
     assert!(still_waits(project, session, second));
     end(project, session, second);
     assert!(!still_waits(project, session, second));
+
+    // One that only follows the computer gives way to a press for the chat itself, not the other
+    // way round.
+    let following = begin(project, session, true).expect("a wait");
+    let own = begin(project, session, false).expect("the chat's own press");
+    assert!(!still_waits(project, session, following));
+    assert_eq!(begin(project, session, true), None);
+    end(project, session, own);
 }
 
 #[test]

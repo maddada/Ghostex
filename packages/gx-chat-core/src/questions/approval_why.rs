@@ -297,6 +297,31 @@ pub(crate) fn relayed(state: &ChatState, card: &Value) -> Option<Value> {
     ))
 }
 
+/// "In all chats" was confirmed for a request that is over: says so, and still tells gxserver, which
+/// refuses the request and brings the running chats that follow the computer along.
+fn ended_meanwhile(state: &mut ChatState, id: &str) -> Vec<Effect> {
+    let request_id = crate::questions::actions::allocate(state);
+    vec![
+        Effect::Toast {
+            level: "info".to_string(),
+            message:
+                "Skip permissions is on for this computer now. The request had ended meanwhile."
+                    .to_string(),
+        },
+        Effect::SendRpc {
+            request_id,
+            method: crate::wire::ChatRpcMethod::StopAskingInChat,
+            params: Box::new(json!({
+                "projectId": state.identity.project_id,
+                "sessionId": state.identity.session_id,
+                "toolUseId": id,
+                "confirmed": true,
+                "everyChat": true,
+            })),
+        },
+    ]
+}
+
 /// `{type: "stopAsking", op: "open" | "openAll" | "back" | "confirm" | "raised" | "notRaised" | "rules", id}`. Only
 /// `confirm` and `raised` send anything, and only while the notice shown is that very request's, not
 /// one that took its place. For every chat `confirm` asks the app first ([`RAISE_COMPUTER_ACTION`]).
@@ -337,7 +362,17 @@ pub fn act(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
             text(card, "key") == id
                 && relayed(state, card).is_some_and(|why| why["stopMenu"].is_array())
         });
-    if !own && worker.is_none() {
+    // The request ended, or another answer to it is out, while the user confirmed for every chat:
+    // the computer did change. gxserver allows nothing then and brings the running chats along.
+    let raised = op == "raised"
+        && shown
+            .as_ref()
+            .is_some_and(|notice| notice.id == id && notice.every_chat && notice.asking);
+    let gone = !own && worker.is_none();
+    if raised && (gone || (worker.is_none() && state.questions.answer_request.is_some())) {
+        return ended_meanwhile(state, &id);
+    }
+    if gone {
         return Vec::new();
     }
     match (op.as_str(), worker) {
@@ -521,6 +556,18 @@ mod tests {
             .as_deref()
             .unwrap()
             .starts_with("Skip permissions is on for this computer now"));
+
+        // The request ended while the prompt was open: the computer changed, so it is said.
+        press(&mut state, "openAll");
+        press(&mut state, "confirm");
+        let prompt = state.session.prompt.take();
+        let late = press(&mut state, "raised");
+        assert!(
+            matches!(&late[0], Effect::Toast { message, .. } if message.starts_with("Skip permissions is on"))
+        );
+        assert!(sends(&late), "the running chats come along all the same");
+        assert!(press(&mut state, "raised").is_empty(), "once");
+        state.session.prompt = prompt;
 
         // Without gxserver's word that the computer still asks, the choice is not there.
         state.session.prompt.as_mut().unwrap()["why"]["canStopEverywhere"] = json!(false);

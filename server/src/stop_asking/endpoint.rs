@@ -22,6 +22,8 @@ const IN_PLAN: &str = "This chat is in Plan, which Skip permissions would end. A
 const SAVED: &str = "Allowed. This chat stops asking as soon as its agent is ready.";
 /// The app calls this only after it raised the computer itself; nothing here raises it.
 const COMPUTER_ASKS: &str = "This computer still asks. Turn on Skip permissions for it in Settings > Agent Permissions first. Nothing was allowed.";
+const CHANGED_MEANWHILE: &str =
+    "Allowed once. A permission level was changed meanwhile, so this chat keeps its own.";
 const NOT_CONFIRMED: &str = "Confirm Skip permissions for this chat first.";
 
 fn refused(code: &'static str, message: &str) -> DomainStateError {
@@ -265,6 +267,7 @@ async fn stop_asking(
     };
     log_everywhere(&actor, None);
     match allow_and_raise(state, &actor, &press, true).await {
+        Ok(answer) if answer["message"] == CHANGED_MEANWHILE => Ok(answer),
         Ok(mut answer) => {
             let mut message = everywhere::words(others.reached().await);
             if let Some(own) = answer.get("message").and_then(Value::as_str) {
@@ -347,7 +350,7 @@ async fn allow_and_raise(
     // Begun before the answer, so a pick of the user's own right after it ends the wait.
     let after_reply = counts == "afterReply";
     let wait = after_reply
-        .then(|| super::after_reply::begin(&project_id, &session_id))
+        .then(|| super::after_reply::begin(&project_id, &session_id, follows))
         .flatten();
     // One allow, for this request only.
     if let Err(error) = crate::acp::channel::answer_permission(
@@ -386,7 +389,7 @@ async fn allow_and_raise(
         }
     } else {
         let raised = raise(state, &project_id, &session_id, follows, || async {
-            !follows || everywhere::follows_still(state, &project_id, &session_id).await
+            !follows || everywhere::follows_skipping(state, &project_id, &session_id).await
         })
         .await;
         match raised {
@@ -395,7 +398,10 @@ async fn allow_and_raise(
                 log_raise(actor, &project_id, &session_id, None);
                 answer["message"] = json!(SAVED);
             }
-            Raised::NotWanted => answer["stopped"] = json!(false),
+            Raised::NotWanted => {
+                answer["stopped"] = json!(false);
+                answer["message"] = json!(CHANGED_MEANWHILE);
+            }
             Raised::Failed(why) => {
                 log_raise(actor, &project_id, &session_id, Some(&why));
                 answer["stopped"] = json!(false);

@@ -944,6 +944,6 @@ fn with_identity(state: &ChatState, params: Value) -> Value {
 }
 
 /// The next request id, from the core's one allocator.
-fn allocate(state: &mut ChatState) -> u64 {
+pub(crate) fn allocate(state: &mut ChatState) -> u64 {
     state.core.allocate_request_id()
 }

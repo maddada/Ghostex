@@ -8,6 +8,8 @@ use std::time::Duration;
 /// What one chat's Native host holds.
 #[derive(Default)]
 struct Held {
+    family: &'static str,
+    idle: bool,
     level: String,
     plan: bool,
     waiting: Vec<Value>,
@@ -32,11 +34,12 @@ fn approval(id: &str, command: &str) -> Value {
 async fn host(state: &Arc<AppState>, project: &str, session: &str, held: Held) -> Host {
     let held = Arc::new(Mutex::new(held));
     let (state, inner) = (state.clone(), held.clone());
+    let family = held.lock().unwrap().family;
     let reference = json!(format!("{}:{project}:{session}", state.metadata.server_id));
     let task = tokio::spawn(async move {
         loop {
             let poll = json!({
-                "action": "poll", "sessionRef": reference, "agent": "acp:claude",
+                "action": "poll", "sessionRef": reference, "agent": format!("acp:{family}"),
                 "pid": 1, "instance": "i1", "version": 1,
                 "capabilities": ["state", "approve", "send", "mode"], "holdMs": 300,
             });
@@ -57,7 +60,7 @@ async fn host(state: &Arc<AppState>, project: &str, session: &str, held: Held) -
                         held.level = command["params"]["mode"].as_str().unwrap().to_string();
                     }
                     json!({
-                        "family": "claude", "working": true, "childExited": false,
+                        "family": family, "working": !held.idle, "childExited": false,
                         "accepted": true, "approvalLevel": held.level,
                         "nativeMode": if held.plan { "plan" } else { "default" },
                         "pendingPermission": held.waiting.first(),
@@ -168,6 +171,7 @@ fn store_card(chat: &Chat, session: &str, card: &Value) {
 
 fn asking(waiting: Vec<Value>) -> Held {
     Held {
+        family: "claude",
         level: "auto".to_string(),
         waiting,
         ..Held::default()
@@ -301,4 +305,25 @@ async fn a_request_that_changed_meanwhile_still_brings_the_chats_along_and_says_
     let held = own.held.lock().unwrap();
     assert_eq!(held.level, "full-access");
     assert!(held.allowed.is_empty());
+}
+
+/// Grok takes the level after its reply, which may be hours later: the computer counts then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_lowered_before_the_reply_ends_raises_nobody() {
+    let chat = Chat::new("grok", json!({ "acpApprovalLevel": "auto" }));
+    let state = chat.state.clone();
+    let held = Held {
+        family: "grok",
+        ..asking(vec![approval("t1", "git push")])
+    };
+    let own = host(&state, &chat.project, &chat.session, held).await;
+    computer(&state, "skip-permissions");
+    let (status, answer) = press(&chat, "t1").await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(own.held.lock().unwrap().allowed, ["t1"]);
+    computer(&state, "ask-risky");
+    own.held.lock().unwrap().idle = true;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(own.held.lock().unwrap().level, "auto");
+    assert_eq!(stored(&chat, &chat.session)["acpApprovalLevel"], "auto");
 }
