@@ -44,6 +44,7 @@ mod omp_screen_approval;
 mod omp_subagent_viewer;
 mod omp_waits;
 mod own_terminal;
+mod owner_key_asks;
 mod page_owner_clicks;
 mod presentation_snapshot_cache;
 mod project_chat;

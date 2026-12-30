@@ -1899,12 +1899,8 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
                 session.waiting_approval = Some(request.id.clone())
             });
         }
-        let mut ssh_params = params.clone();
-        if let Some(obj) = ssh_params.as_object_mut() {
-            obj.remove("managerProof");
-            obj.remove("askOwner");
-        }
-        if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &ssh_params) {
+        let params = params_over_ssh(&params);
+        if let Ok(enrolled) = handover::enroll_manager_over_ssh(&target.machine_id, &params) {
             with_session(&key, |session| session.waiting_approval = None);
             return Ok(enrolled);
         }
@@ -1936,6 +1932,17 @@ fn enroll_owner_key(transport: &Transport, params: Value) -> Result<Value, Strin
     }
     Err(text(&envelope, "message")
         .unwrap_or_else(|| format!("gxserver request failed with HTTP {status}.")))
+}
+
+/// What the try over SSH sends: the same key, and never a question. A click's question was put by the
+/// call before it, which knows its id, so the answer to it counts.
+fn params_over_ssh(params: &Value) -> Value {
+    let mut params = params.clone();
+    if let Some(fields) = params.as_object_mut() {
+        fields.remove("managerProof");
+        fields.insert("askOwner".to_string(), json!(false));
+    }
+    params
 }
 
 /// The computer this app means on `transport`, as its messages name it: its saved name and the
@@ -2654,5 +2661,25 @@ mod door_call_tests {
         let leads = |op| json!({ "op": op, "projectId": "P1", "on": true });
         assert!(is_door_call("/api/projectLeads", &leads("set")));
         assert!(!is_door_call("/api/projectLeads", &leads("list")));
+    }
+}
+
+#[cfg(test)]
+mod own_ask_tests {
+    use super::*;
+
+    #[test]
+    fn the_try_over_ssh_never_puts_a_question() {
+        let key = json!({ "publicKey": "k" });
+        for asks in [
+            json!({ "key": key, "scope": "door", "managerProof": {} }),
+            json!({ "key": key, "scope": "door", "askOwner": false }),
+        ] {
+            let sent = params_over_ssh(&asks);
+            assert_eq!(
+                sent,
+                json!({ "key": key, "scope": "door", "askOwner": false })
+            );
+        }
     }
 }
