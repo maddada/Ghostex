@@ -111,6 +111,20 @@ fn a_card_gxserver_offers_nothing_on_has_no_button() {
 }
 
 #[test]
+fn a_request_from_before_the_switch_says_why_it_still_waits() {
+    let mut told = why("earlier");
+    told["level"] = json!("full-access");
+    told["canStop"] = json!(false);
+    let card = approval_why::project(&waiting("t1", told)).unwrap();
+    assert_eq!(
+        card["text"],
+        "Asked before this chat changed to Skip permissions. New requests run without asking."
+    );
+    assert_eq!(card["levelName"], "Skip permissions");
+    assert!(card["stopLabel"].is_null() && card["settingsLabel"].is_null());
+}
+
+#[test]
 fn the_users_own_claude_rule_opens_its_file() {
     let rule = json!({
         "level": "auto", "from": "claudeRule", "canStop": false, "counts": "now",

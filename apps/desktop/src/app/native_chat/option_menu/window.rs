@@ -1306,7 +1306,7 @@ impl ChatOptionMenuPanel {
             // The list under the mode's own button closes on a pick (`show_option_menu`).
             let rows = match self.rows.iter().any(|row| row["keepOpen"] == true) {
                 true => mode_section::mode_view(&snapshot)["rows"].clone(),
-                false => snapshot["optionMenus"]["mode"].clone(),
+                false => Value::Array(mode_section::mode_button_rows(&snapshot)),
             };
             rows.as_array().cloned().unwrap_or_default()
         } else {
@@ -1371,10 +1371,7 @@ impl NativeChatView {
             mode_section::model_rows_with_mode(&self.snapshot)
         } else if kind == "mode" {
             // One pick closes this list, unlike the one beside the model list (`keepOpen`).
-            self.snapshot["optionMenus"]["mode"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
+            mode_section::mode_button_rows(&self.snapshot)
         } else {
             self.snapshot["optionMenus"][kind]
                 .as_array()
@@ -1394,13 +1391,7 @@ impl NativeChatView {
             "mode" => mode_section::mode_list_width(&rows),
             _ => 240.0,
         };
-        self.show_chat_menu(
-            rows,
-            trigger,
-            width,
-            window,
-            cx,
-        );
+        self.show_chat_menu(rows, trigger, width, window, cx);
     }
 
     /// A menu opened at the pointer instead of under a trigger.

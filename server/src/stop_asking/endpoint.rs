@@ -125,7 +125,7 @@ fn check_front(
         return Err(refused("invalidState", CARD_CHANGED));
     }
     if in_plan {
-        return Err(refused("invalidState", IN_PLAN));
+        return Err(refused("conflict", IN_PLAN));
     }
     match super::why::why_from_disk(&state.paths, session, &prompt) {
         Some(why) if why.can_stop => Ok((prompt, why.counts)),

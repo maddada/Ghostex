@@ -9,16 +9,18 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, px,
+    StatefulInteractiveElement as _, Styled as _, StyledText, canvas, div, px, svg,
 };
 use serde_json::{Value, json};
 
+use super::mode_section::{mode_color, mode_icon};
 use super::tone_card::ToneButton;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 
 impl NativeChatView {
-    /// The line, and under it the button or its open notice. `id` tells apart two places that draw
-    /// the same card.
+    /// The line with its level's glyph and name, or the button's open notice. `id` tells apart two
+    /// places that draw the same card. The button itself stands at the left of the card's foot
+    /// ([`Self::stop_asking_button`]).
     pub(super) fn approval_why(
         &self,
         why: &Value,
@@ -81,23 +83,74 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
-        let column = column.children((!line.is_empty()).then(|| {
-            div()
-                .text_size(px(12.5 * s))
-                .line_height(px(17.0 * s))
-                .text_color(p.card_muted)
-                .child(line)
+        if line.is_empty() {
+            return None;
+        }
+        let level = text(why, "level");
+        let name = text(why, "levelName");
+        let bold = line
+            .find(&name)
+            .filter(|_| !name.is_empty())
+            .map(|at| at..at + name.len());
+        let words = StyledText::new(line).with_highlights(bold.map(|range| {
+            (
+                range,
+                gpui::HighlightStyle {
+                    color: Some(p.foreground),
+                    font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                    ..Default::default()
+                },
+            )
         }));
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_start()
+                .gap(px(7.0 * s))
+                .child(
+                    svg()
+                        .path(mode_icon(&level))
+                        .size(px(13.0 * s))
+                        .mt(px(2.0 * s))
+                        .flex_shrink_0()
+                        .text_color(mode_color(&level, p.light)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.5 * s))
+                        .line_height(px(17.0 * s))
+                        .text_color(p.card_muted)
+                        .child(words),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// "Stop asking in this chat" and its arrow, for the left of the card's foot (Q3670 "button").
+    /// None while the notice is open, which has its own two buttons.
+    pub(super) fn stop_asking_button(
+        &self,
+        why: &Value,
+        id: &str,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = p.scale;
         let settings = why["settingsCommand"].clone();
         let label = text(why, "stopLabel");
-        if label.is_empty() {
-            return Some(column.into_any_element());
+        if label.is_empty() || why["notice"].is_object() {
+            return None;
         }
         let stop = why["stopCommand"].clone();
         let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
         let measured = bounds.clone();
         let more = text(why, "settingsLabel");
         let row = div()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(2.0 * s))
@@ -140,6 +193,6 @@ impl NativeChatView {
                     this.show_chat_menu(rows, bounds.get(), 200.0, window, cx);
                 }))
             }));
-        Some(column.child(row).into_any_element())
+        Some(row.into_any_element())
     }
 }

@@ -172,6 +172,14 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // An approval's reason line, or the notice its button opened (approval_why.rs).
+    let why = &row["approvalWhy"];
+    if why["notice"].is_object() {
+        body_unscaled += 8.0 + 20.0 + 17.0 + 8.0 + 30.0;
+        body_unscaled += wrapped_lines(&text(&why["notice"], "text"), 6.4, body_col - 24.0) * 17.0;
+    } else if !text(why, "text").is_empty() {
+        body_unscaled += 16.0 + wrapped_lines(&text(why, "text"), 6.4, body_col - 20.0) * 17.0;
+    }
     let what = text(&row["review"], "what");
     if !what.is_empty() {
         body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;

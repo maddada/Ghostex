@@ -1329,9 +1329,10 @@ mod tests {
         runtime.insert("acpApprovalLevel".into(), json!("full-access"));
         let plain = relay_card(&session).expect("an approval relays");
         assert!(plain["prompt"]["why"].is_null());
-        // On Skip permissions the level asked for nothing, whatever the stored card claims.
+        // On Skip permissions there is nothing left to switch, whatever the stored card claims.
         let shown = with_why(&paths, &session, plain.clone());
-        assert!(shown["prompt"]["why"].is_null());
+        assert_eq!(shown["prompt"]["why"]["from"], "earlier");
+        assert_eq!(shown["prompt"]["why"]["canStop"], false);
         session["runtimeSettings"]["acpApprovalLevel"] = json!("ask");
         let shown = with_why(&paths, &session, plain);
         assert_eq!(shown["prompt"]["why"]["level"], "ask");

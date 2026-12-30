@@ -21,6 +21,7 @@ pub(crate) fn level_name(level: &str) -> &'static str {
     match level {
         "auto" => "Ask for risky things",
         "auto-edits" => "Auto-edits",
+        "full-access" => "Skip permissions",
         _ => "Ask for everything",
     }
 }
@@ -37,6 +38,10 @@ pub(crate) fn reason_line(why: &Value, computer: Option<&str>, agent: Option<&st
             "Asked because {} is set to {level} in Settings > Agents.",
             agent.unwrap_or("this agent")
         ),
+        // The request waited already when the chat changed, or came in the same moment.
+        "earlier" => {
+            format!("Asked before this chat changed to {level}. New requests run without asking.")
+        }
         _ => format!("Asked because this chat is set to {level}."),
     }
 }
@@ -129,6 +134,9 @@ fn document(state: &ChatState, shown: Shown) -> Value {
         "level": level,
         "levelName": level_name(level),
     });
+    if text(shown.why, "from") == "earlier" {
+        return card;
+    }
     if shown.elsewhere {
         card["text"] = json!(format!(
             "{} Change it on {}, or on your phone.",

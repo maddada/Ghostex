@@ -12,13 +12,15 @@ use crate::paths::GxserverPaths;
 use crate::session_chat::SessionChatInteractivePrompt;
 
 /// What an approval card says about the level that asked, or about the user's own Claude rule that
-/// did (`from: "claudeRule"`, never with a switch).
+/// did (`from: "claudeRule"`, never with a switch), or that the chat went to Skip permissions while
+/// this request already waited (`from: "earlier"`, nothing left to switch).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalWhy {
-    /// The chat's level (`ask`, `auto-edits`, `auto`).
+    /// The chat's level (`ask`, `auto-edits`, `auto`; `full-access` only with `from: "earlier"`).
     pub level: &'static str,
-    /// What set it: `chat`, `agent`, `project` or `computer`; `claudeRule` when a rule asked.
+    /// What set it: `chat`, `agent`, `project` or `computer`; `claudeRule` when a rule asked;
+    /// `earlier` when the level that asked is no longer the chat's.
     pub from: &'static str,
     /// Whether the card may offer "Stop asking in this chat".
     pub can_stop: bool,
@@ -170,12 +172,24 @@ pub(super) fn why(
             rules_file: rules_file(session, project),
         });
     }
-    if level == AcpApprovalLevel::FullAccess || !level_asked(&family, tool, reason.as_deref()) {
+    if !level_asked(&family, tool, reason.as_deref()) {
         return None;
     }
     let runtime = session.get("runtimeSettings").and_then(Value::as_object);
     if keeps_asking(runtime, session) {
         return None;
+    }
+    // A raise from one card leaves the other waiting requests alone, and so does one that a request
+    // came just before: without a word its card would look like the switch failed.
+    if level == AcpApprovalLevel::FullAccess {
+        return Some(ApprovalWhy {
+            level: level.as_str(),
+            from: "earlier",
+            can_stop: false,
+            counts: "now",
+            deletes_checked: false,
+            rules_file: None,
+        });
     }
     let empty = Map::new();
     let launch = session.get("launchSettings").and_then(Value::as_object);

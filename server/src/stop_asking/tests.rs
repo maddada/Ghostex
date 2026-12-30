@@ -128,7 +128,7 @@ fn a_card_without_an_id_names_the_level_but_offers_no_switch() {
 fn chats_that_must_keep_asking_have_no_switch() {
     let prompt = card("Bash", None, Some("t1"));
     for runtime in [
-        json!({ "acpApprovalLevel": "full-access" }),
+        json!({ "acpApprovalLevel": "full-access", "readOnlyThread": true }),
         json!({ "acpApprovalLevel": "auto", "readOnlyThread": true }),
         json!({ "acpApprovalLevel": "auto", "sideChatParentSessionId": "main" }),
     ] {
@@ -147,6 +147,24 @@ fn chats_that_must_keep_asking_have_no_switch() {
     let mut terminal = chat("claude", json!({ "acpApprovalLevel": "auto" }));
     terminal["runtimeSettings"]["nonCliMode"] = json!(false);
     assert_eq!(why(&terminal, None, &risky(), &prompt, host()), None);
+}
+
+#[test]
+fn a_request_from_before_the_switch_says_so() {
+    let chat = chat("claude", json!({ "acpApprovalLevel": "full-access" }));
+    let at = |reason| {
+        why(
+            &chat,
+            None,
+            &risky(),
+            &card("Bash", reason, Some("t2")),
+            host(),
+        )
+    };
+    let found = at(None).expect("it says why it still waits");
+    assert_eq!((found.from, found.can_stop), ("earlier", false));
+    // One that asks at every level keeps its own reason.
+    assert_eq!(at(Some("Something new")), None);
 }
 
 #[test]

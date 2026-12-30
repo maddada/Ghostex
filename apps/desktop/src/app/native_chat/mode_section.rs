@@ -50,12 +50,12 @@ pub(super) fn mode_color(value: &str, light: bool) -> gpui::Rgba {
 /// CDXC:SessionChat 2026-12-07 in gx-chat-core menus/mode_restart.rs) and `rows`, whose picks leave
 /// the model list open so it shows the mode just chosen.
 pub(super) fn mode_view(snapshot: &Value) -> Value {
-    let Some(rows) = snapshot["optionMenus"]["mode"]
+    if snapshot["optionMenus"]["mode"]
         .as_array()
-        .filter(|rows| !rows.is_empty())
-    else {
+        .is_none_or(Vec::is_empty)
+    {
         return Value::Null;
-    };
+    }
     let labels = &snapshot["optionLabels"];
     let note = labels["modeNote"].as_str();
     let label = labels["mode"].as_str().unwrap_or_default();
@@ -66,9 +66,8 @@ pub(super) fn mode_view(snapshot: &Value) -> Value {
             .map_or(label, |mode| mode.trim_end_matches(" · ")),
         None => label,
     };
-    let rows: Vec<Value> = rows
-        .iter()
-        .cloned()
+    let rows: Vec<Value> = mode_button_rows(snapshot)
+        .into_iter()
         .map(|mut row| {
             // "For all chats…" goes to Settings, so it closes the lists.
             if row["command"].is_object() && row["id"] != "mode-for-all" {
@@ -92,6 +91,19 @@ pub(super) fn mode_row_view(snapshot: &Value) -> Value {
         return Value::Null;
     }
     mode_view(snapshot)
+}
+
+/// The levels, as the mode's own button lists them. Each one's line is read whole: its end says
+/// what Skip permissions does with delete commands.
+pub(super) fn mode_button_rows(snapshot: &Value) -> Vec<Value> {
+    let mut rows = snapshot["optionMenus"]["mode"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for row in rows.iter_mut().filter(|row| row["description"].is_string()) {
+        row["wrap"] = json!(true);
+    }
+    rows
 }
 
 /// Whether `rows` are a mode list.
