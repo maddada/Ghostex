@@ -64,12 +64,16 @@ pub(crate) fn is_sign_in_popup(
 }
 
 /// Turns CEF's pre-filled popup into a top-level native window sized as the page asked (500x650
-/// otherwise), on a client that lets its own close request through.
+/// otherwise), on a client that lets its own close request through. Returns `false` when drawn
+/// popups are paused after repeated GPU helper crashes so the caller cancels the popup.
 pub(crate) fn prepare_sign_in_popup(
     window_info: &mut WindowInfo,
     client: &mut Option<Client>,
     popup_features: Option<&PopupFeatures>,
-) {
+) -> bool {
+    if draws_sign_in_popups() && super::offscreen::gpu_pages_paused() {
+        return false;
+    }
     let feature = |set: c_int, value: c_int, fallback: c_int| {
         if set != 0 && value > 0 {
             value
@@ -95,7 +99,7 @@ pub(crate) fn prepare_sign_in_popup(
         *window_info = windowless_window_info(no_parent, &view);
         window_info.runtime_style = runtime_style;
         *client = Some(sign_in_popup_client(Some(view)));
-        return;
+        return true;
     }
     *window_info = WindowInfo {
         window_name: CefString::from("Sign in"),
@@ -109,6 +113,7 @@ pub(crate) fn prepare_sign_in_popup(
         ..Default::default()
     };
     *client = Some(sign_in_popup_client(None));
+    true
 }
 
 /// The popup's client; `view` is where a drawn popup's frames go.
@@ -214,7 +219,11 @@ wrap_life_span_handler! {
         ) -> c_int {
             // A provider's own popup (an account chooser) opens the same way.
             if let (Some(window_info), Some(client)) = (window_info, client) {
-                prepare_sign_in_popup(window_info, client, popup_features);
+                return if prepare_sign_in_popup(window_info, client, popup_features) {
+                    0
+                } else {
+                    1
+                };
             }
             0
         }
