@@ -178,7 +178,7 @@ async fn an_app_shut_out_hears_nothing_more() {
     let begun = rig.poll(finished(&Value::Null)).await.unwrap()["cursor"].clone();
     let app = rig.app();
     rig.happens(What::Finished, &rig.shop);
-    rig.runtime().store.close(Closing::SignOut("app-1".into()));
+    let _ = rig.runtime().store.close(Closing::SignOut("app-1".into()));
     let got = poll(rig.runtime(), &app, &finished(&begun)).await;
     assert_eq!(got.unwrap_err().code, -32024);
 }
@@ -230,7 +230,7 @@ async fn a_stream_brings_events_and_ends_with_the_app() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     drop(open().await.map_err(|wrong| wrong.code).unwrap());
 
-    rig.runtime().store.close(Closing::SignOut("app-1".into()));
+    let _ = rig.runtime().store.close(Closing::SignOut("app-1".into()));
     rig.happens(What::NeedsUser, &rig.shop);
     let ended = next(&mut read).await.unwrap();
     assert_eq!(ended["method"], "notifications/events/terminated");

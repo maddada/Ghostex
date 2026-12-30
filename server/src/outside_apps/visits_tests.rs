@@ -107,7 +107,7 @@ async fn it_is_shown_here_and_stopped_here() {
     assert!(other["result"]["said"].is_object(), "{other}");
     assert!(rig.app().enabled);
 
-    stop(service, "S7", "app-1", false).await.unwrap();
+    let _ = stop(service, "S7", "app-1", false).await.unwrap();
     assert!(tool(&rig, "look", "list_projects", json!({})).await.is_ok());
 }
 
@@ -147,7 +147,7 @@ async fn a_message_that_waited_needs_a_new_word_from_its_computer() {
     runtime.visits.keep(known);
     let still = || tools::still_in(runtime, "S7/app-1", Level::Look).is_ok();
     assert!(!still());
-    stop(&rig.state.outside_apps, "S7", "app-1", false)
+    let _ = stop(&rig.state.outside_apps, "S7", "app-1", false)
         .await
         .unwrap();
     assert!(still());

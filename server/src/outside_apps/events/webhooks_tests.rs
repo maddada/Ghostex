@@ -216,7 +216,7 @@ async fn events_go_out_until_the_app_is_switched_off() {
     assert_eq!(hooks_of(&rig), 1);
 
     let app = rig.app().id;
-    rig.state.outside_apps.close(Closing::AppOff(app)).await;
+    let _ = rig.state.outside_apps.close(Closing::AppOff(app)).await;
     rig.happens(What::Finished, &rig.shop);
     until(|| hooks_of(&rig) == 0).await;
     assert_eq!(locked(&sent).len(), 1);
