@@ -31,9 +31,14 @@ pub(crate) struct Monitor {
 
 /// The monitors in X11's pixels.
 pub(crate) fn monitors() -> Vec<Monitor> {
+    static CONNECTION: std::sync::OnceLock<
+        Option<(x11rb::rust_connection::RustConnection, usize)>,
+    > = std::sync::OnceLock::new();
     fn read() -> Option<Vec<Monitor>> {
-        let (connection, screen) = x11rb::connect(None).ok()?;
-        let root = connection.setup().roots.get(screen)?.root;
+        let (connection, screen) = CONNECTION
+            .get_or_init(|| x11rb::connect(None).ok())
+            .as_ref()?;
+        let root = connection.setup().roots.get(*screen)?.root;
         let reply = connection
             .randr_get_monitors(root, true)
             .ok()?

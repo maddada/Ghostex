@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
         match plan {
             GroupCommandPlan::Nothing => {}
             GroupCommandPlan::LimitReached => {
-                self.receive_gpui_app_toast_bridge_message(
+                self.receive_gpui_sidebar_toast_bridge_message(
                     &json!({
                         "level": "info",
                         "title": "Group limit reached for this project.",

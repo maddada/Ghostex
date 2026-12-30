@@ -3,8 +3,8 @@
 //!
 //! CDXC:SessionChat 2026-09-18 SEE-ALSO:
 //! React's session-chat-image-viewer.tsx (deleted 2026-10-01) overlay: a picture opens centred at its original aspect
-//! ratio, clicking it steps through zoom levels and back to the fitted size, Escape, a right-click, or a click on
-//! the surround closes it, and Copy image / Copy path / Save image sit beside the close button.
+//! ratio, the wheel zooms and a drag moves it, Escape, a right-click beside it or a click anywhere closes it
+//! (pan.rs), and Copy image / Copy path / Save image sit beside the close button.
 //! A native child window owns its own frame and input, which is how every other chat overlay here
 //! is built (save_markdown, the context editor).
 //!
@@ -23,9 +23,17 @@ use serde_json::Value;
 pub(in crate::app::native_chat) struct ImageViewerRequest {
     pub(in crate::app::native_chat) images: Vec<Value>,
     pub(super) index: usize,
-    /// 0 is the fitted size; every step after it enlarges, and the last step returns to fitted.
-    pub(super) zoom: usize,
+    /// Reset Zoom was picked in the picture's menu; the window takes it at its next draw.
+    pub(super) reset_zoom: bool,
     pub(super) completed: Option<&'static str>,
+}
+
+impl ImageViewerRequest {
+    /// The picture on screen and the one on each side of it.
+    pub(in crate::app::native_chat) fn shown_and_beside(&self) -> &[Value] {
+        let end = (self.index + 2).min(self.images.len());
+        &self.images[self.index.saturating_sub(1).min(end)..end]
+    }
 }
 
 #[derive(Default)]
@@ -42,19 +50,10 @@ pub(super) struct ImageViewerWindow {
     /// The picture measured last and its own pixel size, so a resize or a zoom step does not read
     /// the same header again. One entry: the viewer paints one picture at a time.
     pub(super) measured: Option<(u64, Option<gpui::Size<gpui::Pixels>>)>,
-    pub(super) scroll: gpui::ScrollHandle,
-    pub(super) press: Option<super::pan::PicturePress>,
-    pub(super) zoom_anchor: Option<super::pan::ZoomAnchor>,
-    /// The size the picture was painted at last, when it is known.
-    pub(super) painted: Option<gpui::Size<gpui::Pixels>>,
-    /// The side the pointer is near, whose step arrow shows: -1 left, 1 right, 0 neither.
-    pub(super) edge: isize,
-    /// The side whose arrow is fading out since the pointer left it.
-    pub(super) fading: Option<isize>,
-    /// Bumped whenever the pointer changes side, naming the arrows' fade animations so each change
-    /// fades from the start.
-    pub(super) arrow_generation: u64,
-    /// The picture painted last, so stepping to another one starts it unscrolled.
+    pub(super) stage: super::pan::PictureStage,
+    /// The small pictures and the arrows around it.
+    pub(super) gallery: super::gallery::Gallery,
+    /// The picture painted last, so stepping to another one starts it fitted.
     pub(super) shown_index: usize,
     _subscription: Subscription,
 }
@@ -73,7 +72,7 @@ impl NativeChatView {
         let previous = self.image_viewer.request.replace(ImageViewerRequest {
             images,
             index,
-            zoom: 0,
+            reset_zoom: false,
             completed: None,
         });
         self.sync_image_viewer_window(cx);
@@ -129,29 +128,25 @@ impl NativeChatView {
 
     /// Next or previous picture in the list the viewer opened on; nothing past either end.
     pub(super) fn step_image_viewer(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(request) = &self.image_viewer.request else {
+            return;
+        };
+        if let Some(next) = request.index.checked_add_signed(delta) {
+            self.show_viewer_picture(next, cx);
+        }
+    }
+
+    /// Another picture of the list the viewer opened on.
+    pub(super) fn show_viewer_picture(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(request) = &mut self.image_viewer.request else {
             return;
         };
-        let next = request.index as isize + delta;
-        if next < 0 || next >= request.images.len() as isize || next == request.index as isize {
+        if index >= request.images.len() || index == request.index {
             return;
         }
-        request.index = next as usize;
-        request.zoom = 0;
+        request.index = index;
         request.completed = None;
         cx.notify();
-    }
-
-    /// Past the last step the next click returns the picture to its fitted size.
-    pub(super) fn zoom_image_viewer(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = &mut self.image_viewer.request {
-            request.zoom = if request.zoom >= super::render::ZOOM_LEVEL_COUNT {
-                0
-            } else {
-                request.zoom + 1
-            };
-            cx.notify();
-        }
     }
 
     pub(super) fn note_image_viewer_action(
@@ -273,13 +268,8 @@ impl NativeChatView {
                                         chat,
                                         focus,
                                         measured: None,
-                                        scroll: gpui::ScrollHandle::new(),
-                                        press: None,
-                                        zoom_anchor: None,
-                                        painted: None,
-                                        edge: 0,
-                                        fading: None,
-                                        arrow_generation: 0,
+                                        stage: Default::default(),
+                                        gallery: Default::default(),
                                         shown_index: 0,
                                         _subscription: subscription,
                                     }

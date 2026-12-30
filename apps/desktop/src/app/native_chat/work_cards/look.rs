@@ -92,16 +92,14 @@ pub(in crate::app::native_chat) fn answers_divider(p: &ChatAppearance) -> AnyEle
 }
 
 /// The hairline across the Inbox drawer along an open Snoozed or Recent group header's top edge
-/// (Q4969 C), in the open header's divider colour and reaching the drawer's sides past the rows'
-/// inset. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
+/// (Q4969 C), in the open header's divider colour. Drawn over the header, it takes no room: the headers sit as close as any two rows, and
 /// opening or closing a group never moves its header.
 pub(in crate::app::native_chat) fn dock_group_line(p: &ChatAppearance) -> AnyElement {
-    let s = p.scale;
     div()
         .absolute()
         .top_0()
-        .left(px(-DOCK_LIST_PAD * s))
-        .right(px(-DOCK_LIST_PAD * s))
+        .left_0()
+        .right_0()
         .h(px(1.0))
         .bg(p.composer_border)
         .into_any_element()

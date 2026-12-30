@@ -103,7 +103,7 @@ pub(crate) fn remote(state: &ChatState) -> Option<&SessionComputer> {
         .filter(|computer| computer.remote)
 }
 
-fn name(state: &ChatState) -> String {
+pub(crate) fn name(state: &ChatState) -> String {
     remote(state)
         .map(|computer| computer.name.trim().to_string())
         .filter(|name| !name.is_empty())

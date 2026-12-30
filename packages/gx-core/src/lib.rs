@@ -18,6 +18,7 @@ mod agentbox;
 pub mod alert_rule;
 mod app_lifecycle;
 mod attention;
+pub mod background_model;
 /// The Beads view's rules; used module-qualified (`beads_view::build_tree`).
 pub mod beads_view;
 pub mod bot_feed;
@@ -271,6 +272,7 @@ pub use crate::sidebar_drag::{
     PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_ABOVE, SESSION_DROP_ZONE_BELOW,
     SESSION_DROP_ZONE_LIST_END,
 };
+pub use crate::sidebar_menu::GX_AIR_FOLD_MESSAGE_TYPE;
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,
     agent_logo_svg, colored_agent_logo, folder_display_name, hover_slots, hover_strip,
@@ -318,7 +320,6 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::ghostex_ai_status;
 pub use crate::sidebar_view::MergedProjectRow;
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
@@ -359,12 +360,13 @@ pub use crate::sidebar_view::{
     collection_groups, column_entries, column_last_chat_at_home, column_space_at_home,
     column_status_of_home, inputs_in_space, machine_switch_memory, owner_project_group_id,
     plan_machine_switch_restore, plan_workspace_switch_restore, project_list_merges_machines,
-    project_workspace_id, toggle_all_project_ids, window_machine_tabs, window_spaces,
-    window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
+    project_workspace_id, remote_window_workspace, toggle_all_project_ids, window_machine_tabs,
+    window_spaces, window_workspace, ColumnEntry, WindowWorkspace, MACHINE_SESSION_MEMORY_SPACE_ID,
 };
 pub use crate::sidebar_view::{
     gbots_department_storage_id, gbots_section_storage_id, GbotsDepartmentView, GbotsSectionView,
 };
+pub use crate::sidebar_view::{ghostex_ai_activity, ghostex_ai_status};
 pub use crate::sidebar_view::{
     is_ghostex_own_project, project_sidebar_icon_data_url, project_sidebar_icon_tile,
 };
@@ -377,8 +379,9 @@ pub use crate::sidebar_view::{
 };
 pub use crate::sidebar_view::{own_row_count, own_rows_by_project, ListedSession};
 pub use crate::sidebar_view::{tag_choice, tag_choices, TagChoice};
-pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView};
+pub use crate::sidebar_view::{ChiefRowView, HomeHeaderView, CHIEF_TITLE};
 pub use crate::sidebar_view::{FolderProblemCause, FolderProblemPath, FolderProblemView};
+pub use crate::sidebar_view::{SpaceGroups, SpacePlace};
 pub use crate::start_failure::{
     agent_short_name, start_failure_words, StartFailure, StartFailureWords, Starting,
     PROJECT_FOLDER_MISSING,

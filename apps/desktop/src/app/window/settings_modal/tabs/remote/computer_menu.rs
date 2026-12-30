@@ -74,7 +74,7 @@ pub(super) fn actions(
                         }),
                     },
                 )
-                .child("Agent access")
+                .child(ghostex_i18n::tr("Agent access"))
                 .child(small_switch(&t.p, on)),
         )
         .child(remove)

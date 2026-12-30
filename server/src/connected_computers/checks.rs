@@ -68,6 +68,7 @@ fn local_services(state: &AppState) -> Value {
         Some(e) if !e.enabled => Some("Off"),
         Some(_) if state.tailcat_runtime.snapshot().running => Some("Running"),
         Some(_) if tailcat::install::installation_status().running => Some("Installing"),
+        Some(ref e) if state.tailcat_runtime.is_in_standby(&state.paths, e) => Some("Standby"),
         Some(_) => Some("Stopped"),
     };
     let ts_state = if ts.probe_error.is_some() {

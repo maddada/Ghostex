@@ -29,7 +29,7 @@ impl GhostexGpuiApp {
     }
 
     /// The project this window has active or on screen when it is outside the workspace the
-    /// window shows.
+    /// window shows. Behind Ghostex Flow, Classic's project is on no screen.
     fn project_outside_window_workspace(&self) -> Option<String> {
         let active = self
             .gx_store
@@ -39,7 +39,8 @@ impl GhostexGpuiApp {
             .as_ref()
             .filter(|project| project.machine.is_local())
             .map(|project| project.project_id.clone());
-        [active, self.agents_workspace_project_id.clone()]
+        let classics = self.agents_workspace_project_id.clone();
+        [active, classics.filter(|_| !self.islands_on())]
             .into_iter()
             .flatten()
             .find(|project_id| self.gx_store_project_outside_window_workspace(project_id))
@@ -48,7 +49,9 @@ impl GhostexGpuiApp {
     /// Runs after every sidebar list update: lands the window on its workspace when it opened on
     /// one with nothing to show yet, or when the project it has active or on screen is outside it.
     pub(crate) fn keep_window_inside_workspace(&mut self, cx: &mut gpui::Context<Self>) {
-        if !self.gx_store_sidebar_list_ready() {
+        // The strip of Ghostex Flow is on its way to another project: once it is there the window
+        // shows that project's workspace (islands/workspace.rs).
+        if !self.gx_store_sidebar_list_ready() || self.islands_went_to_another_strip(cx) {
             return;
         }
         let Some(workspace_id) = self.gx_store_resolved_window_workspace_id() else {

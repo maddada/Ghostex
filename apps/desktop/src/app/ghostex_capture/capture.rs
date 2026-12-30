@@ -142,6 +142,7 @@ impl GhostexGpuiApp {
                 return;
             }
         };
+        save::keep_in_library(&original, cx);
         self.finish_ghostex_capture(cx);
         self.open_ghostex_capture_editor(image, original, px_per_pt, screen, cx);
     }

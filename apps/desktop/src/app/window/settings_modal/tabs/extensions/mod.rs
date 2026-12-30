@@ -20,7 +20,6 @@ mod detail;
 mod download_failure;
 mod filter_bar;
 mod folder_install;
-mod gx_air_card;
 mod header_pins_rows;
 mod more_pages;
 mod on_tab;
@@ -33,6 +32,7 @@ mod remote_machine;
 mod scope_editor;
 mod sections;
 mod staff_picks;
+mod still;
 mod view_editor;
 mod view_extension_rows;
 mod view_order;
@@ -747,9 +747,11 @@ impl Render for ExtensionsTab {
         }
         // The installed cards here are locked while the list can't be read. There is no line above
         // them that could say so, so it stands at the end, where it moves nothing (`say_unread`).
+        // Before the first answer it stands in the first Community card.
         if tab == page_tabs::PageTab::StaffPicks
             && !searching
-            && self.browser.outdated()
+            && (self.browser.outdated() || self.browser.unread())
+            && self.cards_coming(still::CardList::Featured, cx) == 0
             && let Some(unread) = self.render_unread_line(&p, cx)
         {
             let line = div().w_full().text_size(px(13.0)).line_height(px(18.85));

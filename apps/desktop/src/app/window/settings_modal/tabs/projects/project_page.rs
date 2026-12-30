@@ -3,7 +3,8 @@
 //! or its own one under each name.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    MenuRow, MoreMenu, SubPageHeader, settings_more_menu, settings_section, sub_page_header,
+    MenuRow, MoreMenu, SubPageHeader, say_unread, settings_more_menu, settings_section,
+    sub_page_header, unread_line,
 };
 use super::super::super::page::PageBlock;
 use super::super::super::palette::SettingsPalette;
@@ -122,8 +123,7 @@ impl ProjectsTab {
         self.put_views_back(&views, &project.project_id, cx);
     }
 
-    /// The page's blocks, whether more is to come (then nothing may stand below them yet), and the
-    /// Power User Flags for the page's very end.
+    /// The page's blocks, and the Power User Flags for the page's very end.
     /// `alone`: it is the only project, so there is no list to go back to and nothing to share with.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn project_blocks(
@@ -137,9 +137,10 @@ impl ProjectsTab {
         beads_on: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Vec<PageBlock>, bool, Vec<PageBlock>) {
+    ) -> (Vec<PageBlock>, Vec<PageBlock>) {
         self.read_setup_file(&project.project_id, cx);
         let changes = self.changes(projects, project, custom_views, beads_on);
+        self.say_what_is_unread(p, project, parent_of(projects, project).is_some(), cx);
         let mut blocks = vec![self.project_header(p, projects, project, alone, changes, cx)];
         let shows = |id: &str| should_show_section(&search.section(id), None);
         let cloud_box = if shows(CLOUD_BOX_SECTION) {
@@ -173,9 +174,8 @@ impl ProjectsTab {
                     .map(|section| PageBlock::section(SETTINGS_SECTION, section)),
             );
         }
-        // Something wrong is said right above the group it is about: it comes with an answer, and
-        // nothing that comes later goes in at the top of a page (CDXC:Settings 2026-12-29 in
-        // fields/steady.rs).
+        // Something wrong is said right above the group it is about. It comes with an answer: when
+        // the group was drawn without it, the group's first row says it (cloud_box.rs).
         blocks.extend(
             cloud_box
                 .notice
@@ -186,9 +186,6 @@ impl ProjectsTab {
                 .section
                 .map(|section| PageBlock::section(CLOUD_BOX_SECTION, section)),
         );
-        if cloud_box.unread {
-            return (blocks, true, Vec::new());
-        }
         // The custom views have no catalog rows: a search shows them only when it names the page.
         if !search.tab.is_searching || search.tab.group_title_matches {
             let rows = self.view_rows(p, projects, project, alone, custom_views, window, cx);
@@ -203,7 +200,53 @@ impl ProjectsTab {
         } else {
             Vec::new()
         };
-        (blocks, false, flags)
+        (blocks, flags)
+    }
+
+    /// Says under the project's name what couldn't be read, while its skeletons stay
+    /// (fields/steady.rs). Try again reads all of it again.
+    fn say_what_is_unread(
+        &self,
+        p: &SettingsPalette,
+        project: &ProjectItem,
+        worktree: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let leads = !worktree && self.store.read(cx).power_user_flags_shown(super::TAB);
+        let failed = (self.cloud_box.what_is_unread(&project.project_id))
+            .or_else(|| (self.linear.failed()).then(|| ("Ghostex couldn't read your keys", None)))
+            .or_else(|| {
+                let error = self.leads.failed().filter(|_| leads)?;
+                Some(("Some settings couldn't be read", Some(error)))
+            });
+        let Some((words, error)) = failed else {
+            return;
+        };
+        let words = ghostex_i18n::tr(words);
+        let line = match error {
+            Some(error) => format!("{words}: {error}"),
+            None => words.to_string(),
+        };
+        let reading = self.cloud_box.reads_again(&project.project_id)
+            || self.linear.reading()
+            || self.leads.reads_again();
+        let project_id = project.project_id.clone();
+        let line = unread_line(
+            p,
+            "projects-unread",
+            &line,
+            reading,
+            move |tab: &mut Self, _window, cx| {
+                tab.read_cloud_box_again(&project_id, cx);
+                if tab.linear.failed() {
+                    tab.read_linear_keys(cx);
+                }
+                tab.read_leads_again(cx);
+                cx.notify();
+            },
+            cx,
+        );
+        say_unread(line, cx);
     }
 
     fn project_header(

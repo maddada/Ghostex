@@ -137,14 +137,17 @@ impl BeadsView {
         let Some(modal) = self.modal else {
             return div().into_any_element();
         };
+        let gap = px(if narrow { 8.0 } else { 10.0 });
         let left = div()
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(gap)
             .flex_grow(1.0)
             .flex_shrink(1.0)
             .flex_basis(px(if narrow { 0.0 } else { 380.0 }))
             .min_w_0()
+            // Its full width counts, so the actions go to the second line instead of over it.
+            .when(narrow && !searching, |this| this.flex_none())
             .when(!searching, |this| {
                 this.child(
                     div()
@@ -158,7 +161,7 @@ impl BeadsView {
                 this.child(
                     div()
                         .flex_none()
-                        .w(px(if narrow { 164.0 } else { 190.0 }))
+                        .min_w(px(if narrow { 164.0 } else { 190.0 }))
                         .child(modal_segmented_control(
                             &modal,
                             "beads-layout",
@@ -243,7 +246,7 @@ impl BeadsView {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.0))
+            .gap(gap)
             .ml_auto()
             .when(narrow && ready && sync_ok && has_remote, |this| {
                 this.child(self.render_sync_pill(
@@ -346,7 +349,7 @@ impl BeadsView {
             .flex_none()
             .flex_wrap()
             .items_center()
-            .gap_x(px(10.0))
+            .gap_x(gap)
             .gap_y(px(8.0))
             .pb(px(12.0))
             .border_b_1()

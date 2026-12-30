@@ -37,10 +37,12 @@ pub(crate) fn profiles_root(home: &Path, provider: Provider) -> PathBuf {
     home.join(match provider {
         Provider::Claude => ".claude-profiles",
         Provider::Codex => ".codex-profiles",
+        // No hub pools Grok accounts (`apply` refuses them).
+        Provider::Grok => ".grok-profiles",
     })
 }
 
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -240,11 +242,11 @@ fn unlock_exclusive(file: &fs::File) -> io::Result<()> {
 /// True for symlinks on Unix, and for real symlinks and NTFS directory junctions on Windows.
 /// Rust's `file_type().is_symlink()` on Windows checks `IO_REPARSE_TAG_SYMLINK` and
 /// `IO_REPARSE_TAG_MOUNT_POINT` only, never OneDrive cloud placeholders or WOF-compressed files.
-fn is_link(path: &Path) -> bool {
+pub(crate) fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
-fn remove_link_only(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_link_only(path: &Path) -> io::Result<()> {
     if !is_link(path) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -263,7 +265,7 @@ fn remove_link_only(path: &Path) -> io::Result<()> {
 /// Creates a real link (`symlink` on Unix; directory symlink with NTFS junction fallback for
 /// directories on Windows, strict file symlink for files so `history.jsonl` is never silently
 /// copied and forked).
-fn create_strict_link(target: &Path, link: &Path, is_dir: bool) -> io::Result<()> {
+pub(crate) fn create_strict_link(target: &Path, link: &Path, is_dir: bool) -> io::Result<()> {
     if is_dir {
         fsx::create_dir_link(target, link).map(|_| ())
     } else {
@@ -375,7 +377,7 @@ fn pid_matches_proc_start(pid: u32, proc_start: Option<&str>) -> bool {
 
 /// Checks Claude Code's `sessions/*.json` PID records inside `profile_dir` (matching `cswap`'s
 /// `profile_is_quiescent`). Fails closed if `sessions/` or any session record cannot be read.
-fn profile_is_quiescent(profile_dir: &Path) -> Result<(), String> {
+pub(crate) fn profile_is_quiescent(profile_dir: &Path) -> Result<(), String> {
     let sessions_dir = profile_dir.join("sessions");
     let entries = match fs::read_dir(&sessions_dir) {
         Ok(entries) => entries,
@@ -744,7 +746,7 @@ fn finalize_staged_link(staged: &Path, shared_target: &Path, profile_item: &Path
 
 /// Links `profile_dir/<name>` to `claude_home/<name>` like `cswap --share-history`, safely
 /// migrating any pre-existing `projects/` or `history.jsonl` under a lock and quiescence check.
-fn share_claude_home(claude_home: &Path, profile_dir: &Path) {
+pub(crate) fn share_claude_home(claude_home: &Path, profile_dir: &Path) {
     let shared_projects = claude_home.join("projects");
     let profile_projects = profile_dir.join("projects");
     let shared_history = claude_home.join("history.jsonl");
@@ -1042,6 +1044,7 @@ fn in_profile(provider: Provider, dir: &Path, base: &str) -> String {
     let variable = match provider {
         Provider::Claude => "CLAUDE_CONFIG_DIR",
         Provider::Codex => "CODEX_HOME",
+        Provider::Grok => "GROK_HOME",
     };
     let dir = dir.to_string_lossy();
     if cfg!(windows) {
@@ -1107,6 +1110,7 @@ pub(crate) fn apply(
                 .as_deref(),
         ),
         Provider::Codex => prepare_codex(&dir, &hub.url, &key),
+        Provider::Grok => return Err(DomainStateError::bad_request("A hub can't run Grok Build.")),
     }
     .map_err(io)?;
     // Ghostex's hooks in the new folder only while Use agent hooks is on: Claude and Codex are

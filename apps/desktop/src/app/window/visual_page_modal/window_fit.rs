@@ -27,8 +27,6 @@ use super::{GpuiVisualPageModalWindow, frame};
 mod desktop;
 
 #[cfg(target_os = "linux")]
-pub(super) use desktop::stand_on_its_screen;
-#[cfg(target_os = "linux")]
 pub(crate) use desktop::stand_where_left;
 use desktop::{Desktop, Screen};
 
@@ -246,6 +244,7 @@ impl GpuiVisualPageModalWindow {
             return;
         }
         self.close_more_menu(cx);
+        self.close_split_menu(cx);
         let look = desktop::look(window, cx);
         self.window_fit.place = Some(cx.spawn_in(window, async move |this, cx| {
             let desktop = look.await;

@@ -180,6 +180,8 @@ export interface GxserverQueueSessionChatPromptParams {
   text: string;
   /** See `GxserverSendSessionChatMessageParams.sendRequestId`: a repeated id is not queued twice. */
   sendRequestId?: string;
+  /** Stores the message paused. A gxserver from before it queues it to be sent. */
+  paused?: boolean;
 }
 
 export interface GxserverQueueSessionChatPromptResult extends GxserverSessionChatQueueResult {
@@ -190,7 +192,13 @@ export interface GxserverQueueSessionChatPromptResult extends GxserverSessionCha
 export interface GxserverUpdateSessionChatQueuedPromptParams {
   projectId: string;
   sessionId: string;
-  promptId: string;
+  /** Left out only beside `sendRequestId`. */
+  promptId?: string;
+  /**
+   * With `paused` alone, in place of `promptId`: the message queued under this id, which may not have
+   * arrived yet (it is stored paused then). A gxserver from before it answers an error.
+   */
+  sendRequestId?: string;
   /** New body. Omitted leaves the text alone (e.g. a pure `retry` call). */
   text?: string;
   /**

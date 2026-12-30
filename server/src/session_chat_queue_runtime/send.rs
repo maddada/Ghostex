@@ -1110,6 +1110,7 @@ async fn send_session_chat_message_locked(
 ) -> std::result::Result<usize, DomainStateError> {
     let started = chrono::Utc::now().timestamp_millis();
     note_send_over_unread_answer(state, project_id, session_id, text, source);
+    let handing = crate::joined_chat::handed_over::Handing::begin();
     let sent = Box::pin(send_session_chat_message_to_agent(
         state,
         project_id,
@@ -1121,12 +1122,13 @@ async fn send_session_chat_message_locked(
         interrupt,
         riders,
         leading_note,
+        &handing,
     ))
     .await;
     if sent.is_err() {
         crate::joined_chat::lead_in::not_delivered(state, project_id, session_id, started);
         let key = (project_id.to_string(), session_id.to_string());
-        crate::joined_chat::handed_over::forget(&key, started);
+        crate::joined_chat::handed_over::forget(&key, &handing);
     }
     sent
 }
@@ -1165,6 +1167,7 @@ async fn send_session_chat_message_to_agent(
     interrupt: bool,
     riders: &[String],
     leading_note: Option<&str>,
+    handing: &crate::joined_chat::handed_over::Handing,
 ) -> std::result::Result<usize, DomainStateError> {
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -1480,6 +1483,7 @@ async fn send_session_chat_message_to_agent(
             );
         }
         schedule_session_chat_option_redetect(state, project_id, session_id, Some("opencode"));
+        settle_wake_recovery_after_send(state, project_id, session_id, source).await;
         return Ok(text.len());
     }
     // The terminal, the delivery watchdog and the local-command archive see what the agent is
@@ -1505,7 +1509,13 @@ async fn send_session_chat_message_to_agent(
             | SessionChatMessageSource::ManualQueue
     ) {
         let words = [as_written, &without_notes, text];
-        crate::joined_chat::handed_over::note(&target.session, words, image_paths, send_began_ms);
+        crate::joined_chat::handed_over::note(
+            handing,
+            &target.session,
+            words,
+            image_paths,
+            send_began_ms,
+        );
     }
     // An ACP-mode session running inside `ghostex acp-host` takes messages directly over ACP
     // (`session/prompt`) without typing into a terminal (CDXC:AgentProviders 2026-11-22 in acp/mod.rs).
@@ -1750,6 +1760,13 @@ async fn send_session_chat_message_to_agent(
                         draft_before_send.as_ref(),
                     );
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
                 Ok(text.len())
             }
             Err(error) => Err(error),
@@ -1775,6 +1792,13 @@ async fn send_session_chat_message_to_agent(
                 if let Some(prompt_source) = prompt_source_for_message_source(source) {
                     crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -1802,6 +1826,13 @@ async fn send_session_chat_message_to_agent(
                 if let Some(prompt_source) = prompt_source_for_message_source(source) {
                     crate::telemetry::boosts_used(&target.session, prompt_source, boosts_built_in);
                 }
+                settle_wake_recovery_after_send(
+                    state,
+                    &target.project_id,
+                    &target.session_id,
+                    source,
+                )
+                .await;
             }
             return sent;
         }
@@ -2586,6 +2617,19 @@ async fn send_session_chat_message_to_agent(
     } else {
         promote_draft_session_after_send(state, &target.project_id, &target.session_id);
         unpark_session_after_send(state, &target.project_id, &target.session_id);
+        let (recover_state, pid, sid) = (
+            state.clone(),
+            target.project_id.clone(),
+            target.session_id.clone(),
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+                &recover_state,
+                &pid,
+                &sid,
+            );
+        })
+        .await;
     }
     if let Some(version) = draft_version {
         let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -2639,6 +2683,30 @@ pub(super) fn prompt_source_for_message_source(
         | SessionChatMessageSource::ManualQueue => Some("queue"),
         SessionChatMessageSource::GhostexNote => None,
     }
+}
+
+async fn settle_wake_recovery_after_send(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    source: SessionChatMessageSource,
+) {
+    if source == SessionChatMessageSource::Composer {
+        crate::session_chat_send_failure::clear_send_failure(state, project_id, session_id);
+    }
+    let (recover_state, pid, sid) = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        crate::session_chat_wake_recovery::recover_wake_failed_prompts_on_session_ready(
+            &recover_state,
+            &pid,
+            &sid,
+        );
+    })
+    .await;
 }
 
 fn combine_still_wanted(

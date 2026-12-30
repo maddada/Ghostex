@@ -45,12 +45,17 @@ pub(super) struct LinkRow {
     pub(super) words: Vec<String>,
 }
 
+/// This computer's links, for their skeletons (`SettingsStore::skeleton_rows`).
+pub(super) const LINKED: &str = "devices/links";
+
 /// One computer's list: this computer's (`""`) or a saved machine's (its id).
 #[derive(Clone, Debug, Default)]
 pub(super) struct LinksView {
     pub(super) rows: Vec<LinkRow>,
     pub(super) loaded: bool,
     pub(super) error: Option<String>,
+    /// Why this computer's couldn't be read the last time.
+    pub(super) unread: Option<String>,
     /// The row whose Remove waits for its confirmation.
     pub(super) confirming: Option<String>,
     /// The row a switch or Remove is being sent for.
@@ -122,15 +127,23 @@ fn row_detail(row: &LinkRow) -> String {
                 )
             } else {
                 format!(
-                    "Press Approve on {} if it shows these words. {}",
-                    row.name,
+                    "{} {}",
+                    ghostex_i18n::tr_args(
+                        "Press Approve on {name} if it shows these words.",
+                        &[("name", &row.name)]
+                    ),
                     older_there(&row.name)
                 )
             }
         }
-        "ended" => format!(
-            "Not linked: {}",
-            row.error.clone().unwrap_or_else(|| "it ended.".to_string())
+        "ended" => ghostex_i18n::tr_args(
+            "Not linked: {reason}",
+            &[(
+                "reason",
+                row.error
+                    .as_deref()
+                    .unwrap_or(ghostex_i18n::tr("it ended.")),
+            )],
         ),
         _ if !row.agent_access => "Agents off".to_string(),
         _ => match (row.outgoing, row.incoming) {
@@ -164,6 +177,7 @@ impl RemoteTab {
     ) {
         let slot = key(machine.as_deref());
         let this_computer = machine.is_none();
+        let clicked = busy.is_some();
         self.server_links.entry(slot.clone()).or_default().busy = busy;
         let weak = cx.weak_entity();
         store_machine_gxserver_rpc(
@@ -184,10 +198,15 @@ impl RemoteTab {
                         Ok(answer) => {
                             view.rows = read_rows(&answer);
                             view.error = None;
+                            view.unread = None;
                             if this_computer {
+                                let rows = view.rows.len();
+                                tab.remember_rows(LINKED, rows, cx);
                                 tab.answered(Answer::Links);
                             }
                         }
+                        Err(error) if this_computer && clicked => tab.say_it_failed(&error, cx),
+                        Err(error) if this_computer => view.unread = Some(error),
                         // An older gxserver has no such route: no card. Anything else says so.
                         Err(error) if !view.rows.is_empty() => view.error = Some(error),
                         Err(_) => {}
@@ -266,8 +285,9 @@ fn link_rows(
 }
 
 fn links_help(computer_name: &str) -> String {
-    format!(
-        "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers."
+    ghostex_i18n::tr_args(
+        "Computers linked with {computer_name} as servers: their agents and {computer_name}'s reach each other with no app open. Remove ends a link on both computers.",
+        &[("computer_name", &computer_name)],
     )
 }
 
@@ -277,11 +297,38 @@ pub(super) fn server_links_section(
     t: &RemoteTokens,
     cx: &mut Context<RemoteTab>,
 ) -> Option<AnyElement> {
-    let mut rows: Vec<AnyElement> = link_rows(tab, t, None, cx)?
-        .into_iter()
-        // The row's own 4px and these make the rows' side space.
-        .map(|row| div().px(px(16.0)).py(px(6.0)).child(row).into_any_element())
-        .collect();
+    // The row's own 4px and these make the rows' side space.
+    let spaced = |row: AnyElement| div().px(px(16.0)).py(px(6.0)).child(row).into_any_element();
+    let view = tab.server_links.get("");
+    let known =
+        view.is_some_and(|view| !view.rows.is_empty() || (view.loaded && view.unread.is_none()));
+    let mut rows: Vec<AnyElement> = if known || !tab.rpc_available(cx) {
+        link_rows(tab, t, None, cx)?
+            .into_iter()
+            .map(spaced)
+            .collect()
+    } else {
+        // Nothing where there was none the last time.
+        let count = tab.store.read(cx).skeleton_rows(LINKED, 0);
+        let likely = read_rows(&json!({
+            "links": [{
+                "serverId": "waiting",
+                "name": "Computer",
+                "state": "linked",
+                "outgoing": true,
+                "incoming": true
+            }]
+        }));
+        likely
+            .iter()
+            .cycle()
+            .take(count)
+            .map(|row| {
+                let row = link_row(t, &LinksView::default(), Off::No, row, None, None, cx);
+                two_lines_coming(t, spaced(row))
+            })
+            .collect()
+    };
     let error = tab
         .server_links
         .get(&key(None))
@@ -290,7 +337,7 @@ pub(super) fn server_links_section(
     devices_section(
         t,
         "Paired computers",
-        Some(links_help("this computer").into()),
+        Some(links_help(ghostex_i18n::tr("this computer")).into()),
         None,
         rows,
     )

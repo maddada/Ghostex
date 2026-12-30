@@ -174,7 +174,11 @@ impl ExtensionsTab {
                                 .child(format!(
                                     "{}{}",
                                     item.source,
-                                    if item.visible { "" } else { " · Hidden" }
+                                    if item.visible {
+                                        String::new()
+                                    } else {
+                                        format!(" · {}", ghostex_i18n::tr("Hidden"))
+                                    }
                                 )),
                         ),
                 )

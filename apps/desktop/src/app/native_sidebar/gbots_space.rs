@@ -20,6 +20,7 @@ use gpui_component::{ElementExt as _, h_flex, v_flex};
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
+pub(crate) use super::gbots_main_card::forget_main_computer;
 use super::gbots_rows::{GbotLook, gbots_command};
 use super::model::{NativeSidebarGroup, NativeSidebarSession, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
@@ -31,7 +32,7 @@ const FACE: f32 = 36.0;
 const FACE_INK: u32 = 0x161616;
 
 /// The space header's menu: New GBot, and the team file.
-fn space_menu() -> Value {
+pub(crate) fn space_menu() -> Value {
     json!([
         { "label": "New GBot…", "icon": "plus", "command": gbots_command("newGbot", json!({})) },
         { "separator": true },
@@ -182,7 +183,7 @@ fn next_run_words(at: &str) -> Option<String> {
 }
 
 /// The row's tooltip: name and role, then what else there is to know.
-fn row_tooltip(look: &GbotLook) -> String {
+pub(crate) fn row_tooltip(look: &GbotLook) -> String {
     let mut lines = vec![if look.title.is_empty() {
         look.name.clone()
     } else {
@@ -440,9 +441,7 @@ impl GhostexGpuiApp {
         let working = count("workingCount") > 0;
         let (preview, at) = match last_message(group) {
             Some((text, at)) => (text, at),
-            None if look.paused => (ghostex_i18n::tr("Paused").to_string(), None),
-            None if !look.title.is_empty() => (look.title.clone(), None),
-            None => (ghostex_i18n::tr("Say hi").to_string(), None),
+            None => (look.quiet_line(), None),
         };
         let time = at.map(time_label).unwrap_or_default();
         let unread_line = (unread > 0)
