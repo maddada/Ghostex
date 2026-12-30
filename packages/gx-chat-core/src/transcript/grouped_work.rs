@@ -261,6 +261,7 @@ fn reply_calls(
             "copyText",
             "images",
             "sounds",
+            "mediaFiles",
             "questions",
             "sentMessages",
             "gbotCards",

@@ -4,7 +4,7 @@
 //! CDXC:SessionDetails 2026-10-25 WHY:
 //! Codex 0.164 writes no list of the MCP servers a session started (its rollout's tool records hold only part of them in code mode), so Connectors asks Codex itself with `codex mcp list --json`, the read-only answer of the servers a session in that folder with that CODEX_HOME loads (its plugins' servers included), next to the Ghostex Connectors workspace every Codex launch gets. The rollout's `world_state` record carries `agents_md` (`directory` and the loaded text: the global AGENTS.md, then `--- project-doc ---` and the project's), which names the files. Background terminals are `exec_command` calls whose answer carries a `session_id` and no exit code, and they end in a `CommandExecution` item with that `process_id` (tested 2026-10-25 on Codex 0.164 in code mode, where `update_plan` is not offered, so Codex sessions have no task list). Codex has no way to be asked to stop one, so the rows have no stop button.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -35,6 +35,8 @@ const CACHED_ROLLOUTS: usize = 512;
 const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 /// Finished background terminals kept for the panel's fold.
 const FINISHED_KEPT: usize = 20;
+/// Cap on early-completed `CommandExecution` ids held while an `exec` call is still pending.
+const EARLY_COMPLETED_CAP: usize = 64;
 const MAX_TITLE_CHARS: usize = 160;
 /// How long `codex mcp list` may take, and how long its answer is reused.
 const MCP_LIST_TIMEOUT: Duration = Duration::from_secs(6);
@@ -55,12 +57,36 @@ struct Run {
     latest_activity: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+struct PendingExec {
+    commands: Vec<String>,
+    started_at_ms: i64,
+    prints_session_id: bool,
+}
+
+#[derive(Clone, Debug)]
+struct EarlyCompleted {
+    ended_at_ms: i64,
+    status: String,
+    title: Option<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct RolloutFacts {
     /// `(directory, has_global, has_project)` of the last `agents_md` Codex recorded.
     agents_md: Option<(Option<String>, bool, bool)>,
+    /// Last merged `world_state.state.command_sessions` snapshot (replaced on `full: true`,
+    /// RFC 7386 merge-patched otherwise). Kept across `session_meta` because Codex carries its
+    /// world-state baseline over a resume.
+    command_sessions_state: Value,
+    saw_command_sessions: bool,
     /// The commands of `exec` calls still waiting for their answer, by call id.
-    pending: HashMap<String, (Vec<String>, i64)>,
+    pending: HashMap<String, PendingExec>,
+    /// Commands whose `CommandExecution` end arrived while an `exec` call was still pending.
+    early_completed: HashMap<String, EarlyCompleted>,
+    /// Unmatched commands from the most recent `exec` call, for `world_state.command_sessions`
+    /// fallback titles only when exactly one command and one unseen session are unmatched.
+    recent_exec_commands: Vec<String>,
     running: Vec<Run>,
     finished: Vec<Run>,
     last_at: i64,
@@ -128,31 +154,364 @@ fn exec_commands(script: &str) -> Vec<String> {
     commands
 }
 
-/// The session ids (and latest activity line, if any) of the terminals an `exec` answer left
-/// running (a result with a `session_id` and no `exit_code`), in order.
-fn running_session_entries(output: &Value) -> Vec<(String, Option<String>)> {
-    output
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| block["text"].as_str())
-        .filter_map(|text| serde_json::from_str::<Value>(text.trim()).ok())
-        .filter(|result| result.get("exit_code").is_none())
-        .filter_map(|result| {
-            let id = result
-                .get("session_id")
-                .and_then(Value::as_i64)?
-                .to_string();
-            let latest = result
-                .get("output")
+fn session_id_from_value(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    if let Some(id) = value.as_i64() {
+        return (id >= 0).then(|| id.to_string());
+    }
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|id| is_bare_session_id(id))
+        .map(str::to_string)
+}
+
+fn is_bare_session_id(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text.parse::<i64>().is_ok_and(|id| id >= 0)
+}
+
+/// Whether `script` accesses `.session_id` in JavaScript code outside string literals and comments
+/// (including inside `${...}` template expressions), so bare numeric output like `text(r.session_id)`
+/// is recognized without tripping on commands that merely mention `session_id` in a shell/SQL string.
+fn script_reads_session_id(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut code = String::with_capacity(len);
+    // Stack of open `${` brace depths inside template literals.
+    let mut template_braces: Vec<usize> = Vec::new();
+    enum Mode {
+        Code,
+        SingleQuote,
+        DoubleQuote,
+        Template,
+        LineComment,
+        BlockComment,
+    }
+    let mut mode = Mode::Code;
+    while i < len {
+        match mode {
+            Mode::Code => {
+                if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+                    mode = Mode::LineComment;
+                    i += 2;
+                } else if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                    mode = Mode::BlockComment;
+                    i += 2;
+                } else if bytes[i] == b'\'' {
+                    mode = Mode::SingleQuote;
+                    code.push(' ');
+                    i += 1;
+                } else if bytes[i] == b'"' {
+                    mode = Mode::DoubleQuote;
+                    code.push(' ');
+                    i += 1;
+                } else if bytes[i] == b'`' {
+                    mode = Mode::Template;
+                    code.push(' ');
+                    i += 1;
+                } else if bytes[i] == b'{' && !template_braces.is_empty() {
+                    *template_braces.last_mut().expect("non-empty") += 1;
+                    code.push('{');
+                    i += 1;
+                } else if bytes[i] == b'}' && !template_braces.is_empty() {
+                    let depth = template_braces.last_mut().expect("non-empty");
+                    if *depth == 0 {
+                        template_braces.pop();
+                        mode = Mode::Template;
+                        code.push(' ');
+                    } else {
+                        *depth -= 1;
+                        code.push('}');
+                    }
+                    i += 1;
+                } else {
+                    let ch = script[i..].chars().next().expect("valid utf8");
+                    code.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            Mode::SingleQuote => {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\'' {
+                        mode = Mode::Code;
+                    }
+                    i += 1;
+                }
+            }
+            Mode::DoubleQuote => {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else {
+                    if bytes[i] == b'"' {
+                        mode = Mode::Code;
+                    }
+                    i += 1;
+                }
+            }
+            Mode::Template => {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                } else if bytes[i] == b'$' && i + 1 < len && bytes[i + 1] == b'{' {
+                    template_braces.push(0);
+                    mode = Mode::Code;
+                    code.push(' ');
+                    i += 2;
+                } else {
+                    if bytes[i] == b'`' {
+                        mode = Mode::Code;
+                    }
+                    i += 1;
+                }
+            }
+            Mode::LineComment => {
+                if bytes[i] == b'\n' {
+                    mode = Mode::Code;
+                    code.push('\n');
+                }
+                i += 1;
+            }
+            Mode::BlockComment => {
+                if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                    mode = Mode::Code;
+                    code.push(' ');
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+    const NEEDLE: &str = ".session_id";
+    code.match_indices(NEEDLE).any(|(at, _)| {
+        !code[at + NEEDLE.len()..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '$')
+    })
+}
+
+/// Applies an RFC 7386 JSON Merge Patch (`patch`) onto `target` in place.
+fn rfc7386_merge_patch(target: &mut Value, patch: &Value) {
+    if let Value::Object(patch_map) = patch {
+        if !target.is_object() {
+            *target = Value::Object(serde_json::Map::new());
+        }
+        let target_map = target.as_object_mut().expect("object ensured above");
+        for (key, value) in patch_map {
+            if value.is_null() {
+                target_map.remove(key);
+            } else {
+                let entry = target_map.entry(key.clone()).or_insert(Value::Null);
+                rfc7386_merge_patch(entry, value);
+            }
+        }
+    } else {
+        *target = patch.clone();
+    }
+}
+
+fn is_exec_script_header(text: &str) -> bool {
+    text.starts_with("Script ")
+        && text.contains("\nWall time ")
+        && text.trim_end().ends_with("Output:")
+}
+
+fn output_text_blocks(output: &Value) -> Vec<String> {
+    match output {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|block| {
+                block
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .or_else(|| block.as_str())
+                    .map(str::to_string)
+            })
+            .collect(),
+        Value::String(text) => match text.split_once("\nOutput:\n") {
+            Some((_, rest)) => vec![rest.to_string()],
+            None => vec![text.clone()],
+        },
+        _ => Vec::new(),
+    }
+}
+
+struct ExecOutputEntries {
+    /// `(result_index, session_id, latest_activity)` for results that yielded without an exit code.
+    running: Vec<(usize, String, Option<String>)>,
+    /// Indices of results that already completed (`exit_code` present or `undefined` session id).
+    finished_indices: HashSet<usize>,
+}
+
+/// Parses an `exec` tool call output, keeping each command's 0-based position among all command
+/// results so yielded commands keep their own command title even when earlier commands in the same
+/// script finished first. When `allow_bare_id` is true (the script called `exec_command` and
+/// referenced `session_id`), bare numeric outputs like `text(r.session_id)` are also recognized.
+fn exec_output_entries(output: &Value, allow_bare_id: bool) -> ExecOutputEntries {
+    let mut running = Vec::new();
+    let mut finished_indices = HashSet::new();
+    let mut result_index = 0usize;
+
+    for raw in output_text_blocks(output) {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || is_exec_script_header(trimmed) {
+            continue;
+        }
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+            let is_command_result = map.contains_key("exit_code")
+                || map.contains_key("session_id")
+                || map.contains_key("chunk_id")
+                || map.contains_key("wall_time_seconds");
+            if !is_command_result {
+                continue;
+            }
+            if map.get("exit_code").is_some_and(|value| !value.is_null()) {
+                finished_indices.insert(result_index);
+                result_index += 1;
+            } else if let Some(id) = session_id_from_value(map.get("session_id")) {
+                let latest = map
+                    .get("output")
+                    .and_then(Value::as_str)
+                    .and_then(super::background::latest_activity_from_text);
+                running.push((result_index, id, latest));
+                result_index += 1;
+            } else {
+                finished_indices.insert(result_index);
+                result_index += 1;
+            }
+            continue;
+        }
+        if !allow_bare_id {
+            continue;
+        }
+        if is_bare_session_id(trimmed) {
+            running.push((result_index, trimmed.to_string(), None));
+            result_index += 1;
+        } else if matches!(trimmed, "undefined" | "null") {
+            finished_indices.insert(result_index);
+            result_index += 1;
+        } else if trimmed.contains('\n') {
+            let lines: Vec<&str> = trimmed
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            if !lines.is_empty()
+                && lines
+                    .iter()
+                    .all(|line| is_bare_session_id(line) || matches!(*line, "undefined" | "null"))
+            {
+                for line in lines {
+                    if is_bare_session_id(line) {
+                        running.push((result_index, line.to_string(), None));
+                    } else {
+                        finished_indices.insert(result_index);
+                    }
+                    result_index += 1;
+                }
+            }
+        }
+    }
+
+    ExecOutputEntries {
+        running,
+        finished_indices,
+    }
+}
+
+fn command_execution_title(item: &Value) -> Option<String> {
+    item.get("command")
+        .and_then(Value::as_array)
+        .and_then(|parts| parts.last())
+        .and_then(Value::as_str)
+        .or_else(|| {
+            item.get("parsed_cmd")
+                .and_then(Value::as_array)
+                .and_then(|parts| parts.first())
+                .and_then(|part| part.get("cmd"))
                 .and_then(Value::as_str)
-                .and_then(super::background::latest_activity_from_text);
-            Some((id, latest))
         })
-        .collect()
+        .map(str::trim)
+        .filter(|cmd| !cmd.is_empty())
+        .map(|cmd| cut(cmd.lines().next().unwrap_or(cmd), MAX_TITLE_CHARS))
 }
 
 impl RolloutFacts {
+    fn reconcile_world_state_command_sessions(&mut self) {
+        let sessions = self
+            .command_sessions_state
+            .get("sessions")
+            .and_then(Value::as_object);
+        let omitted = self
+            .command_sessions_state
+            .get("omitted")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let mut running_ids = Vec::new();
+        let mut running_set = HashSet::new();
+        let mut exited_set = HashSet::new();
+        if let Some(sessions) = sessions {
+            for (key, entry) in sessions {
+                let Some(id) = session_id_from_value(entry.get("session_id")).or_else(|| {
+                    let trimmed = key.trim();
+                    is_bare_session_id(trimmed).then(|| trimmed.to_string())
+                }) else {
+                    continue;
+                };
+                match entry.get("status").and_then(Value::as_str) {
+                    Some("Running") => {
+                        if running_set.insert(id.clone()) {
+                            running_ids.push(id);
+                        }
+                    }
+                    Some("Exited") => {
+                        exited_set.insert(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut still_running = Vec::with_capacity(self.running.len());
+        for mut run in self.running.drain(..) {
+            let ended =
+                exited_set.contains(&run.id) || (omitted == 0 && !running_set.contains(&run.id));
+            if ended {
+                run.ended_at_ms = Some(self.last_at);
+                self.finished.insert(0, run);
+                self.finished.truncate(FINISHED_KEPT);
+            } else {
+                still_running.push(run);
+            }
+        }
+        self.running = still_running;
+        let unseen: Vec<String> = running_ids
+            .into_iter()
+            .filter(|id| !self.running.iter().any(|run| run.id == *id))
+            .collect();
+        let recent = std::mem::take(&mut self.recent_exec_commands);
+        // Only guess a title when exactly one command and one unseen running session match,
+        // so `agent_job_runs` never searches for the wrong command text.
+        let single_title = (unseen.len() == 1 && recent.len() == 1)
+            .then(|| recent.into_iter().next())
+            .flatten();
+        for id in unseen {
+            let title = single_title.clone().unwrap_or_default();
+            self.running.push(Run {
+                id,
+                title,
+                started_at_ms: self.last_at,
+                ended_at_ms: None,
+                status: None,
+                latest_activity: None,
+            });
+        }
+    }
+
     fn observe(&mut self, line: &[u8]) {
         let text = String::from_utf8_lossy(line);
         let wanted = [
@@ -160,6 +519,8 @@ impl RolloutFacts {
             "\"custom_tool_call",
             "\"CommandExecution\"",
             "\"session_meta\"",
+            "\"task_complete\"",
+            "\"turn_aborted\"",
         ];
         if !wanted.iter().any(|marker| text.contains(marker)) {
             return;
@@ -173,9 +534,16 @@ impl RolloutFacts {
         let payload = &record["payload"];
         match (record["type"].as_str(), payload["type"].as_str()) {
             // A new or resumed Codex starts with no terminals: the old process's died with it.
+            // Keep `command_sessions_state` because Codex carries its world-state baseline over
+            // a resume and sends merge patches against it.
             (Some("session_meta"), _) => {
                 self.pending.clear();
+                self.early_completed.clear();
+                self.recent_exec_commands.clear();
                 self.running.clear();
+            }
+            (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
+                self.early_completed.clear();
             }
             (Some("world_state"), _) => {
                 if let Some(agents_md) = payload.pointer("/state/agents_md") {
@@ -184,23 +552,45 @@ impl RolloutFacts {
                     let (global, project) = agents_md_parts(directory.is_some(), text);
                     self.agents_md = Some((directory, global, project));
                 }
+                let is_full = payload.get("full").and_then(Value::as_bool) == Some(true);
+                let cs_update = payload.pointer("/state/command_sessions");
+                if is_full {
+                    if let Some(cs) = cs_update {
+                        self.saw_command_sessions = true;
+                        self.command_sessions_state = cs.clone();
+                        self.reconcile_world_state_command_sessions();
+                    } else if self.saw_command_sessions {
+                        self.command_sessions_state = Value::Null;
+                        self.reconcile_world_state_command_sessions();
+                    }
+                } else if let Some(cs_patch) = cs_update {
+                    self.saw_command_sessions = true;
+                    rfc7386_merge_patch(&mut self.command_sessions_state, cs_patch);
+                    self.reconcile_world_state_command_sessions();
+                }
             }
             (Some("response_item"), Some("custom_tool_call")) if payload["name"] == "exec" => {
-                let commands = exec_commands(payload["input"].as_str().unwrap_or_default());
+                let script = payload["input"].as_str().unwrap_or_default();
+                let commands = exec_commands(script);
                 if let (Some(call), false) = (payload["call_id"].as_str(), commands.is_empty()) {
-                    self.pending
-                        .insert(call.to_string(), (commands, self.last_at));
+                    self.pending.insert(
+                        call.to_string(),
+                        PendingExec {
+                            commands,
+                            started_at_ms: self.last_at,
+                            prints_session_id: script_reads_session_id(script),
+                        },
+                    );
                 }
             }
             (Some("response_item"), Some("custom_tool_call_output")) => {
-                let entries = running_session_entries(&payload["output"]);
-                let Some((commands, at)) = payload["call_id"]
+                let pending = payload["call_id"]
                     .as_str()
-                    .and_then(|call| self.pending.remove(call))
-                else {
+                    .and_then(|call| self.pending.remove(call));
+                let Some(pending) = pending else {
                     // Follow-up outputs (e.g. `write_stdin`) update an already-running terminal's
                     // latest activity line when they carry output for its session id.
-                    for (id, latest) in entries {
+                    for (_, id, latest) in exec_output_entries(&payload["output"], false).running {
                         if let (Some(latest), Some(run)) =
                             (latest, self.running.iter_mut().find(|run| run.id == id))
                         {
@@ -209,23 +599,57 @@ impl RolloutFacts {
                     }
                     return;
                 };
-                for (index, (id, latest_activity)) in entries.into_iter().enumerate() {
-                    let title = commands
+                let parsed = exec_output_entries(&payload["output"], pending.prints_session_id);
+                let mut handled_indices = parsed.finished_indices;
+                for (index, id, latest_activity) in parsed.running {
+                    handled_indices.insert(index);
+                    let title = pending
+                        .commands
                         .get(index)
-                        .or(commands.last())
+                        .or(pending.commands.last())
                         .map(|command| {
                             cut(command.lines().next().unwrap_or(command), MAX_TITLE_CHARS)
                         })
                         .unwrap_or_default();
                     self.running.retain(|run| run.id != id);
-                    self.running.push(Run {
-                        id,
-                        title,
-                        started_at_ms: at,
-                        ended_at_ms: None,
-                        status: None,
-                        latest_activity,
-                    });
+                    if let Some(done) = self.early_completed.remove(&id) {
+                        let title = if title.is_empty() {
+                            done.title.unwrap_or_default()
+                        } else {
+                            title
+                        };
+                        self.finished.insert(
+                            0,
+                            Run {
+                                id,
+                                title,
+                                started_at_ms: pending.started_at_ms,
+                                ended_at_ms: Some(done.ended_at_ms),
+                                status: Some(done.status),
+                                latest_activity,
+                            },
+                        );
+                        self.finished.truncate(FINISHED_KEPT);
+                    } else {
+                        self.running.push(Run {
+                            id,
+                            title,
+                            started_at_ms: pending.started_at_ms,
+                            ended_at_ms: None,
+                            status: None,
+                            latest_activity,
+                        });
+                    }
+                }
+                self.recent_exec_commands = pending
+                    .commands
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(idx, _)| !handled_indices.contains(idx))
+                    .map(|(_, cmd)| cut(cmd.lines().next().unwrap_or(&cmd), MAX_TITLE_CHARS))
+                    .collect();
+                if self.pending.is_empty() {
+                    self.early_completed.clear();
                 }
             }
             (Some("event_msg"), Some("item_completed"))
@@ -233,24 +657,49 @@ impl RolloutFacts {
                     == Some("CommandExecution") =>
             {
                 let item = &payload["item"];
-                let Some(id) = item["process_id"].as_str() else {
+                let Some(id) = session_id_from_value(item.get("process_id")) else {
                     return;
                 };
-                let Some(at) = self.running.iter().position(|run| run.id == id) else {
-                    return;
-                };
-                let mut run = self.running.remove(at);
-                run.ended_at_ms = payload["completed_at_ms"].as_i64().or(Some(self.last_at));
-                run.status = Some(
-                    match (item["status"].as_str(), item["exit_code"].as_i64()) {
-                        (Some("completed"), Some(0) | None) => "completed",
-                        (Some("completed"), Some(_)) | (Some("failed"), _) => "failed",
-                        _ => "stopped",
+                let ended_at_ms = payload["completed_at_ms"].as_i64().unwrap_or(self.last_at);
+                let status = match (item["status"].as_str(), item["exit_code"].as_i64()) {
+                    (Some("completed"), Some(0) | None) => "completed",
+                    (Some("completed"), Some(_)) | (Some("failed"), _) => "failed",
+                    _ => "stopped",
+                }
+                .to_string();
+                if let Some(at) = self.running.iter().position(|run| run.id == id) {
+                    let mut run = self.running.remove(at);
+                    run.ended_at_ms = Some(ended_at_ms);
+                    run.status = Some(status);
+                    if run.title.is_empty() {
+                        if let Some(cmd) = command_execution_title(item) {
+                            run.title = cmd;
+                        }
                     }
-                    .to_string(),
-                );
-                self.finished.insert(0, run);
-                self.finished.truncate(FINISHED_KEPT);
+                    self.finished.insert(0, run);
+                    self.finished.truncate(FINISHED_KEPT);
+                } else if !self.pending.is_empty() {
+                    if self.early_completed.len() >= EARLY_COMPLETED_CAP
+                        && !self.early_completed.contains_key(&id)
+                    {
+                        if let Some(oldest) = self
+                            .early_completed
+                            .iter()
+                            .min_by_key(|(_, entry)| entry.ended_at_ms)
+                            .map(|(key, _)| key.clone())
+                        {
+                            self.early_completed.remove(&oldest);
+                        }
+                    }
+                    self.early_completed.insert(
+                        id,
+                        EarlyCompleted {
+                            ended_at_ms,
+                            status,
+                            title: command_execution_title(item),
+                        },
+                    );
+                }
             }
             _ => {}
         }
@@ -406,37 +855,46 @@ fn run_value(run: &Run) -> Value {
     })
 }
 
+/// Checked variant of [`read_codex_running_background_tasks`]: returns `None` when
+/// `agentSessionPath` is set but the rollout could not be read, so callers avoid clearing a
+/// persisted background-work marker on a transient read error.
+pub(crate) fn try_read_codex_running_background_tasks(
+    session: &Value,
+) -> Option<Vec<crate::session_chat_terminal_activity::SessionChatBackgroundTask>> {
+    let Some(path) = session
+        .pointer("/runtimeSettings/agentSessionPath")
+        .and_then(Value::as_str)
+    else {
+        return Some(Vec::new());
+    };
+    let facts = scan_rollout(Path::new(path)).ok()?;
+    Some(
+        facts
+            .running
+            .iter()
+            .map(
+                |run| crate::session_chat_terminal_activity::SessionChatBackgroundTask {
+                    id: run.id.clone(),
+                    kind: "shell",
+                    title: run.title.clone(),
+                    command: Some(run.title.clone()),
+                    started_at: chrono::DateTime::from_timestamp_millis(run.started_at_ms)
+                        .unwrap_or_default()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    latest_activity: run.latest_activity.clone(),
+                    output_file: None,
+                },
+            )
+            .collect(),
+    )
+}
+
 /// Running Codex background terminals read from the session's rollout transcript, for the chat's
 /// Background pill when the session is idle.
 pub(crate) fn read_codex_running_background_tasks(
     session: &Value,
 ) -> Vec<crate::session_chat_terminal_activity::SessionChatBackgroundTask> {
-    let Some(path) = session
-        .pointer("/runtimeSettings/agentSessionPath")
-        .and_then(Value::as_str)
-    else {
-        return Vec::new();
-    };
-    let Ok(facts) = scan_rollout(Path::new(path)) else {
-        return Vec::new();
-    };
-    facts
-        .running
-        .iter()
-        .map(
-            |run| crate::session_chat_terminal_activity::SessionChatBackgroundTask {
-                id: run.id.clone(),
-                kind: "shell",
-                title: run.title.clone(),
-                command: Some(run.title.clone()),
-                started_at: chrono::DateTime::from_timestamp_millis(run.started_at_ms)
-                    .unwrap_or_default()
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                latest_activity: run.latest_activity.clone(),
-                output_file: None,
-            },
-        )
-        .collect()
+    try_read_codex_running_background_tasks(session).unwrap_or_default()
 }
 
 /// The program that runs Codex for this session: the live process's while it is still on disk
@@ -781,3 +1239,7 @@ mod tests {
         assert!(!scan_rollout(target).unwrap().has_running_background());
     }
 }
+
+#[cfg(test)]
+#[path = "codex_tests.rs"]
+mod codex_tests;

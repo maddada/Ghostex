@@ -211,7 +211,7 @@ pub(crate) async fn handle_remote_access_http(
         "/api/pairedDevices" => {
             tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
-                let devices = list_paired_devices_json(&db)?;
+                let devices = with_server_ids(&paths, list_paired_devices_json(&db)?);
                 let phone_apps = super::phone_apps::phone_apps_json(&devices);
                 // `stillOpen`: the computers a phone removed here can still use, and why.
                 Ok(json!({
@@ -271,7 +271,7 @@ pub(crate) async fn handle_remote_access_http(
                         });
                     }
                     return Ok(json!({
-                        "devices": list_paired_devices_json(&db)?,
+                        "devices": with_server_ids(&paths, list_paired_devices_json(&db)?),
                         "pending": waiting_devices(&pairing_runtime, &security),
                     }));
                 }
@@ -327,8 +327,14 @@ pub(crate) async fn handle_remote_access_http(
                     );
                 }
                 // A revoke never needs approval, so it has no SensitiveAction; the log still says it.
+                let what = match device.platform.trim().to_lowercase().as_str() {
+                    "ios" | "iphone" | "ipad" | "ipados" | "android" | "mobile" | "phone" => {
+                        "Removed a paired phone"
+                    }
+                    _ => "Removed a paired computer",
+                };
                 crate::audit::record(
-                    crate::audit::Action::new("pairing.remove", "Removed a paired phone")
+                    crate::audit::Action::new("pairing.remove", what)
                         .target(device.name.clone()),
                     actor,
                     crate::audit::Outcome::Done,
@@ -343,7 +349,7 @@ pub(crate) async fn handle_remote_access_http(
                     crate::connected_computers::mesh::wait_for_the_others(key);
                 }
                 Ok(json!({
-                    "devices": list_paired_devices_json(&db)?,
+                    "devices": with_server_ids(&paths, list_paired_devices_json(&db)?),
                     "pending": waiting_devices(&pairing_runtime, &security),
                     "stillOpen": crate::connected_computers::mesh::phones_still_open(),
                 }))

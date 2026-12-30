@@ -104,6 +104,8 @@ action_kinds! {
     InboxReview => "inboxReview",
     InboxPings => "inboxPings",
     InboxCatchUp => "inboxCatchUp",
+    // An answer given in the Inbox of every project (extras/inbox_catch_up/elsewhere.rs).
+    InboxAnswer => "inboxAnswer",
     RunNeedsYouCommand => "runNeedsYouCommand",
     StopNeedsYouCommand => "stopNeedsYouCommand",
     ShowInChat => "showInChat",

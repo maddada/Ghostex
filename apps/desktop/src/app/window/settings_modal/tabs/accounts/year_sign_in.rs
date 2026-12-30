@@ -344,14 +344,14 @@ impl AccountsTab {
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_height(px(19.0))
                             .text_color(hsla(p.foreground))
-                            .child(title),
+                            .child(tr_text(title)),
                     )
                     .child(
                         div()
                             .text_size(px(12.5))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
-                            .child(detail),
+                            .child(tr_text(detail)),
                     ),
             )
             .child(

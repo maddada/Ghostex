@@ -31,44 +31,6 @@ fn legacy_new_file(file: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-#[cfg(unix)]
-fn has_enough_disk_space(file: &Path, required_bytes: u64) -> bool {
-    let Some(dir) = file.parent() else {
-        return true;
-    };
-    let Ok(stat) = rustix::fs::statvfs(dir) else {
-        return true;
-    };
-    stat.f_bavail.saturating_mul(stat.f_frsize) >= required_bytes
-}
-
-#[cfg(windows)]
-fn has_enough_disk_space(file: &Path, required_bytes: u64) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    let Some(dir) = file.parent() else {
-        return true;
-    };
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-    let (mut free, mut total) = (0u64, 0u64);
-    let ok = unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free,
-            &mut total,
-            std::ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        return true;
-    }
-    free >= required_bytes
-}
-
-#[cfg(not(any(unix, windows)))]
-fn has_enough_disk_space(_file: &Path, _required_bytes: u64) -> bool {
-    true
-}
-
 /// Deletes what a rebuild that was cut short left behind.
 pub(super) fn remove_unfinished(file: &Path) {
     store::remove(&new_file(file));
@@ -85,7 +47,7 @@ pub(super) fn build(
 ) -> rusqlite::Result<bool> {
     remove_unfinished(file);
     let current_bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
-    if !has_enough_disk_space(
+    if !crate::platform::disk_space::has_enough_disk_space(
         file,
         current_bytes.saturating_add(REBUILD_DISK_HEADROOM_BYTES),
     ) {

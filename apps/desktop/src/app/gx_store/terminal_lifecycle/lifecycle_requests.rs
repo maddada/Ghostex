@@ -6,7 +6,7 @@
 //! GPUI native workspace lifecycle follows macOS ownership: Rust commits Close locally before this runs and uses it only for asynchronous provider cleanup, while Sleep and Wake still wait for the daemon's answer before the tab moves (`finish_local_workspace_lifecycle_request`). A wake answer lets Rust move the reused tab into Mounting; a sleep answer must prove the provider stopped.
 //!
 //! CDXC:Workarea 2026-07-10 WHY:
-//! Close is local-first and hides the sidebar row even when gxserver is disconnected. The provider transition is best-effort cleanup; unlike Sleep and Wake it is not a prerequisite for acknowledging the user's tab close. A close the daemon never confirms puts the sidebar row back, as a sidebar Close does (CDXC:Sessions 2026-09-20 DECISION in gx-core `sidebar_actions/close.rs`).
+//! Close is local-first and hides the sidebar row even when gxserver is disconnected. The provider transition is best-effort cleanup; unlike Sleep and Wake it is not a prerequisite for acknowledging the user's tab close. A close the daemon never confirms puts the sidebar row back, as a sidebar Close does (CDXC:Sessions 2026-09-20 DECISION in gx-core `sidebar_actions/close.rs`), and says why (`gx_store_say_close_failed`).
 //!
 //! SEE-ALSO: apps/desktop/src/app/workspace_terminals/lifecycle.rs (`request_local_workspace_terminal_lifecycle`,
 //! `request_remote_workspace_terminal_lifecycle`), packages/gx-core/src/sidebar_actions/terminal_lifecycle.rs.
@@ -15,14 +15,15 @@ use std::time::Duration;
 
 use ghostex_gx_core::protocol::LifecycleState;
 use ghostex_gx_core::{
-    Event, Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey,
-    SessionPatch, close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
+    Intent, LIFECYCLE_PATCH_TTL_MS, REMOTE_AWAITED_TIMEOUT_MS, RowWork, SessionKey, SessionPatch,
+    close_keeps_claude_cloud_row, close_source, open_remote_session_terminal,
     provider_transition_committed, session_is_restorable_on_close,
     terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
 use super::super::host::now_ms;
+use super::super::sidebar_lifecycle::{close_local_session, close_went_through};
 use crate::GhostexGpuiApp;
 use crate::app::gx_store::gx_rpc;
 use crate::app::helpers::gpui_remote_project_reference_from_project_id;
@@ -158,14 +159,17 @@ impl GhostexGpuiApp {
             "sessionId": session.session_id,
         });
         cx.spawn(async move |this, cx| {
-            let result = gx_rpc(None, "/api/transitionSession", params).await;
+            let result = close_local_session(params).await;
+            if result.is_ok() {
+                close_went_through(&session);
+            }
             if result.is_ok() && restorable {
                 let _ = this.update(cx, |this, _| {
                     this.gx_store_record_closed_session(session);
                 });
-            } else if result.is_err() && !keeps_row {
+            } else if let Err(error) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.gx_store_tab_lifecycle_intent(Intent::UnhideSession { session }, cx);
+                    this.gx_store_take_back_close(&session, keeps_row, true, &error, cx);
                 });
             }
         })
@@ -297,6 +301,7 @@ impl GhostexGpuiApp {
             if let Some(replacement) = replacement {
                 self.gx_store_focus_remote_replacement(&replacement, cx);
             }
+            let reached = self.gpui_remote_gxserver_chat_target(&machine_id).is_some();
             let task = self.start_gpui_remote_sidebar_rpc(
                 &machine_id,
                 "/api/killSession",
@@ -307,18 +312,16 @@ impl GhostexGpuiApp {
             );
             cx.spawn(async move |this, cx| {
                 let result = task.await;
+                if result.is_ok() {
+                    close_went_through(&closed_key);
+                }
                 if result.is_ok() && restorable {
                     let _ = this.update(cx, |this, _| {
                         this.gx_store_record_closed_session(closed_key);
                     });
-                } else if result.is_err() && !keeps_row {
+                } else if let Err(error) = result {
                     let _ = this.update(cx, |this, cx| {
-                        this.gx_store_tab_lifecycle_intent(
-                            Intent::UnhideSession {
-                                session: closed_key,
-                            },
-                            cx,
-                        );
+                        this.gx_store_take_back_close(&closed_key, keeps_row, reached, &error, cx);
                     });
                 }
             })
@@ -399,18 +402,6 @@ impl GhostexGpuiApp {
             },
             cx,
         );
-    }
-
-    pub(crate) fn gx_store_tab_lifecycle_intent(
-        &mut self,
-        intent: Intent,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
-        if !output.changes.is_empty() {
-            self.gx_store.sidebar_list.note_changes(&output.changes);
-            self.gx_store_update_sidebar_list(cx);
-        }
     }
 
     fn gx_store_finish_tab_lifecycle(

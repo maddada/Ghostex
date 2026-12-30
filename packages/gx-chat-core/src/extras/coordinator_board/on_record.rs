@@ -143,6 +143,18 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
         let answer = panels.board_answers.get(key)?.clone();
         Some((answer, panels.board_answer_versions.get(key).cloned()))
     };
+    // Whether a Take back waits for the queued answer `request` to arrive. One that was pressed
+    // after that Take back waits behind it.
+    let taken_back = |request: u64, key: &str| {
+        let calls = &panels.status_note_calls;
+        let own = calls.iter().position(|(_, id, _)| *id == request);
+        let status = key.strip_prefix("status-note:").unwrap_or_default();
+        calls.iter().enumerate().any(|(at, (id, _, call))| {
+            call["op"] == "restore"
+                && id.eq_ignore_ascii_case(status)
+                && own.is_none_or(|own| own < at)
+        })
+    };
     let change = |request: u64, change: &PendingBoardChange, call: &Value| {
         let (way, typed, bubble) = match change {
             PendingBoardChange::RecentReply {
@@ -160,6 +172,10 @@ fn unsettled(state: &ChatState) -> Vec<(u64, OnRecord, Option<String>)> {
                 words.clone(),
                 bubble.clone(),
             ),
+            // Pressed Take back since: told again after a restart, it would be queued once more.
+            PendingBoardChange::AnswerSuggestion {
+                key, queued: true, ..
+            } if taken_back(request, key) => return None,
             PendingBoardChange::AnswerSuggestion {
                 key,
                 reply_text,

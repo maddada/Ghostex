@@ -435,7 +435,9 @@ impl MediaGenTab {
         )
         .info(info)
         .status(status)
-        .action(action);
+        .action(action)
+        // A ⋯, or nothing while the key's form is open.
+        .action_stays(known.configured || adding);
         if let Some((picture, video)) = media.prices(service.id) {
             row = row.price(
                 ghostex_i18n::tr_args("About {price} a picture", &[("price", &dollars(picture))]),

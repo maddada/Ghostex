@@ -51,7 +51,7 @@ const ALL_YOURS: &str = "Connect only if all of these are yours.";
 pub(crate) struct MainCard {
     /// The look that counts: a newer connection starts the wait again.
     round: u64,
-    /// Saved computers this run connected, by machine id.
+    /// The saved computers this run connected, by machine id.
     connecting: HashMap<String, Instant>,
     /// Connected computers the last look had nothing to ask about, so a renewal reads nothing.
     looked: Vec<String>,
