@@ -1787,7 +1787,7 @@ fn format_change_request_message(
         "\nKeep the picks above where the new page asks the same question."
     };
     format!(
-        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\n</ghostex-page-change>",
+        "<ghostex-page-change page=\"{id}\" title=\"{}\">\n{payload}\nPublish the new version with: ghostex show <file.html> --replaces {id}{keep_line}\nThe page waits on you until then. In your reply, say what became of each thing they asked for, and leave none out.\n</ghostex-page-change>",
         escape_attr(title),
     )
 }
@@ -1887,27 +1887,64 @@ pub(super) async fn deliver_change_once(
     Ok(())
 }
 
-/// Auto-clears stuck `Updating` (`changeRequest`) state on pages whose target session finished a
-/// turn after `requestedAtMs` without publishing a replacement (mirrors `coming_pages.rs`
-/// `"stopped"` handling so `In progress` never stays stuck forever).
+/// Whether the agent works now, its subagents included. Not one that sleeps or crashed with
+/// "working" still on its record, nor one that only left a command running in the background.
+fn is_at_work(session: &Value) -> bool {
+    let id = |key: &str| session[key].as_str().unwrap_or_default();
+    let now = now_rfc3339();
+    crate::presentation::effective_lifecycle_state(session) == "running"
+        && crate::session_self_heal::attention_detail(id("projectId"), id("sessionId")).is_none()
+        && crate::presentation::presentation_activity(session, &now) == "working"
+        && !crate::presentation::working_only_in_background(session, &now)
+}
+
+/// When a pass last saw the agent of a page's change request at work (page id, epoch ms): the end
+/// of a subagent, or of a turn cut off by sleep, leaves no time on the session.
+fn seen_at_work() -> &'static Mutex<HashMap<String, i64>> {
+    static SEEN: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// When the agent last began or ended a turn (epoch ms), 0 when nothing says.
+fn last_worked_ms(session: &Value) -> i64 {
+    [
+        "/lastActiveAt",
+        "/runtimeSettings/agentActivity/lastMeaningfulActivityAt",
+    ]
+    .into_iter()
+    .filter_map(|at| session.pointer(at)?.as_str())
+    .filter_map(crate::session_status::parse_iso_ms)
+    .max()
+    .unwrap_or(0)
+}
+
+/// How long the agent may rest without a new version before the page waits on the user again.
+const CHANGE_FORGOTTEN_AFTER_MS: i64 = 60 * 60_000;
+
+/// Brings a page back to the user whose agent has rested for an hour since they asked for changes
+/// and published no new version. Runs with the session lifecycle sweep.
 ///
-/// Uses the in-memory active `changeRequest` index so turn ends do zero directory walks and zero
+/// CDXC:LivePages 2026-12-30 WHY:
+/// The page stays with the agent until the new version is there, whatever else the agent finishes meanwhile. The end of any turn used to bring it back, also of one that ended before the agent had read the request, so the user was asked again while the agent was at work on their change, and wrote it twice. An agent that has not worked for an hour has forgotten the request.
+///
+/// Uses the in-memory active `changeRequest` index, so a pass does zero directory walks and zero
 /// file reads when no change request is active (the common case).
-pub(crate) fn clear_stale_change_requests_for_session(
-    state: &AppState,
-    project_id: &str,
-    session_id: &str,
-    latest_assistant_ms: Option<i64>,
-) {
-    let Some(assistant_ms) = latest_assistant_ms else {
-        return;
-    };
+pub(crate) fn return_forgotten_change_requests(state: &AppState) {
     let dir = &state.paths.root_dir;
     let candidates = active_change_request_candidates(dir);
+    let mut seen_at_work = seen_at_work()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    seen_at_work.retain(|page, _| candidates.iter().any(|(id, _)| id == page));
     if candidates.is_empty() {
         return;
     }
-    let target_ref = format!("{}:{project_id}:{session_id}", state.metadata.server_id);
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let here = format!("{}:", state.metadata.server_id);
+    let forgotten_after = crate::coordinators::test_scaled(CHANGE_FORGOTTEN_AFTER_MS);
     let now = now_ms();
     let mut cleared_chats: Vec<(String, String)> = Vec::new();
     for (stem, tracked_ms) in candidates {
@@ -1923,17 +1960,36 @@ pub(crate) fn clear_stale_change_requests_for_session(
             forget_active_change_request(dir, &stem, Some(tracked_ms));
             continue;
         };
-        if cr.get("targetRef").and_then(Value::as_str) != Some(target_ref.as_str()) {
-            continue;
-        }
         if cr.get("targetState").and_then(Value::as_str) == Some("waiting_computer") {
             continue;
         }
         let req_ms = cr.get("requestedAtMs").and_then(Value::as_i64).unwrap_or(0);
-        if req_ms <= 0 || assistant_ms <= req_ms || now < req_ms + 5_000 {
+        if req_ms <= 0 {
             continue;
         }
-        // The agent finished something else: it has not been told of this one yet.
+        let target = cr
+            .get("targetRef")
+            .and_then(Value::as_str)
+            .filter(|reference| reference.starts_with(&here))
+            .map(crate::agent_hooks::probing::parse_global_session_ref);
+        let Some((Some(project_id), Some(session_id))) = target else {
+            continue;
+        };
+        let Ok(session) = repo.get_session(&project_id, &session_id) else {
+            continue;
+        };
+        if session.as_ref().is_some_and(is_at_work) {
+            seen_at_work.insert(stem, now);
+            continue;
+        }
+        let rests_since = session
+            .map_or(0, |session| last_worked_ms(&session))
+            .max(seen_at_work.get(&stem).copied().unwrap_or(0))
+            .max(req_ms);
+        if now < rests_since + forgotten_after {
+            continue;
+        }
+        // It has not been told of this one yet.
         if super::change_send::is_on_its_way(&record, req_ms) {
             continue;
         }
@@ -1953,12 +2009,10 @@ pub(crate) fn clear_stale_change_requests_for_session(
                 .get("title")
                 .and_then(Value::as_str)
                 .unwrap_or("Live page");
-            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                for chat in chats_for_page(&db, &stem, &rec) {
-                    crate::coordinators::drop_page_update(&db, &chat, title);
-                    if !cleared_chats.contains(&chat) {
-                        cleared_chats.push(chat);
-                    }
+            for chat in chats_for_page(&db, &stem, &rec) {
+                crate::coordinators::drop_page_update(&db, &chat, title);
+                if !cleared_chats.contains(&chat) {
+                    cleared_chats.push(chat);
                 }
             }
         }
