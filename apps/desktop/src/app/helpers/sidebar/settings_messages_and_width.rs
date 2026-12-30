@@ -55,6 +55,8 @@ pub(crate) struct GpuiAppModalGxserverHydrate {
     recent_projects: Vec<serde_json::Value>,
     pinned_prompts: Vec<serde_json::Value>,
     custom_session_tags: Option<serde_json::Value>,
+    /// gxserver answered: without that the agents are only missing, not none.
+    pub(crate) answered: bool,
 }
 
 impl GpuiAppModalGxserverHydrate {
@@ -158,6 +160,7 @@ pub(crate) fn gpui_fetch_app_modal_gxserver_hydrate(
         recent_projects,
         pinned_prompts,
         custom_session_tags,
+        answered: sidebar_hud.is_some(),
     }
 }
 
