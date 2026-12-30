@@ -1,4 +1,3 @@
-use crate::data::*;
 use crate::rows::{row, section, Page, Section};
 
 /// Settings > Coordinators. The setup rows are gxserver's (`/api/readCoordinatorSettings`,
