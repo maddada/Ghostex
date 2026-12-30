@@ -25,7 +25,7 @@
 //! (`--about`), ghostex_cli/visual_guide.md.
 
 use axum::http::StatusCode;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -76,6 +76,17 @@ struct CardPage {
 struct MadePage {
     id: String,
     title: String,
+}
+
+impl CardPage {
+    /// The page its job and message name: the one it was asked on, `id` unless it was carried.
+    fn home<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.origin.is_empty() {
+            id
+        } else {
+            &self.origin
+        }
+    }
 }
 
 type Entries = Vec<(String, CardPage)>;
@@ -136,23 +147,42 @@ struct QueueRow {
     state: String,
 }
 
-fn queue_row(db: &Connection, ask: &str) -> Option<QueueRow> {
-    db.query_row(
-        "SELECT projectId, sessionId, promptId, state FROM session_chat_queued_prompts
-         WHERE instr(text, ?1) > 0 ORDER BY createdAt DESC LIMIT 1",
-        params![format!(" ask=\"{ask}\"")],
-        |row| {
-            Ok(QueueRow {
+fn queue_row(db: &Connection, page: &str, ask: &str) -> Option<QueueRow> {
+    let mut rows = db
+        .prepare(
+            "SELECT projectId, sessionId, promptId, state, text FROM session_chat_queued_prompts
+             WHERE instr(text, ?1) > 0 ORDER BY createdAt",
+        )
+        .ok()?;
+    let found = rows
+        .query_map(params![format!(" ask=\"{ask}\"")], |row| {
+            let text: String = row.get(4)?;
+            let row = QueueRow {
                 project: row.get(0)?,
                 session: row.get(1)?,
                 prompt: row.get(2)?,
                 state: row.get(3)?,
-            })
-        },
-    )
-    .optional()
-    .ok()
-    .flatten()
+            };
+            Ok((row, text))
+        })
+        .ok()?
+        .filter_map(Result::ok)
+        .find(|(_, text)| is_request(text, page, ask));
+    found.map(|(row, _)| row)
+}
+
+/// Whether a chat message is the request itself, and not one that quotes it or hands it on to
+/// another agent (`agents send` puts its sender below the words).
+fn is_request(text: &str, page: &str, ask: &str) -> bool {
+    let text = text.trim();
+    let after = text
+        .rsplit_once("</ghostex-page-card>")
+        .map(|(_, after)| after.trim_start());
+    text.starts_with("<ghostex-page-card ")
+        && attribute_of(text, "asks") == Some("live-page")
+        && attribute_of(text, "page") == Some(page)
+        && attribute_of(text, "ask") == Some(ask)
+        && after.is_some_and(|after| after.is_empty() || after.starts_with("<ghostex-system>"))
 }
 
 /// The page a link leads to now: the newest version of the one the agent made.
@@ -225,8 +255,15 @@ pub(super) fn live(state: &AppState, record: &Value) -> Value {
                 .then(|| read_record(root, &entry.origin))
                 .flatten();
             let job = job_in(origin.as_ref().unwrap_or(record), &entry.ask);
-            let row = db.as_ref().and_then(|db| queue_row(db, &entry.ask));
+            let page = record["id"].as_str().unwrap_or_default();
+            let row = (db.as_ref()).and_then(|db| queue_row(db, entry.home(page), &entry.ask));
             let mut one = match (&job, &row) {
+                // It is in the queue, whatever its job heard of that.
+                (_, Some(row)) if row.state == "queued" => {
+                    let mut one = shown(&entry, "asked");
+                    one["canUnsend"] = json!(true);
+                    one
+                }
                 (Some(job), _) if job.failure.is_some() => {
                     let mut one = shown(&entry, "failed");
                     one["failure"] = json!(job.failure);
@@ -234,12 +271,7 @@ pub(super) fn live(state: &AppState, record: &Value) -> Value {
                 }
                 (Some(job), _) => {
                     let mut one = shown(&entry, "asked");
-                    one["canUnsend"] = json!(job.held && entry.origin.is_empty());
-                    one
-                }
-                (None, Some(row)) if row.state == "queued" => {
-                    let mut one = shown(&entry, "asked");
-                    one["canUnsend"] = json!(true);
+                    one["canUnsend"] = json!(job.held);
                     one
                 }
                 (None, Some(row)) if row.state == "failed" => {
@@ -403,8 +435,25 @@ fn may_ask_again(shown: &Value) -> bool {
     shown.is_null() || shown["state"] == "failed" || shown["late"] == true
 }
 
+/// What follows a press.
+pub(super) enum Next {
+    Nothing,
+    /// The job to start, on this page.
+    Start(String),
+    /// The job of this page to try once more, as it is.
+    Again(String, String),
+}
+
+/// Whether the failed request `entry` may have reached its agent all the same (one on another
+/// computer that did not answer): it goes once more under its own id then, which a chat takes once.
+fn may_be_there(root: &std::path::Path, id: &str, entry: &CardPage) -> bool {
+    read_record(root, entry.home(id))
+        .and_then(|record| job_in(&record, &entry.ask)?.failure)
+        .is_some_and(|reason| delivery::may_have_arrived(&reason))
+}
+
 /// `{"op": "live-page", "key", "keys", "title", "links", "text", "answers", "untouched"}`.
-fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
+fn ask(state: &AppState, id: &str, body: &Value) -> Result<Next, Refusal> {
     let mut asked: Asked = serde_json::from_value(body.clone()).map_err(|_| NOT_READ)?;
     let root = &state.paths.root_dir;
     let record = read_record(root, id).ok_or(cards::GONE)?;
@@ -447,8 +496,13 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
     let ask = format!("{JOB_PREFIX}{}", uuid::Uuid::new_v4().simple());
     let now = live(state, &record);
     let wait = cards::unsend_ms(&state.paths);
+    let unsure = entries_in(&record)
+        .into_iter()
+        .find(|(key, _)| *key == asked.key)
+        .map(|(_, entry)| entry)
+        .filter(|entry| may_be_there(root, id, entry));
     let mut refused = None;
-    let failed = update_answers_record(root, id, |record| {
+    let done = update_answers_record(root, id, |record| {
         let outcome = (|| {
             cards::check_page(record)?;
             if mine
@@ -479,6 +533,18 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
                     ));
                 }
             }
+            if let Some(earlier) = earlier.as_ref().filter(|earlier| {
+                unsure
+                    .as_ref()
+                    .is_some_and(|unsure| unsure.ask == earlier.ask)
+            }) {
+                let mut entry = earlier.clone();
+                entry.at_ms = now_ms();
+                entry.asks += 1;
+                entries.push((asked.key.clone(), entry));
+                write_entries(record, &entries);
+                return Ok(Some(earlier.clone()));
+            }
             let waiting = entries
                 .iter()
                 .filter(|(key, entry)| entry.page.is_none() && !may_ask_again(&now[key]))
@@ -504,12 +570,6 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
                     super::answers::ANSWERS_TOO_LONG,
                 ));
             }
-            let failed = earlier
-                .as_ref()
-                .and_then(|earlier| Some((earlier.ask.clone(), job_in(record, &earlier.ask)?)));
-            if let Some((old, _)) = &failed {
-                remove_job(record, old);
-            }
             entries.push((
                 asked.key.clone(),
                 CardPage {
@@ -519,7 +579,7 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
                     to: target.title.clone(),
                     to_state: target.state.clone(),
                     at_ms: now_ms(),
-                    asks: earlier.map_or(0, |earlier| earlier.asks) + 1,
+                    asks: earlier.as_ref().map_or(0, |earlier| earlier.asks) + 1,
                     ..CardPage::default()
                 },
             ));
@@ -528,18 +588,63 @@ fn ask(state: &AppState, id: &str, body: &Value) -> Result<String, Refusal> {
             job.held = true;
             job.next_at = now_ms() + wait;
             record["answerDeliveries"][&ask] = json!(job);
-            Ok(failed)
+            Ok(earlier)
         })();
         outcome.map_err(|refusal| refused = Some(refusal)).ok()
     });
     if let Some(refusal) = refused {
         return Err(refusal);
     }
-    let failed = failed.ok_or(cards::NOT_SAVED)?;
-    if let Some((old, job)) = failed {
-        delivery::clear_notice(state, id, &old, Some(job));
+    let Some(earlier) = done.ok_or(cards::NOT_SAVED)? else {
+        return Ok(Next::Start(ask));
+    };
+    let home = earlier.home(id).to_string();
+    if unsure.is_some_and(|unsure| unsure.ask == earlier.ask) {
+        return Ok(Next::Again(home, earlier.ask));
     }
-    Ok(ask)
+    // The new request takes the place of the failed one, in the chat's queue as well.
+    drop_failed_job(state, &home, &earlier.ask);
+    if let Some(row) = row_of(state, &home, &earlier.ask).filter(|row| row.state == "failed") {
+        drop_row(state, &row);
+    }
+    Ok(Next::Start(ask))
+}
+
+fn row_of(state: &AppState, home: &str, ask: &str) -> Option<QueueRow> {
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    queue_row(&db, home, ask)
+}
+
+/// Takes a request out of the chat's queue; false when the chat has begun with it.
+fn drop_row(state: &AppState, row: &QueueRow) -> bool {
+    use crate::session_chat_queue::{drop_failed_prompt, drop_queued_prompt};
+    let dropped = match row.state.as_str() {
+        "queued" => drop_queued_prompt(&state.paths, &row.project, &row.session, &row.prompt),
+        "failed" => drop_failed_prompt(&state.paths, &row.project, &row.session, &row.prompt),
+        _ => false,
+    };
+    if dropped {
+        crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+            state,
+            &row.project,
+            &row.session,
+        );
+    }
+    dropped
+}
+
+/// Removes the request's job once it has failed, and its notice.
+fn drop_failed_job(state: &AppState, home: &str, ask: &str) -> bool {
+    let dropped = update_answers_record(&state.paths.root_dir, home, |record| {
+        let job = job_in(record, ask).filter(|job| job.failure.is_some())?;
+        remove_job(record, ask);
+        Some(job)
+    });
+    let was = dropped.is_some();
+    if was {
+        delivery::clear_notice(state, home, ask, dropped);
+    }
+    was
 }
 
 /// Takes the request about the card `key` back while the agent has not started on it.
@@ -555,42 +660,32 @@ fn unsend(state: &AppState, id: &str, key: &str) -> Result<(), Refusal> {
     if entry.page.is_some() {
         return Err(STARTED);
     }
+    let home = entry.home(id);
     let mut on_its_way = false;
-    let dropped = update_answers_record(root, id, |record| {
+    let held = update_answers_record(root, home, |record| {
         let job = job_in(record, &entry.ask)?;
-        if !job.held && job.failure.is_none() {
-            on_its_way = true;
+        on_its_way = !job.held && job.failure.is_none();
+        if !job.held {
             return None;
         }
         remove_job(record, &entry.ask);
         forget_in(record, &entry.ask);
-        Some(job)
+        Some(())
     });
     if on_its_way {
         return Err(ON_ITS_WAY);
     }
-    if let Some(job) = dropped {
-        delivery::clear_notice(state, id, &entry.ask, Some(job));
-        return Ok(());
+    if held.is_none() {
+        // It is in the chat's queue, or it failed; both can be true at once.
+        let taken = match row_of(state, home, &entry.ask) {
+            Some(row) if !drop_row(state, &row) => return Err(STARTED),
+            row => row.is_some(),
+        };
+        if !drop_failed_job(state, home, &entry.ask) && !taken {
+            return Err(STARTED);
+        }
     }
-    let row = crate::storage::open_gxserver_database(&state.paths)
-        .ok()
-        .and_then(|db| queue_row(&db, &entry.ask))
-        .ok_or(STARTED)?;
-    if !crate::session_chat_queue::drop_queued_prompt(
-        &state.paths,
-        &row.project,
-        &row.session,
-        &row.prompt,
-    ) {
-        return Err(STARTED);
-    }
-    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-        state,
-        &row.project,
-        &row.session,
-    );
-    forget(root, id, &entry.ask);
+    forget(root, home, &entry.ask);
     Ok(())
 }
 
@@ -624,6 +719,31 @@ fn on_each_version(
         any |= update_answers_record(root, &at, |record| change(record).then_some(())).is_some();
     }
     any
+}
+
+/// The newer versions of the page `id`, which carry its requests along.
+fn newer_versions(root: &std::path::Path, id: &str) -> Vec<(String, Value)> {
+    let mut found: Vec<(String, Value)> = Vec::new();
+    let mut at = id.to_string();
+    let mut record = read_record(root, id);
+    while let Some(next) = record
+        .as_ref()
+        .and_then(|record| record["replacedBy"]["id"].as_str())
+        .filter(|next| is_page_id(next) && *next != at && found.len() < REPLACED_MAX_HOPS)
+        .map(str::to_string)
+    {
+        record = read_record(root, &next);
+        found.extend(record.clone().map(|record| (next.clone(), record)));
+        at = next;
+    }
+    found
+}
+
+/// Whether the reader answered the card of the request `ask` on this version of its page.
+fn is_settled(record: &Value, ask: &str) -> bool {
+    entries_in(record).iter().any(|(key, entry)| {
+        entry.ask == ask && (answered_in(record) || cards::is_sent(record, key))
+    })
 }
 
 fn forget(root: &std::path::Path, id: &str, ask: &str) {
@@ -664,19 +784,28 @@ pub(super) fn settle_answered(state: &AppState, id: &str) {
     }
 }
 
+/// A request reached the chat's queue. A card answered while it was on its way there, on any version
+/// of its page, takes it back now.
+pub(super) fn settle_delivered(state: &AppState, id: &str) {
+    settle_answered(state, id);
+    for (page, _) in newer_versions(&state.paths.root_dir, id) {
+        settle_answered(state, &page);
+    }
+}
+
 /// Ends a request's Unsend window: from here on it goes to the chat's queue. Answers whether the
 /// record could be written.
 pub(super) fn claim(state: &AppState, id: &str, ask: &str) -> bool {
     let root = &state.paths.root_dir;
+    let settled_later =
+        (newer_versions(root, id).iter()).any(|(_, record)| is_settled(record, ask));
     let claimed = update_answers_record(root, id, |record| {
         let mut job = job_in(record, ask)?;
         if !job.held || job.next_at > now_ms() {
             return Some(());
         }
-        let wanted = entries_in(record).iter().any(|(key, entry)| {
-            entry.ask == ask && !answered_in(record) && !cards::is_sent(record, key)
-        });
-        if !wanted {
+        let known = entries_in(record).iter().any(|(_, entry)| entry.ask == ask);
+        if !known || settled_later || is_settled(record, ask) {
             remove_job(record, ask);
             forget_in(record, ask);
             return Some(());
@@ -689,13 +818,13 @@ pub(super) fn claim(state: &AppState, id: &str, ask: &str) -> bool {
     claimed.is_some() || read_record(root, id).is_none_or(|record| job_in(&record, ask).is_none())
 }
 
-/// The route's part for both presses; answers the job to start, if any.
-pub(super) fn answer(state: &AppState, id: &str, body: &Value) -> Result<Option<String>, Refusal> {
+/// The route's part for both presses.
+pub(super) fn answer(state: &AppState, id: &str, body: &Value) -> Result<Next, Refusal> {
     if body["op"] == "unsend-live-page" {
         let key = body["key"].as_str().ok_or(NOT_READ)?;
-        return unsend(state, id, key).map(|()| None);
+        return unsend(state, id, key).map(|()| Next::Nothing);
     }
-    ask(state, id, body).map(Some)
+    ask(state, id, body)
 }
 
 pub(super) fn is_op(body: &Map<String, Value>) -> bool {
@@ -853,6 +982,67 @@ mod tests {
             "{text}"
         );
         assert!(text.contains(&format!("--about {ID}#Q1\n")), "{text}");
+    }
+
+    /// An agent that hands the request on to a Worker has a second row with the same id.
+    #[test]
+    fn only_the_request_itself_is_found_in_the_queue() {
+        let own = message(
+            ID,
+            "Triage",
+            "explain-a",
+            &asked(),
+            &[&question(1)],
+            4,
+            true,
+        );
+        let handed_on = format!("{own}\n\nMessage from another agent\nAgent: Claude");
+        assert!(is_request(&own, ID, "explain-a"));
+        assert!(is_request(
+            &format!("{own}\n\n<ghostex-system>\nA note\n</ghostex-system>"),
+            ID,
+            "explain-a"
+        ));
+        assert!(!is_request(&own, NEW, "explain-a"));
+        assert!(!is_request(&own, ID, "explain-b"));
+        assert!(!is_request(&handed_on, ID, "explain-a"));
+        assert!(!is_request(
+            &format!("Please do this:\n{own}"),
+            ID,
+            "explain-a"
+        ));
+
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE session_chat_queued_prompts (promptId TEXT, projectId TEXT, sessionId TEXT, state TEXT, text TEXT, createdAt TEXT)",
+        )
+        .unwrap();
+        let add = |prompt: &str, text: &str, at: &str| {
+            db.execute(
+                "INSERT INTO session_chat_queued_prompts VALUES (?1, 'P', 'S', 'queued', ?2, ?3)",
+                params![prompt, text, at],
+            )
+            .unwrap();
+        };
+        add("worker", &handed_on, "2");
+        assert!(queue_row(&db, ID, "explain-a").is_none());
+        add("own", &own, "1");
+        assert_eq!(queue_row(&db, ID, "explain-a").unwrap().prompt, "own");
+    }
+
+    /// The old page never hears of an answer given on the one that replaced it.
+    #[test]
+    fn a_request_is_settled_by_an_answer_on_a_newer_page() {
+        let mut record = json!({"id": NEW});
+        write_entries(&mut record, &vec![("#9".into(), entry("explain-a"))]);
+        assert!(!is_settled(&record, "explain-a"));
+        record["answeredAt"] = json!("2026-12-30T08:00:00Z");
+        assert!(is_settled(&record, "explain-a"));
+        assert!(!is_settled(&record, "explain-b"));
+        let mut carried = entry("explain-a");
+        assert_eq!(carried.home(NEW), NEW);
+        carried.origin = ID.into();
+        assert_eq!(carried.home(NEW), ID);
     }
 
     #[test]

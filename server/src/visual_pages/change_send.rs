@@ -212,7 +212,7 @@ fn emit(state: &AppState, id: &str, record: Option<Value>) {
 }
 
 /// The page the reader finds next: the one asked about, or its newest replacement.
-fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
+pub(super) fn newest(gxserver_state_dir: &Path, id: &str) -> Option<(String, Value)> {
     let mut page = id.to_string();
     for _ in 0..MAX_REPLACEMENTS {
         let record = read_record(gxserver_state_dir, &page)?;

@@ -3038,10 +3038,30 @@ pub(crate) fn drop_queued_prompt(
     session_id: &str,
     prompt_id: &str,
 ) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "queued")
+}
+
+/// Deletes a row the chat did not take ("Not sent"), because what it said is sent anew.
+pub(crate) fn drop_failed_prompt(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    drop_prompt_in(paths, project_id, session_id, prompt_id, "failed")
+}
+
+fn drop_prompt_in(
+    paths: &GxserverPaths,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+    state: &str,
+) -> bool {
     let dropped = open_gxserver_database(paths).is_ok_and(|db| {
         with_write_tx(&db, |db| {
             let ok = read_prompt(db, project_id, session_id, prompt_id)
-                .is_ok_and(|prompt| prompt.state == "queued")
+                .is_ok_and(|prompt| prompt.state == state)
                 && remove_prompt(db, project_id, session_id, prompt_id).is_ok();
             Ok(ok)
         })
