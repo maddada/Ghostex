@@ -18,11 +18,12 @@ use super::{
     transcript::text,
 };
 use crate::app::native_chat::cursor::ChatCursor as _;
+use ghostex_gx_chat_core::extras::suggestion_queue::in_card_order;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 impl NativeChatView {
     /// The suggestion card's foot for row `key`: what goes at its left and what at its right.
@@ -71,46 +72,49 @@ impl NativeChatView {
             p,
             cx,
         );
-        // Its box opens over the card too.
         let comment = &actions["comment"];
-        if comment.is_object() {
-            let id = gpui::SharedString::from(format!("suggestion-comment:{key}"));
-            let label = text(comment, "label");
+        let comment =
+            (comment.is_object()).then(|| json!({ "label": comment["label"], "comment": comment }));
+        for answer in in_card_order(vec![actions["doIt"].clone()], comment) {
+            let label = text(&answer, "label");
             let label = ghostex_i18n::tr(&label);
-            let button = self.tone_square_icon_button(id, label, COMMENT_ICON, busy, p);
-            let button = match busy {
-                true => button,
-                false => button.on_click(cx.listener(Self::opens_comment(comment))),
+            // Its box opens over the card too.
+            if answer["comment"].is_object() {
+                let id = gpui::SharedString::from(format!("suggestion-comment:{key}"));
+                let button = self.tone_square_icon_button(id, label, COMMENT_ICON, busy, p);
+                let button = match busy {
+                    true => button,
+                    false => button.on_click(cx.listener(Self::opens_comment(&answer["comment"]))),
+                };
+                right.push(button.into_any_element());
+                continue;
+            }
+            // An older gxserver has no queue: there it sends the answer at once and the card closes.
+            let queues = answer["queues"] == true;
+            let queue_it = answer["command"].clone();
+            let own_key = key.to_string();
+            let id = gpui::SharedString::from(format!("suggestion-do-it:{key}"));
+            // Queue it is an icon here (CDXC:Coordinators 2026-12-26 DECISION, suggestion_queue.rs).
+            let button = if queues {
+                self.tone_square_icon_button(id, label, QUEUE_ICON, busy, p)
+            } else {
+                self.dock_tone_button(id, label, None, ToneButton::Secondary, None, busy, p)
             };
-            right.push(button.into_any_element());
+            let button = button
+                .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if queues {
+                        this.show_next_suggestion(&own_key, window, cx);
+                    }
+                    this.invoke(queue_it.clone(), cx);
+                }))
+                .into_any_element();
+            right.push(if queues {
+                button
+            } else {
+                self.closes_panel(button, cx)
+            });
         }
-        // An older gxserver has no queue: there it sends the answer at once and the card closes.
-        let queues = actions["doIt"]["queues"] == true;
-        let queue_it = actions["doIt"]["command"].clone();
-        let own_key = key.to_string();
-        let id = gpui::SharedString::from(format!("suggestion-do-it:{key}"));
-        let label = text(&actions["doIt"], "label");
-        let label = ghostex_i18n::tr(&label);
-        // Queue it is always an icon (CDXC:Coordinators 2026-12-26 DECISION, suggestion_queue.rs).
-        let button = if queues {
-            self.tone_square_icon_button(id, label, QUEUE_ICON, busy, p)
-        } else {
-            self.dock_tone_button(id, label, None, ToneButton::Secondary, None, busy, p)
-        };
-        let button = button
-            .on_click(cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                if queues {
-                    this.show_next_suggestion(&own_key, window, cx);
-                }
-                this.invoke(queue_it.clone(), cx);
-            }))
-            .into_any_element();
-        right.push(if queues {
-            button
-        } else {
-            self.closes_panel(button, cx)
-        });
         (left, right)
     }
 }

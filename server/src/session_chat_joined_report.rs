@@ -26,11 +26,13 @@ pub(crate) struct AckedTurn {
     pub(crate) answer: Option<usize>,
     /// The turn answers a message the user wrote, so its end is news for the user.
     pub(crate) users: bool,
+    /// That message, by its place in the rows, where the rows at hand hold it.
+    pub(crate) asked: Option<usize>,
     /// A message that is not the user's reached the agent in the turn, or opened it.
     pub(crate) internal: bool,
 }
 
-/// The turn that the bare acknowledgement at `at` closes. It runs back past every message
+/// The turn that the bare acknowledgement (or another last reply) at `at` closes. It runs back past every message
 /// `is_internal` accepts that reached the agent while it worked, up to the one that opened it.
 ///
 /// `since_ms` is when the agent started to work, where that is known: a reply written after it
@@ -97,6 +99,7 @@ pub(crate) fn turn_before_ack(
                 return AckedTurn {
                     answer,
                     users: true,
+                    asked: (!command).then_some(index),
                     internal,
                 }
             }
@@ -108,6 +111,7 @@ pub(crate) fn turn_before_ack(
     AckedTurn {
         answer,
         users: !opened,
+        asked: None,
         internal,
     }
 }

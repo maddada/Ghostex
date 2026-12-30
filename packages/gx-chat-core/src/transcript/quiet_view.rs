@@ -1035,6 +1035,14 @@ fn is_quiet_ack_text(text: &str) -> bool {
     matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
 }
 
+/// Whether `row`, the agent's, holds nothing but such an acknowledgement.
+fn is_bare_ack(row: &Value) -> bool {
+    row["text"].as_str().is_some_and(is_quiet_ack_text)
+        && !has(row, "images")
+        && !has(row, "questions")
+        && !asks_or_pages(row)
+}
+
 /// Whom the agent's next words answer, as the rows are walked: the user, or only an internal wake
 /// (a thread's report).
 ///
@@ -1074,7 +1082,9 @@ impl Answering {
     }
 
     /// Takes in a finished turn's end. Words the agent worked on after are not its reply: a report
-    /// cut the turn there, and the reply is still to come.
+    /// cut the turn there, and the reply is still to come. Neither is a bare "ok": Ghostex sends a
+    /// coordinator back that left the user with one (server `coordinators/stop_guard.rs`), and what
+    /// it says then is the reply.
     fn turn_ended(&mut self, replied: bool, worked_on: bool) {
         self.owed &= !replied || worked_on;
     }
@@ -1100,6 +1110,13 @@ fn awaits_a_reply(row: &Value) -> bool {
 /// questions, pages, images, plans, or failed sends.
 fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
     if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
+        return false;
+    }
+    // Ghostex's own update for the user, not the agent's words about the report above it.
+    if row["id"]
+        .as_str()
+        .is_some_and(super::step_lines::is_step_line_id)
+    {
         return false;
     }
     let waits = waits_on_approval(row)
@@ -1382,7 +1399,7 @@ impl Counts {
             self.sent += sent_count(list(reply, "sentMessages"));
         }
         let reply_visible = reply.is_some_and(|row| !answering.folds(row, inputs));
-        answering.turn_ended(reply.is_some(), worked_on);
+        answering.turn_ended(reply.is_some_and(|row| !is_bare_ack(row)), worked_on);
         let tail = QuietTurnTail {
             turn,
             artifacts: kept,

@@ -117,7 +117,7 @@ fn way_back_of(run: &CatchUpState, id: &str, state: &str, past: &Past) -> Option
 
 fn is_approved(run: &CatchUpState, id: &str) -> bool {
     run.read.iter().any(|(read, _)| read == id)
-        && started_row(run, id).is_some_and(super::super::inbox_review::is_review)
+        && started_row(run, id).is_some_and(super::super::inbox_review::merges)
 }
 
 fn restore_command(id: &str) -> Value {

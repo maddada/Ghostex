@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | handoff | make-main | options | list | status | inbox | answer | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | rule | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | upgrade | handoff | make-main | options | list | status | inbox | answer | suggest | start-thread\n  link | unlink | rename | rename-self | note | tell | resolve | reopen | import | withdraw\n  item | board | page | rule | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup | panel\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -110,6 +110,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "rename" => threads::rename(&parsed),
         "rename-self" => threads::rename_self(&parsed),
         "note" => threads::send_note(&parsed),
+        "tell" => threads::tell(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
         "import" => import::run(&parsed),
         "handoff" => handoff::run(&parsed),
@@ -1552,6 +1553,9 @@ fn answer(parsed: &ParsedArgs) -> CliResult<()> {
         let what = crate::session_needs_you::review_what_to_check(Some(&json!(what)))
             .map_err(|error| CliError::Other(error.to_string()))?;
         params.insert("review".into(), json!(what));
+    }
+    if parsed.flags.truthy("lookOnly") || parsed.flags.truthy("look-only") {
+        params.insert("lookOnly".into(), json!(true));
     }
     let picture_warning = ["title", "detail", "details"]
         .iter()

@@ -100,7 +100,7 @@ const COMMON_ACTIONS: &[(&[&str], &str)] = &[
     (&["switch account"], "a"),
     (&["export"], "x"),
     (&["files & links"], "i"),
-    (&["bring back", "bring back to parent"], "b"),
+    (&["bring back"], "b"),
     (&["view"], "v"),
     (&["add worktree"], "w"),
     (&["add project"], "a"),
@@ -491,7 +491,6 @@ mod tests {
             "Files & Links",
             "Move to Group",
             "View",
-            "Bring Back to Parent",
             "Close",
             "More",
         ]);

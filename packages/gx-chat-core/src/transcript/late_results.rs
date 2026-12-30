@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::state::ChatRow;
-use crate::transcript::inbox_deliveries::is_delivered_row;
+use crate::transcript::step_lines::is_placed_row;
 use crate::transcript::tool_fold::{is_tool_only_message, tool_burst_step_for, ToolBurstStep};
 use crate::transcript::turns::{
     is_omp_wake_kind, is_settled_reply, is_subagent_report, mid_response_rows,
@@ -231,7 +231,7 @@ fn call_id(block: &ChatBlock) -> Option<&str> {
 /// harness row right after it woke the agent from, looking past a thread's Live page as the wake
 /// does (`turns::passed_over_before_wake`).
 fn keeps_words_commentary(rows: &[ChatRow], at: usize) -> bool {
-    let speaks = |row: &&ChatRow| !in_a_run(row) && !is_delivered_row(row);
+    let speaks = |row: &&ChatRow| !in_a_run(row) && !is_placed_row(row);
     let before = rows[..at].iter().rev().find(speaks);
     let after = rows[at + 1..].iter().find(speaks);
     before.is_some_and(|row| is_settled_reply(row))

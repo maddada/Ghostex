@@ -1,4 +1,4 @@
-//! What a Live page says in Catch up's own rows: its count in the top row, and Approve for a page
+//! What a Live page says in Catch up's own rows: its count in the top row, and Seen or Merge for a page
 //! that waits for it at the end of the row under it. The count stays the page's own: it hands over
 //! what it says (catch_up_bar.js), and a press here presses it there. Send stands in the page's
 //! corner, right above the row. The browser build's page draws its count itself.
@@ -19,11 +19,11 @@ use crate::app::native_chat::fonts::label_width;
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::at;
-use crate::app::native_inbox::rows::approve_word;
+use crate::app::native_inbox::rows::review_press;
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{ModalPalette, hsla, ui_focus_ring_inset};
 
-/// The room at the right end of the row for Approve. The seats keep as much free at both ends on
+/// The room at the right end of the row for it. The seats keep as much free at both ends on
 /// every item, so they stand in the middle and in the same place on all of them.
 pub(super) const OWN_ROOM: f32 = 92.0;
 /// What of the count is not its words.
@@ -53,16 +53,16 @@ pub(super) struct PageBar {
 }
 
 impl InboxPage {
-    /// Whether a page for review has its Approve in the row. Without the room, or with a refusal to
-    /// show, it stands over the row like any other answer.
+    /// Whether a page for review has its Seen or Merge in the row. Without the room, or with a refusal
+    /// to show, it stands over the row like any other answer.
     pub(super) fn approves_in_row(&self, row: &Value, gone: bool, p: &ModalPalette) -> bool {
         !gone
-            && row["review"]["approve"]["command"].is_object()
+            && review_press(row).is_some()
             && self.row_takes_approve()
             && self.run_refused(row, false, p).is_none()
     }
 
-    /// Approve, or Merge on work that waits for it, at the right end of the row.
+    /// Seen, or Merge on work that waits for it, at the right end of the row.
     pub(super) fn row_approve(
         &self,
         on: &InboxStepId,
@@ -74,7 +74,7 @@ impl InboxPage {
         if !self.approves_in_row(row, gone, p) {
             return None;
         }
-        let word = approve_word(&row["review"]["approve"]);
+        let (word, _) = review_press(row)?;
         let (on, row) = (on.clone(), row.clone());
         let tip = match answer_key(0) {
             key if key.is_empty() => format!("{word} it and go on"),

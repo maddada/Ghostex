@@ -1992,7 +1992,7 @@ fn turn_items(
                 .iter()
                 .filter(|row| {
                     crate::transcript::turns::is_agent_work_row(row)
-                        && !crate::transcript::published_pages::is_published_page_row(row)
+                        && !crate::transcript::step_lines::is_placed_row(row)
                 })
                 .filter_map(|row| row.timestamp)
                 .chain(turn.section.as_ref().and_then(|held| held.completed_at))

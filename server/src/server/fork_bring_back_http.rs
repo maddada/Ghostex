@@ -255,7 +255,7 @@ async fn bring_back_fork(
 
         if counts.turns <= skip_turns {
             return Err(DomainStateError::bad_request(
-                "This fork has no new turns to bring back yet.",
+                "This fork has nothing new to send yet.",
             ));
         }
 
@@ -304,9 +304,7 @@ async fn bring_back_fork(
         &export_path_str,
         outcome.kept_turns,
     )
-    .ok_or_else(|| {
-        DomainStateError::bad_request("This fork has no new turns to bring back yet.")
-    })?;
+    .ok_or_else(|| DomainStateError::bad_request("This fork has nothing new to send yet."))?;
 
     // A stopped parent session needs to be woken before it can receive the message.
     if ctx.parent_stopped {

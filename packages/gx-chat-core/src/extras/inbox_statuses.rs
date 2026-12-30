@@ -1325,7 +1325,7 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
     let count = statuses.len();
     let hidden = count.saturating_sub(SHOWN);
     let all = panel.all && hidden > 0;
-    // What is for review is cleared only by Approve.
+    // What is for review is cleared only by its own button.
     let page_ids: Vec<&str> = statuses
         .iter()
         .filter(|row| !super::inbox_review::is_review(row))
@@ -1436,11 +1436,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 // two check marks, the others in a ⋯ (CDXC:Inbox 2026-12-26 on `clear_button` in
                 // apps/desktop/src/app/native_inbox/parts.rs).
                 "markAllRead": if is_review {
-                    json!({
-                        "label": "Approve all",
-                        "hint": super::inbox_hints::REVIEW_APPROVE,
-                        "command": super::inbox_review::approve_command(&rows.iter().collect::<Vec<_>>()),
-                    })
+                    super::inbox_review::mark_all_seen(&rows)
                 } else {
                     json!({
                         "label": if *id == FINISHED.0 { "Clear all" } else { ghostex_gx_protocol::suggestion_types::DISMISS_ALL },

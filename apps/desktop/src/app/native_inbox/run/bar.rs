@@ -5,6 +5,7 @@
 //! CDXC:Inbox 2026-12-28 DECISION:
 //! User, of a Live page in Catch up: "maximise the height of the embedded live pages ... we can do something about one below", then on the page "Catch up: more height for the page" picked writing a reply "in the row" (Q3484). So there is one slim row under every item, and the reply box takes the row's place and grows up from it. "Submit joins the row", picked there too (Q3483), was superseded on 2026-12-30: the page's own Send stands in the page's bottom right corner, right above this row (server/src/visual_pages/kit/send_bar.js).
 
+use ghostex_gx_chat_core::extras::suggestion_queue::in_card_order;
 use ghostex_gx_core::{InboxMark, InboxRun, InboxRunPhase, InboxRunStep, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
@@ -27,7 +28,7 @@ use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{ROW_TEXT, at};
-use crate::app::native_inbox::rows::text;
+use crate::app::native_inbox::rows::{review_press, text};
 use crate::app::native_sidebar::menus::{press_position, record_menu_owner};
 use crate::app::screenshot_mode::masked_string;
 use crate::app::window::native_modal_kit::{
@@ -187,8 +188,7 @@ impl RunSeat {
 
 /// Seen, on what is only there to be seen: a finished item, or a page that asks nothing.
 pub(super) fn run_seen(row: &Value) -> Option<Value> {
-    let approves = row["review"]["approve"]["command"].is_object();
-    if row["finished"] == true && !approves {
+    if row["finished"] == true && review_press(row).is_none() {
         return Some(row["read"].clone());
     }
     let dismiss = &row["dismiss"];
@@ -212,37 +212,26 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
     text(row, "kind") == "suggestion" && answer["command"]["type"] == "markAllInboxRead"
 }
 
-/// The numbered answers above the bar: Approve for what is for review, and an item's own without
+/// The numbered answers above the bar: Seen or Merge for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
-    let approve = &row["review"]["approve"];
-    if approve["command"].is_object() {
+    if let Some((word, command)) = review_press(row) {
         return vec![json!({
-            "label": crate::app::native_inbox::rows::approve_word(approve),
-            "command": approve["command"],
-            "approves": true,
+            "label": word,
+            "command": command,
+            "approves": word == "Merge",
+            "sees": word == "Seen",
         })];
     }
-    let comment = &row["comment"];
-    (row["answers"].as_array().into_iter().flatten())
+    let answers = (row["answers"].as_array().into_iter().flatten())
         .filter(|answer| !dismisses(row, answer))
         .cloned()
-        // After Queue it: a press opens the box for the words that go with it.
-        .chain(
-            comment["command"]
-                .is_object()
-                .then(|| json!({ "label": comment["label"], "comments": true })),
-        )
-        .collect()
-}
-
-/// The icon of an answer that queues a suggestion, with the user's comment or without.
-pub(super) fn queue_icon(answer: &Value) -> Option<&'static str> {
-    if answer["comments"] == true {
-        Some(crate::app::native_chat::COMMENT_ICON)
-    } else {
-        (answer["queues"] == true).then_some(crate::app::native_chat::QUEUE_ICON)
-    }
+        .collect();
+    // A press opens the box for the words that go with it.
+    let comment = &row["comment"];
+    let comment = (comment["command"].is_object())
+        .then(|| json!({ "label": comment["label"], "comment": comment }));
+    in_card_order(answers, comment)
 }
 
 impl InboxPage {
@@ -399,7 +388,7 @@ impl InboxPage {
             )
             .child(
                 RunButton::new(match reply.write {
-                    InboxWrite::Comment => suggestion_types::COMMENT_AND_QUEUE,
+                    InboxWrite::Comment => suggestion_types::REPLY,
                     _ => "Send",
                 })
                 .key("\u{21b5}")

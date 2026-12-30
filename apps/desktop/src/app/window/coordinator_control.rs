@@ -35,13 +35,14 @@ const TABS: [&str; 8] = [
     "Tools & checks",
     "Preview",
 ];
-const CHECKS: [(&str, &str); 6] = [
+const CHECKS: [(&str, &str); 7] = [
     ("workItems", "Work items"),
     ("inboxAndPages", "Inbox and Live pages"),
     ("autoHeal", "Automatic recovery"),
     ("reminders", "Follow-up reminders"),
     ("replyLengthCheck", "Check reply length"),
     ("blockSubagents", "Keep work in Ghostex threads"),
+    ("stepLines", "Updates in the chat"),
 ];
 pub(crate) enum PanelAction {
     Close,
@@ -1920,7 +1921,8 @@ impl ControlPanel {
             }
             6 => {
                 let mut checks = Vec::new();
-                for (k, label) in CHECKS {
+                // A computer on an older version refuses a switch it doesn't know.
+                for (k, label) in CHECKS.into_iter().filter(|(k, _)| !d[*k].is_null()) {
                     let value = if c[k].is_null() {
                         "inherit"
                     } else if c[k] == true {

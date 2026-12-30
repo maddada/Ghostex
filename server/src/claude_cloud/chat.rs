@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 
 use super::record::{session_cloud_record, CloudState};
 use super::remote;
-use super::start::{load, open, send_to_cloud_session, start_cloud_session};
+use super::start::{load, note_refused_start, open, send_to_cloud_session, start_cloud_session};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
 
@@ -95,11 +95,14 @@ pub(crate) fn send_chat_text(
             // The start takes seconds to minutes; the session's terminal shows it.
             params.insert("task".to_string(), json!(text));
             let state = state.clone();
-            std::thread::spawn(move || {
-                if let Ok(result) = start_cloud_session(&state, &params) {
+            std::thread::spawn(move || match start_cloud_session(&state, &params) {
+                Ok(result) => {
                     if result.get("state").and_then(Value::as_str) == Some("running") {
                         boost_usage.record();
                     }
+                }
+                Err(error) => {
+                    let _ = note_refused_start(&state, &params, &error);
                 }
             });
             Ok(())
