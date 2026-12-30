@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod first_visit;
 mod late_answers;
 #[path = "settings_browser_profiles.rs"]
 mod settings_browser_profiles;
@@ -334,7 +335,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.defer(move |cx| reply(Err(error), cx));
                     return;
                 }
-                if path != "/api/cloudBoxes" {
+                if late_answers::is_ahead() {
+                    eprintln!("asked ahead: {path} {params}");
+                } else if path != "/api/cloudBoxes" {
                     eprintln!("gxserver rpc: {path} {params}");
                 }
                 if settings_machines::forwards_memory(&host_state, &path) {
@@ -888,42 +891,49 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     } else {
         demo.palette
     };
-    let config = SettingsModalConfig {
-        palette,
-        request,
-        sidebar_state: sidebar_state(&settings.borrow()),
-        open_forms: serde_json::Value::Null,
-        devices_page: None,
+    let page = request
+        .gxserver_rpc_available
+        .then(|| request.requested_tab());
+    let (asks, known) = (host.clone(), settings.clone());
+    let open = move |cx: &mut App| {
+        let config = SettingsModalConfig {
+            palette,
+            request,
+            sidebar_state: sidebar_state(&settings.borrow()),
+            open_forms: serde_json::Value::Null,
+            devices_page: None,
+        };
+        let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
+            .parse::<f32>()
+            .unwrap_or(base_width);
+        // `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT=<points>`: taller, so a whole page fits one capture.
+        let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
+            .parse::<f32>()
+            .unwrap_or(base_height);
+        // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
+        // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
+        let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
+        settings_f1::prepare(&state, app_asked);
+        if settings_sync::gxserver_rpc_available()
+            && app_asked
+            && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
+        {
+            super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
+        }
+        let (window, view) = super::open_settings_dialog_window(
+            width,
+            height,
+            move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
+            cx,
+        );
+        settings_f2::after_open(window, cx);
+        late_answers::reopen(view.clone(), cx);
+        *slot.borrow_mut() = Some((window, view));
+        for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
+            deliver(&slot, payload, cx);
+        }
     };
-    let width = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_WIDTH")
-        .parse::<f32>()
-        .unwrap_or(base_width);
-    // `GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT=<points>`: taller, so a whole page fits one capture.
-    let height = super::env("GHOSTEX_NATIVE_MODAL_DEMO_SETTINGS_HEIGHT")
-        .parse::<f32>()
-        .unwrap_or(base_height);
-    // The app knows the main computer from its start (`read_settings_rail` in app/updates/mod.rs).
-    // `GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE=1`: Settings opens before that answer.
-    let app_asked = super::env("GHOSTEX_NATIVE_MODAL_DEMO_MAIN_LATE") != "1";
-    settings_f1::prepare(&state, app_asked);
-    if settings_sync::gxserver_rpc_available()
-        && app_asked
-        && let Ok(status) = settings_sync::rpc("/api/readSettingsSync", &json!({}))
-    {
-        super::settings_modal::fields::primary_line::know_main_computer(&status, cx);
-    }
-    let (window, view) = super::open_settings_dialog_window(
-        width,
-        height,
-        move |window, cx| cx.new(|cx| GpuiSettingsModalWindow::new(config, host, window, cx)),
-        cx,
-    );
-    settings_f2::after_open(window, cx);
-    late_answers::reopen(view.clone(), cx);
-    *slot.borrow_mut() = Some((window, view));
-    for payload in EARLY_PAYLOADS.with(|early| std::mem::take(&mut *early.borrow_mut())) {
-        deliver(&slot, payload, cx);
-    }
+    first_visit::ask(page, asks, known, open, cx);
 }
 
 /// `GHOSTEX_NATIVE_MODAL_DEMO_AIR=1`: the state's page as Gx Air's simple settings draw it.

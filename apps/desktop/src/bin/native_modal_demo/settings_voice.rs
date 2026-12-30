@@ -119,9 +119,10 @@ fn managed_hex(params: &Value) -> Value {
 pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Option<Result<Value, String>> {
     Some(Ok(match path {
         "/api/managedTools" if state.starts_with("dictation") => managed_hex(params),
-        "/api/readDictateSettings" | "/api/setDictateSettings" | "/api/deleteOldSpeechModels" => {
-            dictate_settings(state)
-        }
+        "/api/readDictateSettings"
+        | "/api/readDictateShape"
+        | "/api/setDictateSettings"
+        | "/api/deleteOldSpeechModels" => dictate_settings(state),
         "/api/readVoiceAgent" => json!({
             "chatgptSignInAvailable": state == "voice-agent-openai",
             "keys": {
