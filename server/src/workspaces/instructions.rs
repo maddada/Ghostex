@@ -177,8 +177,10 @@ pub fn delete_workspace_instructions_file(paths: &GxserverPaths, workspace_id: &
     let stem = safe_workspace_file_stem(workspace_id);
     let note_dir = paths.root_dir.join("agent-note");
     for prefix in ["workspace", "coordinator-workspace", "thread-workspace"] {
-        let _ = fs::remove_file(note_dir.join(format!("{prefix}-{stem}.md")));
-        let _ = fs::remove_dir_all(note_dir.join(format!("{prefix}-{stem}-copilot")));
+        for level in ["", crate::agents::BACKGROUND_NOTE_PREFIX] {
+            let _ = fs::remove_file(note_dir.join(format!("{level}{prefix}-{stem}.md")));
+            let _ = fs::remove_dir_all(note_dir.join(format!("{level}{prefix}-{stem}-copilot")));
+        }
     }
 }
 

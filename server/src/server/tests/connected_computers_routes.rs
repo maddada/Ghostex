@@ -1540,7 +1540,7 @@ async fn h2_removing_endpoint_on_main_ends_hub_relay_and_retires_pair() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove EndA from Saved computers and unregister it on Main.
+    // Remove EndA from the saved computers and unregister it on Main.
     std::fs::write(
         &settings_path,
         serde_json::to_vec(&json!({
@@ -1641,7 +1641,7 @@ async fn h3_removing_paired_main_via_remove_paired_device_disables_backup() {
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // Remove MainPC via Pairing & access (/api/removePairedDevice).
+    // Remove MainPC's pairing (/api/removePairedDevice).
     let (status, body) = post(
         &end_a,
         "/api/removePairedDevice",

@@ -11,11 +11,12 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, full_value_tooltip, icon, is_long_value, settings_button_sized,
-    settings_dialog_surface, settings_icon, settings_icon_button, settings_section_heading,
-    short_version, tooltip_text,
+    settings_dialog_surface, settings_icon_button, short_version, tooltip_text,
 };
 use super::RemoteTab;
+use super::machine_dialog_list::dialog_header;
 use super::model::*;
+use super::paired_devices::{device_row, row_name};
 use super::ssh_form::{
     DraftField, SshFormInputs, apply_field, put_back_clipped, save_check, words,
 };
@@ -29,6 +30,9 @@ use gpui::{
 use gpui_component::input::InputState;
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
+
+mod dialog_view;
+pub(super) use dialog_view::machine_dialog;
 
 /// The open Add a machine / edit dialog (`RemoteMachineDialogContent`).
 pub(crate) struct MachineDialog {
@@ -514,27 +518,14 @@ impl RemoteTab {
         self.close_machine_dialog(cx);
     }
 
+    /// The app asks, over the page; this window makes room for that.
     fn remove_machine(&mut self, machine_id: String, cx: &mut Context<Self>) {
+        self.close_machine_dialog(cx);
         super::post_store_message(
             &self.store,
             serde_json::json!({"type":"reviewRemoteRemoval","machineId":machine_id}),
             cx,
         );
-    }
-
-    /// `setMachineVisible`: the tile switch writes `disabled`.
-    fn set_machine_visible(&mut self, machine_id: &str, visible: bool, cx: &mut Context<Self>) {
-        let machines: Vec<Value> = self
-            .remote_machines(cx)
-            .into_iter()
-            .map(|mut machine| {
-                if machine.get("id").and_then(Value::as_str) == Some(machine_id) {
-                    machine["disabled"] = json!(!visible);
-                }
-                machine
-            })
-            .collect();
-        self.save_remote_machines(normalize_remote_machines(&Value::Array(machines)), cx);
     }
 }
 
@@ -636,80 +627,73 @@ pub(super) fn preview_paste_easy_connect_code(
     tab.dialog_field_changed(DraftField::Code, payload, input, window, cx);
 }
 
-/// "Computers this machine connects to": its head with how many are connected, and the tiles with
-/// Add a computer last. This computer's own icon is behind the page's This computer row.
+/// The saved computers, a row each, and Connect a computer: the list of Your devices where the app
+/// draws none (your_devices.rs `whole_page`).
 pub(super) fn machines_section(
     tab: &mut RemoteTab,
     t: &RemoteTokens,
-    window: &Window,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
-    // The Remote pane shares the viewport with the sidebar. Leave room for the
-    // name, status, update, removal and visibility controls on every saved tile.
-    let per_row = if window.viewport_size().width < px(1320.) {
-        1
-    } else {
-        2
-    };
     let machines = tab.remote_machines(cx);
-    // An edited machine that went away closes its dialog.
-    if let Some(dialog) = tab.machine_dialog.as_ref()
-        && let Some(id) = dialog.machine_id.as_deref()
-        && !machines
+    let mut rows = vec![this_computer_row(tab, t, cx)];
+    rows.extend(
+        machines
             .iter()
-            .any(|machine| machine.get("id").and_then(Value::as_str) == Some(id))
-    {
-        tab.machine_dialog = None;
-    }
-    let mut tiles: Vec<AnyElement> = machines
-        .iter()
-        .map(|machine| machine_tile(tab, t, machine, cx))
-        .collect();
-    tiles.push(add_tile(t, cx));
-    let mut rows = Vec::new();
-    let mut tiles = tiles.into_iter().peekable();
-    while tiles.peek().is_some() {
-        let mut row = h_flex().w_full().gap(px(8.0)).items_stretch();
-        let mut count = 0;
-        for tile in tiles.by_ref().take(per_row) {
-            row = row.child(
-                div()
-                    .flex_1()
-                    .flex_basis(px(0.0))
-                    .min_w_0()
-                    .flex()
-                    .child(tile),
-            );
-            count += 1;
-        }
-        for _ in count..per_row {
-            row = row.child(div().flex_1().flex_basis(px(0.0)).min_w_0());
-        }
-        rows.push(row);
-    }
-    let (connected, saved) = tab.connected_machine_count(cx);
-    let line = if saved == 0 {
-        "None yet. Add one over SSH or with its code.".to_string()
-    } else {
-        format!("{connected} of {saved} connected")
-    };
-    // The cards are the user's pick (CDXC:RemotePairing 2026-09-03 above); no frame around them.
-    v_flex()
-        .id("remote-machines")
-        .w_full()
-        .min_w_0()
-        .gap(px(12.0))
-        .child(settings_section_heading(
+            .filter_map(|machine| machine_row(tab, t, machine, cx)),
+    );
+    let connect = |id: &'static str,
+                   label: &'static str,
+                   icon,
+                   main,
+                   device: &'static str,
+                   cx: &mut Context<RemoteTab>| {
+        settings_button_sized(
             &t.p,
-            "Computers this machine connects to",
-            Some(line.into()),
+            id,
+            label,
+            Some(icon),
+            if main {
+                ButtonVariant::Default
+            } else {
+                ButtonVariant::Outline
+            },
+            ButtonSize::Sm,
+            false,
             None,
+            move |tab: &mut RemoteTab, _window, cx| tab.open_connect_device(device, cx),
+            cx,
+        )
+    };
+    let actions = h_flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .child(connect(
+            "remote-connect-phone",
+            "Connect a phone",
+            ICON_QRCODE,
+            true,
+            "phone",
+            cx,
         ))
-        .child(v_flex().w_full().min_w_0().gap(px(8.0)).children(rows))
-        .into_any_element()
+        .child(connect(
+            "remote-connect-computer",
+            "Connect a computer",
+            ICON_DEVICE_DESKTOP,
+            false,
+            "computer",
+            cx,
+        ));
+    devices_section(
+        t,
+        "Your computers",
+        None,
+        Some(actions.into_any_element()),
+        rows,
+    )
+    .unwrap_or_else(|| div().into_any_element())
 }
 
-/// The 32px tile a machine tile's icon sits in.
+/// The 32px tile a computer's icon sits in.
 pub(super) fn tile_frame(t: &RemoteTokens) -> gpui::Div {
     div()
         .flex_shrink_0()
@@ -723,55 +707,7 @@ pub(super) fn tile_frame(t: &RemoteTokens) -> gpui::Div {
         .bg(hsla(t.card(0.58)))
 }
 
-/// The 32px icon tile of a machine tile.
-pub(super) fn tile_icon(t: &RemoteTokens, path: &'static str) -> AnyElement {
-    tile_frame(t)
-        .child(settings_icon(
-            path,
-            18.0,
-            css_mix(t.muted, 0.70, t.foreground),
-        ))
-        .into_any_element()
-}
-
-fn tile_text(t: &RemoteTokens, title: String, detail_text: String) -> AnyElement {
-    tile_text_with_dot(t, title, detail_text, false)
-}
-
-/// [`tile_text`] whose one line leads with a red dot: a failing machine's short status.
-fn tile_text_with_dot(
-    t: &RemoteTokens,
-    title: String,
-    detail_text: String,
-    dot: bool,
-) -> AnyElement {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap(px(2.0))
-        .child(
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(hsla(t.foreground))
-                .child(title),
-        )
-        .child(
-            h_flex()
-                .min_w_0()
-                .gap(px(6.0))
-                .items_center()
-                .when(dot, |line| line.child(status_dot(t)))
-                .child(detail(t, detail_text, false)),
-        )
-        .into_any_element()
-}
-
-/// The 7px red dot of a failing machine, in its tile and at the head of its status panel.
+/// The 7px red dot at the head of a failing computer's status panel.
 fn status_dot(t: &RemoteTokens) -> AnyElement {
     div()
         .flex_shrink_0()
@@ -781,187 +717,100 @@ fn status_dot(t: &RemoteTokens) -> AnyElement {
         .into_any_element()
 }
 
-fn add_tile(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+/// A row that opens its computer's window.
+#[allow(clippy::too_many_arguments)]
+fn computer_row(
+    tab: &RemoteTab,
+    t: &RemoteTokens,
+    id: String,
+    name: String,
+    dot: Option<gpui::Rgba>,
+    line: String,
+    buttons: AnyElement,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
     let hover = t.card(0.58);
-    h_flex()
-        .id("remote-add-machine-tile")
-        .w_full()
-        .min_w_0()
-        .min_h(px(60.0))
-        .px(px(12.0))
-        .py(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(MODAL_RADIUS_SECTION))
-        .border_1()
-        .border_dashed()
-        .border_color(hsla(t.edge(0.92)))
-        .bg(hsla(t.card(0.38)))
+    let glyph = tab
+        .computer_glyph(&id, cx)
+        .element(18.0, 1.0, hsla(css_mix(t.muted, 0.70, t.foreground)))
+        .into_any_element();
+    device_row(t, glyph, row_name(t, name), dot, line, buttons)
+        .id(SharedString::from(format!("remote-machine-{id}")))
         .cursor_pointer()
-        .hover(move |this| this.bg(hsla(hover)))
-        // Add a computer opens the Connect a computer window, SSH details one link away in it
-        // (CDXC:RemotePairing 2026-11-14 in connect_device_modal/computer_way.rs).
-        .on_click(cx.listener(|tab, _: &ClickEvent, _window, cx| {
-            tab.open_connect_device("computer", cx);
+        .hover(move |row| row.bg(hsla(hover)))
+        .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
+            tab.open_computer(&id, window, cx);
         }))
-        .child(tile_icon(t, icon::PLUS))
-        .child(tile_text(
-            t,
-            "Add a computer".to_string(),
-            "With a code or SSH details".to_string(),
-        ))
         .into_any_element()
 }
 
-fn machine_tile(
+fn this_computer_row(tab: &RemoteTab, t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    let id = ghostex_gx_core::LOCAL_MACHINE_ID.to_owned();
+    let name = super::current_machine::computer_name(tab);
+    let line = "This computer".to_owned();
+    computer_row(tab, t, id, name, None, line, div().into_any_element(), cx)
+}
+
+/// A saved computer's row; none for a saved entry that is this computer.
+fn machine_row(
     tab: &RemoteTab,
     t: &RemoteTokens,
     machine: &Value,
     cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let id = machine
-        .get("id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let name = machine
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let visible = machine.get("disabled").and_then(Value::as_bool) != Some(true);
-    let status = machine_tile_status(
-        tab.connect_states.get(&id).map(String::as_str),
-        tab.this_computer.contains(&id),
-    );
-    let hover = t.card(0.58);
-    let open_machine = machine.clone();
-    let switch_id = id.clone();
-    let forget = id.clone();
-    let menu = format!("saved-{id}");
-    let editable = !tab.this_computer.contains(&id) && id != ghostex_gx_core::LOCAL_MACHINE_ID;
-    let on = machine.get("agentAccess").and_then(Value::as_bool) != Some(false);
-    let row = h_flex()
-        .id(SharedString::from(format!("remote-machine-tile-{id}")))
-        .w_full()
-        .min_w_0()
-        .min_h(px(60.0))
-        .pr(px(10.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(MODAL_RADIUS_SECTION))
-        .border_1()
-        .border_color(hsla(t.edge(0.92)))
-        .bg(hsla(t.card(0.38)))
-        .hover(move |this| this.bg(hsla(hover)))
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("remote-machine-open-{id}")))
-                .flex_1()
-                .min_w_0()
-                .pl(px(12.0))
-                .py(px(10.0))
-                .gap(px(10.0))
-                .items_center()
-                .cursor_pointer()
-                .when(!visible, |this| this.opacity(0.55))
-                .on_click(cx.listener(move |tab, _: &ClickEvent, window, cx| {
-                    tab.open_machine_dialog(Some(&open_machine), window, cx);
-                }))
-                // Its icon and letters as last read on that computer, else its system's logo
-                // (gx-core computer_icons.rs).
-                .child(tile_frame(t).child(tab.computer_glyph(&id, cx).element(
-                    18.0,
-                    1.0,
-                    hsla(css_mix(t.muted, 0.70, t.foreground)),
-                )))
-                .child(tile_text_with_dot(
-                    t,
-                    if editable && !on {
-                        format!("{name} · Agents off")
-                    } else {
-                        name
-                    },
-                    // A failing machine's short status, or that it is this computer, comes first;
-                    // then a connected machine's Ghostex version (and its update) stands in for
-                    // the SSH target. The reason is in the machine's sheet, never in the tile.
-                    // Broadcast mode masks the SSH target (its host and user are registered values).
-                    crate::app::screenshot_mode::masked_string(
-                        status
-                            .as_ref()
-                            .map(|status| status.text.to_string())
-                            .or_else(|| super::app_update::tile_update_line(tab, &id))
-                            .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
-                    ),
-                    status.as_ref().is_some_and(|status| status.failed),
-                )),
-        )
-        .children(super::app_update::tile_update_button(tab, t, &id, cx))
-        .when(editable, |tile| {
-            tile.child(super::computer_menu::trigger(t, menu.clone(), false, cx))
-        })
-        .child(
-            div()
-                .id(SharedString::from(format!("remote-machine-switch-{id}")))
-                .flex_shrink_0()
-                .cursor_pointer()
-                .on_click(cx.listener(move |tab, _: &ClickEvent, _window, cx| {
-                    cx.stop_propagation();
-                    tab.set_machine_visible(&switch_id, !visible, cx);
-                }))
-                .child(small_switch(&t.p, visible)),
-        )
-        .into_any_element();
-    if !editable || tab.computer_menu.as_ref() != Some(&menu) {
-        return row;
+) -> Option<AnyElement> {
+    let text = |key: &str| machine[key].as_str().unwrap_or_default().to_owned();
+    let (id, name) = (text("id"), text("name"));
+    if tab.this_computer.contains(&id) {
+        return None;
     }
-    let remove = settings_button_sized(
-        &t.p,
-        SharedString::from(format!("remote-remove-{id}")),
-        "Remove",
-        Some(icon::TRASH),
-        ButtonVariant::Outline,
-        ButtonSize::Sm,
-        false,
-        None,
-        move |tab: &mut RemoteTab, _, cx| {
-            tab.computer_menu = None;
-            tab.remove_machine(forget.clone(), cx);
-        },
-        cx,
-    );
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .child(row)
-        .child(super::computer_menu::actions(
+    let state = tab.connect_states.get(&id).map(String::as_str);
+    let status = machine_tile_status(state, false);
+    let connected = state == Some("connected");
+    let failed = status.as_ref().is_some_and(|status| status.failed);
+    // A failing computer's short status, or a connected one's version with its update, stands in for
+    // its address, which Broadcast mode masks. The reason is in its window.
+    let mut line = crate::app::screenshot_mode::masked_string(
+        status
+            .map(|status| status.text.to_string())
+            .or_else(|| super::app_update::tile_update_line(tab, &id))
+            .unwrap_or_else(|| format_remote_machine_ssh_target(machine)),
+    )
+    .to_string();
+    if machine["agentAccess"] == false {
+        line += " · Agents off";
+    }
+    if machine["disabled"] == true {
+        line += " · hidden from the sidebar";
+    }
+    let dot = if failed {
+        Some(t.p.destructive)
+    } else {
+        connected.then_some(t.success)
+    };
+    let update = super::app_update::tile_update_button(tab, t, &id, cx);
+    let connect_id = id.clone();
+    let buttons = match update {
+        Some(update) => update,
+        None if connected => div().into_any_element(),
+        None => row_button(
             t,
-            &menu,
-            on,
-            remove,
-            move |tab, enabled, cx| {
-                let mut machines = tab.remote_machines(cx);
-                if let Some(machine) = machines
-                    .iter_mut()
-                    .find(|m| m["id"].as_str() == Some(id.as_str()))
-                {
-                    machine["agentAccess"] = json!(enabled);
-                    tab.save_remote_machines(
-                        normalize_remote_machines(&Value::Array(machines)),
-                        cx,
-                    );
-                }
+            SharedString::from(format!("remote-machine-connect-{id}")),
+            if failed { "Reconnect" } else { "Connect" },
+            false,
+            false,
+            None,
+            move |tab: &mut RemoteTab, _window, cx| {
+                cx.stop_propagation();
+                tab.post(
+                    json!({ "remoteMachineId": connect_id, "type": "reconnectRemoteMachine" }),
+                    cx,
+                );
             },
             cx,
-        ))
-        .into_any_element()
+        ),
+    };
+    Some(computer_row(tab, t, id, name, dot, line, buttons, cx))
 }
-
-// ---- the dialog ------------------------------------------------------------------------------------
-
-pub(super) use dialog_view::machine_dialog;
-
-mod dialog_view;
 
 /// The first thing in a failing machine's sheet: what failed, why in a sentence, and the fixes.
 ///

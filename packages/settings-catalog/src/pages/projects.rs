@@ -4,7 +4,12 @@ pub(crate) fn page() -> Page {
     Page {
         id: "projects",
         title: "Projects",
-        sections: vec![project_settings(), cloud_box(), every_project()],
+        sections: vec![
+            project_settings(),
+            cloud_box(),
+            project_flags(),
+            every_project(),
+        ],
     }
 }
 
@@ -34,6 +39,16 @@ pub(crate) fn cloud_box() -> Section {
             row("projectCloudBoxSnapshots", "Snapshots", "A saved box of this project. New boxes start as a copy of the one in use, so nothing has to be installed again."),
             row("projectCloudBoxSecrets", "Files and keys it gets", "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot."),
         ],
+    )
+}
+
+/// The Power User Flags of a project's page. No settings key: gxserver keeps it, and only the user's
+/// own click in the app turns it on (server/src/agents/lead_links/project_switch.rs).
+pub(crate) fn project_flags() -> Section {
+    section(
+        "projectPowerUserFlags",
+        "Power User Flags",
+        vec![row("projectLeads", "Enable leads for this project", "Any chat in this project and its worktrees may start leads, without you asking for it in each chat. Off at first, because leads use far more tokens than coordinators.")],
     )
 }
 

@@ -199,6 +199,7 @@ pub(crate) fn with_launch_notes_for_workspace(
         &paths,
         !coordinator && super::marked_handovers_enabled(&paths),
         super::NoteRole::of_launch(coordinator),
+        super::own_terminal::launch_skips_asking(&family, command),
         workspace_instructions.as_deref(),
     ) else {
         return command.to_string();
@@ -210,12 +211,15 @@ pub(crate) fn with_launch_notes_for_workspace(
         } else {
             format!("workspace-{safe_id}.md")
         };
-        paths.root_dir.join("agent-note").join(filename)
+        paths
+            .root_dir
+            .join("agent-note")
+            .join(note_file_name(&filename, &text))
     } else if coordinator && text != MARKED_HANDOVERS_NOTE {
         paths
             .root_dir
             .join("agent-note")
-            .join("coordinator-note.md")
+            .join(note_file_name("coordinator-note.md", &text))
     } else {
         note_file_path(&paths, &text)
     };
@@ -233,6 +237,7 @@ pub(crate) fn acp_launch_note(
     family: &str,
     coordinator: bool,
     thread_marked_handovers: bool,
+    level: Option<crate::acp::AcpApprovalLevel>,
     workspace: Option<&WorkspaceNoteContext>,
 ) -> (Option<String>, Option<String>) {
     if cfg!(test) {
@@ -260,6 +265,7 @@ pub(crate) fn acp_launch_note(
             &paths,
             !coordinator && super::marked_handovers_enabled(&paths),
             super::NoteRole::of_launch(coordinator),
+            level == Some(crate::acp::AcpApprovalLevel::FullAccess),
             workspace_instructions.as_deref(),
         )
     };
@@ -276,12 +282,15 @@ pub(crate) fn acp_launch_note(
             } else {
                 format!("workspace-{safe_id}.md")
             };
-            paths.root_dir.join("agent-note").join(filename)
+            paths
+                .root_dir
+                .join("agent-note")
+                .join(note_file_name(&filename, &text))
         } else if coordinator && text != MARKED_HANDOVERS_NOTE {
             paths
                 .root_dir
                 .join("agent-note")
-                .join("coordinator-note.md")
+                .join(note_file_name("coordinator-note.md", &text))
         } else {
             note_file_path(&paths, &text)
         };
@@ -391,7 +400,24 @@ fn note_file_path(paths: &GxserverPaths, text: &str) -> std::path::PathBuf {
     if text == MARKED_HANDOVERS_NOTE {
         paths.root_dir.join("marked-handovers").join("note.md")
     } else {
-        paths.root_dir.join("agent-note").join("note.md")
+        paths
+            .root_dir
+            .join("agent-note")
+            .join(note_file_name("note.md", text))
+    }
+}
+
+/// What the name of a note file starts with when it holds the note of a chat that may not start a
+/// command in a terminal ([`super::BACKGROUND_PROCESSES_NOTE`]).
+pub(crate) const BACKGROUND_NOTE_PREFIX: &str = "background-";
+
+/// `name`, or its own name for the other of the two lasting-process notes: chats on different
+/// permission levels run at the same time, and their agents read these files as they start.
+fn note_file_name(name: &str, text: &str) -> String {
+    if text.contains(super::BACKGROUND_PROCESSES_NOTE) {
+        format!("{BACKGROUND_NOTE_PREFIX}{name}")
+    } else {
+        name.to_string()
     }
 }
 

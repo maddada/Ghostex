@@ -532,7 +532,7 @@ async fn route_http_unboxed(
             return crate::connected_computers::peer_refusal(
                 "agentAccessOff",
                 format!(
-                    "{this} has Agent access for this computer turned off. Turn on Agent access for {name} in {this}'s Settings > Devices > Saved computers."
+                    "{this} has Agent access for this computer turned off. In {this}'s Settings > Devices, click {name} and turn on Agents can use it."
                 ),
                 request_id,
             );
@@ -814,6 +814,12 @@ async fn route_http_unboxed(
         &mut body_json,
     );
     crate::coordinators::mark_relayed_rename_authority(
+        &caller,
+        &endpoint.path,
+        &parts.headers,
+        &mut body_json,
+    );
+    crate::coordinators::main_import_confirm::mark_relayed_import_authority(
         &caller,
         &endpoint.path,
         &parts.headers,

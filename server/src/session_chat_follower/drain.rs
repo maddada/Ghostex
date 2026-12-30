@@ -256,9 +256,14 @@ pub(crate) fn follower_drain_once(
                 }
             }
         }
-        let Ok(tail) =
-            read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
-        else {
+        let Ok(tail) = read_pi_session_chat_transcript_tail_file_with_pictures(
+            agent,
+            file_path,
+            limit,
+            false,
+            None,
+            DecodePictures::Save,
+        ) else {
             return FollowerDrainOutcome::Missing;
         };
         state.pi_leaf_id = tail.newest_tree_row_id.clone();
@@ -425,16 +430,16 @@ fn try_read_pi_incremental_entries(
     file.seek(SeekFrom::Start(start_offset)).ok()?;
     let mut reader = BufReader::new(file);
     let (decode_entry, decode_lifecycle): (
-        fn(&Map<String, Value>, &str) -> Vec<SessionChatMessage>,
+        fn(&Map<String, Value>, &str, DecodePictures) -> Vec<SessionChatMessage>,
         fn(&Map<String, Value>, &str) -> Option<SessionChatTurnLifecycle>,
     ) = if agent == SessionChatTranscriptAgent::CommandCode {
         (
-            crate::session_chat_decode_commandcode::decode_commandcode_transcript_entry_record,
+            crate::session_chat_decode_commandcode::decode_commandcode_transcript_entry_record_with_pictures,
             crate::session_chat_decode_commandcode::decode_commandcode_turn_lifecycle_record,
         )
     } else {
         (
-            crate::session_chat_decode_pi::decode_pi_transcript_entry_record,
+            crate::session_chat_decode_pi::decode_pi_transcript_entry_record_with_pictures,
             crate::session_chat_decode_pi::decode_pi_turn_lifecycle_record,
         )
     };
@@ -481,7 +486,7 @@ fn try_read_pi_incremental_entries(
         if let Some(next) = decode_lifecycle(&record, &fallback_id) {
             lifecycle = Some(next);
         }
-        for mut message in decode_entry(&record, &fallback_id) {
+        for mut message in decode_entry(&record, &fallback_id, DecodePictures::Save) {
             message.byte_offset = Some(line_offset);
             messages.push(message);
         }

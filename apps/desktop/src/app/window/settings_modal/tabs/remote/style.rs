@@ -356,6 +356,7 @@ pub(super) fn compact_button<V: 'static>(
 ) -> AnyElement {
     let id: SharedString = id.into();
     let label: SharedString = label.into();
+    let label: SharedString = ghostex_i18n::tr(&label).to_owned().into();
     let fills = look_colors(p, look);
     let text = color.unwrap_or_else(|| look_text(p, look));
     let side = if height <= 24.0 { 10.0 } else { 12.0 };
@@ -616,7 +617,7 @@ pub(super) fn dialog_switch_row(
     label: &'static str,
     info: &'static str,
     value: bool,
-    toggle: impl Fn(&mut RemoteTab) + 'static,
+    toggle: impl Fn(&mut RemoteTab, &mut Context<RemoteTab>) + 'static,
     cx: &mut Context<RemoteTab>,
 ) -> AnyElement {
     let p = t.p.nested_dialog();
@@ -632,7 +633,7 @@ pub(super) fn dialog_switch_row(
             false,
             RowToggle {
                 press: bind_press(cx, move |tab, _window, cx| {
-                    toggle(tab);
+                    toggle(tab, cx);
                     cx.notify();
                 }),
                 switch: Some(RowSwitchA11y {

@@ -166,6 +166,7 @@ pub(super) async fn route_sessions_http(
                 crate::gbots::refuse_bot_project_create(&target, params)?;
                 let created_session = repository.create_session(params, false)?;
                 let session = apply_created_session_identity(repository, &created_session, params)?;
+                let session = crate::agents::own_terminal::note_opener(repository, &caller, session)?;
                 let project_id = value_text(&session, "projectId")?;
                 let session_id = value_text(&session, "sessionId")?;
                 if let Some(closed) = params.get("restoredFromSessionId").and_then(Value::as_str) {
@@ -1447,6 +1448,18 @@ pub(super) async fn route_sessions_http(
                         }
                     }
                     Ok(output.result)
+                },
+            ).await
+        }
+        crate::agents::lead_links::PROJECT_LEADS_ENDPOINT => {
+            let caller = caller.clone();
+            handle_domain_http(
+                state.clone(),
+                endpoint.path,
+                request_id,
+                body_json,
+                move |_, db, params, _| {
+                    crate::agents::lead_links::handle_project_leads_endpoint(&caller, db, params)
                 },
             ).await
         }

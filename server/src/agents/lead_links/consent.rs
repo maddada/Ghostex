@@ -6,6 +6,9 @@
 //!   invokes the `*Lead` Boost or asks for `ghostex lead` (or `use ghostex leads command`).
 //! - When `*Lead` activates on a chat without a custom standing role, attach a concise hands-on
 //!   Lead role note so lead discipline and worker tracking survive `/compact`.
+//!
+//! CDXC:LeadLinks 2026-12-29 DECISION in project_switch.rs: the one exception is a project the user
+//! enabled leads for in its settings; its chats need no word of their own.
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -21,7 +24,7 @@ const LEAD_ENABLED_METADATA_KEY: &str = "leadEnabledSessions.v1";
 
 pub const DEFAULT_LEAD_STANDING_ROLE: &str = "Hands-on Lead: keep discussing, designing, and editing directly with the user here, and delegate parallel or cross-harness subtasks via `ghostex lead start|link|status|unlink|stop` (`ghostex lead guide`). Stay a regular chat (never promote to Coordinator). Run `ghostex lead status` after compaction to recall open workers.";
 
-pub const LEAD_CONSENT_REFUSAL: &str = "Lead mode is locked on this chat until the user uses the Lead Boost (*Lead) or explicitly asks for 'ghostex lead' (or 'use ghostex leads command'). Do not link sessions unasked.";
+pub const LEAD_CONSENT_REFUSAL: &str = "Lead mode is locked on this chat until the user uses the Lead Boost (*Lead) or explicitly asks for 'ghostex lead' (or 'use ghostex leads command'), or enables leads for this project in its settings. Do not link sessions unasked.";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +186,7 @@ pub fn clear_auto_lead_standing_role(db: &Connection, key: &SessionKey) {
 /// Checks whether an agent session (`lead`) is allowed to create/attach lead links.
 /// Permitted when:
 /// - the user granted Lead consent on `lead` (`*Lead` Boost or `"ghostex lead"` / `"use ghostex leads command"`),
+/// - the user enabled leads for its project in Settings (project_switch.rs),
 /// - `lead` already leads at least one local or remote session, or
 /// - `lead` is itself a linked worker (preserving 2-level sub-leads).
 pub fn lead_consent_refusal(
@@ -190,6 +194,7 @@ pub fn lead_consent_refusal(
     lead: &SessionKey,
 ) -> Result<Option<&'static str>, DomainStateError> {
     if is_lead_enabled(db, lead)
+        || super::project_allows_leads(db, &lead.0)?
         || super::has_links_of_lead(db, &lead.0, &lead.1)?
         || super::has_remote_links_of_lead(db, &lead.0, &lead.1)
         || super::read_lead_link(db, &lead.0, &lead.1)?.is_some()
