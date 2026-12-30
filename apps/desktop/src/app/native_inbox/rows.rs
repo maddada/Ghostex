@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use ghostex_gx_chat_core::extras::inbox_review::merges;
+use ghostex_gx_chat_core::extras::row_asks::{Asks, asks};
 use ghostex_gx_core::{InboxProject, InboxStepId};
 use ghostex_gx_protocol::suggestion_types;
 use gpui::prelude::FluentBuilder as _;
@@ -683,8 +684,8 @@ impl InboxPage {
             return buttons;
         }
         match answers.map(Vec::as_slice) {
-            // Few enough to stand on the row: Done.
-            Some(few @ [_]) => {
+            // Few enough to stand on the row: Done, and Merge with Not yet, as in the chat's Inbox.
+            Some(few) if few.len() == 1 || few.len() == 2 && asks(row) == Some(Asks::Merge) => {
                 for (index, answer) in few.iter().enumerate() {
                     let (session, row) = (session.clone(), row.clone());
                     let (label, command) =
