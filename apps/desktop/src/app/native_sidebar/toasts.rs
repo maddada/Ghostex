@@ -3,11 +3,12 @@
 //! list never jumps when a toast appears or leaves.
 //!
 //! CDXC:AppModal 2026-12-30 DECISION:
-//! User picked "A. Floating inset card" (Q3861) and "B. Always put Undo on a bottom row" (Q3864):
-//! sidebar toasts float 8px above the bottom items, inset by the sidebar's 10px side margins (so
-//! cards align with the account usage strip and bottom notice cards while the × close button hangs
-//! over its corner inside the margin), and put Undo on a bottom row inside the card so titles keep
-//! full sidebar width at every width.
+//! User picked "A. Floating inset card" (Q3861) and refined on review (Q3951: "they have bit too
+//! much hegiht", hide description until clicked to expand, Undo as an icon button below the green
+//! dot): sidebar toasts float 8px above the bottom items, inset by the sidebar's 10px side margins
+//! (so cards align with the account usage strip and bottom notice cards while the × close button
+//! hangs over its corner inside the margin), using compact vertical padding, click-to-expand
+//! descriptions, and an Undo icon button beneath the status dot so titles keep full sidebar width.
 
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div, px,
@@ -30,7 +31,7 @@ impl GhostexGpuiApp {
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
         let toasts = self.native_sidebar_toast_view().map(|view| {
-            view.read(cx).set_action_below(true);
+            view.read(cx).set_compact_sidebar(true);
             // The × overhangs the card's corner by `GPUI_APP_TOAST_CLOSE_OUTSET` on one side; pull
             // that side's outer padding back by the outset so the card itself stays flush with the
             // sidebar's 10px side insets on both edges.
@@ -60,7 +61,7 @@ impl GhostexGpuiApp {
         let stack = v_flex()
             .w_full()
             .pb(px(8.0 * scale))
-            .gap(px(6.0 * scale))
+            .gap(px(5.0 * scale))
             .children(toasts)
             .children(pending);
         Some(

@@ -1,7 +1,7 @@
 //! Where the toast stacks sit in the window.
 //!
 //! CDXC:AppModal 2026-12-30 DECISION:
-//! User: "i want that when we have a toast that has to do with the sidebar then we show it above the stuff that's already in the bottom of the sidebar basically", and on the Live page (Q3861 A, Q3862 A, Q3863 all 4, Q3864 B, Q3865 A) picked: sidebar toasts (including chat-row Undo for Park, Pin, Snooze, Close and Move, plus computer status/reconnects, Spaces/settings sync, clone/new-chat start errors, and account/agent-install/server notices) float as inset cards 8px above the bottom items of the sidebar without shifting the list (`native_sidebar/toasts.rs`), always placing Undo on a bottom row inside the card so titles keep full sidebar width; while the sidebar is hidden (and not revealed as a floating panel), they float 12px right of the bottom of the rail (`BesideSidebar`, matching shared Live page notices) with standard inline Undo and move back inside the sidebar when revealed. Supersedes the 2026-12-22 / 2026-12-24 placement that anchored sidebar chat-row Undo outside the sidebar at its row's height.
+//! User: "i want that when we have a toast that has to do with the sidebar then we show it above the stuff that's already in the bottom of the sidebar basically", and on the Live page (Q3861 A, Q3862 A, Q3863 all 4, Q3865 A) plus review feedback (Q3951: "they have bit too much hegiht", "for top one we should hide the description until i click on the toast to expand it", "for 2nd one i don't like undo there at the bottom let's move it to be just icon button below the green dot there") picked: sidebar toasts (including chat-row Undo for Park, Pin, Snooze, Close and Move, plus computer status/reconnects, Spaces/settings sync, clone/new-chat start errors, and account/agent-install/server notices) float as compact inset cards 8px above the bottom items of the sidebar without shifting the list (`native_sidebar/toasts.rs`), hide their description until clicked to expand, and render Undo as a compact icon button directly below the status dot (superseding the earlier bottom-row Undo pick Q3864 B); while the sidebar is hidden (and not revealed as a floating panel), they float 12px right of the bottom of the rail (`BesideSidebar`, matching shared Live page notices) with standard inline Undo and move back inside the sidebar when revealed. Supersedes the 2026-12-22 / 2026-12-24 placement that anchored sidebar chat-row Undo outside the sidebar at its row's height.
 //!
 //! CDXC:AppModal 2026-12-22 DECISION:
 //! User: "i don't like the toasts appearing top side of the window now.. let's please make them appear somewhere better", and on the toast options page they picked "Next to the cause" (Q2221). Toasts draw inside the main window on every platform. Every non-sidebar toast (the Inbox's Undo, a long paste's Keep inline, finished and failed work, progress) sits just above the controls of the chat it came from or the focused chat (its Inbox bar or chat box), centred on them; with no chat on screen the stack sits at the bottom centre, 47px up. Supersedes the 2026-12-08 decision that drew toasts in a window of their own on macOS and Windows (the Linux in-window stack is now everyone's) and the 2026-12-21 Undo stack under the header (#1974).
@@ -584,7 +584,7 @@ impl ToastPlacement {
             let width = beside_width(area, edge, wanted);
             let view = beside.view;
             // Beside the collapsed rail the card has full toast width, so Undo stays inline.
-            view.read(cx).set_action_below(false);
+            view.read(cx).set_compact_sidebar(false);
             let (mut stack, mut size) = Self::laid_out(view.clone(), width, window, cx);
             let mut origin = beside_origin(area, edge, size, card_shift);
             // Never over the chat's own toasts.
@@ -875,7 +875,8 @@ impl GpuiAppToastWindow {
                 hovered_switch_button: None,
                 above: Default::default(),
                 over_settings: false,
-                action_below: Default::default(),
+                compact_sidebar: Default::default(),
+                expanded_toast_ids: Default::default(),
             }));
         }
         cx.notify();

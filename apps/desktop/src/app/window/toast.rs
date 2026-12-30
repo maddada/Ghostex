@@ -15,8 +15,9 @@ pub(crate) use card::{
     standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
-    behind_divider, below_divider, one_line, toast_detail_line, toast_dot, toast_row,
-    toast_surface, toast_title_line, toast_word,
+    behind_divider, one_line, sidebar_toast_expand_button, sidebar_toast_left_column,
+    sidebar_toast_row, toast_detail_line, toast_dot, toast_row, toast_surface,
+    toast_surface_compact, toast_title_line, toast_undo_icon_button, toast_word,
 };
 
 pub(crate) use placement::{BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker};
@@ -719,9 +720,12 @@ pub(crate) struct GpuiAppToastWindow {
     above: std::cell::Cell<Option<gpui::EntityId>>,
     /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
     over_settings: bool,
-    /// Put action words (Undo) on a bottom row inside the card instead of beside the text, giving
-    /// titles full width inside the sidebar (CDXC:AppModal 2026-12-30 DECISION, Q3864 B).
-    action_below: std::cell::Cell<bool>,
+    /// Compact sidebar presentation: tighter padding, description hidden until clicked to expand,
+    /// and Undo rendered as an icon button directly below the status dot (CDXC:AppModal 2026-12-30
+    /// DECISION).
+    compact_sidebar: std::cell::Cell<bool>,
+    /// Sidebar toast ids currently expanded by click to reveal their hidden description.
+    expanded_toast_ids: std::collections::HashSet<String>,
 }
 
 impl GpuiAppToastWindow {
@@ -735,6 +739,8 @@ impl GpuiAppToastWindow {
         }) {
             self.hovered_toast_id = None;
         }
+        self.expanded_toast_ids
+            .retain(|id| self.toasts.iter().any(|toast| toast.id == *id));
         if !self
             .toasts
             .iter()
@@ -792,13 +798,61 @@ impl GpuiAppToastWindow {
         }
     }
 
-    /// Draws a toast's action (such as Undo) on a bottom row inside the card when `below` is true,
-    /// used inside the sidebar so titles keep the full card width.
-    pub(crate) fn set_action_below(&self, below: bool) {
-        self.action_below.set(below);
+    /// Uses compact sidebar toast styling (tighter height, description hidden until clicked, Undo
+    /// icon button below the status dot) when `compact` is true.
+    pub(crate) fn set_compact_sidebar(&self, compact: bool) {
+        self.compact_sidebar.set(compact);
     }
 
-    /// The Undo button's clickable word for a chat or sidebar Undo toast (`GpuiChatUndoToast`).
+    fn toggle_expanded_toast(&mut self, toast_id: &str, cx: &mut gpui::Context<Self>) {
+        if !self.expanded_toast_ids.remove(toast_id) {
+            self.expanded_toast_ids.insert(toast_id.to_string());
+        }
+        cx.notify();
+    }
+
+    /// Compact Undo icon button rendered directly below the status dot inside sidebar toasts.
+    fn render_chat_undo_icon(
+        &self,
+        toast_id: String,
+        undo: GpuiChatUndoToast,
+        colors: &GpuiAppToastColors,
+        light: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let app = self.app.clone();
+        let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
+        let tip = label.clone();
+        let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
+        toast_undo_icon_button(gpui::SharedString::from(id), colors, light)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .tooltip(move |window, cx| {
+                crate::app::screenshot_mode::tooltip(tip.clone()).build(window, cx)
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .on_click(cx.listener(move |_this, _event, _window, cx| {
+                cx.stop_propagation();
+                let app = app.clone();
+                let undo = undo.clone();
+                let toast_id = toast_id.clone();
+                cx.defer(move |cx| {
+                    undo.run(cx);
+                    let _ = app.update(cx, |app, cx| {
+                        app.remove_gpui_app_toast(&toast_id, cx);
+                    });
+                });
+            }))
+            .into_any_element()
+    }
+
+    /// The Undo button's clickable word for a chat or collapsed-rail Undo toast (`GpuiChatUndoToast`).
     fn render_chat_undo_word(
         &self,
         toast_id: String,
@@ -1033,12 +1087,10 @@ impl Render for GpuiAppToastWindow {
                 } else {
                     dot.into_any_element()
                 };
-                // Beside an inline button they get one line each, ending in …, until the toast is
-                // hovered. Inside the sidebar, Undo sits on a bottom row (`action_below`), so the
-                // title and detail keep full card width and wrap normally.
-                let action_below = self.action_below.get();
-                let has_inline_button =
-                    !action_below && matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
+                let compact_sidebar = self.compact_sidebar.get();
+                let expanded = compact_sidebar && self.expanded_toast_ids.contains(&toast.id);
+                let has_inline_button = !compact_sidebar
+                    && matches!(toast.action, Some(GpuiAppToastAction::ChatUndo(_)));
                 let line = |line: gpui::Div| match (hovered, has_inline_button) {
                     (true, _) => line,
                     (false, true) => one_line(line),
@@ -1061,53 +1113,155 @@ impl Render for GpuiAppToastWindow {
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
                         this.set_hovered_toast(&hover_toast_id, *hovered, cx);
                     }))
-                    .child(toast_surface(&colors, light, frosted).map(|card| {
-                        if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
-                            card.child(
-                                self.render_switch_request_toast_content(
-                                    toast, sr, &colors, light, cx,
-                                ),
-                            )
-                            .child(Self::render_switch_request_countdown_bar(toast, sr, light))
+                    .child(
+                        if compact_sidebar {
+                            toast_surface_compact(&colors, light, frosted)
                         } else {
-                            let undo_word = match &toast.action {
-                                Some(GpuiAppToastAction::ChatUndo(undo)) => {
-                                    Some(self.render_chat_undo_word(
-                                        toast.id.clone(),
-                                        (**undo).clone(),
+                            toast_surface(&colors, light, frosted)
+                        }
+                        .map(|card| {
+                            if let Some(GpuiAppToastAction::SwitchRequest(sr)) = &toast.action {
+                                card.child(self.render_switch_request_toast_content(
+                                    toast, sr, &colors, light, cx,
+                                ))
+                                .child(Self::render_switch_request_countdown_bar(toast, sr, light))
+                            } else if compact_sidebar {
+                                let undo_icon = match &toast.action {
+                                    Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                                        Some(self.render_chat_undo_icon(
+                                            toast.id.clone(),
+                                            (**undo).clone(),
+                                            &colors,
+                                            light,
+                                            cx,
+                                        ))
+                                    }
+                                    _ => None,
+                                };
+                                let left = sidebar_toast_left_column(indicator, undo_icon);
+                                let title_div = toast_title_line(&colors);
+                                let title = if expanded {
+                                    title_div
+                                } else {
+                                    title_div.text_ellipsis().line_clamp(2)
+                                }
+                                .child(
+                                    crate::app::screenshot_mode::masked_string(
+                                        ghostex_i18n::tr_sent(&toast.title),
+                                    ),
+                                );
+                                let expandable = description.is_some();
+                                let detail =
+                                    expanded
+                                        .then_some(description)
+                                        .flatten()
+                                        .map(|description| {
+                                            toast_detail_line(&colors)
+                                                .text_ellipsis()
+                                                .line_clamp(GPUI_APP_TOAST_MAX_LINES)
+                                                .child(description)
+                                        });
+                                let expand_button = expandable.then(|| {
+                                    let expand_id = toast.id.clone();
+                                    let label = if expanded {
+                                        ghostex_i18n::tr("Hide details").to_owned()
+                                    } else {
+                                        ghostex_i18n::tr("Show details").to_owned()
+                                    };
+                                    let tip = label.clone();
+                                    sidebar_toast_expand_button(
+                                        format!("ghostex-gpui-app-toast-expand-{}", toast.id),
+                                        expanded,
                                         &colors,
                                         light,
-                                        cx,
-                                    ))
-                                }
-                                _ => None,
-                            };
-                            let (inline_action, bottom_action) = match (undo_word, action_below) {
-                                (Some(word), true) => (None, Some(below_divider(word, &colors))),
-                                (Some(word), false) => (Some(behind_divider(word, &colors)), None),
-                                (None, _) => (None, None),
-                            };
-                            let title = line(toast_title_line(&colors)).child(
-                                crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
-                                    &toast.title,
-                                )),
-                            );
-                            let detail = description.map(|description| {
-                                let detail = toast_detail_line(&colors);
-                                let detail = if truncate_description_from_start && !hovered {
-                                    detail
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis_start()
+                                    )
+                                    .role(gpui::Role::Button)
+                                    .aria_label(label)
+                                    .aria_expanded(expanded)
+                                    .tooltip(move |window, cx| {
+                                        crate::app::screenshot_mode::tooltip(tip.clone())
+                                            .build(window, cx)
+                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(
+                                            |_this, _event: &MouseDownEvent, window, cx| {
+                                                window.prevent_default();
+                                                cx.stop_propagation();
+                                            },
+                                        ),
+                                    )
+                                    .on_click(cx.listener(move |this, _event, _window, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_expanded_toast(&expand_id, cx);
+                                    }))
+                                    .into_any_element()
+                                });
+                                let row = sidebar_toast_row(left, title, detail, expand_button);
+                                if expandable {
+                                    let expand_id = toast.id.clone();
+                                    card.child(
+                                        div()
+                                            .id(format!("ghostex-gpui-app-toast-body-{}", toast.id))
+                                            .w_full()
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    |_this, _event: &MouseDownEvent, window, cx| {
+                                                        window.prevent_default();
+                                                        cx.stop_propagation();
+                                                    },
+                                                ),
+                                            )
+                                            .on_click(cx.listener(
+                                                move |this, _event, _window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.toggle_expanded_toast(&expand_id, cx);
+                                                },
+                                            ))
+                                            .child(row),
+                                    )
                                 } else {
-                                    line(detail)
+                                    card.child(row)
+                                }
+                            } else {
+                                let inline_action = match &toast.action {
+                                    Some(GpuiAppToastAction::ChatUndo(undo)) => {
+                                        Some(behind_divider(
+                                            self.render_chat_undo_word(
+                                                toast.id.clone(),
+                                                (**undo).clone(),
+                                                &colors,
+                                                light,
+                                                cx,
+                                            ),
+                                            &colors,
+                                        ))
+                                    }
+                                    _ => None,
                                 };
-                                detail.child(description)
-                            });
-                            card.child(toast_row(indicator, title, detail, inline_action))
-                                .children(bottom_action)
-                        }
-                    }))
+                                let title = line(toast_title_line(&colors)).child(
+                                    crate::app::screenshot_mode::masked_string(
+                                        ghostex_i18n::tr_sent(&toast.title),
+                                    ),
+                                );
+                                let detail = description.map(|description| {
+                                    let detail = toast_detail_line(&colors);
+                                    let detail = if truncate_description_from_start && !hovered {
+                                        detail
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis_start()
+                                    } else {
+                                        line(detail)
+                                    };
+                                    detail.child(description)
+                                });
+                                card.child(toast_row(indicator, title, detail, inline_action))
+                            }
+                        }),
+                    )
                     .when(hovered, |toast_element| {
                         toast_element.child(self.render_close_button(toast_id, light, cx))
                     })
@@ -1289,7 +1443,8 @@ mod repeat_tests {
                 hovered_switch_button: None,
                 above: Default::default(),
                 over_settings: true,
-                action_below: Default::default(),
+                compact_sidebar: Default::default(),
+                expanded_toast_ids: Default::default(),
             })
         });
         let hovered = |over_settings: bool, cx: &mut gpui::TestAppContext| {

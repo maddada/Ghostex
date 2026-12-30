@@ -10,20 +10,49 @@ pub(crate) const TOAST_CARD_HEIGHT: f32 = 2.0
     + GPUI_APP_TOAST_CONTENT_GAP
     + GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT;
 
-/// The empty card. `frosted` over an art theme's artwork.
+/// The empty card. `frosted` over an art theme's artwork. `compact` uses tighter sidebar padding
+/// and corner radius (CDXC:AppModal 2026-12-30 DECISION).
 pub(super) fn toast_surface(colors: &GpuiAppToastColors, light: bool, frosted: bool) -> gpui::Div {
+    toast_surface_sized(colors, light, frosted, false)
+}
+
+pub(super) fn toast_surface_compact(
+    colors: &GpuiAppToastColors,
+    light: bool,
+    frosted: bool,
+) -> gpui::Div {
+    toast_surface_sized(colors, light, frosted, true)
+}
+
+fn toast_surface_sized(
+    colors: &GpuiAppToastColors,
+    light: bool,
+    frosted: bool,
+    compact: bool,
+) -> gpui::Div {
+    let radius = if compact { 9.0 } else { 10.0 };
+    let pad_x = if compact {
+        10.0
+    } else {
+        GPUI_APP_TOAST_HORIZONTAL_PADDING
+    };
+    let pad_y = if compact {
+        7.0
+    } else {
+        GPUI_APP_TOAST_VERTICAL_PADDING
+    };
     let backdrop = frosted
-        .then(|| floating_glass_backdrop(gpui::Corners::all(px(10.0)), colors.background, light))
+        .then(|| floating_glass_backdrop(gpui::Corners::all(px(radius)), colors.background, light))
         .flatten();
     div()
         .relative()
         .w_full()
         .flex()
         .flex_col()
-        .px(px(GPUI_APP_TOAST_HORIZONTAL_PADDING))
-        .py(px(GPUI_APP_TOAST_VERTICAL_PADDING))
+        .px(px(pad_x))
+        .py(px(pad_y))
         .overflow_hidden()
-        .rounded(px(10.0))
+        .rounded(px(radius))
         .border_1()
         .border_color(colors.border)
         .shadow(vec![gpui::BoxShadow {
@@ -135,19 +164,114 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
         .into_any_element()
 }
 
-/// A sidebar toast's action row below the title and detail, behind a top hairline so the text keeps
-/// the full width of the sidebar card (CDXC:AppModal 2026-12-30 DECISION, Q3864 B).
-pub(super) fn below_divider(word: impl IntoElement, colors: &GpuiAppToastColors) -> AnyElement {
+/// Compact Undo icon button placed directly below the green status dot inside a sidebar toast
+/// (CDXC:AppModal 2026-12-30 DECISION: User: "for 2nd one i don't like undo there at the bottom
+/// let's move it to be just icon button below the green dot there").
+pub(super) fn toast_undo_icon_button(
+    id: impl Into<gpui::ElementId>,
+    colors: &GpuiAppToastColors,
+    light: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
     div()
-        .w_full()
-        .mt(px(6.0))
-        .pt(px(5.0))
-        .border_t_1()
-        .border_color(colors.divider)
+        .id(id)
+        .size(px(20.0))
         .flex()
-        .justify_end()
-        .child(word)
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .bg(ink.opacity(0.06))
+        .hover(move |style| style.bg(ink.opacity(0.14)))
+        .active(move |style| style.bg(ink.opacity(0.20)))
+        .cursor_pointer()
+        .child(
+            gpui::svg()
+                .path("titlebar/arrow-back-up.svg")
+                .size(px(13.0))
+                .text_color(colors.title.opacity(0.9)),
+        )
+}
+
+/// Left column for a compact sidebar toast: status dot on line 1, with the Undo icon button
+/// centered directly below it when present.
+pub(super) fn sidebar_toast_left_column(
+    indicator: AnyElement,
+    undo_icon: Option<AnyElement>,
+) -> AnyElement {
+    let Some(undo_icon) = undo_icon else {
+        return indicator;
+    };
+    div()
+        .flex_shrink_0()
+        .self_start()
+        .w(px(20.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .child(div().w_full().flex().justify_center().child(indicator))
+        .child(undo_icon)
         .into_any_element()
+}
+
+/// Subtle expand/collapse chevron button for compact sidebar toasts whose description is hidden
+/// until clicked (CDXC:AppModal 2026-12-30 DECISION).
+pub(super) fn sidebar_toast_expand_button(
+    id: impl Into<gpui::ElementId>,
+    expanded: bool,
+    colors: &GpuiAppToastColors,
+    light: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let ink: Hsla = if light { gpui::black() } else { gpui::white() };
+    let icon = if expanded {
+        "titlebar/chevron-up.svg"
+    } else {
+        "titlebar/chevron-down.svg"
+    };
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .self_start()
+        .size(px(18.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .hover(move |style| style.bg(ink.opacity(0.08)))
+        .active(move |style| style.bg(ink.opacity(0.14)))
+        .cursor_pointer()
+        .child(
+            gpui::svg()
+                .path(icon)
+                .size(px(12.0))
+                .text_color(colors.description),
+        )
+}
+
+/// Compact sidebar toast row: left column (dot, plus Undo icon below when present), full-width
+/// clickable text column, and optional expand/collapse chevron on the right.
+pub(super) fn sidebar_toast_row(
+    left: AnyElement,
+    title: gpui::Div,
+    detail: Option<gpui::Div>,
+    expand: Option<AnyElement>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(8.0))
+        .child(left)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GPUI_APP_TOAST_CONTENT_GAP))
+                .flex_1()
+                .min_w_0()
+                .child(title)
+                .children(detail),
+        )
+        .children(expand)
 }
 
 /// A notice that stands where it is drawn, as wide as a toast or as its place leaves it: what was
