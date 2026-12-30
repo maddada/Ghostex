@@ -1095,8 +1095,9 @@ pub(crate) fn settings_section(
     settings_section_unread(p, title, description, None, actions, rows)
 }
 
-/// [`settings_section`] with an `unread_line` (fields/steady.rs) in the room of its description
-/// while what its rows show couldn't be read.
+/// [`settings_section`] with something else in the room of its description (fields/steady.rs): an
+/// `unread_line` while what its rows show couldn't be read, or a `waiting_bar` while the
+/// description is still to come.
 pub(crate) fn settings_section_unread(
     p: &SettingsPalette,
     title: impl Into<SharedString>,

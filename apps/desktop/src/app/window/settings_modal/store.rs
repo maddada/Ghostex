@@ -2030,6 +2030,11 @@ impl SettingsStore {
         rows.min(MAX_SKELETON_ROWS)
     }
 
+    #[cfg(test)]
+    pub(crate) fn remembered_lists(&self) -> Vec<String> {
+        REMEMBERED_ROWS.with_borrow(|new| new.keys().cloned().collect())
+    }
+
     /// `list` has this many rows by this visit's own answer. Only the number is kept. `list` names
     /// the page and the list, such as `accounts/list`; one of a picked computer isn't kept.
     pub(crate) fn remember_rows(&mut self, list: &str, rows: usize, cx: &mut Context<Self>) {

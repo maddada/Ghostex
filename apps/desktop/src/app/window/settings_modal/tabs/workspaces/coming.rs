@@ -32,18 +32,28 @@ pub(super) fn is_stand_in(workspace_id: &str) -> bool {
     workspace_id.starts_with(STAND_IN)
 }
 
-fn list_of(at: usize, list: &str) -> String {
+pub(super) fn list_of(at: usize, list: &str) -> String {
     format!("workspaces/{at}/{list}")
 }
 
 /// How many of the accounts a workspace shows, the `pinned` ones or else all, have connectors that
 /// were never seen.
-fn unseen_among(accounts: &[WorkspaceAccountInfo], pinned: &[String]) -> usize {
+pub(super) fn unseen_among(accounts: &[WorkspaceAccountInfo], pinned: &[String]) -> usize {
     let shown = accounts
         .iter()
         .filter(|account| !account.user_disabled)
         .filter(|account| pinned.is_empty() || pinned.contains(&account.id));
     shown.filter(|account| !account.connectors.detected).count()
+}
+
+/// How many rows a workspace's team has; `None` while its server didn't say whether the user owns
+/// it.
+pub(super) fn team_rows_of(team: &TeamConnectionState) -> Option<usize> {
+    match (team.connected(), team.is_owner()) {
+        (false, _) => Some(NO_TEAM_ROWS),
+        (true, _) if team.unreachable() => None,
+        (true, owner) => Some(MEMBER_ROWS + usize::from(owner)),
+    }
 }
 
 /// `section` with a skeleton for its heading too, whose words it leaves blank.

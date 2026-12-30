@@ -119,3 +119,18 @@ fn hex_is_an_engine_with_its_own_model_choice() {
         .is_err());
     assert!(settings.patched(&patch(json!({"hexModel": ""}))).is_err());
 }
+
+#[test]
+fn the_shape_of_the_page_picks_no_engine_and_says_nothing_about_a_key() {
+    let temp = tempfile::tempdir().expect("temp");
+    let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+    assert_eq!(super::http::shape(&paths), Value::Null);
+    assert!(!settings::file(&paths).is_file());
+
+    settings::read(&paths, || (false, true, false));
+    let shape = super::http::shape(&paths);
+    assert_eq!(shape["settings"], json!({ "engine": "openai" }));
+    let mut parts: Vec<&String> = shape.as_object().expect("an object").keys().collect();
+    parts.sort();
+    assert_eq!(parts, ["hex", "settings", "superwhisper"]);
+}

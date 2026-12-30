@@ -5,6 +5,9 @@
 //! - `/api/readDictateEngine` `{prepare?}`: what will transcribe and whether it can, for the mic
 //!   (greyed when it can't); `prepare` (the mic was pressed) opens a closed Hex and starts
 //!   Superwhisper's service
+//! - `/api/readDictateShape`: only what decides which rows the Dictation page has. The desktop asks
+//!   it by itself before the page was ever opened, so it opens no key (a Mac may ask for the
+//!   Keychain then) and picks no engine; `null` while none was picked
 //! - `hex` in `/api/readDictateSettings`: where the user stands with Hex 3 (`hex.rs`)
 //! - `superwhisper` in `/api/readDictateSettings`: whether Superwhisper is installed (`superwhisper.rs`)
 //! - `/api/deleteOldSpeechModels` and `/api/skipDictationPolish` `{id}`: kept for phones at 11.2.1
@@ -16,6 +19,7 @@ use serde_json::{json, Value};
 
 use super::{dictate, hex, languages, retired, settings, superwhisper};
 use crate::domain::{read_domain_rpc_params, DomainStateError};
+use crate::paths::GxserverPaths;
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::voice_agent::keys::{self, KeyState};
@@ -59,6 +63,7 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
     let paths = state.paths.clone();
     match path {
         "/api/readDictateSettings" => read_all(state).await,
+        "/api/readDictateShape" => blocking(move || Ok(shape(&paths))).await,
         "/api/setDictateSettings" => {
             let patch = params
                 .get("patch")
@@ -107,6 +112,19 @@ async fn route(state: &AppState, path: &str, body: &Value) -> Result<Value, Doma
         "/api/skipDictationPolish" => Ok(json!({"skipped": false})),
         _ => Err(failure("notFound", "Unknown Dictate route.")),
     }
+}
+
+/// `/api/readDictateShape`'s answer: parts of [`read_all`]'s, none about a key.
+pub(super) fn shape(paths: &GxserverPaths) -> Value {
+    let Some(settings) = settings::saved(paths) else {
+        return Value::Null;
+    };
+    let hex_state = hex::state(&paths.home_dir);
+    json!({
+        "settings": { "engine": settings.engine },
+        "hex": hex::view(&hex_state, settings.hex_model.as_deref()),
+        "superwhisper": superwhisper::view(&superwhisper::state(&paths.home_dir)),
+    })
 }
 
 /// `/api/readDictateSettings`' answer.

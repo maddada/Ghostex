@@ -57,6 +57,13 @@ impl TrackerState {
     }
 }
 
+/// Whether the GitHub Projects row stands under the tracker's.
+pub(super) fn scope_missing(answer: &Value) -> bool {
+    answer["tracker"] == "github"
+        && (answer.pointer("/githubProjects/access")).and_then(Value::as_str)
+            == Some("missingScope")
+}
+
 impl WorkspacesTab {
     pub(super) fn load_tracker(&mut self, workspace_id: String, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
@@ -220,12 +227,7 @@ impl WorkspacesTab {
             control,
             cx,
         )];
-        if tracker == "github"
-            && answer
-                .pointer("/githubProjects/access")
-                .and_then(Value::as_str)
-                == Some("missingScope")
-        {
+        if scope_missing(&answer) {
             let command = answer
                 .pointer("/githubProjects/command")
                 .and_then(Value::as_str)

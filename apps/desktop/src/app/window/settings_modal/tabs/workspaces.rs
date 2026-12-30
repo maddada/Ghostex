@@ -20,6 +20,7 @@ mod drafts;
 mod flow_steps;
 mod instructions;
 mod jira;
+pub(crate) mod shape;
 mod slack_flow;
 mod still;
 mod team;
@@ -124,6 +125,34 @@ impl SettingsPage for WorkspacesTab {
     fn field_states(&mut self) -> &mut FieldStates {
         &mut self.fields
     }
+}
+
+/// The workspaces of `/api/readWorkspaces`' answer, in their order.
+fn ordered(state: Option<&Value>) -> Vec<Value> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    state
+        .get("order")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|id| state.get("workspaces")?.get(id).cloned())
+        .collect()
+}
+
+/// Whether a workspace has a Linear key, by `linearKeys` of `/api/readWorkModeStatus`.
+fn linear_key_in(keys: Option<&Value>, workspace_id: &str) -> bool {
+    let Some(keys) = keys else {
+        return false;
+    };
+    if workspace_id == DEFAULT_WORKSPACE_ID {
+        return keys.get("shared").and_then(Value::as_bool) == Some(true);
+    }
+    keys.get("workspaces")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
 }
 
 impl WorkspacesTab {
@@ -391,29 +420,11 @@ impl WorkspacesTab {
     }
 
     fn ordered_workspaces(&self) -> Vec<Value> {
-        let Some(state) = self.workspaces.as_ref() else {
-            return Vec::new();
-        };
-        state
-            .get("order")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter_map(|id| state.get("workspaces")?.get(id).cloned())
-            .collect()
+        ordered(self.workspaces.as_ref())
     }
 
     fn has_linear_key(&self, workspace_id: &str) -> bool {
-        let Some(keys) = self.linear_keys.as_ref() else {
-            return false;
-        };
-        if workspace_id == DEFAULT_WORKSPACE_ID {
-            return keys.get("shared").and_then(Value::as_bool) == Some(true);
-        }
-        keys.get("workspaces")
-            .and_then(Value::as_array)
-            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(workspace_id)))
+        linear_key_in(self.linear_keys.as_ref(), workspace_id)
     }
 
     /// The card of the workspace at `at`. What is still to come of it is a skeleton: until
@@ -637,7 +648,10 @@ impl WorkspacesTab {
         // A Work workspace's team rows: Convex, Slack and the team's Linear key.
         if kind == "work" && self.team_answered(&workspace_id) {
             let team = self.team_rows(p, &workspace_id, &name, window, cx);
-            self.remember(at, "team", team.len(), cx);
+            let count = self.team.get(&workspace_id).and_then(coming::team_rows_of);
+            if let Some(count) = count {
+                self.remember(at, "team", count, cx);
+            }
             rows.extend(self.hold(&[Read::Workspaces, Read::Team], &workspace_id, team, cx));
         } else if kind == "work" {
             rows.extend(self.coming_team_rows(p, at, &name, window, cx));
@@ -819,6 +833,7 @@ impl WorkspacesTab {
                 blocks.push(PageBlock::section(format!("{anchor}-team-flow"), section));
             }
             let steps = self.flow_steps.get(&id).filter(|steps| steps.answered());
+            // Steps that only stand in for the team's own don't count.
             let steps = match steps.map(flow_steps::FlowStepsState::saved_steps) {
                 Some(count) => {
                     if let Some(count) = count {
