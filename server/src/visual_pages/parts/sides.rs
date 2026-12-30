@@ -143,7 +143,7 @@ fn row(row: &Value, count: usize) -> Result<(String, Vec<f64>), String> {
     Ok((name, numbers))
 }
 
-/// `1234.5` as `1,234.5`, with its unit.
+/// `1234.5` as `1,234.5`, with its unit as the agent wrote it: it still needs `esc` or `attr`.
 fn number(value: f64, unit: &str) -> String {
     let rounded = (value * 100.0).round() / 100.0;
     let text = rounded.to_string();
@@ -209,7 +209,7 @@ fn amounts(_: &mut Draw, value: &Value) -> Drawn {
         .fold(0.0, f64::max);
     let mut html = String::new();
     for (name, numbers) in &rows {
-        let sum = number(numbers.iter().sum(), &unit);
+        let sum = esc(&number(numbers.iter().sum(), &unit));
         let one = numbers.len() == 1;
         html.push_str(&format!(
             "<div class=\"gx-bars-row\"><span>{}</span>",
@@ -232,7 +232,7 @@ fn amounts(_: &mut Draw, value: &Value) -> Drawn {
                     "<i class=\"gx-bars-line\"><i data-c=\"{}\" style=\"width:{}%\"></i></i><small>{}</small>",
                     at + 1,
                     percent(*amount, most),
-                    number(*amount, &unit)
+                    esc(&number(*amount, &unit))
                 ));
             }
         }
@@ -280,7 +280,7 @@ fn share(_: &mut Draw, value: &Value) -> Drawn {
         key.push_str(&format!(
             "<span data-c=\"{}\"><b>{}</b> {}</span>",
             at + 1,
-            number(numbers[0], &unit),
+            esc(&number(numbers[0], &unit)),
             esc(name)
         ));
     }

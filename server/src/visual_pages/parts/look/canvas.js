@@ -18,7 +18,7 @@ var inks={};
 /* A drawing can use the page's own colours by name, in dark and in light. */
 var INK="--gx-bg --gx-surface --gx-raised --gx-line --gx-line-strong --gx-card-border --gx-fg --gx-muted --gx-accent --gx-good --gx-warn --gx-bad --chart-1 --chart-2 --chart-3 --chart-4 --chart-5 --chart-6 --font-sans --font-mono".split(" ");
 function now(){return document.documentElement.getAttribute("data-gx-theme")||"dark"}
-function read(t){if(inks[t])return inks[t];var d=document.documentElement,own=now(),ink={},s;if(t!==own)d.setAttribute("data-gx-theme",t);s=getComputedStyle(d);INK.forEach(function(n){var v=s.getPropertyValue(n).trim();if(v)ink[n]=v});if(t!==own){d.setAttribute("data-gx-theme",own);look.takeRecords()}return inks[t]=ink}
+function read(t){if(inks[t])return inks[t];var d=document.documentElement,had=d.getAttribute("data-gx-theme"),own=now(),ink={},s;if(t!==own)d.setAttribute("data-gx-theme",t);s=getComputedStyle(d);INK.forEach(function(n){var v=s.getPropertyValue(n).trim();if(v)ink[n]=v});if(t!==own){if(had===null)d.removeAttribute("data-gx-theme");else d.setAttribute("data-gx-theme",had);look.takeRecords()}return inks[t]=ink}
 function theme(c){var t=c.dataset.theme||now();post(c,{gxTheme:t,gxInk:read(t)});if(c.dataset.height)post(c,{gxScroll:true})}
 function start(c){if(c._v)return;c._v=c.querySelector(".gx-canvas-view");c._thumb=window.gxHair(c._v);c.dataset.size=c.dataset.size||"real";
 var bar=c._bar=el("div","gx-canvas-bar"),n=el("span"),k=c._switch=el("button","gx-canvas-switch");n.textContent=c.dataset.name||"";k.type="button";
@@ -30,6 +30,6 @@ var r=0;if(window.ResizeObserver)new ResizeObserver(function(){var w=c.clientWid
 if(window.IntersectionObserver)new IntersectionObserver(function(e){if(e.some(function(x){return x.isIntersecting}))post(c,{gxAsk:1})},{rootMargin:"300px"}).observe(c);theme(c);post(c,{gxAsk:1})}
 function all(){return [].slice.call(document.querySelectorAll(".gx-canvas"))}
 addEventListener("message",function(e){var m=e.data&&e.data.gxCanvas;if(!Array.isArray(m)||m.length!==3||!m.every(Number.isFinite))return;all().forEach(function(c){if(c._v&&frame(c).contentWindow===e.source)hear(c,m)})});
-var look=new MutationObserver(function(){all().forEach(theme)});look.observe(document.documentElement,{attributes:true,attributeFilter:["data-gx-theme"]});
+var look=new MutationObserver(function(){inks={};all().forEach(theme)});look.observe(document.documentElement,{attributes:true,attributeFilter:["data-gx-theme"]});
 window.gxCanvas={start:function(){all().forEach(start)},lay:lay};window.gxCanvas.start();
 })();

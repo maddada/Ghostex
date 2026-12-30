@@ -186,6 +186,22 @@ fn what_is_wrong_is_said_with_the_part_and_the_field() {
             "inside another one",
         ),
         (
+            json!([{ "rows": { "ask": "A?", "choices": [{ "title": "One", "parts": [{ "question": { "ask": "B?" } }] }, "Two"] } }]),
+            "inside another one",
+        ),
+        (
+            json!([{ "options": { "ask": "A?", "choices": [{ "title": "One", "details": [{ "question": { "ask": "B?" } }] }, { "title": "Two" }] } }]),
+            "inside another one",
+        ),
+        (
+            json!([{ "options": { "ask": "A?", "switches": [{ "name": "Levels", "values": ["Six", "Three"] }], "choices": ["One", "Two"] } }]),
+            "none has one",
+        ),
+        (
+            json!([{ "canvas": { "html": "<p>a</p>", "height": 20 } }]),
+            "80 or more",
+        ),
+        (
             json!([{ "question": { "ask": "A?" }, "wide": true }]),
             "can't stand beside",
         ),
@@ -533,6 +549,22 @@ fn switches_above_a_choice_screen_and_both_looks_of_a_drawing_share_one_state() 
     assert!(html.contains("gx-p-options gx-p-one\""));
     assert!(html.contains("data-height=\"300\" data-theme=\"dark\""));
     assert!(html.contains("data-height=\"300\" data-theme=\"light\""));
+}
+
+#[test]
+fn a_unit_is_words_and_never_markup() {
+    let folder = folder();
+    let html = page::build(
+        &spec(json!([
+            { "amounts": { "unit": "<i>MB</i>", "rows": [["One", 5]] } },
+            { "amounts": { "unit": "<i>MB</i>", "series": ["a", "b"], "rows": [["One", 5, 6]] } },
+            { "share": { "unit": "<i>MB</i>", "rows": [["One", 5], ["Two", 1200]] } }
+        ])),
+        folder.path(),
+    )
+    .unwrap();
+    assert!(!html.contains("<i>MB"));
+    assert!(html.contains("<b>1,200 &lt;i&gt;MB&lt;/i&gt;</b>"));
 }
 
 /// A page from a newer Ghostex can have a field this one doesn't know: it is drawn without it.

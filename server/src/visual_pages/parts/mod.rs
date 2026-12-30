@@ -117,15 +117,27 @@ impl<'a> Draw<'a> {
         }
     }
 
+    fn script(&mut self, js: &'static str) {
+        if !self.js.contains(&js) {
+            self.js.push(js);
+        }
+    }
+
+    /// Draws what belongs to a question, where no other question can stand.
+    fn in_question(&mut self, draw: impl FnOnce(&mut Self) -> Drawn) -> Drawn {
+        let before = std::mem::replace(&mut self.asking, true);
+        let drawn = draw(self);
+        self.asking = before;
+        drawn
+    }
+
     /// Takes in what `part` needs, once.
     fn take(&mut self, part: &Part) {
         for css in part.css {
             self.style(css);
         }
         for js in part.js {
-            if !self.js.contains(js) {
-                self.js.push(js);
-            }
+            self.script(js);
         }
     }
 

@@ -154,10 +154,7 @@ fn about(draw: &mut Draw, value: &Value) -> Drawn {
     let note = field(value, "note")
         .map(|note| format!("<p>{}</p>", line(&note)))
         .unwrap_or_default();
-    draw.asking = true;
-    let more = draw.more(value);
-    draw.asking = false;
-    Ok(note + &more?)
+    Ok(note + &draw.in_question(|draw| draw.more(value))?)
 }
 
 /// What a question's choices in words say in more detail, in one fold: a choice itself is a button.
@@ -165,10 +162,8 @@ fn choices_in_detail(draw: &mut Draw, question: &Question) -> Drawn {
     let mut html = String::new();
     for choice in &question.choices {
         if let Some(details) = choice.written.get("details") {
-            draw.asking = true;
-            let inside = draw.words_or_parts(details, "details");
-            draw.asking = false;
-            html.push_str(&format!("<p><b>{}</b></p>{}", esc(&choice.title), inside?));
+            let inside = draw.in_question(|draw| draw.words_or_parts(details, "details"))?;
+            html.push_str(&format!("<p><b>{}</b></p>{inside}", esc(&choice.title)));
         }
     }
     if html.is_empty() {
@@ -287,7 +282,7 @@ fn options(draw: &mut Draw, value: &Value) -> Drawn {
         if let Some(parts) = written.get("parts") {
             card.push_str(&format!(
                 "<div class=\"gx-p-inside\" data-gx-no-pick>{}</div>",
-                draw.parts(parts)?
+                draw.in_question(|draw| draw.parts(parts))?
             ));
         }
         let (pros, cons) = (field_lines(written, "pros"), field_lines(written, "cons"));
@@ -315,7 +310,7 @@ fn options(draw: &mut Draw, value: &Value) -> Drawn {
             card.push_str("</div>");
         }
         if let Some(details) = written.get("details") {
-            card.push_str(&draw.folded("Details", details, false)?);
+            card.push_str(&draw.in_question(|draw| draw.folded("Details", details, false))?);
         }
         card.push_str("</section>");
         cards.push_str(&card);
@@ -328,6 +323,12 @@ fn options(draw: &mut Draw, value: &Value) -> Drawn {
         Some(_) => " gx-p-four\"",
     };
     let switches = drawings::switched(draw, value)?;
+    if draw.strict && !switches.is_empty() && !cards.contains("class=\"gx-canvas\"") {
+        return Err(
+            "\"switches\" change the drawings on the cards, and none has one: give the choices \"html\"."
+                .to_string(),
+        );
+    }
     let question = asked(draw, value, &question, true, false)?;
     Ok(format!(
         "<gx-wide{switches} data-gx-no-number><div class=\"gx-options gx-p-options{row}>{cards}</div></gx-wide>\n{question}"
@@ -354,7 +355,7 @@ fn rows(draw: &mut Draw, value: &Value) -> Drawn {
             Some(word) => tag(&word, field(choice.written, "tone").as_deref())?,
             None => String::new(),
         };
-        let more = draw.more(choice.written)?;
+        let more = draw.in_question(|draw| draw.more(choice.written))?;
         html.push_str(&format!(
             "<section class=\"gx-card\" data-question=\"{}\" data-choice=\"{}\"><h3>{}</h3>{}{word}{more}</section>",
             attr(&question.name),
