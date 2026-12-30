@@ -212,6 +212,13 @@ mod tests {
     }
 
     fn core_with(projects: Vec<Value>, side: Value) -> Core {
+        let mut core = Core::new();
+        read(&mut core, MachineId::Local, projects, side);
+        core
+    }
+
+    /// `machine` sends its projects and side state.
+    fn read(core: &mut Core, machine: MachineId, projects: Vec<Value>, side: Value) {
         let mut snapshot = json!({
             "revision": 1, "generatedAt": "2026-10-01T00:00:00.000Z",
             "projects": projects, "groups": [], "sessions": [],
@@ -224,10 +231,8 @@ mod tests {
             "protocolVersion": crate::protocol::GXSERVER_PROTOCOL_VERSION,
             "serverId": "S9t", "revision": 1, "snapshot": snapshot,
         });
-        let mut core = Core::new();
-        core.handle_raw_frame(MachineId::Local, &frame.to_string(), 1_790_000_000_000)
+        core.handle_raw_frame(machine, &frame.to_string(), 1_790_000_000_000)
             .expect("the frame parses");
-        core
     }
 
     fn space(id: &str, name: &str, projects: &[&str]) -> Value {
@@ -286,6 +291,28 @@ mod tests {
             with(json!({ "order": ["s"], "spaces": { "s": space("s", "Work", &[]) } })),
             Some(true)
         );
+    }
+
+    #[test]
+    fn a_space_on_another_computer_counts_too() {
+        let none = json!({ "sidebarSpaces": { "order": [], "spaces": {} } });
+        let one = json!({ "sidebarSpaces": {
+            "order": ["s"], "spaces": { "s": space("s", "Work", &[]) } } });
+        let mut core = core_with(vec![project("a", json!({}))], none.clone());
+        read(
+            &mut core,
+            MachineId::Remote("other".into()),
+            Vec::new(),
+            none,
+        );
+        assert_eq!(has_any_space(core.presentation()), Some(false));
+        read(
+            &mut core,
+            MachineId::Remote("third".into()),
+            Vec::new(),
+            one,
+        );
+        assert_eq!(has_any_space(core.presentation()), Some(true));
     }
 
     #[test]
