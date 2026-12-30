@@ -401,9 +401,34 @@ fn note_compacted(state: &AppState, plan: &Plan, at: DateTime<Utc>) -> bool {
     recovery::save(state, &repository, &session, recovery).is_ok()
 }
 
-/// Whether this stored recovery compacts before it continues.
-pub(super) fn compacts_first(session: &Value) -> bool {
-    compacts(&session["runtimeSettings"]["accountRecovery"])
+/// What a stored recovery does about a full chat before it continues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Before {
+    Nothing,
+    Compact,
+    /// The compaction went through and only the continuation is missing.
+    AlreadyCompacted,
+}
+
+pub(super) fn before_continuing(recovery: &Value) -> Before {
+    match (compacts(recovery), recovery[COMPACTED_AT].is_string()) {
+        (false, _) => Before::Nothing,
+        (true, false) => Before::Compact,
+        (true, true) => Before::AlreadyCompacted,
+    }
+}
+
+/// Whether the chat was compacted and the message that goes on was turned away, by a screen that
+/// was not ready say, so it still has to be sent. The compaction cleared the notice, so nothing
+/// else tells the pass. `answered_at`: when the agent last wrote something of its own.
+pub(super) fn still_has_to_go_on(
+    recovery: &Value,
+    answered_at: impl FnOnce() -> Option<DateTime<Utc>>,
+) -> bool {
+    recovery["status"] == "waiting"
+        && before_continuing(recovery) == Before::AlreadyCompacted
+        && recovery::time(recovery.get(COMPACTED_AT))
+            .is_some_and(|at| answered_at().is_none_or(|answered| answered <= at))
 }
 
 /// What a finished delivery leaves on the recovery: a compaction that failed is final.
@@ -492,6 +517,15 @@ pub(crate) async fn compact_now(
             return Err(DomainStateError {
                 code: "invalidState",
                 message: "This chat is no longer full, so nothing was compacted.".to_string(),
+            });
+        }
+        // A second press would type a second /compact.
+        if session["runtimeSettings"]["accountRecovery"]["status"] == "retrying"
+            && compaction_pending(&session)
+        {
+            return Err(DomainStateError {
+                code: "invalidState",
+                message: "This chat is already being compacted.".to_string(),
             });
         }
         let plan = recovery::claim_by_hand(&repository, &db, &session, |previous| {

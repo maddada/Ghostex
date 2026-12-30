@@ -68,6 +68,36 @@ fn a_full_chat_is_compacted_once_until_the_agent_works_again() {
 }
 
 #[test]
+fn a_continuation_turned_away_after_the_compaction_is_still_sent() {
+    let now = Utc::now();
+    let FullChat::Compact(mut recovery) = plan_full_chat(
+        &claude(),
+        &Value::Null,
+        &notice(RefusedRequest::ChatFull, "Prompt is too long"),
+        None,
+        now,
+    ) else {
+        panic!("a full chat is compacted first");
+    };
+    // Turned away before the compaction: that comes first, and its notice still says so.
+    assert_eq!(before_continuing(&recovery), Before::Compact);
+    assert!(!still_has_to_go_on(&recovery, || None));
+
+    // Compacted, then turned away: the continuation is owed, without a second compaction.
+    recovery[COMPACTED_AT] = json!(now.to_rfc3339());
+    settle(&mut recovery, false);
+    assert_eq!(before_continuing(&recovery), Before::AlreadyCompacted);
+    let minute = chrono::Duration::minutes(1);
+    assert!(still_has_to_go_on(&recovery, || None));
+    assert!(still_has_to_go_on(&recovery, || Some(now - minute)));
+    // The agent went on by itself, or the continuation went out.
+    assert!(!still_has_to_go_on(&recovery, || Some(now + minute)));
+    recovery["status"] = json!("resumed");
+    settle(&mut recovery, false);
+    assert!(!still_has_to_go_on(&recovery, || None));
+}
+
+#[test]
 fn the_same_refused_request_is_tried_three_times() {
     let refused = |id: u32| {
         notice(

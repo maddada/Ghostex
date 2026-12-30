@@ -1042,7 +1042,11 @@ pub(crate) fn plan_session(
     if recovery["status"].as_str() == Some("retrying") {
         return Ok(None);
     }
+    let has_to_go_on = super::refused_request::still_has_to_go_on(&recovery, || {
+        crate::session_chat_notice_progress::last_answer_at(&session)
+    });
     if recovery["status"].as_str() == Some("waiting")
+        && !has_to_go_on
         && (crate::session_chat_notice_progress::has_cleared_error(state, pid, sid)
             || super::limit_hold::answered_since(&session))
         && crate::session_chat_options::cached_session_chat_terminal_notice(state, pid, sid)
@@ -1130,6 +1134,10 @@ pub(crate) fn plan_session(
         if !working && super::asleep::waits(&session) {
             drop(_gate);
             return super::asleep::plan(state, db, repo, snapshot, &project, &session, provider);
+        }
+        if has_to_go_on && time(recovery.get("nextAttemptAt")).is_none_or(|at| at <= now) {
+            let attempts = recovery["attempt"].as_u64().unwrap_or(0);
+            return claim_continuation(state, repo, db, &session, recovery, attempts, now);
         }
         return Ok(None);
     };
@@ -2217,7 +2225,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
     // What the recovery waited on, for the words the Continue prompt opens with.
     let mut trigger: Option<String> = None;
     let mut moved = false;
-    let mut compacts_full = false;
+    let mut before = super::refused_request::Before::Nothing;
     for _ in 0..30 {
         let row = {
             let Ok(db) = open_gxserver_database(&state.paths) else {
@@ -2247,7 +2255,11 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
                 .map(str::to_string)
         };
         moved = super::asleep::moved(&row);
-        compacts_full = !plan.quota_wait && super::refused_request::compacts_first(&row);
+        if !plan.quota_wait {
+            before = super::refused_request::before_continuing(
+                &row["runtimeSettings"]["accountRecovery"],
+            );
+        }
         let agent = crate::session_chat_composer::session_chat_composer_agent_id(&row);
         let detection = detector
             .detect(&plan.project, &plan.session, agent.as_deref(), true)
@@ -2292,7 +2304,7 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
         }
     }
     let mut compaction_failed = None;
-    if compacts_full {
+    if before == super::refused_request::Before::Compact {
         use super::refused_request::Compacted;
         match super::refused_request::compact(&state, &detector, &plan).await {
             Compacted::Yes => {}
@@ -2357,7 +2369,11 @@ pub(super) async fn deliver(state: Arc<AppState>, plan: Plan) {
             }
         })
     } else {
-        let prompt = continue_prompt(trigger.as_deref(), moved, compacts_full);
+        let prompt = continue_prompt(
+            trigger.as_deref(),
+            moved,
+            before != super::refused_request::Before::Nothing,
+        );
         super::api_errors::note_continuation(&plan.project, &plan.session, &plan.claim, &prompt);
         send_session_chat_message_internal(
             &state,

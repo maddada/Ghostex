@@ -84,9 +84,6 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
     if body.trim().is_empty() {
         return Err(CliError::Other("Message body must not be empty.".into()));
     }
-    if let Some(refusal) = command_refusal(&args.positional[0], &body) {
-        return Err(CliError::Other(refusal));
-    }
     // `None`: the user, with `--as-user` from their own terminal or Grok Bot (identity.rs
     // `sender`): no sender block, nothing that expects a reply session, and gxserver labels it
     // with `via`.
@@ -95,6 +92,12 @@ pub(super) fn send(args: &Arguments) -> CliResult<Value> {
         identity::Sender::User { via } => (None, Some(via)),
     };
     let raw_reference = &args.positional[0];
+    // The user's own message carries no sender block, so there the agent runs the command.
+    if sender.is_some() {
+        if let Some(refusal) = command_refusal(raw_reference, &body) {
+            return Err(CliError::Other(refusal));
+        }
+    }
     let mut resolved_role_address: Option<String> = None;
     let effective_reference = if crate::coordinators::is_role_address_ref(raw_reference) {
         let role_res = call_gxserver_rpc(
