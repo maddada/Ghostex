@@ -366,8 +366,12 @@ impl CefSurface {
         }
     }
 
+    /// A page paused after repeated graphics crashes has no browser, so it never drew: a custom
+    /// sidebar then gives way to the normal one.
     pub(crate) fn has_drawn_windowless_frame(&self) -> bool {
-        self.browser.is_windowless() && self.browser.offscreen_view().frames().drew_page()
+        self.browser.as_ref().is_some_and(|browser| {
+            browser.is_windowless() && browser.offscreen_view().frames().drew_page()
+        })
     }
 
     pub(crate) fn from_browser(
