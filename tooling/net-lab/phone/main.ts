@@ -77,8 +77,8 @@ const commands: Record<string, (args: any) => unknown> = {
     app.useInventoryStore.subscribe(lookAtList);
     app.useMachinesStore.subscribe(lookAtList);
     say('app.loaded');
-    // As the app hears it: of several dials beside each other, only the end of the connection in use counts.
-    app.native.addListener('onConnectionState', ({ state }: { state: string }) => state.startsWith('connect') || once('drop.noticed'));
+    // As the app hears it, and only for the first computer: not a dial beside the connection in use, a check, or a dead neighbour.
+    app.native.addListener('onConnectionState', ({ machineId: id, state }: { machineId: string; state: string }) => id !== machineId() || state.startsWith('connect') || once('drop.noticed'));
     // The saved list is there before the screen that shows it, and no store changes when that comes.
     const looking = setInterval(() => {
       lookAtList();
