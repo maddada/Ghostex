@@ -172,11 +172,20 @@ pub fn focus_row(state: &mut ChatState, key: &str) -> Vec<crate::effect::Effect>
     {
         toggle(&mut panels.board_toggled, &group);
     }
+    open_agent_fold(panels, &group);
     panels.board_expanded.insert(group);
     let seq = panels.board_focus.as_ref().map_or(0, |(_, seq)| *seq) + 1;
     panels.board_focus = Some((key.to_string(), seq));
     panels.board_focus_group = None;
     Vec::new()
+}
+
+/// Opens the Work panel's bottom fold when `group` sits in it, so what is shown is on screen.
+fn open_agent_fold(panels: &mut crate::state::PanelsState, group: &str) {
+    use crate::extras::work_panel::{in_agent_fold, AGENT_FOLD};
+    if in_agent_fold(group) {
+        panels.board_toggled.insert(AGENT_FOLD.to_string());
+    }
 }
 
 /// `showCoordinatorBoardGroup {group}`: the board opens at `group` (unfolded, no filtering) and
@@ -219,6 +228,7 @@ pub fn show_group(state: &mut ChatState, group: &str) -> Vec<crate::effect::Effe
     if folded != panels.board_toggled.contains(group) {
         toggle(&mut panels.board_toggled, group);
     }
+    open_agent_fold(panels, group);
     panels.board_expanded.insert(group.to_string());
     let seq = panels.board_focus.as_ref().map_or(0, |(_, seq)| *seq) + 1;
     panels.board_focus = Some((key, seq));
@@ -308,6 +318,7 @@ pub fn show_item(state: &mut ChatState, item: u64) -> Vec<crate::effect::Effect>
         // Folded: open it.
         toggle(&mut panels.board_toggled, &group);
     }
+    open_agent_fold(panels, &group);
     panels.board_expanded.insert(group);
     // The card opens too, so the pill shows what it names.
     let card = format!("{CARD_KEY_PREFIX}{key}");

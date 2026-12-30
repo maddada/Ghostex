@@ -99,10 +99,16 @@ pub(in crate::app::native_chat) fn dock_text_width(
 
 /// The dock's rows' width (unscaled) at its last paint, or a guess before the first.
 pub(in crate::app::native_chat) fn dock_rows_width(view: &NativeChatView) -> f32 {
-    (match view.board.dock_width.get() {
-        width if width > 0.0 => width,
-        _ => DOCK_ROW_WIDTH_GUESS,
-    }) - 2.0 * DOCK_LIST_PAD
+    let inside = if view.board.drawing_panel.get() {
+        // The panel's width less the line at its left.
+        view.board_width() - 1.0
+    } else {
+        match view.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        }
+    };
+    inside - 2.0 * DOCK_LIST_PAD
 }
 
 /// Whether `label`, drawn on one line at `size` and `weight`, is cut with an ellipsis in `room`
