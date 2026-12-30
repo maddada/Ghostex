@@ -11,6 +11,7 @@
  "Grok Bot page": "Grok Bot 页面",
  "Remove {name}?": "移除 {name}？",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next. You can add a login again at any time.": "下次打开 Grok Bot 页面时，会清除它在此电脑上的登录。您可以随时重新添加登录。",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "它的登录会被删除，因此仍在使用它的聊天将停止回复。历史记录会保留。",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "下次打开 Grok Bot 页面时，会清除它在此电脑上的登录。",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "艺术图用你已有的方式绘制：Codex 账户、通过 Antigravity 使用的 Gemini，或代码。",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "将这些聊天创建的文件放在一起。文件夹不存在时会自动创建。未设置时，聊天从您的主文件夹开始。已有的聊天保留原来的文件夹。",

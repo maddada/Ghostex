@@ -1191,6 +1191,8 @@ impl AccountsTab {
                 cx,
             );
             let computer = super::super::machine_picker::changed_computer(self.store.read(cx));
+            // A Grok account that was added has its sign-in nowhere else; number 1 is the computer's own.
+            let deletes_sign_in = account.provider() == "grok" && account.selector() != "1";
             let sessions = account.session_count();
             let effect = match sessions {
                 0 => "No saved chats are linked.".to_string(),
@@ -1230,11 +1232,8 @@ impl AccountsTab {
                                     "Its sign-in is deleted from {}. You can add it again at any time.",
                                     computer.as_deref().unwrap_or("this computer")
                                 )
-                            } else if account.provider() == "grok" && account.selector() != "1" {
-                                format!(
-                                    "{effect} Its sign-in is deleted from {}, so a chat still running on it stops answering. The history stays.",
-                                    computer.as_deref().unwrap_or("this computer")
-                                )
+                            } else if deletes_sign_in {
+                                effect
                             } else {
                                 format!(
                                     "{effect} Your login and history stay in {}.",
@@ -1242,6 +1241,13 @@ impl AccountsTab {
                                 )
                             }),
                     )
+                    .children(deletes_sign_in.then(|| {
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(17.0))
+                            .text_color(hsla(p.muted))
+                            .child(tr_text("Its sign-in is deleted, so a chat still running on it stops answering. The history stays."))
+                    }))
                     .child(h_flex().gap(px(8.0)).child(confirm).child(cancel)),
             );
         }

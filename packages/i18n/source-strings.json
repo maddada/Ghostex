@@ -4447,6 +4447,7 @@
  "Its sections above or below your projects.",
  "Its settings are under Remote screen at the left.",
  "Its sign-in ended. Chats run on the one-year one since {time} until you sign in again.",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next. You can add a login again at any time.",
  "Its sign-in stopped working, so Ghostex can't read its usage.",

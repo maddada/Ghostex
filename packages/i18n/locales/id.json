@@ -11,6 +11,7 @@
  "Grok Bot page": "Halaman Grok Bot",
  "Remove {name}?": "Hapus {name}?",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next. You can add a login again at any time.": "Sesi masuknya di komputer ini dihapus saat halaman Grok Bot dibuka berikutnya. Anda dapat menambahkan login lagi kapan saja.",
+ "Its sign-in is deleted, so a chat still running on it stops answering. The history stays.": "Loginnya dihapus, jadi chat yang masih berjalan dengannya berhenti menjawab. Riwayatnya tetap ada.",
  "Its sign-in on this computer is cleared when the Grok Bot page opens next.": "Sesi masuknya di komputer ini dihapus saat halaman Grok Bot dibuka berikutnya.",
  "The artwork is drawn with what you already have: a Codex account, Gemini through Antigravity, or code.": "Karya seni digambar dengan yang sudah Anda miliki: akun Codex, Gemini lewat Antigravity, atau kode.",
  "Keeps the files these chats make together. The folder is made when it isn't there yet. With none, they start in your home folder. Chats you already have keep their folder.": "Menyatukan file yang dibuat chat ini. Folder dibuat jika belum ada. Jika kosong, chat dimulai di folder beranda Anda. Chat yang sudah ada tetap memakai foldernya.",

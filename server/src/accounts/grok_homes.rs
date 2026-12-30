@@ -285,19 +285,10 @@ impl Homes {
 
     /// [`without_prefix`].
     fn without_prefix<'a>(&self, command: &'a str) -> &'a str {
-        let root = self.root.to_string_lossy().into_owned();
-        // By its path: the folder itself need not be there any more.
-        let added = command.split_once(root.as_str()).and_then(|(_, rest)| {
-            let number: String = rest
-                .chars()
-                .skip(1)
-                .take_while(char::is_ascii_digit)
-                .collect();
-            (!number.is_empty()).then(|| self.root.join(number))
-        });
-        [Some(self.own.clone()), added]
-            .into_iter()
-            .flatten()
+        // Every number given out, also those of removed accounts: their folders stay.
+        let added = self.numbers().into_iter();
+        std::iter::once(self.own.clone())
+            .chain(added.map(|number| self.root.join(number.to_string())))
             .find_map(|folder| command.strip_prefix(&command_prefix(&folder)))
             .unwrap_or(command)
     }
@@ -799,10 +790,13 @@ mod tests {
     }
 
     #[test]
-    fn a_commands_account_folder_comes_off_also_when_it_is_gone() {
+    fn a_commands_account_folder_comes_off_also_when_it_was_removed() {
         let dir = tempfile::tempdir().unwrap();
-        let homes = homes(dir.path());
-        for folder in [homes.own.clone(), homes.root.join("7")] {
+        // A quote in the path is written differently in a command.
+        let homes = homes(&dir.path().join("O'Brien"));
+        let folder = second(&homes);
+        homes.remove("2", "user-b");
+        for folder in [homes.own.clone(), folder] {
             let command = format!("{}grok -m x", command_prefix(&folder));
             assert_eq!(homes.without_prefix(&command), "grok -m x");
         }
