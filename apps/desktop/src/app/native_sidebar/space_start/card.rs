@@ -11,8 +11,13 @@ use ghostex_i18n::{tr, tr_args};
 use gpui::{AnyElement, StatefulInteractiveElement as _};
 
 impl GhostexGpuiApp {
-    /// Whether the card shows now, so the cards after it wait and Getting started folds.
-    pub(in super::super) fn space_suggestion_shown(&self, cx: &mut gpui::Context<Self>) -> bool {
+    /// Whether the card shows or a Space is being made, so the cards after it wait and Getting
+    /// started folds.
+    pub(in super::super) fn space_start_shown(&self, cx: &mut gpui::Context<Self>) -> bool {
+        self.native_sidebar.space_start.maker.is_some() || self.space_suggestion_shown(cx)
+    }
+
+    fn space_suggestion_shown(&self, cx: &mut gpui::Context<Self>) -> bool {
         let start = &self.native_sidebar.space_start;
         start.no_space
             && start.maker.is_none()

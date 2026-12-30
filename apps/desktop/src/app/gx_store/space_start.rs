@@ -40,8 +40,10 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Counts the projects of someone without a Space, after the list took the latest changes.
-    pub(super) fn gx_store_count_space_start(&mut self) {
+    /// Counts the projects of someone without a Space, after the list took the latest changes, and
+    /// closes a Space being made when the sidebar went somewhere else.
+    pub(super) fn gx_store_count_space_start(&mut self, cx: &mut gpui::Context<Self>) {
+        self.close_space_maker_elsewhere(cx);
         if self.native_sidebar.space_start.no_space {
             let rows = space_start_rows(
                 self.gx_store.core.presentation(),
