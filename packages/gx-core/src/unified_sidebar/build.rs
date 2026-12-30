@@ -534,18 +534,20 @@ fn repos_of(view: &SidebarView) -> BTreeMap<String, RepoIdentity> {
         let Some(context) = &group.core.project_context else {
             continue;
         };
-        by_project.insert(
-            context.project_id.clone(),
-            repo_identity(
-                context.git_remote_origin_url.as_deref(),
-                &context.path,
-                context
-                    .worktree
-                    .as_ref()
-                    .map(|worktree| worktree.parent_project_path.as_str()),
-                &group.core.title,
-            ),
+        let mut identity = repo_identity(
+            context.git_remote_origin_url.as_deref(),
+            &context.path,
+            context
+                .worktree
+                .as_ref()
+                .map(|worktree| worktree.parent_project_path.as_str()),
+            &group.core.title,
         );
+        // A bot's folder is named by the bot's id.
+        if let Some(bot) = &context.gbot {
+            identity.label.clone_from(&bot.name);
+        }
+        by_project.insert(context.project_id.clone(), identity);
     }
     by_project
 }

@@ -33,16 +33,13 @@ pub(super) fn plan_order_ids(plan: &GroupPlan, copies: Option<Vec<String>>) -> V
     if plan.kind == GroupKind::Subgroup {
         return Vec::new();
     }
-    copies.unwrap_or_else(|| {
-        ProjectKey::parse_sidebar_group_id(&plan.group_id)
-            .map(|project| {
-                vec![place_name(
-                    is_gbot(plan),
-                    &project.to_workspace_project_id(),
-                )]
-            })
-            .unwrap_or_default()
-    })
+    let of_plan = || {
+        let project = ProjectKey::parse_sidebar_group_id(&plan.group_id);
+        project.map(|project| project.to_workspace_project_id())
+    };
+    let ids = copies.unwrap_or_else(|| of_plan().into_iter().collect());
+    let bot = is_gbot(plan);
+    ids.iter().map(|id| place_name(bot, id)).collect()
 }
 
 fn is_gbot(plan: &GroupPlan) -> bool {
