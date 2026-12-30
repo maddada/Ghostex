@@ -391,9 +391,9 @@ impl Drop for EndRun {
 /// waits for it until it is `wait` old. Says whether a row changed, or `None` when it still runs.
 ///
 /// CDXC:StateSync 2026-12-31 WHY:
-/// The repairs write. On 30 Dec 2026 the disk had no room for metadata and every write waited, so
-/// a list that repaired its rows first would have waited 10 seconds for the database and then
-/// failed, while reading the same rows took milliseconds. The app's own socket already repairs
+/// The repairs write. On a computer whose disk is full, or whose database another process holds,
+/// every write waits, so a list that repaired its rows first waited up to 10 seconds and then
+/// failed, while reading the same rows takes milliseconds. The app's own socket already repairs
 /// beside its snapshot (ws.rs `presentation-subscribe`).
 pub(crate) fn repair_rows_beside(
     state: &Arc<AppState>,
