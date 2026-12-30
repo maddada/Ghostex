@@ -1,8 +1,9 @@
 //! Settings > Autopilot's summary (what it did since it went on) and its log (every decision,
 //! newest first, in a dialog from the Log row's Open log), from the same `/api/autopilot` answer as the rest of the page (autopilot.rs).
 use super::super::fields::{
-    ButtonVariant, ListItemStatus, open_log_dialog, settings_button, settings_list_item,
-    settings_log_dialog, settings_log_row, settings_section,
+    ButtonVariant, ListItemStatus, ROW_PADDING_X, open_log_dialog, settings_button,
+    settings_list_item, settings_log_dialog, settings_log_row, settings_log_row_coming,
+    settings_section, skeleton, unseen, waiting_bar, waiting_name,
 };
 use super::super::palette::SettingsPalette;
 use super::autopilot::{AutopilotTab, LOG_PAGE, list, padded_text, text, when};
@@ -11,7 +12,7 @@ use gpui::{
     div, px,
 };
 use gpui_component::{h_flex, v_flex};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// [`when`] with its day or month in the app's language: "Fri 21:29".
 fn when_in_words(at: Option<&str>) -> String {
@@ -22,19 +23,59 @@ fn when_in_words(at: Option<&str>) -> String {
     }
 }
 
+/// How many rows the summary had the last time (`SettingsStore::skeleton_rows`): the numbers, and
+/// one for each session left for the user.
+const SUMMARY_ROWS: &str = "autopilot/summary";
+
+/// A session left for the user that is still to come.
+fn coming_parked_row(p: &SettingsPalette, index: usize) -> AnyElement {
+    let likely = settings_list_item(
+        p,
+        Some(ListItemStatus::Warning),
+        None,
+        "Session",
+        Some(div().child("Note").into_any_element()),
+        None,
+    );
+    let bars = v_flex()
+        .absolute()
+        .inset_0()
+        .justify_center()
+        .px(px(ROW_PADDING_X))
+        .gap(px(4.0))
+        .child(waiting_name(p, index, 18.9))
+        .child(waiting_bar(p, 240.0, 18.2));
+    div()
+        .relative()
+        .w_full()
+        .child(unseen(likely))
+        .child(bars)
+        .into_any_element()
+}
+
 impl AutopilotTab {
     /// Four numbers since Autopilot went on: what it did, how many sessions it kept moving, what
     /// it left for the user, and what failed. Shown once it has done something.
     pub(super) fn summary_section(
         &mut self,
         p: &SettingsPalette,
-        _cx: &mut Context<Self>,
+        view: &Value,
+        coming: bool,
+        cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let view = self.view.as_ref()?;
+        let last_time = self.store.read(cx).skeleton_rows(SUMMARY_ROWS, 0);
         let summary = &view["summary"];
         let count = |key: &str| summary[key].as_u64().unwrap_or(0);
         let on = view["config"]["enabled"].as_bool() == Some(true);
-        if !on && list(view, "log").is_empty() {
+        let nothing = if coming {
+            last_time == 0
+        } else {
+            !on && list(view, "log").is_empty()
+        };
+        if nothing {
+            if !coming {
+                self.remember(SUMMARY_ROWS, 0, cx);
+            }
             return None;
         }
         let tile = |value: u64, label: &str| {
@@ -48,14 +89,18 @@ impl AutopilotTab {
                 .border_1()
                 .border_color(p.hairline)
                 .bg(p.raised)
-                .child(
-                    div()
+                .child({
+                    let number = div()
                         .text_size(px(20.0))
                         .line_height(px(26.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.foreground)
-                        .child(value.to_string()),
-                )
+                        .text_color(p.foreground);
+                    if coming {
+                        h_flex().child(skeleton(p, number.child("00")))
+                    } else {
+                        number.child(value.to_string())
+                    }
+                })
                 .child(
                     div()
                         .text_size(px(12.0))
@@ -73,7 +118,12 @@ impl AutopilotTab {
             .child(tile(count("parkedCount"), "Left for you"))
             .child(tile(count("failed"), "Failed"));
         let mut rows: Vec<AnyElement> = vec![tiles.into_any_element()];
-        for parked in list(&summary.clone(), "parked").into_iter().take(5) {
+        if coming {
+            for index in 1..last_time {
+                rows.push(coming_parked_row(p, index));
+            }
+        }
+        for parked in list(summary, "parked").into_iter().take(5) {
             rows.push(settings_list_item(
                 p,
                 Some(ListItemStatus::Warning),
@@ -96,11 +146,17 @@ impl AutopilotTab {
                 None,
             ));
         }
+        if !coming {
+            self.remember(SUMMARY_ROWS, rows.len(), cx);
+        }
         let since = view["config"]["enabledAt"].as_str();
         settings_section(
             p,
             "Summary",
-            Some(if on {
+            Some(if coming {
+                // Only the line's room: since when comes with the answer.
+                "\u{a0}".into()
+            } else if on {
                 ghostex_i18n::tr_args(
                     "Since Autopilot went on, {time}.",
                     &[("time", &when_in_words(since))],
@@ -119,10 +175,20 @@ impl AutopilotTab {
     pub(super) fn log_section(
         &mut self,
         p: &SettingsPalette,
+        view: &Value,
+        coming: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let view = self.view.clone()?;
-        let log = list(&view, "log");
+        let open = |page: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            page.log_dialog = Some(open_log_dialog(window, cx));
+            cx.notify();
+        };
+        let (id, label) = ("autopilot-log-open", ghostex_i18n::tr("Log"));
+        if coming {
+            let row = settings_log_row_coming(p, id, label, open, cx);
+            return settings_section(p, "Log", None, None, vec![row]);
+        }
+        let log = list(view, "log");
         let summary = match log.first() {
             Some(entry) => {
                 let at = when_in_words(entry["at"].as_str());
@@ -131,17 +197,7 @@ impl AutopilotTab {
             }
             None => ghostex_i18n::tr("Nothing yet").to_string(),
         };
-        let row = settings_log_row(
-            p,
-            "autopilot-log-open",
-            ghostex_i18n::tr("Log"),
-            summary,
-            |page: &mut Self, window, cx| {
-                page.log_dialog = Some(open_log_dialog(window, cx));
-                cx.notify();
-            },
-            cx,
-        );
+        let row = settings_log_row(p, id, label, summary, open, cx);
         settings_section(p, "Log", None, None, vec![row])
     }
 

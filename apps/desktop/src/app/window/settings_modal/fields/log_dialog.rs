@@ -9,10 +9,11 @@ use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button};
 use super::dialog_sheet::settings_dialog_sheet;
 use super::row::settings_list_item;
+use super::steady::skeleton;
 use crate::app::screenshot_mode::screenshot_mode_on;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, FocusHandle, IntoElement, ListAlignment, ListState,
+    AnyElement, App, Context, Div, FocusHandle, IntoElement, ListAlignment, ListState,
     ParentElement as _, SharedString, Styled as _, Window, div, list, px,
 };
 use gpui_component::v_flex;
@@ -50,9 +51,32 @@ pub(crate) fn settings_log_row<V: 'static>(
     on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let label: SharedString = label.into();
     let summary: SharedString = summary.into();
     let summary = shown_summary(&summary, screenshot_mode_on());
+    log_row(p, id, label.into(), div().child(summary), on_open, cx)
+}
+
+/// [`settings_log_row`] while the log is still to come: what stands under its name is a skeleton.
+pub(crate) fn settings_log_row_coming<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let likely = div().child(ghostex_i18n::tr("Nothing yet"));
+    let summary = div().flex().child(skeleton(p, likely));
+    log_row(p, id, label.into(), summary, on_open, cx)
+}
+
+fn log_row<V: 'static>(
+    p: &SettingsPalette,
+    id: &'static str,
+    label: SharedString,
+    summary: Div,
+    on_open: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+    cx: &mut Context<V>,
+) -> AnyElement {
     let button = settings_button(
         p,
         id,
@@ -69,7 +93,7 @@ pub(crate) fn settings_log_row<V: 'static>(
         None,
         None,
         label,
-        Some(div().child(summary).into_any_element()),
+        Some(summary.into_any_element()),
         Some(button),
     )
 }
