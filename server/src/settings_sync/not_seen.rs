@@ -12,17 +12,50 @@ use std::collections::{BTreeMap, BTreeSet};
 use ghostex_gx_core::settings_sync::{
     removed_key, shared_switch_key, SyncCategory, PRIMARY_KEY, SYNC_CATEGORIES,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::domain::DomainStateError;
+use crate::server::AppState;
+use crate::settings_agent_writable::with_nothing_saved;
 
-use super::engine::Engine;
+use super::engine::{with_engine, Engine};
 
 /// What a call without marks is told, as an older app or phone shows it. The app says the same when
 /// a switch in its file went back off (apps/desktop/src/app/gx_store/settings_sync.rs).
 pub(crate) const NOT_SEEN: &str =
     "Settings on your computers would change. Settings > Sync shows what changes before anything does.";
+
+/// What a saved setting that turns a switch on is told (`ghostex settings set`).
+const SWITCH_NOT_SEEN: &str = "Sync wasn't turned on, because settings on your computers would change. Settings > Sync shows what changes before anything does.";
+
+/// Refuses a settings patch that turns a Sync switch on while that changes something nobody has
+/// seen. It is asked before the app gets the patch, so a save that would be taken back
+/// (`keep_unseen_switches_off`) is never answered with "saved".
+pub(crate) fn look_before_saving(
+    state: &AppState,
+    patch: &Map<String, Value>,
+) -> Result<(), DomainStateError> {
+    let keys: Vec<String> = SYNC_CATEGORIES
+        .iter()
+        .map(|category| category.setting_key)
+        .filter(|key| patch.get(*key) == Some(&Value::Bool(true)))
+        .map(str::to_string)
+        .collect();
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let seen_nothing = Seen(Some(BTreeSet::new()));
+    match with_engine(state, |engine| {
+        engine.look_first(&seen_nothing, &keys, None)
+    })? {
+        None => Ok(()),
+        Some(_) => Err(DomainStateError::bad_request(with_nothing_saved(
+            SWITCH_NOT_SEEN,
+            patch.len() > keys.len(),
+        ))),
+    }
+}
 
 /// The marks of what the user has said yes to; `None` for a call that names none.
 pub(crate) struct Seen(Option<BTreeSet<String>>);

@@ -41,7 +41,7 @@ pub(crate) use http::{
 };
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
 pub(crate) use main_computer::insert_main_computer;
-pub(crate) use not_seen::Seen;
+pub(crate) use not_seen::{look_before_saving, Seen};
 #[cfg(test)]
 pub(crate) use runner::prepare_round;
 pub(crate) use runner::{nudge_presence_sync, nudge_settings_sync, start_settings_sync};
