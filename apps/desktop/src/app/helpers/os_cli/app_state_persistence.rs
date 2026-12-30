@@ -29,6 +29,8 @@ pub(crate) struct GpuiWindowFrameState {
     pub(crate) relative_origin_y: f32,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    /// The screen the numbers are in the points of (app/window/screen_points.rs).
+    pub(crate) screen: Option<String>,
 }
 
 thread_local! {
@@ -60,14 +62,17 @@ pub(crate) fn gpui_window_frame_state_from_window(
         WindowBounds::Fullscreen(bounds) => ("fullscreen", bounds),
     };
     // Kept in the display's own points: the next start can have another Scale.
-    let unzoomed = |length: gpui::Pixels| (length * cx.zoom()).as_f32();
+    let on = crate::app::window::screen_points::stands_on(bounds);
+    let unzoomed = |length: gpui::Pixels| (length * cx.zoom()).as_f32() * on.to_keep();
+    let origin = bounds.origin - display_origin - on.corner;
     Some(GpuiWindowFrameState {
         state: state.to_string(),
         display_uuid,
-        relative_origin_x: unzoomed(bounds.origin.x - display_origin.x),
-        relative_origin_y: unzoomed(bounds.origin.y - display_origin.y),
+        relative_origin_x: unzoomed(origin.x),
+        relative_origin_y: unzoomed(origin.y),
         width: unzoomed(bounds.size.width),
         height: unzoomed(bounds.size.height),
+        screen: on.name,
     })
 }
 
@@ -112,7 +117,7 @@ pub(crate) fn write_gpui_window_frame_state_file(path: &Path, state: &GpuiWindow
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "displayUuid": state.display_uuid,
         "height": state.height,
         "relativeOriginX": state.relative_origin_x,
@@ -121,6 +126,9 @@ pub(crate) fn write_gpui_window_frame_state_file(path: &Path, state: &GpuiWindow
         "version": GPUI_WINDOW_FRAME_STATE_VERSION,
         "width": state.width,
     });
+    if let Some(screen) = &state.screen {
+        payload["screen"] = screen.as_str().into();
+    }
     let _ = fs::write(path, payload.to_string());
 }
 
@@ -159,6 +167,10 @@ pub(crate) fn load_gpui_window_frame_state_file(path: &Path) -> Option<GpuiWindo
         relative_origin_y: number("relativeOriginY")?,
         width: number("width")?,
         height: number("height")?,
+        screen: value
+            .get("screen")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -206,7 +218,8 @@ pub(crate) fn restored_gpui_window_bounds_from_state(
     let visible = display.visible_bounds();
     // The saved frame and the least size are in the display's own points
     // (`gpui_window_frame_state_from_window`), everything else in zoomed ones.
-    let zoomed = |length: f32| px(length / cx.zoom());
+    let on = crate::app::window::screen_points::kept_on(state.screen.as_deref());
+    let zoomed = |length: f32| px(length * on.kept() / cx.zoom());
     let width = zoomed(state.width.max(min_width)).min(visible.size.width);
     let height = zoomed(state.height.max(min_height)).min(visible.size.height);
     let min_x = visible.origin.x - display_bounds.origin.x;
@@ -214,8 +227,10 @@ pub(crate) fn restored_gpui_window_bounds_from_state(
     let max_x = (min_x + visible.size.width - width).max(min_x);
     let max_y = (min_y + visible.size.height - height).max(min_y);
     let origin = gpui::point(
-        display_bounds.origin.x + zoomed(state.relative_origin_x).clamp(min_x, max_x),
-        display_bounds.origin.y + zoomed(state.relative_origin_y).clamp(min_y, max_y),
+        display_bounds.origin.x
+            + (on.corner.x + zoomed(state.relative_origin_x)).clamp(min_x, max_x),
+        display_bounds.origin.y
+            + (on.corner.y + zoomed(state.relative_origin_y)).clamp(min_y, max_y),
     );
     let bounds = Bounds::new(origin, size(width, height));
     let window_bounds = match state.state.as_str() {

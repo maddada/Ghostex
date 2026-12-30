@@ -191,6 +191,7 @@ pub(crate) fn start_hyprland_integration() {
         return;
     };
     read_blur(&directory);
+    usable_areas::read_monitors();
     if let Some(omarchy_bin) = omarchy_bin_directory() {
         minimize_places::start(&directory, omarchy_bin.clone());
     }
@@ -294,7 +295,7 @@ fn send_request(directory: &PathBuf, request: &str) -> std::io::Result<String> {
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     stream.write_all(request.as_bytes())?;
     let mut answer = String::new();
-    stream.take(64 * 1024).read_to_string(&mut answer)?;
+    stream.take(1024 * 1024).read_to_string(&mut answer)?;
     Ok(answer)
 }
 
@@ -310,6 +311,9 @@ fn watch_reloads(directory: &PathBuf) {
         };
         minimize_places::note_event(&line);
         global_shortcut::note_event(&line);
+        if line.starts_with("monitor") || is_config_reloaded_event(&line) {
+            usable_areas::read_monitors_now_and_later();
+        }
         if is_config_reloaded_event(&line) {
             apply_rule(directory);
             read_blur(directory);
