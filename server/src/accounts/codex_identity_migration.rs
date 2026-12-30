@@ -7,9 +7,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// Saved data that names accounts by id outside the registry: the reset warnings already shown (reset_watch.rs) and the workspaces' own accounts.
+/// Saved data that names accounts by id outside the registry: the reset warnings already shown (reset_watch.rs), the accounts kept apart and the workspaces' own accounts.
 const ACCOUNT_KEYED_METADATA: &[&str] = &[
     "agents.accounts.resetWarnings.v1",
+    super::apart::KEY,
     crate::workspaces::SIDEBAR_WORKSPACES_METADATA_KEY,
 ];
 
@@ -274,6 +275,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         }
     }
 
@@ -297,6 +299,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         }
     }
 

@@ -3,15 +3,18 @@
 //! deleted until the user picks Delete Anyway (D13 "keep and say"). The boxes agents run commands on
 //! are in run_boxes.rs.
 use super::super::super::fields::{
-    ButtonVariant, FoldFrame, FoldRow, ListItemStatus, MenuRow, MoreMenu, settings_button,
-    settings_fold_row, settings_more_menu, settings_note_row, settings_section,
+    ButtonVariant, FoldFrame, FoldRow, ListItemStatus, MenuRow, MoreMenu, ROW_PADDING_X,
+    card_inset, settings_button, settings_fold_row, settings_more_menu, settings_note_row,
+    settings_section, settings_section_heading, skeleton, skeleton_row, static_note, unseen,
+    waiting_bar,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::post_store_message;
 use super::CloudBoxesTab;
 use super::cloud_prices::an_hour;
 use super::cloud_spend::usd;
-use super::rows::{Line, Row, RowIcon, failed_row, plain_title, row_info};
+use super::last_answers::{ASLEEP_BOXES, AWAKE_BOXES};
+use super::rows::{Line, Row, RowIcon, plain_title, row_info};
 use crate::app::screenshot_mode::{masked_string, screenshot_mode_on};
 use ghostex_gx_core::SessionKey;
 use ghostex_gx_protocol::cloud_box::{
@@ -21,11 +24,10 @@ use ghostex_gx_protocol::cloud_box::{
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::time::Duration;
 
-const ICON_BOX: &str = "modals/settings/box.svg";
 const ICON_TRASH: &str = "modals/settings/trash.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 
@@ -33,6 +35,8 @@ const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(130);
 /// Up to this many boxes all show; with more, the ones that are asleep fold.
 const ALL_SHOW: usize = 8;
+const NONE_YET: &str =
+    "No boxes yet. Pick Cloud Box in a new chat; its first message starts the box.";
 
 /// A box that waits for its first message has no machine yet.
 fn chat_box_awake(row: &CloudBox) -> bool {
@@ -269,6 +273,9 @@ impl CloudBoxesTab {
             |page: &mut Self, _window, cx| page.refresh_boxes(cx),
             cx,
         );
+        if self.to_come("list", cx) {
+            return Some(self.boxes_to_come(p, refresh, cx));
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
         let failed = (self.cloud.boxes_error.as_ref()).or(self.cloud.runs_error.as_ref());
         let failed = failed.map(|error| {
@@ -286,25 +293,14 @@ impl CloudBoxesTab {
         boxes.sort_by_key(|row| (!row.awake(), if row.awake() { 0 } else { -row.last_used() }));
         // Why the rows are old stands in the line over them; without rows it stands in their place.
         let description = (!boxes.is_empty())
-            .then(|| SharedString::from(failed.clone().unwrap_or_else(|| awake_words(&boxes))));
-        if let Some(error) = failed.filter(|_| boxes.is_empty()) {
-            rows.push(failed_row(
-                p,
-                "cloud-boxes-error",
-                ICON_BOX,
-                "Boxes",
-                error,
-                None,
-            ));
-        } else if boxes.is_empty() {
-            rows.push(settings_note_row(
-                p,
-                if read {
-                    "No boxes yet. Pick Cloud Box in a new chat; its first message starts the box."
-                } else {
-                    "Reading your boxes…"
-                },
-            ));
+            .then(|| SharedString::from(failed.unwrap_or_else(|| awake_words(&boxes))));
+        if boxes.is_empty() {
+            let words = if read {
+                NONE_YET
+            } else {
+                "Server not reachable"
+            };
+            rows.push(settings_note_row(p, words));
         }
         let folds = boxes.len() > ALL_SHOW;
         let asleep = boxes.iter().filter(|row| !row.awake()).count();
@@ -353,6 +349,117 @@ impl CloudBoxesTab {
         }
         settings_section(p, "Your boxes", description, Some(refresh), rows)
             .map(IntoElement::into_any_element)
+    }
+
+    /// How many boxes are awake and how many asleep, once both kinds are known.
+    pub(super) fn box_counts(&self) -> Option<(usize, usize)> {
+        let (chats, runs) = (self.cloud.boxes.as_ref()?, self.cloud.run_boxes.as_ref()?);
+        let awake = chats.iter().filter(|row| chat_box_awake(row)).count()
+            + (runs.iter().filter(|row| super::run_boxes::awake(row))).count();
+        Some((awake, chats.len() + runs.len() - awake))
+    }
+
+    /// The group while its boxes are still to come: as many rows as there were the last time.
+    fn boxes_to_come(
+        &self,
+        p: &SettingsPalette,
+        refresh: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let awake = self.rows_to_come(AWAKE_BOXES, 0, cx);
+        let asleep = self.rows_to_come(ASLEEP_BOXES, 0, cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let folds = awake + asleep > ALL_SHOW && asleep > 0;
+        let shown = if folds { awake } else { awake + asleep };
+        for index in 0..shown {
+            let row = self.likely_box_row(p, cx);
+            rows.push(skeleton_row(p, index, row).into_any_element());
+        }
+        if folds {
+            let fold = settings_fold_row(
+                p,
+                FoldRow {
+                    id: "cloud-boxes-asleep-to-come".into(),
+                    label: ghostex_i18n::tr("Asleep").into(),
+                    open: false,
+                    frame: FoldFrame::ListRow,
+                    trailing: None,
+                    held_open: None,
+                },
+                |_: &mut Self, _, _| {},
+                cx,
+            );
+            let bar = h_flex()
+                .absolute()
+                .inset_0()
+                .px(px(ROW_PADDING_X))
+                .child(waiting_bar(p, 90.0, 18.9));
+            let row = div().relative().w_full().child(unseen(fold)).child(bar);
+            rows.push(row.into_any_element());
+        }
+        let some = !rows.is_empty();
+        if !some {
+            let none_yet = skeleton(p, static_note(p, NONE_YET, false));
+            rows.push(card_inset(h_flex().w_full().child(none_yet)));
+        }
+        // The line under the heading, which says how many are awake, is there when there is a box.
+        let line = some.then(|| SharedString::from("\u{a0}"));
+        let bar = (some && !p.narrow).then(|| {
+            div()
+                .absolute()
+                .left(px(2.0))
+                .bottom_0()
+                .child(waiting_bar(p, 220.0, 18.85))
+        });
+        let heading = settings_section_heading(p, "Your boxes", line, Some(refresh));
+        v_flex()
+            .w_full()
+            .gap(px(12.0))
+            .child(div().relative().w_full().child(heading).children(bar))
+            .children(settings_section(p, "", None, None, rows))
+            .into_any_element()
+    }
+
+    /// A row with its likely content, which gives its skeleton the right size.
+    fn likely_box_row(&self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+        let id = "cloud-box-to-come";
+        let mut button = |label: &'static str| {
+            settings_button(
+                p,
+                SharedString::from(format!("{id}-{label}")),
+                label,
+                None,
+                ButtonVariant::Outline,
+                false,
+                None,
+                |_: &mut Self, _, _| {},
+                cx,
+            )
+        };
+        let mut line = Line::new(ListItemStatus::Neutral, ghostex_i18n::tr("Running"));
+        line.facts.push("cake-shop".to_string());
+        line.facts
+            .push(CloudProviderId::Instabox.label().to_string());
+        if !screenshot_mode_on() {
+            line.facts.push(rate(0.034));
+            line.strong = Some(ghostex_i18n::tr_args(
+                "{cost} so far",
+                &[("cost", &usd(1.0))],
+            ));
+        }
+        Row {
+            id,
+            icon: RowIcon::Agent(None),
+            title: plain_title("name"),
+            info: Some(row_info(p, id, "name")),
+            line,
+            controls: vec![
+                button("Open Chat"),
+                button("Stop"),
+                div().size(px(32.0)).into_any_element(),
+            ],
+        }
+        .render(p)
     }
 
     fn cloud_box_row(

@@ -7,14 +7,17 @@
 //! gently highlights missing Slack or Linear, and opens `claude.ai/customize/connectors` in that
 //! account's isolated Ghostex Browser profile.
 //!
-//! Codex accounts are picked the same way (`codexAccountIds`, issue #2274), without connectors.
+//! Codex and Grok Build accounts are picked the same way (`codexAccountIds`, issue #2274;
+//! `grokAccountIds`), without connectors.
 
 use super::super::super::super::native_modal_kit::{
     NoticeAction, PressExt as _, a11y_toggled, bind_press, hsla,
 };
 use super::super::super::fields::{
-    RowCardTone, row_card, settings_checkbox, settings_icon, tooltip_text, with_row_card,
+    RowCardTone, row_card, row_part, rows_are_coming, settings_checkbox, settings_icon, skeleton,
+    tooltip_text, with_row_card,
 };
+use super::coming::is_stand_in;
 use super::*;
 use gpui::{FontWeight, rgba};
 use gpui_component::v_flex;
@@ -24,6 +27,7 @@ use gpui_component::v_flex;
 pub(super) enum AccountsOf {
     Claude,
     Codex,
+    Grok,
 }
 
 impl AccountsOf {
@@ -31,6 +35,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
         }
     }
 
@@ -38,6 +43,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
+            Self::Grok => "Grok Build",
         }
     }
 
@@ -46,6 +52,7 @@ impl AccountsOf {
         match self {
             Self::Claude => "Claude accounts",
             Self::Codex => "Codex accounts",
+            Self::Grok => "Grok Build accounts",
         }
     }
 
@@ -57,6 +64,9 @@ impl AccountsOf {
             Self::Codex => {
                 "Pick one or more Codex accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
             }
+            Self::Grok => {
+                "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically."
+            }
         }
     }
 
@@ -64,14 +74,16 @@ impl AccountsOf {
         match self {
             Self::Claude => "1 Claude account pinned for this workspace",
             Self::Codex => "1 Codex account pinned for this workspace",
+            Self::Grok => "1 Grok Build account pinned for this workspace",
         }
     }
 
     /// The workspace's picks, falling back to Claude's legacy `claudeAccountId`.
-    fn selected(self, workspace: &Value) -> Vec<String> {
+    pub(super) fn selected(self, workspace: &Value) -> Vec<String> {
         match self {
             Self::Claude => selected_claude_account_ids(workspace),
             Self::Codex => account_id_list(workspace, "codexAccountIds"),
+            Self::Grok => account_id_list(workspace, "grokAccountIds"),
         }
     }
 
@@ -85,6 +97,7 @@ impl AccountsOf {
         match self {
             Self::Claude => json!({ "claudeAccountIds": list, "claudeAccountId": ids.first() }),
             Self::Codex => json!({ "codexAccountIds": list }),
+            Self::Grok => json!({ "grokAccountIds": list }),
         }
     }
 }
@@ -110,13 +123,32 @@ pub(crate) struct WorkspaceAccountInfo {
 }
 
 impl WorkspaceAccountInfo {
+    /// Only for the size of what is still to come.
+    pub(super) fn likely(id: String, connectors_seen: bool) -> Self {
+        Self {
+            id,
+            slot: "1".to_string(),
+            label: "name@example.com".to_string(),
+            email: String::new(),
+            user_disabled: false,
+            eligible: true,
+            signed_in: true,
+            connectors: ClaudeAiConnectorsInfo {
+                detected: connectors_seen,
+                slack: connectors_seen,
+                linear: connectors_seen,
+                ..ClaudeAiConnectorsInfo::default()
+            },
+        }
+    }
+
     fn auto_selectable(&self) -> bool {
         !self.user_disabled && self.eligible && self.signed_in
     }
 }
 
 /// Parses the registered accounts of an agent from `/api/agentAccounts`, ordered by numeric slot.
-fn parse_accounts(result: &Value, of: AccountsOf) -> Vec<WorkspaceAccountInfo> {
+pub(super) fn parse_accounts(result: &Value, of: AccountsOf) -> Vec<WorkspaceAccountInfo> {
     let mut accounts: Vec<(f64, WorkspaceAccountInfo)> = result
         .get("accounts")
         .and_then(Value::as_array)
@@ -236,9 +268,13 @@ impl WorkspacesTab {
                 let _ = this.update(cx, |page, cx| {
                     page.reloading_accounts = false;
                     let worked = result.is_ok();
-                    if let Ok(result) = result {
-                        page.claude_accounts = parse_accounts(&result, AccountsOf::Claude);
-                        page.codex_accounts = parse_accounts(&result, AccountsOf::Codex);
+                    match result {
+                        Ok(result) => {
+                            page.claude_accounts = parse_accounts(&result, AccountsOf::Claude);
+                            page.codex_accounts = parse_accounts(&result, AccountsOf::Codex);
+                            page.grok_accounts = parse_accounts(&result, AccountsOf::Grok);
+                        }
+                        Err(error) => page.reads.failed_because(Read::Accounts, error),
                     }
                     page.read_ended(Read::Accounts, "", worked);
                     cx.notify();
@@ -267,7 +303,21 @@ impl WorkspacesTab {
         self.update_workspace(workspace_id, of.patch(&next), cx);
     }
 
-    pub(super) fn claude_accounts_rows(
+    /// The Claude accounts with their claude.ai connectors, then the Codex ones.
+    pub(super) fn accounts_rows(
+        &mut self,
+        p: &SettingsPalette,
+        workspace: &Value,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = self.claude_accounts_rows(p, workspace, cx);
+        for of in [AccountsOf::Codex, AccountsOf::Grok] {
+            rows.extend(self.agent_accounts_row(p, of, workspace, cx));
+        }
+        rows
+    }
+
+    fn claude_accounts_rows(
         &mut self,
         p: &SettingsPalette,
         workspace: &Value,
@@ -310,16 +360,20 @@ impl WorkspacesTab {
         rows
     }
 
-    /// The Codex accounts this workspace's agents use; no row while no Codex account is saved.
-    pub(super) fn codex_accounts_row(
+    /// The Codex or Grok Build accounts this workspace's agents use; no row while none is saved.
+    fn agent_accounts_row(
         &mut self,
         p: &SettingsPalette,
+        of: AccountsOf,
         workspace: &Value,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let selected_ids = AccountsOf::Codex.selected(workspace);
-        let active_accounts: Vec<WorkspaceAccountInfo> = self
-            .codex_accounts
+        let selected_ids = of.selected(workspace);
+        let saved = match of {
+            AccountsOf::Grok => &self.grok_accounts,
+            _ => &self.codex_accounts,
+        };
+        let active_accounts: Vec<WorkspaceAccountInfo> = saved
             .iter()
             .filter(|account| !account.user_disabled)
             .cloned()
@@ -333,7 +387,7 @@ impl WorkspacesTab {
         };
         Some(self.accounts_picker_row(
             p,
-            AccountsOf::Codex,
+            of,
             &text(workspace, "workspaceId"),
             &selected_ids,
             &active_accounts,
@@ -382,6 +436,10 @@ impl WorkspacesTab {
             .busy(self.reloading_accounts),
         )
         .render(p);
+        let card = match card {
+            card if rows_are_coming() => skeleton(p, card).w_full().into_any_element(),
+            card => card,
+        };
         with_row_card(row, Some(card))
     }
 
@@ -415,6 +473,11 @@ impl WorkspacesTab {
         let fg = p.foreground;
         let muted = p.muted;
 
+        let summary = div()
+            .text_size(px(11.5))
+            .text_color(hsla(muted))
+            .child(summary);
+        let workspace_unknown = is_stand_in(workspace_id);
         // With no active account, `claude_accounts_rows` shows its notice card instead.
         let control = {
             let clear_workspace = workspace_id.to_string();
@@ -504,7 +567,7 @@ impl WorkspacesTab {
                                     );
                                 });
                             }
-                            chip
+                            row_part(p, chip)
                         })),
                 )
                 .child(
@@ -513,12 +576,11 @@ impl WorkspacesTab {
                         .justify_between()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(muted))
-                                .child(summary),
-                        )
+                        .child(if workspace_unknown {
+                            skeleton(p, summary)
+                        } else {
+                            summary
+                        })
                         .when(!selected_ids.is_empty(), |row| {
                             row.child(settings_button(
                                 p,
@@ -550,7 +612,8 @@ impl WorkspacesTab {
             format!("workspace-{}-{workspace_id}", of.id()),
             RowSpec::new(of.row_label())
                 .description(of.row_description())
-                .wide(),
+                .wide()
+                .in_parts(),
             None,
             control,
             cx,
@@ -645,7 +708,8 @@ impl WorkspacesTab {
                 .justify_between()
                 .items_center()
                 .gap(px(8.0))
-                .child(
+                .child(row_part(
+                    p,
                     div()
                         .text_size(px(12.0))
                         .text_color(hsla(if missing_count > 0 && !shown_accounts.is_empty() {
@@ -654,11 +718,12 @@ impl WorkspacesTab {
                             p.muted
                         }))
                         .child(header_note),
-                )
+                ))
                 .child(settings_button(
                     p,
                     SharedString::from(format!("workspace-connectors-refresh-{workspace_id}")),
-                    if self.reloading_accounts {
+                    // Its width stays when the first answer comes.
+                    if self.reloading_accounts && !rows_are_coming() {
                         "Refreshing..."
                     } else {
                         "Refresh"
@@ -760,8 +825,7 @@ impl WorkspacesTab {
                 "Manage"
             };
 
-            list = list.child(
-                h_flex()
+            let card = h_flex()
                     .w_full()
                     .justify_between()
                     .items_center()
@@ -839,8 +903,11 @@ impl WorkspacesTab {
                             );
                         },
                         cx,
-                    )),
-            );
+                    ));
+            list = list.child(match card {
+                card if rows_are_coming() => skeleton(p, card).w_full(),
+                card => card,
+            });
         }
 
         // Concise setup guide & CLIProxyAPI caveat.
@@ -888,7 +955,8 @@ impl WorkspacesTab {
                 .description(
                     "Slack, Linear and other apps connected at some point on claude.ai per Claude account (read from each account's local Claude profile; disconnecting in claude.ai may not show here until Claude refreshes its profile). No Linear API key or company Slack bot needed.",
                 )
-                .wide(),
+                .wide()
+                .in_parts(),
             None,
             list.into_any_element(),
             cx,

@@ -9,6 +9,8 @@ use ghostex_gx_protocol::mac_permissions::{
     MacPermissionId, MacPermissionRow, MacPermissionState, MacPermissions,
 };
 
+/// Whether the line was there the last time (`SettingsStore::skeleton_rows`).
+const PERMISSIONS: &str = "computerUse/permissions";
 /// The page asks for the list this often while it is open.
 const READ_EVERY: Duration = Duration::from_secs(4);
 
@@ -37,19 +39,49 @@ impl IntegrationsTab {
         }))
     }
 
+    /// What the line says, if there is one; `None` until macOS was asked.
+    fn permissions_said(&self, cx: &App) -> Option<Option<(MacPermissionRow, String)>> {
+        let payload = self.store.read(cx).host_payload("macPermissions")?;
+        let list = payload.get("permissions")?.clone();
+        serde_json::from_value::<MacPermissions>(list)
+            .ok()
+            .map(|list| line(&list))
+    }
+
+    /// Keeps whether there is a line, for the next visit's first frame.
+    pub(super) fn remember_permissions(&self, cx: &mut Context<Self>) {
+        if let Some(said) = self.permissions_said(cx) {
+            self.keep_lists(vec![(PERMISSIONS, usize::from(said.is_some()))], cx);
+        }
+    }
+
     /// `None` until a tool that needs a permission is installed.
     pub(super) fn mac_permissions_line(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let list: MacPermissions = self
-            .store
-            .read(cx)
-            .host_payload("macPermissions")
-            .and_then(|payload| payload.get("permissions"))
-            .and_then(|list| serde_json::from_value(list.clone()).ok())?;
-        let (row, detail) = line(&list)?;
+        let (state, detail) = match self.permissions_said(cx) {
+            Some(said) => {
+                let (row, detail) = said?;
+                (
+                    state_label(p, &row).into_any_element(),
+                    ghostex_i18n::tr(&detail).to_string().into_any_element(),
+                )
+            }
+            None if self.store.read(cx).skeleton_rows(PERMISSIONS, 0) > 0 => {
+                let likely = MacPermissionRow {
+                    id: MacPermissionId::ComputerUse,
+                    state: MacPermissionState::Allowed,
+                    refused: false,
+                };
+                (
+                    skeleton(p, state_label(p, &likely)).into_any_element(),
+                    waiting_bar(p, 280.0, 18.2).into_any_element(),
+                )
+            }
+            None => return None,
+        };
         let open = settings_button(
             p,
             "computer-use-mac-permissions",
@@ -68,14 +100,14 @@ impl IntegrationsTab {
         let end = h_flex()
             .items_center()
             .gap(px(14.0))
-            .child(state_label(p, &row))
+            .child(state)
             .child(open);
         let row = settings_list_item(
             p,
             None,
             None,
             ghostex_i18n::tr("Permissions"),
-            Some(ghostex_i18n::tr(&detail).to_string().into_any_element()),
+            Some(detail),
             Some(end.into_any_element()),
         );
         settings_section(p, "", None, None, vec![row]).map(IntoElement::into_any_element)

@@ -23,8 +23,13 @@ impl UpdatesTab {
         payload: Option<&Value>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let app = &payload?["thisApp"];
-        let version = app["version"].as_str()?.to_string();
+        // The section stands from the first frame (still.rs). Until the app has answered it offers
+        // Downgrade, which every released version can do.
+        let app = payload.map(|payload| &payload["thisApp"]);
+        let version = match app {
+            Some(app) => app["version"].as_str()?.to_string(),
+            None => env!("GHOSTEX_BUILD_MARKETING_VERSION").to_string(),
+        };
         let button = |id: &'static str,
                       label: &'static str,
                       op: &'static str,
@@ -54,7 +59,7 @@ impl UpdatesTab {
             ),
             Some(button("updates-whats-new", "Open", "whatsNew", cx)),
         )];
-        rows.push(if app["canDowngrade"] == true {
+        rows.push(if app.is_none_or(|app| app["canDowngrade"] == true) {
             settings_list_item_wrapped(
                 p,
                 div().child(ghostex_i18n::tr("Downgrade")),

@@ -17,7 +17,7 @@
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
     ButtonSize, ButtonVariant, icon, qr_code, settings_button_sized, settings_dialog_surface,
-    settings_icon, settings_icon_button, unseen,
+    settings_icon, settings_icon_button, skeleton, unseen,
 };
 use super::style::*;
 use super::{PathCard, RemoteTab};
@@ -71,10 +71,8 @@ fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement 
         .bg(hsla(t.card(0.40)))
         .child(
             div()
+                .w_full()
                 .text_center()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(t.muted))
@@ -261,13 +259,9 @@ pub(super) fn hidden_qr(
         .into_any_element()
 }
 
-/// [`hidden_qr`]'s place until the code is there, with the room of the button under it.
-pub(super) fn pending_qr(
-    t: &RemoteTokens,
-    message: &'static str,
-    cx: &mut Context<RemoteTab>,
-) -> AnyElement {
-    let copy = settings_button_sized(
+/// Copy as text, only for its size.
+fn copy_button_to_come(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    settings_button_sized(
         &t.p,
         "remote-copy-text-room",
         COPY_AS_TEXT,
@@ -278,7 +272,16 @@ pub(super) fn pending_qr(
         None,
         |_: &mut RemoteTab, _window, _cx| {},
         cx,
-    );
+    )
+}
+
+/// [`hidden_qr`]'s place until the code is there, with the room of the button under it.
+pub(super) fn pending_qr(
+    t: &RemoteTokens,
+    message: &'static str,
+    cx: &mut Context<RemoteTab>,
+) -> AnyElement {
+    let copy = copy_button_to_come(t, cx);
     v_flex()
         .flex_shrink_0()
         .min_w(px(QR_PLACEHOLDER_SIZE))
@@ -286,6 +289,19 @@ pub(super) fn pending_qr(
         .gap(px(8.0))
         .child(qr_pending(t, QR_PLACEHOLDER_SIZE, message))
         .child(unseen(copy))
+        .into_any_element()
+}
+
+/// [`hidden_qr`]'s place while whether there is a code isn't known: the tile and the button, both
+/// still to come.
+pub(super) fn coming_qr(t: &RemoteTokens, cx: &mut Context<RemoteTab>) -> AnyElement {
+    v_flex()
+        .flex_shrink_0()
+        .min_w(px(QR_PLACEHOLDER_SIZE))
+        .items_center()
+        .gap(px(8.0))
+        .child(skeleton(&t.p, div().size(px(QR_PLACEHOLDER_SIZE))))
+        .child(skeleton(&t.p, copy_button_to_come(t, cx)))
         .into_any_element()
 }
 

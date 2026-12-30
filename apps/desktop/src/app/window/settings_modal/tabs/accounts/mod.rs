@@ -22,6 +22,7 @@ pub(crate) mod current_chat;
 pub(crate) mod data;
 mod details_usage;
 mod editor;
+mod grok_page;
 mod guide;
 mod helper_tools;
 mod hub_setup;
@@ -44,10 +45,12 @@ mod settled;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
 mod sign_ins;
+mod to_come;
 pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod workspace;
 mod year_sign_in;
 mod year_state;
 
@@ -125,6 +128,8 @@ pub(crate) struct AccountsTab {
     pending_reconnect: Option<String>,
     /// The ⋯ menu that is open (`menus.rs`).
     pub(crate) open_menu: Option<OpenMenu>,
+    /// Remove was pressed on a Grok Bot page login's own page and waits for the answer.
+    grok_login_remove: bool,
     /// The Cursor, Antigravity or Copilot sign-in under way (`usage_flow.rs`).
     pub(crate) usage_sign_in: Option<usage_flow::UsageSignIn>,
     /// The Antigravity entry's sign-in with its code box (`antigravity_sign_in.rs`).
@@ -227,6 +232,8 @@ pub(crate) enum Pane {
     Hub(String),
     /// One account a hub pools (its row id), read only.
     HubAccount(String),
+    /// One login of the Grok Bot page (its id, `grok_page.rs`).
+    GrokLogin(String),
 }
 
 impl super::HoldsUnsavedInput for AccountsTab {
@@ -236,6 +243,7 @@ impl super::HoldsUnsavedInput for AccountsTab {
         self.editors.values().any(|draft| draft.remove)
             || self.long_tokens.holds_unsaved_input(cx)
             || self.helpers.confirm_uninstall.is_some()
+            || self.grok_login_remove
             || self.hub_drafts.values().any(|draft| draft.remove)
             || self.hub_drafts.get("new").is_some_and(|draft| {
                 !draft.client_key.is_empty() || !draft.management_key.is_empty()
@@ -267,7 +275,11 @@ impl AccountsTab {
         .detach();
         // CDXC:Settings 2026-09-08 DECISION: Refresh accounts every time the Accounts page opens and show loading on the Refresh accounts button itself.
         let client = cx.new(|cx| AccountsClient::new(store.clone(), true, cx));
-        cx.observe(&client, |_, _, cx| cx.notify()).detach();
+        cx.observe(&client, |page: &mut Self, _, cx| {
+            page.remember_rows(cx);
+            cx.notify();
+        })
+        .detach();
         // Settings closing drops the page with a sign-in still running in the browser.
         cx.on_release(|page: &mut Self, cx| page.hand_off_sign_ins(cx))
             .detach();
@@ -318,6 +330,7 @@ impl AccountsTab {
             claude_ai_polling: false,
             pending_reconnect: None,
             open_menu: None,
+            grok_login_remove: false,
             usage_sign_in: None,
             antigravity_sign_in: None,
             antigravity_looked: None,
@@ -347,7 +360,7 @@ impl AccountsTab {
             .request()
             .initial_accounts_provider
             .as_deref()
-            .and_then(|provider| data::PROVIDERS.into_iter().find(|known| *known == provider))
+            .and_then(data::chat_provider)
         {
             page.view = AccountsView::Rules;
             page.rules_provider = provider;
@@ -622,9 +635,8 @@ impl AccountsTab {
                         .next_back()
                         .cloned();
                     if let Some(job) = &page.pending_job
-                        && let Some(provider) = data::PROVIDERS
-                            .into_iter()
-                            .find(|provider| job["provider"] == *provider)
+                        && let Some(provider) =
+                            job["provider"].as_str().and_then(data::chat_provider)
                         && let Some(id) = job["id"].as_str()
                         && !page.completed_jobs.contains(id)
                     {
@@ -848,6 +860,7 @@ impl AccountsTab {
         &self,
         data: &data::AccountsState,
         providers: &[&str],
+        cx: &App,
     ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) | Pane::Token(id) => data.accounts().iter().any(|account| {
@@ -865,6 +878,7 @@ impl AccountsTab {
             Pane::SetUpHub | Pane::HubWizard | Pane::YearSignIn => true,
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
+            Pane::GrokLogin(id) => self.grok_login_exists(id, cx),
         };
         self.pane.clone().filter(exists)
     }
@@ -917,14 +931,12 @@ impl AccountsTab {
     fn settle_page(&mut self, cx: &mut Context<Self>) {
         let client = self.client.read(cx);
         // What was known the last time doesn't say yet who needs the user now.
-        let Some(data) = client.data.clone().filter(|_| client.answered) else {
+        let data = client.data.clone().filter(|_| client.answered);
+        if data.is_none() && !self.never_read(cx) {
             return;
-        };
-        let mut notices = Vec::new();
-        if self.year.answer.is_some() {
-            notices.push(Notice::Year);
         }
-        for provider in data::PROVIDERS {
+        let mut notices = Vec::new();
+        for provider in data::CHAT_PROVIDERS {
             if self.helper_setup_needed(provider, cx).is_some() {
                 notices.push(Notice::Setup(provider));
             }
@@ -932,27 +944,24 @@ impl AccountsTab {
                 notices.push(Notice::Waiting(provider));
             }
         }
-        self.settled.settle(&data, notices);
+        match data {
+            Some(data) => self.settled.settle(&data, notices),
+            None => self.settled.begin(notices),
+        }
     }
 
-    /// The setup rows and a failed read, `top` those above the lists, else those that came once the
-    /// lists stood. `None` when it has no rows (accounts read, nothing to set up): an empty block
-    /// only left a gap above the next section.
+    /// The setup rows, `top` those above the lists, else those that came once the lists stood, with
+    /// what a failed read said. `None` when it has no rows (nothing to set up): an empty block only
+    /// left a gap above the next section.
     fn render_accounts_section(&mut self, top: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.store.read(cx).palette();
         let hide = self.hide_emails(cx);
-        let (connected, data, error, reading) = {
+        let (connected, error) = {
             let client = self.client.read(cx);
-            let waits_for_year = self.waits_for_year(cx);
-            (
-                client.connected(cx),
-                client.data.is_some() && !waits_for_year,
-                client.error.clone(),
-                client.busy || client.refreshing || waits_for_year,
-            )
+            (client.connected(cx), client.error.clone())
         };
         let mut rows: Vec<AnyElement> = Vec::new();
-        if connected && data {
+        if connected {
             rows.extend(self.render_helper_setup_rows(&p, top, cx));
         }
         if !connected && top {
@@ -971,40 +980,39 @@ impl AccountsTab {
                 None,
             ));
         }
-        // The accounts read before stay, and this stands under them.
-        if connected && !error.is_empty() && data != top {
-            let retry = settings_sized_button(
-                &p,
-                "accounts-try-again",
-                "Try again",
-                None,
-                None,
-                SizedButtonVariant::Outline,
-                SizedButtonSize::Sm,
-                false,
-                None,
-                |page: &mut Self, _window, cx| {
-                    page.account_request(json!({ "operation": "list", "refresh": true }), None, cx)
-                },
-                cx,
-            );
+        // At the end, where it moves nothing. The line beside the page's title says it too and has Try
+        // again (overview.rs); Gx Air has no such line.
+        if connected && !error.is_empty() && !top {
+            let retry = self.store.read(cx).request().air.then(|| {
+                settings_sized_button(
+                    &p,
+                    "accounts-try-again",
+                    "Try again",
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    |page: &mut Self, _window, cx| {
+                        page.account_request(
+                            json!({ "operation": "list", "refresh": true }),
+                            None,
+                            cx,
+                        )
+                    },
+                    cx,
+                )
+            });
             rows.push(settings_list_item(
                 &p,
                 Some(super::super::fields::ListItemStatus::Warning),
                 None,
                 ghostex_i18n::tr("Accounts could not be read"),
-                // The reason in plain words; the CLI's own text ("cswap list failed: …") only
-                // under Details (User, Q2021 on the remote tile audit page).
                 Some(
                     gpui_component::v_flex()
                         .gap(gpui::px(4.0))
-                        .child(div().child(ghostex_i18n::tr(
-                            if error.to_ascii_lowercase().contains("permission denied") {
-                                "Ghostex wasn't allowed to read your saved accounts."
-                            } else {
-                                "Ghostex couldn't read your saved accounts."
-                            },
-                        )))
+                        .child(div().child(ghostex_i18n::tr(overview::why_unread(&error))))
                         .child(super::super::fields::notice::raw_details(
                             &p,
                             "accounts-read-error",
@@ -1013,36 +1021,11 @@ impl AccountsTab {
                         ))
                         .into_any_element(),
                 ),
-                Some(retry),
-            ));
-        }
-        if connected && !data && error.is_empty() && top {
-            if reading {
-                return Some(reading_line(&p));
-            }
-            rows.push(settings_list_item(
-                &p,
-                None,
-                None,
-                ghostex_i18n::tr("Account information is unavailable."),
-                None,
-                None,
+                retry,
             ));
         }
         settings_section(&p, "Setup", None, None, rows).map(IntoElement::into_any_element)
     }
-}
-
-/// Where the first heading comes, as high as one. No heading of its own: which section stands first
-/// is known only with the answers, and one drawn before would have to give its place away.
-fn reading_line(p: &super::super::palette::SettingsPalette) -> AnyElement {
-    div()
-        .px(gpui::px(2.0))
-        .text_size(gpui::px(13.0))
-        .line_height(gpui::px(20.8))
-        .text_color(p.muted)
-        .child(ghostex_i18n::tr("Reading saved accounts and usage…"))
-        .into_any_element()
 }
 
 impl Render for AccountsTab {
@@ -1160,16 +1143,13 @@ impl Render for AccountsTab {
         // settings and accounts are left out instead of showing as empty; Cursor, Copilot and
         // Antigravity stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
-        let waits_for_year = self.waits_for_year(cx);
-        if waits_for_year {
-            self.read_year(cx);
-        }
-        let data = self
-            .client
-            .read(cx)
-            .data
-            .clone()
-            .filter(|_| !waits_for_year);
+        // Until the first answer the page stands on what the sidebar knows, with skeletons for the rest.
+        let unread = self.never_read(cx);
+        let data = self.client.read(cx).data.clone();
+        let data = data.or_else(|| unread.then(|| self.sidebar_accounts(cx)));
+        let to_come = (data.as_ref())
+            .filter(|_| unread)
+            .map(|known| self.rows_to_come(known, cx));
         let providers = self.sign_in_providers(cx);
         // A denial can arrive from another computer while this page is open.
         if denied {
@@ -1188,22 +1168,29 @@ impl Render for AccountsTab {
         }
         let focused = data
             .as_ref()
-            .and_then(|data| self.effective_pane(data, providers));
+            .and_then(|data| self.effective_pane(data, providers, cx))
+            .filter(|pane| !unread || to_come::stands_unread(pane));
         let view = self.view;
-        // Opened on an account: its page's frame stands while the accounts are read.
-        let opening = data.is_none() && self.pane.is_some() && !searching;
+        // Opened on an account the sidebar doesn't show: its page's frame stands while it is read.
+        let opening =
+            (unread || data.is_none()) && focused.is_none() && self.pane.is_some() && !searching;
         if opening {
-            let reading = self.render_accounts_section(true, cx);
-            let body = div().w_full().children(reading).into_any_element();
+            let body = if unread {
+                to_come::pane_to_come(&p)
+            } else {
+                let notice = self.render_accounts_section(true, cx);
+                div().w_full().children(notice).into_any_element()
+            };
             let frame = self.render_focused(&p, None, body, cx);
             blocks.push(PageBlock::section("accounts-focused", frame));
         } else if focused.is_none() || searching {
             let fresh = !denied
                 && view == AccountsView::Overview
+                && to_come.is_none_or(|rows| rows.is_empty())
                 && data.as_ref().is_some_and(|data| {
                     providers
                         .iter()
-                        .chain(data::USAGE_PROVIDERS.iter())
+                        .chain(data.usage_providers())
                         .all(|provider| data.listed(provider).is_empty())
                         && data.hubs().is_none_or(|hubs| hubs.is_empty())
                 });
@@ -1234,7 +1221,7 @@ impl Render for AccountsTab {
                 }
                 let sections: Vec<(String, AnyElement)> = match (view, &data) {
                     (overview::AccountsView::Overview, Some(data)) => {
-                        self.render_overview(&p, data, window, cx)
+                        self.render_overview(&p, data, to_come, window, cx)
                     }
                     (overview::AccountsView::Rules, Some(data)) => {
                         self.render_rules_view(&p, data, window, cx)
@@ -1242,7 +1229,8 @@ impl Render for AccountsTab {
                     (overview::AccountsView::Privacy, _) => self.render_privacy_view(&p, cx),
                     (overview::AccountsView::Tools, _) => self.render_tools_view(&p, cx),
                     (overview::AccountsView::Hubs, data) => {
-                        self.render_hubs_view(&p, data.as_ref(), cx)
+                        let read = data.as_ref().filter(|_| !unread);
+                        self.render_hubs_view(&p, read, cx)
                     }
                     _ => Vec::new(),
                 };

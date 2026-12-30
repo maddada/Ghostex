@@ -2,12 +2,12 @@
 //! price the user is asked.
 use super::super::super::fields::{
     RoomSide, Spent, focus_money_field, money_field, money_input, room_for,
-    settings_list_item_wrapped, spent_dollars, spent_of_limit,
+    settings_list_item_wrapped, settings_section, spent_dollars, spent_of_limit, spent_until_read,
 };
 use super::super::super::palette::SettingsPalette;
-use super::MediaGenTab;
 use super::services::KEY_SERVICES;
 use super::snapshot::Snapshot;
+use super::{LINE, MediaGenTab, words_to_come};
 use gpui::{
     AnyElement, Context, Div, IntoElement as _, ParentElement as _, Styled as _, Window, div,
 };
@@ -31,6 +31,7 @@ impl MediaGenTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let hidden = crate::app::screenshot_mode::screenshot_mode_on();
+        let waiting = self.waiting();
         let limit_said = (self.opened.as_ref()).is_some_and(|opened| opened.limit_notice);
         let limit = money_input(
             self,
@@ -50,6 +51,7 @@ impl MediaGenTab {
             media.config.confirm_above_usd,
             MOST_EACH,
             ghostex_i18n::tr("each"),
+            waiting,
             |page: &mut Self, usd, cx| {
                 page.change_config(json!({ "confirmAboveUsd": usd }), cx);
             },
@@ -57,29 +59,35 @@ impl MediaGenTab {
             cx,
         );
         let part = media.today_spend_usd / media.config.daily_cap_usd.max(0.01);
-        let today = spent_of_limit(
-            p,
-            Spent {
-                amount: (!hidden).then(|| spent_dollars(media.today_spend_usd)),
-                part: Some(part),
-                warn: part >= DAY_WARNS,
-                limit: &limit,
-                for_now: None,
-                no_limit: false,
-                per: ghostex_i18n::tr("a day").to_string().into(),
-            },
-            window,
-            cx,
-        );
+        let today = Spent {
+            amount: (!hidden).then(|| spent_dollars(media.today_spend_usd)),
+            part: Some(part),
+            warn: part >= DAY_WARNS,
+            limit: &limit,
+            for_now: None,
+            no_limit: false,
+            per: ghostex_i18n::tr("a day").to_string().into(),
+        };
+        let today = if waiting {
+            spent_until_read(p, today, false, window, cx)
+        } else {
+            spent_of_limit(p, today, window, cx)
+        };
         // Wrapped, so a long line goes on below instead of under the bar.
         let line = |text: String| div().w_full().min_w_0().child(text).into_any_element();
+        let said = today_line(media, hidden, limit_said);
+        let said = if waiting {
+            words_to_come(p, said, 0.0, LINE, window)
+        } else {
+            line(said)
+        };
         let rows = vec![
             settings_list_item_wrapped(
                 p,
                 ghostex_i18n::tr("Today").to_string(),
                 room_for(
                     RoomSide::Start,
-                    Some(line(today_line(media, hidden, limit_said))),
+                    Some(said),
                     vec![line(longest_today(media, hidden))],
                 )
                 .into_any_element(),
@@ -92,7 +100,7 @@ impl MediaGenTab {
                 each,
             ),
         ];
-        self.card(p, "What it costs", None, rows)
+        settings_section(p, "What it costs", None, None, rows)
     }
 
     /// "Raise the Limit": the day's amount is ready to be typed over.

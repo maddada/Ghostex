@@ -527,7 +527,7 @@ fn accounts(state: &AppState) -> Result<Vec<(String, Provider, String)>, DomainS
     Ok(registry
         .accounts
         .into_iter()
-        .filter(|account| !account.user_disabled)
+        .filter(|account| !account.user_disabled && account.provider != Provider::Grok)
         .map(|account| (account.id, account.provider, account.name))
         .collect())
 }
@@ -568,7 +568,8 @@ pub(super) fn list(state: &AppState) -> Result<AgentLoginsResult, DomainStateErr
                     row.detail = Some(
                         match provider {
                             Provider::Claude => CLAUDE_READY_DETAIL,
-                            Provider::Codex => CODEX_READY_DETAIL,
+                            // `accounts` lists no Grok account.
+                            Provider::Codex | Provider::Grok => CODEX_READY_DETAIL,
                         }
                         .to_string(),
                     );
@@ -623,6 +624,11 @@ pub(super) fn set(
         return list(&state);
     }
     match provider {
+        Provider::Grok => {
+            return Err(DomainStateError::bad_request(
+                "Boxes can't use Grok accounts.",
+            ))
+        }
         Provider::Codex if !crate::agent_data_access::sign_ins_allowed() => {
             return Err(DomainStateError {
                 code: "forbidden",

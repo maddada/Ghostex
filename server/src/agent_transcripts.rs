@@ -142,10 +142,15 @@ pub(crate) fn claude_project_roots() -> Vec<PathBuf> {
     config_dirs.extend(subfolders(
         crate::accounts::claude_resets::swap_root(&home).join("sessions"),
     ));
+    // The history of accounts kept apart, also while no profile links to it (accounts/apart/).
+    let apart = crate::accounts::apart::files::project_roots(
+        &crate::paths::get_gxserver_paths(None).app_data_dir,
+    );
     let mut seen = std::collections::HashSet::new();
     config_dirs
         .into_iter()
         .flat_map(|dir| [dir.join("projects"), dir.join("projects2")])
+        .chain(apart)
         .filter(|root| seen.insert(fs::canonicalize(root).unwrap_or_else(|_| root.clone())))
         .collect()
 }

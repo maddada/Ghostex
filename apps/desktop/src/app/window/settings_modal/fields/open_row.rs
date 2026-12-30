@@ -3,6 +3,7 @@
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::row::{ROW_MIN_HEIGHT, ROW_PADDING_X, ROW_PADDING_Y, settings_icon};
+use super::steady::skeleton;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -16,6 +17,9 @@ pub(crate) struct OpenRow {
     pub(crate) detail: Option<String>,
     /// How it stands, in one or two words.
     pub(crate) value: Option<String>,
+    /// `value` is only its likely one: a skeleton of its size stands there until an answer brings
+    /// the real one (fields/steady.rs).
+    pub(crate) coming: bool,
 }
 
 pub(crate) fn settings_open_row<V: 'static>(
@@ -85,12 +89,16 @@ fn open_row_bound(
                 ),
         )
         .children(row.value.filter(|value| !value.is_empty()).map(|value| {
-            div()
+            let value = div()
                 .flex_shrink_0()
                 .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .whitespace_nowrap()
-                .child(shown(value))
+                .child(shown(value));
+            match row.coming {
+                true => skeleton(p, value).flex_shrink_0(),
+                false => value,
+            }
         }))
         .child(settings_icon("modals/settings/chevron-right.svg", 16.0, p.muted).flex_shrink_0())
         .into_any_element()

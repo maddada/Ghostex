@@ -223,10 +223,15 @@ impl Lookup for Here<'_> {
         let snapshot = crate::accounts::runtime::current_snapshot();
         let hide_emails = crate::shared_settings_file::read_shared_settings_arc(&self.state.paths)
             .is_some_and(|settings| settings["hideAccountEmails"] == true);
-        let mut found = [(Provider::Claude, "Claude"), (Provider::Codex, "Codex")]
+        let providers = [
+            (Provider::Claude, "Claude"),
+            (Provider::Codex, "Codex"),
+            (Provider::Grok, "Grok Build"),
+        ];
+        let mut found = providers
             .into_iter()
             .filter(|(provider, _)| match agent {
-                "claude" | "codex" => agent == provider.id(),
+                "claude" | "codex" | "grok" => agent == provider.id(),
                 // The setup's own agent, or one of the user's under its own id: either could be meant.
                 _ => true,
             })

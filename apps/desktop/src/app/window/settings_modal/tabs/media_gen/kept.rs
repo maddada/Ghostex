@@ -2,14 +2,16 @@
 //! folder on it.
 use super::super::super::fields::{
     ButtonVariant, ComputerDropdownLook, ComputerOption, card_inset, computer_dropdown,
-    settings_button, settings_text_input,
+    settings_button, settings_list_item_wrapped, settings_section, settings_text_input,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::store_gxserver_rpc;
 use super::cost::wrapped_row;
 use super::services::{cancel_button, form_buttons, quiet};
 use super::snapshot::{MainComputer, Snapshot};
-use super::{FolderForm, MediaGenTab, OpenForm, SAVE_TIMEOUT};
+use super::{
+    FolderForm, LINE, MediaGenTab, OpenForm, SAVE_TIMEOUT, control_to_come, words_to_come,
+};
 use gpui::{
     AnyElement, AppContext as _, Context, Div, IntoElement as _, ParentElement as _, Styled as _,
     Window, div, px,
@@ -41,7 +43,7 @@ impl MediaGenTab {
                     "Your keys, limit and pictures are on it. Your other computers use them from there."
                 }
                 .into(),
-                dropdown,
+                control_to_come(p, self.waiting(), dropdown),
             ));
         }
         if !start {
@@ -51,19 +53,29 @@ impl MediaGenTab {
                 "Change…",
                 None,
                 ButtonVariant::Outline,
-                false,
+                self.until_read(cx),
                 None,
                 |page: &mut Self, window, cx| page.open_folder_form(window, cx),
                 cx,
             );
             let folder =
                 crate::app::screenshot_mode::masked_string(media.effective_output_dir.clone());
-            rows.push(wrapped_row(p, "Folder", folder.to_string(), change));
+            let folder = if self.waiting() {
+                words_to_come(p, folder.to_string(), 0.0, LINE, window)
+            } else {
+                folder.to_string().into_any_element()
+            };
+            rows.push(settings_list_item_wrapped(
+                p,
+                ghostex_i18n::tr("Folder").to_string(),
+                folder,
+                Some(change),
+            ));
             if matches!(self.form, Some(OpenForm::Folder(_))) {
                 rows.push(self.folder_form(p, media, window, cx));
             }
         }
-        self.card(p, "Where everything is kept", None, rows)
+        settings_section(p, "Where everything is kept", None, None, rows)
     }
 
     /// The computers to choose from; `None` while there is only this one.
@@ -74,10 +86,7 @@ impl MediaGenTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let main = media.media_main.as_ref()?;
-        if main.choices.len() < 2 && main.this_computer {
-            return None;
-        }
+        let main = media.computers()?;
         let picked = match main.pick.as_str() {
             "computer" if main.this_computer => "this",
             "computer" => main.server_id.as_str(),

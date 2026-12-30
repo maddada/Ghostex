@@ -204,10 +204,20 @@ static NO_CHOICE: Choice = Choice {
     secondary: None,
 };
 
+/// What is known of the page before its first answer.
+pub(super) struct Likely {
+    /// Nothing is set up: the page shows what to start with.
+    pub(super) start: bool,
+    /// How many services have a key.
+    pub(super) keys: usize,
+    /// There is another computer that could keep everything.
+    pub(super) other_computers: bool,
+}
+
 impl Snapshot {
-    /// A page like most: only for the room of its cards until the first answer.
-    /// `other_computers`: there is another one that could keep everything.
-    pub(super) fn likely(other_computers: bool) -> Self {
+    /// A page like most: only for the size of its skeletons, never shown.
+    pub(super) fn likely(known: Likely) -> Self {
+        let keys = if known.start { 0 } else { known.keys };
         let service = |id: &str, mode: &str, configured: bool| Service {
             id: id.to_string(),
             mode: mode.to_string(),
@@ -231,15 +241,16 @@ impl Snapshot {
                 ..Config::default()
             },
             providers: vec![
-                service("openrouter", "api", true),
-                service("gemini", "api", false),
-                service("fal", "api", true),
-                service("antigravity", "worker", true),
-                service("codex", "worker", true),
+                service("openrouter", "api", keys > 0),
+                service("fal", "api", keys > 1),
+                service("gemini", "api", keys > 2),
+                service("antigravity", "worker", !known.start),
+                service("codex", "worker", !known.start),
             ],
             models: models.collect(),
-            effective_output_dir: "~/.ghostex/media/files".to_string(),
-            media_main: other_computers.then(|| MainComputer {
+            total_count: if known.start { 0 } else { 48 },
+            effective_output_dir: "/home/name/.ghostex/media/files".to_string(),
+            media_main: known.other_computers.then(|| MainComputer {
                 choices: vec![ComputerChoice::default(); 2],
                 ..MainComputer::default()
             }),
@@ -293,6 +304,27 @@ impl Snapshot {
             && self
                 .plans()
                 .all(|plan| !plan.configured || plan.signed_in == Some(false))
+    }
+
+    /// [`Self::first_visit`] as the first answer after a start says it: whether the plans are signed
+    /// in is asked later.
+    pub(super) fn starts_empty(&self) -> bool {
+        self.untouched() && self.plans().all(|plan| !plan.configured)
+    }
+
+    /// How many services have a key that works.
+    pub(super) fn keys(&self) -> usize {
+        self.providers
+            .iter()
+            .filter(|service| service.mode == "api" && service.configured)
+            .count()
+    }
+
+    /// The computers to choose from; `None` while there is only this one.
+    pub(super) fn computers(&self) -> Option<&MainComputer> {
+        self.media_main
+            .as_ref()
+            .filter(|main| main.choices.len() > 1 || !main.this_computer)
     }
 
     /// Puts a change that is being saved in place (`/api/setMediaGenConfig`'s words).

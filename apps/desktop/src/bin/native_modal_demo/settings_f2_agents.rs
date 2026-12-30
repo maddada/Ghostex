@@ -21,8 +21,8 @@
 //! like Antigravity open, its command with `--agent=`), `agents-native` (Grok Build and Antigravity
 //! set to Native, Grok's panel open: no hook warning or hook rows) and `agents-terminal` (Grok
 //! Build Terminal-based, its panel open: its hook warning and rows). One panel at a time: both open would draw
-//! Antigravity's CLI group twice. `agents-list` is a lived-in page: agents that are on and used, an
-//! agent of the user's own, one turned off, the rest under Add an agent; `agents-list-broken` has
+//! Antigravity's CLI group twice. `agents-list` is a lived-in page: agents that are on and used, two
+//! of the user's own, one of them off, a built-in one turned off, the rest under Add an agent; `agents-list-broken` has
 //! OpenCode missing and Grok's update failed, `agents-list-claude` opens Claude's page, and
 //! `agents-list-find-<words>` searches Settings for the words (`-` for a space). The page reads the page states from `preview_state`.
 use crate::settings_modal::catalog::{module, settings_catalog};
@@ -65,6 +65,19 @@ pub(super) fn story_settings(state: &str, settings: &mut Map<String, Value>) {
             settings.insert(
                 "agentDefaultEfforts".into(),
                 json!({ "claude": "high", "reviewer": "high" }),
+            );
+            // Settings was open before, so it knows how many rows the list has.
+            let agents = lived_in_agents();
+            let rows = (agents.as_array().into_iter().flatten())
+                .filter(|agent| agent["enabled"] == true || agent["isDefault"] == false)
+                .count();
+            settings.insert(
+                "settingsModalNavigation".into(),
+                json!({
+                    "activeTab": "agents",
+                    "listRows": { "agents/list": rows },
+                    "version": 1,
+                }),
             );
         }
         _ => {}
@@ -127,7 +140,7 @@ fn default_agent_buttons() -> Value {
     ])
 }
 
-/// The roster of the `agents-list` states.
+/// The roster of the `agents-list` states: every built-in agent, as gxserver lists them.
 fn lived_in_agents() -> Value {
     let used = |days: i64| {
         (chrono::Utc::now() - chrono::Duration::days(days))
@@ -138,6 +151,20 @@ fn lived_in_agents() -> Value {
         .as_array_mut()
         .map(std::mem::take)
         .unwrap_or_default();
+    list.retain(|agent| agent["agentId"] != "cursor");
+    let built_in = settings_catalog()
+        .module_value(module::SIDEBAR_AGENTS, "DEFAULT_SIDEBAR_AGENTS")
+        .and_then(Value::as_array);
+    for agent in built_in.into_iter().flatten() {
+        if !list
+            .iter()
+            .any(|known| known["agentId"] == agent["agentId"])
+        {
+            let mut agent = agent.clone();
+            agent["isDefault"] = json!(true);
+            list.push(agent);
+        }
+    }
     let broken = state() == "agents-list-broken";
     for agent in &mut list {
         let id = agent["agentId"].as_str().unwrap_or_default().to_string();
@@ -150,10 +177,9 @@ fn lived_in_agents() -> Value {
         if id == "antigravity" {
             agent["lastUsedAt"] = json!(used(22));
         }
-        if matches!(
-            id.as_str(),
-            "cursor" | "copilot" | "droid" | "amp" | "mastra"
-        ) {
+        if !matches!(id.as_str(), "fx" | "claude-cloud")
+            && ghostex_settings_catalog::native_agent(&id).is_none()
+        {
             agent["terminalOnly"] = json!(true);
         }
         if id == "codex" {
@@ -164,12 +190,17 @@ fn lived_in_agents() -> Value {
         "agentId": "reviewer", "command": "claude --add-dir ~/docs", "icon": "claude",
         "isDefault": false, "name": "Reviewer", "enabled": true, "lastUsedAt": used(3),
     }));
+    list.push(json!({
+        "agentId": "translator", "command": "claude --model haiku", "icon": "claude",
+        "isDefault": false, "name": "Translator", "enabled": false, "lastUsedAt": used(40),
+    }));
     let order = [
         "claude",
         "codex",
         "pi",
         "grok",
         "copilot",
+        "translator",
         "reviewer",
         "antigravity",
     ];

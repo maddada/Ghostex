@@ -5,7 +5,7 @@
 //! them.
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::fields::settings_section;
-use super::super::super::super::page::{PageBlock, PinnedPreview};
+use super::super::super::super::page::{PageBlock, PinnedPreview, preview_with_caption};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::{GeneralCx, GeneralTab};
 use super::motion::{Part, parts};
@@ -15,7 +15,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::h_flex;
 
 /// A row that outlines its parts in the preview while the pointer is on it.
 pub(super) fn lit_row(
@@ -125,11 +125,8 @@ pub(super) fn page_sections(
             )
             .into_any_element()
     };
-    let preview = v_flex()
+    let preview = preview_with_caption(draw(&g.p, &state), caption)
         .w_full()
-        .gap(px(10.0))
-        .child(draw(&g.p, &state))
-        .child(div().px(px(4.0)).child(caption))
         .into_any_element();
     // The preview stays on top while only the rows and their fold scroll (page.rs).
     page.pinned = Some(PinnedPreview::Top(preview));

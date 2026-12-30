@@ -6,15 +6,17 @@
 //! CDXC:ManagedTools 2026-09-29 SEE-ALSO: the React twin above carries the user's decision (one
 //! click installs, the Install tooltip says how); server/src/managed_tools/endpoint.rs answers.
 use super::super::super::fields::{
-    ButtonVariant, ListItemStatus, SizedButtonSize, SizedButtonVariant, run_in_terminal_button,
-    settings_button, settings_icon, settings_list_item, settings_section, settings_sized_button,
-    settings_square_button, tooltip_text,
+    ButtonVariant, ListItemStatus, Off, SizedButtonSize, SizedButtonVariant, Wait, keep_answer,
+    last_answer, locked_cover, run_in_terminal_button, settings_button, settings_icon,
+    settings_list_item, settings_section_unread, settings_sized_button, settings_square_button,
+    skeleton, tooltip_text, unread_line, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_machine_gxserver_rpc};
-use super::IntegrationsTab;
+use super::{IntegrationsTab, PAGE};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Task, div, px, rgb,
 };
 use gpui_component::h_flex;
@@ -43,8 +45,15 @@ const SKY_400: u32 = 0x38bdf8;
 
 #[derive(Default)]
 pub(super) struct ManagedToolsState {
+    /// The tools of the shown computer. Until this visit's own list came (`fresh`) they are what an
+    /// earlier visit read, to look at only.
     pub(super) tools: Option<Vec<Value>>,
+    fresh: bool,
+    /// Since when this visit waits for its own list.
+    wait: Wait,
     error: Option<String>,
+    /// The list is being read.
+    listing: bool,
     /// The tool whose "check again" read is in flight.
     checking: Option<String>,
     /// An operation whose start request has not answered yet: (tool, operation).
@@ -59,14 +68,39 @@ pub(super) struct ManagedToolsState {
     pub(super) explainer: Option<gpui::FocusHandle>,
 }
 
-impl ManagedToolsState {
-    /// The first answer is on its way.
-    pub(super) fn reading(&self) -> bool {
-        self.tools.is_none() && self.error.is_none()
+/// What a row draws of a tool, for the next visit: what an install printed may hold anything, and
+/// one that ran then is over.
+fn to_keep(tool: &Value) -> Value {
+    let mut kept = tool.clone();
+    if let Some(tool) = kept.as_object_mut()
+        && let Some(job) = tool.remove("job")
+        && job["runInTerminal"].is_string()
+        && !matches!(job["status"].as_str(), Some("queued" | "running"))
+    {
+        tool.insert(
+            "job".into(),
+            json!({ "runInTerminal": job["runInTerminal"] }),
+        );
     }
+    kept
 }
 
 impl ManagedToolsState {
+    /// What an earlier visit read of this computer (`None`) or `machine`, until this one's list
+    /// comes.
+    pub(super) fn last_known(machine: Option<&str>, cx: &Context<IntegrationsTab>) -> Self {
+        Self {
+            tools: last_answer(PAGE, machine, "tools"),
+            wait: Wait::begin(cx),
+            ..Default::default()
+        }
+    }
+
+    /// Whether the tools' buttons are off: what they would act on is from an earlier visit.
+    fn off(&self, cx: &App) -> Off {
+        self.wait.off(self.fresh, self.error.is_some(), cx)
+    }
+
     pub(super) fn confirming_uninstall(&self, beads_on: bool) -> bool {
         self.confirm_uninstall
             .as_deref()
@@ -225,8 +259,46 @@ fn row_detail(tool: &Value) -> String {
     }
 }
 
+/// The row of a tool that is still to come; `known` is its name and its icon where the page has them.
+fn tool_to_come(
+    p: &SettingsPalette,
+    index: usize,
+    known: Option<(String, &'static str)>,
+    cx: &mut Context<IntegrationsTab>,
+) -> AnyElement {
+    let (icon, name) = match known {
+        Some((name, icon)) => (
+            settings_icon(icon, 17.0, p.muted).into_any_element(),
+            div().child(name).into_any_element(),
+        ),
+        None => (
+            skeleton(p, div().size(px(20.0))).into_any_element(),
+            waiting_name(p, index, 18.9).into_any_element(),
+        ),
+    };
+    let install = settings_button(
+        p,
+        ("tool-to-come-install", index),
+        "Install",
+        Some("modals/settings/download.svg"),
+        ButtonVariant::Outline,
+        true,
+        None,
+        |_: &mut IntegrationsTab, _, _| {},
+        cx,
+    );
+    settings_list_item(
+        p,
+        Some(ListItemStatus::Neutral),
+        Some(icon),
+        name,
+        Some(waiting_bar(p, 280.0, 18.2).into_any_element()),
+        Some(skeleton(p, install).into_any_element()),
+    )
+}
+
 impl IntegrationsTab {
-    fn managed_connected(&self, cx: &gpui::App) -> bool {
+    pub(super) fn managed_connected(&self, cx: &gpui::App) -> bool {
         self.store.read(cx).request().gxserver_rpc_available
     }
 
@@ -240,6 +312,7 @@ impl IntegrationsTab {
         if !self.managed_connected(cx) {
             return;
         }
+        self.managed.listing = true;
         let this = cx.weak_entity();
         let machine = self.shown_machine.clone();
         store_machine_gxserver_rpc(
@@ -253,11 +326,13 @@ impl IntegrationsTab {
                 let _ = this.update(cx, |page, cx| match result {
                     _ if page.shown_machine != machine => {}
                     Ok(state) => {
+                        page.managed.listing = false;
                         page.managed.error = None;
                         let tools = state["tools"].as_array().cloned().unwrap_or_default();
                         page.apply_managed_tools(tools, cx);
                     }
                     Err(error) => {
+                        page.managed.listing = false;
                         page.managed.error = Some(if error.trim().is_empty() {
                             "Could not read the tools.".into()
                         } else {
@@ -321,6 +396,10 @@ impl IntegrationsTab {
     fn apply_managed_tools(&mut self, next: Vec<Value>, cx: &mut Context<Self>) {
         self.announce_managed_tools(&next, cx);
         self.managed.tools = Some(sort(next));
+        self.managed.fresh = true;
+        self.keep_managed_tools();
+        let rows = self.listed_tools(cx).len();
+        self.remember_tools(rows, cx);
         self.sync_managed_poll(cx);
         cx.notify();
     }
@@ -332,8 +411,16 @@ impl IntegrationsTab {
         tools.retain(|existing| id(existing) != key);
         tools.push(tool);
         self.managed.tools = Some(sort(tools));
+        self.keep_managed_tools();
         self.sync_managed_poll(cx);
         cx.notify();
+    }
+
+    /// Keeps the shown computer's tools for the next visit.
+    fn keep_managed_tools(&self) {
+        let tools = self.managed.tools.iter().flatten();
+        let tools: Vec<Value> = tools.map(to_keep).collect();
+        keep_answer(PAGE, self.shown_machine.as_deref(), "tools", tools);
     }
 
     /// Polls while any job is queued or running.
@@ -522,61 +609,71 @@ impl IntegrationsTab {
             "Refresh",
             Some("modals/settings/refresh.svg"),
             ButtonVariant::Ghost,
-            self.managed.tools.is_none(),
-            Some("Tool status is being checked.".into()),
+            false,
+            None,
             |page: &mut Self, _window, cx| page.load_managed_tools(cx),
             cx,
         );
         let mut rows: Vec<AnyElement> = Vec::new();
-        match self.managed.tools.clone() {
-            None => rows.push(settings_list_item(
-                p,
-                None,
-                None,
-                "Tools",
-                Some(
-                    div()
-                        .child(
-                            self.managed
-                                .error
-                                .clone()
-                                .unwrap_or_else(|| "Checking what is installed…".into()),
-                        )
-                        .into_any_element(),
-                ),
-                None,
-            )),
-            Some(tools) => {
-                let beads_on = self
-                    .store
-                    .read(cx)
-                    .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
-                // PowerShell 7 has its own row in General > Terminal; a remote machine's Fast
-                // Computer Use and SpaceO have theirs in their own sections.
-                for tool in tools.iter().filter(|tool| {
-                    let tool_id = id(tool);
-                    tool["supported"] == true
-                        && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
-                        && (beads_on || tool_id != "beads")
-                }) {
-                    rows.push(self.managed_tool_row(p, tool, cx));
-                    let key = id(tool);
-                    if self.managed.confirm_uninstall.as_deref() == Some(key.as_str())
-                        && active_job(tool).is_none()
-                    {
-                        rows.push(self.managed_uninstall_confirmation(p, tool, cx));
-                    }
+        if self.managed.has_tools() {
+            for tool in self.listed_tools(cx) {
+                rows.push(self.managed_tool_row(p, &tool, cx));
+                if self.managed.confirm_uninstall == Some(id(&tool)) && active_job(&tool).is_none()
+                {
+                    rows.push(self.managed_uninstall_confirmation(p, &tool, cx));
                 }
             }
+        } else {
+            for index in 0..self.tools_to_come(cx) {
+                rows.push(tool_to_come(p, index, None, cx));
+            }
         }
-        settings_section(
+        let unread = self.tools_unread_line(p, cx);
+        settings_section_unread(
             p,
             "Tools",
             Some("Ghostex installs these when something you set up needs them. Your own copies are used when you have them.".into()),
+            unread,
             Some(refresh),
             rows,
         )
         .map(IntoElement::into_any_element)
+    }
+
+    /// The tools with a row in this section. PowerShell 7 has its own in General > Terminal; a
+    /// remote machine's Fast Computer Use and SpaceO have theirs in their own sections.
+    fn listed_tools(&self, cx: &gpui::App) -> Vec<Value> {
+        let beads_on = self
+            .store
+            .read(cx)
+            .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
+        let tools = self.managed.tools.iter().flatten();
+        tools
+            .filter(|tool| {
+                let tool_id = id(tool);
+                tool["supported"] == true
+                    && !matches!(tool_id.as_str(), "powershell" | "trycua" | "spaceo")
+                    && (beads_on || tool_id != "beads")
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Why the tools couldn't be read.
+    pub(super) fn tools_unread_line(
+        &self,
+        p: &SettingsPalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let error = self.managed.error.clone()?;
+        Some(unread_line(
+            p,
+            "integrations-tools-unread",
+            &error,
+            self.managed.listing,
+            |page: &mut Self, _window, cx| page.load_managed_tools(cx),
+            cx,
+        ))
     }
 
     /// The rows of the managed tools `ids` names, in that order, with an unsupported one saying why
@@ -587,7 +684,17 @@ impl IntegrationsTab {
         ids: &[&str],
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let tools = self.managed.tools.clone().unwrap_or_default();
+        let Some(tools) = self.managed.tools.clone() else {
+            return (ids.iter().enumerate())
+                .map(|(index, wanted)| {
+                    let name = match *wanted {
+                        "spaceo" => super::spaceo::spaceo_name(),
+                        _ => super::trycua_name(),
+                    };
+                    tool_to_come(p, index, Some((name, icon(wanted))), cx)
+                })
+                .collect();
+        };
         let mut rows = Vec::new();
         for wanted in ids {
             let Some(tool) = tools.iter().find(|tool| id(tool) == *wanted) else {
@@ -708,6 +815,7 @@ impl IntegrationsTab {
                     .map(|(_, operation)| operation.clone())
             });
         let busy = running.is_some();
+        let held = self.managed.off(cx);
         let checking = self.managed.checking.as_deref() == Some(key.as_str());
         let busy_reason: SharedString = match &running {
             Some(operation) => format!("{} {name}…", words(operation).0).into(),
@@ -744,8 +852,8 @@ impl IntegrationsTab {
                     "modals/settings/refresh.svg"
                 }),
                 ButtonVariant::Outline,
-                checking,
-                Some(format!("Checking {name} again…").into()),
+                held.or(checking),
+                checking.then(|| format!("Checking {name} again…").into()),
                 move |page: &mut Self, _window, cx| {
                     page.check_managed_tool(click_key.clone(), cx);
                 },
@@ -785,8 +893,8 @@ impl IntegrationsTab {
                     "modals/settings/download.svg"
                 }),
                 ButtonVariant::Outline,
-                disabled,
-                Some(reason),
+                held.or(disabled),
+                disabled.then_some(reason),
                 move |page: &mut Self, _window, cx| {
                     if via_terminal {
                         page.run_managed_tool_in_terminal(click_key.clone(), cx);
@@ -858,11 +966,13 @@ impl IntegrationsTab {
                     SizedButtonVariant::Ghost,
                     32.0,
                     Some(tooltip.into()),
-                    busy || checking,
-                    Some(if checking {
-                        format!("Checking for {name} updates…").into()
-                    } else {
-                        busy_reason.clone()
+                    held.or(busy || checking),
+                    (busy || checking).then(|| {
+                        if checking {
+                            format!("Checking for {name} updates…").into()
+                        } else {
+                            busy_reason.clone()
+                        }
                     }),
                     move |page: &mut Self, _window, cx| {
                         if is_update {
@@ -888,8 +998,8 @@ impl IntegrationsTab {
                     SizedButtonVariant::Ghost,
                     32.0,
                     Some(format!("Reinstall the latest {name}{installed_suffix}").into()),
-                    busy,
-                    Some(busy_reason.clone()),
+                    held.or(busy),
+                    busy.then(|| busy_reason.clone()),
                     move |page: &mut Self, _window, cx| {
                         page.start_managed_tool(click_key.clone(), "reinstall", cx);
                     },
@@ -910,8 +1020,8 @@ impl IntegrationsTab {
                     SizedButtonVariant::Ghost,
                     32.0,
                     Some(format!("Uninstall {name}").into()),
-                    busy,
-                    Some(busy_reason),
+                    held.or(busy),
+                    busy.then_some(busy_reason),
                     move |page: &mut Self, _window, cx| {
                         page.managed.confirm_uninstall = if page
                             .managed
@@ -937,14 +1047,22 @@ impl IntegrationsTab {
                 .and_then(Value::as_str)
                 .filter(|id| !id.is_empty())
         {
-            controls.push(run_in_terminal_button(
+            let run = run_in_terminal_button(
                 p,
                 SharedString::from(format!("tool-{key}-run-in-terminal")),
                 &self.store,
                 command_id.to_string(),
                 self.shown_machine.clone(),
                 cx,
-            ));
+            );
+            controls.push(
+                div()
+                    .flex_shrink_0()
+                    .child(run)
+                    .when(held.dimmed(), |run| run.opacity(0.5))
+                    .when(held.locked(), |run| run.relative().child(locked_cover()))
+                    .into_any_element(),
+            );
         }
         let explained = key == super::gemini_api::TOOL;
         let group = SharedString::from(format!("tool-{key}-row"));
@@ -982,5 +1100,80 @@ impl IntegrationsTab {
         } else {
             row.into_any_element()
         }
+    }
+}
+
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
+mod tests {
+    use super::super::super::super::model::SettingsTabId;
+    use super::super::super::super::store::SettingsStore;
+    use super::super::super::sync::tests::{Host, settings};
+    use super::*;
+    use gpui::{AppContext as _, Entity, TestAppContext};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn open(store: &Entity<SettingsStore>, cx: &mut TestAppContext) -> Entity<IntegrationsTab> {
+        let store = store.clone();
+        let page = cx
+            .update(|cx| cx.new(|cx| IntegrationsTab::new(store, SettingsTabId::Integrations, cx)));
+        cx.run_until_parked();
+        page
+    }
+
+    /// Answers the oldest open question about the tools.
+    fn answer(host: &Rc<RefCell<Host>>, result: Result<Value, String>, cx: &mut TestAppContext) {
+        let at = (host.borrow().asked.iter()).position(|(path, _)| path == "/api/managedTools");
+        let (_, reply) = (host.borrow_mut().asked).remove(at.expect("the tools were asked for"));
+        cx.update(|cx| reply(result, cx));
+        cx.run_until_parked();
+    }
+
+    fn off(page: &Entity<IntegrationsTab>, cx: &mut TestAppContext) -> Off {
+        page.read_with(cx, |page, cx| page.managed.off(cx))
+    }
+
+    #[gpui::test]
+    fn the_tools_stand_the_next_time_but_wait_for_their_own_answer(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        assert!(!page.read_with(cx, |page, _| page.managed.has_tools()));
+        let tools = json!({ "tools": [
+            { "id": "uv", "supported": true, "job": { "status": "failed", "output": "s3cret", "error": "s3cret", "runInTerminal": "toolInstall:uv" } },
+            { "id": "node", "supported": true, "job": { "status": "running", "output": "s3cret" } },
+        ] });
+        answer(&host, Ok(tools.clone()), cx);
+        assert_eq!(off(&page, cx), Off::No);
+        drop(page);
+
+        host.borrow_mut().asked.clear();
+        let again = open(&store, cx);
+        again.read_with(cx, |page, cx| {
+            let known = page.listed_tools(cx);
+            assert_eq!(known.iter().map(id).collect::<Vec<_>>(), ["node", "uv"]);
+            assert!(!known.iter().any(|tool| tool.to_string().contains("s3cret")));
+            assert!(known.iter().all(|tool| active_job(tool).is_none()));
+            assert_eq!(known[1]["job"]["runInTerminal"], "toolInstall:uv");
+        });
+        assert_eq!(off(&again, cx), Off::Waits);
+        // A read that fails leaves them there, off.
+        answer(&host, Err("no answer".to_string()), cx);
+        assert!(again.read_with(cx, |page, _| page.managed.has_tools()));
+        assert_eq!(off(&again, cx), Off::Yes);
+
+        again.update(cx, |page, cx| page.load_managed_tools(cx));
+        answer(&host, Ok(tools), cx);
+        assert_eq!(off(&again, cx), Off::No);
+    }
+
+    #[gpui::test]
+    fn another_computers_tools_are_its_own(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(&host, Ok(json!({ "tools": [{ "id": "uv" }] })), cx);
+        page.update(cx, |_, cx| {
+            assert!(ManagedToolsState::last_known(None, cx).has_tools());
+            assert!(!ManagedToolsState::last_known(Some("other"), cx).has_tools());
+        });
     }
 }

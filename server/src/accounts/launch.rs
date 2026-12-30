@@ -18,6 +18,12 @@ pub(crate) fn with_account_command(
     provider: Provider,
     wrapper: &str,
 ) -> Result<String, DomainStateError> {
+    // The account it was on is replaced, never kept beside the new one.
+    let base = if provider == Provider::Grok {
+        super::grok_homes::without_prefix(base)
+    } else {
+        base
+    };
     // CDXC:AgentProviders 2026-11-05 WHY: a fork of the built-in claude agent was told to "update this custom agent's command" (#415), so the refusal names no agent kind.
     let invalid = || {
         DomainStateError::bad_request(format!(
@@ -28,6 +34,15 @@ pub(crate) fn with_account_command(
     };
     let executable = executable_word(base, |_, _| {}).ok_or_else(invalid)?;
     let start = executable.start;
+    // A Grok account is only a folder named in front of the command, which stays as it is.
+    if provider == Provider::Grok {
+        return if executable.stem == provider.id() {
+            let folder = wrapper.strip_suffix(provider.id()).unwrap_or_default();
+            Ok(format!("{folder}{base}"))
+        } else {
+            Err(invalid())
+        };
+    }
     // `& '…\cswap.exe' …` keeps its own call operator, so a Windows wrapper (`& '…' run N …`) does not add a second one.
     let wrapper = if executable.after_call_operator {
         wrapper.strip_prefix("& ").unwrap_or(wrapper)
@@ -56,7 +71,7 @@ pub(crate) fn with_account_command(
         }
         if !matches!(
             word.as_str(),
-            "--share-history" | "--no-share" | "--require-session"
+            "--share-history" | OWN_HISTORY | "--no-share" | "--require-session"
         ) {
             return Ok(format!("{}{wrapper}{}", &base[..start], &base[offset..]));
         }
@@ -170,11 +185,17 @@ pub(crate) fn uses_own_login(base: &str, provider: Provider) -> bool {
     let profile_var = match provider {
         Provider::Claude => "CLAUDE_CONFIG_DIR",
         Provider::Codex => "CODEX_HOME",
+        Provider::Grok => "GROK_HOME",
     };
     // An empty or unfinished command keeps the error account assignment gave it before.
     if base.trim().is_empty() || reusable_account_command(base, provider.id()).is_err() {
         return false;
     }
+    let base = if provider == Provider::Grok {
+        super::grok_homes::without_prefix(base)
+    } else {
+        base
+    };
     let mut sets_profile = false;
     let runs_wally = executable_word(base, |name, powershell| {
         sets_profile |=
@@ -187,8 +208,9 @@ pub(crate) fn uses_own_login(base: &str, provider: Provider) -> bool {
 /// Whether any word of a command runs the provider CLI or its account helper, read from the raw text so unquoted Windows paths (whose backslashes a POSIX word reader drops) still count.
 fn mentions_provider(command: &str, provider: Provider) -> bool {
     let package = match provider {
-        Provider::Claude => "@anthropic-ai/claude-code",
-        Provider::Codex => "@openai/codex",
+        Provider::Claude => Some("@anthropic-ai/claude-code"),
+        Provider::Codex => Some("@openai/codex"),
+        Provider::Grok => None,
     };
     command
         .split(|c: char| c.is_whitespace() || "'\"`;&|()=,".contains(c))
@@ -196,14 +218,22 @@ fn mentions_provider(command: &str, provider: Provider) -> bool {
             let stem = executable_stem(token);
             stem == provider.id()
                 || stem == provider.helper()
-                || token.to_ascii_lowercase().contains(package)
+                || package.is_some_and(|package| token.to_ascii_lowercase().contains(package))
         })
 }
 
+/// The provider of a session the automatic pass looks after: Claude and Codex. A Grok chat waits
+/// at its limit in quota_wait.rs, whether it runs on a saved account or not; what a person picks
+/// for a chat asks [`account_provider`].
 pub(crate) fn provider(project: &Value, session: &Value) -> Option<Provider> {
+    account_provider(project, session).filter(|provider| *provider != Provider::Grok)
+}
+/// The provider whose saved accounts a session may be put on.
+pub(crate) fn account_provider(project: &Value, session: &Value) -> Option<Provider> {
     match crate::agents::session_agent_family_id(project, session).as_deref() {
         Some("claude") => Some(Provider::Claude),
         Some("codex") => Some(Provider::Codex),
+        Some("grok") => Some(Provider::Grok),
         _ => None,
     }
 }
@@ -224,7 +254,7 @@ pub(crate) fn requested_account(
 ) -> Result<String, DomainStateError> {
     let provider = agent_provider(agent_id, icon).ok_or_else(|| {
         DomainStateError::bad_request(
-            "This agent is not Claude or Codex, so it has no account to choose. Leave out --account.",
+            "This agent is not Claude, Codex or Grok, so it has no account to choose. Leave out --account.",
         )
     })?;
     if command.is_some_and(|command| uses_own_login(command, provider)) {
@@ -258,6 +288,8 @@ pub(crate) fn agent_provider(agent_id: &str, icon: Option<&str>) -> Option<Provi
     match icon.unwrap_or(agent_id) {
         "claude" => Some(Provider::Claude),
         "codex" => Some(Provider::Codex),
+        // Its agent id, and its icon.
+        "grok" | "grok-build" => Some(Provider::Grok),
         _ => None,
     }
 }
@@ -276,8 +308,28 @@ pub(crate) fn session_uses_own_login(provider: Provider, session: &Value) -> boo
             .or_else(|| runtime["agentCommand"].as_str())
             .is_some_and(|base| uses_own_login(base, provider))
 }
+/// What an account kept apart (apart.rs) runs with instead of `--share-history`.
+pub(super) const OWN_HISTORY: &str = "--no-share-history";
+
+pub(super) fn history_flag(keep_apart: bool) -> &'static str {
+    if keep_apart {
+        OWN_HISTORY
+    } else {
+        "--share-history"
+    }
+}
+
 pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, DomainStateError> {
     validate_identity(home, account)?;
+    if account.provider == Provider::Grok {
+        let folder = super::grok_homes::native_folder(&account.selector)
+            .map_err(DomainStateError::bad_request)?;
+        return Ok(format!(
+            "{}{}",
+            super::grok_homes::command_prefix(&folder),
+            account.provider.id()
+        ));
+    }
     let executable = helpers::executable(home, account.provider.helper()).ok_or_else(|| {
         DomainStateError::bad_request(format!(
             "Install {} in Settings > Accounts first.",
@@ -288,9 +340,10 @@ pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, Dom
     // Windows sessions run in PowerShell, where a quoted executable path in command position is a string literal that prints instead of running. The call operator is required, as in agent_cli/endpoint.rs and zmx/scripts_windows.rs.
     let invoke = if cfg!(windows) { "& " } else { "" };
     Ok(format!(
-        "{invoke}{} run {} --share-history --",
+        "{invoke}{} run {} {} --",
         quote_shell_arg(&executable.to_string_lossy()),
-        quote_shell_arg(&account.selector)
+        quote_shell_arg(&account.selector),
+        history_flag(account.keep_apart)
     ))
 }
 /// The program and arguments that run `claude` on a saved Claude account (`cswap run <slot>
@@ -342,7 +395,7 @@ pub(crate) fn claude_argv(
         executable.to_string_lossy().into_owned(),
         "run".to_string(),
         account.selector.clone(),
-        "--share-history".to_string(),
+        history_flag(account.keep_apart).to_string(),
         "--".to_string(),
     ]);
     Ok(argv)
@@ -354,6 +407,22 @@ pub(crate) fn launch_command(
     account: &SavedAccount,
 ) -> Result<String, DomainStateError> {
     let command = command(home, account)?;
+    if account.keep_apart {
+        return super::apart::ready(home, account)
+            .map(|()| command)
+            .map_err(|reason| {
+                DomainStateError::bad_request(format!(
+                    "{} can't be used: {reason}.",
+                    account.display_name()
+                ))
+            });
+    }
+    if account.provider == Provider::Grok {
+        return match super::grok_homes::sandbox_refusal(&account.selector) {
+            Some(why) => Err(DomainStateError::bad_request(why)),
+            None => Ok(command),
+        };
+    }
     if account.provider != Provider::Claude {
         return Ok(command);
     }
@@ -671,6 +740,22 @@ pub(crate) fn home() -> Result<PathBuf, DomainStateError> {
         .find(|p| p.is_absolute())
         .ok_or_else(|| DomainStateError::bad_request("The server's home directory is unavailable."))
 }
+/// Grok Build's sandbox can be turned on after a chat was made, so its next start and a fork ask
+/// again, as [`launch_command`] does for a new chat.
+pub(crate) fn refuse_under_grok_sandbox(session: &Value) -> Result<(), DomainStateError> {
+    let runtime = &session["runtimeSettings"];
+    if runtime["accountId"].is_null() || runtime["accountProvider"] != Provider::Grok.id() {
+        return Ok(());
+    }
+    match runtime["accountSlot"]
+        .as_str()
+        .and_then(super::grok_homes::sandbox_refusal)
+    {
+        Some(why) => Err(DomainStateError::bad_request(why)),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn validate_session(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -681,12 +766,14 @@ pub(crate) fn validate_session(
     else {
         return Ok(());
     };
+    refuse_under_grok_sandbox(session)?;
     let registry = store::read(repository.db)?;
     let Some(account) = registry.accounts.iter().find(|a| a.id == id) else {
         let runtime = &session["runtimeSettings"];
         let provider = match runtime["accountProvider"].as_str() {
             Some("codex") => Some(Provider::Codex),
             Some("claude") => Some(Provider::Claude),
+            Some("grok") => Some(Provider::Grok),
             _ => None,
         };
         let label = account_label(
@@ -757,11 +844,7 @@ pub(crate) fn account_refusal(
         Some(title) => format!("“{title}”"),
         None => "This session".to_string(),
     };
-    let agent = match provider {
-        Some(Provider::Claude) => "Claude",
-        Some(Provider::Codex) => "Codex",
-        None => "",
-    };
+    let agent = provider.map(Provider::label).unwrap_or_default();
     let message = if agent.is_empty() {
         format!("{title} is on {problem}.")
     } else {
@@ -794,12 +877,19 @@ pub(crate) fn validate_identity(
     home: &Path,
     account: &SavedAccount,
 ) -> Result<(), DomainStateError> {
+    let fail = || {
+        DomainStateError::bad_request("The saved account changed or is unavailable. Refresh Accounts and reconnect it before resuming.")
+    };
     let path = match account.provider {
         Provider::Codex => xswap_root(home).join("accounts.json"),
         Provider::Claude => super::claude_resets::swap_root(home).join("sequence.json"),
-    };
-    let fail = || {
-        DomainStateError::bad_request("The saved account changed or is unavailable. Refresh Accounts and reconnect it before resuming.")
+        Provider::Grok => {
+            let same = super::grok_homes::Homes::here()
+                .folder(&account.selector)
+                .and_then(|folder| super::grok_homes::identity_in(&folder))
+                .is_some_and(|identity| identity == account.identity);
+            return if same { Ok(()) } else { Err(fail()) };
+        }
     };
     let raw = std::fs::read(path).map_err(|_| fail())?;
     let data: Value = serde_json::from_slice(&raw).map_err(|_| fail())?;
@@ -858,6 +948,38 @@ pub(crate) fn effective_policy(registry: &Registry, provider: Provider, session:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grok_account_is_a_folder_in_front_of_the_command() {
+        let folder = if cfg!(windows) {
+            "$env:GROK_HOME='C:\\g\\2'; "
+        } else {
+            "GROK_HOME=/g/2 "
+        };
+        let wrapper = format!("{folder}grok");
+        for base in [
+            "grok",
+            "grok -m grok-build",
+            "command X=1 grok --add-dir /a",
+        ] {
+            assert_eq!(
+                with_account_command(base, Provider::Grok, &wrapper).unwrap(),
+                format!("{folder}{base}")
+            );
+            assert!(!uses_own_login(base, Provider::Grok));
+            // Back on this computer's own sign-in.
+            assert_eq!(
+                with_account_command(base, Provider::Grok, "grok").unwrap(),
+                base
+            );
+        }
+        assert!(uses_own_login("GROK_HOME=/mine grok", Provider::Grok));
+        assert!(uses_own_login("grok-work", Provider::Grok));
+        assert!(with_account_command("claude", Provider::Grok, &wrapper).is_err());
+        for (id, icon) in [("grok", None), ("custom-1", Some("grok-build"))] {
+            assert_eq!(agent_provider(id, icon), Some(Provider::Grok));
+        }
+    }
 
     #[test]
     fn share_history_is_read_from_cswap_run_help() {

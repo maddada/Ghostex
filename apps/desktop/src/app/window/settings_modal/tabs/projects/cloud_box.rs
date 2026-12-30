@@ -17,7 +17,7 @@ use super::super::super::store::{post_store_message, store_gxserver_rpc};
 use super::items::ProjectItem;
 use super::value_row::{
     EditRow, TextKind, TextSpec, ValueRow, ValueState, edit_row, page_action, row_button,
-    save_button, value_row,
+    save_button, to_come, value_row, value_row_to_come,
 };
 use super::{PAGE, ProjectsTab};
 use ghostex_gx_protocol::cloud_box::{
@@ -38,6 +38,10 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Saving a snapshot asks the provider to start it; deleting one waits for the provider.
 const CHANGE_TIMEOUT: Duration = Duration::from_secs(90);
 const SAVE_FAILED: &str = "Couldn't save the cloud box settings";
+/// The rows of the group's card: one for a project without a cloud box, else the service, the
+/// snapshots (or the row that says there are none) and the files.
+const NO_BOX_ROWS: usize = 1;
+const ROWS_WITH_ONE_SNAPSHOT: usize = 3;
 
 #[derive(Clone, Default)]
 pub(super) struct ProjectCloudBoxState {
@@ -57,6 +61,8 @@ pub(super) struct ProjectCloudBoxState {
     /// `snapshots` is this visit's own answer; their buttons wait for it.
     own_snapshots: bool,
     snapshots_error: Option<String>,
+    /// The group was drawn before its answers came, so nothing may come in above it any more.
+    pub(super) drawn_unread: bool,
     providers: Option<Vec<CloudProvider>>,
     sizes: Vec<CloudBoxSize>,
     /// This project's boxes (Update needs a running one).
@@ -67,7 +73,7 @@ pub(super) struct ProjectCloudBoxState {
 }
 
 impl ProjectCloudBoxState {
-    /// Which rows the group has depends on three answers; until they are there it isn't drawn.
+    /// Which rows the group has depends on three answers; until they are there it is skeletons.
     fn unread(&self) -> bool {
         match (&self.settings, &self.settings_error) {
             (None, error) => error.is_none(),
@@ -76,6 +82,54 @@ impl ProjectCloudBoxState {
                     || (self.snapshots.is_none() && self.snapshots_error.is_none())
             }
         }
+    }
+
+    /// No service is connected and nothing was picked for the project: one row says so.
+    fn no_box_yet(&self, settings: &ProjectCloudBoxSettings) -> bool {
+        settings.provider.is_none()
+            && settings.size.is_none()
+            && settings.secrets.files.is_empty()
+            && settings.secrets.vars.is_empty()
+            && self.snapshots.as_ref().is_none_or(Vec::is_empty)
+            && self.connected_services().next().is_none()
+    }
+
+    fn connected_services(&self) -> impl Iterator<Item = &CloudProvider> {
+        (self.providers.iter().flatten())
+            .filter(|provider| provider.state == CloudProviderConnectionState::Connected)
+    }
+
+    /// How many rows the card has, once its answers are there.
+    fn row_count(&self) -> Option<usize> {
+        let settings = self.shown_settings().filter(|_| !self.unread())?;
+        let snapshots = self.snapshots.as_ref()?.len();
+        if self.no_box_yet(settings) {
+            return Some(NO_BOX_ROWS);
+        }
+        Some(ROWS_WITH_ONE_SNAPSHOT - 1 + snapshots.max(1))
+    }
+
+    /// What of this project couldn't be read and isn't known from before, in words, and why.
+    pub(super) fn what_is_unread(
+        &self,
+        project_id: &str,
+    ) -> Option<(&'static str, Option<String>)> {
+        if self.project_id != project_id {
+            return None;
+        }
+        if let Some(error) = self.settings_error.as_ref()
+            && self.shown_settings().is_none()
+        {
+            let words = "Ghostex couldn't read this project's cloud box settings";
+            return Some((words, Some(error.clone())));
+        }
+        let error = (self.snapshots_error.as_ref()).filter(|_| self.snapshots.is_none())?;
+        let words = "Ghostex couldn't read this project's snapshots";
+        Some((words, Some(error.clone())))
+    }
+
+    pub(super) fn reads_again(&self, project_id: &str) -> bool {
+        self.what_is_unread(project_id).is_some() && self.busy.contains("reading")
     }
 
     /// Whether the rows can be changed: they show this visit's answer and no save is out.
@@ -133,6 +187,7 @@ impl ProjectCloudBoxState {
                 .map(|providers| providers.iter().map(drawn_of).collect()),
             settings_error: None,
             snapshots_error: None,
+            drawn_unread: false,
             busy: HashSet::new(),
             ..self.clone()
         };
@@ -160,6 +215,11 @@ fn known_key(project_id: &str) -> String {
     format!("cloudBox:{project_id}")
 }
 
+/// The card's name for `SettingsStore::skeleton_rows`.
+fn rows_key(project_id: &str) -> String {
+    format!("projects/cloudBox/{project_id}")
+}
+
 /// The files ticked for a box, until the row is saved.
 pub(super) struct FileDraft {
     ticked: Vec<String>,
@@ -169,8 +229,6 @@ pub(super) struct FileDraft {
 /// The group's card, and what is said above it when new boxes can't start.
 #[derive(Default)]
 pub(super) struct CloudBoxBlocks {
-    /// Neither is known yet, nor how much room they take.
-    pub(super) unread: bool,
     pub(super) notice: Option<AnyElement>,
     pub(super) section: Option<AnyElement>,
 }
@@ -210,6 +268,7 @@ impl ProjectsTab {
                 let _ = this.update(cx, |page, cx| {
                     reply(page, result, cx);
                     page.cloud_box.keep();
+                    page.remember_cloud_box_rows(cx);
                     cx.notify();
                 });
             },
@@ -453,84 +512,154 @@ impl ProjectsTab {
         if self.cloud_box.project_id != project.project_id {
             self.load_cloud_box(&project.project_id, cx);
         }
-        if self.cloud_box.unread() {
+        let settings =
+            (self.cloud_box.shown_settings().cloned()).filter(|_| !self.cloud_box.unread());
+        let Some(settings) = settings else {
+            self.cloud_box.drawn_unread = true;
             return CloudBoxBlocks {
-                unread: true,
-                ..Default::default()
-            };
-        }
-        let Some(settings) = self.cloud_box.shown_settings().cloned() else {
-            let row = self.cloud_box_failed_row(p, cx);
-            return CloudBoxBlocks {
-                section: cloud_box_section(p, None, vec![row]),
-                ..Default::default()
+                notice: None,
+                section: self.cloud_box_to_come(p, project, window, cx),
             };
         };
         let set_up = self.set_up_button(p, project, cx);
-        let connected = self.connected_services().next().is_some();
-        let untouched = settings.provider.is_none()
-            && settings.size.is_none()
-            && settings.secrets.files.is_empty()
-            && settings.secrets.vars.is_empty()
-            && self.cloud_box.snapshots.as_ref().is_some_and(Vec::is_empty);
-        if untouched && !connected {
-            let row = value_row(
-                p,
-                ValueRow {
-                    key: "project-cloud-box-none".into(),
-                    label: "No cloud box yet".into(),
-                    help: None,
-                    value: ghostex_i18n::tr(
-                        "An agent installs the project on a box and saves it, so new boxes start ready.",
-                    )
-                    .to_string(),
-                    full: None,
-                    state: None,
-                    controls: vec![set_up],
-                },
-            );
+        // Without the snapshots, which couldn't be read, the card keeps the shape it waited in.
+        let unknown = self.cloud_box.snapshots.is_none();
+        let one_row =
+            !unknown || self.cloud_box_rows_to_come(&project.project_id, cx) == NO_BOX_ROWS;
+        if one_row && self.cloud_box.no_box_yet(&settings) {
+            let row = no_box_row(set_up);
+            let row = if unknown {
+                value_row_to_come(p, row, Some(0))
+            } else {
+                value_row(p, row)
+            };
             return CloudBoxBlocks {
+                notice: None,
                 section: cloud_box_section(p, None, vec![row]),
-                ..Default::default()
             };
         }
-        let mut rows = vec![self.new_boxes_row(p, &settings, window, cx)];
+        let mut rows = vec![self.new_boxes_row(p, &settings, false, window, cx)];
         rows.extend(self.snapshot_rows(p, cx));
         rows.push(self.box_files_row(p, project, &settings, window, cx));
+        // Drawn late it would push the group down; the first row names the service then too.
+        let notice = if self.cloud_box.drawn_unread {
+            None
+        } else {
+            self.service_notice(p, project, &settings, cx)
+        };
         CloudBoxBlocks {
-            unread: false,
-            notice: self.service_notice(p, project, &settings, cx),
+            notice,
             section: cloud_box_section(p, Some(set_up), rows),
         }
     }
 
-    /// The group's row when its settings couldn't be read. It stays until a read answers.
-    fn cloud_box_failed_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let again = row_button(
+    /// Whether something was picked or saved for `project`'s cloud boxes. Saving a snapshot gives it
+    /// to every worktree too: one that only has what `parent` has has none of its own.
+    pub(super) fn has_own_cloud_box(
+        &self,
+        project: &ProjectItem,
+        parent: Option<&ProjectItem>,
+        cx: &App,
+    ) -> bool {
+        let store = self.store.read(cx);
+        if !store.built_in_extension_on(ghostex_settings_catalog::built_in_extensions::CLOUD_BOXES)
+        {
+            return false;
+        }
+        let saved = |project: &ProjectItem| {
+            // A change made on its page a moment ago isn't in the app's list of projects yet.
+            let read = (self.cloud_box.settings.as_ref()).filter(|_| {
+                self.cloud_box.own_answer && self.cloud_box.project_id == project.project_id
+            });
+            ProjectCloudBoxSettings {
+                remember: None,
+                ..read.unwrap_or(&project.cloud_box).clone()
+            }
+        };
+        let own = saved(project);
+        own.picked() && parent.is_none_or(|parent| saved(parent) != own)
+    }
+
+    /// How many rows the group most likely has: as many as the last time, else what the services
+    /// connected in Settings > Cloud Boxes make of a project without a snapshot.
+    fn cloud_box_rows_to_come(&self, project_id: &str, cx: &App) -> usize {
+        let store = self.store.read(cx);
+        let connected = (store.cloud_services_on())
+            .is_some_and(|on| on.iter().any(|service| service != "agentbox"));
+        let guess = if connected {
+            ROWS_WITH_ONE_SNAPSHOT
+        } else {
+            NO_BOX_ROWS
+        };
+        store.skeleton_rows(&rows_key(project_id), guess)
+    }
+
+    /// Remembers how many rows the group has, only for a project where the guess would be wrong.
+    fn remember_cloud_box_rows(&mut self, cx: &mut Context<Self>) {
+        let project_id = self.cloud_box.project_id.clone();
+        let Some(rows) = self.cloud_box.row_count() else {
+            return;
+        };
+        if self.cloud_box_rows_to_come(&project_id, cx) != rows {
+            self.store.update(cx, |store, cx| {
+                store.remember_rows(&rows_key(&project_id), rows, cx)
+            });
+        }
+    }
+
+    /// The group until its answers are there. When its settings couldn't be read it stays so, and
+    /// the line under the project's name says why.
+    fn cloud_box_to_come(
+        &mut self,
+        p: &SettingsPalette,
+        project: &ProjectItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let set_up = self.set_up_button(p, project, cx);
+        let count = self.cloud_box_rows_to_come(&project.project_id, cx);
+        if count == NO_BOX_ROWS {
+            let row = value_row_to_come(p, no_box_row(set_up), Some(0));
+            return cloud_box_section(p, None, vec![row]);
+        }
+        let likely = ProjectCloudBoxSettings::default();
+        let mut rows = vec![self.new_boxes_row(p, &likely, true, window, cx)];
+        rows.extend(snapshot_rows_to_come(p, count, cx));
+        let key = "project-cloud-box-files-to-come";
+        let button = row_button(
             p,
-            "project-cloud-box-again".to_string(),
-            "Try again",
-            self.cloud_box.busy.contains("reading"),
-            |page, _window, cx| {
-                let project_id = page.cloud_box.project_id.clone();
-                page.load_cloud_box(&project_id, cx);
-                cx.notify();
-            },
+            format!("{key}-change"),
+            "Change",
+            false,
+            |_, _, _| {},
             cx,
         );
-        value_row(
-            p,
-            ValueRow {
-                key: "project-cloud-box-unread".into(),
-                label: "Cloud box".into(),
-                help: None,
-                value: ghostex_i18n::tr("Ghostex couldn't read this project's cloud box settings")
-                    .to_string(),
-                full: self.cloud_box.settings_error.clone(),
-                state: None,
-                controls: vec![again],
-            },
-        )
+        let files = ValueRow {
+            key: key.into(),
+            label: FILES_LABEL.into(),
+            help: Some(FILES_HELP.into()),
+            value: ghostex_i18n::tr("None").to_string(),
+            full: None,
+            state: None,
+            controls: vec![to_come(p, button)],
+        };
+        rows.push(value_row_to_come(p, files, None));
+        cloud_box_section(p, Some(set_up), rows)
+    }
+
+    /// Reads again what [`ProjectCloudBoxState::what_is_unread`] says.
+    pub(super) fn read_cloud_box_again(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.cloud_box.busy.contains("reading")
+            || self.cloud_box.what_is_unread(project_id).is_none()
+        {
+            return;
+        }
+        if self.cloud_box.shown_settings().is_none() {
+            self.load_cloud_box(project_id, cx);
+        } else {
+            self.cloud_box.busy.insert("reading".to_string());
+            self.load_cloud_snapshots(cx);
+        }
     }
 
     fn set_up_button(
@@ -557,14 +686,6 @@ impl ProjectsTab {
             },
             cx,
         )
-    }
-
-    fn connected_services(&self) -> impl Iterator<Item = &CloudProvider> {
-        self.cloud_box
-            .providers
-            .iter()
-            .flatten()
-            .filter(|provider| provider.state == CloudProviderConnectionState::Connected)
     }
 
     /// The service picked for this project isn't connected any more, so its new boxes can't start.
@@ -609,10 +730,12 @@ impl ProjectsTab {
         )
     }
 
+    /// `coming`: `settings` are only the likely ones, for the size of the skeletons.
     fn new_boxes_row(
         &mut self,
         p: &SettingsPalette,
         settings: &ProjectCloudBoxSettings,
+        coming: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -620,7 +743,8 @@ impl ProjectsTab {
             label: "First connected".to_string(),
             value: String::new(),
         }];
-        provider_options.extend(self.connected_services().map(|provider| SettingOption {
+        let connected = self.cloud_box.connected_services();
+        provider_options.extend(connected.map(|provider| SettingOption {
             label: provider.label.clone(),
             value: provider.id.as_str().to_string(),
         }));
@@ -644,8 +768,7 @@ impl ProjectsTab {
             });
         }
         let size_provider = if provider.is_empty() {
-            self.connected_services()
-                .next()
+            (self.cloud_box.connected_services().next())
                 .map(|provider| provider.id.as_str().to_string())
         } else {
             Some(provider.clone())
@@ -719,6 +842,7 @@ impl ProjectsTab {
             window,
             cx,
         );
+        let select = |select: AnyElement| if coming { to_come(p, select) } else { select };
         value_row(
             p,
             ValueRow {
@@ -736,8 +860,8 @@ impl ProjectsTab {
                         .flex_wrap()
                         .justify_end()
                         .gap(px(8.0))
-                        .child(provider_select)
-                        .child(size_select)
+                        .child(select(provider_select))
+                        .child(select(size_select))
                         .into_any_element(),
                 ],
             },
@@ -745,48 +869,25 @@ impl ProjectsTab {
     }
 
     fn snapshot_rows(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let note = |label: &'static str, value: &str, full: Option<String>, controls| {
-            value_row(
-                p,
-                ValueRow {
-                    key: "project-cloud-box-snapshots".into(),
-                    label: label.into(),
-                    help: None,
-                    value: ghostex_i18n::tr(value).to_string(),
-                    full,
-                    state: None,
-                    controls,
-                },
-            )
-        };
         // Snapshots this visit read stay when a later read fails.
         let Some(snapshots) = self.cloud_box.snapshots.clone() else {
-            let again = row_button(
-                p,
-                "project-cloud-box-snapshots-again".to_string(),
-                "Try again",
-                self.cloud_box.busy.contains("reading"),
-                |page, _window, cx| {
-                    page.cloud_box.busy.insert("reading".to_string());
-                    page.load_cloud_snapshots(cx);
-                    cx.notify();
-                },
-                cx,
-            );
-            return vec![note(
-                "Snapshots",
-                "Ghostex couldn't read this project's snapshots",
-                self.cloud_box.snapshots_error.clone(),
-                vec![again],
-            )];
+            // They couldn't be read, which the line under the project's name says.
+            let count = self.cloud_box_rows_to_come(&self.cloud_box.project_id, cx);
+            return snapshot_rows_to_come(p, count, cx);
         };
         if snapshots.is_empty() {
-            return vec![note(
-                "No snapshot yet",
-                "New boxes start empty. Set up cloud box installs the project once and saves it.",
-                None,
-                Vec::new(),
-            )];
+            let words =
+                "New boxes start empty. Set up cloud box installs the project once and saves it.";
+            let row = ValueRow {
+                key: "project-cloud-box-snapshots".into(),
+                label: "No snapshot yet".into(),
+                help: None,
+                value: ghostex_i18n::tr(words).to_string(),
+                full: None,
+                state: None,
+                controls: Vec::new(),
+            };
+            return vec![value_row(p, row)];
         }
         // Update saves the one in use again from a box of this project that is running now (D9).
         let running_box = self
@@ -911,8 +1012,6 @@ impl ProjectsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        const LABEL: &str = "Files and keys it gets";
-        const HELP: &str = "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.";
         let project_id = project.project_id.clone();
         let key = format!("{project_id}:boxFiles");
         if self.typed(&key).is_none() {
@@ -950,8 +1049,8 @@ impl ProjectsTab {
                 p,
                 ValueRow {
                     key: key.into(),
-                    label: LABEL.into(),
-                    help: Some(HELP.into()),
+                    label: FILES_LABEL.into(),
+                    help: Some(FILES_HELP.into()),
                     value,
                     full: None,
                     state: None,
@@ -1067,8 +1166,8 @@ impl ProjectsTab {
             p,
             EditRow {
                 key: key.into(),
-                label: LABEL.into(),
-                help: Some(HELP.into()),
+                label: FILES_LABEL.into(),
+                help: Some(FILES_HELP.into()),
                 fields: vec![list.into_any_element(), keys],
                 note: None,
                 cancel,
@@ -1079,6 +1178,58 @@ impl ProjectsTab {
             cx,
         )
     }
+}
+
+const FILES_LABEL: &str = "Files and keys it gets";
+const FILES_HELP: &str = "The .env files and keys a cloud box of this project gets each time one starts, with the values on this computer. They are never saved in a snapshot.";
+
+/// The card's only row while the project has no cloud box.
+fn no_box_row(set_up: AnyElement) -> ValueRow {
+    ValueRow {
+        key: "project-cloud-box-none".into(),
+        label: "No cloud box yet".into(),
+        help: None,
+        value: ghostex_i18n::tr(
+            "An agent installs the project on a box and saves it, so new boxes start ready.",
+        )
+        .to_string(),
+        full: None,
+        state: None,
+        controls: vec![set_up],
+    }
+}
+
+/// The skeletons of the snapshots in a card of `count` rows.
+fn snapshot_rows_to_come(
+    p: &SettingsPalette,
+    count: usize,
+    cx: &mut Context<ProjectsTab>,
+) -> Vec<AnyElement> {
+    let snapshots = count.saturating_sub(ROWS_WITH_ONE_SNAPSHOT - 1).max(1);
+    (0..snapshots)
+        .map(|index| snapshot_row_to_come(p, index, cx))
+        .collect()
+}
+
+/// The skeleton of a snapshot's row, the newest first, which is the one in use.
+fn snapshot_row_to_come(
+    p: &SettingsPalette,
+    index: usize,
+    cx: &mut Context<ProjectsTab>,
+) -> AnyElement {
+    let key = format!("project-cloud-box-snapshot-to-come-{index}");
+    let words = if index == 0 { "Update" } else { "Use this one" };
+    let button = row_button(p, format!("{key}-button"), words, false, |_, _, _| {}, cx);
+    let row = ValueRow {
+        key: key.into(),
+        label: SharedString::default(),
+        help: None,
+        value: "snapshot".to_string(),
+        full: None,
+        state: (index == 0).then_some(ValueState::InUse),
+        controls: vec![to_come(p, button), to_come(p, div().size(px(32.0)))],
+    };
+    value_row_to_come(p, row, Some(index))
 }
 
 fn cloud_box_section(
@@ -1290,6 +1441,80 @@ mod tests {
         }));
         answer_snapshots(Err("no answer".to_string()), cx);
         assert!(page.read_with(cx, |page, _| page.cloud_box.snapshots.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_project_waits_with_as_many_rows_as_it_had(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        let rows = |project: &'static str, cx: &mut TestAppContext| {
+            page.read_with(cx, |page, cx| page.cloud_box_rows_to_come(project, cx))
+        };
+        assert_eq!(rows("P1", cx), NO_BOX_ROWS);
+        page.update(cx, |page, _| {
+            let snapshot = |id: &str| {
+                json!({
+                    "snapshotId": id, "provider": "instabox", "projectId": "P1", "name": id,
+                    "status": "ready",
+                })
+            };
+            let snapshots = [snapshot("one"), snapshot("two")]
+                .map(|snapshot| serde_json::from_value(snapshot).unwrap());
+            page.cloud_box.snapshots = Some(snapshots.into());
+            page.cloud_box.providers = Some(Vec::new());
+            assert_eq!(page.cloud_box.row_count(), None, "the settings are missing");
+        });
+        answer(&host, 0, Ok(json!({})), cx);
+        assert_eq!(rows("P1", cx), 4);
+
+        // Another project isn't touched by it; a connected service gives it the usual rows.
+        assert_eq!(rows("P2", cx), NO_BOX_ROWS);
+        store.update(cx, |store, cx| {
+            store.set_cloud_services_on(&["agentbox"], cx)
+        });
+        assert_eq!(rows("P2", cx), NO_BOX_ROWS);
+        store.update(cx, |store, cx| store.set_cloud_services_on(&["boat"], cx));
+        assert_eq!(rows("P2", cx), ROWS_WITH_ONE_SNAPSHOT);
+        assert_eq!(rows("P1", cx), 4);
+    }
+
+    #[gpui::test]
+    fn a_project_with_its_own_cloud_box_is_told_from_the_others(cx: &mut TestAppContext) {
+        let (store, _host) = settings(cx);
+        let page = open(&store, cx);
+        let project = |id: &str, saved: Value| ProjectItem {
+            project_id: id.to_string(),
+            cloud_box: serde_json::from_value(saved).unwrap(),
+            ..Default::default()
+        };
+        let plain = project("P2", json!({ "remember": "cloud" }));
+        let shop = project("P3", json!({ "provider": "boat", "snapshotId": "one" }));
+        let same = project("P4", json!({ "provider": "boat", "snapshotId": "one" }));
+        let large = project("P5", json!({ "provider": "boat", "size": "large" }));
+        let own = |project: &ProjectItem, parent: Option<&ProjectItem>, cx: &TestAppContext| {
+            page.read_with(cx, |page, cx| page.has_own_cloud_box(project, parent, cx))
+        };
+        assert!(!own(&shop, None, cx), "Cloud Boxes is off");
+        store.update(cx, |store, cx| {
+            store.update_setting("cloudBoxesEnabled", json!(true), cx)
+        });
+        assert!(own(&shop, None, cx));
+        assert!(!own(&plain, None, cx));
+        assert!(!own(&same, Some(&shop), cx), "it has its project's");
+        assert!(own(&large, Some(&shop), cx));
+    }
+
+    #[gpui::test]
+    fn what_could_not_be_read_is_said_for_its_own_project(cx: &mut TestAppContext) {
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer(&host, 0, Err("no answer".to_string()), cx);
+        page.read_with(cx, |page, _| {
+            let (_, error) = page.cloud_box.what_is_unread("P1").expect("it failed");
+            assert_eq!(error.as_deref(), Some("no answer"));
+            assert!(page.cloud_box.what_is_unread("P2").is_none());
+            assert!(page.cloud_box.shown_settings().is_none());
+        });
     }
 
     #[gpui::test]

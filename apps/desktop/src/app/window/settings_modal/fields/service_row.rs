@@ -34,8 +34,8 @@ pub(crate) struct ServiceRow {
     name: AnyElement,
     info: Option<AnyElement>,
     status: Option<ListItemStatus>,
-    line: SharedString,
-    price: Option<(SharedString, SharedString)>,
+    line: AnyElement,
+    price: Option<(AnyElement, AnyElement)>,
     action: Option<AnyElement>,
     action_width: f32,
 }
@@ -47,13 +47,14 @@ impl ServiceRow {
         name: impl IntoElement,
         line: impl Into<SharedString>,
     ) -> Self {
+        let line: SharedString = line.into();
         Self {
             id: id.into(),
             mark,
             name: name.into_any_element(),
             info: None,
             status: None,
-            line: line.into(),
+            line: ghostex_i18n::tr(&line).to_string().into_any_element(),
             price: None,
             action: None,
             action_width: ACTION_WIDTH,
@@ -66,6 +67,12 @@ impl ServiceRow {
         self
     }
 
+    /// Stands in place of the quiet line while that is still to come (fields/steady.rs).
+    pub(crate) fn line_to_come(mut self, line: AnyElement) -> Self {
+        self.line = line;
+        self
+    }
+
     /// The dot the quiet line starts with; a service that isn't set up has none.
     pub(crate) fn status(mut self, status: Option<ListItemStatus>) -> Self {
         self.status = status;
@@ -73,12 +80,8 @@ impl ServiceRow {
     }
 
     /// What one costs, and a second price under it.
-    pub(crate) fn price(
-        mut self,
-        price: impl Into<SharedString>,
-        under: impl Into<SharedString>,
-    ) -> Self {
-        self.price = Some((price.into(), under.into()));
+    pub(crate) fn price(mut self, price: impl IntoElement, under: impl IntoElement) -> Self {
+        self.price = Some((price.into_any_element(), under.into_any_element()));
         self
     }
 
@@ -131,12 +134,7 @@ impl ServiceRow {
                             .rounded_full()
                             .bg(hsla(status.dot_color(p)))
                     }))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(ghostex_i18n::tr(&self.line).to_string()),
-                    ),
+                    .child(div().min_w_0().flex_1().child(self.line)),
             );
         let priced = self.price.is_some();
         let action_width = self.action_width;

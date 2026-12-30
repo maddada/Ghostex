@@ -63,6 +63,21 @@ pub(super) fn skill_agents(status: Option<&Value>, skill_name: &str) -> Vec<Skil
         .unwrap_or_default()
 }
 
+/// Lined up under the row's label: past its status dot, gaps and 32px icon.
+pub(super) fn agent_lines(lines: Vec<AnyElement>) -> AnyElement {
+    v_flex()
+        .w_full()
+        .pl(px(20.0 + 6.0 + 24.0 + 32.0 + 24.0))
+        .pr(px(20.0))
+        .pb(px(10.0))
+        .mt(px(-4.0))
+        .children(lines)
+        .into_any_element()
+}
+
+/// The height of an agent's line.
+pub(super) const AGENT_LINE: f32 = 30.0;
+
 impl IntegrationsTab {
     /// The agent lines under `skill`'s row, from the shown computer's last answer; none while the
     /// skill isn't installed or the answer has no agents.
@@ -75,6 +90,9 @@ impl IntegrationsTab {
     ) -> Option<AnyElement> {
         if !installed {
             return None;
+        }
+        if self.skills_coming() {
+            return self.agent_lines_to_come(p, cx);
         }
         let agents = skill_agents(self.remote.status.as_ref(), &skill.skill_name);
         if agents.is_empty() {
@@ -112,7 +130,7 @@ impl IntegrationsTab {
             });
             h_flex()
                 .w_full()
-                .min_h(px(30.0))
+                .min_h(px(AGENT_LINE))
                 .gap(px(8.0))
                 .items_center()
                 .children(agent.icon.map(|icon| {
@@ -147,17 +165,7 @@ impl IntegrationsTab {
                 .children(fix)
                 .into_any_element()
         });
-        // Lined up under the row's label: past its status dot, gaps and 32px icon.
-        Some(
-            v_flex()
-                .w_full()
-                .pl(px(20.0 + 6.0 + 24.0 + 32.0 + 24.0))
-                .pr(px(20.0))
-                .pb(px(10.0))
-                .mt(px(-4.0))
-                .children(lines)
-                .into_any_element(),
-        )
+        Some(agent_lines(lines.collect()))
     }
 
     /// Fix: links the skill into the agent's skills folder on the shown computer, then reads its

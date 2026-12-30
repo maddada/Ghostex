@@ -22,7 +22,7 @@ use crate::app::window::native_modal_kit::{
     RowSwitchA11y, RowToggle, SwitchOff, SwitchRowExt as _, SwitchShape, bind_press, draw_switch,
     own_ask_is_pin, switch_row_wash,
 };
-use crate::app::window::settings_modal::fields::steady::waiting_card;
+use crate::app::window::settings_modal::fields::steady::{skeleton, waiting_name, waiting_words};
 use crate::app::window::settings_modal::palette::SettingsPalette;
 use crate::app::window::settings_modal::tabs::remote::YOUR_COMPUTERS;
 use crate::app::window::settings_modal::tabs::remote::your_devices::{
@@ -819,11 +819,17 @@ impl GhostexGpuiApp {
         rows
     }
 
-    pub(super) fn computer_list(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
-        let pc = computers(c);
-        if c.reports.is_empty() {
-            return div().into_any_element();
+    pub(super) fn computer_list(
+        &self,
+        c: &Checks,
+        waits: Waits,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if waits.page {
+            return self.waiting_list(c, cx);
         }
+        c.list_stands.set(true);
+        let pc = computers(c);
         let shown = c.mesh.shown.as_ref();
         let me = shown.and_then(Shown::me).map(|m| m.id.as_str());
         // This computer first, then by name.
@@ -860,8 +866,7 @@ impl GhostexGpuiApp {
             .map(|m| m.member.end.name.clone())
             .collect();
 
-        // The first row's line lies on the card's edge.
-        let mut list = v_flex().w_full().px(px(20.)).mt(px(-1.));
+        let mut list = list_frame();
         let mut late = vec![];
         let mut drawn: Vec<Row> = vec![];
         // The other computers with a row whose Remove ends their pairing too: the saved entry that
@@ -999,7 +1004,7 @@ impl GhostexGpuiApp {
                 wrong.to_owned()
             } else if shown.is_none() || new.is_none() || broken {
                 direct_row(c, &computer.id)
-                    .map_or("Not checked yet", |row| state_label(row, c.stale).0)
+                    .map_or(NOT_CHECKED, |row| self.state_of(0, row, c.stale).0)
                     .to_owned()
             } else if old {
                 super::computer_use::NEEDS_UPDATE.to_owned()
@@ -1107,6 +1112,7 @@ impl GhostexGpuiApp {
         drawn.sort_by_cached_key(|row| {
             place_in(&c.row_order, &who(row).unwrap_or_else(|| row.key.clone()))
         });
+        let mut count = drawn.len();
         for row in drawn {
             list = list.child(self.draw_row(c, row, cx));
         }
@@ -1137,6 +1143,7 @@ impl GhostexGpuiApp {
         for wish in &wanted {
             if !seen.contains(&wish.server) && !in_mesh(&wish.server) {
                 seen.push(wish.server.clone());
+                count += 1;
                 let row = dont_add(&wish.server);
                 list = list.child(gone(&wish.server, &wish.name, joins_line(false), row, cx));
             }
@@ -1145,11 +1152,22 @@ impl GhostexGpuiApp {
             let server = text(block, "serverId");
             if !seen.iter().any(|s| s == server) && !in_mesh(server) {
                 let line = blocked_line(block, &behind);
+                count += 1;
                 let row = allow_again(server);
                 list = list.child(gone(server, text(block, "name"), line, row, cx));
             }
         }
-        list = list.children(late);
+        if waits.rows {
+            for index in count..self.rows_the_last_time(count, cx) {
+                list = list.child(self.row_to_come(c, index, None, cx));
+            }
+        } else if waits.whole && !c.air {
+            self.remember_rows(count, cx);
+        }
+        self.on_its_card(c, list.children(late), cx)
+    }
+
+    fn on_its_card(&self, c: &Checks, list: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         let (flashed, count) = c.search_flash;
         // The same card as the ones under it (settings_modal/tabs/remote/your_devices.rs).
         let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
@@ -1198,19 +1216,149 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The list of `rows` computers while it is still to come.
-    pub(super) fn waiting_list(&self, rows: usize, cx: &mut Context<Self>) -> AnyElement {
-        let palette = SettingsPalette::resolve(&self.gpui_native_panel_palette());
-        let row =
-            |index: usize| row_frame().child(row_body(("waiting-computer", index)).h(px(52.)));
-        let list = v_flex()
-            .w_full()
-            .px(px(20.))
-            .mt(px(-1.))
-            .children((0..rows).map(row));
-        let card = v_flex().w_full().border_1().child(list);
-        self.under_its_heading(&palette, waiting_card(&palette, card), cx)
+    /// The list while this computer's answer is still to come: every computer the app knows by itself
+    /// with its icon, its name, what is wrong with its connection and its button. The rest of each is
+    /// a skeleton, and so are the rows of those only the answer knows.
+    fn waiting_list(&self, c: &Checks, cx: &mut Context<Self>) -> AnyElement {
+        // Warnings come with the answer. On top they would push the rows down.
+        if c.warned.get().is_none() {
+            c.warned.set(Some(false));
+        }
+        let mut known = self.known_computers();
+        known.sort_by_cached_key(|one| (self.place_by_itself(&one.id), one.name.to_lowercase()));
+        known.sort_by_cached_key(|one| place_in(&c.row_order, &one.id));
+        let several = known.len() > 1;
+        let mut list = list_frame();
+        for index in 0..self.rows_the_last_time(known.len(), cx) {
+            let one = known.get(index).map(|one| (one, several));
+            list = list.child(self.row_to_come(c, index, one, cx));
+        }
+        self.on_its_card(c, list, cx)
     }
+
+    /// How many rows the list had the last time, but at least `now`.
+    fn rows_the_last_time(&self, now: usize, cx: &gpui::App) -> usize {
+        let store = self.remote_store();
+        store.map_or(now, |store| {
+            store.read(cx).skeleton_rows(ROWS, now).max(now)
+        })
+    }
+
+    fn remember_rows(&self, count: usize, cx: &mut Context<Self>) {
+        if let Some(store) = self.remote_store() {
+            store.update(cx, |store, cx| store.remember_rows(ROWS, count, cx));
+        }
+    }
+
+    /// Where the computer `id` stands in the list as far as the app knows by itself.
+    fn place_by_itself(&self, id: &str) -> Place {
+        if self.is_this_computer(id) {
+            Place::Here
+        } else if is_local_machine_paused(id) {
+            Place::Hidden
+        } else if self.wrong_with(Some(id)).is_some() {
+            Place::Wrong
+        } else {
+            Place::Usual
+        }
+    }
+
+    /// A row of the list before the answer, with the parts of [`Self::draw_row`], so it is as high.
+    /// `known`: the computer in it, and whether there are others.
+    fn row_to_come(
+        &self,
+        c: &Checks,
+        index: usize,
+        known: Option<(&Computer, bool)>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let p = SettingsPalette::resolve(&self.gpui_native_panel_palette());
+        let ink = titlebar_active_text_color();
+        let title = |name: String| {
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(crate::app::screenshot_mode::masked_string(name))
+        };
+        let line = |text: &str| muted(text.to_owned()).text_color(quiet_ink()).truncate();
+        let line_to_come = || waiting_words(&p, line("Connected"), 120., 20.).into_any_element();
+        let place = known.map(|(one, _)| self.place_by_itself(&one.id));
+        let (icon, name, under, button) = match known {
+            Some((one, _)) => {
+                let glyph = if place == Some(Place::Here) {
+                    this_computer_icon().unwrap_or(ComputerGlyph::PLAIN)
+                } else {
+                    self.glyph_of(Some(&one.id), None)
+                };
+                let under = match (place, self.wrong_with(Some(&one.id))) {
+                    (Some(Place::Here), _) => line("This computer").into_any_element(),
+                    (_, Some(wrong)) => h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(look::dot(channel_color(false)))
+                        .child(line(wrong))
+                        .into_any_element(),
+                    _ => line_to_come(),
+                };
+                (
+                    icon_tile(glyph.element(18., 1., ink).into_any_element()),
+                    title(one.name.clone()),
+                    under,
+                    self.button_for(c, Some(&one.id), index, cx),
+                )
+            }
+            None => (
+                skeleton(&p, icon_tile(div().into_any_element())).flex_none(),
+                waiting_name(&p, index, 22.),
+                line_to_come(),
+                None,
+            ),
+        };
+        // This computer alone has nothing in its ⋯.
+        let menu = match known {
+            Some((_, false)) => vec![],
+            _ => vec![item("Remove…", |_, _, _| {})],
+        };
+        let empty = menu.is_empty();
+        let dots = self.dots_menu(format!("to-come-{index}"), "", menu, cx);
+        let dots = if empty {
+            dots
+        } else {
+            skeleton(&p, dots).flex_none().into_any_element()
+        };
+        let body = row_body(("computer-to-come", index))
+            .py(px(6.))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .items_center()
+                    .when(place == Some(Place::Hidden), |faded| faded.opacity(0.55))
+                    .child(icon)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(name)
+                            .child(under),
+                    ),
+            )
+            .children(button)
+            .child(dots);
+        row_frame().child(body)
+    }
+}
+
+/// This list's name for how many rows it had (`SettingsStore::skeleton_rows`).
+const ROWS: &str = "devices/computers";
+
+/// The first row's line lies on the card's edge.
+fn list_frame() -> gpui::Div {
+    v_flex().w_full().px(px(20.)).mt(px(-1.))
 }
 
 fn joins_line(old: bool) -> String {

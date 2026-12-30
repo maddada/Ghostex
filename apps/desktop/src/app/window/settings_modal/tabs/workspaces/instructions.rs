@@ -6,12 +6,14 @@
 //! own global or repository CLAUDE.md / AGENTS.md files.
 
 use super::super::super::super::native_modal_kit::{MODAL_MONO_FONT, hsla};
-use super::super::super::fields::{settings_textarea, tooltip_text};
+use super::super::super::fields::{settings_textarea, skeleton, tooltip_text};
 use super::*;
 use gpui_component::v_flex;
 
 /// Matches `server/src/workspaces/instructions.rs::MAX_WORKSPACE_INSTRUCTIONS_BYTES`.
 const MAX_WORKSPACE_INSTRUCTIONS_BYTES: usize = 32_768;
+/// The least and the most lines the box shows.
+const LINES: (usize, usize) = (5, 20);
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceInstructionsState {
@@ -195,6 +197,7 @@ impl WorkspacesTab {
     pub(super) fn agent_instructions_row(
         &mut self,
         p: &SettingsPalette,
+        at: usize,
         workspace_id: &str,
         workspace_name: &str,
         window: &mut Window,
@@ -220,7 +223,7 @@ impl WorkspacesTab {
             &input_id,
             &shown,
             Some(&placeholder),
-            (5, 20),
+            LINES,
             move |page: &mut Self, text, _window, cx| {
                 page.drafts.insert(draft_id.clone(), text);
                 cx.notify();
@@ -233,6 +236,12 @@ impl WorkspacesTab {
         // replace the user's instructions with an empty or cut copy.
         let load_failed = state.load_failed || (self.instructions_failed && !state.loaded);
         let locked = !state.loaded || state.truncated;
+        // The row and its buttons are always there. What the file holds and its path are skeletons
+        // until it was read, now or on an earlier visit.
+        let unread = !state.loaded && state.path.is_empty();
+        if state.loaded && !changed {
+            self.remember_lines(at, "lines", &input, LINES, cx);
+        }
         let too_long = shown.len() > MAX_WORKSPACE_INSTRUCTIONS_BYTES;
         let save_workspace = workspace_id.to_string();
         let save_id = input_id.clone();
@@ -248,6 +257,9 @@ impl WorkspacesTab {
         } else if load_failed {
             ghostex_i18n::tr("Couldn't read the instructions. Press Reload to try again.")
                 .to_string()
+        } else if unread {
+            // Only for the size.
+            "Saved on this computer (max 32 KB)".to_string()
         } else if !state.loaded {
             "Loading...".to_string()
         } else if state.truncated {
@@ -265,26 +277,34 @@ impl WorkspacesTab {
             "Empty · stored on this computer only (max 32 KB)".to_string()
         };
 
-        let display_path = shorten_home_path(&state.path);
+        let says_nothing = unread && !(state.loading || state.saving || load_failed);
+        let status = div()
+            .text_size(px(11.5))
+            .text_color(hsla(if too_long || load_failed {
+                p.destructive
+            } else {
+                p.muted
+            }))
+            .child(status_label);
+        let display_path = if unread {
+            // Only for the size.
+            "~/.config/ghostex/workspace-instructions/personal.md".to_string()
+        } else {
+            shorten_home_path(&state.path)
+        };
+        let input = if unread {
+            let likely = self.likely_box(at, "lines", LINES, window, cx);
+            let likely = settings_textarea(p, &likely, 126.0, true, true, window, cx);
+            skeleton(p, likely).w_full().into_any_element()
+        } else {
+            settings_textarea(p, &input, 126.0, true, state.saving || locked, window, cx)
+        };
         let full_path = state.path.clone();
 
         let control = v_flex()
             .w_full()
             .gap(px(8.0))
-            .child(
-                div()
-                    .w_full()
-                    .font_family(MODAL_MONO_FONT)
-                    .child(settings_textarea(
-                        p,
-                        &input,
-                        126.0,
-                        true,
-                        state.saving || locked,
-                        window,
-                        cx,
-                    )),
-            )
+            .child(div().w_full().font_family(MODAL_MONO_FONT).child(input))
             .child(
                 h_flex()
                     .w_full()
@@ -383,16 +403,11 @@ impl WorkspacesTab {
                                 cx,
                             )),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(hsla(if too_long || load_failed {
-                                p.destructive
-                            } else {
-                                p.muted
-                            }))
-                            .child(status_label),
-                    ),
+                    .child(if says_nothing {
+                        skeleton(p, status)
+                    } else {
+                        status
+                    }),
             )
             .child(
                 h_flex()
@@ -408,16 +423,19 @@ impl WorkspacesTab {
                     ))
                     .when(!display_path.is_empty(), |row| {
                         let tip = full_path.clone();
+                        let path = div()
+                            .font_family(MODAL_MONO_FONT)
+                            .text_size(px(11.0))
+                            .text_color(hsla(p.muted))
+                            .child(display_path);
+                        if unread {
+                            return row.child(skeleton(p, path));
+                        }
                         row.child(
-                            div()
-                                .id(SharedString::from(format!(
-                                    "workspace-instructions-path-{workspace_id}"
-                                )))
-                                .font_family(MODAL_MONO_FONT)
-                                .text_size(px(11.0))
-                                .text_color(hsla(p.muted))
-                                .tooltip(tooltip_text(tip))
-                                .child(display_path),
+                            path.id(SharedString::from(format!(
+                                "workspace-instructions-path-{workspace_id}"
+                            )))
+                            .tooltip(tooltip_text(tip)),
                         )
                     }),
             );
