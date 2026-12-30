@@ -406,7 +406,7 @@ fn own_scripts(
     session: &Value,
     path: &mut super::delivery::ThreadTranscriptPath,
 ) -> HashSet<OwnScript> {
-    super::delivery::resolve_thread_transcript(session, path);
+    super::delivery::resolve_thread_transcript_local(session, path);
     let (Ok(zmx_name), Some(transcript)) =
         (crate::zmx::provider_zmx_session_name(session), path.file())
     else {
@@ -650,7 +650,7 @@ fn says_the_job_ended(sentence: &str) -> bool {
 /// turn and never took: `queue-operation` `enqueue` rows that no user or assistant row follows.
 /// Other agents keep no such queue in their transcript, so they read as none.
 fn queued_harness_rows(session: &Value, path: &mut super::delivery::ThreadTranscriptPath) -> usize {
-    let Some(agent) = super::delivery::resolve_thread_transcript(session, path) else {
+    let Some(agent) = super::delivery::resolve_thread_transcript_local(session, path) else {
         return 0;
     };
     if agent != crate::session_chat::SessionChatTranscriptAgent::Claude {

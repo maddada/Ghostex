@@ -1138,7 +1138,7 @@ fn coordinator_is_idle(
     if transcript_gates
         .entry(coordinator.clone())
         .or_default()
-        .is_working(session)
+        .is_working_local(session)
     {
         return false;
     }

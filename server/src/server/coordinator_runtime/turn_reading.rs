@@ -29,10 +29,12 @@ pub(super) struct TurnReading {
     pub(super) answered_reminder: bool,
 }
 
-/// BLOCKING (a transcript tail read, only when the file changed since the last one).
+/// BLOCKING (disk-only transcript tail read when the file changed since the last one; never asks
+/// OpenCode over HTTP, because `opencode_mirrors.rs` keeps OpenCode mirrors fresh in the
+/// background).
 pub(super) fn read_turn(gate: &mut SessionChatTranscriptGate, session: &Value) -> TurnReading {
     use crate::session_chat::{SessionChatBlock, SessionChatRole, SessionChatTurnLifecycleState};
-    let Some(tail) = gate.tail(session, TURN_TAIL_MESSAGES) else {
+    let Some(tail) = gate.tail_local(session, TURN_TAIL_MESSAGES) else {
         return TurnReading::default();
     };
     let open = tail
@@ -148,7 +150,7 @@ pub(super) fn finished_report_reply_text(
         }
     }
     report.session.as_ref().and_then(|session| {
-        match crate::notification_feed::body::finished_turn_reply(session, reported_ms) {
+        match crate::notification_feed::body::finished_turn_reply_local(session, reported_ms) {
             crate::notification_feed::body::FinishedTurnReply::New(text) => Some(text),
             _ => None,
         }
