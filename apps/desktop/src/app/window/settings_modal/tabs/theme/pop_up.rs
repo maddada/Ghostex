@@ -21,7 +21,7 @@ use super::roles::{
     SliderReads, field_key, fold_rows, hex_of, role_opacity_slider, save_role_opacity, saved_role,
     with_role,
 };
-use super::{ThemeCx, ThemeTab, custom_tint_key};
+use super::{CARD_BORDERS, ThemeCx, ThemeTab, custom_tint_key};
 use ghostex_settings_catalog::theme_roles::{RoleValue, THEME_ROLES_SETTING, format_role_value};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -38,6 +38,9 @@ const NOT_A_LOOK_SETTING: &str = "popUpSeconds";
 const ACCENT_DOTS: [&str; 8] = [
     "#86d3f8", "#7cb8f7", "#d8664f", "#7ecdc5", "#a7c080", "#d8a657", "#d69bb5", "#bd93f9",
 ];
+
+/// Around the pop-up's groups.
+const BODY_PADDING: f32 = 12.0;
 
 /// What the pop-up keeps beside the page's own state.
 pub(super) struct PopUp {
@@ -61,6 +64,9 @@ pub(crate) fn theme_pop_up_view(
             undo: LookUndo::new(raw),
             base: BaseThemes::default(),
         });
+        // A window of its own, without the page list.
+        let window_width = f32::from(window.viewport_size().width);
+        page.start_at_width(window_width - 2.0 * BODY_PADDING - CARD_BORDERS);
         page
     })
 }
@@ -141,8 +147,8 @@ impl ThemeTab {
                     .child(
                         v_flex()
                             .w_full()
-                            .px(px(12.0))
-                            .pt(px(12.0))
+                            .px(px(BODY_PADDING))
+                            .pt(px(BODY_PADDING))
                             .pb(px(16.0))
                             .children(blocks.into_iter().enumerate().map(|(index, block)| {
                                 // The groups of Customize this look are one card: a negative
