@@ -1315,6 +1315,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/listSavedSecrets"
         | "/api/describeSavedSecret"
         | "/api/readSecretProviders"
+        | "/api/readSecretShape"
         | "/api/saveSecretProvider"
         | "/api/removeSecretProvider"
         | "/api/checkSecretReference" => full_local(path),
