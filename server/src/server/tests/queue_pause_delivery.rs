@@ -1489,3 +1489,63 @@ async fn a_pause_on_a_message_about_to_be_typed_takes_it_back() {
     fixture.early_pause("m1", false);
     assert!(fixture.goes_out(&prompt).await);
 }
+
+/// Storing the message fails after the pause that waited for it was taken: its next try still finds
+/// that pause, and the message has no row by its name meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_outlives_a_message_that_could_not_be_stored() {
+    let fixture = QueuePauseFixture::new();
+    fixture.early_pause("m1", true);
+    let db = open_gxserver_database(&fixture.state.paths).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE OF paused ON session_chat_queued_prompts
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    )
+    .unwrap();
+    let message = json!({ "text": "set aside", "sendRequestId": "m1" });
+    assert!(fixture
+        .call("/api/queueSessionChatPrompt", message)
+        .is_err());
+    assert!(fixture.snapshot().queue.is_empty());
+    db.execute_batch("DROP TRIGGER refuse;").unwrap();
+
+    let id = fixture.queue_as("m1", "set aside");
+    assert!(fixture.snapshot().queue[0].paused);
+    assert!(!fixture.goes_out(&id).await);
+
+    // Without a pause before it: one pressed after the failed try waits for the next as well.
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE UPDATE OF paused ON session_chat_queued_prompts
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    )
+    .unwrap();
+    let asked = json!({ "text": "and this", "sendRequestId": "m2", "paused": true });
+    assert!(fixture.call("/api/queueSessionChatPrompt", asked).is_err());
+    db.execute_batch("DROP TRIGGER refuse;").unwrap();
+    fixture.early_pause("m2", true);
+    let next = fixture.queue_as("m2", "and this");
+    assert!(!fixture.goes_out(&next).await);
+}
+
+/// The agent has the message already: the answer is the queue as it stands, which the chat words as
+/// too late, and no refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_that_came_too_late_answers_with_the_queue() {
+    let fixture = QueuePauseFixture::new();
+    let gone = fixture.queue_as("m1", "already out");
+    assert!(fixture.goes_out(&gone).await);
+    let answer = fixture.early_pause("m1", true);
+    assert_eq!(answer["queue"], json!([]));
+    assert!(answer["queueVersion"].is_u64());
+
+    let going = fixture.queue_as("m2", "going out");
+    let db = open_gxserver_database(&fixture.state.paths).unwrap();
+    db.execute(
+        "UPDATE session_chat_queued_prompts SET state = 'sending' WHERE promptId = ?1",
+        [&going],
+    )
+    .unwrap();
+    let answer = fixture.early_pause("m2", true);
+    assert_eq!(answer["queue"][0]["state"], "sending");
+    assert_eq!(answer["queue"][0]["paused"], false);
+}

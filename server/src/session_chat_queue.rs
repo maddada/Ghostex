@@ -757,8 +757,13 @@ pub fn handle_session_chat_queue_endpoint(
                 crate::chat_compactions::cause_param(params),
                 None,
             )?;
-            crate::session_chat_queue_early::stored(&project_id, &session_id, params, &prompt.id)?;
-            if crate::session_chat_queue_early::starts_paused(&project_id, &session_id, params)? {
+            let stored = crate::session_chat_queue_early::stored(
+                &project_id,
+                &session_id,
+                params,
+                &prompt.id,
+            )?;
+            if stored.paused {
                 set_prompt_paused(&transaction, &project_id, &session_id, &prompt.id, true)?;
             }
             let edited_suggestion = suggestions.is_some()
@@ -801,6 +806,7 @@ pub fn handle_session_chat_queue_endpoint(
                 .unwrap_or(&prompt);
             insert_prompt(&mut value, enriched);
             transaction.commit().map_err(sql_error)?;
+            stored.kept();
             drop(suggestions);
             if edited_suggestion {
                 crate::session_needs_you::queued_entry_left(
@@ -830,12 +836,17 @@ pub fn handle_session_chat_queue_endpoint(
                 params,
                 paused,
             )?;
+            // One the agent has, or is getting now, is no error: the queue as it stands says so.
+            let mut waits = false;
             if let Some(prompt_id) = row.as_deref() {
-                set_prompt_paused(&transaction, &project_id, &session_id, prompt_id, paused)?;
+                waits = still_waits(&transaction, prompt_id)?;
+                if waits {
+                    set_prompt_paused(&transaction, &project_id, &session_id, prompt_id, paused)?;
+                }
             }
             let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
             transaction.commit().map_err(sql_error)?;
-            (snapshot_value(&snapshot), row.is_some())
+            (snapshot_value(&snapshot), waits)
         }
         "/api/updateSessionChatQueuedPrompt" => {
             let prompt_id = required_text(params, "promptId")?;
@@ -2619,6 +2630,18 @@ pub(crate) fn is_being_sent(db: &Connection, prompt_id: &str) -> bool {
         |row| row.get(0),
     )
     .unwrap_or(false)
+}
+
+/// Whether the row is still in the queue and not on its way to the agent.
+fn still_waits(db: &Connection, prompt_id: &str) -> Result<bool, DomainStateError> {
+    db.query_row(
+        "SELECT state != 'sending' FROM session_chat_queued_prompts WHERE promptId = ?1",
+        params![prompt_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(|waits| waits.unwrap_or(false))
+    .map_err(sql_error)
 }
 
 /// Whether `(project_id, session_id)` currently has any prompt row in `sending` state.

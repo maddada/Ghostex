@@ -224,7 +224,9 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::PauseQueue
             if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
         {
-            crate::composer::unsend::pause(state, context, string_param(action, "promptId"))
+            let paused = action.param("paused").and_then(Value::as_bool) == Some(true);
+            let row = string_param(action, "promptId");
+            crate::composer::unsend::pause(state, context, row, paused)
         }
         ActionKind::PauseQueue => {
             let prompt_id = string_param(action, "promptId");

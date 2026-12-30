@@ -70,13 +70,14 @@ pub(crate) async fn handle_session_chat_queue_http(
         {
             return crate::session_chat_send::passed_on_response(endpoint_path, request_id, passed);
         }
-        // One queued paused goes nowhere yet, so it starts nothing either.
-        let paused = params.get("paused").and_then(Value::as_bool) == Some(true);
         if let Some((project_id, session_id)) = params
             .get("projectId")
             .and_then(Value::as_str)
             .zip(params.get("sessionId").and_then(Value::as_str))
-            .filter(|_| !paused)
+            // One queued paused goes nowhere yet, so it starts nothing either.
+            .filter(|(project_id, session_id)| {
+                !crate::session_chat_queue_early::will_start_paused(project_id, session_id, &params)
+            })
         {
             crate::session_chat_first_message::before_send(
                 state,

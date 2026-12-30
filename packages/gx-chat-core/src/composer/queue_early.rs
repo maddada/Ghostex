@@ -167,6 +167,30 @@ pub(crate) fn pause_waiting(state: &mut ChatState, name: &str) {
     remember(state, name, Press::Paused(true));
 }
 
+/// Resume or Send now on one that was paused there and has not left yet.
+pub(crate) fn resume_waiting(state: &mut ChatState, name: &str) {
+    if press_on(state, name) == Some(Press::Paused(true)) {
+        forget(state, name);
+    }
+}
+
+/// A message dropped on one gxserver has not answered for. `None` when that is no message of the
+/// user's.
+fn dropped_on(
+    state: &mut ChatState,
+    action: &UserAction,
+    context: &ChatContext,
+) -> Option<Vec<Effect>> {
+    let name = (action.param("targetId")?.as_str()?).strip_prefix(QUEUEING_PROMPT_ID_PREFIX)?;
+    if let Some(id) = row_id(state, name) {
+        let mut moved = action.clone();
+        moved.params.insert("targetId".to_string(), json!(id));
+        return Some(crate::composer::actions::handle(state, &moved, context));
+    }
+    // Its place is not known yet, so nothing moves.
+    submission(state, name).map(|_| Vec::new())
+}
+
 /// A press on the row of a message gxserver has not answered for. `None` when the row is no message
 /// of the user's.
 pub(crate) fn press(
@@ -174,9 +198,12 @@ pub(crate) fn press(
     action: &UserAction,
     context: &ChatContext,
 ) -> Option<Vec<Effect>> {
-    let name = (action.param("promptId")?.as_str()?)
-        .strip_prefix(QUEUEING_PROMPT_ID_PREFIX)?
-        .to_string();
+    let Some(name) = (action.param("promptId")?.as_str()?)
+        .strip_prefix(QUEUEING_PROMPT_ID_PREFIX)
+        .map(str::to_string)
+    else {
+        return dropped_on(state, action, context);
+    };
     let Some(message) = submission(state, &name) else {
         // gxserver answered between the frame the user pressed on and now.
         let id = row_id(state, &name)?;

@@ -533,7 +533,7 @@ impl NativeChatView {
                         style.border_color(gpui::transparent_black())
                     }
                 })
-                .when(can_drag, |this| {
+                .when(can_drag && !arriving, |this| {
                     this.on_drop(cx.listener(move |this, drag: &QueuedPromptDrag, _, cx| {
                         if drag.session == source_session {
                             this.invoke(

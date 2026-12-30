@@ -55,34 +55,66 @@ fn key_of(
     )
 }
 
-/// Whether the message these queue params store starts paused: the call says so, or a pause that
-/// overtook it does, which is the newer one. Call it, and [`stored`], in the transaction that stores
-/// the row, so a pause either finds the row or is found here.
-pub(crate) fn starts_paused(
-    project_id: &str,
-    session_id: &str,
-    params: &Map<String, Value>,
-) -> Result<bool, DomainStateError> {
-    let asked = params.get("paused").and_then(Value::as_bool) == Some(true);
-    let Some(key) = key_of(project_id, session_id, params)? else {
-        return Ok(asked);
-    };
-    let mut early = early();
-    let wish = early.wishes.iter().position(|(own, ..)| *own == key);
-    Ok(wish.map_or(asked, |at| early.wishes.remove(at).1))
+/// What a message became here, undone unless its row is kept ([`Stored::kept`]): with the row rolled
+/// back, a pause that waits for the message waits for its next try, and nothing is named after a row
+/// that is not there.
+#[must_use]
+pub(crate) struct Stored {
+    /// Whether the message starts paused: its call says so, or a pause that overtook it does, which
+    /// is the newer one.
+    pub(crate) paused: bool,
+    prompt_id: String,
+    wish: Option<(SendRequestKey, bool, Instant)>,
+    kept: bool,
 }
 
-/// Names the row the message became.
+impl Stored {
+    /// The row is committed.
+    pub(crate) fn kept(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Stored {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let mut early = early();
+        early.names.remove(&self.prompt_id);
+        early.rows.retain(|row| *row != self.prompt_id);
+        if let Some(wish) = self.wish.take() {
+            if early.wishes.iter().all(|(own, ..)| *own != wish.0) {
+                early.wishes.push(wish);
+            }
+        }
+    }
+}
+
+/// Names the row the message of these queue params became, and takes the pause that waited for it.
+/// Call it in the transaction that stores the row, so a pause either finds the row or is found here,
+/// and hold the answer until that transaction is committed.
 pub(crate) fn stored(
     project_id: &str,
     session_id: &str,
     params: &Map<String, Value>,
     prompt_id: &str,
-) -> Result<(), DomainStateError> {
+) -> Result<Stored, DomainStateError> {
+    let mut stored = Stored {
+        paused: params.get("paused").and_then(Value::as_bool) == Some(true),
+        prompt_id: prompt_id.to_string(),
+        wish: None,
+        kept: false,
+    };
     let Some(key) = key_of(project_id, session_id, params)? else {
-        return Ok(());
+        return Ok(stored);
     };
     let mut early = early();
+    if let Some(at) = early.wishes.iter().position(|(own, ..)| *own == key) {
+        let wish = early.wishes.remove(at);
+        stored.paused = wish.1;
+        stored.wish = Some(wish);
+    }
     early.names.insert(prompt_id.to_string(), key);
     early.rows.push_back(prompt_id.to_string());
     while early.rows.len() > NAMES {
@@ -90,7 +122,21 @@ pub(crate) fn stored(
             early.names.remove(&oldest);
         }
     }
-    Ok(())
+    Ok(stored)
+}
+
+/// Whether the message of these queue params will start paused, before it is stored.
+pub(crate) fn will_start_paused(
+    project_id: &str,
+    session_id: &str,
+    params: &Map<String, Value>,
+) -> bool {
+    let wish = (key_of(project_id, session_id, params).ok().flatten()).and_then(|key| {
+        let early = early();
+        let wish = early.wishes.iter().find(|(own, ..)| *own == key);
+        wish.map(|(_, paused, _)| *paused)
+    });
+    wish.unwrap_or_else(|| params.get("paused").and_then(Value::as_bool) == Some(true))
 }
 
 /// The name row `prompt_id` was queued under, for the chat that drew it before it had a row.

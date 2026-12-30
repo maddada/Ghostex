@@ -340,3 +340,62 @@ fn paused_while_it_can_be_unsent_it_leaves_paused() {
     assert!(call.get("heldAs").is_none(), "its copy was dropped");
     assert_eq!(host.new_row().paused.value(), Some(&true));
 }
+
+/// A message that waits for its picture, paused meanwhile.
+fn paused_with_its_picture_on_its_way() -> Host {
+    let mut host = Host::new(Vec::new());
+    host.act(json!({ "type": "attachmentsStarted", "id": "p1" }));
+    host.act(
+        json!({ "type": "queue", "text": "note", "sendRequestId": "m1", "unsendMs": 5000,
+        "draftVersion": { "draftId": "d1", "revision": 1 } }),
+    );
+    host.press("pauseQueue", json!({ "paused": true }));
+    let row = host.new_row();
+    assert!(row.id.starts_with("unsending:"), "it waits for the picture");
+    assert_eq!(row.paused.value(), Some(&true));
+    host
+}
+
+fn picture_lands(host: &mut Host) {
+    host.act(json!({ "type": "attachmentsFinished", "id": "p1", "paths": ["/tmp/p.png"] }));
+}
+
+#[test]
+fn a_pause_holds_until_the_picture_is_in() {
+    let mut host = paused_with_its_picture_on_its_way();
+    // The phone goes to the background: that is no press on the message.
+    host.act(json!({ "type": "sendWaitingNow", "appLeft": true }));
+    picture_lands(&mut host);
+    assert_eq!(host.call(QUEUE).expect("it leaves")["paused"], true);
+}
+
+#[test]
+fn resumed_before_its_picture_is_in_it_waits_its_turn() {
+    let mut host = paused_with_its_picture_on_its_way();
+    host.press("pauseQueue", json!({ "paused": false }));
+    assert_ne!(host.new_row().paused.value(), Some(&true));
+    picture_lands(&mut host);
+    assert!(host.call(QUEUE).expect("it leaves").get("paused").is_none());
+}
+
+#[test]
+fn send_now_ends_its_pause_before_the_picture_is_in() {
+    let mut host = paused_with_its_picture_on_its_way();
+    host.press("sendQueue", json!({}));
+    picture_lands(&mut host);
+    assert!(host.call(QUEUE).expect("it leaves").get("paused").is_none());
+}
+
+/// Its place is not known until gxserver has answered, so nothing moves and nothing is remembered.
+#[test]
+fn a_message_dropped_on_one_that_is_on_its_way_stays() {
+    let mut host = Host::new(vec![row("a", "next", false), row("b", "then", false)]);
+    host.queue("note");
+    let target = host.new_row().id;
+    assert!(target.starts_with("queueing:"));
+    let calls = host.out.len();
+    host.act(json!({ "type": "moveQueue", "promptId": "a", "targetId": target }));
+    assert_eq!(host.out.len(), calls);
+    let presses = &host.core.state_mut().extras.panels.queueing_presses;
+    assert!(presses.is_empty());
+}
