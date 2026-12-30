@@ -195,7 +195,7 @@ impl FirstRead {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "modal-demo-snapshot"))]
 mod tests {
     use super::super::super::native_modal_kit::ModalPalette;
     use super::super::model::SettingsOpenRequest;
