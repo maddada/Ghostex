@@ -1,0 +1,123 @@
+name: W1550 Windows build (throwaway)
+# Never merged: compiles the x64 Windows programs of feat/w1550-downgrade for its tries in winvm.
+# Two machines, no secrets, reads the build caches and saves none, signs, packages and publishes nothing.
+# The steps are those of release-gpui-windows.yml up to the end of its two compile phases.
+on:
+  push:
+    branches: [test/w1550-windows-build]
+permissions:
+  contents: read
+concurrency:
+  group: w1550-windows-build
+  cancel-in-progress: true
+jobs:
+  build:
+    name: ${{ matrix.phase }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phase: compile-app
+            registry: cargo-reg-windows-x64-
+          - phase: compile-runtime
+            registry: cargo-reg-windows-x64-runtime-
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      VERSION: 15.1.0
+      CARGO_INCREMENTAL: '0'
+      GHOSTEX_RELEASE_SKIP_VSCODE_SOURCE: '1'
+      GHOSTEX_FIRST_USE_PARTS_SEAL: '1'
+      GHOSTEX_FIRST_USE_PARTS_OPTIONAL: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: Restore code-server source identity input
+        run: git submodule update --init --depth=1 -- .dependencies/code-server
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .dependencies/code-server/.node-version
+          package-manager-cache: false
+      - name: Cache keys
+        id: cache_keys
+        shell: bash
+        run: |
+          {
+            printf 'cef=%s-%s\n' "$(git rev-parse HEAD:.dependencies/cef-rs)" "$(git rev-parse --short=12 HEAD:apps/desktop/cef-distribution.json)"
+            printf 'zig=%s\n' "$(git rev-parse HEAD:.dependencies/ghostty)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ matrix.registry }}none
+          restore-keys: ${{ matrix.registry }}
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/kache
+          key: kache-windows-x64-1-none
+          restore-keys: kache-windows-x64-1-
+      - uses: kunobi-ninja/kache-action@ad7317540dcdd71c904f7a60a87b620a0c0e67ed
+        with:
+          version: v2.0.0
+          cache-dir: ${{ runner.temp }}/kache
+          github-cache: 'false'
+          max-size: 1536MiB
+          pr-comment: 'false'
+      - uses: actions/cache/restore@v6
+        if: ${{ matrix.phase == 'compile-app' }}
+        with:
+          path: apps/desktop/build/cef-cache
+          key: cef-windows-x64-${{ steps.cache_keys.outputs.cef }}
+      - uses: actions/cache/restore@v6
+        if: ${{ matrix.phase == 'compile-app' }}
+        with:
+          path: build/zig-global-cache
+          key: zig-windows-x64-${{ steps.cache_keys.outputs.zig }}
+          restore-keys: zig-windows-x64-
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/zig-0.17.1-x64
+          key: zig-toolchain-windows-x64-${{ hashFiles('tooling/release-gpui/prepare-zig.ps1') }}
+      - name: Install pinned Zig
+        shell: pwsh
+        run: tooling/release-gpui/prepare-zig.ps1 -Arch x64
+      - name: Install JavaScript dependencies
+        shell: bash
+        run: tooling/release-gpui/retry.sh 3 5 -- bun install --frozen-lockfile
+      - name: Compile
+        shell: pwsh
+        env:
+          # The run's own token, which can only read (permissions above): as in the release, for GitHub's download limit.
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          GHOSTEX_WINDOWS_REQUIRE_WSL_RUNTIME: '0'
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '2400'
+        run: |
+          & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows-build-watchdog.ps1') -Phase '${{ matrix.phase }}' -Version $env:VERSION -Arch x64
+      - name: The programs and what they were built from
+        shell: bash
+        run: |
+          mkdir out
+          git rev-parse HEAD > out/COMMIT-${{ matrix.phase }}
+          if [[ '${{ matrix.phase }}' == compile-app ]]; then
+            find apps/desktop/target -path '*release/ghostex-gpui*.exe' -not -path '*/deps/*' -exec cp -v {} out/ \;
+            [[ -s out/ghostex-gpui.exe && -s out/ghostex-gpui-cef-bootstrap.exe && -s out/ghostex-gpui-cef-helper.exe ]]
+            cp -r apps/desktop/dist out/dist
+          else
+            cp -v server/target/release/gxserver.exe server/target/release/ghostex.exe .dependencies/wmx/target/release/wmx.exe apps/tray-helper/target/release/ghostex-tray.exe out/
+          fi
+          ls -la out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: w1550-windows-${{ matrix.phase }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
