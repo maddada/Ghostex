@@ -13,7 +13,7 @@ USAGE
                               [--json]
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
-  ghostex coordinator list [--project-id <id>] [--all] [--json]
+  ghostex coordinator list [--project-id <id>] [--all] [--computer <name>] [--json]
   ghostex coordinator inbox [--coordinator <ref>] [--json]
   ghostex coordinator status [--coordinator <ref> | --project-id <id> [--computer <name>]] [--all-threads] [--full] [--json]
   ghostex coordinator status threads [--sleeping | --all] | thread <ref> | memory | usage

@@ -812,11 +812,12 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let app = self.app.upgrade()?;
-        let (what, title, can) = {
+        let (what, title, can, clock) = {
             let app = app.read(cx);
             let (held, can) = app.gx_store.inbox.held()?;
             let (what, title) = held.words.split_once('\n').unwrap_or((&held.words, ""));
-            (what.to_string(), title.to_string(), can)
+            let clock = app.gx_store.inbox.undo_clock(held.id());
+            (what.to_string(), title.to_string(), can, clock)
         };
         let undo = can.then(|| {
             let press = cx.listener(|this, _: &(), _, cx| {
@@ -824,6 +825,7 @@ impl InboxPage {
             });
             StandingUndo {
                 key: None,
+                clock,
                 press: Box::new(move |window, cx| press(&(), window, cx)),
             }
         });

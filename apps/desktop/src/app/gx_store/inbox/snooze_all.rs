@@ -125,6 +125,7 @@ impl GhostexGpuiApp {
             answers: Vec::new(),
             words,
             until: Instant::now(),
+            wait: Default::default(),
             reply: None,
             way_back: Some("restoresClosed"),
         });

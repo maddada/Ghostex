@@ -1406,6 +1406,26 @@ pub(crate) fn settle_answer(
 }
 
 fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
+    // The coordinator's chat keeps a card for it. Without it the answer still went through.
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let (project_id, session_id) = &answer.coordinator;
+        let noted = crate::inbox_deliveries::note_approval(
+            &db,
+            (project_id, session_id),
+            &super::WorkThread {
+                server_id: answer.server_id.clone().unwrap_or_default(),
+                project_id: answer.thread.0.clone(),
+                session_id: answer.thread.1.clone(),
+            },
+            &answer.key,
+            &answer.question,
+            &answer.label,
+            now_ms(),
+        );
+        if noted.is_ok() {
+            crate::server::republish_session_chat(state, project_id, session_id);
+        }
+    }
     // A thread on another computer: that computer wrote its audit line when it applied the answer.
     if answer.server_id.is_some() {
         return;

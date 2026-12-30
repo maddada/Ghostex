@@ -373,7 +373,7 @@ fn authorize_caller(
                 crate::coordinators::read_coordinator(db, &target.0, &target.1)?.is_some();
             if is_coordinator || is_chief {
                 return Err(forbidden(
-                    "A session cannot change the standing role of a coordinator or Chief of Staff.",
+                    "A session cannot change the standing role of a coordinator or Ghostex AI.",
                 ));
             }
             let leads_target = crate::agents::lead_links::read_lead_link(db, &target.0, &target.1)?
@@ -398,7 +398,7 @@ fn authorize_caller(
                     crate::coordinators::read_coordinator(db, &target.0, &target.1)?.is_some();
                 if is_coordinator || is_chief {
                     return Err(forbidden(
-                        "Another computer cannot change the standing role of a coordinator or Chief of Staff.",
+                        "Another computer cannot change the standing role of a coordinator or Ghostex AI.",
                     ));
                 }
             }

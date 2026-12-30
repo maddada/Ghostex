@@ -97,8 +97,9 @@ pub(crate) async fn handle_import_coordinator_work_http(
     if !is_owner && !is_peer && !is_head && caller_session.is_none() {
         return fail(DomainStateError {
             code: "forbidden",
-            message: "Only you, Ghostex AI (Chief), or the receiving coordinator can run coordinator import."
-                .to_string(),
+            message:
+                "Only you, Ghostex AI, or the receiving coordinator can run coordinator import."
+                    .to_string(),
         });
     }
     let run_state = state.clone();

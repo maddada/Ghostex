@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Ghostex** > **What's New**. Classic, Air and Web show a blue button in the top bar instead.
+- **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Updates**, a new menu that also has **Check for Updates** and **Update Settings**. Classic and Bots mode show a blue button in the top bar instead.
 - **See what's new before you update.** The Update button now shows the same pictures and summary of the coming version, starting with the next update.
 - **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the five versions before. Your data is copied first, and your chats and projects stay.
 - **Let every chat of a project start leads.** Turn on **Enable leads for this project** in Settings > Projects, on the project's page under Power User Flags. You no longer have to ask for it in each chat. It is off at first, because leads use far more tokens than coordinators, and only you can turn it on ([#1697](https://github.com/maddada/Ghostex/issues/1697)).
@@ -18,9 +18,11 @@
 - **Live pages are made of ready-made parts.** Agents put a page together from galleries, videos, graphs, mockups, choices and more, so pages look the same everywhere, fit the phone, and come sooner. When a part gets better, the pages already made with it get better too.
 - **Live pages are written for you, not for the code.** Agents say what changes for you and what a choice costs. Details that only some want are folded, also inside a question.
 - **A gallery on Live pages.** Swipe through many pictures, or drag them with the mouse, with small ones below. The pictures stay on the computer that has them and come as you swipe, so a big gallery uses little mobile data; a page you keep online takes them along.
+- **Send stands in the bottom right corner of every Live page.** One button, in the same place in the page's window, beside the chat, in a browser and in Catch up. Its arrow opens Ask for changes and Write notes, whose words go into Anything else? at the end of the page. The page keeps free room under its last line, so the button covers nothing there. On the phone, both are behind the ••• beside Send.
 - **Wide mockups open in real size.** Scroll them sideways, on the phone too, or press the round button above it to see the whole thing at once.
 - **Expanded rail icons close right after you leave the rail.** They stay open while your pointer is on the rail or its overflow column, while you drag an icon, or while a rail menu or attached panel is open, and fold away right after instead of lingering for 8 seconds ([#3458](https://github.com/maddada/Ghostex/pull/3458)).
 - **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
+- **Unsend is on for everyone.** Your message waits 5 seconds before the agent gets it, so you can take it back. After three messages that waited, a small card at the bottom of the sidebar asks once whether to keep it. If you switched Unsend off yourself, it stays off.
 
 ### 🌊 Ghostex Flow
 
@@ -35,13 +37,16 @@
 
 ### 🩹 Fixes
 
+- **The first OpenCode chat after starting Ghostex works on free models.** Its session ID now matches OpenCode's numbering instead of being rejected as over the free limit, thanks to @kamekichimame ([#3521](https://github.com/maddada/Ghostex/issues/3521)).
 - **Words kept aside while tapping answers stay paused when a chat or coordinator moves.** What you paused or set aside no longer sends itself after the move, and ordinary queued messages whose pictures are missing still keep their words. Both computers need this version.
 - **A message right before a move isn't lost.** When a chat moves to another computer while its agent works, a message the agent hadn't confirmed yet comes along. If Ghostex can't tell, it says "Maybe not received", and you send it again or remove it.
 - **Active projects lists only the projects you work on.** Folders that agents work in, Ghostex's own folders and projects without a chat to open no longer show up there, on the computer and on the phone. A folder like that comes back once you send a message from Ghostex's chat in it.
 - **The Mac's local network question says what Ghostex needs it for:** to connect your phone and your other computers, and to open pages on your network.
 - **A Mac that may not use the local network says so.** When Ghostex can't reach another computer at home, it now names the setting to check, System Settings > Privacy & Security > Local Network, instead of Tailscale or a VPN.
 - **Dropping files into Ghostex works on KDE Plasma.** Files dragged from Dolphin or other file managers now drop onto the chat box and sidebar rows instead of doing nothing ([#3073](https://github.com/maddada/Ghostex/issues/3073)).
+- **The SSH reuse message says you can turn the switch off.** When a computer can't connect because **Reuse an existing SSH connection** is on without ControlPath and ControlMaster in your SSH config, the message now says where to turn it off (Settings > Devices, open the computer, then Power User Flags), thanks to @mochadwi for reporting it ([#3514](https://github.com/maddada/Ghostex/issues/3514)).
 - **Automate fits a narrow pane.** The tabs get a line of their own, so Refresh and + Automation no longer cover Reminders. Where the list and the details don't fit side by side, click a row to open its details and go back with the arrow.
+- **Esc takes a waiting message back after a click in the chat too.** It only worked while you were in the chat box.
 
 ## 15.0.2 - 2026-12-29
 

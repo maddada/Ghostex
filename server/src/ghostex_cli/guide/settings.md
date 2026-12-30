@@ -423,7 +423,7 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **Up to date** `updatesUpToDate` (Settings UI row without a settings key; use `ghostex settings open`): Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.
 ### This version
 
-- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.
+- **What's New** `updatesWhatsNew` (Settings UI row without a settings key; use `ghostex settings open`): Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.
 - **Downgrade** `updatesDowngrade` (Settings UI row without a settings key; use `ghostex settings open`): Goes back to one of the five versions before this one when something isn't working right. You say what is broken first, which becomes a public issue on GitHub, then pick the version; Ghostex copies your data, installs it and restarts by itself. Chats and projects stay.
 ### Release notes
 
@@ -483,10 +483,10 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **compactBeforeSendingChoice** `compactBeforeSendingChoice` (text, default send) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendAsked** `chatUnsendAsked` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatUnsendStartedOff** `chatUnsendStartedOff` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
+- **chatUnsendWaits** `chatUnsendWaits` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageKeepOpen** `chatPageKeepOpen` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **chatPageZoomLevel** `chatPageZoomLevel` (number default 0) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **coordinatorChecksByProject** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`): App-managed state saved with the settings; not a user preference.
-- **coordinatorBoardCollapsedColumns** `coordinatorBoardCollapsedColumns` (text, default done) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **customSidebarTitlebarLightBackgroundColor** `customSidebarTitlebarLightBackgroundColor` (text, default #f4f4f5) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowOpensWindows** `flowOpensWindows` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
 - **flowWayBackShown** `flowWayBackShown` (boolean, default false) [not agent-writable]: App-managed state saved with the settings; not a user preference.
@@ -564,7 +564,6 @@ To leave the chat box with the keyboard, press Shift+Tab on a line without an in
 - **Close finished workers** `closeFinishedWorkers` (boolean, default true): A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history.
 - **Customize coordinator** `orchestratorPlaybook` (Settings UI row without a settings key; use `ghostex settings open`): Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files.
 - **How coordinators work** `coordinatorFlowPage` (Settings UI row without a settings key; use `ghostex settings open`): A short page on what a coordinator does for you, in your browser.
-- **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 ## Agent Permissions (tab `permissions`)
 
 ### How much agents may do

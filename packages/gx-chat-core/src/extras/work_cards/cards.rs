@@ -11,6 +11,9 @@ fn merged_turn(state: &ChatState, turns: &[Turn]) -> Option<usize> {
     shows.then(|| turns.len().checked_sub(1)).flatten()
 }
 
+/// The card of an item its turn finished; a quiet line counts it apart (`quiet_view.rs`).
+const FINISHED_LEAD: &str = "Work item finished";
+
 /// What one turn changed, for its quiet line (`project`).
 #[derive(Default)]
 struct TurnLine {
@@ -286,6 +289,12 @@ pub fn project_with(
             let mut line = base(format!("work-turn:{}", turn.id), "moving", summary.at);
             line["lead"] = json!(lead);
             line["title"] = json!("");
+            line["items"] = json!(titles.len());
+            line["finishedItems"] = json!(summary
+                .changes
+                .iter()
+                .filter(|change| change.lead == FINISHED_LEAD)
+                .count());
             line["detail"] = json!(titles.join(" \u{b7} "));
             line["foldText"] = json!(format!("{lead}: {}", titles.join(" \u{b7} ")));
             line["foldOutcome"] = json!("");
@@ -306,6 +315,8 @@ pub fn project_with(
                 change.at.max(turn.start_ms),
             );
             line["lead"] = json!(change.lead);
+            line["items"] = json!(1);
+            line["finishedItems"] = json!(usize::from(change.lead == FINISHED_LEAD));
             line["title"] = json!(change.title);
             line["detail"] = json!(change.detail);
             line["status"] = json!(change.status);
@@ -313,7 +324,7 @@ pub fn project_with(
             // keep it when the item's live status moved on from the lead.
             let lead_repeats_status = matches!(
                 (change.lead.as_str(), change.status.as_str()),
-                ("Work item finished", "finished")
+                (FINISHED_LEAD, "finished")
                     | ("Work item dropped", "dropped")
                     | ("Work item needs you", "needs")
                     | ("Work item now waiting", "waiting")

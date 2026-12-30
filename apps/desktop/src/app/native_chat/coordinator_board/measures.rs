@@ -9,27 +9,11 @@ pub(crate) const BOARD_WIDTH: f32 = 380.0;
 pub(in crate::app::native_chat) const BOARD_TRIGGER: &str = "chat-pill-board";
 pub(in crate::app::native_chat) const BOARD_MENU: &str =
     ghostex_gx_chat_core::extras::coordinator_board::BOARD_PILL;
-/// The columns overlay's menu-toggle key and pill-menu id.
-pub(in crate::app::native_chat) const BOARD_COLUMNS_TRIGGER: &str = "chat-board-columns";
-pub(in crate::app::native_chat) const BOARD_COLUMNS_MENU: &str = "boardColumns";
-/// The setting that says which view the pill opens, and its two values.
-pub(super) const VIEW_SETTING: &str = "coordinatorBoardView";
-pub(super) const LIST_VIEW: &str = "list";
-pub(in crate::app::native_chat) const COLUMNS_VIEW: &str = "columns";
-/// A collapsed column's strip in the columns view, unscaled.
-pub(super) const STRIP_WIDTH: f32 = 36.0;
-/// The overlay's distance from the chat's edges, and a column's least width, unscaled.
-pub(super) const OVERLAY_MARGIN: f32 = 16.0;
-pub(super) const COLUMN_MIN_WIDTH: f32 = 240.0;
-/// The setting that lists the columns collapsed to their strip (group ids, comma-separated).
-pub(super) const COLLAPSED_SETTING: &str = "coordinatorBoardCollapsedColumns";
-
-/// Where a header is drawn: the docked column, the floating card, or the columns overlay.
+/// Where a header is drawn: the docked column or the floating card.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum BoardPlace {
     Docked,
     Floating,
-    Columns,
 }
 
 /// Fixed heights (unscaled), so the floating card knows its size before it opens. Every card has

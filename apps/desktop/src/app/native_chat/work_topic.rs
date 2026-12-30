@@ -64,8 +64,8 @@ pub(super) fn topics_shown() -> bool {
 
 impl NativeChatView {
     /// The Work panel's top: "Add a topic" (a button) at the left, or the "Topic" heading with its
-    /// words (or the field rewriting them) under it, and `trailing` (the ×, and List View in the
-    /// columns) at the right end. `None` when there is neither a Topic nor anything at the right.
+    /// words (or the field rewriting them) under it, and `trailing` (the Inbox's buttons
+    /// and the ×) at the right end. `None` when there is neither a Topic nor anything at the right.
     /// Without a Topic, `label` stands at the left (the docked panel's Inbox).
     ///
     /// CDXC:Coordinators 2026-12-07 DECISION:
@@ -225,7 +225,7 @@ impl NativeChatView {
         )
     }
 
-    /// The × at a side panel's top right (the Work panel, the columns, Session details): a ghost
+    /// The × at a side panel's top right (the Work panel, Session details): a ghost
     /// icon button that runs `close`.
     pub(super) fn panel_close_button(
         &self,
@@ -382,23 +382,19 @@ impl NativeChatView {
         }
     }
 
-    /// The Work panel is shown, or its floating card or columns were dismissed by the press now
+    /// The Work panel is shown, or its floating card was dismissed by the press now
     /// landing on the header's Work button: that press closes it, so Session details stays.
     pub(crate) fn work_panel_shown_or_closing(&self) -> bool {
         self.work_panel_shown()
             || self
                 .menu_toggle
                 .just_dismissed(super::coordinator_board::BOARD_TRIGGER)
-            || self
-                .menu_toggle
-                .just_dismissed(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
     }
 
-    /// The Work panel is on screen: docked, floating, or as columns.
+    /// The Work panel is on screen, docked or floating.
     pub(crate) fn work_panel_shown(&self) -> bool {
         self.coordinator_board_docked()
             || self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER)
-            || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
             || (self.board.open && self.work_panel_available())
     }
 
@@ -440,7 +436,7 @@ impl NativeChatView {
             .cell(super::coordinator_board::BOARD_MENU)
             .set(anchor);
         let p = ChatAppearance::current(&self.snapshot);
-        if self.board_view() == super::coordinator_board::COLUMNS_VIEW || self.board_fits(&p) {
+        if self.board_fits(&p) {
             self.toggle_coordinator_board(anchor, window, cx);
             return;
         }
@@ -542,9 +538,7 @@ impl NativeChatView {
             self.board.open = false;
             cx.notify();
         }
-        if self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER)
-            || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)
-        {
+        if self.chat_menu_is_open(super::coordinator_board::BOARD_TRIGGER) {
             self.close_pill_menu(cx);
         }
     }

@@ -35,6 +35,10 @@ impl NativeChatView {
             return;
         }
         self.pane_focused = focused;
+        if !focused {
+            // Its button may come up over another chat, which this one never hears of.
+            self.queue_drag.let_go();
+        }
         if let Some(runtime) = self.runtime.as_ref() {
             runtime.set_focused(focused);
         }

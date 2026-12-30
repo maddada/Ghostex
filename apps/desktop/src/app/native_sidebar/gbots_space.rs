@@ -109,13 +109,27 @@ pub(crate) fn gbot_face(look: &GbotLook, size: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The bot's main chat: the one gxserver marks main, else (an older computer) its first row.
+/// The bot's main chat: the one gxserver marks main, else the oldest the user opened, as gxserver
+/// picks it (server/src/gbots/look.rs `main_chat`). Never one Ghostex AI, a routine or another bot
+/// opened: with only those the bot has none, and its row opens one (`openMain`).
 pub(crate) fn main_session(group: &NativeSidebarGroup) -> Option<&Arc<NativeSidebarSession>> {
     group
         .sessions
         .iter()
         .find(|session| session.details.get("gbotsMain") == Some(&Value::Bool(true)))
-        .or_else(|| group.sessions.first())
+        .or_else(|| {
+            let opened = |session: &NativeSidebarSession| {
+                session
+                    .details
+                    .get("gbotsUserOpenedMs")
+                    .and_then(Value::as_i64)
+            };
+            group
+                .sessions
+                .iter()
+                .filter(|session| opened(session).is_some())
+                .min_by_key(|session| opened(session))
+        })
 }
 
 /// What the row shows under the name: the main chat's last reply, else the newest of any chat's,

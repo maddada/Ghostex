@@ -1,8 +1,7 @@
-// A Live page in the Inbox's Catch up: Catch up draws the page's Ask for changes, Submit and count
-// in its own two rows (page_bar.rs). The page's kit (server/src/visual_pages/kit/send_bar.js) keeps
-// the real buttons and hands over what they say, as JSON, whenever it changes. `sends`: there is a
-// place for the two buttons too, which the page floats itself in an older server's kit. Every new
-// document starts without a bar.
+// A Live page in the Inbox's Catch up: Catch up draws the page's count in its top row (page_bar.rs).
+// The page's kit (server/src/visual_pages/kit/send_bar.js) keeps the real one and hands over what it
+// says, as JSON, whenever it changes. Send stays in the page's own corner. Every new document starts
+// without a bar.
 //
 // The page's window has the pointer to itself, so the page also says when it comes to the top edge,
 // where Full page shows the top row (full_page.rs), and when it has drawn itself at a new size, which
@@ -16,7 +15,7 @@
   };
   post({ type: 'sendBar', state: null });
   Object.defineProperty(window, '__ghostexHostBar', {
-    value: Object.assign((state) => post({ type: 'sendBar', state: JSON.parse(state) }), { sends: true }),
+    value: (state) => post({ type: 'sendBar', state: JSON.parse(state) }),
   });
   let sized = 0;
   addEventListener('resize', () => {

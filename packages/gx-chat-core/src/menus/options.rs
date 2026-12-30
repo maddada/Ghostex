@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use ghostex_gx_protocol::agent_presets::{NEON_HUB_AGENT_ID, NEON_HUB_ICON};
 
+use crate::menus::account_bar::{account_bar, AccountBar};
 use crate::menus::accounts_data::AccountsState;
 use crate::menus::option_catalog::{
     session_option_catalog, OptionDescriptor, OptionDispatch, SessionOptionCatalog,
@@ -68,6 +69,10 @@ pub struct OptionLabels {
     /// (`option_pills::account_sign_in_note`), and the account mark draws amber.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_sign_in_note: Option<String>,
+    /// The logo's room before the model pill and, on it, the account button, which then carries
+    /// the mark and the sign-in line instead of the pill (`menus/account_bar.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_bar: Option<AccountBar>,
     pub options_title: String,
     pub options_tooltip: String,
     pub show_model: bool,
@@ -162,7 +167,7 @@ pub(crate) fn is_orchestrator(state: &ChatState) -> bool {
 }
 
 /// `computeNativeChatOptions`.
-pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) -> NativeChatOptions {
+pub fn compute_native_chat_options(state: &ChatState, context: &ChatContext) -> NativeChatOptions {
     let menus = &state.menus;
     let agent = state.session.agent.as_deref();
     let catalog = session_option_catalog(&menus.model_catalog, agent);
@@ -311,6 +316,18 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
                 }),
             state.core.hide_account_emails,
         ),
+        account_bar: crate::menus::controls::account_family(state).map(|_| {
+            // A button only where the Switch Account panel opens.
+            let button = crate::menus::controls::account_providers(state)
+                .panel
+                .is_some();
+            account_bar(
+                accounts.as_ref(),
+                button,
+                state.core.hide_account_emails,
+                context.now_millis(),
+            )
+        }),
         options_title: options_title(&sections, pill_values.fast, pill_values.plan, ""),
         options_tooltip: options_title(
             &sections,

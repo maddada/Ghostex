@@ -949,6 +949,7 @@ fn machine_status_panel(
         v_flex()
             .id("remote-machine-status-panel")
             .w_full()
+            .min_w_0()
             .gap(px(2.0))
             .p(px(12.0))
             .rounded(px(MODAL_RADIUS_CONTROL))
@@ -970,6 +971,7 @@ fn machine_status_panel(
             )
             .children(reason.map(|reason| {
                 div()
+                    .min_w_0()
                     .pl(px(15.0))
                     .text_size(px(13.0))
                     .line_height(px(19.0))

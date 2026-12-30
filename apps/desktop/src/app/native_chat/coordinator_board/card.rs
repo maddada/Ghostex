@@ -94,7 +94,7 @@ impl NativeChatView {
         .into_any_element()
     }
 
-    /// One line of work as a card, the same in the list and the columns. Closed, it is two lines:
+    /// One line of work as a card, the same docked and floating. Closed, it is two lines:
     /// its title (with the agent button that opens its thread, and Restore under Removed), then the
     /// work's chips (the user's tag first, then PR, issue, Linear ticket, branch, release) and how
     /// long ago it moved, which gives way to a ⋯ menu button while the card is hovered. Open, it
@@ -115,7 +115,7 @@ impl NativeChatView {
     /// card's Mention button and the menu's Mention in chat put it in the chat box (Q1451); the menu
     /// opens on a right-click and from the ⋯ that takes the age's place on hover (Q1454); a card
     /// changes group only by a drag ("we should move with drag drop not picking option in 'move'
-    /// menu"), the same in the list and the columns (Q1457). Every closed card keeps its two lines;
+    /// menu"), the same docked and floating (Q1457). Every closed card keeps its two lines;
     /// only the open one grows. Supersedes the 2026-11-05 click that put the card in the chat box.
     pub(super) fn board_card(
         &self,

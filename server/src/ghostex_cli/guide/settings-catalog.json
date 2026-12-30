@@ -10588,7 +10588,7 @@
     {
       "key": "updatesWhatsNew",
       "title": "What's New",
-      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic, Air and Web show a blue What's New button instead.",
+      "subtitle": "Opens what this version of Ghostex brought, on this computer: pictures, a short summary and the full changelog, with arrows to the versions before it. After an update the same window opens by itself once in Flow; Classic and Bots mode show a blue What's New button instead.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "thisVersion",
@@ -11274,6 +11274,18 @@
       "agentWritable": false
     },
     {
+      "key": "chatUnsendWaits",
+      "title": "chatUnsendWaits",
+      "subtitle": "App-managed state saved with the settings; not a user preference.",
+      "tab": "about",
+      "tabTitle": "About",
+      "section": "internalState",
+      "sectionTitle": "Internal state (not user settings)",
+      "type": "number",
+      "default": 0,
+      "agentWritable": false
+    },
+    {
       "key": "chatPageKeepOpen",
       "title": "chatPageKeepOpen",
       "subtitle": "App-managed state saved with the settings; not a user preference.",
@@ -11307,18 +11319,6 @@
       "sectionTitle": "Internal state (not user settings)",
       "type": "json",
       "default": {},
-      "agentWritable": false
-    },
-    {
-      "key": "coordinatorBoardCollapsedColumns",
-      "title": "coordinatorBoardCollapsedColumns",
-      "subtitle": "App-managed state saved with the settings; not a user preference.",
-      "tab": "about",
-      "tabTitle": "About",
-      "section": "internalState",
-      "sectionTitle": "Internal state (not user settings)",
-      "type": "string",
-      "default": "done",
       "agentWritable": false
     },
     {
@@ -12162,28 +12162,6 @@
       "sectionTitle": "Playbook",
       "type": "ui",
       "agentWritable": false
-    },
-    {
-      "key": "coordinatorBoardView",
-      "title": "Coordinator board opens as",
-      "subtitle": "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "enum",
-      "default": "list",
-      "options": [
-        {
-          "label": "Side list",
-          "value": "list"
-        },
-        {
-          "label": "Columns",
-          "value": "columns"
-        }
-      ],
-      "agentWritable": true
     },
     {
       "key": "agentPermissionLevel",

@@ -68,21 +68,43 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     let command = args[0].as_str();
-    let parsed = parse_args(&args[1..]);
+    let rest = &args[1..];
+    if !matches!(
+        command,
+        "list"
+            | "create"
+            | "promote"
+            | "make-main"
+            | "status"
+            | "thread"
+            | "start-thread"
+            | "upgrade"
+            | "handoff"
+            | "panel"
+    ) {
+        crate::ghostex_cli::computers::refuse_other_computer(
+            rest,
+            &format!("ghostex coordinator {command}"),
+        )?;
+    } else if command != "panel" {
+        // Ensure a bare `--computer` without a value never falls back to this computer.
+        crate::ghostex_cli::computers::explicit_computer_arg(rest)?;
+    }
+    let parsed = parse_args(rest);
     match command {
         "guide" => playbook::guide(&parsed),
         "create" => create(&parsed),
         "promote" => promote(&parsed),
         "make-main" => make_main(&parsed),
         "options" => options(&parsed),
-        "list" => list(&parsed),
+        "list" => list(rest, &parsed),
         "status" => status(&parsed),
         "inbox" => inbox(&parsed),
         "answer" => answer(&parsed),
         "suggest" => suggest(&parsed),
         "thread" => status_parts::thread_brief(&parsed, parsed.rest.first().map(String::as_str)),
         "next-tag" => next_tag(&parsed),
-        "start-thread" => threads::start_thread(&args[1..], &parsed),
+        "start-thread" => threads::start_thread(rest, &parsed),
         "link" => threads::link(&parsed),
         "unlink" => threads::unlink(&parsed),
         "rename" => threads::rename(&parsed),
@@ -95,16 +117,16 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "withdraw" => withdraw(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),
         "acknowledge-threads" => acknowledge_threads::acknowledge_threads(&parsed),
-        "item" | "items" => item::item(&args[1..], &parsed),
+        "item" | "items" => item::item(rest, &parsed),
         "board" => board::board(&parsed),
         "page" | "pages" => super::coming_pages::page(&parsed),
         "remember" | "forget" | "set-goal" | "set-instructions" => update(command, &parsed),
         "edit" => edit(&parsed),
         "playbook" => playbook::show(&parsed),
         "set-playbook" => playbook::set(&parsed),
-        "panel" => super::control::panel(&parsed),
+        "panel" => super::control::panel(rest, &parsed),
         "rule" | "rules" => super::control::rule(&parsed),
-        "setup" => setup::setup(&args[1..]),
+        "setup" => setup::setup(rest),
         other => Err(CliError::Other(format!(
             "Unknown coordinator command: {other}. See ghostex coordinator --help."
         ))),
@@ -609,8 +631,31 @@ fn mark_joined_mains(listed: &mut Value, joined: &[Value]) {
     }
 }
 
-fn list(parsed: &ParsedArgs) -> CliResult<()> {
+fn list(raw_args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
+    let mut allowed = vec!["json", "all", "projectId"];
+    allowed.extend_from_slice(crate::ghostex_cli::args::RPC_GLOBAL_FLAGS);
+    crate::ghostex_cli::args::reject_unknown_flags(
+        &parsed.flags,
+        "ghostex coordinator list",
+        &allowed,
+    )?;
+    if !parsed.rest.is_empty() {
+        return Err(CliError::Other(format!(
+            "ghostex coordinator list does not accept positional arguments (got \"{}\").",
+            parsed.rest[0]
+        )));
+    }
+    let wanted_computer = crate::ghostex_cli::computers::explicit_computer_arg(raw_args)?;
     let flags = server_flags(&parsed.flags);
+    if wanted_computer.is_some()
+        && flags
+            .string_value("server")
+            .is_some_and(|server| server != "local")
+    {
+        return Err(CliError::Other(
+            "Use --computer or --server, not both.".to_string(),
+        ));
+    }
     let include_all = parsed.flags.truthy("all");
     let mut params = json!({});
     if let Some(project_id) = flag_text(&parsed.flags, "projectId") {
@@ -619,19 +664,81 @@ fn list(parsed: &ParsedArgs) -> CliResult<()> {
     if include_all {
         params["includeAll"] = json!(true);
     }
-    let mut result = call_gxserver_rpc("/api/listCoordinators", &params, &flags)?;
-    mark_joined_mains(&mut result, &joined_mains(&flags));
+    let remote = match wanted_computer.as_deref() {
+        Some(wanted) => {
+            let local = crate::ghostex_cli::rpc::resolve_local_gxserver_target()?;
+            crate::ghostex_cli::computers::resolve_computer_target(&local, wanted)?
+        }
+        None => None,
+    };
+    let result = match &remote {
+        Some((computer, target)) => {
+            let mut rpc_flags = Flags::default();
+            if let Some(timeout) = parsed.flags.string_value("timeout") {
+                rpc_flags.insert_text("timeout", timeout);
+            }
+            if parsed.flags.truthy("noWait") {
+                rpc_flags.insert_bool("noWait", true);
+            }
+            let mut answer = crate::ghostex_cli::rpc::request_gxserver_rpc(
+                target,
+                "/api/listCoordinators",
+                &params,
+                &rpc_flags,
+            )
+            .map_err(|error| match &error {
+                CliError::Rpc { response, .. }
+                    if matches!(
+                        response.get("error").and_then(Value::as_str),
+                        Some("notFound" | "notTakenOverLink")
+                    ) =>
+                {
+                    CliError::Other(format!(
+                        "Update Ghostex on {} to list its coordinators from another computer.",
+                        computer.name
+                    ))
+                }
+                _ => error,
+            })?;
+            if let Some(map) = answer.as_object_mut() {
+                map.insert(
+                    "computer".to_string(),
+                    json!({
+                        "name": computer.name,
+                        "serverId": computer.server_id,
+                    }),
+                );
+            }
+            answer
+        }
+        None => {
+            let mut answer = call_gxserver_rpc("/api/listCoordinators", &params, &flags)?;
+            mark_joined_mains(&mut answer, &joined_mains(&flags));
+            answer
+        }
+    };
     if parsed.flags.truthy("json") {
         print_json(&result);
         return Ok(());
     }
+    let remote_label = remote
+        .as_ref()
+        .map(|(computer, _)| format!("{} ({})", computer.name, computer.server_id));
     let rows = result["coordinators"]
         .as_array()
         .cloned()
         .unwrap_or_default();
     let hidden = result["hiddenStoppedCount"].as_u64().unwrap_or(0);
     if rows.is_empty() {
-        if hidden > 0 {
+        if let Some(label) = &remote_label {
+            if hidden > 0 {
+                println!(
+                    "No active coordinators on {label} ({hidden} stopped empty coordinator(s) hidden; pass --all to show them)."
+                );
+            } else {
+                println!("No coordinators on {label}.");
+            }
+        } else if hidden > 0 {
             println!("No active coordinators ({hidden} stopped empty coordinator(s) hidden; pass --all to show them).");
         } else {
             println!(
@@ -639,6 +746,9 @@ fn list(parsed: &ParsedArgs) -> CliResult<()> {
             );
         }
         return Ok(());
+    }
+    if let Some(label) = &remote_label {
+        println!("Coordinators on {label}:");
     }
     for row in rows {
         let counts = row["threadCounts"]
@@ -748,26 +858,41 @@ fn next_tag(parsed: &ParsedArgs) -> CliResult<()> {
 /// names each one's exact command instead of guessing.
 /// Answers whether it picked the only main coordinator because none was named.
 fn status_target(parsed: &ParsedArgs) -> CliResult<(Value, Flags, bool)> {
-    let named = ["coordinator", "orchestrator", "session"]
-        .iter()
-        .any(|key| flag_text(&parsed.flags, key).is_some());
+    let named_ref = flag_text(&parsed.flags, "coordinator")
+        .or_else(|| flag_text(&parsed.flags, "orchestrator"))
+        .or_else(|| flag_text(&parsed.flags, "session"));
     // A named coordinator, or the calling session, wins as before; `--project-id` picks the main
-    // coordinator only when neither is there.
+    // coordinator only when neither is there. When `--computer` is given, never silently fall back
+    // to the calling session on this computer.
     let outside_session = |error: &CliError| matches!(error, CliError::Other(message) if message.starts_with("Cannot identify the caller"));
     let mut base = server_flags(&parsed.flags);
-    if let Some(computer) = flag_text(&parsed.flags, "computer") {
-        base.insert_text("computer", &computer);
+    let wanted_computer = flag_text(&parsed.flags, "computer");
+    if let Some(computer) = &wanted_computer {
+        base.insert_text("computer", computer);
     }
-    let project_id = match target_coordinator(parsed) {
-        Ok((session, flags)) => return Ok((session, flags, false)),
-        Err(error) if named || !outside_session(&error) => return Err(error),
-        Err(_) => match flag_text(&parsed.flags, "projectId") {
+    let project_id = if let Some(reference) = &named_ref {
+        let (session, flags) = resolve_session(reference, &base)?;
+        return Ok((session, flags, false));
+    } else if wanted_computer.is_some() {
+        match flag_text(&parsed.flags, "projectId") {
             Some(project_id) => project_id,
             None => {
                 let (session, flags) = only_main_coordinator(&base)?;
                 return Ok((session, flags, true));
             }
-        },
+        }
+    } else {
+        match target_coordinator(parsed) {
+            Ok((session, flags)) => return Ok((session, flags, false)),
+            Err(error) if !outside_session(&error) => return Err(error),
+            Err(_) => match flag_text(&parsed.flags, "projectId") {
+                Some(project_id) => project_id,
+                None => {
+                    let (session, flags) = only_main_coordinator(&base)?;
+                    return Ok((session, flags, true));
+                }
+            },
+        }
     };
     // Of a project on several computers, the one that can be read now; `--computer` names one.
     if flag_text(&parsed.flags, "computer").is_none() {
@@ -1783,5 +1908,29 @@ mod promote_flags_tests {
     fn computer_without_a_session_ref_is_refused() {
         let parsed = parse_args(&args(&["--computer", "Mac mini"]));
         assert!(promote_flags(&parsed).is_err());
+    }
+
+    #[test]
+    fn coordinator_subcommands_refuse_other_computer_and_list_rejects_unknown_flags() {
+        for sub in ["guide", "options", "board", "inbox", "setup"] {
+            let err = super::run(&args(&[sub, "--computer", "NoSuchComputer"]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("only runs on this computer"), "{sub}: {err}");
+        }
+        let err = super::run(&args(&["panel", "show", "--computer", "NoSuchComputer"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("only runs on this computer"), "{err}");
+
+        let err = super::run(&args(&["list", "--bogus"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Unknown flag --bogus"), "{err}");
+
+        let err = super::run(&args(&["list", "--computer"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--computer requires"), "{err}");
     }
 }

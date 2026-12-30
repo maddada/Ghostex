@@ -55,6 +55,10 @@ pub struct SessionState {
     /// (`composer/quote_pills.rs`); only then does the chat put pills in the chat box. False until
     /// a frame says so, which an older gxserver never does.
     pub quote_pills: bool,
+    /// True when this computer's gxserver honours `paused: true` on `queueSessionChatPrompt`
+    /// (Stash, Q3826) and keeps a queued row's pictures on `removeSessionChatQueuedPrompt` with
+    /// `edit: true`. False until a frame says so, which an older gxserver never does.
+    pub queue_paused: bool,
     /// True while a Terminal -> Native switch is queued until the active reply finishes (`Q4771`).
     pub switch_to_native_queued: bool,
     /// What that queued switch waits on, as gxserver words it (`"reply"`, `"background"`,
@@ -113,6 +117,9 @@ pub struct SessionState {
     /// How this chat's secret requests ended (`secretLines`, `transcript/secret_lines.rs`), oldest
     /// first; `None` from a gxserver that does not send them, whose chats keep the closed cards.
     pub secret_lines: Option<Vec<ghostex_gx_protocol::SecretLine>>,
+    /// What this chat's threads sent to its Inbox (`inboxDeliveries`,
+    /// `transcript/inbox_deliveries.rs`), oldest first.
+    pub inbox_deliveries: std::sync::Arc<Vec<ghostex_gx_protocol::InboxDelivery>>,
     /// The transcript family, for example `claude` or `codex`.
     pub agent: Option<String>,
     pub agent_session_id: Option<String>,
@@ -292,6 +299,7 @@ impl Default for SessionState {
             connectors_reload: Default::default(),
             non_cli_mode: None,
             quote_pills: false,
+            queue_paused: false,
             switch_to_native_queued: false,
             switch_to_native_wait: None,
             native_mode_switch_capable: false,
@@ -313,6 +321,7 @@ impl Default for SessionState {
             forked_at: None,
             agent_restarted_at: Vec::new(),
             secret_lines: None,
+            inbox_deliveries: Default::default(),
             agent: None,
             agent_session_id: None,
             session_agent_id: None,
