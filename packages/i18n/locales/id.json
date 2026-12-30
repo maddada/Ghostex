@@ -11307,5 +11307,15 @@
  "{price} / 1,000 letters": "{price} / 1.000 huruf",
  "This goes past today's limit of {limit}.": "Ini melewati batas hari ini sebesar {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Komputer tidak terjangkau. Pastikan komputer itu menyala. Jika sudah, aktifkan Ghostex di Pengaturan Sistem > Privasi & Keamanan > Jaringan Lokal.",
- "{version} is available": "{version} tersedia"
+ "{version} is available": "{version} tersedia",
+ "Accounts in Personal share their chats, so you can go on with any of them. An account in Work or another workspace of yours is the one its projects use, and it can keep its chats apart.": "Akun di Pribadi berbagi chat, jadi Anda bisa melanjutkan dengan akun mana pun. Akun di Kerja atau ruang kerja Anda yang lain adalah akun yang dipakai proyek-proyeknya, dan chat-nya bisa dipisahkan.",
+ "Keep its chats apart": "Pisahkan chat-nya",
+ "Turn this on so that its chats, and what the agent remembers about your projects, are only on this account. Its chats then can't move to another account.": "Nyalakan agar chat-nya, dan apa yang diingat agen tentang proyek Anda, hanya ada di akun ini. Chat-nya lalu tidak bisa pindah ke akun lain.",
+ "Its chats, and what the agent remembers about your projects, stay on this account on this computer. Its earlier chats also stay where your other accounts find them.": "Chat-nya, dan apa yang diingat agen tentang proyek Anda, tetap di akun ini di komputer ini. Chat sebelumnya juga tetap ada di tempat akun Anda yang lain menemukannya.",
+ "1 chat is open on this account": "1 chat terbuka di akun ini",
+ "{count} chats are open on this account": "{count} chat terbuka di akun ini",
+ "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Chat harus ditidurkan dulu, dan yang sedang bekerja akan berhenti. Buka chat untuk melanjutkannya.",
+ "Sleep and continue": "Tidurkan dan lanjutkan",
+ "Some notes were different": "Beberapa catatan berbeda",
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Catatan akun Anda yang lain tentang suatu proyek tetap ada. Catatan akun ini disimpan di {folder}."
 }

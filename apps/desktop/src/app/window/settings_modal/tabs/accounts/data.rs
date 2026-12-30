@@ -306,6 +306,16 @@ impl Account {
         !self.eligible() && self.raw["rigid"].as_bool() == Some(true)
     }
 
+    /// The workspaces that picked the account; none means Personal (accounts/membership.rs).
+    pub(crate) fn workspace_ids(&self) -> Vec<String> {
+        let ids = self.raw["workspaceIds"].as_array().into_iter().flatten();
+        ids.filter_map(Value::as_str).map(str::to_owned).collect()
+    }
+
+    pub(crate) fn keep_apart(&self) -> bool {
+        self.raw["keepApart"].as_bool() == Some(true)
+    }
+
     /// Why gxserver took this login out of automatic switching (server/src/accounts/disabled.rs).
     pub(crate) fn disabled_reason(&self) -> Option<String> {
         self.raw

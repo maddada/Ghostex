@@ -253,7 +253,7 @@ pub(crate) fn resolve_ready_account<'a>(
     let working = || {
         let rows: Vec<String> = accounts
             .iter()
-            .filter(|account| account.auto_switchable() && ready(account))
+            .filter(|account| account.takes_chats() && ready(account))
             .map(|account| describe(account))
             .collect();
         if rows.is_empty() {

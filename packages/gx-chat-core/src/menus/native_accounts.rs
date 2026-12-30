@@ -506,15 +506,20 @@ pub fn native_account_panel(
         .get("priority")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    let offered = |account: &&Account| {
+        account.registered
+            && !account.user_disabled
+            && account.provider.as_deref() == session.provider.as_deref()
+            && account.id.as_deref() != session.account_id.as_deref()
+    };
+    // Its account keeps its chats apart: gxserver refuses every other one.
+    let stays = data.accounts.iter().any(|a| offered(&a))
+        && data.accounts.iter().filter(offered).all(|a| a.refuses_chat);
     let others: Vec<PanelOtherAccount> = data
         .accounts
         .iter()
-        .filter(|account| {
-            account.registered
-                && !account.user_disabled
-                && account.provider.as_deref() == session.provider.as_deref()
-                && account.id.as_deref() != session.account_id.as_deref()
-        })
+        .filter(offered)
+        .filter(|account| !account.refuses_chat)
         .map(|account| {
             let detail = switch_account_row_detail(account, now_ms);
             let ready = account.status.as_deref() == Some("ready");
@@ -572,7 +577,9 @@ pub fn native_account_panel(
             usage: current
                 .map(|account| panel_usage_bars(account, now_ms))
                 .unwrap_or_default(),
-            switch_heading: if current.is_some() {
+            switch_heading: if current.is_some() && stays {
+                "This chat stays on its account"
+            } else if current.is_some() {
                 "Switch account"
             } else {
                 "Accounts"

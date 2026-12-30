@@ -842,7 +842,7 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
 }
 
 /// How many leading words of a command are Ghostex's own account wrapper for the family
-/// (`<path/>cswap|xswap run <slot> [--share-history] --`, as accounts/launch.rs writes an
+/// (`<path/>cswap|xswap run <slot> [--share-history|--no-share-history] --`, as accounts/launch.rs writes an
 /// account's command); 0 when the command does not start with one.
 ///
 /// CDXC:NativeApprovals 2026-12-10 WHY:
@@ -867,7 +867,7 @@ pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) ->
         return 0;
     }
     let mut at = 3;
-    if word(at) == Some("--share-history") {
+    if matches!(word(at), Some("--share-history" | "--no-share-history")) {
         at += 1;
     }
     if word(at) != Some("--") {

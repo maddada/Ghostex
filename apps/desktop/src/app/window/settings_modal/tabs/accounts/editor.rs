@@ -57,6 +57,8 @@ pub(crate) struct EditorDraft {
     pub(super) reset_busy: bool,
     pub(super) reset_notice: Option<String>,
     pub(crate) swap_target: String,
+    /// Keep its chats apart waits for an answer: on or off, and how many chats run (workspace.rs).
+    pub(super) apart_waits: Option<(bool, u64)>,
 }
 
 impl EditorDraft {
@@ -73,6 +75,7 @@ impl EditorDraft {
             reset_busy: false,
             reset_notice: None,
             swap_target: String::new(),
+            apart_waits: None,
         }
     }
 
@@ -709,7 +712,7 @@ impl AccountsTab {
         ))
     }
 
-    /// When Ghostex uses it: how, whether every new chat starts on it, its usage in the sidebar,
+    /// When Ghostex uses it: how, for which workspace, whether every new chat starts on it, its usage in the sidebar,
     /// and the chat Settings was opened from.
     fn render_uses(
         &mut self,
@@ -720,6 +723,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut rows = vec![self.render_use_row(p, account, busy, window, cx)];
+        rows.extend(self.workspace_rows(p, account, busy, window, cx));
         if !account.user_disabled() {
             rows.extend(self.always_start_row(p, account, busy, cx));
             let id = account.id();

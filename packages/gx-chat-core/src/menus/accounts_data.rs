@@ -66,6 +66,9 @@ pub struct Account {
     /// The user turned the account off in Settings > Accounts: it is never offered as a switch
     /// target (gxserver's `CDXC:AgentProviders 2026-10-14` on `SavedAccount::user_disabled`).
     pub user_disabled: bool,
+    /// gxserver would refuse to move this chat to the account, because one of the two keeps its
+    /// chats apart (`switchRefusal`, server/src/accounts/apart.rs).
+    pub refuses_chat: bool,
     pub status: Option<String>,
     pub usage: Vec<UsageWindow>,
     /// `resetCredits` as the template string writes it, or absent.
@@ -96,6 +99,7 @@ impl Account {
             email: text("email"),
             registered: truthy(object.and_then(|object| object.get("registered"))),
             user_disabled: truthy(object.and_then(|object| object.get("userDisabled"))),
+            refuses_chat: truthy(object.and_then(|object| object.get("switchRefusal"))),
             status: text("status"),
             usage: object
                 .and_then(|object| object.get("usage"))

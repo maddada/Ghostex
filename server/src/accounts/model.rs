@@ -145,6 +145,9 @@ pub(crate) struct SavedAccount {
     /// listed, and its sign-in is still offered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sign_in_ignored: bool,
+    /// Its conversations and project memory are its own (apart.rs, which stores it).
+    #[serde(skip)]
+    pub keep_apart: bool,
 }
 impl SavedAccount {
     /// The name a user reads for this account in cards, notifications and Needs you lines: the
@@ -187,7 +190,7 @@ impl SavedAccount {
     /// User (W477, Q1575 A, then Q1595 to Q1597 and Q1603): two manual modes. "Manual (flexible)" is the old Only when I pick it: never picked automatically, but a session on it moves to an Automatically account at a limit or when its login stops working. "Manual (rigid)" is also never picked automatically, and a session on it never leaves it: "If #2 genuinely can't be used, the session must say so visibly instead of silently switching". Recovery, the wake, a refused login and an expired login all leave a rigid session on its account; a coordinator on a rigid account starts its threads of the same agent on it (ghostex_cli/coordinator/thread_account.rs). Turning an account off still moves its sessions on their next start (the 2026-10-21 DECISION in wake_account.rs).
     /// SEE-ALSO: launch.rs (`effective_policy` waits at a limit), wake_account.rs, disabled.rs, login_expired.rs, gx-core settings_sync/lists.rs (`pick: rigid`), Settings > Accounts (`editor.rs`).
     pub(crate) fn keeps_its_sessions(&self) -> bool {
-        self.rigid && !self.user_disabled
+        self.keep_apart || self.rigid && !self.user_disabled
     }
 
     /// Automatic switching and the automatic new-session rules may pick this account.
@@ -196,6 +199,12 @@ impl SavedAccount {
             && !self.user_disabled
             && self.login_expired_at.is_none()
             && !self.selector.is_empty()
+    }
+
+    /// Automatic switching may move a chat of another account here. A new chat asks
+    /// `auto_switchable`: a workspace's own account takes new ones while kept apart.
+    pub(crate) fn takes_chats(&self) -> bool {
+        self.auto_switchable() && !self.keep_apart
     }
 
     /// A person may put a chat on this account: signed in here, on, and not refused.

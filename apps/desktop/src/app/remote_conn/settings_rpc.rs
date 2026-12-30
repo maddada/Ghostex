@@ -122,6 +122,10 @@ fn allowed_keys(path: &str) -> Option<&'static [&'static str]> {
             "codexBrowser",
             "policy",
             "sleepSessions",
+            "workspaceId",
+            "newWorkspace",
+            "keepApart",
+            "sleepChats",
             "token",
             "madeOn",
             "boxes",
@@ -149,6 +153,8 @@ const REMOTE_ACCOUNT_OPERATIONS: &[&str] = &[
     "setTitlebar",
     "register",
     "swapSlots",
+    "setWorkspace",
+    "setKeepApart",
     "remove",
     "defaults",
     "defaultAccount",
@@ -210,6 +216,8 @@ const ACCOUNT_SWITCHES: &[&str] = &[
     "allowed",
     "boxes",
     "now",
+    "keepApart",
+    "sleepChats",
 ];
 
 /// Settings › Coordinators with another computer picked (tabs/coordinators.rs): that computer's

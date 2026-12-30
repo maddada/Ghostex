@@ -613,7 +613,7 @@ fn replacement(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && a.auto_switchable()
+                && a.takes_chats()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
                 // Nobody reads what is left on it.

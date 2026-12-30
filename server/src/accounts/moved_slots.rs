@@ -122,7 +122,7 @@ fn move_sessions(db: &Connection, moved: &Move) -> Result<(), String> {
 }
 
 /// Points a session bound to the moved account at its new slot: `accountSlot` and the
-/// `<helper> run <slot> --share-history --` part of its account and agent commands.
+/// `<helper> run <slot> --…` part of its account and agent commands.
 fn move_runtime(runtime: &mut Value, moved: &Move) -> bool {
     let Some(map) = runtime.as_object_mut() else {
         return false;
@@ -131,8 +131,8 @@ fn move_runtime(runtime: &mut Value, moved: &Move) -> bool {
         return false;
     }
     map.insert("accountSlot".into(), Value::String(moved.to.clone()));
-    let old = format!(" run {} --share-history --", quote_shell_arg(&moved.from));
-    let new = format!(" run {} --share-history --", quote_shell_arg(&moved.to));
+    let old = format!(" run {} --", quote_shell_arg(&moved.from));
+    let new = format!(" run {} --", quote_shell_arg(&moved.to));
     for key in ["accountCommand", "agentCommand"] {
         if let Some(Value::String(command)) = map.get_mut(key) {
             *command = command.replacen(&old, &new, 1);

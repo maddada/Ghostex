@@ -128,6 +128,11 @@ pub(super) fn state_value(
     if !sign_ins_allowed {
         rows.clear();
     }
+    for row in &mut rows {
+        let id = row["id"].as_str();
+        let saved = registry.accounts.iter().find(|a| Some(a.id.as_str()) == id);
+        row["keepApart"] = json!(saved.is_some_and(|a| a.keep_apart));
+    }
     // Pausing a saved login must not bring its duplicate hub meter back.
     // A signed-out (but enabled) login still yields to its working hub twin.
     let swap_logins: Vec<Value> = rows
@@ -147,6 +152,9 @@ pub(super) fn state_value(
     let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
     let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
     value["swapLogins"] = json!(swap_logins);
+    if !titlebar && operation != Some("session") {
+        super::membership::describe(repository.db, &mut value)?;
+    }
     // The names of the hubs New sessions start on is pinned to, also while the CLIProxyAPI
     // extension is off (Settings shows the name, not the pin).
     let paths = crate::paths::get_gxserver_paths(None);
@@ -221,6 +229,18 @@ pub(super) fn state_value(
             let account_id =
                 super::session_identity::display_account_id(registry, p, &session, home);
             value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});
+            // Why the menu can't offer an account to this chat (apart.rs), null for the others.
+            for row in value["accounts"].as_array_mut().into_iter().flatten() {
+                let id = row["id"].as_str().map(str::to_string);
+                if id.is_some() && row["provider"] == json!(p) {
+                    row["switchRefusal"] = json!(super::apart::move_refusal(
+                        repository.db,
+                        registry,
+                        &session,
+                        id.as_deref(),
+                    )?);
+                }
+            }
             // A quiet chat may have no transcript update for a while. Include its committed
             // wait in the pick/cancel reply so the controls change as soon as it succeeds.
             if matches!(

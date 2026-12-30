@@ -11312,5 +11312,15 @@
  "{price} / 1,000 letters": "{price} / 1,000文字",
  "This goes past today's limit of {limit}.": "今日の上限 {limit} を超えます。",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "コンピューターに接続できません。電源が入っているか確認してください。入っている場合は、「システム設定 > プライバシーとセキュリティ > ローカルネットワーク」で Ghostex をオンにしてください。",
- "{version} is available": "{version} を利用できます"
+ "{version} is available": "{version} を利用できます",
+ "Accounts in Personal share their chats, so you can go on with any of them. An account in Work or another workspace of yours is the one its projects use, and it can keep its chats apart.": "「個人」のアカウントはチャットを共有するので、どのアカウントでも続けられます。「作業」やほかのワークスペースのアカウントは、そのプロジェクトで使われ、チャットを分けておくこともできます。",
+ "Keep its chats apart": "チャットを分けておく",
+ "Turn this on so that its chats, and what the agent remembers about your projects, are only on this account. Its chats then can't move to another account.": "オンにすると、このアカウントのチャットと、エージェントがプロジェクトについて覚えたことは、このアカウントだけに残ります。チャットをほかのアカウントに移すことはできなくなります。",
+ "Its chats, and what the agent remembers about your projects, stay on this account on this computer. Its earlier chats also stay where your other accounts find them.": "チャットと、エージェントがプロジェクトについて覚えたことは、このコンピューターのこのアカウントに残ります。以前のチャットは、ほかのアカウントから見つかる場所にも残ります。",
+ "1 chat is open on this account": "このアカウントで 1 件のチャットが開いています",
+ "{count} chats are open on this account": "このアカウントで {count} 件のチャットが開いています",
+ "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "先にスリープする必要があり、作業中のチャットは止まります。続けるにはチャットを開いてください。",
+ "Sleep and continue": "スリープして続ける",
+ "Some notes were different": "一部のメモが異なっていました",
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "プロジェクトについてのほかのアカウントのメモはそのまま残ります。このアカウントのメモは {folder} に保存されています。"
 }

@@ -1,3 +1,4 @@
+pub(crate) mod apart;
 pub(crate) mod api_errors;
 pub(crate) mod asleep;
 pub(crate) mod autopilot;
@@ -53,6 +54,7 @@ mod limits_order;
 pub(crate) mod live_usage;
 pub(crate) mod login_expired;
 pub(crate) mod long_token;
+pub(crate) mod membership;
 pub(crate) mod model;
 pub(crate) mod model_fallback;
 mod moved_slots;

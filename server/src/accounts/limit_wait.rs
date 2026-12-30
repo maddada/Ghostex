@@ -253,7 +253,7 @@ fn describe_counting(
         .iter()
         .filter(|a| {
             a.provider == provider
-                && ((a.auto_switchable() && in_pool(&a.id)) || Some(a.id.as_str()) == current)
+                && ((a.takes_chats() && in_pool(&a.id)) || Some(a.id.as_str()) == current)
         })
         .filter_map(|a| {
             let windows = full(reading(&a.id)?);

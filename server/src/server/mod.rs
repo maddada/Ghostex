@@ -302,6 +302,7 @@ pub(crate) use project_picker::{
     handle_project_picker_places_http, invalidate_places_cache, is_network_filesystem,
     note_recent_location, registered_project_paths, visible_project_paths,
 };
+pub(crate) use route_http::broadcast_workspaces;
 use route_http::*;
 pub(crate) use route_http::{deduplicate_snapshot_icons, strip_snapshot_icons_to_refs};
 pub(crate) use session_remove::remove_session_row;

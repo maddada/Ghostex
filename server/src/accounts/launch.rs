@@ -56,7 +56,7 @@ pub(crate) fn with_account_command(
         }
         if !matches!(
             word.as_str(),
-            "--share-history" | "--no-share" | "--require-session"
+            "--share-history" | OWN_HISTORY | "--no-share" | "--require-session"
         ) {
             return Ok(format!("{}{wrapper}{}", &base[..start], &base[offset..]));
         }
@@ -276,6 +276,17 @@ pub(crate) fn session_uses_own_login(provider: Provider, session: &Value) -> boo
             .or_else(|| runtime["agentCommand"].as_str())
             .is_some_and(|base| uses_own_login(base, provider))
 }
+/// What an account kept apart (apart.rs) runs with instead of `--share-history`.
+pub(super) const OWN_HISTORY: &str = "--no-share-history";
+
+pub(super) fn history_flag(keep_apart: bool) -> &'static str {
+    if keep_apart {
+        OWN_HISTORY
+    } else {
+        "--share-history"
+    }
+}
+
 pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, DomainStateError> {
     validate_identity(home, account)?;
     let executable = helpers::executable(home, account.provider.helper()).ok_or_else(|| {
@@ -288,9 +299,10 @@ pub(crate) fn command(home: &Path, account: &SavedAccount) -> Result<String, Dom
     // Windows sessions run in PowerShell, where a quoted executable path in command position is a string literal that prints instead of running. The call operator is required, as in agent_cli/endpoint.rs and zmx/scripts_windows.rs.
     let invoke = if cfg!(windows) { "& " } else { "" };
     Ok(format!(
-        "{invoke}{} run {} --share-history --",
+        "{invoke}{} run {} {} --",
         quote_shell_arg(&executable.to_string_lossy()),
-        quote_shell_arg(&account.selector)
+        quote_shell_arg(&account.selector),
+        history_flag(account.keep_apart)
     ))
 }
 /// The program and arguments that run `claude` on a saved Claude account (`cswap run <slot>
@@ -342,7 +354,7 @@ pub(crate) fn claude_argv(
         executable.to_string_lossy().into_owned(),
         "run".to_string(),
         account.selector.clone(),
-        "--share-history".to_string(),
+        history_flag(account.keep_apart).to_string(),
         "--".to_string(),
     ]);
     Ok(argv)
@@ -354,6 +366,16 @@ pub(crate) fn launch_command(
     account: &SavedAccount,
 ) -> Result<String, DomainStateError> {
     let command = command(home, account)?;
+    if account.keep_apart {
+        return super::apart::ready(home, account)
+            .map(|()| command)
+            .map_err(|reason| {
+                DomainStateError::bad_request(format!(
+                    "{} can't be used: {reason}.",
+                    account.display_name()
+                ))
+            });
+    }
     if account.provider != Provider::Claude {
         return Ok(command);
     }

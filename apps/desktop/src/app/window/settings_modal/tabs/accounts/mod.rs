@@ -49,6 +49,7 @@ pub(crate) mod token_paste;
 mod usage_flow;
 mod views;
 pub(crate) mod widgets;
+mod workspace;
 mod year_sign_in;
 mod year_state;
 

@@ -91,6 +91,8 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
                 | "setSignInIgnored"
                 | "setLimitsOrder"
                 | "swapSlots"
+                | "setWorkspace"
+                | "setKeepApart"
                 | "defaultAccount"
                 | "defaults"
         )

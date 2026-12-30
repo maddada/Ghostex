@@ -11311,5 +11311,15 @@
  "{price} / 1,000 letters": "{price} / 1000 знаков",
  "This goes past today's limit of {limit}.": "Это превысит сегодняшний лимит {limit}.",
  "Can't reach the computer. Check that it's on. If it is, turn on Ghostex in System Settings > Privacy & Security > Local Network.": "Не удаётся связаться с компьютером. Проверьте, что он включён. Если да, включите Ghostex в разделе Системные настройки > Конфиденциальность и безопасность > Локальная сеть.",
- "{version} is available": "Доступна версия {version}"
+ "{version} is available": "Доступна версия {version}",
+ "Accounts in Personal share their chats, so you can go on with any of them. An account in Work or another workspace of yours is the one its projects use, and it can keep its chats apart.": "Аккаунты в «Личное» делятся чатами, поэтому продолжить можно с любого из них. Аккаунт в «Работа» или в другом вашем рабочем пространстве используют его проекты, и он может хранить свои чаты отдельно.",
+ "Keep its chats apart": "Хранить его чаты отдельно",
+ "Turn this on so that its chats, and what the agent remembers about your projects, are only on this account. Its chats then can't move to another account.": "Включите, чтобы его чаты и то, что агент помнит о ваших проектах, были только в этом аккаунте. Тогда его чаты нельзя перенести в другой аккаунт.",
+ "Its chats, and what the agent remembers about your projects, stay on this account on this computer. Its earlier chats also stay where your other accounts find them.": "Его чаты и то, что агент помнит о ваших проектах, остаются в этом аккаунте на этом компьютере. Прежние чаты остаются и там, где их находят другие ваши аккаунты.",
+ "1 chat is open on this account": "В этом аккаунте открыт 1 чат",
+ "{count} chats are open on this account": "Открытых чатов в этом аккаунте: {count}",
+ "They have to sleep first, and one that is working stops. Open a chat to go on with it.": "Сначала их нужно усыпить, а чат, который работает, остановится. Откройте чат, чтобы продолжить.",
+ "Sleep and continue": "Усыпить и продолжить",
+ "Some notes were different": "Некоторые заметки отличались",
+ "Your other accounts' notes about a project stay. This account's own are kept in {folder}.": "Заметки других ваших аккаунтов о проекте остаются. Заметки этого аккаунта сохранены в {folder}."
 }

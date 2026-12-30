@@ -206,6 +206,11 @@ export type AgentAccountsRequest =
   | { operation: 'register'; provider: AccountProvider; selector: string; shareHistory: true; id?: string }
   | { operation: 'update'; id: string; name: string; color: AccountIconColor; eligible: boolean; indicator?: string }
   | { operation: 'remove'; id: string }
+  /** The account's workspace, the same lists as Settings > Workspaces; `newWorkspace` makes one for work. */
+  | { operation: 'setWorkspace'; id: string; workspaceId: string }
+  | { operation: 'setWorkspace'; id: string; newWorkspace: string }
+  /** Answers `apart.waitsForChats` and changes nothing while chats run on it, unless `sleepChats`. */
+  | { operation: 'setKeepApart'; id: string; keepApart: boolean; sleepChats?: boolean }
   | { operation: 'swapSlots'; firstId: string; secondId: string }
   | { operation: 'defaults'; provider: AccountProvider; policy: AccountPolicy }
   | { operation: 'defaultAccount'; provider: AccountProvider; choice: NewSessionAccountChoice }

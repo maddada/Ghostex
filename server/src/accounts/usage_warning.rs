@@ -968,7 +968,7 @@ fn another_can_take_over(
         .filter(|a| {
             a.provider == provider
                 && a.id != current
-                && a.auto_switchable()
+                && a.takes_chats()
                 && super::workspace_pool::in_pool(&a.id, pool)
         })
         .any(|a| {

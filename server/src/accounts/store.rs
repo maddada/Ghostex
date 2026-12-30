@@ -107,6 +107,7 @@ pub(crate) fn read(db: &Connection) -> Result<Registry, DomainStateError> {
         .unwrap_or_else(|| Ok(Registry::default()))?;
     super::codex_identity_migration::apply(db, &mut registry);
     super::moved_slots::apply(db, &mut registry);
+    super::apart::fill(db, &mut registry)?;
     remember_user_disabled(&registry);
     Ok(registry)
 }

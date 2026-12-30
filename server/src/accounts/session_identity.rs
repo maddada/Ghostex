@@ -156,7 +156,10 @@ pub(crate) fn transcript_login_identity(
         && session
             .pointer("/runtimeSettings/accountCommand")
             .and_then(Value::as_str)
-            .is_some_and(|command| command.contains("--share-history"))
+            .is_some_and(|command| {
+                // `--no-share-history` too: a chat from before its account was kept apart.
+                command.contains("-share-history")
+            })
     {
         return None;
     }
@@ -277,6 +280,7 @@ mod tests {
             signed_in_at: None,
             synced: None,
             sign_in_ignored: false,
+            keep_apart: false,
         }
     }
 
