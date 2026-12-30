@@ -1,6 +1,6 @@
 //! What a coordinator's threads sent to the Inbox, as rows of the coordinator's chat: one line
-//! "From <thread>" with the time, and under it a card of one row that says which Inbox section it
-//! went to, its title and, once it is answered, a check mark that says what happened.
+//! "From <thread>" with the time, and under it a row that says which Inbox section it went to,
+//! its title and, once it is answered, a check mark that says what happened.
 //!
 //! gxserver keeps them with the chat (`inboxDeliveries`); a thread's Live page has its own card from
 //! the resource index (`published_pages.rs`), under the same line ([`DELIVERED`]).
@@ -14,8 +14,11 @@
 //! - "i dont see a point seeing the descirption for each one": the title alone.
 //! - "copy same thing exactly" of the line over a message between agents, with "From " before it and
 //!   the time at its end.
-//! - "i likke the size of the cards we have now", "the colors are too strong in the transcript now
-//!   maybe we don't do colors": today's one-line card, a gray icon in front, no Inbox colors.
+//! - "the colors are too strong in the transcript now maybe we don't do colors": a gray icon in
+//!   front, no Inbox colors.
+//! - "i feel looks weird it's all full width cards": no box around the icon and title, which shows
+//!   under the pointer (on a phone, while pressed). A Live page that waits keeps its window card, at
+//!   about 60% of the chat's width.
 //! - "make hoveron the icon show tooltip of what each one is": the icon alone, its section and kind
 //!   in the tooltip. A phone has no hover, so there the section's name stands beside the icon and
 //!   the title gets two lines under it.

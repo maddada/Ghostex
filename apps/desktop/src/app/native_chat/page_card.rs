@@ -54,6 +54,9 @@ static VISUAL: std::sync::LazyLock<PageCardVisual> = std::sync::LazyLock::new(||
 });
 
 const CARD_GROUP: &str = "chat-page-card";
+/// The widest a waiting page of a coordinator's thread is, about 60% of the chat, beside the small
+/// rows around it (gx-chat-core `transcript/inbox_deliveries.rs`).
+const DELIVERED_WIDTH: f32 = 460.0;
 /// How long after the card opens its page in the floating window it asks for the new picture.
 const PICTURE_AFTER_OPEN: Duration = Duration::from_secs(4);
 
@@ -1070,6 +1073,9 @@ impl NativeChatView {
             .flex()
             .flex_col()
             .w_full()
+            .when(self.delivered_row, |card| {
+                card.max_w(px(DELIVERED_WIDTH * s))
+            })
             .min_w_0()
             .overflow_hidden()
             .bg(window_bg)

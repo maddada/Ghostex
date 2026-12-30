@@ -1,6 +1,7 @@
 //! What a thread sent to the Inbox, in its coordinator's chat: the line "From <thread>" with the
-//! time, and under it a card of one row. A thread's Live page has the same line over its window
-//! card, and takes the one-row card once it is answered (page_card.rs).
+//! time, and under it a row of its icon and title, whose box shows under the pointer. A thread's
+//! Live page has the same line over its window card, and takes the row once it is answered
+//! (page_card.rs).
 //!
 //! CDXC:Coordinators 2026-12-30 SEE-ALSO: packages/gx-chat-core/src/transcript/inbox_deliveries.rs
 //! (the user's decisions, the words and the icons) and
@@ -17,8 +18,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-/// The card's height, as a finished Live page's one row.
-const CARD_HEIGHT: f32 = 42.0;
+const ROW_HEIGHT: f32 = 30.0;
+/// The box under the pointer reaches this far past the icon, which stands at the column's edge.
+const ROW_PADDING: f32 = 8.0;
 const ICON_SIZE: f32 = 16.0;
 const CHECK_SIZE: f32 = 17.0;
 
@@ -86,23 +88,20 @@ impl NativeChatView {
         let words = self.find_label(&format!("inbox-delivery:{key}"), title.clone());
         let layout = words.layout().clone();
         let more = self.hover_menu_button(&key, &menu, p, cx);
-        div()
+        let row = div()
             .id(SharedString::from(format!("inbox-delivery:{key}")))
             .role(gpui::Role::Button)
             .aria_label(SharedString::from(label))
             .flex()
             .items_center()
-            .w_full()
+            .max_w_full()
             .min_w_0()
-            .h(px(CARD_HEIGHT * s))
+            .h(px(ROW_HEIGHT * s))
             .gap(px(super::cards::TITLE_ROW_GAP * s))
-            .px(px(12.0 * s))
+            .px(px(ROW_PADDING * s))
             .rounded(px(SINGLE_LINE_CARD.radius * s))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.card_row)
             .chat_cursor_pointer()
-            .hover(|style| style.border_color(p.muted.opacity(0.6)))
+            .hover(|style| style.bg(p.card_row))
             .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
             .when(!menu.is_empty(), |card| {
                 card.on_hover(self.page_card_hover(&key, cx)).on_mouse_down(
@@ -123,7 +122,7 @@ impl NativeChatView {
             ))
             .child(
                 SINGLE_LINE_CARD
-                    .title(div().flex_1().min_w_0().truncate(), p)
+                    .title(div().min_w_0().truncate(), p)
                     .id(SharedString::from(format!("inbox-delivery-title:{key}")))
                     .text_color(if settled { p.card_muted } else { p.foreground })
                     .child(words)
@@ -135,7 +134,6 @@ impl NativeChatView {
                         crate::app::screenshot_mode::tooltip(title.clone()).build(window, cx)
                     }),
             )
-            .children(more)
             .when(settled, |card| {
                 card.child(mark(
                     format!("inbox-delivery-check:{key}"),
@@ -146,6 +144,13 @@ impl NativeChatView {
                     s,
                 ))
             })
+            // Last, so nothing before it moves when it comes.
+            .children(more);
+        div()
+            .flex()
+            .min_w_0()
+            .mx(px(-ROW_PADDING * s))
+            .child(row)
             .into_any_element()
     }
 
