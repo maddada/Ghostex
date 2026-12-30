@@ -1,4 +1,3 @@
-use crate::data::*;
 use crate::rows::{row, section, Page, Section};
 
 /// Settings > Coordinators. The setup rows are gxserver's (`/api/readCoordinatorSettings`,
@@ -68,7 +67,6 @@ fn playbook() -> Section {
             row("closeFinishedWorkers", "Close finished workers", "A worker's chat closes by itself two hours after it finishes. Its coordinator first gets anything still open and asks you what it can't settle. Pinned chats and chats with unmerged work stay open, and a closed chat opens again with its history."),
             row("orchestratorPlaybook", "Customize coordinator", "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, extra and worker rules, reply-length and reminder guards, per project or for all projects, or edit as markdown files."),
             row("coordinatorFlowPage", "How coordinators work", "A short page on what a coordinator does for you, in your browser."),
-            row("coordinatorBoardView", "Coordinator board opens as", "What Work in the ⋯ menu at the top of a chat opens for a coordinator: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.").options(COORDINATOR_BOARD_VIEW_OPTIONS),
         ],
     )
 }
