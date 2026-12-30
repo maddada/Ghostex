@@ -266,9 +266,7 @@ impl GhostexGpuiApp {
         }
         if let Err(error) = self.open_extension_view_in_side_panel(
             id,
-            None,
-            ghostex_gx_core::ExtensionViewOpenMode::Show,
-            false,
+            crate::app::extensions::open_view::ExtensionViewOpen::clicked(None, None),
             cx,
         ) {
             log::warn!("Rail: could not open the extension view {id}: {error}");
@@ -399,7 +397,7 @@ impl GhostexGpuiApp {
                 "This view shows one project. Open a project, then press Open again.",
             )
         };
-        self.dispatch_gpui_app_modal_toast("info", title, text, cx);
+        self.dispatch_gpui_sidebar_toast("info", title, text, cx);
     }
 
     /// A click on item `key`, on the rail or its ⋯ menu.

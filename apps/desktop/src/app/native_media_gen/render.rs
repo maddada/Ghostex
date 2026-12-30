@@ -108,7 +108,11 @@ impl MediaGenPage {
             (Some(w), Some(h), _) => format!("{w}x{h}"),
             _ if item.kind == "audio" => super::sound::length_words(item),
             (_, _, Some(d)) => format!("{}s {}", d, item.resolution.as_deref().unwrap_or("720p")),
-            _ => item.kind.clone(),
+            _ => match item.kind.as_str() {
+                "image" | "edit" => tr("Picture").to_string(),
+                "video" => tr("Video").to_string(),
+                other => other.to_string(),
+            },
         };
 
         // A sound's button is in its player, a picture's and a film's on their corner.
@@ -146,7 +150,7 @@ impl MediaGenPage {
                         div()
                             .text_size(px(12.0))
                             .text_color(hsla(p.muted))
-                            .child(format!("Video · {dims}")),
+                            .child(format!("{} · {dims}", tr("Video"))),
                     )
                     .into_any_element()
             } else if item.status == "failed" {
@@ -160,7 +164,7 @@ impl MediaGenPage {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child("Loading preview...")
+                    .child(tr("Loading…"))
                     .into_any_element()
             })
             .children(download.map(|press| {

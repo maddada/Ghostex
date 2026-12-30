@@ -302,7 +302,7 @@ mod desktop {
             let run: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx: &mut gpui::App| {
                 let _ = app.update(cx, |app, cx| undo(app, cx));
             });
-            self.upsert_gpui_app_toast(
+            self.upsert_gpui_sidebar_toast(
                 GpuiAppToast {
                     id: TOAST_ID.to_string(),
                     level: GpuiAppToastLevel::Success,

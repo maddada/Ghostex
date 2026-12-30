@@ -576,6 +576,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "gxAir" | "gxAirEnabled" | "gxAirShowBig" | "gxAirOpenPages" | "gxAirArchiveAfter" => {
             &["gx air", "gx max", "simple mode"]
         }
+        "coordinatorControlPanel" | "coordinatorControlPanelEnabled" => &[
+            "control panel",
+            "coordinator",
+            "playbook",
+            "thread rules",
+            "experimental",
+            "beta",
+        ],
         "ghostexApps" | "ghostexAppsEnabled" => &[
             "html apps",
             "web apps",

@@ -60,6 +60,10 @@ impl ModalFit {
         }
     }
 
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.fixed
+    }
+
     /// Whether the content no longer fits and scrolls as a whole.
     pub(crate) fn scrolls(&self) -> bool {
         self.scrolls.get()
