@@ -214,11 +214,15 @@ pub(super) fn sidebar_toast_left_column(
         .into_any_element()
 }
 
-/// Subtle expand/collapse chevron button for compact sidebar toasts whose description is hidden
-/// until clicked (CDXC:AppModal 2026-12-30 DECISION).
+/// Visible expand/collapse chevron pill on the right of compact sidebar toasts whose details or
+/// overflowed title are hidden until clicked (CDXC:AppModal 2026-12-30 DECISION: User: "Make the
+/// toast never longer than 2. If I click on the toast, it expands, but we need to indicate this
+/// when I hover, or even without hovering. We need to indicate that this can expand so I can click
+/// on it to expand it."). Stays on the right so the card's bottom 2px and bottom-left remain free.
 pub(super) fn sidebar_toast_expand_button(
     id: impl Into<gpui::ElementId>,
     expanded: bool,
+    toast_hovered: bool,
     colors: &GpuiAppToastColors,
     light: bool,
 ) -> gpui::Stateful<gpui::Div> {
@@ -228,24 +232,52 @@ pub(super) fn sidebar_toast_expand_button(
     } else {
         "titlebar/chevron-down.svg"
     };
+    let rest_bg = ink.opacity(if toast_hovered {
+        if light { 0.12 } else { 0.16 }
+    } else if light {
+        0.06
+    } else {
+        0.08
+    });
+    let rest_border = ink.opacity(if toast_hovered {
+        if light { 0.22 } else { 0.26 }
+    } else if light {
+        0.12
+    } else {
+        0.14
+    });
+    let icon_color = if toast_hovered {
+        colors.title
+    } else {
+        colors.title.opacity(0.84)
+    };
     div()
         .id(id)
         .flex_shrink_0()
-        .self_start()
-        .size(px(18.0))
+        .map(|button| {
+            if expanded {
+                button.self_start()
+            } else {
+                button.self_center()
+            }
+        })
+        .w(px(22.0))
+        .h(px(20.0))
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(5.0))
-        .hover(move |style| style.bg(ink.opacity(0.08)))
-        .active(move |style| style.bg(ink.opacity(0.14)))
+        .border_1()
+        .border_color(rest_border)
+        .bg(rest_bg)
+        .hover(move |style| {
+            style
+                .bg(ink.opacity(if light { 0.16 } else { 0.20 }))
+                .border_color(ink.opacity(if light { 0.28 } else { 0.32 }))
+        })
+        .active(move |style| style.bg(ink.opacity(if light { 0.22 } else { 0.26 })))
         .cursor_pointer()
-        .child(
-            gpui::svg()
-                .path(icon)
-                .size(px(12.0))
-                .text_color(colors.description),
-        )
+        .child(gpui::svg().path(icon).size(px(12.0)).text_color(icon_color))
 }
 
 /// Compact sidebar toast row: left column (dot, plus Undo icon below when present), full-width
