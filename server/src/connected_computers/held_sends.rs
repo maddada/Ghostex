@@ -539,7 +539,11 @@ pub(crate) fn start_held_send_delivery(state: Arc<AppState>) {
                 _ = tick.tick() => {}
                 () = wake().notified() => {}
             }
-            for (computer, sends) in due(&state.paths) {
+            let paths = state.paths.clone();
+            let batch = tokio::task::spawn_blocking(move || due(&paths))
+                .await
+                .unwrap_or_default();
+            for (computer, sends) in batch {
                 tokio::task::spawn_blocking(move || deliver_in_order(&computer, sends));
             }
         }

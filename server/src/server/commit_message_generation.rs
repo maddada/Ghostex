@@ -73,32 +73,40 @@ pub(crate) async fn generate_commit_message_for_project(
     let project_id = read_project_id(params)?;
     let requested_file_paths = read_commit_message_generation_file_paths(params)?;
     let (project, project_path, projects, settings) = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
+        let paths = state.paths.clone();
+        let server_id = state.metadata.server_id.clone();
+        let project_id = project_id.clone();
+        tokio::task::spawn_blocking(
+            move || -> std::result::Result<(Value, String, Vec<Value>, Map<String, Value>), DomainStateError> {
+                let db = open_gxserver_database(&paths).map_err(|error| DomainStateError {
+                    code: "internalError",
+                    message: format!("SQLite gxserver state error: {error}"),
+                })?;
+                let repository = DomainRepository::new(&db, server_id.as_str());
+                let project = repository
+                    .get_project_without_session_history(&project_id)?
+                    .ok_or_else(|| {
+                        DomainStateError::not_found(format!("Project {project_id} does not exist."))
+                    })?;
+                let project_path = project
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                    .ok_or_else(|| {
+                        DomainStateError::bad_request("Project has no filesystem path.")
+                    })?
+                    .to_string();
+                let projects = vec![project.clone()];
+                let settings = read_agent_settings(&db)?;
+                Ok((project, project_path, projects, settings))
+            },
+        )
+        .await
+        .map_err(|error| DomainStateError {
             code: "internalError",
-            message: format!("SQLite gxserver state error: {error}"),
-        })?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let project = repository
-            .get_project_without_session_history(&project_id)?
-            .ok_or_else(|| {
-                DomainStateError::not_found(format!("Project {project_id} does not exist."))
-            })?;
-        let project_path = project
-            .get("path")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| DomainStateError::bad_request("Project has no filesystem path."))?
-            .to_string();
-        let projects = vec![project.clone()];
-        let settings = read_agent_settings(&db)?;
-        /*
-        CDXC:Build 2026-06-24-20:22:
-        Axum requires the HTTP fallback future to be Send. Read commit-message
-        generation metadata from SQLite up front and leave the rusqlite-backed
-        repository inside this block before awaiting Git actions or agent output.
-        */
-        (project, project_path, projects, settings)
+            message: format!("Failed to read commit message generation settings: {error}"),
+        })??
     };
     generate_commit_message_in(
         state,
@@ -651,15 +659,22 @@ pub(crate) async fn run_commit_message_generation_agent(
         message: "Could not start commit message generation.".to_string(),
     };
     let mut process = child.spawn().map_err(|_| start_failed())?;
-    if let (Some(prompt), Some(mut pipe)) = (stdin, process.stdin.take()) {
-        use tokio::io::AsyncWriteExt;
-        // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
-        let _ = pipe.write_all(prompt.as_bytes()).await;
-        drop(pipe);
-    }
+    let stdin_pipe = process.stdin.take();
+    let run_io = async {
+        let write_stdin = async {
+            if let (Some(prompt), Some(mut pipe)) = (stdin, stdin_pipe) {
+                use tokio::io::AsyncWriteExt;
+                // A CLI that exits before reading its prompt closes the pipe; its exit status says why.
+                let _ = pipe.write_all(prompt.as_bytes()).await;
+                drop(pipe);
+            }
+        };
+        let (_, output) = tokio::join!(write_stdin, process.wait_with_output());
+        output
+    };
     let output = tokio::time::timeout(
         Duration::from_millis(GXSERVER_COMMIT_MESSAGE_GENERATION_TIMEOUT_MS),
-        process.wait_with_output(),
+        run_io,
     )
     .await
     .map_err(|_| DomainStateError {

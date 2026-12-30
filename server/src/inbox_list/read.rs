@@ -12,6 +12,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::body::to_bytes;
+use futures_util::StreamExt;
 use ghostex_gx_chat_core::headless::{offer_of, HeadlessChat};
 use ghostex_gx_protocol::suggestion_ratings;
 use serde_json::{json, Map, Value};
@@ -324,17 +325,16 @@ pub(crate) async fn list(state: &AppState) -> Result<Value, String> {
             })
         })
         .collect();
-    for some in stale.chunks(READS_AT_ONCE) {
-        let reads = some.iter().map(|seen| async {
+    futures_util::stream::iter(stale)
+        .for_each_concurrent(READS_AT_ONCE, |seen| async move {
             let chat = chat_of(state, &seen.key.0, &seen.key.1).await;
             let read = chat.map(|chat| chat.items());
             if let Ok(mut kept) = kept().lock() {
                 let before = kept.remove(&seen.key);
                 kept.insert(seen.key.clone(), Kept::after(read, seen.print, before));
             }
-        });
-        futures_util::future::join_all(reads).await;
-    }
+        })
+        .await;
     // Asked for once the chats are read, so an answer given meanwhile is not shown as open.
     let mut own = super::approvals::rows(state);
     for (project_id, rows) in saved {

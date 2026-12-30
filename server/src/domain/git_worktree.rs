@@ -206,9 +206,16 @@ fn normalize_git_worktree_branch(branch: Option<&str>) -> String {
 /// Only reads (`rev-parse`, `worktree list`), so the real git (CDXC:Git 2026-11-04 in
 /// platform/git_program.rs).
 fn run_git(cwd: &str, args: &[&str]) -> String {
-    let mut command =
-        crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
-    let Ok(output) = command.output() else {
+    let command = crate::platform::git_program::own_git_command(std::path::Path::new(cwd), args);
+    let Ok(output) = crate::platform::process::run_bounded(
+        command,
+        crate::platform::process::RunLimits {
+            timeout: std::time::Duration::from_secs(10),
+            stdin: None,
+            stdout: crate::platform::process::Keep::Head(2 * 1024 * 1024),
+            stderr: crate::platform::process::Keep::Head(64 * 1024),
+        },
+    ) else {
         return String::new();
     };
     if !output.status.success() {

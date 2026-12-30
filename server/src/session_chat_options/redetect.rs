@@ -222,6 +222,7 @@ pub(crate) fn emit_session_chat_options_state_frame(
     let agent_session_id = read_runtime_text(&session, "agentSessionId");
     let queue =
         crate::session_chat_queue::read_session_chat_queue_snapshot(paths, project_id, session_id);
+    let branch_change = crate::session_branch_change::read_branch_change(project_id, session_id);
     // Same seq discipline as the prompt frame: take the epoch and the seq and
     // publish as one step, because the follower task publishes into the SAME
     // counter and can start a new generation in between
@@ -256,7 +257,7 @@ pub(crate) fn emit_session_chat_options_state_frame(
                 crate::session_snoozed_waits::insert_snoozed_waits(map, project_id, session_id);
                 crate::owner_asks::insert_owner_asks(map, project_id, session_id, true);
                 crate::session_needs_you::insert_needs_you(map, project_id, session_id);
-                crate::session_branch_change::insert_branch_change(map, project_id, session_id);
+                map.insert("branchChange".to_string(), branch_change);
                 crate::coordinators::insert_relayed_answers(map, project_id, session_id);
                 crate::autopilot::insert_chat_autopilot(map, project_id, session_id);
                 crate::collab_shim::insert_chat_collab(map, project_id, session_id);

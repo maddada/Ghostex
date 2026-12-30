@@ -87,10 +87,10 @@ impl LastTurnBranch {
 
     /// The frame's value: the two branches while they differ and the card was not closed on the
     /// folder's branch now.
-    fn frame_value(&self) -> Value {
-        match head_branch(&self.folder) {
+    fn frame_value_with(&self, current: Option<&str>) -> Value {
+        match current {
             Some(current)
-                if current != self.branch && self.dismissed_on.as_deref() != Some(&current) =>
+                if current != self.branch && self.dismissed_on.as_deref() != Some(current) =>
             {
                 json!({ "lastBranch": self.branch, "currentBranch": current })
             }
@@ -195,12 +195,10 @@ fn session_folder(repository: &DomainRepository<'_>, session: &Value) -> Option<
     crate::session_git_status::effective_session_git_cwd(session, project.as_ref())
 }
 
-/// The frame's `branchChange`, always present so a closed or settled card clears on every client.
-pub(crate) fn insert_branch_change(
-    frame: &mut Map<String, Value>,
-    project_id: &str,
-    session_id: &str,
-) {
+/// Reads the `branchChange` value outside `SessionChatStream::emit_sequenced`'s emit lock
+/// (CDXC:AgentScreenDetection 2026-08-24), avoiding SQLite or `.git/HEAD` reads while the emit
+/// mutex is held and reading `HEAD` at most once when the record and session share a folder.
+pub(crate) fn read_branch_change(project_id: &str, session_id: &str) -> Value {
     let key = record_key(project_id, session_id);
     let cached = records()
         .lock()
@@ -225,12 +223,32 @@ pub(crate) fn insert_branch_change(
         remember(project_id, session_id, record.clone(), folder.clone());
         Watched { record, folder }
     });
-    let mut value = watched
-        .record
-        .as_ref()
-        .map_or_else(|| json!({}), LastTurnBranch::frame_value);
-    value["folderBranch"] = json!(watched.folder.as_deref().and_then(head_branch));
-    frame.insert("branchChange".to_string(), value);
+    let folder_branch = watched.folder.as_deref().and_then(head_branch);
+    let mut value = watched.record.as_ref().map_or_else(
+        || json!({}),
+        |record| {
+            let current = if watched.folder.as_deref() == Some(record.folder.as_str()) {
+                folder_branch.clone()
+            } else {
+                head_branch(&record.folder)
+            };
+            record.frame_value_with(current.as_deref())
+        },
+    );
+    value["folderBranch"] = json!(folder_branch);
+    value
+}
+
+/// The frame's `branchChange`, always present so a closed or settled card clears on every client.
+pub(crate) fn insert_branch_change(
+    frame: &mut Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+) {
+    frame.insert(
+        "branchChange".to_string(),
+        read_branch_change(project_id, session_id),
+    );
 }
 
 /// The branch the chat's folder is on now (`Some(None)` off a branch), or `None` before the chat's
