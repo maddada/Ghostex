@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -58,7 +58,8 @@ fn text(value: &Value, pointer: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `/api/readSessionWhere {projectId, sessionId}`.
+/// `/api/readSessionWhere {projectId, sessionId, counts?}`. With `counts: false` no git runs: `git`
+/// has only its branch, read from HEAD, and `countsLeftOut`.
 pub(crate) async fn handle_read_session_where_http(
     state: &AppState,
     endpoint_path: String,
@@ -78,7 +79,8 @@ pub(crate) async fn handle_read_session_where_http(
             ));
         }
         let state = state.clone();
-        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id))
+        let counts = params.get("counts") != Some(&Value::Bool(false));
+        tokio::task::spawn_blocking(move || read_where(&state, &project_id, &session_id, counts))
             .await
             .map_err(|error| failure("internalError", error.to_string()))?
     }
@@ -97,6 +99,7 @@ fn read_where(
     state: &AppState,
     project_id: &str,
     session_id: &str,
+    counts: bool,
 ) -> Result<Value, DomainStateError> {
     let db = open_gxserver_database(&state.paths).map_err(|error| {
         failure(
@@ -134,6 +137,11 @@ fn read_where(
     };
     let parent_name = parent.as_ref().and_then(|parent| text(parent, "/name"));
     let git = folder.as_deref().and_then(|folder| {
+        if !counts {
+            crate::session_git_status::git_stamp::resolve_repo_layout(Path::new(folder))?;
+            let branch = crate::session_branch_change::head_branch(folder);
+            return Some(json!({ "branch": branch, "countsLeftOut": true }));
+        }
         let mut git = crate::session_details::read_changes(folder)?;
         // The kept answer may be from before a `git switch` (it is handed out while a new one is
         // read): the branch is the HEAD file's, which costs one small read.
@@ -223,7 +231,6 @@ fn terminal_backend(session: &Value) -> Option<String> {
         .filter(|provider| !provider.is_empty() && provider != "off")
 }
 
-#[derive(Clone)]
 struct Counts {
     at: Instant,
     value: Value,
@@ -236,18 +243,104 @@ fn counts_cache() -> &'static Mutex<HashMap<String, Counts>> {
 
 /// `{upstream, ahead, behind, changedFiles}` for the checkout at `cwd`: commits ahead of and behind
 /// its upstream (`null` without one), and the files `git status` lists. Blocking; reused for
-/// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against.
+/// [`COUNTS_FRESH_FOR`] while the folder stays on `branch`, whose upstream the counts are against,
+/// and past that for as long as nothing changed where a folder watch can tell ([`kept_counts`]).
+///
+/// CDXC:Git 2026-12-30 WHY:
+/// GitHub #3524: several chats of one project on screen ask in the same moment (they start together,
+/// and wake together when their window is uncovered), all found nothing kept yet, and each ran its
+/// own `git status`. One reads now and the others take its answer.
 fn read_counts(cwd: &str, branch: &str) -> Value {
-    let now = Instant::now();
     let key = format!("{cwd}\u{1f}{branch}");
-    if let Some(cached) = counts_cache()
-        .lock()
-        .ok()
-        .and_then(|cache| cache.get(&key).cloned())
-        .filter(|cached| now.duration_since(cached.at) < COUNTS_FRESH_FOR)
-    {
-        return cached.value;
+    if let Some(recent) = recent_counts(&key) {
+        return recent;
     }
+    let reading = counts_lock(&key);
+    let _turn = reading
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(recent) = recent_counts(&key) {
+        return recent;
+    }
+    kept_counts(cwd, &key, || {
+        let value = probe_counts(cwd);
+        if let Ok(mut cache) = counts_cache().lock() {
+            if cache.len() > 64 {
+                cache.clear();
+            }
+            cache.insert(
+                key.clone(),
+                Counts {
+                    // From the end of the read, so the chats that waited for it take its answer
+                    // however long it took.
+                    at: Instant::now(),
+                    value: value.clone(),
+                },
+            );
+        }
+        value
+    })
+}
+
+/// The counts read less than [`COUNTS_FRESH_FOR`] ago.
+fn recent_counts(key: &str) -> Option<Value> {
+    let cache = counts_cache().lock().ok()?;
+    let recent = cache.get(key)?;
+    (recent.at.elapsed() < COUNTS_FRESH_FOR).then(|| recent.value.clone())
+}
+
+/// Held while `key`'s counts are read.
+fn counts_lock(key: &str) -> Arc<Mutex<()>> {
+    static READING: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut reading = READING
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Locks nobody holds or waits on are dropped, so the map stays as small as the reads running.
+    reading.retain(|_, lock| Arc::strong_count(lock) > 1);
+    reading.entry(key.to_string()).or_default().clone()
+}
+
+/// The counts of `key`'s last `probe`, or a new one once something in the folder or its Git folders
+/// changed (`platform::folder_watch`).
+///
+/// CDXC:Git 2026-12-30 WHY:
+/// GitHub #3524 (macOS, a repository with about 180,000 files): the where pill asks every 30
+/// seconds, later than [`COUNTS_FRESH_FOR`], so its `git status` ran again on every ask whether or
+/// not anything had changed, seconds of processor time each. The lines changed beside it were kept
+/// by a watch already (`session_details/changes.rs`).
+#[cfg(any(windows, target_os = "macos"))]
+fn kept_counts(cwd: &str, key: &str, probe: impl FnOnce() -> Value) -> Value {
+    use crate::platform::folder_watch::{ChangeGatedCache, GitFolders, Look, MAX_WATCH_START_WAIT};
+    static KEPT: OnceLock<ChangeGatedCache<Value>> = OnceLock::new();
+    let kept = KEPT.get_or_init(|| ChangeGatedCache::named("sessionWhere"));
+    // `look_watched`: a folder too big to watch keeps an answer for 30 seconds, as long as the pill
+    // waits between two asks, so its counts could get a minute old. They are read each time there.
+    let ticket = match kept.look_watched(key, Path::new(cwd), GitFolders::WithSharedRefs) {
+        Look::Kept(value) => return value,
+        Look::Read(ticket) => Some(ticket),
+        Look::Start(claim) => claim.start_within(MAX_WATCH_START_WAIT),
+        Look::Starting => None,
+    };
+    let value = probe();
+    // A read that failed or ran out of time is asked again: no changed files, or an upstream
+    // without the commits ahead of it.
+    let whole = !value["changedFiles"].is_null()
+        && (value["upstream"].is_null() || !value["ahead"].is_null());
+    if let Some(ticket) = ticket.filter(|_| whole) {
+        kept.remember(key, ticket, value.clone());
+    }
+    value
+}
+
+/// Linux has no folder watch: every ask past [`COUNTS_FRESH_FOR`] reads.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn kept_counts(_cwd: &str, _key: &str, probe: impl FnOnce() -> Value) -> Value {
+    probe()
+}
+
+/// The three git reads behind [`read_counts`].
+fn probe_counts(cwd: &str) -> Value {
     let git = |args: &[&str]| crate::session_git_status::run_git_probe_command(cwd, args);
     let upstream = git(&[
         "rev-parse",
@@ -279,23 +372,10 @@ fn read_counts(cwd: &str, branch: &str) -> Value {
             .filter(|line| !line.trim().is_empty())
             .count())
     });
-    let value = json!({
+    json!({
         "upstream": upstream,
         "ahead": ahead,
         "behind": behind,
         "changedFiles": changed_files,
-    });
-    if let Ok(mut cache) = counts_cache().lock() {
-        if cache.len() > 64 {
-            cache.clear();
-        }
-        cache.insert(
-            key,
-            Counts {
-                at: now,
-                value: value.clone(),
-            },
-        );
-    }
-    value
+    })
 }

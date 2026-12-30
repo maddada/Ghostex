@@ -89,6 +89,9 @@ pub(super) struct Sink {
     pub(super) paused: bool,
     /// The view is the focused chat pane in an active window (`session_chat_focus.rs`).
     pub(super) focused: bool,
+    /// The window the view is drawn in is minimized or fully covered
+    /// (`native_chat/child_window.rs`).
+    pub(super) window_covered: bool,
     /// Whether the retained core holds an unrecorded sent message (`Retained::holds_unrecorded_send`,
     /// GitHub #1050), mirrored lock-free for warm-pool eviction guards.
     pub(super) holds_unrecorded_send: Arc<AtomicBool>,
@@ -137,6 +140,13 @@ pub(super) enum HostCommand {
         sink: u64,
         focused: bool,
     },
+    /// Updates whether the window one view is drawn in is minimized or fully covered.
+    #[cfg(not(ghostex_web))]
+    WindowCovered {
+        key: String,
+        sink: u64,
+        covered: bool,
+    },
     /// Where a machine's gxserver is.
     Endpoint {
         machine_id: String,
@@ -172,6 +182,8 @@ impl HostCommand {
             Self::Query { .. } => "query",
             Self::Pause { .. } => "pause",
             Self::Focus { .. } => "focus",
+            #[cfg(not(ghostex_web))]
+            Self::WindowCovered { .. } => "windowCovered",
             Self::Endpoint { .. } => "endpoint",
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
@@ -424,6 +436,8 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             | HostCommand::Pause { key, .. }
             | HostCommand::Focus { key, .. },
         ) => Some(key.clone()),
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::WindowCovered { key, .. }) => Some(key.clone()),
         Some(
             HostCommand::Endpoint { .. }
             | HostCommand::Inbound(_)
@@ -494,6 +508,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             events.extend(directory_owed(world, &key));
             events.extend(visibility_moved(world, &key));
             events.extend(focus_moved(world, &key));
+            events.extend(cover_moved(world, &key));
             drive(world, &key, events);
             #[cfg(not(ghostex_web))]
             if back {
@@ -522,6 +537,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             let mut events = Vec::new();
             events.extend(visibility_moved(world, &key));
             events.extend(focus_moved(world, &key));
+            events.extend(cover_moved(world, &key));
             if !events.is_empty() {
                 drive(world, &key, events);
             }
@@ -646,17 +662,23 @@ fn step(world: &mut World, command: Option<HostCommand>) {
                 directory_owed(world, &key).into_iter().collect()
             };
             events.extend(focus_moved(world, &key));
-            match visibility_moved(world, &key) {
+            let (visibility, cover) = (visibility_moved(world, &key), cover_moved(world, &key));
+            // The core never takes the chat for one on screen in between, which would run the Git
+            // reads its covered window holds: paused, it is hidden before it stops being covered,
+            // and shown again, it is covered before it is shown.
+            let moved = if paused {
+                [visibility, cover]
+            } else {
+                [cover, visibility]
+            };
+            events.extend(moved.into_iter().flatten());
+            if !events.is_empty() {
                 // The chat's held clocks catch up in the same turn, and the drive drains it.
-                Some(event) => {
-                    events.push(event);
-                    drive(world, &key, events);
-                }
-                None if !events.is_empty() => drive(world, &key, events),
+                drive(world, &key, events);
+            } else if resumed {
                 // Shown again: everything the view missed, as one drain from the revision it last
                 // had.
-                None if resumed => publish(world, &key, Vec::new()),
-                None => {}
+                publish(world, &key, Vec::new());
             }
         }
         Some(HostCommand::Focus { key, sink, focused }) => {
@@ -672,6 +694,20 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             }
             view.sink.focused = focused;
             if let Some(event) = focus_moved(world, &key) {
+                drive(world, &key, vec![event]);
+            }
+        }
+        #[cfg(not(ghostex_web))]
+        Some(HostCommand::WindowCovered { key, sink, covered }) => {
+            let Some(view) = world
+                .views
+                .get_mut(&key)
+                .and_then(|views| views.iter_mut().find(|view| view.sink.id == sink))
+            else {
+                return;
+            };
+            view.sink.window_covered = covered;
+            if let Some(event) = cover_moved(world, &key) {
                 drive(world, &key, vec![event]);
             }
         }
@@ -842,6 +878,19 @@ fn focus_moved(world: &World, key: &str) -> Option<Event> {
     let current = world.store.get(key)?.core.state().core.focused;
     let wanted = focused(world, key);
     (current != Some(wanted)).then_some(Event::Focus { focused: wanted })
+}
+
+/// Whether every window showing the chat is minimized or fully covered, when its core was last told
+/// otherwise. A chat with no shown view is hidden instead, which holds more (`visibility_moved`).
+fn cover_moved(world: &World, key: &str) -> Option<Event> {
+    let current = world.store.get(key)?.core.state().core.window_covered;
+    let covered = shown(world, key)
+        && world.views.get(key).is_some_and(|views| {
+            views
+                .iter()
+                .all(|view| view.sink.paused || view.sink.window_covered)
+        });
+    (current != covered).then_some(Event::WindowCovered { covered })
 }
 
 /// How often the timer pass compares the chats' settings with Settings.

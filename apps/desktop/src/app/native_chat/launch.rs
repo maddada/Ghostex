@@ -219,6 +219,8 @@ impl NativeChatView {
         self.config = config;
         let runtime = Self::start_runtime(&self.config, cx);
         runtime.set_focused(self.pane_focused);
+        #[cfg(not(ghostex_web))]
+        runtime.set_window_covered(self.window_covered);
         self.runtime = Some(runtime);
         self.reset_announcements();
         // The new session's chat core has heard none of this view's folds, which the working card
