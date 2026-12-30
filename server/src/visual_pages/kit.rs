@@ -389,6 +389,36 @@ html[data-gx-theme=light] .gx-change-drawer{background:#fff;box-shadow:0 10px 32
 .gx-change-drawer:focus-within{border-color:color-mix(in srgb,var(--gx-fg) 30%,transparent)}
 /* It shows at once and only hides late: an invisible box cannot take the keyboard. */
 .gx-change-drawer[hidden]{opacity:0;visibility:hidden;transform:translateY(10px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+/* Write notes drawer: desktop wears the reply box look; phone wears a compact 3-line floating text box above the Send bar (CDXC:LivePages 2026-12-30). */
+.gx-notes-drawer{position:fixed;z-index:42;left:max(16px,var(--gx-view-left,0px));right:max(16px,var(--gx-view-right,0px));bottom:max(20px,env(safe-area-inset-bottom,0px));max-width:var(--gx-text-width);max-height:calc(100vh - 70px);margin:0 auto;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--gx-line-strong);border-radius:18px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:0 10px 32px rgba(5,5,5,.32);color:var(--gx-fg);font:13px/1.45 var(--font-sans);transition:opacity .18s ease,transform .18s ease}
+html[data-gx-theme=light] .gx-notes-drawer{background:#fff;box-shadow:0 10px 32px rgba(5,5,5,.16)}
+.gx-notes-drawer:focus-within{border-color:color-mix(in srgb,var(--gx-fg) 30%,transparent)}
+.gx-notes-drawer[hidden]{opacity:0;visibility:hidden;transform:translateY(10px);transition:opacity .18s ease,transform .18s ease,visibility 0s .18s}
+.gx-notes-drawer .gx-notes-input.gx-box{width:100%;min-height:56px;max-height:38vh;margin:0;padding:6px 8px;border:0;border-radius:0;background:none;box-shadow:none;color:var(--gx-fg);font:14px/1.5 var(--font-sans);overflow-y:auto;resize:none;outline:none}
+.gx-notes-drawer .gx-notes-input.gx-box.gx-empty::before{top:6px;left:8px;right:8px}
+.gx-notes-x{display:none}
+.gx-notes-foot{display:flex;align-items:center;gap:6px}
+.gx-notes-hint{flex:1;min-width:0;font-size:12px;color:var(--gx-muted);overflow-wrap:anywhere;padding:0 4px}
+.gx-notes-hint.gx-error{color:var(--destructive)}
+.gx-notes-close,.gx-notes-attach,.gx-notes-mic,.gx-notes-done{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;box-sizing:border-box;padding:0;border:0;border-radius:15px;cursor:pointer;flex:none}
+.gx-notes-close,.gx-notes-attach,.gx-notes-mic{background:color-mix(in srgb,var(--gx-fg) 8%,transparent);color:var(--gx-muted)}
+.gx-notes-close:hover:not(:disabled),.gx-notes-attach:hover:not(:disabled),.gx-notes-mic:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent);color:var(--gx-fg)}
+.gx-notes-mic.gx-mic-on,.gx-notes-mic.gx-mic-on:hover:not(:disabled){color:var(--destructive);background:color-mix(in srgb,var(--destructive) 14%,transparent)}
+.gx-notes-mic.gx-mic-busy svg{animation:gx-mic-spin 1s linear infinite}
+.gx-notes-done{background:var(--gx-control);color:var(--gx-bg)}
+.gx-notes-done:hover:not(:disabled){opacity:.9}
+.gx-notes-foot button svg{width:15px;height:15px;pointer-events:none}
+.gx-notes-foot button:focus-visible,.gx-notes-x:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+.gx-notes-foot button[hidden]{display:none}
+html[data-gx-bar=bottom] .gx-notes-drawer{left:calc(var(--gx-view-left,0px) + 12px);right:calc(var(--gx-view-right,0px) + 12px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);padding:6px;border-radius:14px;gap:0}
+html[data-gx-bar=bottom] .gx-notes-drawer .gx-notes-input.gx-box{min-height:76px;max-height:76px;padding:6px 34px 6px 8px;font:15px/21px var(--font-sans);overflow-y:auto}
+html[data-gx-bar=bottom] .gx-notes-drawer .gx-notes-input.gx-box.gx-empty::before{top:6px;left:8px;right:34px}
+html[data-gx-bar=bottom] .gx-notes-x{display:inline-flex;align-items:center;justify-content:center;position:absolute;top:6px;right:6px;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-muted);cursor:pointer;z-index:1}
+html[data-gx-bar=bottom] .gx-notes-x:hover{background:color-mix(in srgb,var(--gx-fg) 15%,transparent);color:var(--gx-fg)}
+html[data-gx-bar=bottom] .gx-notes-x svg{width:14px;height:14px;pointer-events:none}
+html[data-gx-bar=bottom] .gx-notes-foot{display:none}
+html[data-gx-bar=bottom][data-gx-tight] .gx-notes-drawer{bottom:calc(var(--gx-bar-bottom,46px) + var(--gx-keyboard,0px) + 4px);padding:4px}
+html[data-gx-bar=bottom][data-gx-tight] .gx-notes-drawer .gx-notes-input.gx-box{min-height:44px;max-height:calc(100vh - var(--gx-bar-bottom,46px) - var(--gx-keyboard,0px) - 20px)}
 .gx-change-input{width:100%;min-height:52px;box-sizing:border-box;resize:none;field-sizing:content;max-height:40vh;padding:6px 8px;border:0;background:none;color:var(--gx-fg);font:14px/1.5 var(--font-sans);outline:none}
 .gx-change-foot{display:flex;align-items:center;gap:8px}
 .gx-change-hint{flex:1;min-width:0;color:var(--gx-muted);overflow-wrap:anywhere}
@@ -526,8 +556,7 @@ html[data-gx-bar=bottom]{scroll-padding-bottom:calc(var(--gx-bar-bottom,57px) + 
 html[data-gx-bar=top] body{border-top:42px solid transparent}
 html[data-gx-bar=bottom] body{border-bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard-room,0px)) solid transparent}
 html[data-gx-bar] body>.gx-send{position:fixed;left:0;right:0;z-index:40;box-sizing:border-box;flex-wrap:nowrap;gap:6px;margin:0;border:0;border-radius:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--background);font:500 12px/1.3 var(--font-sans);color:var(--gx-text)}
-html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 8px;justify-content:flex-end;border-bottom:1px solid transparent}
-html[data-gx-bar=top][data-gx-controls=right] body>.gx-send{justify-content:flex-start}
+html[data-gx-bar=top] body>.gx-send{top:0;height:42px;padding:0 10px;justify-content:flex-start;border-bottom:1px solid transparent}
 html[data-gx-bar=top][data-gx-bar-empty]{--gx-bar-over:0px;scroll-padding-top:12px}
 html[data-gx-bar=top][data-gx-bar-empty] body>.gx-send{visibility:hidden}
 html[data-gx-bar=top][data-gx-scrolled] body>.gx-send{border-bottom-color:var(--gx-line)}
@@ -539,48 +568,65 @@ body>.gx-send>.gx-send-count,body>.gx-send>.gx-send-status{padding:0 2px 0 4px;f
 body>.gx-send>.gx-send-status{display:none}
 body>.gx-send.gx-said>.gx-send-count{display:none}
 body>.gx-send.gx-said>.gx-send-status:not(:empty){display:block}
-body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:26px;margin:0;padding:0 11px;border:0;border-radius:13px;font:500 12px/26px var(--font-sans);white-space:nowrap}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
-html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more){background:rgba(0,0,0,.07)}
-html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
-body>.gx-send>:is(.gx-ask-changes,.gx-bar-more,.gx-send-button):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-send-button,.gx-bar-more){height:26px;margin:0;padding:0 11px;border:0;border-radius:13px;font:500 12px/26px var(--font-sans);white-space:nowrap}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more){background:color-mix(in srgb,var(--gx-fg) 10%,transparent);color:var(--gx-text)}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more):hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 16%,transparent)}
+html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more){background:rgba(0,0,0,.07)}
+html[data-gx-theme=light] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more):hover:not(:disabled){background:rgba(0,0,0,.12)}
+body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more,.gx-send-button):focus-visible,.gx-float>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:1px}
 body>.gx-send>.gx-bar-more{display:none;width:26px;padding:0;align-items:center;justify-content:center;cursor:pointer}
 body>.gx-send.gx-has-more>.gx-bar-more{display:inline-flex}
-body>.gx-send:not([data-gx-fold="0"],[data-gx-fold="1"])>.gx-ask-changes,html[data-gx-ask-menu]:not([data-gx-ask-bar]) body>.gx-send>.gx-ask-changes{display:none}
-/* The count at the left edge, the buttons at the right end, or in the middle on a phone held on its side (`sideways` in kit/send_bar.js), whatever the count says: what happened to a send breaks into lines beside them (its full words stand above the bar). */
-html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(3,auto);gap:0}
-html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(3,auto) minmax(0,1fr)}
-html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:6px}
+html[data-gx-bar=top] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes,.gx-bar-more),html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-write-notes){display:none!important}
+/* Unified subtle split button in the top bar (browser / Files view): one smooth pill with an inset 1px divider line. */
+.gx-split{display:none;align-items:center;height:26px;border-radius:13px;background:var(--gx-control);color:var(--gx-bg);overflow:hidden;flex:none;margin-left:auto}
+html[data-gx-bar=top] body>.gx-send>.gx-split{display:inline-flex}
+.gx-split[hidden]{display:none!important}
+.gx-split>.gx-send-button{height:100%;margin:0;padding:0 12px;border:0;border-radius:0;background:transparent;color:inherit;font:500 12px/26px var(--font-sans);white-space:nowrap}
+.gx-split.gx-split-has-menu>.gx-send-button{padding:0 9px 0 12px}
+.gx-split>.gx-send-button:hover:not(:disabled),.gx-split>.gx-split-toggle:hover:not(:disabled),.gx-split>.gx-split-toggle[aria-expanded=true]{background:color-mix(in srgb,var(--gx-bg) 10%,transparent);opacity:1}
+.gx-split-line{width:1px;height:13px;flex:none;border-radius:1px;background:color-mix(in srgb,var(--gx-bg) 18%,transparent)}
+.gx-split-toggle{display:inline-flex;align-items:center;justify-content:center;height:100%;padding:0 8px 0 6px;border:0;border-radius:0;background:transparent;color:inherit;cursor:pointer;flex:none}
+.gx-split-toggle>svg{width:12px;height:12px;opacity:.85;pointer-events:none}
+.gx-split-toggle:disabled{opacity:.5;cursor:default}
+.gx-split>:focus-visible{outline:2px solid var(--gx-muted);outline-offset:-2px}
+.gx-split-line[hidden],.gx-split-toggle[hidden]{display:none!important}
+/* The count at the left edge, the ⋯ button and Send at the right end (or in the middle on a phone held on its side, `sideways` in kit/send_bar.js). */
+html[data-gx-bar=bottom] body>.gx-send{display:grid;grid-template-columns:minmax(min-content,1fr) repeat(2,auto);gap:0}
+html[data-gx-bar=bottom][data-gx-sideways] body>.gx-send{grid-template-columns:minmax(min-content,1fr) repeat(2,auto) minmax(0,1fr)}
+html[data-gx-bar=bottom] body>.gx-send>*{grid-row:1;margin-right:8px}
 html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-count,.gx-send-status){grid-column:1;justify-self:start;font-size:13px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-send-status{padding:0;line-height:13px;white-space:normal}
-html[data-gx-bar=bottom] body>.gx-send>.gx-ask-changes{grid-column:2}
-html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:3}
-html[data-gx-bar=bottom] body>.gx-send>.gx-send-button{grid-column:4;margin-right:0}
-html[data-gx-bar=bottom] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
+html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{grid-column:2}
+html[data-gx-bar=bottom] body>.gx-send>.gx-send-button{grid-column:3;margin-right:0}
+html[data-gx-bar=bottom] body>.gx-send>:is(.gx-send-button,.gx-bar-more){height:40px;padding:0 16px;border-radius:12px;font-size:14px;line-height:40px}
 html[data-gx-bar=bottom] body>.gx-send>.gx-bar-more{width:40px;padding:0}
 html[data-gx-bar=bottom][data-gx-tight] body>.gx-send{padding-top:3px;padding-bottom:3px}
-html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>:is(.gx-ask-changes,.gx-send-button,.gx-bar-more){height:30px;line-height:30px}
+html[data-gx-bar=bottom][data-gx-tight] body>.gx-send>:is(.gx-send-button,.gx-bar-more){height:30px;line-height:30px}
 /* The seam between the window's row and the page, once something scrolled under it. */
 .gx-bar-line{display:none}
 html[data-gx-bar=window][data-gx-scrolled] .gx-bar-line{display:block;position:fixed;top:0;left:0;right:0;z-index:40;height:1px;background:var(--gx-line);pointer-events:none}
-/* What opens from the bar: right under it, or right above it on a phone. */
-.gx-bar-panels{position:fixed;z-index:41;top:4px;right:8px;width:min(400px,calc(100% - 16px));display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font:13px/1.45 var(--font-sans)}
+/* What opens from the bar: right under the split button at the top right, or right above the bottom bar on a phone. */
+.gx-bar-panels{position:fixed;z-index:43;top:4px;right:8px;width:min(400px,calc(100% - 16px));display:flex;flex-direction:column;align-items:flex-end;gap:6px;pointer-events:none;font:13px/1.45 var(--font-sans)}
 .gx-bar-panels>*{pointer-events:auto;box-sizing:border-box;width:100%;border:1px solid var(--gx-line-strong);border-radius:14px;background:color-mix(in srgb,var(--gx-fg) 5%,var(--gx-bg));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:none;backdrop-filter:none;color:var(--gx-text)}
 .gx-bar-panels>[hidden]{display:none}
-html[data-gx-controls=right] .gx-bar-panels{left:8px;right:auto;align-items:flex-start}
-html[data-gx-bar=top] .gx-bar-panels{top:46px}
+html[data-gx-bar=top] .gx-bar-panels{top:46px;left:auto;right:10px;align-items:flex-end}
 html[data-gx-bar=bottom] .gx-bar-panels{top:auto;left:var(--gx-view-left,0px);right:var(--gx-view-right,0px);bottom:calc(var(--gx-bar-bottom,57px) + var(--gx-keyboard,0px) + 8px);width:min(720px,calc(100% - var(--gx-view-left,0px) - var(--gx-view-right,0px) - 28px));margin:0 auto;align-items:flex-end}
 /* No room for both: what opened lies over the bar until it closes. */
 html[data-gx-bar=bottom][data-gx-tight] .gx-bar-panels{bottom:calc(var(--gx-keyboard,0px) + 3px)}
 .gx-bar-note{padding:10px 14px;overflow-wrap:anywhere}
 .gx-bar-note.gx-error{border-color:color-mix(in srgb,var(--destructive) 45%,transparent);color:var(--gx-fg)}
-.gx-bar-panels>.gx-bar-menu{width:210px;padding:5px;display:flex;flex-direction:column}
+.gx-bar-panels>.gx-bar-menu{width:272px;padding:6px;display:flex;flex-direction:column;gap:2px}
+html[data-gx-bar=bottom] .gx-bar-panels>.gx-bar-menu{width:224px}
 .gx-bar-panels>.gx-bar-menu[hidden]{display:none}
-.gx-bar-menu button{padding:7px 10px;border:0;border-radius:8px;background:none;color:var(--gx-fg);font:13px/1.4 var(--font-sans);text-align:left;cursor:pointer}
+.gx-bar-menu button{display:flex;align-items:flex-start;gap:9px;padding:8px 10px;border:0;border-radius:8px;background:none;color:var(--gx-fg);font:500 13px/1.35 var(--font-sans);text-align:left;cursor:pointer}
+.gx-bar-menu button>svg{width:15px;height:15px;margin-top:1px;flex:none;color:var(--gx-muted)}
+.gx-bar-menu .gx-menu-body{display:flex;flex-direction:column;gap:2px;min-width:0}
+.gx-bar-menu .gx-menu-sub{font-size:11.5px;font-weight:400;line-height:1.35;color:var(--gx-muted)}
 .gx-bar-menu button:hover,.gx-bar-menu button:focus-visible{outline:none;background:color-mix(in srgb,var(--gx-fg) 10%,transparent)}
 .gx-bar-menu button:disabled{opacity:.5;cursor:default}
-html[data-gx-bar=bottom] .gx-bar-menu button{padding:12px 14px;font-size:15px}
+html[data-gx-bar=bottom] .gx-bar-menu button{align-items:center;padding:12px 14px;font-size:15px}
+html[data-gx-bar=bottom] .gx-bar-menu button>svg{width:17px;height:17px;margin-top:0}
+html[data-gx-bar=bottom] .gx-bar-menu .gx-menu-sub{display:none}
 /* Ask for changes and Submit on a computer: over the page, in the middle of its column (`--gx-float-middle`, measured in kit/send_bar.js). The page ends with an empty strip as tall as it, with the same air above and below. */
 html{--gx-float-low:max(24px,env(safe-area-inset-bottom,0px));--gx-float-room:calc(var(--gx-float-tall,34px) + var(--gx-float-low) + 24px)}
 .gx-float{position:fixed;z-index:39;left:var(--gx-float-middle,50%);translate:-50% 0;bottom:var(--gx-float-low);display:flex;gap:8px;width:max-content;max-width:calc(100% - 32px);transition:opacity .18s ease,transform .18s ease}
@@ -589,7 +635,7 @@ html[data-gx-asking] .gx-float{opacity:0;visibility:hidden;transform:translateY(
 html[data-gx-asking=app] .gx-float{transition:none}
 /* What the page's own box covers can be scrolled clear of it. */
 html[data-gx-asking=page][data-gx-float=""] body{border-bottom-width:170px}
-@media (prefers-reduced-motion:reduce){html .gx-float,html .gx-change-drawer,html[data-gx-bar=bottom] body>.gx-send{transition:none!important}}
+@media (prefers-reduced-motion:reduce){html .gx-float,html .gx-change-drawer,html .gx-notes-drawer,html[data-gx-bar=bottom] body>.gx-send{transition:none!important}}
 .gx-float[hidden],.gx-float>[hidden],body>.gx-send>[hidden]{display:none!important}
 .gx-float>:is(.gx-ask-changes,.gx-send-button){height:34px;margin:0;padding:0 16px;border:0;border-radius:17px;font:500 13.5px/34px var(--font-sans);white-space:nowrap;box-shadow:0 5px 16px rgba(5,5,5,.28)}
 /* Submit and Seen are as wide, so Ask for changes stands in the same spot beside either. */
@@ -608,7 +654,7 @@ html[data-gx-float=inside][data-gx-bar] body gx-questions{padding-bottom:var(--g
 html[data-gx-bar=top] :is(gx-page,body>gx-questions){padding-top:14px}
 html[data-gx-bar=top]:not([data-gx-app])>body:not(:has(gx-page,gx-questions:not([data-gx-seen]))){padding-top:14px}
 html[data-gx-bar] :is(gx-page,body>gx-questions){padding-bottom:28px}
-html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer){display:none!important}
+html[data-gx-thumbnail] :is(.gx-send,.gx-bar-panels,.gx-bar-line,.gx-float,.gx-change-drawer,.gx-notes-drawer){display:none!important}
 html[data-gx-thumbnail] body{border-top:0!important;border-bottom:0!important}
 /* Outside answerer chips and per-person read-only preview (CDXC:Sharing 2026-11-24).
    CDXC:Sharing 2026-12-26 WHY: the names scroll away with the page's top; pinned, they covered the letters at the questions (people.css), which are there to be clicked. While someone's answers are open they stay, for Back. */
@@ -1220,7 +1266,7 @@ function autoTie(questions,explicit){
       return;
     }
     /* Variants to pick from: at least two mockup-sized blocks above the question (counted innermost, so a band holding two frames counts as two). An icon, a logo, one picture, context pictures marked `data-gx-no-pick` (or an unmarked before-and-after pair), or pictures of finished work above one verdict question ("Merge it?", "Build it?", Yes/No, "Repair it?", "Seen") are not choices between variants. */
-    var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
+    var shown=Array.prototype.filter.call(document.querySelectorAll(MOCKUP),function(n){if(n.closest("gx-question,.gx-send,.gx-bar-panels,.gx-float,.gx-notes-drawer,.gx-change-drawer,.gx-seg,.gx-theme-switch,#gx-tip,gx-pick,[data-pick]")||!above(n))return false;var r=n.getBoundingClientRect();return r.width>=MOCKUP_MIN_WIDTH&&r.height>=MOCKUP_MIN_HEIGHT;});
     var inner=shown.filter(function(n){return !shown.some(function(o){return o!==n&&n.contains(o);})&&!n.closest(NO_PICK)&&!(n.matches("gx-wide,.gx-figure,figure")&&n.querySelector(NO_PICK));});
     /* 2026-12-06 (Q641): choices lettered like variants ("A. Tabs", "Option B") under one combined picture are variants too, drawn together with no card to pick each from. Choices lettered only by `ghostex visual build` (`data-plain`) and verdict questions are not variants. */
     /* The kit runs before pictures load, so a picture still loading counts as one here (an `<img>` that is not complete has no size yet). */

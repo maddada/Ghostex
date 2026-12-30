@@ -7,7 +7,17 @@ use serde_json::json;
 use super::model::{RailExtensionView, RailItemState, RailLinkPin};
 use crate::GhostexGpuiApp;
 use crate::app::claude_web::{TakeoverPage, WebPlace};
+use crate::app::model::GpuiAppModalKind;
 use crate::app::native_sidebar::actions::NativeSidebarAction;
+use crate::app::window::GpuiTitlebarPopupKind;
+
+/// What hangs beside a rail button without being a menu of the rail's (native_sidebar/menus.rs).
+#[derive(Clone, Copy)]
+pub(crate) enum RailCard {
+    /// A panel of ⋯'s (titlebar/menu_panels.rs).
+    Panel(GpuiTitlebarPopupKind),
+    ThemeEditor,
+}
 
 /// Whether another computer is saved in Settings › Devices.
 fn remote_computer_saved() -> bool {
@@ -459,9 +469,31 @@ impl GhostexGpuiApp {
                         .set(self.sidebar_rail.more_bounds.get());
                 }
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+                self.sidebar_rail_card_opened(RailCard::ThemeEditor);
             }
             _ => {}
         }
+    }
+
+    /// `card` was opened beside a rail button: the opened icons stay for as long as it is there.
+    pub(crate) fn sidebar_rail_card_opened(&mut self, card: RailCard) {
+        self.sidebar_rail.fold.card = Some(card);
+    }
+
+    /// Whether that card is still open. Once it is not, the same one opened from elsewhere is
+    /// none of the rail's.
+    pub(super) fn sidebar_rail_card_open(&mut self) -> bool {
+        let open = match self.sidebar_rail.fold.card {
+            Some(RailCard::Panel(kind)) => self.titlebar_popup_menu_open(kind),
+            Some(RailCard::ThemeEditor) => {
+                self.native_app_modal_kind() == Some(GpuiAppModalKind::ThemeEditor)
+            }
+            None => false,
+        };
+        if !open {
+            self.sidebar_rail.fold.card = None;
+        }
+        open
     }
 
     pub(crate) fn sidebar_rail_hovered(&self) -> bool {

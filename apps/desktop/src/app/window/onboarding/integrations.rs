@@ -460,7 +460,7 @@ impl GpuiOnboardingWindow {
                     )),
             )
             .child(div().flex_1())
-            .child(div().w(px(440.0)).child(modal_segmented_control(
+            .child(div().min_w(px(440.0)).child(modal_segmented_control(
                 &p,
                 "onboarding-how-agents-ask-pick",
                 &levels,

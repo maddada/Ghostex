@@ -3,8 +3,9 @@
 
 use gpui::{
     AppContext as _, Bounds, DragMoveEvent, IntoElement, ParentElement, Pixels, Point, Render,
-    Styled, Window, div, px,
+    Size, Styled, Window, div, px,
 };
+use gpui_component::scroll::ScrollbarMode;
 use serde_json::{Value, json};
 
 use super::{SidebarMenuOpener, SidebarMenuPanel};
@@ -18,6 +19,8 @@ use crate::app::helpers::{
 pub(crate) const DRAG_SPACE: &str = "dragSpace";
 /// The tallest the list gets, before the zoom.
 const SPACES_MENU_HEIGHT: f32 = 460.0;
+/// Under the list's last row, before the zoom (panels.rs).
+const LIST_PADDING: f32 = 6.0;
 /// How near the list's end the pointer scrolls it, and by how much a move does.
 const SCROLL_EDGE: f32 = 24.0;
 const SCROLL_STEP: f32 = 10.0;
@@ -43,6 +46,25 @@ impl Render for SpaceRowDrag {
             .text_color(titlebar_popup_menu_foreground())
             .text_size(px(13.0 * scale))
             .child(self.name.clone())
+    }
+}
+
+impl SidebarMenuPanel {
+    /// When the scrollbar of the menu, drawn at `size`, shows: only while the rows scroll, like the
+    /// agent picker's (new_thread_picker.rs), but always in a list of Spaces that has more of them.
+    ///
+    /// CDXC:Spaces 2026-12-30 DECISION:
+    /// User: "when we open them the first time, we cannot see the scroll and that can confuse users so they think they don't have any more spaces Let's just add a scrollbar, turned on by default, on the new dropdown". A list that fits has no bar, and the other menus keep theirs.
+    pub(super) fn scrollbar_mode(&self, size: Size<Pixels>, scale: f32) -> ScrollbarMode {
+        let spaces = self.items.iter().any(|item| item[DRAG_SPACE].is_string());
+        // Rounding the rows to whole pixels can leave the list a little short at some zooms; up to
+        // the padding under its last row that hides nothing.
+        let hidden = self.wanted_height(size.width, scale) - size.height;
+        if spaces && hidden > px(LIST_PADDING * scale) {
+            ScrollbarMode::Always
+        } else {
+            ScrollbarMode::Scrolling
+        }
     }
 }
 

@@ -11,7 +11,7 @@
 //! User: "i want this sidebar to be inside the chat view", "when it's not enough space then it floats", and the button "not floating when there's space for it, but it should be floating when there isn't enough space width wise". Picked from the mockups: a docked column with the transcript re-centered in what is left (Q1), and when narrow "a floating card that closes when you click the chat" (Q5). The floating card is a chat menu window (option_menu/pill_menu.rs) like the working row's pill menus, never an overlay inside the pane (AGENTS.md, native layout discipline).
 //!
 //! CDXC:SessionDetails 2026-11-20 DECISION:
-//! User, of the details opening as a dropdown while Work opened pinned beside the chat: make both "behave the same way, using the Work panel's logic: shown on the right of the session, with the same width rules". The panel is the Work panel's width (380) and docks by its rule (`side_panel_fits`: the chat keeps 620 beside it), so at any width both dock or both float; opening one while the other is docked swaps them in place without a slide. Supersedes docking from the chat's 1,070px breakpoint at 292 wide. The Overview and Limits areas scroll together (the 2026-11-22 decision at `TABS` in gx-chat-core `session_details/document.rs` replaced the tabs).
+//! User, of the details opening as a dropdown while Work opened pinned beside the chat: make both "behave the same way, using the Work panel's logic: shown on the right of the session, with the same width rules". The panel is the Work panel's width (380, or what its edge was dragged to) and docks by its rule (`side_panel_fits`: the panel gets narrower first), so at any width both dock or both float; opening one while the other is docked swaps them in place without a slide. Supersedes docking from the chat's 1,070px breakpoint at 292 wide. The Overview and Limits areas scroll together (the 2026-11-22 decision at `TABS` in gx-chat-core `session_details/document.rs` replaced the tabs).
 //! SEE-ALSO: apps/desktop/src/app/render/workarea_header/session_details_button.rs (the button), apps/gpui-web/src/app/web_host/header.rs (the web header's button).
 
 mod air;
@@ -37,7 +37,8 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The panel's width, docked or floating, in unscaled pixels: the Work panel's.
+/// The floating card's width in unscaled pixels: the Work card's. Docked it has the width of the
+/// docked Work panel, dragged or not (`board_width`).
 pub(crate) const PANEL_WIDTH: f32 = super::coordinator_board::BOARD_WIDTH;
 /// How long a jump to a card keeps the card at the panel's top before it may let go
 /// (`scroll_session_details_to_card`).
@@ -425,6 +426,9 @@ impl NativeChatView {
     fn session_details_width(&self) -> f32 {
         match self.session_details.air {
             Some(_) => air::WIDTH,
+            None if self.session_details.docked || self.session_details.dock_width > 0.0 => {
+                self.board_width()
+            }
             None => PANEL_WIDTH,
         }
     }

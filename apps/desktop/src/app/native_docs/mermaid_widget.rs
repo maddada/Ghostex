@@ -372,7 +372,7 @@ impl DocsMermaidWidget {
             .px(px(6.0))
             .border_b_1()
             .border_color(self.colors.border)
-            .child(div().w(px(160.0)).child(mode))
+            .child(div().flex_none().min_w(px(160.0)).child(mode))
             .child(actions)
             .into_any_element()
     }

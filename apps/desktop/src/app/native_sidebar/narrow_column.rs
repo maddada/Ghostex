@@ -180,6 +180,15 @@ impl GhostexGpuiApp {
                     .left(px(slide))
                     .w_full()
                     .h(px(y))
+                    .child(crate::app::render::window_drag_region::window_drag_region(
+                        div()
+                            .id("narrow-column-top-drag")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(top)),
+                    ))
                     .children(tiles),
             )
             .into_any_element()
