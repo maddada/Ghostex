@@ -476,7 +476,7 @@ impl InboxPage {
                 cx.stop_propagation();
                 let project = Some(clear.clone());
                 this.with_app(cx, move |app, cx| {
-                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, cx)
+                    app.gx_store_sweep_inbox(InboxSweep::ClearFinished, project, &[], cx)
                 });
             })))
         })
