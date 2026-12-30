@@ -1,15 +1,28 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
-import { mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 
 import { LAB } from './build';
 import { run, type Network } from './network';
 
 export const UID = 1000;
+const TOKEN = '~/.local/state/ghostex/gxserver/auth/token';
 
 /** What a phone paired for Easy Connect leaves on its computer. */
 export type PairedPhone = { sshPublicKey: string; tailcatClientKey: string };
 export type Session = { projectId: string; sessionId: string; title: string };
+
+/** A process and everything it started, children first. */
+function family(pid: number): number[] {
+  try {
+    const children = readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').split(' ').filter(Boolean).map(Number);
+    return [...children.flatMap(family), pid];
+  } catch {
+    return []; // It ended meanwhile.
+  }
+}
 
 export class Computer {
   private init!: Bun.Subprocess;
@@ -50,6 +63,8 @@ export class Computer {
     if (readlinkSync(`/proc/${this.init.pid}/ns/mnt`) === readlinkSync('/proc/self/ns/mnt')) throw new Error('net-lab: the computer is not sealed off.');
     for (const file of ['agent.py', 'append.py']) writeFileSync(join(this.folder, file), readFileSync(join(LAB, 'computer', file)), { mode: 0o755 });
     symlinkSync('/mnt/bin/ghostex', join(this.folder, 'home/.local/bin/ghostex'));
+    writeFileSync(join(this.folder, 'home/.local/bin/git'), readFileSync(join(LAB, 'computer/git')), { mode: 0o755 });
+    this.do(['sh', '-c', 'cd /mnt/lab/projects/bakery && git init -q && git -c user.name=Lab -c user.email=lab@example.com commit -q --allow-empty -m "Open the bakery"']);
     writeFileSync(join(this.folder, 'network-status'), 'online\n');
     run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', join(this.folder, 'host_key')]);
     writeFileSync(join(this.folder, 'home/.ssh/authorized_keys'), '', { mode: 0o600 });
@@ -101,7 +116,7 @@ export class Computer {
 
   /** A request as the computer's own programs send it. */
   api(method: string, params: object): any {
-    const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ~/.ghostex/state/gxserver/auth-token)" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
+    const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ${TOKEN})" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
     const answer = JSON.parse(this.do(['sh', '-c', script, 'sh', method, JSON.stringify({ protocolVersion: 1, params })]));
     return answer.result ?? answer;
   }
@@ -120,7 +135,54 @@ export class Computer {
     }
   }
 
+  /** The computer loses its power: the server, sshd and every login it serves, and nothing that is not the lab's own. */
+  async stopAll(): Promise<void> {
+    if (this.sshd !== undefined) for (const pid of family(this.sshd.pid)) process.kill(pid, 'SIGKILL');
+    await this.stopServer('SIGKILL');
+  }
+
+  private readonly load: Bun.Subprocess[] = [];
+  /** The computer has one core left for everything, and eight programs that want it. */
+  busy(on: boolean): void {
+    if (!on) {
+      for (const one of this.load.splice(0)) one.kill('SIGKILL');
+      this.pin('0-255');
+      return;
+    }
+    const core = String(availableParallelism() - 1);
+    this.pin(core);
+    for (let i = 0; i < 8; i++) this.load.push(this.spawn(['taskset', '-c', core, 'sh', '-c', 'while :; do :; done'], 'load'));
+  }
+
+  private pin(cores: string): void {
+    for (const pid of [this.server?.pid, this.sshd?.pid]) if (pid !== undefined && this.pinned !== cores) spawnSync('taskset', ['-a', '-c', '-p', cores, String(pid)]);
+    this.pinned = cores;
+  }
+  private pinned = '0-255';
+
+  private stuckCalls?: Bun.Subprocess;
+  /**
+   * gxserver does its slow work on 48 threads (server/src/main.rs), and 80 git calls that never answer hold them all, as
+   * with a disk or a remote that hangs. computer/git waits while the file `git-hangs` is there.
+   */
+  async stuck(on: boolean): Promise<void> {
+    const hangs = join(this.folder, 'git-hangs');
+    if (!on) {
+      if (this.stuckCalls === undefined) return;
+      rmSync(hangs);
+      await this.stuckCalls.exited;
+      this.stuckCalls = undefined;
+      return;
+    }
+    writeFileSync(hangs, '');
+    const body = JSON.stringify({ protocolVersion: 1, params: { action: 'repoStates', projectId: this.sessions[0]!.projectId } });
+    const script = `t=$(cat ${TOKEN}); for i in $(seq 80); do curl -s -o /dev/null http://127.0.0.1:58744/api/runGitAction -H "Authorization: Bearer $t" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$1" & done; wait`;
+    this.stuckCalls = this.spawn(['sh', '-c', script, 'sh', body], 'stuck');
+    await Bun.sleep(1500);
+  }
+
   stop(): void {
+    for (const one of this.load) one.kill('SIGKILL');
     // The namespaces go with their last process.
     for (const one of [this.server, this.sshd, this.init]) one?.kill('SIGKILL');
   }

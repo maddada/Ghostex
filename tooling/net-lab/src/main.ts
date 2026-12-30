@@ -7,7 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { build, LAB, MEMORY } from './build';
-import { CASES } from './cases';
+import { CASES, NAMES } from './cases';
 import type { Setup } from './lab';
 import { comparison, table, type Results, type Run } from './results';
 
@@ -43,7 +43,7 @@ function serverOf(checkout: string, given?: string): string {
 }
 
 const wanted = (): string[] => {
-  const names = values.case?.split(',') ?? Object.keys(CASES);
+  const names = values.case?.split(',') ?? NAMES;
   const unknown = names.filter((name) => CASES[name] === undefined);
   return unknown.length === 0 ? names : fail(`no case ${unknown.join(', ')}; see \`cases\`.`);
 };
@@ -88,7 +88,7 @@ const merged = (parts: Results[]): Results => ({ ...parts[0]!, runs: parts.flatM
 
 switch (positionals[0]) {
   case 'cases':
-    for (const [name, { title }] of Object.entries(CASES)) console.log(`${name.padEnd(4)} ${title}`);
+    for (const name of NAMES) console.log(`${name.padEnd(4)} ${CASES[name]!.title}`);
     break;
   case 'run': {
     const results = await measure(resolve(values.checkout ?? join(LAB, '../..')), values.server, Number(values.runs));

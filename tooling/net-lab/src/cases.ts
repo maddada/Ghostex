@@ -74,9 +74,40 @@ const away = (ms: number, dead: boolean, route: Route): Case => ({
   },
 });
 
+/** A cold start with something wrong on the way from the first moment. */
+const startWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone) => unknown): Case => ({
+  title,
+  route,
+  async run(lab, phone, sent) {
+    await spoil(lab, phone);
+    return coldStart(lab, phone, sent);
+  },
+});
+
+/** A chat is open, something breaks and comes back; `spoil` answers with the moment it was all right again. */
+const breakWith = (title: string, route: Route, spoil: (lab: Lab, phone: Phone, sent: string[]) => Promise<number>): Case => ({
+  title,
+  route,
+  async run(lab, phone, sent) {
+    await chatOpen(lab, phone);
+    const from = await spoil(lab, phone, sent);
+    phone.tell('watch', lab.change());
+    const [listFresh, chatFresh] = await Promise.all([after(phone, 'list.fresh', from), after(phone, 'chat.live', from)]);
+    return { listFresh, chatFresh, sendAccepted: await send(lab, phone, sent) };
+  },
+});
+
+/** Writes without waiting; the case's end checks that it arrived once and in order. */
+function sendBlind(lab: Lab, phone: Phone, sent: string[]): void {
+  const text = lab.marker('message');
+  sent.push(text);
+  phone.tell('send', { text });
+}
+
 const cases: Record<string, Case> = {
   '1': { title: 'Cold start, good Wi-Fi, over Tailscale', route: 'tailscale', run: coldStart },
   '2': { title: 'Cold start over Easy Connect', route: 'easyConnect', run: coldStart },
+  '3': startWith('Cold start, Tailscale on but the computer silent there, Easy Connect works', 'tailscale', (lab) => lab.tailscaleSilent()),
   '4a': away(10_000, true, 'tailscale'),
   '4b': away(10_000, false, 'tailscale'),
   '4c': away(300_000, true, 'tailscale'),
@@ -89,6 +120,66 @@ const cases: Record<string, Case> = {
     run: moveToCellular,
   },
   '5e': { title: 'Wi-Fi to mobile data with a chat open, over Easy Connect', route: 'easyConnect', run: moveToCellular },
+  '6': breakWith('No network for 20 s, then back', 'tailscale', async (lab, phone, sent) => {
+    lab.wifi(phone, false);
+    await Bun.sleep(5000);
+    sendBlind(lab, phone, sent);
+    await Bun.sleep(15_000);
+    return lab.wifi(phone, true);
+  }),
+  '7': startWith('Cold start, 300 ms round trip, over Tailscale', 'tailscale', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
+  '7e': startWith('Cold start, 300 ms round trip, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('home', { delay: 140.5, mbit: 100 })),
+  '8a': startWith('Cold start, 3% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 3 })),
+  '8b': startWith('Cold start, 10% loss each way, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
+  '8e': startWith('Cold start, 10% loss each way, over Easy Connect', 'easyConnect', (lab) => lab.network.cable('wifi', { delay: 2, mbit: 200, loss: 10 })),
+  '9': startWith('Cold start, 400 kbit/s, over Tailscale', 'tailscale', (lab) => lab.network.cable('wifi', { delay: 25, mbit: 0.4 })),
+  '10': breakWith('Computer off for 15 s, then on again', 'tailscale', async (lab) => {
+    lab.network.cable('office', { delay: 7.5, loss: 100 });
+    await lab.computer.stopAll();
+    await Bun.sleep(15_000);
+    lab.network.usual('office');
+    lab.computer.startSshd();
+    await lab.computer.startServer();
+    return Date.now();
+  }),
+  '11': breakWith('gxserver restarts', 'tailscale', async (lab) => {
+    await lab.computer.stopServer();
+    await lab.computer.startServer();
+    return Date.now();
+  }),
+  '12': startWith('Cold start over Easy Connect, the preferred relay is down', 'easyConnect', (lab) => lab.network.cable('relay1', { delay: 3, loss: 100 })),
+  '13': startWith('Cold start over Easy Connect, UDP blocked', 'easyConnect', (lab) => lab.blockUdp()),
+  '15': startWith('Cold start over Easy Connect, packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280)),
+  '15t': startWith('Cold start over Tailscale, packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280)),
+  '16': {
+    title: 'Another chat opened while connected',
+    route: 'tailscale',
+    async run(lab, phone, sent) {
+      await chatOpen(lab, phone);
+      const other = lab.computer.sessions[1]!;
+      const answer = lab.marker('answer');
+      lab.computer.appendAnswer(other, `Something new: ${answer}`);
+      phone.tell('watch');
+      const told = Date.now();
+      phone.tell('open', { chat: other, marker: answer });
+      const { at: tap } = await phone.event('chat.open', 10, told);
+      const [chatSaved, chatFresh] = await Promise.all([after(phone, 'chat.painted', tap), after(phone, 'chat.live', tap)]);
+      return { chatSaved, chatFresh, sendAccepted: await send(lab, phone, sent) };
+    },
+  },
+  '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
+  '18': breakWith('Network gone and back every 5 s for 30 s', 'tailscale', async (lab, phone, sent) => {
+    let back = 0;
+    for (let round = 0; round < 3; round++) {
+      lab.wifi(phone, false);
+      sendBlind(lab, phone, sent);
+      await Bun.sleep(5000);
+      back = lab.wifi(phone, true);
+      await Bun.sleep(round === 2 ? 0 : 5000);
+    }
+    return back;
+  }),
+  '19': startWith('Cold start, server alive but its slow work stuck', 'tailscale', (lab) => lab.computer.stuck(true)),
 };
 
 async function moveToCellular(lab: Lab, phone: Phone, sent: string[]): Promise<Measures> {
@@ -104,6 +195,8 @@ async function moveToCellular(lab: Lab, phone: Phone, sent: string[]): Promise<M
 }
 
 export const CASES: Readonly<Record<string, Case>> = cases;
+/** Cases in their own order, not JavaScript's. */
+export const NAMES = Object.keys(cases).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
 
 export async function runCase(lab: Lab, name: string): Promise<Outcome> {
   const { route, run } = CASES[name]!;
@@ -128,6 +221,8 @@ export async function runCase(lab: Lab, name: string): Promise<Outcome> {
     };
   } finally {
     await phone.stop();
+    await lab.computer.stuck(false);
+    lab.computer.busy(false);
     if (done) lab.forget(phone);
   }
 }

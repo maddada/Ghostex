@@ -123,6 +123,28 @@ export class Lab {
     this.network.in('phone', ['nft', 'add', 'rule', 'inet', 'lab', 'in', 'tcp', 'dport', `{ ${ports.join(', ')} }`, 'drop']);
   }
 
+  /** Tailscale runs on the phone, and nothing it sends reaches the computer. */
+  tailscaleSilent(): void {
+    this.network.in('office', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '41641', 'drop']);
+  }
+
+  blockUdp(): void {
+    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '!=', '53', 'drop']);
+  }
+
+  /** Larger packets vanish without the message that would tell the sender. */
+  dropAbove(bytes: number): void {
+    this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'meta', 'length', '>', String(bytes), 'drop']);
+  }
+
+  /** The phone's only network goes or comes back, and Android tells the app; answers when. */
+  wifi(phone: Phone, up: boolean): number {
+    if (up) this.network.usual('wifi');
+    else this.network.cable('wifi', { delay: 2, loss: 100 });
+    phone.tell('network', { ...WIFI, up });
+    return Date.now();
+  }
+
   /** Wi-Fi goes out of reach and mobile data takes over. */
   toCellular(phone: Phone): void {
     this.network.cable('wifi', { delay: 2, loss: 100 });
