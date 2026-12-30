@@ -113,7 +113,7 @@ impl GhostexGpuiApp {
                 }
                 Ok(GpuiSidebarNativeProjectPathActionResult::Opened) => {}
                 Err(message) => {
-                    this.dispatch_gpui_app_modal_toast("warning", failure_title, &message, cx)
+                    this.dispatch_gpui_sidebar_toast("warning", failure_title, &message, cx)
                 }
             });
         })
@@ -181,7 +181,7 @@ impl GhostexGpuiApp {
                     }
                     return;
                 }
-                this.dispatch_gpui_app_modal_toast(
+                this.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Recent Projects unavailable",
                     "Try again in a moment.",

@@ -343,7 +343,7 @@ impl GhostexGpuiApp {
                 let status = match status {
                     Ok(status) => status,
                     Err(error) => {
-                        app.dispatch_gpui_app_modal_toast(
+                        app.dispatch_gpui_sidebar_toast(
                             "warning",
                             "The agent didn't change",
                             &error.message,
@@ -358,7 +358,7 @@ impl GhostexGpuiApp {
                 if chief["projectId"].as_str() != Some(project_id.as_str())
                     || chief["sessionId"].as_str() != Some(chat_id.as_str())
                 {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "This is an earlier chat",
                         "Ghostex AI has moved to a newer chat. Open it from the sidebar to change its agent.",
@@ -378,7 +378,7 @@ impl GhostexGpuiApp {
                     })
                     .cloned();
                 let Some(agent) = agent else {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Ghostex AI can't run on that agent",
                         "Pick one that Change Agent lists: right-click Ghostex AI in the sidebar.",

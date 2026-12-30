@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
             .and_then(|params| gpui_remote_sidebar_request_params(path, params))
         else {
             if mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Couldn't do that there",
                     "Ghostex couldn't send this to the other computer. Try again.",
@@ -115,7 +115,7 @@ impl GhostexGpuiApp {
         };
         let Some(target) = target else {
             if mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Remote action unavailable",
                     "Reconnect that computer from the sidebar, then try again.",
@@ -169,7 +169,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if result.is_err() && mode == GpuiRemoteSidebarRpcMode::FireAndForget {
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Remote action failed",
                         "It didn't finish on that computer. Try again.",

@@ -97,7 +97,7 @@ impl GhostexGpuiApp {
     }
 
     fn say_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_workspace_action_toast("error", "Couldn't move the chat", reason, cx);
+        self.dispatch_gpui_sidebar_toast("error", "Couldn't move the chat", reason, cx);
     }
 
     fn ask_native_sidebar_project_move(&mut self, go: ProjectMove, cx: &mut gpui::Context<Self>) {

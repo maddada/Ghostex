@@ -124,6 +124,64 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// A sidebar-related toast shown floating above the bottom of the sidebar, or beside the rail
+    /// while the sidebar is hidden (CDXC:AppModal 2026-12-30 DECISION, Q3861-Q3865).
+    pub(crate) fn dispatch_gpui_sidebar_toast(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+        let id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: None,
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    /// A sidebar toast whose plain description is what the user reads, with raw error details
+    /// behind Copy details (routes to notice modal when `details` is non-empty, sidebar toast
+    /// otherwise).
+    pub(crate) fn dispatch_gpui_sidebar_toast_with_details(
+        &mut self,
+        level: &str,
+        title: &str,
+        description: &str,
+        details: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+        let id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        self.upsert_gpui_sidebar_toast(
+            GpuiAppToast {
+                id,
+                copy_text: (!details.trim().is_empty()).then(|| details.to_string()),
+                level: GpuiAppToastLevel::from_raw(Some(level)),
+                title: title.to_string(),
+                description: (!description.is_empty()).then(|| description.to_string()),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                action: None,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
     /// A workspace toast whose plain description is what the user reads, with the raw error
     /// behind its Copy details button.
     /// CDXC:Notices 2026-11-06 DECISION: User (Q1411): raw errors go behind Details, never as the
@@ -170,9 +228,40 @@ impl GhostexGpuiApp {
         self.upsert_gpui_app_toast(toast, cx);
     }
 
+    /// Sidebar-originated bridge toast, shown above the bottom of the sidebar.
+    pub(crate) fn receive_gpui_sidebar_toast_bridge_message(
+        &mut self,
+        message: &serde_json::Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.app_toast_id_counter = self.app_toast_id_counter.wrapping_add(1);
+        let generated_id = format!("gpui-app-toast-{}", self.app_toast_id_counter);
+        let Some(toast) = gpui_app_toast_from_bridge_message(message, generated_id) else {
+            return;
+        };
+        self.upsert_gpui_sidebar_toast(toast, cx);
+    }
+
     pub(crate) fn upsert_gpui_app_toast(
         &mut self,
+        toast: GpuiAppToast,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast_inner(toast, false, cx);
+    }
+
+    pub(crate) fn upsert_gpui_sidebar_toast(
+        &mut self,
+        toast: GpuiAppToast,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.upsert_gpui_app_toast_inner(toast, true, cx);
+    }
+
+    fn upsert_gpui_app_toast_inner(
+        &mut self,
         mut toast: GpuiAppToast,
+        sidebar: bool,
         cx: &mut gpui::Context<Self>,
     ) {
         toast.description =
@@ -184,6 +273,9 @@ impl GhostexGpuiApp {
         let Some(mut toast) = gpui_app_toast_without_repeats(&self.app_toasts, toast) else {
             return;
         };
+        if sidebar {
+            self.sidebar_toast_ids.insert(toast.id.clone());
+        }
         self.app_toast_epoch = self.app_toast_epoch.wrapping_add(1);
         toast.epoch = self.app_toast_epoch;
         let auto_dismiss =
@@ -195,9 +287,30 @@ impl GhostexGpuiApp {
         {
             *existing = toast;
         } else {
+            let is_sidebar = self.sidebar_toast_ids.contains(&toast.id);
             self.app_toasts.push(toast);
-            while self.app_toasts.len() > GPUI_APP_TOAST_MAX_VISIBLE {
-                self.app_toasts.remove(0);
+            let max_visible = if is_sidebar {
+                GPUI_SIDEBAR_TOAST_MAX_VISIBLE
+            } else {
+                GPUI_APP_TOAST_MAX_VISIBLE
+            };
+            while self
+                .app_toasts
+                .iter()
+                .filter(|item| self.sidebar_toast_ids.contains(&item.id) == is_sidebar)
+                .count()
+                > max_visible
+            {
+                if let Some(oldest) = self
+                    .app_toasts
+                    .iter()
+                    .position(|item| self.sidebar_toast_ids.contains(&item.id) == is_sidebar)
+                {
+                    let removed = self.app_toasts.remove(oldest);
+                    self.sidebar_toast_ids.remove(&removed.id);
+                } else {
+                    break;
+                }
             }
         }
         if let Some((toast_id, epoch, duration_ms)) = auto_dismiss {
@@ -366,7 +479,7 @@ impl GhostexGpuiApp {
             },
             serde_json::json!({ "level": level, "title": title }),
         );
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 copy_text: None,
                 id: GPUI_GXSERVER_DAEMON_TOAST_ID.to_string(),

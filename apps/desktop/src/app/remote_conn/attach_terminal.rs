@@ -110,11 +110,11 @@ impl GhostexGpuiApp {
                     return;
                 }
                 if let Some(reason) = wake_error {
-                    app.dispatch_gpui_app_modal_toast("warning", "Chat unavailable", &reason, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", "Chat unavailable", &reason, cx);
                     return;
                 }
                 let Some(metadata) = metadata else {
-                    app.dispatch_gpui_app_modal_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Chat unavailable",
                         "Check the computer link and Agent access, then try again.",
@@ -173,7 +173,7 @@ impl GhostexGpuiApp {
                 .gpui_remote_gxserver_request_target(&reference.remote_machine_id)
                 .is_none()
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Cloud box stopped",
                 "This cloud box is stopped. Send a message in its chat to wake it.",
@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
                 .map(String::as_str)
                 != Some(GpuiRemoteGxserverConnectState::Connected.wire_status_state())
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
         }
         let Some(target) = self.gpui_remote_gxserver_request_target(&reference.remote_machine_id)
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "Reconnect that computer from the sidebar, then try again.",
@@ -211,7 +211,7 @@ impl GhostexGpuiApp {
             settings_snapshot.object(),
             reference.remote_machine_id.as_str(),
         ) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote action unavailable",
                 "This computer's connection details are missing. Add them in Settings > Devices, then try again.",
@@ -496,7 +496,7 @@ impl GhostexGpuiApp {
             wait_after_command: false,
         };
         if payload.validate_launch_strings().is_err() {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                 "Ghostex couldn't open the remote terminal.",
@@ -529,7 +529,7 @@ impl GhostexGpuiApp {
                         placement,
                     )
                 else {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                         "Ghostex couldn't place the remote terminal in the requested pane.",
@@ -617,7 +617,7 @@ impl GhostexGpuiApp {
                 }),
         };
         let Some((pane_id, session_id)) = created else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 crate::app::remote_conn::attach_request::REMOTE_OPEN_FAILED_TITLE,
                 "Ghostex couldn't create a pane for the remote terminal.",

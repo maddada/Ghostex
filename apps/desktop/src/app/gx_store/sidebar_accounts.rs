@@ -180,7 +180,7 @@ impl GhostexGpuiApp {
                     if let Some(why) = failed {
                         let why = super::chat_places::why_not_changed(why);
                         let why = format!("{why} The old account stays.");
-                        self.dispatch_gpui_app_modal_toast(
+                        self.dispatch_gpui_sidebar_toast(
                             "error",
                             "Couldn't switch the account",
                             &why,

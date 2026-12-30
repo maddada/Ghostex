@@ -550,7 +550,7 @@ impl GhostexGpuiApp {
         let installed = result.is_some_and(|result| text(result, "outcome") == Some("installed"))
             || (from_version.is_some() && version != from_version);
         if installed {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "success",
                 "Ghostex updated",
                 &format!("{name} now runs Ghostex {}.", version.unwrap_or_default()),
@@ -565,7 +565,7 @@ impl GhostexGpuiApp {
                     .flatten()
             })
         {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Update did not finish",
                 &format!("{name}: {message}"),

@@ -273,7 +273,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if error_code == GPUI_SIDEBAR_DUPLICATE_ACTION_TITLE_ERROR {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Action title already exists",
                 "An action with that title already exists in this project.",
@@ -281,7 +281,7 @@ impl GhostexGpuiApp {
             );
             return;
         }
-        self.dispatch_gpui_app_modal_toast(
+        self.dispatch_gpui_sidebar_toast(
             "warning",
             "Settings were not saved",
             kind.failure_message(),

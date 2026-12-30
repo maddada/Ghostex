@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
     ) {
         self.receive_native_settings_modal_payload(&json!({ "type": "settingsSyncChanged" }), cx);
         if note.get("kind").and_then(Value::as_str) == Some("spacesNamedApart") {
-            self.dispatch_gpui_workspace_action_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Spaces from all your computers are one list now",
                 "Spaces with the same name on two computers became one. Name a Space the same on each computer to keep them together.",
@@ -142,7 +142,7 @@ impl GhostexGpuiApp {
             let undone = gx_rpc(None, "/api/undoSettingsSyncChange", params).await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = undone {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Couldn't undo the change",
                         &error.to_string(),

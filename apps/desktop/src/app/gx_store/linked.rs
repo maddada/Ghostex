@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
         };
         if link_only(id).is_none() {
             let id = id.to_owned();
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "This needs its own connection",
                 "Chats go over your other link to this computer. Terminals, files, notes and its screen need its own connection, which Ghostex is trying again now.",
@@ -300,7 +300,7 @@ impl GhostexGpuiApp {
             );
             self.remote_reconnect_from_sidebar(&id, cx);
         } else if shown_as(sid).as_deref() != Some(id) {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Computer already connected",
                 "Open the saved computer in the sidebar for full access. Your draft stays here.",

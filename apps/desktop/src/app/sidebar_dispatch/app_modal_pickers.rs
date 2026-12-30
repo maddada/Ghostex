@@ -215,7 +215,7 @@ impl GhostexGpuiApp {
                     Ok(path) => path,
                     Err(message) => {
                         let _ = this.update(cx, |this, cx| {
-                            this.dispatch_gpui_app_modal_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "warning",
                                 "Could not use that project folder",
                                 &message,

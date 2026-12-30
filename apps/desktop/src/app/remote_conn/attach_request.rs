@@ -269,7 +269,7 @@ impl GhostexGpuiApp {
                                 ) {
                                     return;
                                 }
-                                this.dispatch_gpui_app_modal_toast(
+                                this.dispatch_gpui_sidebar_toast(
                                     "warning",
                                     REMOTE_OPEN_FAILED_TITLE,
                                     &remote_open_failure_text(&key.remote_machine_id, &message),

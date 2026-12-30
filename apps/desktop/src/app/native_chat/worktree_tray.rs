@@ -219,12 +219,10 @@ impl NativeChatView {
             if let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade()) {
                 cx.defer(move |cx| {
                     app.update(cx, |app, cx| {
-                        app.gx_store_create_toast(
+                        app.dispatch_gpui_workspace_action_toast(
                             "info",
                             "Coordinator",
-                            Some(
-                                "Pick a model and effort, then click Send to start this coordinator.",
-                            ),
+                            "Pick a model and effort, then click Send to start this coordinator.",
                             cx,
                         );
                     });

@@ -507,7 +507,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(message) = result {
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Couldn't show the saved chat",
                         &message,

@@ -295,7 +295,7 @@ impl GhostexGpuiApp {
                             let title = toast.title;
                             let shown = this.update(cx, |this, cx| {
                                 this.gx_store.sidebar_remote.counters.failure_toasts += 1;
-                                this.dispatch_gpui_app_modal_toast(level, title, description, cx);
+                                this.dispatch_gpui_sidebar_toast(level, title, description, cx);
                             });
                             if shown.is_err() {
                                 return false;

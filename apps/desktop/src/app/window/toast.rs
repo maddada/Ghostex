@@ -15,18 +15,18 @@ pub(crate) use card::{
     standing_toast, standing_toast_corner, standing_toast_room,
 };
 use card::{
-    behind_divider, one_line, toast_detail_line, toast_dot, toast_row, toast_surface,
-    toast_title_line, toast_word,
+    behind_divider, below_divider, one_line, toast_detail_line, toast_dot, toast_row,
+    toast_surface, toast_title_line, toast_word,
 };
 
-pub(crate) use placement::{
-    BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker, note_sidebar_row,
-};
+pub(crate) use placement::{BesideSidebar, ToastPlacement, begin_toast_frame, drawn_marker};
 
 pub(crate) const GPUI_APP_TOAST_WIDTH: f32 = 356.0;
 pub(crate) const GPUI_APP_TOAST_GAP: f32 = 10.0;
 pub(crate) const GPUI_APP_TOAST_BOTTOM_MARGIN: f32 = 47.0;
 pub(crate) const GPUI_APP_TOAST_MAX_VISIBLE: usize = 4;
+/// How many sidebar toasts stack above the bottom of the sidebar at once.
+pub(crate) const GPUI_SIDEBAR_TOAST_MAX_VISIBLE: usize = 3;
 /// The time of a plain toast, which `popUpSeconds` in Settings replaces (`GpuiAppToast::shown_ms`).
 pub(crate) const GPUI_APP_TOAST_DEFAULT_DURATION_MS: u64 = 8_000;
 pub(crate) const GPUI_APP_TOAST_CLOSE_SIZE: f32 =
@@ -713,6 +713,9 @@ pub(crate) struct GpuiAppToastWindow {
     above: std::cell::Cell<Option<gpui::EntityId>>,
     /// The Settings window draws the stack ([`Self::drawn_by_settings`]).
     over_settings: bool,
+    /// Put action words (Undo) on a bottom row inside the card instead of beside the text, giving
+    /// titles full width inside the sidebar (CDXC:AppModal 2026-12-30 DECISION, Q3864 B).
+    action_below: std::cell::Cell<bool>,
 }
 
 impl GpuiAppToastWindow {
@@ -783,21 +786,25 @@ impl GpuiAppToastWindow {
         }
     }
 
-    /// The Undo at the end of a chat's Undo toast (`GpuiChatUndoToast`): runs the chat's undo and
-    /// closes the toast. The word alone behind a thin divider, washed on hover (CDXC:AppModal
-    /// 2026-12-22 on `GpuiAppToastColors::resolve`).
-    fn render_chat_undo_button(
+    /// Draws a toast's action (such as Undo) on a bottom row inside the card when `below` is true,
+    /// used inside the sidebar so titles keep the full card width.
+    pub(crate) fn set_action_below(&self, below: bool) {
+        self.action_below.set(below);
+    }
+
+    /// The Undo button's clickable word for a chat or sidebar Undo toast (`GpuiChatUndoToast`).
+    fn render_chat_undo_word(
         &self,
         toast_id: String,
         undo: GpuiChatUndoToast,
         colors: &GpuiAppToastColors,
         light: bool,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let app = self.app.clone();
         let label = (undo.label.clone()).unwrap_or_else(|| ghostex_i18n::tr("Undo").to_owned());
         let id = format!("ghostex-gpui-app-toast-undo-{toast_id}");
-        let word = toast_word(gpui::SharedString::from(id), label, colors, light)
+        toast_word(gpui::SharedString::from(id), label, colors, light)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _event: &MouseDownEvent, window, cx| {
@@ -816,8 +823,7 @@ impl GpuiAppToastWindow {
                         app.remove_gpui_app_toast(&toast_id, cx);
                     });
                 });
-            }));
-        behind_divider(word, colors)
+            }))
     }
 
     /// A part someone waits for: its mark on a card no larger than itself.
@@ -1054,9 +1060,10 @@ impl Render for GpuiAppToastWindow {
                             )
                             .child(Self::render_switch_request_countdown_bar(toast, sr, light))
                         } else {
-                            let undo = match &toast.action {
+                            let action_below = self.action_below.get();
+                            let undo_word = match &toast.action {
                                 Some(GpuiAppToastAction::ChatUndo(undo)) => {
-                                    Some(self.render_chat_undo_button(
+                                    Some(self.render_chat_undo_word(
                                         toast.id.clone(),
                                         (**undo).clone(),
                                         &colors,
@@ -1065,6 +1072,11 @@ impl Render for GpuiAppToastWindow {
                                     ))
                                 }
                                 _ => None,
+                            };
+                            let (inline_action, bottom_action) = match (undo_word, action_below) {
+                                (Some(word), true) => (None, Some(below_divider(word, &colors))),
+                                (Some(word), false) => (Some(behind_divider(word, &colors)), None),
+                                (None, _) => (None, None),
                             };
                             let title = line(toast_title_line(&colors)).child(
                                 crate::app::screenshot_mode::masked_string(ghostex_i18n::tr_sent(
@@ -1083,7 +1095,8 @@ impl Render for GpuiAppToastWindow {
                                 };
                                 detail.child(description)
                             });
-                            card.child(toast_row(indicator, title, detail, undo))
+                            card.child(toast_row(indicator, title, detail, inline_action))
+                                .children(bottom_action)
                         }
                     }))
                     .when(hovered, |toast_element| {
@@ -1232,6 +1245,7 @@ mod repeat_tests {
                 hovered_switch_button: None,
                 above: Default::default(),
                 over_settings: true,
+                action_below: Default::default(),
             })
         });
         let hovered = |over_settings: bool, cx: &mut gpui::TestAppContext| {

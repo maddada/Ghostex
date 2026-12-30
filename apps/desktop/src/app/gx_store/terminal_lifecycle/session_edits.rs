@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
                     if let Err(error) = result {
                         let _ = this.update(cx, |this, cx| {
                             this.gx_store_clear_session_patch(&session, cx);
-                            this.dispatch_gpui_app_modal_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "error",
                                 "Name not changed",
                                 &error.message,
@@ -220,14 +220,14 @@ impl GhostexGpuiApp {
         let params = match plan {
             Ok(params) => params,
             Err(reason) => {
-                self.dispatch_gpui_app_modal_toast("error", "Name not generated", reason, cx);
+                self.dispatch_gpui_sidebar_toast("error", "Name not generated", reason, cx);
                 return;
             }
         };
         cx.spawn(async move |this, cx| {
             if let Err(error) = gx_rpc(None, "/api/generateSessionTitle", params).await {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Name not generated",
                         &error.message,
@@ -275,7 +275,7 @@ impl GhostexGpuiApp {
                     if !this.has_open_app_modal() {
                         this.open_app_modal_from_bridge(editor, cx);
                     }
-                    this.dispatch_gpui_app_modal_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "warning",
                         ghostex_i18n::tr("Couldn't save the note"),
                         description,
@@ -314,7 +314,7 @@ impl GhostexGpuiApp {
                 )
             });
         if !is_terminal {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "info",
                 "Delayed Send works on terminals on another computer.",
                 "",
@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
                 .and_then(Value::as_u64)
                 .filter(|delay| (1..=DELAYED_SEND_MAX_DELAY_MS).contains(delay));
             let Some(delay_ms) = delay_ms else {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Choose a future send time within 24 days.",
                     "",
@@ -372,7 +372,7 @@ impl GhostexGpuiApp {
             Value::Object(params),
             cx,
         );
-        self.dispatch_gpui_app_modal_toast("info", "Delayed Send scheduled", &description, cx);
+        self.dispatch_gpui_sidebar_toast("info", "Delayed Send scheduled", &description, cx);
         self.gx_store_say_failed_edit(call, "Delayed Send unavailable", cx);
         true
     }
@@ -384,7 +384,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(session) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "error",
                 "Delayed Send could not be postponed",
                 "That chat was closed.",
@@ -407,7 +407,7 @@ impl GhostexGpuiApp {
             "Added {} to the scheduled send time.",
             format_delay(delay_ms)
         );
-        self.dispatch_gpui_app_modal_toast("info", "Delayed Send postponed", &added, cx);
+        self.dispatch_gpui_sidebar_toast("info", "Delayed Send postponed", &added, cx);
         self.gx_store_say_failed_edit(call, "Delayed Send could not be postponed", cx);
     }
 
@@ -421,7 +421,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             if let Err(error) = call.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_app_modal_toast("error", title, &error, cx);
+                    this.dispatch_gpui_sidebar_toast("error", title, &error, cx);
                 });
             }
         })
@@ -434,7 +434,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(session) = SessionKey::parse_sidebar_session_id(sidebar_session_id) else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "error",
                 "Delayed Send could not be canceled",
                 "That chat was closed.",
@@ -452,7 +452,7 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(result) => this.dispatch_gpui_app_modal_toast(
+                Ok(result) => this.dispatch_gpui_sidebar_toast(
                     "info",
                     if result.get("changed").and_then(Value::as_bool) == Some(true) {
                         "Delayed Send canceled"
@@ -462,7 +462,7 @@ impl GhostexGpuiApp {
                     "",
                     cx,
                 ),
-                Err(error) => this.dispatch_gpui_app_modal_toast(
+                Err(error) => this.dispatch_gpui_sidebar_toast(
                     "error",
                     "Delayed Send could not be canceled",
                     &error,

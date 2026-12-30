@@ -166,7 +166,7 @@ impl GhostexGpuiApp {
                         )
                         .id("gx-air-scrollbar"),
                     )
-                    .children(self.render_native_sidebar_pending_actions(&appearance, cx)),
+                    .children(self.render_native_sidebar_bottom_overlays(&appearance, cx)),
             )
             .child(self.render_gx_air_bottom_row(&appearance, cx))
             .children(self.render_native_sidebar_menu(window, cx))

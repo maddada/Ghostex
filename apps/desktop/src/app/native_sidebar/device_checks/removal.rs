@@ -677,9 +677,7 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 let checks = &app.native_sidebar.checks;
                 if !checks.open || checks.drawn == drawn {
-                    app.dispatch_gpui_workspace_action_toast_with_details(
-                        level, &title, line, &details, cx,
-                    );
+                    app.dispatch_gpui_sidebar_toast_with_details(level, &title, line, &details, cx);
                 }
             });
         })

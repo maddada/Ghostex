@@ -493,7 +493,7 @@ impl GhostexGpuiApp {
             match self.gpui_remote_gxserver_request_target(machine) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "That computer is not connected",
                         "",
@@ -508,7 +508,7 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| match answer {
                 Ok(result) => done(app, &result, cx),
                 Err(error) => {
-                    app.dispatch_gpui_app_modal_toast("warning", failed, &error.message, cx)
+                    app.dispatch_gpui_sidebar_toast("warning", failed, &error.message, cx)
                 }
             });
         })

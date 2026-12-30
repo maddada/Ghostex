@@ -254,7 +254,7 @@ impl GhostexGpuiApp {
 
     fn gx_store_project_activation_failed(&mut self, cx: &mut gpui::Context<Self>) {
         self.gx_store.project_activation.counters.failed += 1;
-        self.receive_gpui_app_toast_bridge_message(
+        self.receive_gpui_sidebar_toast_bridge_message(
             &json!({
                 "level": "warning",
                 "title": "The project didn't open. Click it again in the sidebar.",

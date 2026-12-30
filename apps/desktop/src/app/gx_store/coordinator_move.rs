@@ -296,7 +296,7 @@ impl GhostexGpuiApp {
             "{name} is on {computer} now",
             &[("name", name), ("computer", computer)],
         );
-        self.receive_gpui_app_toast_bridge_message(
+        self.receive_gpui_sidebar_toast_bridge_message(
             &json!({ "type": "toast", "level": "success", "title": title }),
             cx,
         );
@@ -518,7 +518,7 @@ impl GhostexGpuiApp {
                 true => tr_args("{name} is still moving", &[("name", &name)]),
                 false => tr_args("{name} didn't move", &[("name", &name)]),
             };
-            self.receive_gpui_app_toast_bridge_message(
+            self.receive_gpui_sidebar_toast_bridge_message(
                 &json!({
                     "type": "toast", "level": "warning", "title": title, "description": line,
                 }),

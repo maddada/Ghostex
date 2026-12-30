@@ -96,17 +96,29 @@ impl GhostexGpuiApp {
         {
             self.hovered_app_toast_id = None;
         }
-        // A row anchor lasts as long as its toast.
-        self.app_toast_rows
-            .retain(|id, _| self.app_toasts.iter().any(|toast| &toast.id == id));
-        let (beside, main): (Vec<_>, Vec<_>) = self
+        // Keep sidebar toast ids in sync with live toasts.
+        self.sidebar_toast_ids
+            .retain(|id| self.app_toasts.iter().any(|toast| &toast.id == id));
+        let (sidebar, main): (Vec<_>, Vec<_>) = self
             .app_toasts
             .iter()
             .cloned()
-            .partition(|toast| self.app_toast_rows.contains_key(&toast.id));
-        GpuiAppToastWindow::sync_view(&mut self.row_toast_view, beside, cx);
+            .partition(|toast| self.sidebar_toast_ids.contains(&toast.id));
+        GpuiAppToastWindow::sync_view(&mut self.sidebar_toast_view, sidebar, cx);
         GpuiAppToastWindow::sync_view(&mut self.app_toast_view, main, cx);
         self.hand_toasts_to_settings(self.app_toast_view.clone(), cx);
+    }
+
+    /// Whether the sidebar's own bottom is out of sight, so sidebar toasts float beside the bottom
+    /// of the rail instead (CDXC:AppModal 2026-12-30 DECISION, Q3865 A).
+    pub(crate) fn sidebar_toasts_on_rail(&self) -> bool {
+        let floating = self.floating_reveal.panel.as_ref();
+        self.sidebar_layout_collapsed() && !floating.is_some_and(|panel| panel.content.sidebar)
+    }
+
+    /// The sidebar's toast stack while it draws inside the sidebar.
+    pub(crate) fn native_sidebar_toast_view(&self) -> Option<gpui::Entity<GpuiAppToastWindow>> {
+        self.sidebar_toast_view.clone()
     }
 
     /// The sidebar's outer edge this frame, from the window content's left: where the work area
@@ -131,30 +143,24 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The window's toasts (window/toast/placement.rs): a sidebar action's Undo beside the
-    /// sidebar at its row's height, the rest above the controls of the chat they came from or the
-    /// focused chat, or at the bottom centre with no chat on screen.
-    pub(crate) fn render_in_window_app_toasts(&self, cx: &gpui::App) -> Option<gpui::AnyElement> {
-        let beside = self.row_toast_view.clone().map(|view| {
-            let first = view.read(cx).toasts.first();
-            let row = first.and_then(|toast| self.app_toast_rows.get(&toast.id).cloned());
-            let panel = self.floating_reveal.panel.as_ref();
-            let floating = panel.filter(|panel| panel.content.sidebar).map(|panel| {
-                let top = panel.anchor.y - self.main_window_bounds.origin.y;
-                (panel.window.window_id(), top)
-            });
-            BesideSidebar {
+    /// The window's toasts (window/toast/placement.rs): sidebar toasts beside the bottom of the
+    /// rail while the sidebar is hidden (when visible, `native_sidebar/toasts.rs` draws them above
+    /// the sidebar's bottom items), and every other toast above the controls of the chat it came
+    /// from or the focused chat, or at the bottom centre with no chat on screen.
+    pub(crate) fn render_in_window_app_toasts(&self, _cx: &gpui::App) -> Option<gpui::AnyElement> {
+        let beside = self
+            .sidebar_toasts_on_rail()
+            .then(|| self.sidebar_toast_view.clone())
+            .flatten()
+            .map(|view| BesideSidebar {
                 view,
-                row,
-                floating,
                 edge: self.sidebar_outer_edge(),
                 // A change to Ghostex Flow's lanes names two of them.
                 widest: match self.islands_on() {
                     true => LANES_TOAST_WIDTH,
                     false => GPUI_APP_TOAST_WIDTH,
                 },
-            }
-        });
+            });
         let mut chats: Vec<_> = self.focused_native_chat().into_iter().collect();
         if self.islands_on() {
             chats.extend(self.island_chat_views().cloned());

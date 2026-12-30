@@ -341,7 +341,7 @@ impl GhostexGpuiApp {
                 app.connect_window_joined(&joined, cx);
                 // The open card says so itself.
                 if let Some(line) = access_off(&off).filter(|_| !app.main_card_is_open()) {
-                    app.dispatch_gpui_workspace_action_toast(
+                    app.dispatch_gpui_sidebar_toast(
                         "info",
                         "Your computers are connected",
                         &line,

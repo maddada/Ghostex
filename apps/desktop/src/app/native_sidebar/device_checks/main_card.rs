@@ -934,7 +934,7 @@ impl GhostexGpuiApp {
             let said = |one: &Joined| one.done.is_err() && self.main_card.is_new(&one.machine);
             let row = state.rows.iter().find(|row| row.failed);
             if let Some(row) = row.filter(|_| !joined.iter().any(said)) {
-                self.dispatch_gpui_workspace_action_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Not connected to the others yet",
                     &row.line,
@@ -967,11 +967,6 @@ impl GhostexGpuiApp {
         if let Some(off) = off {
             line = format!("{line} {off}").trim().to_owned();
         }
-        self.dispatch_gpui_workspace_action_toast(
-            "success",
-            "Your computers are connected",
-            &line,
-            cx,
-        );
+        self.dispatch_gpui_sidebar_toast("success", "Your computers are connected", &line, cx);
     }
 }

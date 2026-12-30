@@ -811,9 +811,6 @@ impl GhostexGpuiApp {
     ) -> impl Fn(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static {
         let (view, group_id) = (cx.weak_entity(), group_id.to_string());
         move |bounds, window, cx| {
-            for row in lead.iter().chain([&group_id]) {
-                crate::app::window::toast::note_sidebar_row(window, row, bounds);
-            }
             let _ = view.update(cx, |app, cx| {
                 if let Some(lead) = &lead {
                     let known = &mut app.native_sidebar.session_card_bounds;

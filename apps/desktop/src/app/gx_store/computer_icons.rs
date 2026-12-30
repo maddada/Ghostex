@@ -662,7 +662,7 @@ impl GhostexGpuiApp {
             match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "error",
                         "Icon not changed",
                         "Connect to that computer first, then pick its icon again.",
@@ -713,14 +713,14 @@ impl GhostexGpuiApp {
                     );
                     this.gx_store_sync_remote_clients(true, cx);
                     this.publish_computer_icons(cx);
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "info",
                         "Icon kept on this device",
                         "That computer runs an older Ghostex that can't keep this icon. Update Ghostex there so every device shows it.",
                         cx,
                     );
                 }
-                Err(_) => this.dispatch_gpui_workspace_action_toast(
+                Err(_) => this.dispatch_gpui_sidebar_toast(
                     "error",
                     "Icon not changed",
                     "This computer's Ghostex server is older than the app. Restart Ghostex, then try again.",
@@ -748,7 +748,7 @@ impl GhostexGpuiApp {
             match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "error",
                         "Name not saved",
                         "Connect to that computer first, then set its short name again.",
@@ -772,7 +772,7 @@ impl GhostexGpuiApp {
                     this.note_computer_icon(&machine_id, facts, authoritative, cx);
                     this.publish_computer_icons(cx);
                 }
-                Err(_) => this.dispatch_gpui_workspace_action_toast(
+                Err(_) => this.dispatch_gpui_sidebar_toast(
                     "error",
                     "Name not saved",
                     "That computer could not be reached or runs an older Ghostex. Update Ghostex there, then try again.",
@@ -799,7 +799,7 @@ impl GhostexGpuiApp {
             match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_workspace_action_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "error",
                         "Letters not saved",
                         "Connect to that computer first, then set its letters again.",
@@ -838,7 +838,7 @@ impl GhostexGpuiApp {
                         );
                         this.gx_store_sync_remote_clients(true, cx);
                         if set {
-                            this.dispatch_gpui_workspace_action_toast(
+                            this.dispatch_gpui_sidebar_toast(
                                 "info",
                                 "Letters kept on this device",
                                 "That computer runs an older Ghostex that can't keep letters. Update Ghostex there so every device shows them.",
@@ -846,7 +846,7 @@ impl GhostexGpuiApp {
                             );
                         }
                     }
-                    Err(_) => this.dispatch_gpui_workspace_action_toast(
+                    Err(_) => this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Letters not saved",
                         if machine_id == LOCAL_MACHINE_ID {

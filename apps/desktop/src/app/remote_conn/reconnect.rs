@@ -29,7 +29,7 @@ impl GhostexGpuiApp {
             .and_then(serde_json::Value::as_str)
             .and_then(gpui_normalize_remote_machine_id)
         else {
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote connect failed",
                 "Pick the computer again in the sidebar.",
@@ -87,7 +87,7 @@ impl GhostexGpuiApp {
         self.stop_code_runtime_of(&remote_machine_id, automatic && !install_approved, cx);
         let Some(mut config) = config else {
             self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), "invalid", cx);
-            self.dispatch_gpui_app_modal_toast(
+            self.dispatch_gpui_sidebar_toast(
                 "warning",
                 "Remote connect failed",
                 "The saved remote machine is missing or incomplete.",
@@ -144,7 +144,7 @@ impl GhostexGpuiApp {
             } else {
                 (format!("Connecting to {machine}…"), "")
             };
-            self.dispatch_gpui_app_modal_toast("info", &title, description, cx);
+            self.dispatch_gpui_sidebar_toast("info", &title, description, cx);
         }
         let (progress_tx, mut progress_rx) = mpsc::unbounded::<GpuiRemoteGxserverConnectProgress>();
         let progress_remote_machine_id = remote_machine_id.clone();
@@ -365,7 +365,7 @@ impl GhostexGpuiApp {
                     } else {
                         format!("Connected to {machine}")
                     };
-                    self.dispatch_gpui_app_modal_toast("success", &title, "", cx);
+                    self.dispatch_gpui_sidebar_toast("success", &title, "", cx);
                 }
             }
             GpuiRemoteGxserverConnectState::InstallApprovalRequired => {
@@ -374,7 +374,7 @@ impl GhostexGpuiApp {
                     "installApprovalRequired",
                     cx,
                 );
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     "Install approval required",
                     "Ghostex isn't installed on that computer yet. Approve to install it there.",
@@ -405,7 +405,7 @@ impl GhostexGpuiApp {
                 {
                     let name = gpui_remote_machine_name_from_settings(&remote_machine_id)
                         .unwrap_or_else(|| "a saved computer".to_string());
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         result.state.toast_level(),
                         &format!("Can't sign in to {name}"),
                         result.message.as_str(),
@@ -413,7 +413,7 @@ impl GhostexGpuiApp {
                     );
                 }
                 if !automatic {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         result.state.toast_level(),
                         result.state.toast_title(),
                         result.message.as_str(),

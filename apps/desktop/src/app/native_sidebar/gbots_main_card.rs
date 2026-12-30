@@ -157,7 +157,7 @@ impl GhostexGpuiApp {
             });
             let _ = this.update(cx, |app, cx| {
                 if let Some(message) = failure {
-                    app.dispatch_gpui_app_modal_toast("warning", title, &message, cx);
+                    app.dispatch_gpui_sidebar_toast("warning", title, &message, cx);
                 }
                 cx.notify();
             });

@@ -245,12 +245,7 @@ impl GhostexGpuiApp {
                     Some(machine) => format!("{name} is in your projects on {machine}."),
                     None => format!("{name} is in your projects."),
                 };
-                self.dispatch_gpui_workspace_action_toast(
-                    "success",
-                    "Repository cloned",
-                    &description,
-                    cx,
-                );
+                self.dispatch_gpui_sidebar_toast("success", "Repository cloned", &description, cx);
                 self.background_jobs_changed(cx);
             }
         }
@@ -282,7 +277,7 @@ impl GhostexGpuiApp {
                     if let Some(job) = app.background_jobs.get_mut(id) {
                         job.status = JobStatus::Running;
                     }
-                    app.dispatch_gpui_workspace_action_toast_with_details(
+                    app.dispatch_gpui_sidebar_toast_with_details(
                         "error",
                         "Couldn't cancel the clone",
                         "It is still running. Try Cancel again.",

@@ -135,6 +135,21 @@ pub(super) fn behind_divider(word: impl IntoElement, colors: &GpuiAppToastColors
         .into_any_element()
 }
 
+/// A sidebar toast's action row below the title and detail, behind a top hairline so the text keeps
+/// the full width of the sidebar card (CDXC:AppModal 2026-12-30 DECISION, Q3864 B).
+pub(super) fn below_divider(word: impl IntoElement, colors: &GpuiAppToastColors) -> AnyElement {
+    div()
+        .w_full()
+        .mt(px(6.0))
+        .pt(px(5.0))
+        .border_t_1()
+        .border_color(colors.divider)
+        .flex()
+        .justify_end()
+        .child(word)
+        .into_any_element()
+}
+
 /// A notice that stands where it is drawn, as wide as a toast or as its place leaves it: what was
 /// done, to what, and Undo with its key when `undo` is given. `frosted` over an art theme's artwork
 /// (`floating_glass_active`).

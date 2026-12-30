@@ -111,6 +111,7 @@ pub(crate) use threads::OlderThreadsRow;
 #[cfg(not(ghostex_web))]
 pub(crate) mod file_drop;
 mod screenshot_chip;
+mod toasts;
 pub(crate) mod tooltips;
 mod top_rows;
 #[cfg(not(ghostex_web))]

@@ -285,7 +285,7 @@ impl GhostexGpuiApp {
     }
 
     pub(super) fn gx_store_chat_not_moved(&mut self, reason: &str, cx: &mut gpui::Context<Self>) {
-        self.dispatch_gpui_workspace_action_toast("error", "Couldn't move the chat", reason, cx);
+        self.dispatch_gpui_sidebar_toast("error", "Couldn't move the chat", reason, cx);
     }
 
     /// A row released where it gets another place, planned again as the line it showed was.

@@ -280,7 +280,7 @@ impl GhostexGpuiApp {
                 "{} can't run in a box, so it started on this computer",
                 agent.name
             );
-            self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+            self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             return None;
         }
         Some(default)
@@ -303,7 +303,7 @@ impl GhostexGpuiApp {
                     "{} isn't ready, so it started on this computer",
                     ghostex_gx_core::agentbox_location_label(default)
                 );
-                self.dispatch_gpui_workspace_action_toast("info", &title, "", cx);
+                self.dispatch_gpui_sidebar_toast("info", &title, "", cx);
             }
             ready
         });

@@ -49,7 +49,7 @@ impl GhostexGpuiApp {
             match self.gpui_remote_gxserver_request_target(&machine_id) {
                 Some(target) => Some(target),
                 None => {
-                    self.dispatch_gpui_app_modal_toast(
+                    self.dispatch_gpui_sidebar_toast(
                         "warning",
                         "Computer not connected",
                         "Connect to that computer again, then make the bot.",

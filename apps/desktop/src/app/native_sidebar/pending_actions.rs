@@ -42,8 +42,9 @@ impl gpui::Global for SidebarPendingActions {}
 const PILL_HEIGHT: f32 = 26.0;
 
 impl GhostexGpuiApp {
-    /// The rows, floating over the bottom of the list; `None` while nothing is pending.
-    pub(crate) fn render_native_sidebar_pending_actions(
+    /// The rows stack, placed inside `render_native_sidebar_bottom_overlays` so sidebar toasts
+    /// stack cleanly above pending actions; `None` while nothing is pending.
+    pub(crate) fn render_native_sidebar_pending_actions_stack(
         &self,
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
@@ -56,23 +57,20 @@ impl GhostexGpuiApp {
         let command = pending.command.clone();
         let scale = appearance.scale;
         let insets = self.native_sidebar_side_insets(scale);
-        let stack = v_flex()
-            .id("native-sidebar-pending-actions")
-            .pl(px(insets.left))
-            .pr(px(insets.right))
-            .pb(px(8.0 * scale))
-            .gap(px(6.0 * scale))
-            .items_center()
-            .children(rows.into_iter().map(|row| {
-                if row.failure.is_some() {
-                    failed_card(row, command.clone(), appearance)
-                } else {
-                    pending_pill(row, appearance)
-                }
-            }));
         Some(
-            gpui::deferred(div().absolute().bottom_0().left_0().right_0().child(stack))
-                .with_priority(6)
+            v_flex()
+                .id("native-sidebar-pending-actions")
+                .pl(px(insets.left))
+                .pr(px(insets.right))
+                .gap(px(6.0 * scale))
+                .items_center()
+                .children(rows.into_iter().map(|row| {
+                    if row.failure.is_some() {
+                        failed_card(row, command.clone(), appearance)
+                    } else {
+                        pending_pill(row, appearance)
+                    }
+                }))
                 .into_any_element(),
         )
     }

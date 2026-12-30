@@ -150,7 +150,7 @@ impl GhostexGpuiApp {
             .await;
             if let Err(message) = result {
                 let _ = this.update(cx, |this, cx| {
-                    this.dispatch_gpui_workspace_action_toast(
+                    this.dispatch_gpui_sidebar_toast(
                         "error",
                         "Couldn't hide the Space",
                         &message,
@@ -167,7 +167,7 @@ impl GhostexGpuiApp {
     }
 
     fn gx_store_show_space_hidden_toast(&mut self, cx: &mut gpui::Context<Self>) {
-        self.upsert_gpui_app_toast(
+        self.upsert_gpui_sidebar_toast(
             GpuiAppToast {
                 id: "gpui-app-toast-space-hidden".to_string(),
                 level: GpuiAppToastLevel::Info,

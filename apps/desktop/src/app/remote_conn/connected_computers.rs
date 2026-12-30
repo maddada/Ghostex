@@ -379,7 +379,7 @@ impl GhostexGpuiApp {
                 !std::mem::replace(&mut machine.shared_server_id_noted, true)
             });
             if first {
-                self.dispatch_gpui_app_modal_toast(
+                self.dispatch_gpui_sidebar_toast(
                     "warning",
                     &format!("Agents can't reach {name}"),
                     &format!(
