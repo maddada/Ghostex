@@ -47,14 +47,18 @@ pub(crate) async fn handle_session_delete_http(
         );
     }
     // The app's second word on its Delete: the Undo stands on the screen.
-    let shown = body["params"]["undoShown"].as_i64();
+    let shown = &body["params"]["undoShown"];
     let result =
         match read_domain_rpc_params(body).and_then(|params| session_delete::key_of(&params)) {
-            Ok(key) if endpoint_path == session_delete::DELETE_ENDPOINT && shown.is_some() => {
-                offered(state, key, shown.unwrap_or_default()).await
-            }
             Ok(key) if endpoint_path == session_delete::UNDO_ENDPOINT => undo(state, key).await,
-            Ok(key) => delete(state, caller, key).await,
+            Ok(key) if shown.is_null() => delete(state, caller, key).await,
+            // Never taken for a new Delete, whatever it holds.
+            Ok(key) => match shown.as_i64() {
+                Some(until_ms) => offered(state, key, until_ms).await,
+                None => Err(DomainStateError::bad_request(
+                    "undoShown is the undoUntil that the Delete was answered with.",
+                )),
+            },
             Err(error) => Err(error),
         };
     match result {

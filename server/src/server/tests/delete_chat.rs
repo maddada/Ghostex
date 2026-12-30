@@ -630,3 +630,15 @@ async fn threads_of_a_deleted_coordinator_stand_under_the_main_one_until_undo() 
     assert_eq!(home.undo(&coordinator).await, StatusCode::OK);
     assert_eq!(sent_under(), json!(coordinator));
 }
+
+#[tokio::test]
+async fn a_word_without_its_time_is_no_new_delete() {
+    let home = Home::new();
+    let chat = home.chat("Roses", json!({}));
+    for shown in [json!("soon"), json!(1.5), json!(true)] {
+        let word = json!({ "projectId": home.project, "sessionId": chat, "undoShown": shown });
+        let (status, _) = home.post(session_delete::DELETE_ENDPOINT, word).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    assert!(home.listed(&chat));
+}
