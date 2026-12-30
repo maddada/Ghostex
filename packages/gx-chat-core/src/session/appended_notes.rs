@@ -382,7 +382,7 @@ const ACKNOWLEDGEMENTS: [&str; 5] = ["", "ok", "okay", "noted", "got it"];
 
 /// Whether `message` is the agent's reply that only acknowledges (`ACKNOWLEDGEMENTS`): words only,
 /// no tool call.
-fn is_acknowledgement(message: &ChatMessage) -> bool {
+pub fn is_acknowledgement(message: &ChatMessage) -> bool {
     if message.role != ChatRole::Assistant {
         return false;
     }
@@ -402,7 +402,7 @@ fn is_acknowledgement(message: &ChatMessage) -> bool {
 }
 
 /// Whether `message` is the agent's reply in words: text that is more than an acknowledgement.
-fn is_real_reply(message: &ChatMessage) -> bool {
+pub fn is_real_reply(message: &ChatMessage) -> bool {
     if message.role != ChatRole::Assistant {
         return false;
     }

@@ -303,6 +303,7 @@ pub(crate) mod session_chat_history;
 mod session_chat_history_facts;
 pub(crate) mod session_chat_hook_blocked;
 pub mod session_chat_interactive;
+mod session_chat_joined_report;
 pub mod session_chat_local_command;
 pub mod session_chat_mention_paths;
 mod session_chat_mode_availability;

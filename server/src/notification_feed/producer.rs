@@ -113,7 +113,15 @@ pub(crate) fn observe_agent_activity_result(
                 .and_then(Value::as_str)
                 .filter(|text| !text.trim().is_empty()),
         ) {
-            crate::presentation::handover_asks::remember_hook_reply(session_id, event_id, message);
+            // A closing "ok" to a thread's report is not what this turn has to say.
+            let answer = crate::coordinators::is_quiet_ack_text(message)
+                .then(|| super::body::answer_before_ack(session))
+                .flatten();
+            crate::presentation::handover_asks::remember_hook_reply(
+                session_id,
+                event_id,
+                answer.as_deref().unwrap_or(message),
+            );
         }
         record_attention_row(state, session, project_id, session_id, activity, params)
     } else {
