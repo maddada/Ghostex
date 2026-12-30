@@ -407,7 +407,7 @@ pub(crate) fn sleep_running_native_chats_best_effort(target_version: &str) {
             &serde_json::json!({
                 "projectId": project_id,
                 "sessionId": session_id,
-                "holdQueueSeconds": 300,
+                "holdQueueSeconds": 600,
             }),
             call_timeout,
         )
