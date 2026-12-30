@@ -86,6 +86,10 @@ pub(crate) mod gx_chat {
         pub(crate) fn computer_icon(_server_id: &str) -> crate::native_modal_kit::ComputerGlyph {
             crate::native_modal_kit::ComputerGlyph::PLAIN
         }
+
+        pub(crate) fn this_computer_icon() -> Option<crate::native_modal_kit::ComputerGlyph> {
+            None
+        }
     }
 }
 
@@ -1197,7 +1201,7 @@ pub(crate) mod remote_screen_state {
         };
         crate::app::window::settings_modal::tabs::remote::still_needs(
             permissions,
-            helpers::gpui_macos_version(),
+            crate::app::helpers::gpui_macos_version(),
             name,
         )
     }

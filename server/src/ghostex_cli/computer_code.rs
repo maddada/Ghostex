@@ -656,7 +656,7 @@ fn waiting_devices(answer: &Value) -> Vec<WaitingDevice> {
         .collect()
 }
 
-pub(crate) fn ask_yes_no(question: &str) -> bool {
+pub fn ask_yes_no(question: &str) -> bool {
     print!("{question}");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
