@@ -583,8 +583,6 @@ pub(super) fn format_paired_device_detail(device: &PairedDevice, now: i64) -> St
     ghostex_i18n::tr_args("{paired} · not connected yet", &[paired])
 }
 
-/// `isPhonePlatform`.
-
 /// One OS's "turn on SSH access by hand" steps (`SSH_ACCESS_INSTRUCTIONS`).
 pub(super) struct SshAccessInstructions {
     pub(super) title: &'static str,

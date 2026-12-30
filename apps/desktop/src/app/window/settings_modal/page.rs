@@ -447,7 +447,8 @@ fn settings_page_with(
                     let to = scroll_top_for_child(&prepaint_handle, *child);
                     if opens {
                         prepaint_handle.set_offset(point(offset.x, px(-to)));
-                        window.refresh();
+                        // `refresh` does nothing while the window draws.
+                        window.request_animation_frame();
                     } else {
                         tracker.borrow_mut().smooth = Some(SmoothScroll::new(from, to));
                         window.request_animation_frame();
