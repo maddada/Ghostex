@@ -112,7 +112,8 @@ Commands:
                         version, the phase and progress of an install, and the auto switch
   check                 Ask the app to check for an update now and print the status
   install [--wait]      Download and install the update with the app's own updater, then
-                        restart Ghostex there; sessions and their agents keep running.
+                        restart Ghostex there; sessions and their agents keep running,
+                        but in native Windows running terminals and agents end.
                         --wait follows it through the restart and prints how it ended
   auto on|off           Keep this computer up to date: install updates on their own while
                         no agent there is working

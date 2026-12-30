@@ -55,7 +55,6 @@ impl NativeChatView {
             .pl(px(DOCK_ROW_PAD_X * s))
             .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| {

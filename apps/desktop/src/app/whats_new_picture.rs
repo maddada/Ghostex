@@ -7,7 +7,7 @@
 use crate::app::core::GhostexGpuiApp;
 use crate::app::native_chat::appearance::ChatAppearance;
 use crate::app::window::native_modal_kit::PressExt as _;
-use crate::app::window::whats_new_modal::{BigPicture, caption, count};
+use crate::app::window::release_notice::{BigPicture, caption, count};
 use crate::prelude::*;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

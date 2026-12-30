@@ -133,6 +133,7 @@ fn plan_sidebar_action(view: &SidebarView, action: &str) -> Option<SidebarAction
         "search" => json!({ "type": "open", "modal": "quickAccess", "initialQuery": "" }),
         // `openQuickAccess('commands')` falls through the helper's ifs to its last line.
         "commands" => json!({ "type": "open", "modal": "commandPalette", "initialQuery": "" }),
+        "updateSettings" => json!({ "type": "open", "modal": "settings", "initialTab": "updates" }),
         "powerSettings" => json!({
             "type": "open",
             "modal": "settings",

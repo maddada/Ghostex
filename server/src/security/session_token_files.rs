@@ -296,6 +296,35 @@ mod tests {
         assert!(read_file(&keys.file("G1")).is_some_and(|held| held == token));
     }
 
+    /// Its commands and its Native host go on with the token they have.
+    #[test]
+    fn a_start_that_finds_the_session_running_and_fails_leaves_its_token() {
+        for saving_fails in [true, false] {
+            let mut keys = Keys::new();
+            let token = keys.start("G1");
+            let saved = super::super::persist::security_file(&keys.auth_dir);
+            let blocked = if saving_fails {
+                saved.clone()
+            } else {
+                keys.file("G1")
+            };
+            block(&blocked);
+            let again = keys
+                .state
+                .issue_session_token("P1", "G1", SessionRole::Agent, false);
+            assert!(again.is_ok_and(|again| again == token));
+            assert!(keys.is_session(&token, "G1"));
+            fs::remove_dir(&blocked).unwrap();
+            if saving_fails {
+                // The next save of anything.
+                keys.state.save().unwrap();
+            }
+            keys.restart();
+            assert!(keys.is_session(&token, "G1"));
+            assert!(read_file(&keys.file("G1")).is_some_and(|held| held == token));
+        }
+    }
+
     /// Without a file there is nothing to start such a session with, so the start is told.
     #[test]
     fn a_failed_start_gives_no_session_a_token_nobody_saved() {

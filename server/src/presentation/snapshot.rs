@@ -1412,7 +1412,7 @@ pub(crate) fn open_project_inventory(
             }
         }
     }
-    let counts = crate::coordinators::own_session_counts(repository.connection(), &listed)?;
+    let counts = crate::coordinators::own_session_counts(repository, &listed)?;
     repository.with_project_metadata(|projects| {
         let mut visible: Vec<_> = projects
             .iter()

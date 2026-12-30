@@ -41,9 +41,9 @@ pub(super) const GAP: f32 = 2.0;
 const END: f32 = 6.0;
 /// What a chat's title or an island's tabs keep beside the header's controls, and the tabs beside a
 /// page's Annotate.
-pub(super) const NAME_LEAST: f32 = 120.0;
+const NAME_LEAST: f32 = 120.0;
 /// What a sign (bar_signs.rs) leaves of a title: enough to tell the chat by.
-pub(super) const TITLE_BESIDE_SIGNS: f32 = 48.0;
+const TITLE_BESIDE_SIGNS: f32 = 48.0;
 /// How much of the bar the tab of a page on its own has at least.
 const ONE_LEAST: f32 = 0.2;
 /// How wide each tab stays when a page's address beside them needs room.
@@ -88,7 +88,6 @@ pub(super) struct BarLook {
     current: bool,
     slots: Vec<SlotLook>,
     update: Option<UpdateButtonLook>,
-    whats_new: bool,
     filled: Option<bool>,
     /// It has Back and Forward, and which of them has somewhere to go.
     back_forward: Option<GpuiNavigationHistoryState>,
@@ -702,7 +701,6 @@ impl IslandsStage {
             current: self.is_current(tile),
             slots: self.bar_slots(tile, cx),
             update: self.bar_update_look(tile, cx),
-            whats_new: self.bar_whats_new(tile),
             filled: self.fills_window(tile.id),
             back_forward: self.bar_back_forward(tile, cx),
             ink: titlebar_text_color(),
