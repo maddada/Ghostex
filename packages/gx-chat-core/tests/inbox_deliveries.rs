@@ -32,7 +32,7 @@ fn turns() -> Vec<ChatMessage> {
 fn chat(mut rows: Vec<ChatMessage>, sent: Value) -> ChatState {
     let mut state = ChatState::default();
     state.session.agent = Some("claude".into());
-    *state.session.coordinator_threads = Some(Arc::new(json!({ "threads": [], "items": [] })));
+    *state.session.coordinator_threads = Some(json!({ "threads": [], "items": [] }).into());
     state.session.inbox_deliveries = deliveries(sent);
     for (at, row) in rows.iter_mut().enumerate() {
         row.byte_offset.get_or_insert(at as u64 * 100);
