@@ -21,18 +21,19 @@ window.fetch=function(address,options){
 addEventListener("message",function(event){
   var m=event.data;if(event.source!==around.parent||!m)return;
   if(m.gx==="reply"&&asked[m.n]){asked[m.n](new Response(m.body,{status:m.status,headers:{"Content-Type":"application/json"}}));delete asked[m.n];}
-  if(m.gx==="picture"&&m.bytes)pictures(m.n).forEach(function(i){if(i._url)return;i._url=URL.createObjectURL(new Blob([m.bytes]));i.src=i._url;});
+  if(m.gx==="picture"&&m.bytes)pictures(m.n).forEach(function(i){if(i._url)return;i._url=URL.createObjectURL(new Blob([m.bytes]));i.src=i._url;if(i.hasAttribute("data-gx-full"))i.setAttribute("data-gx-full",i._url);});
   /* Not there yet, or no connection: its preview stays, and it is asked for a few times more. */
   if(m.gx==="picture"&&!m.bytes&&(tries[m.n]=(tries[m.n]||0)+1)<4)setTimeout(function(){tell({gx:"picture",n:m.n});},3000*tries[m.n]);
   if(m.gx==="arrived"&&window.ghostex)window.ghostex.__arrived(m.why,m.left);
 });
-/* The pictures beside the page are files of their own: each is asked for when the reader comes near it, with the ones next to it. */
+/* The pictures beside the page are files of their own: each is asked for when the reader comes near it. A gallery asks for its own (parts/look/gallery.js). */
 var wanted={},tries={};
 function pictures(n){return [].slice.call(document.querySelectorAll('img[data-gx-online="'+Number(n)+'"]'));}
 function want(n){if(n<0||wanted[n]||!pictures(n).length)return;wanted[n]=1;tell({gx:"picture",n:n});}
+window.gxPicture=function(i){var n=i.getAttribute("data-gx-online");if(n===null)return false;want(Number(n));return true;};
 document.addEventListener("DOMContentLoaded",function(){
-  var near=new IntersectionObserver(function(seen){seen.forEach(function(s){if(!s.isIntersecting)return;near.unobserve(s.target);var n=Number(s.target.getAttribute("data-gx-online"));want(n);want(n+1);want(n-1);});},{rootMargin:"800px"});
-  [].slice.call(document.querySelectorAll("img[data-gx-online]")).forEach(function(i){near.observe(i);});
+  var near=new IntersectionObserver(function(seen){seen.forEach(function(s){if(!s.isIntersecting)return;near.unobserve(s.target);var n=Number(s.target.getAttribute("data-gx-online"));want(n);});},{root:document,rootMargin:"800px"}); /* the document named: in a frame of another origin the margin counts only then */
+  [].slice.call(document.querySelectorAll("img[data-gx-online]:not([data-gx-full])")).forEach(function(i){near.observe(i);});
 });
 /* The frame's own address is not the page's, so a link to a part of the page would load the page around it here. */
 document.addEventListener("click",function(event){

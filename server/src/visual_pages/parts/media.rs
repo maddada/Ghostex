@@ -37,6 +37,8 @@ pub(super) const KEPT: &str = "gx-media:";
 pub(super) const KEPT_ATTRIBUTE: &str = "data-gx-media";
 /// Up to this many bytes a picture is part of the page.
 const INSIDE_BYTES: usize = 24 * 1024;
+/// A see-through dot, for a picture whose preview can't be made.
+const NOTHING: &str = "data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=";
 /// The longer side of a small preview.
 const SMALL_SIDE: u32 = 240;
 
@@ -51,8 +53,27 @@ pub(super) struct Picture {
 }
 
 impl Picture {
-    /// The `<img>`, with its size, so nothing moves when it arrives.
+    /// The `<img>` of a gallery: its preview, and the address the gallery fetches it from when the
+    /// reader comes near it (look/gallery.js).
+    pub(super) fn waiting(&self, alt: &str) -> String {
+        if is_video_route(&self.src) {
+            let preview = self.small.as_deref().unwrap_or(NOTHING);
+            self.written(
+                preview,
+                &format!(" data-gx-full=\"{}\"", attr(&self.src)),
+                alt,
+            )
+        } else {
+            self.img(alt)
+        }
+    }
+
     pub(super) fn img(&self, alt: &str) -> String {
+        self.written(&self.src, "", alt)
+    }
+
+    /// With its size, so nothing moves when it arrives.
+    fn written(&self, src: &str, full: &str, alt: &str) -> String {
         let size = self
             .size
             .map(|(width, height)| format!(" width=\"{width}\" height=\"{height}\""))
@@ -66,8 +87,8 @@ impl Picture {
             String::new()
         };
         format!(
-            "<img src=\"{}\" alt=\"{}\"{size}{own} loading=\"lazy\" decoding=\"async\">",
-            attr(&self.src),
+            "<img src=\"{}\"{full} alt=\"{}\"{size}{own} loading=\"lazy\" decoding=\"async\">",
+            attr(src),
             attr(alt)
         )
     }

@@ -90,7 +90,7 @@ pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Optio
     let (html, films_left_out) = films_inside(stored, MAX_FILM_BYTES, &local_film);
     let mut pictures: Vec<Vec<u8>> = Vec::new();
     let mut known = std::collections::HashMap::new();
-    let html = replace_pictures(&html, |address| {
+    let html = replace_pictures(&html, |address, waits| {
         let (number, preview) = match known.get(address) {
             Some(known) => Clone::clone(known),
             None => {
@@ -102,7 +102,9 @@ pub(crate) fn online_page(gxserver_state_dir: &Path, page: &SharedPage) -> Optio
                 one
             }
         };
-        Some((preview, format!(" data-gx-online=\"{number}\"")))
+        // A gallery's picture has its preview already, and is asked for by the gallery.
+        let shown = if waits { String::new() } else { preview };
+        Some((shown, format!(" data-gx-online=\"{number}\"")))
     });
     let marker = shared_marker(&page.id, &page.title, page.answerable);
     let html = with_page_state(
@@ -173,6 +175,10 @@ pub(super) fn page_media_links(html: &str) -> Vec<String> {
     links
 }
 
+/// Where an `<img>` names a picture kept beside the page: at once, or once the reader is near it
+/// (parts/look/gallery.js).
+pub(super) const PICTURE_ATTRIBUTES: [&str; 2] = ["src", "data-gx-full"];
+
 /// The pictures kept beside a page, in the order they stand in it.
 pub(super) fn page_picture_links(html: &str) -> Vec<String> {
     let mut links: Vec<String> = Vec::new();
@@ -183,11 +189,17 @@ pub(super) fn page_picture_links(html: &str) -> Vec<String> {
         if tag.name != "img" {
             continue;
         }
-        let source = super::prepare::parse_start_tag(html, tag.start)
-            .and_then(|tag| tag.attribute("src").map(str::to_owned));
-        if let Some(link) = source {
-            if super::videos::files::is_video_route(&link) && !links.contains(&link) {
-                links.push(link);
+        let Some(tag) = super::prepare::parse_start_tag(html, tag.start) else {
+            continue;
+        };
+        for link in PICTURE_ATTRIBUTES
+            .iter()
+            .filter_map(|name| tag.attribute(name))
+        {
+            if super::videos::files::is_video_route(link)
+                && !links.iter().any(|known| known == link)
+            {
+                links.push(link.to_string());
             }
         }
     }

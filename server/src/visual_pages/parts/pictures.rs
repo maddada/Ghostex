@@ -158,19 +158,15 @@ fn gallery(draw: &mut Draw, value: &Value) -> Drawn {
         let alt = name
             .clone()
             .unwrap_or_else(|| format!("Picture {}", at + 1));
-        let (inside, small) = if let Some(film) = field(one, "video") {
-            (draw.media.video(&film)?, None)
+        let inside = if let Some(film) = field(one, "video") {
+            draw.media.video(&film)?
         } else {
             let written =
                 word(one).map_or_else(|| need(one, "picture", "the picture's file"), Ok)?;
-            let picture = draw.media.picture(&written)?;
-            (picture.img(&alt), picture.small)
+            draw.media.picture(&written)?.waiting(&alt)
         };
-        let small = small
-            .map(|small| format!(" data-small=\"{}\"", attr(&small)))
-            .unwrap_or_default();
         html.push_str(&format!(
-            "<figure data-name=\"{}\"{small}>{inside}</figure>",
+            "<figure data-name=\"{}\">{inside}</figure>",
             attr(&name.unwrap_or_default())
         ));
     }

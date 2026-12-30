@@ -242,7 +242,12 @@ fn a_gallerys_pictures_stay_beside_the_page_and_outlive_the_agents_folder() {
     assert_eq!(shared::page_media_links(&stored).len(), 2);
     // Each has its size, so nothing moves when it arrives, and a small preview.
     assert_eq!(today.matches("width=\"400\" height=\"300\"").count(), 3);
-    assert_eq!(today.matches("data-small=\"data:image/jpeg").count(), 3);
+    assert_eq!(today.matches("<img src=\"data:image/jpeg").count(), 3);
+    assert_eq!(today.matches(" data-gx-full=\"/visual/video/").count(), 3);
+    assert!(
+        !today.contains("<img src=\"/visual/"),
+        "a browser would fetch it at once"
+    );
     let whole = with_pictures_inside(&today);
     assert!(shared::page_media_links(&whole).is_empty());
     let same = super::media::as_data_uri(&original);
@@ -297,4 +302,28 @@ fn a_page_published_again_from_its_own_copy_keeps_its_pictures() {
         crate::visual_pages::shared::page_media_links(&again)
     );
     assert!(page::today(&again).is_some());
+}
+
+#[test]
+fn each_way_out_gets_a_gallerys_waiting_pictures_in_its_own_form() {
+    use crate::visual_pages::videos::inside::replace_pictures;
+    let address = format!("/visual/video/{}/stream", "a".repeat(32));
+    let html = format!(
+        "<img src=\"data:x\" data-gx-full=\"{address}\" alt=\"\"><p>{address}</p><img src=\"{address}\">"
+    );
+    let online = replace_pictures(&html, |_, waits| {
+        let shown = if waits { "" } else { "small" };
+        Some((shown.to_string(), " data-gx-online=\"0\"".to_string()))
+    });
+    assert_eq!(
+        online,
+        format!("<img src=\"data:x\" data-gx-full=\"\" data-gx-online=\"0\" alt=\"\"><p>{address}</p><img src=\"small\" data-gx-online=\"0\">")
+    );
+    let gone = replace_pictures(&html, |_, _| None);
+    assert_eq!(
+        gone,
+        format!(
+            "<img src=\"data:x\" data-gx-full=\"\" alt=\"\"><p>{address}</p><img src=\"data:,\">"
+        )
+    );
 }

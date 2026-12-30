@@ -10,7 +10,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 
 use super::{
-    super::{markup, prepare::parse_start_tag},
+    super::{markup, prepare::parse_start_tag, shared::PICTURE_ATTRIBUTES},
     files,
     scan::{media_elements, MediaElement},
     tile::{escape, raw_attribute},
@@ -124,10 +124,11 @@ pub(in crate::visual_pages) fn films_inside(
 }
 
 /// `html` with each picture kept beside it (parts/media.rs) as `with` gives it back: its new address,
-/// and attributes to add. One that `with` has no answer for shows only its words.
+/// and attributes to add. `with` also hears whether the picture waits for the reader behind a
+/// preview (`data-gx-full`). One it has no answer for shows only its preview, or its words.
 pub(in crate::visual_pages) fn replace_pictures(
     html: &str,
-    mut with: impl FnMut(&str) -> Option<(String, String)>,
+    mut with: impl FnMut(&str, bool) -> Option<(String, String)>,
 ) -> String {
     let mut out = String::with_capacity(html.len());
     let mut at = 0;
@@ -141,20 +142,29 @@ pub(in crate::visual_pages) fn replace_pictures(
         let Some(tag) = parse_start_tag(html, image.start) else {
             continue;
         };
-        let Some(source) = tag.attributes.iter().position(|(name, _)| name == "src") else {
-            continue;
-        };
-        let address = tag.attributes[source].1.as_str();
-        if !is_film_address(address) {
-            continue;
+        for (place, (name, address)) in tag.attributes.iter().enumerate() {
+            if !PICTURE_ATTRIBUTES.contains(&name.as_str()) || !is_film_address(address) {
+                continue;
+            }
+            let waits = name != "src";
+            let (address, more) = with(address, waits).unwrap_or_else(|| {
+                let nothing = if waits { "" } else { "data:," };
+                (nothing.to_string(), String::new())
+            });
+            let value = &tag.value_spans[place];
+            out.push_str(&html[at..value.start]);
+            out.push_str(&address);
+            // Right behind the closing quote; a stored page's values all have one.
+            at = value.end;
+            if !more.is_empty() {
+                let quote = html[at..]
+                    .find(['"', '\''])
+                    .map_or(at, |quote| at + quote + 1);
+                out.push_str(&html[at..quote]);
+                out.push_str(&more);
+                at = quote;
+            }
         }
-        let (address, more) = with(address).unwrap_or(("data:,".to_string(), String::new()));
-        let name = image.start + "<img".len();
-        out.push_str(&html[at..name]);
-        out.push_str(&more);
-        out.push_str(&html[name..tag.value_spans[source].start]);
-        out.push_str(&address);
-        at = tag.value_spans[source].end;
     }
     out.push_str(&html[at..]);
     out
@@ -169,7 +179,7 @@ pub(in crate::visual_pages) fn pictures_inside(
 ) -> String {
     use super::super::parts::media::{as_data_uri, scaled};
     let mut pictures = std::collections::HashMap::new();
-    replace_pictures(&html, |address| {
+    replace_pictures(&html, |address, _| {
         if !pictures.contains_key(address) {
             let picture = read(
                 address,
@@ -202,7 +212,7 @@ pub(in crate::visual_pages) fn pictures_inside(
             })
         })
         .collect();
-    replace_pictures(&html, |address| {
+    replace_pictures(&html, |address, _| {
         inside.get(address).map(|uri| (uri.clone(), String::new()))
     })
 }
