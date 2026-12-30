@@ -3,6 +3,7 @@
 //! for the coordinator's answer to the user.
 
 use ghostex_gx_chat_core::session::composition::{compose, compose_cached};
+use ghostex_gx_chat_core::transcript::internal_wake::{STILL_WAITS_END, STILL_WAITS_OPEN};
 use ghostex_gx_chat_core::{assemble_with, AssembleCache, ChatContext, ChatState, TranscriptItem};
 use ghostex_gx_protocol::ChatMessage;
 use serde_json::{json, Value};
@@ -217,6 +218,86 @@ fn a_line_is_no_answer_to_the_user() {
     assert_eq!(seen, ["asked", "answer", "step-line:490000"], "{lines:?}");
     let (seen, lines) = quiet(rows, &[]);
     assert_eq!(seen, ["asked", "answer"], "{lines:?}");
+}
+
+/// One call and its result, which make the turn around them a finished one.
+fn call(id: &str, at: i64) -> [Arc<ChatMessage>; 2] {
+    let made = |id: String, role: &str, block: Value, at: i64| {
+        Arc::new(
+            serde_json::from_value(json!({
+                "id": id, "role": role, "source": "transcript", "timestamp": T0 + at,
+                "blocks": [block],
+            }))
+            .expect("a call"),
+        )
+    };
+    [
+        made(
+            format!("{id}-call"),
+            "assistant",
+            json!({ "type": "tool-call", "name": "Bash", "callId": id,
+                "input": { "command": "sed -n 1p notes.txt", "description": "Read the notes" } }),
+            at,
+        ),
+        made(
+            format!("{id}-result"),
+            "tool",
+            json!({ "type": "tool-result", "callId": id, "output": "ok" }),
+            at + 500,
+        ),
+    ]
+}
+
+/// The user asks a busy coordinator, a report joins its turn, and the turn ends with only "ok". The
+/// reminder Ghostex sends then is never drawn, so the answer to it stands right after that "ok".
+#[test]
+fn the_answer_to_ghostex_s_reminder_stays_in_view() {
+    let reminder = format!(
+        "{STILL_WAITS_OPEN}How far is the lake page?\". Your turn ended without one. {STILL_WAITS_END}"
+    );
+    let mut asked = vec![row("asked", "user", "How far is the lake page?", 0)];
+    asked.extend(call("first", 2_000));
+    asked.push(row("report", "user", REPORT, 10_000));
+    asked.extend(call("second", 12_000));
+    asked.push(row("ok", "assistant", "ok", 20_000));
+    asked.push(row("reminder", "user", &reminder, 24_000));
+    asked.extend(call("third", 25_000));
+
+    let mut rows = asked.clone();
+    rows.push(row(
+        "answer",
+        "assistant",
+        "The lake page is ready.",
+        28_000,
+    ));
+    let (seen, lines) = quiet(rows.clone(), &[]);
+    assert_eq!(seen, ["asked", "ok", "answer"], "{lines:?}");
+
+    // What comes later is about reports alone again.
+    rows.push(row("next", "user", REPORT, 40_000));
+    rows.extend(call("fourth", 41_000));
+    rows.push(row("next-ack", "assistant", "ok", 42_000));
+    rows.push(row("last", "user", REPORT, 50_000));
+    rows.extend(call("fifth", 51_000));
+    rows.push(row(
+        "narration",
+        "assistant",
+        "The lake thread carries on.",
+        52_000,
+    ));
+    let (seen, lines) = quiet(rows.clone(), &[]);
+    assert_eq!(seen, ["asked", "ok", "answer"], "{lines:?}");
+    let (seen, lines) = quiet(rows, &[(45_000, "**Lake page:** done.")]);
+    assert_eq!(
+        seen,
+        ["asked", "ok", "answer", "step-line:445000"],
+        "{lines:?}"
+    );
+
+    // The user asked for no answer: the second "ok" is not drawn.
+    asked.push(row("second-ok", "assistant", "ok", 28_000));
+    let (seen, lines) = quiet(asked, &[]);
+    assert_eq!(seen, ["asked", "ok"], "{lines:?}");
 }
 
 #[test]

@@ -423,6 +423,9 @@ pub(super) fn supervise(
         if !matches!(state_now, ThreadState::Finished | ThreadState::Sleeping) {
             memory.idle_waits.remove(&key);
         }
+        let resting = !turn_open
+            && matches!(state_now, ThreadState::Finished | ThreadState::Sleeping)
+            && crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &key);
         let report = match state_now {
             ThreadState::Working => {
                 memory.not_working_since.remove(&key);
@@ -529,8 +532,6 @@ pub(super) fn supervise(
                 })
             }
             ThreadState::Finished | ThreadState::Sleeping => {
-                let resting = !turn_open
-                    && crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &key);
                 let without_a_word = words
                     .overdue
                     .get(&key)
@@ -618,6 +619,7 @@ pub(super) fn supervise(
             key.clone(),
             coordinators::ThreadLive {
                 working: state_now == ThreadState::Working,
+                on_cloud: resting,
                 waits_for: matches!(state_now, ThreadState::Finished | ThreadState::Sleeping)
                     .then(|| words.waits.remove(&key))
                     .flatten(),

@@ -99,7 +99,7 @@ pub(super) fn run_coordinator_hygiene_sweep(
 
 /// Resolves stale sleeping/closed threads whose attached items are all finished/dropped (idle
 /// >= 2h) or that reported >= 24h ago with no attached open items, skipping reusable threads,
-/// coordinators, open asks, unshown pages, active `task_wait`, and in-flight cloud runs
+/// coordinators, open asks, unshown pages, active `task_wait` or a wait it told, and in-flight cloud runs
 /// (CDXC:Coordinators 2026-12-27 WK-4).
 fn sweep_finished_sleeping_threads(
     db: &rusqlite::Connection,
@@ -131,6 +131,9 @@ fn sweep_finished_sleeping_threads(
                 continue;
             }
             if coordinators::task_wait::detail(&tkey.0, &tkey.1).is_some() {
+                continue;
+            }
+            if coordinators::standing_wait(db, &tkey, now_utc.timestamp_millis()).is_some() {
                 continue;
             }
             let matches_local = |wt: &coordinators::WorkThread| {
@@ -184,6 +187,10 @@ fn sweep_finished_sleeping_threads(
                 {
                     continue;
                 }
+            }
+            // Its cloud subworkers' news is still to come.
+            if crate::claude_cloud::waits_on_cloud_subworkers(db, repository, &tkey) {
+                continue;
             }
             let live_state = coordinators::classify_thread_live(
                 session.as_ref(),

@@ -26,8 +26,8 @@
 - **Expanded rail icons close right after you leave the rail.** They stay open while your pointer is on the rail or its overflow column, while you drag an icon, or while a rail menu or attached panel is open, and fold away right after instead of lingering for 8 seconds ([#3458](https://github.com/maddada/Ghostex/pull/3458)).
 - **Fork from here is back under an agent's reply.** On the computer, the ⋯ menu under the last reply of a turn has it again, as on the phone: a new chat opens with everything up to that reply, and the old chat stays as it is ([#3526](https://github.com/maddada/Ghostex/issues/3526)).
 - **Go through pictures without closing them.** With more than one, small pictures stand at the bottom of the large view, and arrows show while you move the mouse. A sideways swipe or drag goes to the next one too. It works the same in chats and Live pages, and in Files with all pictures of the folder.
-- **Bring Back to Parent is now Send to Original Chat, and only in Branches.** Open a fork, then **⋯ > Branches**: the last row sends what is new there to the chat it was forked from. It no longer fills the other chat menus, on the computer or the phone.
 - **Unsend is on for everyone.** Your message waits 5 seconds before the agent gets it, so you can take it back. After three messages that waited, a small card at the bottom of the sidebar asks once whether to keep it. If you switched Unsend off yourself, it stays off.
+- **Bring Back to Parent is now Send to Original Chat, and only in Branches.** Open a fork, then **⋯ > More > Branches**: the last row sends what is new there to the chat it was forked from. It no longer fills the other chat menus, on the computer or the phone.
 
 ### 🌊 Ghostex Flow
 
