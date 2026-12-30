@@ -36,9 +36,9 @@ pub(super) const PILL_HEIGHT: f32 = 25.0;
 /// The corner of every pill in the strip above the chat box (unscaled).
 ///
 /// CDXC:SessionChat 2026-12-30 DECISION:
-/// User, of the where pill "and for all the other pills": "we want to make them more squarish so they match the border radius of the actual chat box around them". The box's own 12px (`COMPOSER_RADIUS`) would still be fully round on a pill this low, so a pill takes what is left of that curve where it stands: the box's radius less its border and the strip's 5px over a pill. Supersedes the fully round pills of the strip; the count pills inside messages (2026-10-11 in completed_work_row.rs) and the round buttons under the text stay round.
+/// User, of the where pill "and for all the other pills": "we want to make them more squarish so they match the border radius of the actual chat box around them". The box's own 12px (`COMPOSER_RADIUS`) would still be fully round on a pill this low. Of 8, 6 and 4 on real pictures the user picked 8 (Q3824). Supersedes the fully round pills of the strip; the count pills inside messages (2026-10-11 in completed_work_row.rs) and the round buttons under the text stay round.
 /// SEE-ALSO: apps/mobile/app/src/chat/native/cards/pillShape.ts.
-pub(super) const PILL_RADIUS: f32 = 6.0;
+pub(super) const PILL_RADIUS: f32 = 8.0;
 
 /// The amber of the ? pill's corner dot and a running pill's (`corner_dot`).
 pub(super) const ATTENTION_COLOR: u32 = 0xf5a524;

@@ -215,12 +215,18 @@ fn here(pill: &Value) -> bool {
     ) && crate::app::gx_chat::session_directory::mark_this_computer()
 }
 
-/// The name in the pill's place half: the project, on a Ghostex AI chat the computer.
+/// The name in the pill's place half: the project, on a Ghostex AI chat the computer (the project
+/// while the computer has no name).
 fn place_name(pill: &Value) -> String {
-    if is_ghostex_ai(pill) {
+    let computer = if is_ghostex_ai(pill) {
         text(&pill["machine"], "name")
     } else {
+        String::new()
+    };
+    if computer.is_empty() {
         text(pill, "project")
+    } else {
+        computer
     }
 }
 
