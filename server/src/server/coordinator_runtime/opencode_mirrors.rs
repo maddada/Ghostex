@@ -158,8 +158,7 @@ pub(super) fn start_opencode_mirror_refresh(state: Arc<AppState>) {
                         let _off = crate::server::mark_off_worker();
                         refresh_single_target(&task_state, &target, &bg_stop)
                     })
-                    .await
-                    .ok();
+                    .await;
                     if matches!(outcome, Some(MirrorRefresh::InProgress))
                         && !task_stop.load(Ordering::Acquire)
                     {
