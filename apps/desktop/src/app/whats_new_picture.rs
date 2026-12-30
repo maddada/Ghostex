@@ -196,11 +196,12 @@ impl Render for WhatsNewPictureWindow {
         }
         // As in the chat's viewer (CDXC:Theming 2026-11-20 in helpers/chrome_palette.rs), but
         // darker: words stand on it.
-        let dim = if crate::app::helpers::window_glass_active() {
-            p.background.opacity(0.8)
+        let (ground, dark) = if crate::app::helpers::window_glass_active() {
+            (p.background, 0.8)
         } else {
-            gpui::black().opacity(0.88)
+            (gpui::black(), 0.88)
         };
+        let dim = ground.opacity(dark);
         let ink = if crate::app::helpers::window_glass_active() {
             p.foreground
         } else {
@@ -295,27 +296,37 @@ impl Render for WhatsNewPictureWindow {
                     .flex_shrink_0()
                     .w_full()
                     .px(px(SIDE))
-                    .pt(px(14.0))
-                    .pb(px(22.0))
+                    .pt(px(10.0))
+                    .pb(px(14.0))
                     .flex()
                     .justify_center()
-                    .gap(px(14.0))
-                    .text_size(px(14.0))
-                    .line_height(px(20.0))
-                    .text_color(ink)
                     .child(
+                        // On a ground of its own: the app shows through the dark around it.
                         div()
                             .min_w_0()
-                            .child(caption(&picture.about, ink.opacity(0.75))),
-                    )
-                    .when(many, |this| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(ink.opacity(0.75))
-                                .child(count(self.index, self.pictures.len())),
-                        )
-                    }),
+                            .flex()
+                            .gap(px(14.0))
+                            .px(px(14.0))
+                            .py(px(6.0))
+                            .rounded(px(10.0))
+                            .bg(ground.opacity(0.8))
+                            .text_size(px(14.0))
+                            .line_height(px(20.0))
+                            .text_color(ink)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(caption(&picture.about, ink.opacity(0.75))),
+                            )
+                            .when(many, |this| {
+                                this.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(ink.opacity(0.75))
+                                        .child(count(self.index, self.pictures.len())),
+                                )
+                            }),
+                    ),
             )
             .children(arrows.into_iter().flatten())
             .child(

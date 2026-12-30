@@ -25,15 +25,21 @@ impl DowngradeModalWindow {
                 &p,
                 self.tr("What went wrong in {version}?", &self.config.current),
             ))
-            .child(modal_text_area_with_paste(
-                &p,
-                &self.message_input,
-                Some(MESSAGE_HEIGHT),
-                sending,
-                Some(paste),
-                window,
-                cx,
-            ))
+            // The field fills the box: with a smallest height instead it stays two lines high in it.
+            .child(
+                v_flex()
+                    .w_full()
+                    .h(px(MESSAGE_HEIGHT))
+                    .child(modal_text_area_with_paste(
+                        &p,
+                        &self.message_input,
+                        None,
+                        sending,
+                        Some(paste),
+                        window,
+                        cx,
+                    )),
+            )
             .children(self.render_images(cx))
             .child(modal_hint(&p, "You can paste screenshots here, up to 5."))
             .children(
