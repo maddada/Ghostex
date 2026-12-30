@@ -393,7 +393,8 @@ fn with_current_cards(value: &mut Value) {
             *card = since.ended;
         }
     }
-    for card in asked {
+    for mut card in asked {
+        super::dismissed_cards::can_be_dismissed(&mut card);
         let list = if every_client_knows(&card) {
             "approvals"
         } else {

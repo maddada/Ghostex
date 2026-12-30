@@ -3,9 +3,12 @@
 //! CDXC:Coordinators 2026-12-24 WHY: a coordinator's chat, pill, Inbox and board were rebuilt only on the supervisor's next pass, so an approval Autopilot had already answered still offered Allow and Deny there for seconds. A changed card wakes that pass at once; its clock stays for everything else.
 //! SEE-ALSO: server/src/server/coordinator_runtime/ and coordinator_remote_runtime.rs (the passes).
 
+use std::sync::{Mutex, PoisonError};
+
 use serde_json::Value;
 use tokio::sync::Notify;
 
+use super::records::SessionKey;
 use super::relay::{local_key, show_card, RelayKey};
 use crate::server::AppState;
 
@@ -24,14 +27,27 @@ pub(crate) fn session_card_changed(state: &AppState, session: &Value) {
     if super::screen_questions::reads_screen_first(state, session) {
         return;
     }
-    show_session(state, session);
+    show_session(state, &super::state::session_key(session));
     thread_card_changed();
 }
 
-/// The lists follow what the thread asks now; `false` when it is nothing to them.
-pub(super) fn show_session(state: &AppState, session: &Value) -> bool {
-    let thread = local_key(&super::state::session_key(session));
-    show(state, &thread, super::peer_thread_card(session).as_ref())
+pub(super) fn stored_session(state: &AppState, thread: &SessionKey) -> Option<Value> {
+    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+    crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
+        .get_session(&thread.0, &thread.1)
+        .ok()?
+}
+
+/// The lists follow what the thread asks now; `false` when it is nothing to them. Its row is read
+/// here, one at a time: whoever stored it can be late, and a card that came since must not end by
+/// the row before it.
+pub(super) fn show_session(state: &AppState, thread: &SessionKey) -> bool {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    stored_session(state, thread).is_some_and(|session| {
+        let card = super::peer_thread_card(&session);
+        show(state, &local_key(thread), card.as_ref())
+    })
 }
 
 /// The same for a thread on another computer, by what that computer just answered about it, or by

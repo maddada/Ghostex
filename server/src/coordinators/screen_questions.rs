@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
-use super::card_wake::{show_session, thread_card_changed};
+use super::card_wake::{show_session, stored_session, thread_card_changed};
 use super::records::SessionKey;
 use super::state::{
     follows_screen_of, had_one_behind, note_behind, note_screen_wait, screen_asks,
@@ -42,13 +42,6 @@ fn left() -> std::sync::MutexGuard<'static, Left> {
     (LEFT.get_or_init(Default::default).lock()).unwrap_or_else(PoisonError::into_inner)
 }
 
-fn stored_session(state: &AppState, thread: &SessionKey) -> Option<Value> {
-    let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-    crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str())
-        .get_session(&thread.0, &thread.1)
-        .ok()?
-}
-
 /// The session's screen was read just now, or what counts of its last reading changed. BLOCKING.
 pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &str) {
     let thread = (project_id.to_string(), session_id.to_string());
@@ -68,7 +61,7 @@ pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &s
         ),
     );
     // A reading that failed does not say that nothing is asked.
-    let read = crate::session_chat_options::last_screen_reading(state, project_id, session_id);
+    let read = screen.read;
     if let (Some(wait), Some((read_at, _))) = (wait.as_ref(), read) {
         wait.name_if_answered(&thread, read_at);
     }
@@ -92,10 +85,8 @@ pub(crate) fn screen_was_read(state: &AppState, project_id: &str, session_id: &s
     if !news && !ended {
         return;
     }
-    if let Some(session) = stored_session(state, &thread) {
-        show_session(state, &session);
-        thread_card_changed();
-    }
+    show_session(state, &thread);
+    thread_card_changed();
 }
 
 /// Of requests made at the same time the terminal asks the first and the stored card is the last:
@@ -226,10 +217,8 @@ fn read_screen(state: &AppState, thread: SessionKey, wait: Duration) {
                     // Nothing says what is asked: rather once too often.
                     note_behind(&thread, None);
                 }
-                if let Some(session) = stored_session(&state, &thread) {
-                    if show_session(&state, &session) || wait.is_zero() {
-                        thread_card_changed();
-                    }
+                if show_session(&state, &thread) || wait.is_zero() {
+                    thread_card_changed();
                 }
                 true
             };
@@ -276,7 +265,7 @@ pub(crate) fn agent_reported(
             if screen_asks_another(&session) {
                 note_behind(&thread, session_chat_prompt_setting(&session));
             }
-            show_session(state, &session);
+            show_session(state, &thread);
             if again && !crate::acp::session_is_acp(&session) {
                 // The same words are stored already, so nothing else tells the lists.
                 screen_waits_changed();
@@ -303,14 +292,15 @@ pub(crate) async fn question_answered(state: &AppState, params: &Map<String, Val
     };
     let state = state.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        let Some(session) = stored_session(&state, &(project, session)) else {
+        let thread = (project, session);
+        let Some(session) = stored_session(&state, &thread) else {
             return;
         };
         // A Native chat's card goes when its host says so, and that wakes the pass by itself.
         if !crate::acp::session_is_acp(&session) {
             screen_waits_changed();
         }
-        if show_session(&state, &session) {
+        if show_session(&state, &thread) {
             thread_card_changed();
         }
     })
