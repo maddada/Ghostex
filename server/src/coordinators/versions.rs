@@ -343,6 +343,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "c28fe6143886679f",
         changes: "- **Main coordinator takeover (`ghostex coordinator import`):** when a project's main v2 coordinator imports another v2 coordinator of the same project, it keeps its own goal and Control panel settings while adding the other's goal, standing instructions, memory notes, and standing rules whole with attribution (deduplicated, with unconfirmed rules staying unconfirmed). When started by an agent, Ghostex posts a 1-click confirmation card for the user and moves nothing until they click Take over. From v1 or into a non-main coordinator moves open work only.",
     },
+    CoordinatorRelease {
+        version: "2.55",
+        instructions: "628fd48ea82336d0",
+        changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
+    },
 ];
 
 /// A `major.minor` coordinator version.

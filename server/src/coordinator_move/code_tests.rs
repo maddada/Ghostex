@@ -426,7 +426,7 @@ fn a_folder_that_could_not_be_filled_is_as_before() {
     let there = Path::new(&here.path);
     write(there, "deep/er/new.txt", "added\n");
     write(there, "door.txt", "other\n");
-    run_git(there, &["rm", "-q", "-f", "staged.txt"]);
+    std::fs::remove_file(there.join("staged.txt")).expect("removed");
     run_git(there, &["add", "-A"]);
     run_git(there, &["commit", "-q", "-m", "On the new one"]);
     let mut back = comes_back(&two, &here.path);

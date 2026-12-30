@@ -114,6 +114,7 @@ fn a_copy_or_a_redirect_into_the_folder_writes_there() {
         "cd /x/shop-door && echo hi > new.txt",
         "cd /x/shop-door && cp ../a.txt b.txt; ls",
         "echo hi >> '/x/shop-door/new.txt'",
+        "cd /x/shop-door && echo hi>new.txt",
         "rsync -a src/ /x/shop-door/src",
     ] {
         assert!(writes(text), "{text}");
@@ -124,6 +125,7 @@ fn a_copy_or_a_redirect_into_the_folder_writes_there() {
         "cd /x/shop-door && ls > /tmp/list 2>/dev/null",
         "git -C /x/shop-door log > list.txt",
         "cd /x/shop-door shows a -> b and <b>x</b>",
+        "cd /x/shop-door && make 1>&2 2>errors.txt",
         "cat /x/shop-door/a.txt",
     ] {
         assert!(!writes(text), "{text}");

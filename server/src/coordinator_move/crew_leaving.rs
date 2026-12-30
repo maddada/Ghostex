@@ -130,7 +130,11 @@ fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -
     if helps || crate::agents::lead_links::is_lead(db, &key.0, &key.1) {
         return Some("it has helpers of its own".to_string());
     }
-    if coordinators::thread_needs_user_approval(session) {
+    let progress = match coordinators::read_thread(db, &key.0, &key.1) {
+        Ok(Some(thread)) => coordinators::ThreadProgress::of(&thread),
+        _ => return Some("it isn't a worker any more".to_string()),
+    };
+    if coordinators::waits_for_users_approval(session, progress) {
         return Some("it waits for your approval".to_string());
     }
     if let Some(refusal) = open_asks::refusal(state, db, key) {

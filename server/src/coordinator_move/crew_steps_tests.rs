@@ -131,9 +131,7 @@ impl Shop {
     }
 
     fn look(&self) -> Value {
-        let run = tokio::runtime::Runtime::new().expect("runtime");
-        run.block_on(crew_leaving::look(&self.old.state, self.worker.clone()))
-            .expect("looked")
+        look_at(&self.old, &self.worker)
     }
 
     fn stays(&self) -> String {
@@ -186,7 +184,13 @@ fn stopped() -> crew::Stopped {
     }
 }
 
+/// As the app does it: the new computer says first which commits it has.
 fn pack_worker(from: &Computer, to: &Computer, worker: &Key) -> Result<Parcel> {
+    let look = look_at(from, worker);
+    assert_eq!(look["stays"], Value::Null);
+    let there = crew_arriving::there(&to.state, &to.db(), &to.project, "New", &look)?;
+    assert_eq!(there["stays"], Value::Null);
+    let have: Vec<String> = serde_json::from_value(there["have"].clone()).expect("commits");
     let db = from.db();
     let found = durable::write(&db, |step| {
         let found = ledger::pack(
@@ -202,7 +206,13 @@ fn pack_worker(from: &Computer, to: &Computer, worker: &Key) -> Result<Parcel> {
         ledger::known(step, &found.id)
     })?;
     let names = (from.id().to_string(), to.id().to_string());
-    crew_leaving::wrap(&from.state, &db, &found, names, (stopped(), None), &[])
+    crew_leaving::wrap(&from.state, &db, &found, names, (stopped(), None), &have)
+}
+
+fn look_at(on: &Computer, worker: &Key) -> Value {
+    let run = tokio::runtime::Runtime::new().expect("runtime");
+    run.block_on(crew_leaving::look(&on.state, worker.clone()))
+        .expect("looked")
 }
 
 fn session(on: &Computer, key: &Key) -> Value {
@@ -498,4 +508,26 @@ fn a_worker_nobody_brought_in_time_does_not_come_later() {
     let heard = new.queued(&lead);
     let last = heard.last().expect("told");
     assert!(last.contains("Stayed on S1a"), "{last}");
+}
+
+#[test]
+fn only_a_worker_that_waits_for_an_approval_stays_for_it() {
+    let shop = Shop::new();
+    let says = |activity: Value| {
+        let mut runtime = session(&shop.old, &shop.worker)["runtimeSettings"].clone();
+        runtime["agentActivity"] = activity;
+        DomainRepository::new(&shop.old.db(), shop.old.id())
+            .update_session(&params(json!({
+                "projectId": shop.worker.0, "sessionId": shop.worker.1, "runtimeSettings": runtime,
+            })))
+            .expect("noted");
+    };
+    // Done with its turn, and nothing is open.
+    says(json!({ "activity": "idle", "agentName": "claude" }));
+    assert_eq!(shop.stays(), "");
+    let prompt = json!({ "kind": "approval", "tool": "Bash", "summary": "npm run build" });
+    says(json!({
+        "activity": "attention", "agentName": "claude", "sessionChatPrompt": prompt.to_string(),
+    }));
+    assert_eq!(shop.stays(), "it waits for your approval");
 }

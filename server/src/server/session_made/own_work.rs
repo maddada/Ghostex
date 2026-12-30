@@ -562,8 +562,11 @@ fn shell_writes(text: &str, is_its: impl Fn(&str) -> bool) -> bool {
         _ => false,
     };
     let into = text.match_indices('>').any(|(at, _)| {
-        // `->`, `=>`, `<br>` and `2>` write nothing of its own.
-        if text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || "-=/<>&".contains(c)) {
+        // `->`, `=>`, `<br>` and `2>` write nothing of its own. `echo hi>a` does.
+        let before = &text[..at];
+        let word = before.rsplit(ends).next().unwrap_or_default();
+        let is_number = !word.is_empty() && word.chars().all(|c| c.is_ascii_digit());
+        if is_number || word.contains('<') || before.ends_with(['-', '=', '/', '>', '&']) {
             return false;
         }
         let rest = text[at + 1..].trim_start_matches('>');

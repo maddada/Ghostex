@@ -812,16 +812,23 @@ impl Change {
         let _ = git(folder, &["update-index", "-q", "--refresh"]);
         let differ = git(folder, &["diff-files", "--name-only", "-z"])?;
         let was = |name: &&str| self.other.iter().chain(&self.gone).any(|it| it == name);
+        let other: Vec<&str> = parts(&differ).filter(was).collect();
         let new = self.added.iter().map(String::as_str);
         let new = new.filter(|name| std::fs::symlink_metadata(folder.join(name)).is_ok());
-        let other: Vec<&str> = parts(&differ).filter(was).chain(new).collect();
-        match other.is_empty() {
+        let new: Vec<&str> = new.collect();
+        let mut left = Vec::new();
+        if !other.is_empty() {
+            let (names, before) = (other.join(", "), &self.before);
+            left.push(format!(
+                "{names} hold something else now, and what they held is in the commit {before}"
+            ));
+        }
+        if !new.is_empty() {
+            left.push(format!("{} weren't there before", new.join(", ")));
+        }
+        match left.is_empty() {
             true => Ok(()),
-            false => Err(format!(
-                "{} hold something else now, and what they held is in the commit {}",
-                other.join(", "),
-                self.before
-            )),
+            false => Err(left.join("; ")),
         }
     }
 }
