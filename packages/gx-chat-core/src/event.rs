@@ -241,6 +241,10 @@ pub struct StartConfig {
     /// older phones, whose row says where to answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answers_owner_asks: bool,
+    /// The host is a phone, which may raise the level of any computer it is paired with after Face
+    /// ID or the fingerprint (`questions/approval_why.rs`). The desktop app raises only its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raises_paired_computers: bool,
     /// This chat box asks for changes to the Live page with this id (`composer/page_box.rs`).
     /// Absent for a chat's own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]

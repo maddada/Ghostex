@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use serde_json::{json, Map, Value};
 
+use super::everywhere;
 use crate::acp::approval::{stored_session_approval_level, AcpApprovalLevel};
 use crate::acp::waiting_request::{host_front_request_and_plan, HostRequest};
 use crate::audit::{Action, Actor, Outcome};
@@ -19,6 +20,8 @@ const NOT_OFFERED: &str =
     "This request asks at every level, so there is no switch for it. Allow or deny it.";
 const IN_PLAN: &str = "This chat is in Plan, which Skip permissions would end. Allow or deny this request, or leave Plan first.";
 const SAVED: &str = "Allowed. This chat stops asking as soon as its agent is ready.";
+/// The app calls this only after it raised the computer itself; nothing here raises it.
+const COMPUTER_ASKS: &str = "This computer still asks. Turn on Skip permissions for it in Settings > Agent Permissions first. Nothing was allowed.";
 const NOT_CONFIRMED: &str = "Confirm Skip permissions for this chat first.";
 
 fn refused(code: &'static str, message: &str) -> DomainStateError {
@@ -75,17 +78,20 @@ pub(super) fn raised_of(error: Option<String>, stored: Option<AcpApprovalLevel>)
     }
 }
 
-/// Turns on Skip permissions for this chat, unless `still_wanted` says no by then.
-pub(super) async fn raise(
+/// Turns on Skip permissions for this chat, unless `still_wanted` says no by then. `follows`: the
+/// chat follows the computer, which skips already, and goes on following it.
+pub(super) async fn raise<Wanted: std::future::Future<Output = bool>>(
     state: &AppState,
     project_id: &str,
     session_id: &str,
-    still_wanted: impl Fn() -> bool,
+    follows: bool,
+    still_wanted: impl Fn() -> Wanted,
 ) -> Raised {
     let change = crate::acp::channel::skip_permissions_from_card(
         state,
         project_id,
         session_id,
+        follows,
         still_wanted,
     );
     let error = match change.await {
@@ -133,10 +139,14 @@ fn check_front(
     }
 }
 
-/// `{projectId, sessionId, toolUseId, confirmed: true, thread?: {projectId, sessionId}}`: allows that one request, then turns on
+/// `{projectId, sessionId, toolUseId, confirmed: true, everyChat?, thread?: {projectId, sessionId}}`: allows that one request, then turns on
 /// Skip permissions for that one chat. Answers `{allowed: true, stopped, counts, message?}`;
 /// `stopped: false` says the request was allowed and the chat still asks; `stopped: true` with a
 /// `message` that it stops once its agent is ready.
+///
+/// `everyChat: true` is "In all chats": this computer must count as Skip permissions already, by the
+/// app's own raise. The running chats that follow it are brought along (everywhere.rs), also when
+/// the request itself could not be allowed, since the computer did change; the error says both.
 ///
 /// CDXC:Permissions 2026-12-30 WHY: a call of its own instead of a field on answerSessionChatPrompt: only the user's own devices may make it (`is_users_own_caller`). The request is read from the agent's host, never from the stored card, and the level is raised only after the host took the answer, so nothing else is let through by a card that changed. `agentPermissionLevelConfirmedAt` stays as it is: the notice confirms one chat, not the computer.
 pub(crate) async fn handle_stop_asking_in_chat_http(
@@ -222,13 +232,92 @@ async fn stop_asking(
         named,
     } = Press::read(&params)?;
     let actor = Actor::from(caller);
-    let refuse = |code, message: &str| {
+    if let Err((code, message)) = may_press(caller, &params) {
         log_raise(&actor, &project_id, &session_id, Some(message));
+        return Err(refused(code, message));
+    }
+    let press = Press {
+        project_id,
+        session_id,
+        named,
+    };
+    if params.get("everyChat") != Some(&Value::Bool(true)) {
+        return allow_and_raise(state, &actor, &press, false).await;
+    }
+    let skips = {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || everywhere::computer_skips(&state))
+            .await
+            .unwrap_or(false)
+    };
+    if !skips {
+        log_everywhere(&actor, Some(COMPUTER_ASKS));
+        return Err(refused("conflict", COMPUTER_ASKS));
+    }
+    let chat = (press.project_id.clone(), press.session_id.clone());
+    let mut others = match everywhere::start(state, &chat).await {
+        Ok(others) => others,
+        Err(error) => {
+            let why = format!("The requests that wait could not be kept for you: {error}");
+            log_everywhere(&actor, Some(&why));
+            return Err(refused("internalError", &still_waits(&why)));
+        }
+    };
+    log_everywhere(&actor, None);
+    match allow_and_raise(state, &actor, &press, true).await {
+        Ok(mut answer) => {
+            let mut message = everywhere::words(others.reached().await);
+            if let Some(own) = answer.get("message").and_then(Value::as_str) {
+                message = format!("{own} {message}");
+            }
+            answer["message"] = json!(message);
+            Ok(answer)
+        }
+        Err(error) => {
+            others.also(state, chat);
+            Err(refused(error.code, &still_waits(&error.message)))
+        }
+    }
+}
+
+/// An error after the computer went to Skip permissions: what is true then.
+fn still_waits(why: &str) -> String {
+    format!("Skip permissions is on for this computer now, but this request was not allowed: {why}")
+}
+
+/// The security log's line for a press of "In all chats".
+fn log_everywhere(actor: &Actor, failed: Option<&str>) {
+    crate::audit::record(
+        Action::new(
+            "permissions.stopAskingEverywhere",
+            "Bring the running chats along to this computer's Skip permissions, from an approval card",
+        ),
+        actor.clone(),
+        match failed {
+            Some(why) => Outcome::Refused(why.to_string()),
+            None => Outcome::Done,
+        },
+        None,
+    );
+}
+
+/// Allows the named request, then turns on Skip permissions for its chat. `every_chat`: the
+/// computer skips already, so a chat that follows it goes on following.
+async fn allow_and_raise(
+    state: &AppState,
+    actor: &Actor,
+    press: &Press,
+    every_chat: bool,
+) -> Result<Value, DomainStateError> {
+    let (project_id, session_id, named) = (
+        press.project_id.clone(),
+        press.session_id.clone(),
+        press.named.clone(),
+    );
+    let refuse = |code, message: &str| {
+        log_raise(actor, &project_id, &session_id, Some(message));
         refused(code, message)
     };
-    if let Err((code, message)) = may_press(caller, &params) {
-        return Err(refuse(code, message));
-    }
     let checked = {
         let (state, project_id, session_id, named) = (
             state.clone(),
@@ -241,16 +330,17 @@ async fn stop_asking(
                 .ok_or_else(|| DomainStateError::not_found("Session not found."))?;
             let front = host_front_request_and_plan(&project_id, &session_id);
             let level = stored_session_approval_level(&session).unwrap_or_default();
+            let follows = every_chat && everywhere::follows(&state, &session);
             check_front(&state, &session, front, &named).map(|(prompt, counts)| {
                 let agent =
                     crate::session_chat_follower::session_chat_display_agent_for_session(&session);
-                (prompt, counts, agent, level)
+                (prompt, counts, agent, level, follows)
             })
         })
         .await
         .map_err(|_| refused("internalError", "The card could not be checked."))?
     };
-    let (prompt, counts, agent, level) = match checked {
+    let (prompt, counts, agent, level, follows) = match checked {
         Ok(checked) => checked,
         Err(error) => return Err(refuse(error.code, &error.message)),
     };
@@ -285,18 +375,29 @@ async fn stop_asking(
     let mut answer = json!({ "allowed": true, "stopped": true, "counts": counts });
     if after_reply {
         if let Some(wait) = wait {
-            super::after_reply::raise_after_reply(state, &project_id, &session_id, wait, level);
+            super::after_reply::raise_after_reply(
+                state,
+                &project_id,
+                &session_id,
+                wait,
+                level,
+                follows,
+            );
         }
     } else {
-        match raise(state, &project_id, &session_id, || true).await {
-            Raised::Now => log_raise(&actor, &project_id, &session_id, None),
+        let raised = raise(state, &project_id, &session_id, follows, || async {
+            !follows || everywhere::follows_still(state, &project_id, &session_id).await
+        })
+        .await;
+        match raised {
+            Raised::Now => log_raise(actor, &project_id, &session_id, None),
             Raised::Saved => {
-                log_raise(&actor, &project_id, &session_id, None);
+                log_raise(actor, &project_id, &session_id, None);
                 answer["message"] = json!(SAVED);
             }
             Raised::NotWanted => answer["stopped"] = json!(false),
             Raised::Failed(why) => {
-                log_raise(&actor, &project_id, &session_id, Some(&why));
+                log_raise(actor, &project_id, &session_id, Some(&why));
                 answer["stopped"] = json!(false);
                 answer["message"] = json!(format!("Allowed once. This chat still asks: {why}"));
             }

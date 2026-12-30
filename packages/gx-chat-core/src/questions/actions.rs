@@ -589,7 +589,11 @@ pub(super) fn answer_prompt(state: &mut ChatState, answer: &Value) -> Vec<Effect
 
 /// Allows the request on the card and stops the asking in this chat, once its notice was
 /// confirmed (`questions/approval_why.rs`). The card waits dimmed, as for Allow.
-pub(crate) fn send_stop_asking(state: &mut ChatState, tool_use_id: &str) -> Vec<Effect> {
+pub(crate) fn send_stop_asking(
+    state: &mut ChatState,
+    tool_use_id: &str,
+    every_chat: bool,
+) -> Vec<Effect> {
     if state.questions.answer_request.is_some() {
         return Vec::new();
     }
@@ -613,7 +617,7 @@ pub(crate) fn send_stop_asking(state: &mut ChatState, tool_use_id: &str) -> Vec<
         submitted: AnswerDrafts::new(),
         content_key: None,
         restore_dismissed,
-        params: Value::Null,
+        params: json!({ "everyChat": every_chat }),
         retry: Default::default(),
     });
     vec![Effect::SendRpc {
@@ -624,6 +628,7 @@ pub(crate) fn send_stop_asking(state: &mut ChatState, tool_use_id: &str) -> Vec<
             "sessionId": state.identity.session_id,
             "toolUseId": tool_use_id,
             "confirmed": true,
+            "everyChat": every_chat,
         })),
     }]
 }

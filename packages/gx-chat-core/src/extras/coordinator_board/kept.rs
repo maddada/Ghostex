@@ -43,7 +43,7 @@ pub struct BoardInputs {
     pub(super) askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     pub(super) questions: crate::questions::forms::QuestionsInputs,
     /// The card whose notice is open: its row here carries the notice.
-    stop_asking_open: Option<String>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     pub(super) resource_index: Stamped<crate::questions::resource_index::ResourceIndex>,
     queue_prompts: Stamped<Option<Vec<Value>>>,
     later_question_ids: Stamped<Vec<String>>,

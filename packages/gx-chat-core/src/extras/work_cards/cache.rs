@@ -263,7 +263,7 @@ pub struct DockInputs {
     /// The approval's reason line and button as drawn (`questions::approval_why`), and the card
     /// whose notice is open, which may be a worker's.
     approval_why: Option<Value>,
-    stop_asking_open: Option<String>,
+    stop_asking_open: Option<crate::questions::approval_why::StopNotice>,
     notice_error: Option<String>,
     settled_approval: Option<Value>,
     terminal_notice: Option<Value>,

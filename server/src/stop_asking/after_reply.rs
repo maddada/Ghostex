@@ -16,9 +16,9 @@ use super::endpoint::{log_raise, raise, Raised};
 use crate::acp::approval::{stored_session_approval_level, AcpApprovalLevel};
 use crate::server::AppState;
 
-const LOOK_EVERY: Duration = Duration::from_secs(2);
+pub(super) const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// A reply this long keeps its level; the next card offers the switch again.
-const GIVE_UP_AFTER: Duration = Duration::from_secs(4 * 60 * 60);
+pub(super) const GIVE_UP_AFTER: Duration = Duration::from_secs(4 * 60 * 60);
 
 type Waits = HashMap<(String, String), u64>;
 
@@ -93,13 +93,14 @@ pub(super) fn look(
 }
 
 /// Turns on Skip permissions once the running reply ended. `number` is this wait's ([`begin`]) and
-/// `asked_at` the level the chat had when the user pressed. gxserver restarting ends it too.
+/// `asked_at` the level the chat had when the user pressed; `follows` as in [`raise`]. gxserver restarting ends it too.
 pub(super) fn raise_after_reply(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     number: u64,
     asked_at: AcpApprovalLevel,
+    follows: bool,
 ) {
     let (state, project_id, session_id) = (
         state.clone(),
@@ -130,7 +131,7 @@ pub(super) fn raise_after_reply(
                 Look::Drop => break,
                 Look::Raise => {}
             }
-            let raised = raise(&state, &project_id, &session_id, || {
+            let raised = raise(&state, &project_id, &session_id, follows, || async {
                 still_waits(&project_id, &session_id, number)
             })
             .await;

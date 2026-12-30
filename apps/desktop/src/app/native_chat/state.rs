@@ -2546,6 +2546,12 @@ impl NativeChatView {
                     answer["machineId"] = json!(self.config.machine_id);
                     self.host("answerOwnerAsk", answer, cx)
                 }
+                // "In all chats" on an approval card (owner_security/skip_everywhere.rs).
+                Some("host") if request["method"] == "skipPermissionsOnThisComputer" => {
+                    let mut asked = request["params"].clone();
+                    asked["machineId"] = json!(self.config.machine_id);
+                    self.host("skipPermissionsOnThisComputer", asked, cx)
+                }
                 Some("host") if matches!(request["method"].as_str(), Some("checkComputer" | "reconnectComputer")) => {
                     self.host(request["method"].as_str().unwrap_or_default(), json!({"machineId": self.config.machine_id}), cx)
                 }

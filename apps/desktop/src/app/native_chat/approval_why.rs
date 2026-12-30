@@ -1,5 +1,5 @@
-//! An approval card's reason line for a request the chat's level asked for, its "Stop asking in this
-//! chat" button with the arrow to "For all chats…", and the notice the button shows first. All of it
+//! An approval card's reason line for a request the chat's level asked for, its "Stop asking…" button
+//! with the list of where to stop, and the notice each choice shows first. All of it
 //! is the chat core's `approvalWhy` (gx-chat-core questions/approval_why.rs: words and commands);
 //! this only draws it, on the chat's own card, in the Inbox and on a worker's card in its
 //! coordinator's chat. The phone's copy is `ApprovalWhy.tsx`.
@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, StyledText, canvas, div, px, svg,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::mode_section::{mode_color, mode_icon};
 use super::tone_card::ToneButton;
@@ -130,8 +130,14 @@ impl NativeChatView {
         )
     }
 
-    /// "Stop asking in this chat" and its arrow, for the left of the card's foot (Q3670 "button").
-    /// None while the notice is open, which has its own two buttons.
+    /// "Stop asking…", for the left of the card's foot: its list says where to stop (`stopMenu`). A
+    /// card a rule of the user's own caused has a plain button instead (`stopCommand`). None while
+    /// the notice is open, which has its own two buttons.
+    ///
+    /// CDXC:Permissions 2026-12-30 DECISION:
+    /// User, on the button "Stop asking in this chat" with an arrow beside it (Q3809): "Make the
+    /// button a dropdown that says "Stop asking..." "In this chat" "In all chats" <separator line>
+    /// "Configure"".
     pub(super) fn stop_asking_button(
         &self,
         why: &Value,
@@ -140,44 +146,42 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let s = p.scale;
-        let settings = why["settingsCommand"].clone();
         let label = text(why, "stopLabel");
         if label.is_empty() || why["notice"].is_object() {
             return None;
         }
-        let stop = why["stopCommand"].clone();
+        let button = self.tone_button(
+            gpui::SharedString::from(format!("stop-asking:{id}")),
+            &label,
+            None,
+            ToneButton::Secondary,
+            None,
+            false,
+            p,
+        );
+        let Some(rows) = why["stopMenu"].as_array().cloned() else {
+            let command = why["stopCommand"].clone();
+            return Some(
+                button
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.invoke(command.clone(), cx);
+                    }))
+                    .into_any_element(),
+            );
+        };
         let bounds = Rc::new(Cell::new(gpui::Bounds::default()));
         let measured = bounds.clone();
-        let more = text(why, "settingsLabel");
-        let row = div()
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(2.0 * s))
-            .child(
-                self.tone_button(
-                    gpui::SharedString::from(format!("stop-asking:{id}")),
-                    &label,
-                    None,
-                    ToneButton::Secondary,
-                    None,
-                    false,
-                    p,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.invoke(stop.clone(), cx);
-                })),
-            )
-            .children(settings.is_object().then(|| {
-                self.tone_square_icon_button(
-                    gpui::SharedString::from(format!("stop-asking-more:{id}")),
-                    "More",
-                    "titlebar/chevron-down.svg",
-                    false,
-                    p,
-                )
+        Some(
+            button
                 .relative()
+                .child(
+                    svg()
+                        .path("titlebar/chevron-down.svg")
+                        .size(px(12.0 * s))
+                        .flex_shrink_0()
+                        .text_color(p.muted),
+                )
                 .child(
                     canvas(move |at, _, _| measured.set(at), |_, _, _, _| {})
                         .absolute()
@@ -185,23 +189,19 @@ impl NativeChatView {
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    let rows = vec![json!({
-                        "id": "stop-asking-for-all",
-                        "label": more.clone(),
-                        "command": settings.clone(),
-                    })];
                     let in_main = this
                         .open_main_window(cx)
                         .is_none_or(|main| main == window.window_handle());
                     if in_main {
-                        this.show_chat_menu(rows, bounds.get(), 200.0, window, cx);
+                        this.show_chat_menu(rows.clone(), bounds.get(), 200.0, window, cx);
                         return;
                     }
                     // A card in a window of its own: the pane is measured in the main one.
                     let card = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
-                    this.show_chat_menu_under(rows, bounds.get(), card, 200.0, true, window, cx);
+                    let at = bounds.get();
+                    this.show_chat_menu_under(rows.clone(), at, card, 200.0, true, window, cx);
                 }))
-            }));
-        Some(row.into_any_element())
+                .into_any_element(),
+        )
     }
 }

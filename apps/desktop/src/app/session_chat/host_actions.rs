@@ -490,6 +490,10 @@ impl GhostexGpuiApp {
             self.answer_owner_ask_of_chat(session_id, &message, cx);
             return;
         }
+        if action == "skipPermissionsOnThisComputer" {
+            self.skip_permissions_on_this_computer(session_id, &message, cx);
+            return;
+        }
         // The offline-computer card (remote_conn/chat_computers.rs): a message to the chat's
         // computer got no answer, or the card's Retry.
         if matches!(action, "checkComputer" | "reconnectComputer") {

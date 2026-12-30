@@ -367,3 +367,61 @@ fn the_wait_ends_with_the_reply_and_drops_for_another_level_or_plan() {
         Look::Drop
     );
 }
+
+#[test]
+fn only_chats_the_computer_names_follow_it() {
+    use super::why::follows_computer;
+    let skip = settings(json!({
+        "agentPermissionLevel": "skip-permissions",
+        "agentPermissionLevelConfirmedAt": "2026-12-30T00:00:00Z",
+    }));
+    let follows = |runtime: Value, project: &Value, settings: &Map<String, Value>| {
+        follows_computer(&chat("claude", runtime), Some(project), settings)
+    };
+    let auto = json!({ "acpApprovalLevel": "auto" });
+    assert!(follows(auto.clone(), &project(), &skip));
+    let picked = json!({ "acpApprovalLevel": "auto", "acpApprovalLevelPicked": true });
+    assert!(!follows(picked, &project(), &skip));
+    let kept = json!({ "acpApprovalLevel": "ask", "acpApprovalLevelKept": true });
+    assert!(!follows(kept, &project(), &skip));
+    let gbot = |follows_level: bool| json!({ "acpApprovalLevel": "auto", "gbot": { "botId": "b", "followsLevel": follows_level } });
+    assert!(follows(gbot(true), &project(), &skip));
+    assert!(!follows(gbot(false), &project(), &skip));
+    let agent =
+        json!({ "projectId": "p", "agents": [{ "id": "claude", "acceptAllMode": "auto" }] });
+    assert!(!follows(auto.clone(), &agent, &skip));
+    let mut own = skip.clone();
+    own.insert(
+        "agentPermissionLevelProjects".into(),
+        json!({ "p": "ask-risky" }),
+    );
+    assert!(!follows(auto, &project(), &own));
+}
+
+#[test]
+fn a_chat_in_plan_or_out_of_reach_is_not_raised_with_the_others() {
+    use super::everywhere::look as ready;
+    let host = |working: bool, mode: &str| json!({ "working": working, "nativeMode": mode });
+    assert_eq!(ready("claude", None, true), Look::Wait);
+    assert_eq!(ready("claude", Some(&host(true, "plan")), true), Look::Drop);
+    assert_eq!(
+        ready("claude", Some(&host(true, "default")), false),
+        Look::Raise
+    );
+    assert_eq!(
+        ready("opencode", Some(&host(false, "build")), false),
+        Look::Drop
+    );
+    assert_eq!(
+        ready("opencode", Some(&host(false, "build")), true),
+        Look::Raise
+    );
+    assert_eq!(
+        ready("grok", Some(&host(true, "default")), true),
+        Look::Wait
+    );
+    assert_eq!(
+        ready("grok", Some(&host(false, "default")), true),
+        Look::Raise
+    );
+}

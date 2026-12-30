@@ -24,6 +24,8 @@ use crate::wire::ChatRpcMethod;
 pub struct RelayedApprovalsState {
     /// Answers in flight: RPC id to the card's key and the picked label.
     pub calls: BTreeMap<u64, (String, String)>,
+    /// Those of [`RelayedApprovalsState::calls`] pressed with "In all chats".
+    pub every_chat_calls: std::collections::BTreeSet<u64>,
     /// Answers gxserver applied, by card key, until a frame says the card ended.
     pub sent: BTreeMap<String, String>,
     /// The last refusal of each card, by key.
@@ -1687,7 +1689,11 @@ pub(crate) fn open_card_of(state: &ChatState, session_id: &str) -> String {
 /// (questions/approval_why.rs): allows that request and stops the asking in the worker's chat,
 /// never in this one. The worker rides in `thread`, because hosts stamp this chat's own session on
 /// every call.
-pub(crate) fn send_stop_asking(state: &mut ChatState, card: &Value) -> Vec<Effect> {
+pub(crate) fn send_stop_asking(
+    state: &mut ChatState,
+    card: &Value,
+    every_chat: bool,
+) -> Vec<Effect> {
     let key = text(card, "key").to_string();
     let local = &mut state.extras.relayed_approvals;
     if local.sent.contains_key(&key) || local.calls.values().any(|(pending, _)| *pending == key) {
@@ -1702,6 +1708,10 @@ pub(crate) fn send_stop_asking(state: &mut ChatState, card: &Value) -> Vec<Effec
         .relayed_approvals
         .calls
         .insert(request_id, (key, label));
+    if every_chat {
+        let local = &mut state.extras.relayed_approvals;
+        local.every_chat_calls.insert(request_id);
+    }
     state.core.request_publish();
     vec![Effect::SendRpc {
         request_id,
@@ -1712,6 +1722,7 @@ pub(crate) fn send_stop_asking(state: &mut ChatState, card: &Value) -> Vec<Effec
             "thread": { "projectId": text(card, "projectId"), "sessionId": text(card, "sessionId") },
             "toolUseId": text(&card["prompt"], "toolUseId"),
             "confirmed": true,
+            "everyChat": every_chat,
         })),
     }]
 }
@@ -1735,6 +1746,7 @@ pub fn settle(
         return settle_dismiss(state, request_id, answer.err());
     }
     let (key, label) = state.extras.relayed_approvals.calls.remove(&request_id)?;
+    let every_chat = (state.extras.relayed_approvals.every_chat_calls).remove(&request_id);
     let asked_at = listed_cards(state)
         .iter()
         .find(|card| text(card, "key") == key && text(card, "status") == "open")
@@ -1754,6 +1766,10 @@ pub fn settle(
                 "Could not answer the thread's card. Try again.".to_string()
             } else {
                 message
+            };
+            let message = match every_chat {
+                true => crate::questions::approval_why::failed_everywhere(&message),
+                false => message,
             };
             let over = ghostex_gx_protocol::over_approval::is_over(&message);
             effects.push(Effect::Toast {

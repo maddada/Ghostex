@@ -155,6 +155,13 @@ fn answer_settled(state: &mut ChatState, outcome: &RpcOutcome) -> Vec<Effect> {
         refresh_gates(state);
         return Vec::new();
     }
+    let mut told = outcome.clone();
+    if let RpcOutcome::Err { message, .. } = &mut told {
+        if request.params["everyChat"] == true {
+            *message = crate::questions::approval_why::failed_everywhere(message);
+        }
+    }
+    let outcome = &told;
     let notice = TerminalNotice::parse(state.session.terminal_notice.as_ref());
     let mut effects = Vec::new();
     match outcome {

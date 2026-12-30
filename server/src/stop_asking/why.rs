@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ghostex_settings_catalog::permission_level::{computer_level, PermissionLevel};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -24,6 +25,8 @@ pub struct ApprovalWhy {
     pub from: &'static str,
     /// Whether the card may offer "Stop asking in this chat".
     pub can_stop: bool,
+    /// Whether it may offer "In all chats" too: this computer still asks.
+    pub can_stop_everywhere: bool,
     /// When the switch counts: `now`, `nextMessage` (Codex) or `afterReply` (Grok).
     pub counts: &'static str,
     /// Whether delete commands are still checked first on this computer in Skip permissions.
@@ -116,6 +119,54 @@ fn keeps_asking(runtime: Option<&Map<String, Value>>, session: &Value) -> bool {
         || crate::side_chats::parent_of(session).is_some()
 }
 
+/// [`keeps_asking`] for a stored session.
+pub(super) fn asks_at_every_level(session: &Value) -> bool {
+    keeps_asking(
+        session.get("runtimeSettings").and_then(Value::as_object),
+        session,
+    )
+}
+
+/// The level this chat would start at now, and what names it.
+fn level_and_source(
+    family: &str,
+    session: &Value,
+    project: Option<&Value>,
+    settings: &Map<String, Value>,
+) -> (Option<AcpApprovalLevel>, LevelSource) {
+    let empty = Map::new();
+    let launch = session.get("launchSettings").and_then(Value::as_object);
+    let agent = project
+        .map(|project| {
+            let id = session.get("agentId").and_then(Value::as_str);
+            crate::agents::resolve_project_agent_config(project, id.unwrap_or_default(), launch)
+        })
+        .unwrap_or_default();
+    starting_level_and_source(
+        family,
+        session
+            .get("runtimeSettings")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty),
+        &agent,
+        launch.unwrap_or(&empty),
+        settings,
+        project,
+    )
+}
+
+/// Whether nothing but this computer's level says how much the chat may do: it has no level of its
+/// own, nor has its agent, its project or its GBot.
+pub(super) fn follows_computer(
+    session: &Value,
+    project: Option<&Value>,
+    settings: &Map<String, Value>,
+) -> bool {
+    crate::acp::session_acp_family(session).is_some_and(|family| {
+        level_and_source(&family, session, project, settings).1 == LevelSource::Computer
+    })
+}
+
 /// What the chat's running host says about itself, from its last poll: free to ask.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct HostSays {
@@ -167,6 +218,7 @@ pub(super) fn why(
             level: level.as_str(),
             from: "claudeRule",
             can_stop: false,
+            can_stop_everywhere: false,
             counts: "now",
             deletes_checked: false,
             rules_file: rules_file(session, project),
@@ -186,27 +238,13 @@ pub(super) fn why(
             level: level.as_str(),
             from: "earlier",
             can_stop: false,
+            can_stop_everywhere: false,
             counts: "now",
             deletes_checked: false,
             rules_file: None,
         });
     }
-    let empty = Map::new();
-    let launch = session.get("launchSettings").and_then(Value::as_object);
-    let agent = project
-        .map(|project| {
-            let id = session.get("agentId").and_then(Value::as_str);
-            crate::agents::resolve_project_agent_config(project, id.unwrap_or_default(), launch)
-        })
-        .unwrap_or_default();
-    let (named, source) = starting_level_and_source(
-        &family,
-        runtime.unwrap_or(&empty),
-        &agent,
-        launch.unwrap_or(&empty),
-        settings,
-        project,
-    );
+    let (named, source) = level_and_source(&family, session, project, settings);
     // The settings may have changed since the chat started; then only the chat itself is sure.
     let from = if named.unwrap_or_default() != level {
         "chat"
@@ -218,13 +256,16 @@ pub(super) fn why(
             LevelSource::Computer => "computer",
         }
     };
+    let can_stop = host.may_raise(&family)
+        && tool_use_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
     Some(ApprovalWhy {
         level: level.as_str(),
         from,
-        can_stop: host.may_raise(&family)
-            && tool_use_id
-                .as_deref()
-                .is_some_and(|id| !id.trim().is_empty()),
+        can_stop,
+        can_stop_everywhere: can_stop
+            && computer_level(settings) != PermissionLevel::SkipPermissions,
         counts: match family.as_str() {
             "codex" => "nextMessage",
             "grok" => "afterReply",

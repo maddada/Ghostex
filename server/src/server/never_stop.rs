@@ -112,10 +112,13 @@ pub(crate) fn card_stored(state: &AppState, project_id: &str, session_id: &str) 
         let (host, folder) = {
             let (state, key) = (state.clone(), key.clone());
             tokio::task::spawn_blocking(move || {
-                (
-                    crate::acp::channel::channel_state_fresh(&key.0, &key.1),
-                    super::delete_check::chat_folder(&state, &key),
-                )
+                let host = crate::acp::channel::channel_state_fresh(&key.0, &key.1);
+                // Read after the host's level: the mark is there before the host is on Skip
+                // permissions. What waited before a press on a card stays the user's.
+                if crate::stop_asking::left_waiting(&state.paths, &key.0, &key.1) {
+                    return Default::default();
+                }
+                (host, super::delete_check::chat_folder(&state, &key))
             })
             .await
             .unwrap_or_default()
