@@ -97,8 +97,11 @@ fn ends(expires_at_ms: Option<i64>) -> String {
     let at = expires_at_ms.unwrap_or_default();
     let left = (at - chrono::Utc::now().timestamp_millis()).max(0) / 60_000;
     match left {
-        0..=59 => format!("ends in {left} min"),
-        _ => format!("ends in {} h", (left + 30) / 60),
+        0..=59 => ghostex_i18n::tr_args("ends in {minutes} min", &[("minutes", &left.to_string())]),
+        _ => ghostex_i18n::tr_args(
+            "ends in {hours} h",
+            &[("hours", &((left + 30) / 60).to_string())],
+        ),
     }
 }
 
@@ -287,12 +290,15 @@ impl CollabTab {
             "Uninstalling Collab\u{2026}".to_string()
         } else {
             format!(
-                "Installed{}. Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer.",
+                "{} {}",
                 if version.is_empty() {
-                    String::new()
+                    ghostex_i18n::tr("Installed.").to_string()
                 } else {
-                    format!(" ({version})")
-                }
+                    ghostex_i18n::tr_args("Installed ({version}).", &[("version", &version)])
+                },
+                ghostex_i18n::tr(
+                    "Share is in each chat's header: it makes a link that opens the chat in any browser. Uninstalling ends every share at once and removes Collab from this computer."
+                )
             )
         };
         let uninstall = settings_button(
@@ -427,10 +433,12 @@ impl CollabTab {
         for share in &shares {
             let id = share["shareId"].as_str().unwrap_or_default().to_string();
             let watching = share["viewers"].as_array().map(Vec::len).unwrap_or(0);
-            let detail = format!(
-                "{} watching \u{b7} link {}",
-                watching,
-                ends(share["expiresAtMs"].as_i64())
+            let detail = ghostex_i18n::tr_args(
+                "{count} watching · link {ends}",
+                &[
+                    ("count", &watching.to_string()),
+                    ("ends", &ends(share["expiresAtMs"].as_i64())),
+                ],
             );
             let stop = settings_button(
                 p,

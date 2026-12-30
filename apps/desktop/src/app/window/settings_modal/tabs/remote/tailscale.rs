@@ -51,16 +51,20 @@ pub(crate) fn tailscale_checklist(access: Option<&AccessStatus>) -> [TailscaleCh
     let running_detail = match tailscale {
         None => "Checking…".to_string(),
         Some(status) if status.running => format!(
-            "Signed in as {}{}",
-            status
+            "{}{}",
+            match status
                 .account
                 .clone()
                 .map(crate::app::screenshot_mode::masked_string)
-                .unwrap_or_else(|| "your account".to_string()),
+            {
+                Some(account) =>
+                    ghostex_i18n::tr_args("Signed in as {account}", &[("account", &account)]),
+                None => ghostex_i18n::tr("Signed in as your account").to_string(),
+            },
             if status.magic_dns_name.is_some() {
-                " · MagicDNS on"
+                format!(" · {}", ghostex_i18n::tr("MagicDNS on"))
             } else {
-                ""
+                String::new()
             }
         ),
         Some(status) if status.installed => {
@@ -196,9 +200,9 @@ fn step(
                         .text_size(px(14.0))
                         .line_height(px(19.6))
                         .text_color(hsla(t.foreground))
-                        .child(title),
+                        .child(crate::app::window::native_modal_kit::tr_text(title)),
                 )
-                .child(line)
+                .child(crate::app::window::native_modal_kit::tr_text(line))
                 .children(children),
         );
     card_inset(row)
@@ -280,14 +284,8 @@ fn tailscale_steps(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .child(rich_text(
-                    t.foreground,
-                    &[
-                        ("Open the app → ", Emph::Plain),
-                        ("Connect your computer", Emph::Em),
-                        (" → ", Emph::Plain),
-                        ("Scan code", Emph::Em),
-                        (", then click the QR.", Emph::Plain),
-                    ],
+                    ghostex_i18n::tr("Open the app → {connect} → {scan}, then click the QR."),
+                    &[("connect", "Connect your computer"), ("scan", "Scan code")],
                 )),
         )
         .child(div().flex().child(compact_button(
@@ -317,7 +315,11 @@ fn tailscale_steps(
             values = values.child(manual_value_row(
                 tab,
                 t,
-                if has_host { "or IP" } else { "IP" },
+                if has_host {
+                    ghostex_i18n::tr("or IP")
+                } else {
+                    "IP"
+                },
                 ip,
                 cx,
             ));
@@ -422,7 +424,12 @@ fn manual_value_row(
                         "remote-copy-{}",
                         label.to_lowercase().replace(' ', "-")
                     )),
-                    format!("Copy {}", label.to_lowercase()),
+                    ghostex_i18n::tr(match label {
+                        "Host" => "Copy host",
+                        "Username" => "Copy username",
+                        _ => "Copy IP",
+                    })
+                    .to_string(),
                     value,
                     t.foreground,
                     cx,

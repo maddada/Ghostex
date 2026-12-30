@@ -130,7 +130,7 @@ pub(super) fn ssh_status_line(
                 .cursor_pointer()
                 .text_color(hsla(link_color))
                 .underline()
-                .child("turn it on")
+                .child(ghostex_i18n::tr("turn it on"))
                 .on_click(cx.listener(|tab: &mut RemoteTab, _, _window, cx| {
                     tab.show_current_machine_ssh(cx);
                 })),

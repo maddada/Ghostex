@@ -81,6 +81,7 @@ fn helper_missing(
             .install_progress
             .clone()
             .unwrap_or_else(|| "Starting…".to_string());
+        let step = ghostex_i18n::tr_sent(&step);
         return v_flex()
             .w_full()
             .gap(px(4.0))

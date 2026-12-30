@@ -264,12 +264,15 @@ fn in_use_line(tab: &RemoteTab) -> Option<String> {
             .viewer_name
             .clone()
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "another device".to_string());
+            .unwrap_or_else(|| ghostex_i18n::tr("another device").to_string());
         let others = (status.viewer_count as usize).saturating_sub(1);
         return Some(match others {
-            0 => format!("Shared with {primary}"),
-            1 => format!("Shared with {primary} and 1 other"),
-            n => format!("Shared with {primary} and {n} others"),
+            0 => ghostex_i18n::tr_args("Shared with {name}", &[("name", &primary)]),
+            1 => ghostex_i18n::tr_args("Shared with {name} and 1 other", &[("name", &primary)]),
+            n => ghostex_i18n::tr_args(
+                "Shared with {name} and {count} others",
+                &[("name", &primary), ("count", &n.to_string())],
+            ),
         });
     }
     status
@@ -587,7 +590,7 @@ fn titled(t: &RemoteTokens, title: &'static str, line: String) -> AnyElement {
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(t.foreground))
-                .child(title),
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
         )
         .child(detail(t, line, true))
         .into_any_element()
@@ -682,6 +685,34 @@ fn capture_row(
     Some(info_row(t, ID, TITLE, help, value))
 }
 
+/// How the screen sharing part of this computer is doing, in the app's language.
+fn part_says(download: &ghostex_gx_protocol::remote_screen::RemoteScreenHelperDownload) -> String {
+    use ghostex_gx_protocol::download_failure::DownloadFailureReason;
+    match download.phase.as_str() {
+        "downloading" => ghostex_i18n::tr_args(
+            "The screen sharing part is loading on this computer ({percent}%).",
+            &[("percent", &download.percent.unwrap_or(0).to_string())],
+        ),
+        "installing" => {
+            ghostex_i18n::tr("The screen sharing part is loading on this computer.").to_string()
+        }
+        "failed" => ghostex_i18n::tr_args(
+            "The screen sharing part didn't download on this computer. {reason}",
+            &[(
+                "reason",
+                ghostex_i18n::tr(
+                    DownloadFailureReason::from_code(download.reason.as_deref())
+                        .sentence_without_details(),
+                ),
+            )],
+        ),
+        _ => ghostex_i18n::tr(
+            "The screen sharing part loads on this computer the first time its screen is opened.",
+        )
+        .to_string(),
+    }
+}
+
 /// The part of Ghostex that shares the screen, while it is on its way or didn't come (it loads on
 /// first use: CDXC:FirstUseParts 2026-12-26 in packages/first-use/src/lib.rs).
 fn helper_part_row(
@@ -693,7 +724,7 @@ fn helper_part_row(
     let mark = part_mark(
         "remote-screen-helper-part",
         &PartMark {
-            says: download.line("this computer"),
+            says: part_says(download),
             failed: download.phase == "failed",
         },
         16.0,
@@ -724,8 +755,9 @@ fn mac_permissions_row(
     let spec = RowSpec::new("Permissions");
     let (spec, value) = match &missing {
         Some(missing) => (
-            spec.hint(format!(
-                "macOS doesn't allow {missing} for GhostexScreen yet."
+            spec.hint(ghostex_i18n::tr_args(
+                "macOS doesn't allow {permission} for GhostexScreen yet.",
+                &[("permission", &missing.to_string())],
             )),
             value_text(t, "Not allowed"),
         ),

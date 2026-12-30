@@ -62,21 +62,23 @@ pub(super) fn tile_update_line(tab: &RemoteTab, machine_id: &str) -> Option<Stri
         view_text(view, "versionText"),
         view_text(view, "serviceVersionText"),
     ) {
-        (Some(version), Some(service)) => Some(format!("{version} · {service}")),
+        (Some(version), Some(service)) => {
+            Some(format!("{version} · {}", ghostex_i18n::tr_sent(service)))
+        }
         (version, _) => version.map(str::to_string),
     };
     let version = version.as_deref();
     let state = if view.get("updateAvailable").and_then(Value::as_bool) == Some(true)
         || view.get("busy").and_then(Value::as_bool) == Some(true)
     {
-        view_text(view, "detail")
+        view_text(view, "detail").map(ghostex_i18n::tr_sent)
     } else {
         None
     };
     match (version, state) {
         (Some(version), Some(state)) => Some(format!("{version} · {state}")),
         (Some(version), None) => Some(version.to_string()),
-        (None, Some(state)) => Some(state.to_string()),
+        (None, Some(state)) => Some(state),
         (None, None) => None,
     }
 }

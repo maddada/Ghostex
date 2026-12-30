@@ -76,7 +76,7 @@ fn qr_pending(t: &RemoteTokens, size: f32, message: &'static str) -> AnyElement 
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(t.muted))
-                .child(message),
+                .child(crate::app::window::native_modal_kit::tr_text(message)),
         )
         .into_any_element()
 }
@@ -404,14 +404,8 @@ pub(super) fn qr_preview_dialog(
                 .whitespace_nowrap()
                 .text_color(hsla(colors.muted))
                 .child(rich_text(
-                    colors.foreground,
-                    &[
-                        ("On your phone, open Ghostex → ", Emph::Plain),
-                        ("Connect your computer", Emph::Em),
-                        (" → ", Emph::Plain),
-                        ("Scan code", Emph::Em),
-                        (".", Emph::Plain),
-                    ],
+                    ghostex_i18n::tr("On your phone, open Ghostex → {connect} → {scan}."),
+                    &[("connect", "Connect your computer"), ("scan", "Scan code")],
                 )),
         )
         .child(

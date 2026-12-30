@@ -62,7 +62,7 @@ pub(super) fn group_heading(t: &RemoteTokens, heading: &'static str) -> AnyEleme
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(t.muted))
-        .child(heading)
+        .child(crate::app::window::native_modal_kit::tr_text(heading))
         .into_any_element()
 }
 
@@ -140,7 +140,7 @@ pub(super) fn text_with_action(
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(t.muted))
-                .child(text),
+                .child(crate::app::window::native_modal_kit::tr_text(text)),
         )
         .children(action.map(|action| div().flex_shrink_0().child(action)))
         .into_any_element()
@@ -210,7 +210,7 @@ pub(super) fn dialog_header(
                                 .text_size(px(13.0))
                                 .line_height(px(18.0))
                                 .text_color(hsla(t.muted))
-                                .child(subtitle),
+                                .child(crate::app::window::native_modal_kit::tr_text(subtitle)),
                         ),
                 ),
         )

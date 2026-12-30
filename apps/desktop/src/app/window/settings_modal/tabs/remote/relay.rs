@@ -120,7 +120,7 @@ fn relay_detail(relay: &TailcatRelay, custom_open: bool) -> String {
             ghostex_i18n::tr("Ghostex's relay").to_string()
         } else if crate::app::screenshot_mode::screenshot_mode_on() {
             // A relay the user runs is named by its host, which Broadcast mode hides.
-            "your relay".to_string()
+            ghostex_i18n::tr("your relay").to_string()
         } else {
             host.to_string()
         }

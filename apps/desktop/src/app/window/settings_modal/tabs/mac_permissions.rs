@@ -352,10 +352,13 @@ impl MacPermissionsTab {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let place = match mac.machine_id {
-            None => "this Mac",
+            None => ghostex_i18n::tr("this Mac"),
             Some(_) => mac.name.as_str(),
         };
-        let intro = format!("What macOS lets Ghostex do on {place}.");
+        let intro = ghostex_i18n::tr_args(
+            "What macOS lets Ghostex do on {place}.",
+            &[("place", &place.to_string())],
+        );
         // The title names the Mac like every page's (../computer_title.rs), among Macs only.
         if macs.len() > 1 {
             let picker = self.picker(p, macs, mac, window, cx);
@@ -446,7 +449,14 @@ impl MacPermissionsTab {
             return Some(summary_card(
                 p,
                 Some(spinner(p, "mac-permissions-walk", 22.0)),
-                format!("{step} of {steps}: {}", id.title()),
+                ghostex_i18n::tr_args(
+                    "{step} of {count}: {title}",
+                    &[
+                        ("step", &step.to_string()),
+                        ("count", &steps.to_string()),
+                        ("title", &id.title()),
+                    ],
+                ),
                 "Do this one in System Settings. The next one opens by itself.",
                 Some(stop),
             ));
@@ -531,7 +541,7 @@ impl MacPermissionsTab {
             return summary_card(
                 p,
                 Some(spinner(p, "mac-permissions-there", 22.0)),
-                format!("The steps are open on {name}"),
+                ghostex_i18n::tr_args("The steps are open on {name}", &[("name", &name)]),
                 "This page updates when someone there is done.",
                 None,
             );
@@ -820,13 +830,15 @@ impl MacPermissionsTab {
         };
         let name = &mac.name;
         match self.others.get(machine_id) {
-            Some(other) if other.too_old => {
-                format!("Update Ghostex on {name} to see its permissions here.")
-            }
-            Some(other) if other.answered => {
-                format!("Open Ghostex on {name} once to see its permissions here.")
-            }
-            _ => format!("Asking {name}…"),
+            Some(other) if other.too_old => ghostex_i18n::tr_args(
+                "Update Ghostex on {name} to see its permissions here.",
+                &[("name", &name)],
+            ),
+            Some(other) if other.answered => ghostex_i18n::tr_args(
+                "Open Ghostex on {name} once to see its permissions here.",
+                &[("name", &name)],
+            ),
+            _ => ghostex_i18n::tr_args("Asking {name}…", &[("name", &name)]),
         }
     }
 }

@@ -472,7 +472,11 @@ pub(super) fn computer_icon_picker(
                 .text_color(hsla(t.foreground))
                 .child(label)
                 .when(is_default, |line| {
-                    line.child(div().text_color(hsla(t.muted)).child("(default)"))
+                    line.child(
+                        div()
+                            .text_color(hsla(t.muted))
+                            .child(ghostex_i18n::tr("(default)")),
+                    )
                 }),
         )
         .child(
@@ -630,7 +634,7 @@ fn icon_menu(
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(hsla(ink))
-                                .child("Use the system logo"),
+                                .child(ghostex_i18n::tr("Use the system logo")),
                         )
                         .child(
                             div()

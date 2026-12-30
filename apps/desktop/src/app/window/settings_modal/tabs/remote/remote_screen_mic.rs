@@ -467,9 +467,10 @@ fn driver_sub_row(
             let device = driver
                 .device_name
                 .as_deref()
-                .unwrap_or("virtual microphone");
-            DriverLine::Help(format!(
-                "Using {device}. Pick its microphone input in your apps."
+                .unwrap_or(ghostex_i18n::tr("virtual microphone"));
+            DriverLine::Help(ghostex_i18n::tr_args(
+                "Using {device}. Pick its microphone input in your apps.",
+                &[("device", &device)],
             ))
         } else {
             let setup_url = driver
@@ -524,7 +525,14 @@ fn driver_sub_row(
                 buttons.push(remove(cx));
                 DriverLine::ToDo(match fallback {
                     Some(device) => {
-                        format!("Using {device} for now. {INSTALLED_NEEDS_RELOAD_LINE}")
+                        format!(
+                            "{} {}",
+                            ghostex_i18n::tr_args(
+                                "Using {device} for now.",
+                                &[("device", &device)]
+                            ),
+                            ghostex_i18n::tr(INSTALLED_NEEDS_RELOAD_LINE)
+                        )
                     }
                     None => INSTALLED_NEEDS_RELOAD_LINE.to_string(),
                 })
@@ -541,9 +549,7 @@ fn driver_sub_row(
                     cx,
                 ));
                 DriverLine::ToDo(match fallback {
-                    Some(device) => format!(
-                        "Using {device} for now. Install Ghostex Microphone to use its own."
-                    ),
+                    Some(device) => ghostex_i18n::tr_args("Using {device} for now. Install Ghostex Microphone to use its own.", &[("device", &device)]),
                     None => "macOS needs a small sound driver for this. It asks for your password and stops sound for a moment.".to_string(),
                 })
             })

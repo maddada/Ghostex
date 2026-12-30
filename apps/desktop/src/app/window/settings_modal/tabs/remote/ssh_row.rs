@@ -42,11 +42,14 @@ pub(super) fn ways_to_turn_on(
             "The admin prompt was cancelled. Or do it by hand:".to_string()
         }
         Some(attempt) => format!(
-            "{} Or do it by hand:",
-            attempt
-                .message
-                .clone()
-                .unwrap_or_else(|| "Ghostex could not turn on SSH access.".to_string())
+            "{} {}",
+            ghostex_i18n::tr(
+                attempt
+                    .message
+                    .as_deref()
+                    .unwrap_or("Ghostex could not turn on SSH access.")
+            ),
+            ghostex_i18n::tr("Or do it by hand:")
         ),
     };
     let enabling = tab.enabling_ssh;

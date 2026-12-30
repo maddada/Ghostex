@@ -81,14 +81,20 @@ fn row_id(id: String) -> &'static str {
 
 fn format_remaining(expires_at_ms: Option<i64>) -> String {
     let Some(at) = expires_at_ms else {
-        return "until stopped".to_string();
+        return ghostex_i18n::tr("until stopped").to_string();
     };
     let mins = (at - chrono::Utc::now().timestamp_millis()).max(0) / 60_000;
     match mins {
-        0 => "ends in <1 min".to_string(),
-        1..=59 => format!("ends in {mins} min"),
-        60..=1439 => format!("ends in {} h", (mins + 30) / 60),
-        _ => format!("ends in {} d", (mins + 720) / 1440),
+        0 => ghostex_i18n::tr("ends in <1 min").to_string(),
+        1..=59 => ghostex_i18n::tr_args("ends in {minutes} min", &[("minutes", &mins.to_string())]),
+        60..=1439 => ghostex_i18n::tr_args(
+            "ends in {hours} h",
+            &[("hours", &((mins + 30) / 60).to_string())],
+        ),
+        _ => ghostex_i18n::tr_args(
+            "ends in {days} d",
+            &[("days", &((mins + 720) / 1440).to_string())],
+        ),
     }
 }
 
@@ -396,9 +402,12 @@ impl SharingTab {
             let raw_title = share["title"].as_str().unwrap_or("Shared item");
             let title = if kind == "port" {
                 let port = share["port"].as_u64().unwrap_or_default();
-                format!("Port: {raw_title} (localhost:{port})")
+                ghostex_i18n::tr_args(
+                    "Port: {title} (localhost:{port})",
+                    &[("title", &raw_title), ("port", &port.to_string())],
+                )
             } else {
-                format!("Live page: {raw_title}")
+                ghostex_i18n::tr_args("Live page: {title}", &[("title", &raw_title)])
             };
             let url = share["url"].as_str().unwrap_or_default().to_string();
             let passcode_on = share["passcodeRequired"].as_bool().unwrap_or(false);
@@ -409,8 +418,11 @@ impl SharingTab {
                     .as_str()
                     .filter(|_| !crate::app::screenshot_mode::screenshot_mode_on())
                 {
-                    Some(code) => format!("Passcode {code} \u{b7} "),
-                    None => "Passcode on \u{b7} ".to_string(),
+                    Some(code) => format!(
+                        "{} · ",
+                        ghostex_i18n::tr_args("Passcode {code}", &[("code", code)])
+                    ),
+                    None => format!("{} · ", ghostex_i18n::tr("Passcode on")),
                 }
             } else {
                 String::new()
@@ -435,7 +447,10 @@ impl SharingTab {
             } else if offline {
                 let reason = share["offlineReason"].as_str().unwrap_or_default();
                 v_flex()
-                    .child(format!("Offline \u{b7} {reason}"))
+                    .child(ghostex_i18n::tr_args(
+                        "Offline · {reason}",
+                        &[("reason", &reason)],
+                    ))
                     .child(detail)
             } else {
                 div().child(detail)
@@ -511,7 +526,10 @@ impl SharingTab {
         let heading = if shares.is_empty() {
             "Active shares".to_string()
         } else {
-            format!("Active shares ({})", shares.len())
+            ghostex_i18n::tr_args(
+                "Active shares ({count})",
+                &[("count", &shares.len().to_string())],
+            )
         };
         settings_section(p, heading, None, stop_all, rows)
     }

@@ -537,12 +537,12 @@ pub(super) fn format_paired_device_day(iso: &str, now: i64) -> String {
     if day_delta == 1 {
         return "yesterday".to_string();
     }
-    let month = time.format("%b");
-    if time.year() == now.year() {
-        format!("{month} {}", time.day())
+    let english = if time.year() == now.year() {
+        "%b %-d"
     } else {
-        format!("{month} {}, {}", time.day(), time.year())
-    }
+        "%b %-d, %Y"
+    };
+    crate::app::window::settings_modal::fields::dates::date(time, english)
 }
 
 /// `formatPairedDeviceDetail`.
@@ -941,10 +941,7 @@ pub(super) fn read_easy_connect_code_input(input: &str) -> CodeReading {
             summary: "Looks like a pairing address. Enter the name and user of that computer below. You still need that computer's SSH login.".to_string(),
         },
         Some(PairingCode::EasyConnect(code)) => CodeReading::Accepted {
-            summary: format!(
-                "Looks like a pairing code for {} on {}. You still need that computer's SSH login.",
-                code.user, code.name
-            ),
+            summary: ghostex_i18n::tr_args("Looks like a pairing code for {user} on {name}. You still need that computer's SSH login.", &[("user", &code.user), ("name", &code.name)]),
             address: code.address,
             name: Some(code.name),
             user: Some(code.user),
@@ -1135,7 +1132,7 @@ pub(super) fn format_remote_machine_ssh_target(machine: &Value) -> String {
     let user = text(machine, "sshUser").filter(|user| !user.is_empty());
     if machine.get("transport").and_then(Value::as_str) == Some("easyConnect") {
         return match user {
-            Some(user) => format!("Easy Connect · {user}"),
+            Some(user) => ghostex_i18n::tr_args("Easy Connect · {user}", &[("user", &user)]),
             None => "Easy Connect".to_string(),
         };
     }

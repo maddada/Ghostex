@@ -496,7 +496,11 @@ pub(super) fn pending_device_row(
                 .child(detail(
                     t,
                     if device.over_ssh {
-                        format!("· {kind_label} · signs in over SSH")
+                        format!(
+                            "· {} · {}",
+                            ghostex_i18n::tr(&kind_label),
+                            ghostex_i18n::tr("signs in over SSH")
+                        )
                     } else {
                         format!("· {kind_label}")
                     },
@@ -573,7 +577,12 @@ pub(super) fn shown_device_name(name: &str, platform: &str, index: Option<usize>
         "Computer"
     };
     match index {
-        Some(index) => format!("{kind} {}", index + 1),
-        None => format!("New {}", kind.to_lowercase()),
+        Some(index) => format!("{} {}", ghostex_i18n::tr(kind), index + 1),
+        None => ghostex_i18n::tr(if kind == "Phone" {
+            "New phone"
+        } else {
+            "New computer"
+        })
+        .to_string(),
     }
 }

@@ -83,9 +83,10 @@ impl SettingsPage for SecurityTab {
 fn when(at_ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
         .map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%-d %b, %H:%M")
-                .to_string()
+            crate::app::window::settings_modal::fields::dates::date(
+                at.with_timezone(&chrono::Local),
+                "%-d %b, %H:%M",
+            )
         })
         .unwrap_or_default()
 }
@@ -118,12 +119,15 @@ pub(crate) fn entry_detail(entry: &Value) -> String {
         .as_str()
         .is_some_and(|action| action.starts_with("approval."))
     {
-        parts.push(format!(
-            "asked by {}",
-            entry
-                .pointer("/actor/label")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
+        parts.push(ghostex_i18n::tr_args(
+            "asked by {name}",
+            &[(
+                "name",
+                entry
+                    .pointer("/actor/label")
+                    .and_then(Value::as_str)
+                    .unwrap_or(ghostex_i18n::tr("unknown")),
+            )],
         ));
     }
     if let Some(target) = entry["target"].as_str() {
@@ -312,12 +316,18 @@ impl SecurityTab {
             (Some(_), count) => {
                 let count = count.unwrap_or(0);
                 let entries = if count == 1 {
-                    "1 entry".to_string()
+                    ghostex_i18n::tr("1 entry").to_string()
                 } else {
-                    format!("{} entries", thousands(count))
+                    ghostex_i18n::tr_args("{count} entries", &[("count", &thousands(count))])
                 };
                 if intact {
-                    format!("{entries}, intact")
+                    match count {
+                        1 => ghostex_i18n::tr("1 entry, intact").to_string(),
+                        _ => ghostex_i18n::tr_args(
+                            "{count} entries, intact",
+                            &[("count", &thousands(count))],
+                        ),
+                    }
                 } else {
                     entries
                 }
@@ -434,10 +444,10 @@ impl SecurityTab {
                         None,
                         // Broadcast mode masks hosts, devices and codes in the log (CDXC:ScreenshotMode 2026-12-16 in app/screenshot_mode.rs).
                         crate::app::screenshot_mode::masked_string(
-                            entry["summary"]
-                                .as_str()
-                                .unwrap_or("Sensitive action")
-                                .to_string(),
+                            entry["summary"].as_str().map_or_else(
+                                || ghostex_i18n::tr("Sensitive action").to_string(),
+                                ghostex_i18n::tr_sent,
+                            ),
                         ),
                         Some(
                             div()
