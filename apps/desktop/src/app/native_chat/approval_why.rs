@@ -190,7 +190,16 @@ impl NativeChatView {
                         "label": more.clone(),
                         "command": settings.clone(),
                     })];
-                    this.show_chat_menu(rows, bounds.get(), 200.0, window, cx);
+                    let in_main = this
+                        .open_main_window(cx)
+                        .is_none_or(|main| main == window.window_handle());
+                    if in_main {
+                        this.show_chat_menu(rows, bounds.get(), 200.0, window, cx);
+                        return;
+                    }
+                    // A card in a window of its own: the pane is measured in the main one.
+                    let card = gpui::Bounds::new(gpui::Point::default(), window.viewport_size());
+                    this.show_chat_menu_under(rows, bounds.get(), card, 200.0, true, window, cx);
                 }))
             }));
         Some(row.into_any_element())
