@@ -245,6 +245,83 @@ func TestTunnelInUseOutlivesTheSwitchToAnotherAddress(t *testing.T) {
 	}
 }
 
+func TestLateFirstAddressDoesNotTakeOver(t *testing.T) {
+	first, second := newLab(t, 924), newLabOn(t, 925, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	alone := make(chan error, 1)
+	go func() { _, err := StartForward("late", first.address, labEchoPort); alone <- err }()
+	time.Sleep(100 * time.Millisecond)
+	d := NewDial("late")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(200)
+	opened := make(chan error, 1)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_, err := OpenPort("late", labEchoPort)
+		opened <- err
+	}()
+	port, err := d.Start(labEchoPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dialEcho(t, port)
+	echo(t, c, 10*time.Second)
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpenPort waits for the address that does not answer")
+	}
+	inUse := currentForward(t, "late")
+	first.link.refuse(false)
+	select {
+	case err := <-alone:
+		if !errors.Is(err, errOvertaken) {
+			t.Fatalf("the first address ended with %v", err)
+		}
+	case <-time.After(25 * time.Second):
+		t.Fatal("the first address never ended")
+	}
+	if currentForward(t, "late") != inUse {
+		t.Fatal("the late address took over")
+	}
+	echo(t, c, 10*time.Second)
+}
+
+func TestStopEndsDialsThatHaveNotEnded(t *testing.T) {
+	l := newLab(t, 926)
+	usePhoneKey(t)
+	waiting := NewDial("stop")
+	waiting.AddAddress(l.address)
+	StopForward("stop")
+	if _, err := waiting.Start(labEchoPort); !errors.Is(err, errCalledOff) {
+		t.Fatalf("a dial started after the stop ended with %v", err)
+	}
+	mustStart(t, l, "stop")
+	f := currentForward(t, "stop")
+	// The next dial finds the tunnel silent and is checking it when the stop comes.
+	l.link.cut()
+	l.link.refuse(true)
+	f.forgetAnswer()
+	checking := make(chan error, 1)
+	go func() { _, err := StartForward("stop", l.address, labEchoPort); checking <- err }()
+	time.Sleep(200 * time.Millisecond)
+	StopForward("stop")
+	if err := <-checking; err == nil {
+		t.Fatal("the dial went on after the stop")
+	}
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forwards["stop"])+len(dials["stop"]) != 0 {
+		t.Fatal("something was left after StopForward")
+	}
+}
+
 func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {
 	address := addressOn("relay.test", 0)
 	keepRelay("relay.test", relayIPs{})

@@ -15,6 +15,16 @@ const defaultStagger = 600 * time.Millisecond
 
 var errCalledOff = errors.New("tailcat: the dial was called off")
 
+// errOvertaken ends a dial whose machine is connected through another address that a later dial chose.
+var errOvertaken = errors.New("tailcat: a later dial connected through another address")
+
+var (
+	// lastTurn counts the dials, so it is known which of two was asked for later. Guarded by the package's mu.
+	lastTurn int
+	// dials holds each machine's dials that have not ended, those not started yet included. Guarded by the package's mu.
+	dials = map[string]map[*Dial]bool{}
+)
+
 // Dial is one attempt to reach a computer through its Easy Connect addresses. Its caller can call it off.
 type Dial struct {
 	id        string
@@ -22,16 +32,36 @@ type Dial struct {
 	stagger   time.Duration
 	ctx       context.Context
 	cancel    context.CancelFunc
+	turn      int
 
 	mu      sync.Mutex
 	address int
 	reused  bool
 }
 
-// NewDial prepares an attempt to reach machine id.
+// NewDial prepares an attempt to reach machine id. From here on StopForward ends it, started or not.
 func NewDial(id string) *Dial {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Dial{id: id, stagger: defaultStagger, ctx: ctx, cancel: cancel}
+	d := &Dial{id: id, stagger: defaultStagger, ctx: ctx, cancel: cancel}
+	mu.Lock()
+	defer mu.Unlock()
+	lastTurn++
+	d.turn = lastTurn
+	if dials[id] == nil {
+		dials[id] = map[*Dial]bool{}
+	}
+	dials[id][d] = true
+	return d
+}
+
+func (d *Dial) ended() {
+	d.cancel()
+	mu.Lock()
+	defer mu.Unlock()
+	delete(dials[d.id], d)
+	if len(dials[d.id]) == 0 {
+		delete(dials, d.id)
+	}
 }
 
 // AddAddress adds one of the machine's addresses, in the order they are preferred.
@@ -49,7 +79,7 @@ func (d *Dial) SetStagger(ms int) {
 }
 
 // Cancel ends the attempt: Start returns at once. A tunnel only this attempt waits for is stopped; one in use stays.
-func (d *Dial) Cancel() { d.cancel() }
+func (d *Dial) Cancel() { d.ended() }
 
 // Address is which address answered, 0 for the first.
 func (d *Dial) Address() int {
@@ -79,7 +109,7 @@ type lane struct {
 // CDXC:RemotePairing 2026-12-30 WHY:
 // The addresses were dialled one after the other, so a relay that did not answer cost its whole 20 s before the next one was asked. Now the next address starts after a short head start. Two addresses on one relay still take turns: a relay delivers a key's traffic only to that key's newest connection, so dialled together they would starve each other.
 func (d *Dial) Start(remotePort int) (int, error) {
-	defer d.cancel()
+	defer d.ended()
 	if len(d.addresses) == 0 {
 		return 0, errors.New("tailcat token is empty")
 	}
@@ -107,7 +137,7 @@ func (d *Dial) Start(remotePort int) (int, error) {
 			waiting = append(waiting[:at:at], waiting[at+1:]...)
 			running[index] = relay
 			go func() {
-				l := acquire(d.ctx, d.id, d.addresses[index], remotePort)
+				l := d.acquire(d.addresses[index], remotePort)
 				l.index = index
 				results <- l
 			}()
@@ -134,10 +164,12 @@ func (d *Dial) Start(remotePort int) (int, error) {
 		case l := <-results:
 			delete(running, l.index)
 			if l.err == nil {
+				if !connected(d, l.f) {
+					return 0, errOvertaken
+				}
 				d.mu.Lock()
 				d.address, d.reused = l.index, l.reused
 				d.mu.Unlock()
-				connected(d.id, l.f)
 				log.Printf("tailcat[%s]: forwarding 127.0.0.1:%d -> peer:%d (address %d, reused=%v)", d.id, l.port, remotePort, l.index, l.reused)
 				return l.port, nil
 			}
@@ -173,9 +205,13 @@ func dropLate(id string, results <-chan lane, lanes int) {
 }
 
 // acquire returns a tunnel to one address that answers: the one there is, checked and repaired, or a new one.
-func acquire(ctx context.Context, id, address string, remotePort int) lane {
+func (d *Dial) acquire(address string, remotePort int) lane {
+	ctx, id := d.ctx, d.id
 	for attempt := 0; ; attempt++ {
-		f, port, reused, err := ensureForward(id, address, remotePort)
+		f, port, reused, err := ensureForward(d, address, remotePort)
+		if errors.Is(err, errCalledOff) {
+			return lane{err: err}
+		}
 		if err != nil {
 			log.Printf("tailcat[%s]: could not open a loopback listener: %v", id, err)
 			return lane{err: err}

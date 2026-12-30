@@ -118,6 +118,10 @@ type forward struct {
 	// through the tunnel. Both guarded by the package's mu.
 	waiters int
 	conns   int
+	// asked is the last dial that wanted this tunnel, chosen the last one that
+	// made it the tunnel in use (Dial.turn). Both guarded by the package's mu.
+	asked  int
+	chosen int
 
 	// checking is the check of this tunnel that runs now (repair.go).
 	checkMu  sync.Mutex
@@ -236,6 +240,8 @@ var (
 	// retired holds the tunnels a machine moved away from while connections
 	// still ran through them (retireLocked).
 	retired = map[string]map[*forward]bool{}
+	// moved is closed, and made again, whenever a machine's tunnel in use changes.
+	moved = make(chan struct{})
 
 	// clientKey is this phone's Easy Connect identity once UseClientKeyFile
 	// loaded it; while zero, every tunnel makes a throwaway key. Guarded by mu.
@@ -392,21 +398,9 @@ func OpenPort(id string, remotePort int) (int, error) {
 	if remotePort < 1 || remotePort > 65535 {
 		return 0, fmt.Errorf("remote port %d is out of range", remotePort)
 	}
-	mu.Lock()
-	f := current[id]
-	for _, other := range forwards[id] {
-		// One still connecting is what the machine moves to.
-		if f == nil || !other.settled() {
-			f = other
-		}
-	}
-	mu.Unlock()
-	if f == nil {
-		return 0, errors.New("tailcat: no tunnel to this machine")
-	}
-	<-f.ready
-	if f.readyErr != nil {
-		return 0, f.readyErr
+	f, err := awaitTunnel(id)
+	if err != nil {
+		return 0, err
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -434,6 +428,36 @@ func OpenPort(id string, remotePort int) (int, error) {
 	port := listener.Addr().(*net.TCPAddr).Port
 	log.Printf("tailcat[%s]: forwarding 127.0.0.1:%d -> peer:%d on the same tunnel", id, port, remotePort)
 	return port, nil
+}
+
+// awaitTunnel returns the tunnel machine id uses, or the one it is moving to once that is up. While several addresses
+// are dialled it is whichever connects, so an address that never answers holds nobody up.
+func awaitTunnel(id string) (*forward, error) {
+	err := errors.New("tailcat: no tunnel to this machine")
+	for {
+		mu.Lock()
+		f := current[id]
+		for _, other := range forwards[id] {
+			// One still connecting is what the machine moves to, when it was asked for after the one in use.
+			if f == nil || (!other.settled() && other.asked > f.chosen) {
+				f = other
+			}
+		}
+		changed := moved
+		mu.Unlock()
+		if f == nil {
+			return nil, err
+		}
+		select {
+		case <-f.ready:
+			if f.readyErr == nil {
+				return f, nil
+			}
+			// It left the registry before it counted as ready, so the next look finds another one or none.
+			err = f.readyErr
+		case <-changed:
+		}
+	}
 }
 
 // rendezvous performs a fresh client's cold start: the DERP map fetch, the
@@ -619,10 +643,14 @@ func ForwardPath(id string) string {
 }
 
 // StopForward closes the machine's listener, its tunnel, and every in-flight
-// connection.
+// connection. Dials that have not ended go too: one that found its tunnel
+// stopped would build another, which nobody would know of.
 func StopForward(id string) {
 	mu.Lock()
 	defer mu.Unlock()
+	for d := range dials[id] {
+		d.cancel()
+	}
 	if len(forwards[id]) > 0 {
 		log.Printf("tailcat[%s]: StopForward", id)
 	}
@@ -700,9 +728,14 @@ func Ping(token string, timeoutMs int) (int, error) {
 //
 // CDXC:RemotePairing 2026-10-20 WHY:
 // A reused forward gets a fresh loopback listener on every call, and the replaced one keeps accepting for retiredListenerGrace so a concurrent caller handed its port can still dial it. iOS reclaims a suspended app's idle listening sockets (developer.apple.com/forums/thread/85038: clients then get ECONNREFUSED) while the tunnel comes back and answers the reuse probe, so handing out the old port made every reconnect after a long stay in the background fail with "SSH refused the connection" until the app was killed. A reclaimed listener cannot be detected instead: Go keeps it non-blocking, and XNU answers accept on a defunct non-blocking listener with EWOULDBLOCK and never fires its kqueue read filter, so the accept loop stays parked (and Close still returns at once). Only the tunnel's rendezvous is worth reusing.
-func ensureForward(id, token string, remotePort int) (f *forward, port int, reused bool, err error) {
+func ensureForward(d *Dial, token string, remotePort int) (f *forward, port int, reused bool, err error) {
+	id := d.id
 	mu.Lock()
 	defer mu.Unlock()
+	// Under the lock StopForward holds, so no tunnel is built after it.
+	if d.ctx.Err() != nil {
+		return nil, 0, false, errCalledOff
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, 0, false, err
@@ -713,6 +746,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 		old := existing.listener
 		existing.listener = listener
 		existing.waiters++
+		existing.asked = max(existing.asked, d.turn)
 		go acceptLoop(existing, listener, remotePort)
 		time.AfterFunc(retiredListenerGrace, func() { _ = old.Close() })
 		return existing, port, true, nil
@@ -739,6 +773,7 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 		cancel:     cancel,
 		ready:      make(chan struct{}),
 		waiters:    1,
+		asked:      d.turn,
 	}
 	if forwards[id] == nil {
 		forwards[id] = map[forwardKey]*forward{}
@@ -750,19 +785,33 @@ func ensureForward(id, token string, remotePort int) (f *forward, port int, reus
 
 // connected makes f the machine's tunnel in use and closes the machine's other
 // settled tunnels, which a later dial no longer needs. One still connecting
-// is left to finish; whichever connects last is the one in use.
-func connected(id string, f *forward) {
+// is left to finish.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// The app starts the first address on its own and then dials all of them. When the first one answered long after another had won, it became the tunnel in use, and the one carrying the SSH connection was closed 30 s later. So a dial does not take over from one that was asked for after it: connected reports false, and its tunnel goes.
+func connected(d *Dial, f *forward) bool {
+	id := d.id
 	mu.Lock()
 	defer mu.Unlock()
+	used := current[id]
+	overtaken := used != nil && used != f && used.chosen > d.turn
 	if forwards[id][f.key()] != f {
-		return
+		return !overtaken
+	}
+	if overtaken {
+		retireLocked(f, used.token)
+		return false
 	}
 	current[id] = f
+	f.chosen = max(f.chosen, d.turn)
+	close(moved)
+	moved = make(chan struct{})
 	for _, other := range forwards[id] {
 		if other != f && other.settled() {
 			retireLocked(other, f.token)
 		}
 	}
+	return true
 }
 
 // forwardLogf attributes the tailcat library's own log lines to one machine.
