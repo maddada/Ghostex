@@ -910,7 +910,8 @@ fn holds_own_edits(record: &Value) -> bool {
 }
 
 /// Everything the page's questions say, as written, without their tags: `tag="auto"` gets another
-/// number with every version. `None` when it asks nothing, or has choices elsewhere on the page.
+/// number with every version. `None` when it asks nothing, has choices elsewhere on the page, or
+/// shows something in a question that its markup doesn't say.
 fn asked_words(gxserver_state_dir: &Path, id: &str) -> Option<String> {
     let html = super::store::read_page(gxserver_state_dir, id)?;
     let html = String::from_utf8_lossy(&html);
@@ -920,6 +921,13 @@ fn asked_words(gxserver_state_dir: &Path, id: &str) -> Option<String> {
         .iter()
         .any(|choice| super::markup::find_ignoring_case(&markup, 0, choice).is_some())
     {
+        return None;
+    }
+    // `rendered_markup` leaves these out, and the reader sees what is in them.
+    let unread = ["textarea", "iframe", "script", "xmp"];
+    if super::markup::tokens(super::questions::question_form(&html)).any(|token| {
+        matches!(token, super::markup::Token::Start(tag) if unread.contains(&tag.name.as_str()))
+    }) {
         return None;
     }
     let form = super::questions::question_form(&markup);
