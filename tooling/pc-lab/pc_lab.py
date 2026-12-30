@@ -204,6 +204,17 @@ class Desk(Computer):
         self.inside(f"ip addr del {old}/24 dev eth0; ip addr add {self.address}/24 dev eth0;"
                     "ip route replace default via 10.9.0.254")
 
+    def freeze(self, still):
+        """Stops every program here, or lets them go on: to them that is what a sleep looks like.
+        Unlike in a real one, the kernel's own TCP timers run on."""
+        here = os.readlink(f"/proc/{self.holder.pid}/ns/net")
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if int(pid) != self.holder.pid and os.readlink(f"/proc/{pid}/ns/net") == here:
+                    os.kill(int(pid), signal.SIGSTOP if still else signal.SIGCONT)
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+
     def logins(self, since, name):
         """The ssh programs the app started for a computer: (start, end, what for)."""
         found = []
@@ -333,6 +344,19 @@ def case_unplugged(lab, runs):
 def case_moved(lab, runs):
     """This computer gets another address, as on another Wi-Fi: every open connection is dead."""
     back_after(lab, runs, "new address", lambda pc: lab.desk.move(), lambda pc: None, [0])
+
+
+def case_slept(lab, runs):
+    """This computer sleeps for a while and wakes on the same network."""
+    back_after(lab, runs, "sleep", lambda pc: lab.desk.freeze(True), lambda pc: lab.desk.freeze(False), [20, 60])
+
+
+def case_slept_moved(lab, runs):
+    """This computer sleeps and wakes on another network, as a laptop taken along."""
+    def wake(pc):
+        lab.desk.move()
+        lab.desk.freeze(False)
+    back_after(lab, runs, "sleep, new address", lambda pc: lab.desk.freeze(True), wake, [20, 60])
 
 
 def case_four(lab, runs):
