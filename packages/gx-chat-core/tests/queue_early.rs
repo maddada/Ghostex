@@ -411,7 +411,7 @@ fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
         "type": "queue",
         "paused": true,
         "text": "/btw check later",
-        "sendRequestId": "s1",
+        "sendRequestId": "m1",
         "unsendMs": 5000,
         "draftVersion": { "draftId": "d1", "revision": 1 }
     }));
