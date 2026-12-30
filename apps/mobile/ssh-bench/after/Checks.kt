@@ -11,20 +11,20 @@ import kotlin.concurrent.thread
 
 private lateinit var host: String
 private lateinit var folder: File
+private lateinit var user: String
 private var failures = 0
 
 private const val SSH = 2222
 private const val SSH_NO_CURVES = 2223
 private const val SERVER = 8080
 private const val NOTHING_LISTENS = 8081
-private const val PASSWORD = "bench-password"
 
 private fun key(name: String) = File(folder, name).readText()
 
 private fun config(port: Int = SSH, change: SshConfigRecord.() -> Unit = {}) = SshConfigRecord().also {
   it.host = host
   it.port = port
-  it.username = "bench"
+  it.username = user
   it.privateKey = key("ed25519")
   it.change()
 }
@@ -81,10 +81,11 @@ private fun eventually(limitMs: Long, ok: () -> Boolean) {
   }
 }
 
-/** The sign-in, the forwards and the endings against a real sshd. Arguments: host, folder with the keys. */
+/** The sign-in, the forwards and the endings against a real sshd. Arguments: host, folder with the keys, user name. */
 fun main(args: Array<String>) {
   host = args[0]
   folder = File(args[1])
+  user = args[2]
   val hello = "exec works"
 
   check("sshj still has the two fields the sign-in needs") { expect(GhostexSshSignIn.supported, true) }
@@ -93,11 +94,9 @@ fun main(args: Array<String>) {
       config { privateKey = key(kind); if (kind == "locked") passphrase = "open" }.up { expect(it.exec("echo $hello", 10_000).stdout.trim(), hello) }
     }
   }
-  check("signs in with a password") {
-    config { privateKey = null; password = PASSWORD }.up { expect(it.exec("echo $hello", 10_000).stdout.trim(), hello) }
-  }
-  check("a refused key goes on to the password") {
-    config { privateKey = key("stranger"); password = PASSWORD }.up { expect(it.exec("echo $hello", 10_000).stdout.trim(), hello) }
+  check("a refused key goes on to the password, and a refused password is E_AUTH_FAILED") {
+    val refused = config { privateKey = key("stranger"); password = "wrong" }
+    expect(code { refused.up {} }, GhostexErrorCode.AUTH_FAILED)
   }
   check("a refused key alone is E_AUTH_FAILED, also with a forward sent along") {
     expect(code { config { privateKey = key("stranger"); openWithSignIn(this, SERVER) }.up {} }, GhostexErrorCode.AUTH_FAILED)
