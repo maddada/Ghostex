@@ -115,7 +115,15 @@ impl NativeChatView {
         let catch_up = catch_up_button(&self.snapshot["workDock"]);
         let mut out = Vec::new();
         if catch_up.is_object() {
-            out.push(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx));
+            // Its count takes the text size of the bar it stands in.
+            out.push(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(PROSE_SIZE * p.scale))
+                    .line_height(px(PROSE_LINE_HEIGHT * p.scale))
+                    .child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
+                    .into_any_element(),
+            );
         }
         out.extend(self.work_dock_header_menu(p, cx));
         out.extend(self.work_dock_fold_all_button(&lists, p, cx));
