@@ -5,7 +5,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
 use super::super::store::SettingsValues;
 use super::controls::RowControl;
-use super::steady::{skeleton, unseen, waiting_name};
+use super::steady::{skeleton, unseen, waiting_name, waiting_words};
 use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -85,6 +85,8 @@ pub(crate) struct RowSpec {
     /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
     /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,
+    /// `hint` is only the likely one.
+    hint_coming: bool,
     /// When true, the info circle icon stays subtly visible without requiring a row hover first.
     pub(crate) always_show_info: bool,
     /// A problem with the setting on this computer: a yellow info circle just left of the control,
@@ -130,6 +132,12 @@ impl RowSpec {
     pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
         self
+    }
+
+    /// The hint is still to come: `likely` gives its skeleton the size and is never drawn.
+    pub(crate) fn hint_coming(mut self, likely: impl Into<SharedString>) -> Self {
+        self.hint_coming = true;
+        self.hint(likely)
     }
 
     pub(crate) fn issue(mut self, issue: impl Into<SharedString>) -> Self {
@@ -806,12 +814,17 @@ fn setting_row_bound(
     // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
     // 2026-09-09 rule of no subtitle text.
     let hint = spec.hint.clone().map(|hint| {
-        div()
+        let line = div()
             .min_w_0()
             .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(p.muted))
-            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
+            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()));
+        if spec.hint_coming {
+            waiting_words(p, line, 260.0, 16.0)
+        } else {
+            line
+        }
     });
     // Under each other (`wide`) the room is a height, which the text has of itself.
     // 24px: the info icon and its gap.

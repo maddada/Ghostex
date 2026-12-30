@@ -110,6 +110,10 @@ impl RemoteTab {
         self.computer_icons
             .connected
             .clone_from(&from_app.connected);
+        if !from_app.waits && (self.from_app.waits || self.from_app.fallback != from_app.fallback) {
+            let several = usize::from(from_app.fallback.is_some());
+            self.remember_rows(super::reach::FALLS_BACK, several, cx);
+        }
         self.from_app = from_app;
     }
 
@@ -353,15 +357,6 @@ impl RemoteTab {
     pub(crate) fn knows_its_devices(&self, cx: &gpui::App) -> bool {
         let links = self.server_links.get("").is_some_and(|links| links.loaded);
         !self.rpc_available(cx) || (self.paired_devices.is_some() && links)
-    }
-
-    /// Whether `part` is as high as it stays, so what follows it can be drawn: later it would be
-    /// pushed. Once it was `known` it counts until the page closes.
-    pub(super) fn stands(&mut self, part: &'static str, known: bool) -> bool {
-        if known {
-            self.stood.insert(part);
-        }
-        self.stood.contains(part)
     }
 
     /// The page opens with what it knew the last time, and reads it again.

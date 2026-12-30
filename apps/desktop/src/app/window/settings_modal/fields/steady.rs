@@ -106,6 +106,24 @@ pub(crate) fn skeleton(p: &SettingsPalette, of: impl IntoElement) -> Div {
         )
 }
 
+/// A quiet bar in place of a line or a few lines of words that are still to come, as high as `of`, the
+/// likely ones, which are laid out for real and never drawn.
+pub(crate) fn waiting_words(
+    p: &SettingsPalette,
+    of: impl IntoElement,
+    width: f32,
+    line_height: f32,
+) -> Div {
+    div().relative().w_full().min_w_0().child(unseen(of)).child(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(waiting_bar(p, width, line_height)),
+    )
+}
+
 /// The width of a name still to come, by its row's place, so a list doesn't look like a table.
 const NAME_WIDTHS: [f32; 4] = [132.0, 96.0, 154.0, 112.0];
 

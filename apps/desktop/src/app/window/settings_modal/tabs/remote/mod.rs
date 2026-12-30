@@ -239,8 +239,6 @@ pub(crate) struct RemoteTab {
     /// What else needed them once this computer had said what it knows: that stands under the
     /// phones, drawn together with all that follows it.
     under_the_phones: Option<Vec<&'static str>>,
-    /// The parts whose height is known since the page opened ([`Self::stands`]).
-    stood: std::collections::HashSet<&'static str>,
     /// What this computer answered since the page opened.
     fresh: std::collections::HashSet<Answer>,
     /// What it couldn't say, and since when the page waits for the rest ([`Self::waits_for`]).
@@ -460,7 +458,6 @@ impl RemoteTab {
             from_app: Default::default(),
             on_top: None,
             under_the_phones: None,
-            stood: Default::default(),
             fresh: Default::default(),
             unread: Default::default(),
             wait: Wait::begin(cx),
@@ -704,6 +701,8 @@ impl RemoteTab {
                             this.note_answers_back();
                             match code.and_then(|value| read_remote_pairing_code_result(&value)) {
                                 Ok(code) => {
+                                    let no_helper = usize::from(!status.binary_found);
+                                    this.remember_rows(reach::NO_HELPER, no_helper, cx);
                                     this.easy_connect = Some(status);
                                     this.pairing = Some(code);
                                     this.request_error = None;
@@ -853,6 +852,8 @@ impl RemoteTab {
                                     this.ssh_attempt = None;
                                 }
                                 this.access_error = None;
+                                let ssh_off = usize::from(!access.ssh.enabled);
+                                this.remember_rows(current_machine::SSH_OFF, ssh_off, cx);
                                 tailscale::contribute_known_values(&access);
                                 this.access = Some(access);
                                 this.answered(Answer::Access);
