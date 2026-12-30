@@ -6,8 +6,9 @@
 //! their own, when all the others are there.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_NEVER=agentbox:status,spend`: these never come. A name is the last part
 //! of the route, the request's `action`, or both; for what the app sends by itself, its `type`.
-//! `GHOSTEX_NATIVE_MODAL_DEMO_FAIL=<names>`: these fail once the page was opened again, so it shows
-//! what it knew from the first time and why that may be old.
+//! `GHOSTEX_NATIVE_MODAL_DEMO_FAIL=<names>`: these fail, so a first visit has nothing but its
+//! skeletons and the reason. With `GHOSTEX_NATIVE_MODAL_DEMO_REOPEN` they fail only once the page was
+//! opened again, so it shows what it knew from the first time and why that may be old.
 //! `GHOSTEX_NATIVE_MODAL_DEMO_REOPEN=<ms>`: after that long the page closes and opens a second time,
 //! with only what the app remembers.
 use super::super::settings_modal::GpuiSettingsModalWindow;
@@ -67,9 +68,11 @@ pub(super) fn never(path: &str, params: &Value) -> bool {
     named("GHOSTEX_NATIVE_MODAL_DEMO_NEVER", path, params)
 }
 
-/// Whether `GHOSTEX_NATIVE_MODAL_DEMO_FAIL` names this request and the page was opened again.
+/// Whether `GHOSTEX_NATIVE_MODAL_DEMO_FAIL` names this request, and the page was opened again if it
+/// will be.
 pub(super) fn fails(path: &str, params: &Value) -> bool {
-    REOPENED.get() && named("GHOSTEX_NATIVE_MODAL_DEMO_FAIL", path, params)
+    let reopens = !super::super::env("GHOSTEX_NATIVE_MODAL_DEMO_REOPEN").is_empty();
+    (REOPENED.get() || !reopens) && named("GHOSTEX_NATIVE_MODAL_DEMO_FAIL", path, params)
 }
 
 /// Whether the environment's `list` names this request.
