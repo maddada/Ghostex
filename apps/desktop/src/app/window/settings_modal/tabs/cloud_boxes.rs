@@ -296,6 +296,7 @@ impl CloudBoxesTab {
         );
     }
 
+    /// Reads everything the page shows, with a new check of AgentBox: its Refresh and each Try Again.
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.load_cloud_all(cx);
         self.load_status(true, cx);

@@ -138,7 +138,7 @@ impl CloudBoxesTab {
                     self.cloud.loading.contains("agentLogins"),
                     None,
                     |page: &mut Self, _window, cx| {
-                        page.load_cloud_logins(cx);
+                        page.refresh_all(cx);
                         cx.notify();
                     },
                     cx,

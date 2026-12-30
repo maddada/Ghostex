@@ -125,7 +125,7 @@ impl CloudBoxesTab {
                 None,
                 |page: &mut Self, _window, cx| {
                     page.cloud.regroup = true;
-                    page.load_cloud_all(cx);
+                    page.refresh_all(cx);
                 },
                 cx,
             )

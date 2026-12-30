@@ -106,13 +106,97 @@ fn a_list_from_before_a_destroy_is_not_used(cx: &mut TestAppContext) {
         page.change_box("shop".to_string(), "destroy", cx);
     });
     requests.answer("agentbox destroy", Ok(json!({ "ok": true })), cx);
+    assert_eq!(page.read_with(cx, |page, _| names(page)), ["blog"]);
     assert_eq!(requests.count("agentbox list"), 1);
     // This one was asked before the box was destroyed; the next one is asked after it.
     requests.answer("agentbox list", list(&["shop", "blog"]), cx);
+    assert_eq!(page.read_with(cx, |page, _| names(page)), ["blog"]);
     assert_eq!(requests.count("agentbox list"), 1);
     requests.answer("agentbox list", list(&["blog"]), cx);
     assert_eq!(page.read_with(cx, |page, _| names(page)), ["blog"]);
     assert_eq!(requests.count("agentbox list"), 0);
+}
+
+#[gpui::test]
+fn a_stop_shows_at_once_when_it_worked(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host.clone());
+    let list = || Ok(json!({ "boxes": [{ "name": "shop", "state": "running" }] }));
+    let state = |page: &CloudBoxesTab| page.boxes.as_ref().expect("known")[0].state.clone();
+    let page = open(&store, cx);
+    requests.answer("agentbox list", list(), cx);
+    let stop = |cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| {
+            page.load_boxes(cx);
+            page.change_box("shop".to_string(), "stop", cx);
+        });
+    };
+
+    stop(cx);
+    requests.answer("agentbox stop", Err("no answer".to_string()), cx);
+    assert_eq!(
+        page.read_with(cx, |page, _| state(page)).as_deref(),
+        Some("running")
+    );
+    assert_eq!(host.borrow().told, ["no answer"]);
+    requests.answer("agentbox list", list(), cx);
+    requests.answer("agentbox list", list(), cx);
+
+    stop(cx);
+    requests.answer("agentbox stop", Ok(json!({ "ok": true })), cx);
+    assert_eq!(
+        page.read_with(cx, |page, _| state(page)).as_deref(),
+        Some("stopped")
+    );
+    // The list from before it doesn't take it back.
+    requests.answer("agentbox list", list(), cx);
+    assert_eq!(
+        page.read_with(cx, |page, _| state(page)).as_deref(),
+        Some("stopped")
+    );
+    assert_eq!(requests.count("agentbox list"), 1);
+}
+
+#[gpui::test]
+fn a_command_that_was_stopped_shows_at_once(cx: &mut TestAppContext) {
+    let (store, host) = settings(cx);
+    let cx = cx.add_empty_window();
+    let mut requests = Requests::of(host);
+    let list = || {
+        Ok(json!({ "boxes": [
+            { "id": "one", "provider": "instabox", "state": "working", "runId": "run" },
+        ] }))
+    };
+    let runs = |page: &CloudBoxesTab| -> Vec<Option<String>> {
+        let rows = page.cloud.run_boxes.iter().flatten();
+        rows.map(|row| row.run_id.clone()).collect()
+    };
+    let page = open(&store, cx);
+    requests.answer("cloudBoxes runs", list(), cx);
+    let change = |action: &'static str, cx: &mut VisualTestContext| {
+        page.update(cx, |page, cx| {
+            page.load_run_boxes(cx);
+            page.change_run_box("one".to_string(), action, json!({}), "not done", cx);
+        });
+    };
+
+    change("runStop", cx);
+    requests.answer("cloudBoxes runStop", Err("no answer".to_string()), cx);
+    let running = Some("run".to_string());
+    assert_eq!(page.read_with(cx, |page, _| runs(page)), [running]);
+    requests.answer("cloudBoxes runs", list(), cx);
+    requests.answer("cloudBoxes runs", list(), cx);
+
+    change("runStop", cx);
+    requests.answer("cloudBoxes runStop", Ok(json!({ "runId": "run" })), cx);
+    assert_eq!(page.read_with(cx, |page, _| runs(page)), [None::<String>]);
+    requests.answer("cloudBoxes runs", list(), cx);
+    assert_eq!(page.read_with(cx, |page, _| runs(page)), [None::<String>]);
+
+    change("runDrop", cx);
+    requests.answer("cloudBoxes runDrop", Ok(json!({ "dropped": ["main"] })), cx);
+    assert!(page.read_with(cx, |page, _| runs(page)).is_empty());
 }
 
 #[gpui::test]
