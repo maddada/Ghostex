@@ -130,7 +130,8 @@ pub(crate) fn run(
     match op {
         "mainPick" => {
             let server_id = text(params, "serverId").map(str::to_string);
-            crate::settings_sync::set_main_computer(state, server_id)?;
+            let seen = params.get("seen") == Some(&Value::Bool(true));
+            crate::settings_sync::set_main_computer(state, server_id, seen)?;
             status::forget_group();
             status::refresh_soon();
             state::update(&state.paths, |main| main.pick_later = false);

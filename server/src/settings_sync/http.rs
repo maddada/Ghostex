@@ -60,6 +60,8 @@ pub(crate) fn handle_settings_sync_http(
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
+    // The user has said yes to what this changes (not_seen.rs).
+    let seen = params.get("seen") == Some(&Value::Bool(true));
     let may_write = |engine: &Engine<'_>, key: &str, value: Option<&Value>| {
         if caller_is_user {
             return Ok(());
@@ -118,6 +120,9 @@ pub(crate) fn handle_settings_sync_http(
             let value = (endpoint_path == "/api/removeSettingsSyncComputer")
                 .then(|| json!({ "by": engine.name }));
             may_write(engine, &removed_key(&server_id), value.as_ref())?;
+            if value.is_none() && engine.is_removed_main(&server_id) {
+                engine.refuse_unseen(seen, &[], Some(&server_id))?;
+            }
             engine.edit(&removed_key(&server_id), value);
             Ok(status(engine))
         }
@@ -125,7 +130,7 @@ pub(crate) fn handle_settings_sync_http(
             let server_id = text("serverId");
             let pick = server_id.as_deref().map(|id| primary_value(id, ""));
             may_write(engine, PRIMARY_KEY, pick.as_ref())?;
-            set_primary(engine, server_id)?;
+            set_primary(engine, server_id, seen)?;
             Ok(status(engine))
         }
         "/api/answerSettingsSyncOffer" => {
@@ -144,6 +149,7 @@ pub(crate) fn handle_settings_sync_http(
                         .map(|category| category.setting_key.to_string())
                         .collect();
                     may_turn_on(engine, &all)?;
+                    engine.refuse_unseen(seen, &all, None)?;
                 }
                 engine.answer_all_on_offer(accept)?;
             }
@@ -165,6 +171,7 @@ pub(crate) fn handle_settings_sync_http(
         "/api/turnOnSettingsSync" => {
             let switches = switches(&params);
             may_turn_on(engine, &switches)?;
+            engine.refuse_unseen(seen, &switches, None)?;
             engine.turn_on(&switches)?;
             Ok(status(engine))
         }
@@ -235,10 +242,18 @@ fn switches(params: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Picks the primary (main) computer, or none for an empty or missing `server_id`.
-fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(), DomainStateError> {
+/// Picks the primary (main) computer, or none for an empty or missing `server_id`. `seen`: the
+/// user has said yes to what this changes.
+fn set_primary(
+    engine: &mut Engine<'_>,
+    server_id: Option<String>,
+    seen: bool,
+) -> Result<(), DomainStateError> {
     // This computer joins the group first, so it can be picked before its first sync round.
     engine.export()?;
+    if let Some(server_id) = &server_id {
+        engine.refuse_unseen(seen, &[], Some(server_id))?;
+    }
     let value = match server_id {
         None => None,
         Some(server_id) => {
@@ -268,8 +283,9 @@ fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(),
 pub(crate) fn set_main_computer(
     state: &AppState,
     server_id: Option<String>,
+    seen: bool,
 ) -> Result<(), DomainStateError> {
-    let result = with_engine(state, |engine| set_primary(engine, server_id));
+    let result = with_engine(state, |engine| set_primary(engine, server_id, seen));
     super::nudge_settings_sync();
     result
 }
@@ -310,6 +326,8 @@ fn status(engine: &Engine<'_>) -> Value {
             "connected": connected.iter().any(|id| id == server_id),
             "lastSyncMs": peer.map(|peer| peer.last_sync_ms).filter(|ms| *ms > 0),
             "removed": engine.removed(server_id),
+            // Added back, the others follow it again: Settings > Sync shows what changes first.
+            "wasMain": engine.is_removed_main(server_id),
             "refusedHere": peer.and_then(|peer| peer.refused.clone()),
         }));
     }

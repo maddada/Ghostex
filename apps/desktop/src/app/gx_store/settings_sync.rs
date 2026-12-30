@@ -86,6 +86,14 @@ impl GhostexGpuiApp {
                 .to_string(),
                 "See what changes",
             )),
+            // A switch turned on in the settings file went back off
+            // (server/src/settings_sync/not_seen.rs).
+            Some("syncNotSeen") => Some((
+                tr("Sync wasn't turned on").to_string(),
+                tr("Settings on your computers would change. Settings > Sync shows what changes before anything does.")
+                    .to_string(),
+                "See what changes",
+            )),
             _ => None,
         };
         if let Some((title, description, button)) = shown {

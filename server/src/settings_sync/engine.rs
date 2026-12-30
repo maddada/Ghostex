@@ -101,7 +101,7 @@ pub(super) fn with_engine<T>(
     engine.decide_starting_switches(existed);
     let result = step(&mut engine)?;
     // Skills make the stored row a few megabytes; a step that changed nothing doesn't rewrite it.
-    let told = engine.what_to_tell();
+    let told = [engine.what_to_tell(), engine.not_seen_to_tell()];
     if engine.store.saved_text().ok() != loaded_text {
         engine.store.save(&db)?;
     }
@@ -111,7 +111,7 @@ pub(super) fn with_engine<T>(
         std::mem::take(&mut engine.settings_patch),
         &engine.retry_keys,
     );
-    if let Some(note) = told {
+    for note in told.into_iter().flatten() {
         state.event_hub.broadcast(note);
     }
     Ok(result)

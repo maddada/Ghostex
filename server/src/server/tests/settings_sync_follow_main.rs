@@ -51,14 +51,16 @@ impl Computer {
         serde_json::from_slice(&fs::read(self.file()).expect("settings file")).expect("settings")
     }
 
-    pub(super) async fn call(&self, path: &str, params: Value) -> Value {
+    /// The user has seen what the call changes (settings_sync/not_seen.rs).
+    pub(super) async fn call(&self, path: &str, mut params: Value) -> Value {
+        params["seen"] = json!(true);
         self.send(path, json!({ "params": params })).await
     }
 
-    async fn refuses(&self, path: &str) -> bool {
+    pub(super) async fn refuses(&self, path: &str, params: Value) -> bool {
         let routed = route_http(
             self.state.clone(),
-            rpc_request(path, &self.state.auth_token, json!({ "params": {} })),
+            rpc_request(path, &self.state.auth_token, json!({ "params": params })),
             "follow-main".to_string(),
         )
         .await;
@@ -654,7 +656,11 @@ async fn a_refused_go_back_changes_nothing_on_any_computer() {
     let aside = skills.with_file_name("skills-aside");
     fs::rename(&skills, &aside).expect("aside");
     fs::write(&skills, "not a folder").expect("in the way");
-    assert!(laptop.refuses("/api/restoreSettingsSyncBackup").await);
+    assert!(
+        laptop
+            .refuses("/api/restoreSettingsSyncBackup", json!({}))
+            .await
+    );
     fs::remove_file(&skills).expect("out of the way");
     fs::rename(&aside, &skills).expect("back");
     meet(&mut main, &mut laptop).await;
@@ -723,7 +729,7 @@ async fn main_with_settings() -> Computer {
     .await
 }
 
-async fn turn_on_everything_else(main: &Computer) {
+pub(super) async fn turn_on_everything_else(main: &Computer) {
     main.call(
         "/api/turnOnSettingsSync",
         json!({ "switches": ["syncEverythingElse"] }),

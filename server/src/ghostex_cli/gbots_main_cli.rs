@@ -1,10 +1,13 @@
 //! `ghostex gbots main-computer …`: the computer every GBot lives on, and moving GBots there
 //! (server/src/gbots/main_computer/).
 
+use std::io::IsTerminal;
+
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::{
     args::Flags,
+    computer_code::ask_yes_no,
     output::print_json,
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
@@ -13,8 +16,10 @@ use crate::ghostex_cli::{
 pub(crate) const MAIN_HELP: &str =
     "  ghostex gbots main-computer [--json]           Your main computer, where every GBot lives
                                                  and runs, and the GBots on your other computers
-  ghostex gbots main-computer --use <computer>   Pick the main computer (Settings > Sync's pick,
-                                                 for every computer and phone)
+  ghostex gbots main-computer --use <computer> [--yes]
+                                                 Pick the main computer (Settings > Sync's pick,
+                                                 for every computer and phone). Shows which
+                                                 settings change there and asks; --yes doesn't ask
   ghostex gbots main-computer move [--from <computer>] [--bots <name,name>]
                                                  Move GBots to the main computer (all of them
                                                  unless --bots names some); each finishes its
@@ -65,17 +70,83 @@ fn bot_ids(status: &Value, names: &str, flags: &Flags) -> CliResult<Vec<String>>
         .collect()
 }
 
+/// Which settings change on which computer when the main computer of `answer`
+/// (`/api/previewSettingsSync`) is picked; `None` when none does.
+fn what_changes(answer: &Value) -> Option<String> {
+    let list = |value: &Value, key: &str| value[key].as_array().cloned().unwrap_or_default();
+    let main = text(&answer["main"], "name");
+    let mut lines = Vec::new();
+    if answer["main"]["known"] != json!(true) {
+        lines.push(format!(
+            "What changes isn't known: {main} has an older Ghostex or hasn't been on lately."
+        ));
+    }
+    for category in list(answer, "categories") {
+        let label = text(&category, "label");
+        if category["merged"] == json!(true) {
+            lines.push(format!(
+                "{label}: what your computers have is put together. Where two differ, {main}'s is used."
+            ));
+        }
+        for computer in list(&category, "computers") {
+            let name = text(&computer, "name");
+            if computer["known"] != json!(true) {
+                lines.push(format!("{label} on {name}: not known yet."));
+            }
+            for change in list(&computer, "changes") {
+                lines.push(format!(
+                    "{label} on {name}: {} changes from {} to {}.",
+                    text(&change, "title"),
+                    text(&change, "from"),
+                    text(&change, "to")
+                ));
+            }
+        }
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.push(
+        "Each computer keeps a copy of its own first, and Go back in Settings > Sync brings it back."
+            .to_string(),
+    );
+    Some(lines.join("\n"))
+}
+
 pub(crate) fn run_main(rest: &[String], flags: &Flags) -> CliResult<()> {
     let status = call_gxserver_rpc("/api/gbots", &json!({ "op": "main" }), flags)?;
     let answer = match rest.get(1).map(String::as_str) {
         None if flags.string_value("use").is_some() => {
             let wanted = flags.string_value("use").unwrap_or_default();
             let server_id = computer_id(&status, wanted)?;
-            call_gxserver_rpc(
-                "/api/gbots",
-                &json!({ "op": "mainPick", "serverId": server_id }),
+            let mut pick = json!({ "op": "mainPick", "serverId": server_id });
+            let answer = call_gxserver_rpc(
+                "/api/previewSettingsSync",
+                &json!({ "mainServerId": server_id }),
                 flags,
-            )?
+            )?;
+            if text(&status["main"], "serverId") != server_id {
+                if let Some(changes) = what_changes(&answer) {
+                    if !flags.contains("yes") {
+                        // With --json only the answer goes to stdout.
+                        eprintln!("{changes}");
+                        if !std::io::stdin().is_terminal() || flags.contains("json") {
+                            return Err(CliError::Other(
+                                "Nothing was changed. Add --yes to pick it.".to_string(),
+                            ));
+                        }
+                        if !ask_yes_no(&format!(
+                            "Make {} your main computer? [y/N] ",
+                            text(&answer["main"], "name")
+                        )) {
+                            println!("Nothing was changed.");
+                            return Ok(());
+                        }
+                    }
+                    pick["seen"] = json!(true);
+                }
+            }
+            call_gxserver_rpc("/api/gbots", &pick, flags)?
         }
         None => status,
         Some("move") => {
@@ -156,4 +227,34 @@ pub(crate) fn run_main(rest: &[String], flags: &Flags) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_names_every_setting_it_changes() {
+        let answer = |changes: Value, known: bool| {
+            json!({
+                "main": { "name": "Atlas", "known": true },
+                "categories": [{
+                    "label": "Sounds",
+                    "computers": [{ "name": "Laptop", "known": known, "changes": changes }],
+                }],
+            })
+        };
+        assert_eq!(what_changes(&answer(json!([]), true)), None);
+        let change = json!([{ "title": "Sound volume", "from": "100", "to": "40" }]);
+        let says = what_changes(&answer(change, true)).unwrap();
+        assert!(
+            says.starts_with("Sounds on Laptop: Sound volume changes from 100 to 40.\n"),
+            "{says}"
+        );
+        let says = what_changes(&answer(json!([]), false)).unwrap();
+        assert!(
+            says.starts_with("Sounds on Laptop: not known yet.\n"),
+            "{says}"
+        );
+    }
 }

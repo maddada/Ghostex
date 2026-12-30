@@ -32,6 +32,8 @@ pub(crate) enum Ask {
     Switches(Vec<&'static str>),
     /// Pick this computer as the main one.
     Main(String),
+    /// Add the main computer back that was removed: the others follow it again.
+    MainBack(String),
 }
 
 struct Pending {
@@ -312,7 +314,7 @@ impl ComputerChanges {
 
 impl Pending {
     fn picks_main(&self) -> bool {
-        matches!(self.ask, Ask::Main(_))
+        matches!(self.ask, Ask::Main(_) | Ask::MainBack(_))
     }
 
     fn what_changes(&self) -> WhatChanges {
@@ -344,7 +346,9 @@ pub(crate) trait AsksFirst: Sized + 'static {
     fn ask_first(&mut self, ask: Ask, cx: &mut Context<Self>) {
         let params = match &ask {
             Ask::Switches(keys) => json!({ "switches": keys }),
-            Ask::Main(server_id) => json!({ "mainServerId": server_id }),
+            Ask::Main(server_id) | Ask::MainBack(server_id) => {
+                json!({ "mainServerId": server_id })
+            }
         };
         let Some(store) = self.store() else {
             return;
@@ -372,7 +376,7 @@ pub(crate) trait AsksFirst: Sized + 'static {
                                 Ask::Switches(keys) => {
                                     keys.iter().map(|key| key.to_string()).collect()
                                 }
-                                Ask::Main(_) => BTreeSet::new(),
+                                Ask::Main(_) | Ask::MainBack(_) => BTreeSet::new(),
                             };
                             page.question().pending = Some(Pending {
                                 ask,
@@ -403,15 +407,23 @@ pub(crate) trait AsksFirst: Sized + 'static {
         let Some(pending) = self.question().pending.take() else {
             return;
         };
+        // gxserver starts nothing that changes a setting the user hasn't seen here
+        // (server/src/settings_sync/not_seen.rs).
+        let seen = !pending.changes_nothing();
         match pending.ask {
             Ask::Switches(_) => self.save(
                 "/api/turnOnSettingsSync",
-                json!({ "switches": pending.chosen }),
+                json!({ "switches": pending.chosen, "seen": seen }),
                 cx,
             ),
             Ask::Main(server_id) => self.save(
                 "/api/setSettingsSyncPrimary",
-                json!({ "serverId": server_id }),
+                json!({ "serverId": server_id, "seen": seen }),
+                cx,
+            ),
+            Ask::MainBack(server_id) => self.save(
+                "/api/restoreSettingsSyncComputer",
+                json!({ "serverId": server_id, "seen": seen }),
                 cx,
             ),
         }
@@ -441,7 +453,9 @@ pub(crate) trait AsksFirst: Sized + 'static {
         let picks_main = pending.picks_main();
 
         let title = match (&pending.ask, categories.as_slice()) {
-            (Ask::Main(_), _) => tr_args("Make {name} your main computer?", &[("name", &main)]),
+            (Ask::Main(_) | Ask::MainBack(_), _) => {
+                tr_args("Make {name} your main computer?", &[("name", &main)])
+            }
             (_, [one]) => tr_args(
                 "Use {computer}'s settings for {category}?",
                 &[

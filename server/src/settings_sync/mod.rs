@@ -15,6 +15,7 @@ mod group_view;
 mod http;
 mod lists_bridge;
 mod main_computer;
+mod not_seen;
 mod own_report;
 mod primary;
 mod runner;

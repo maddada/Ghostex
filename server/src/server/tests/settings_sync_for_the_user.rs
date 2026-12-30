@@ -83,13 +83,17 @@ fn pair_phone(state: &AppState) -> String {
     token
 }
 
-/// One call through the whole HTTP entry, which settles who is calling.
+/// One call through the whole HTTP entry, which settles who is calling. It says that what it
+/// changes was seen (settings_sync/not_seen.rs), which makes no agent the user.
 async fn call(
     state: &Arc<AppState>,
     caller: &Caller,
     path: &str,
-    params: Value,
+    mut params: Value,
 ) -> (StatusCode, Value) {
+    if path != SAVE {
+        params["seen"] = json!(true);
+    }
     let body = json!({ "protocolVersion": 1, "params": params });
     let mut request = rpc_request(path, &caller.token, body);
     if let Some(pane) = caller.pane {

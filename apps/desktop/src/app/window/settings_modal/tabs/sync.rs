@@ -503,6 +503,7 @@ impl SyncTab {
                         ("Remove", "/api/removeSettingsSyncComputer")
                     };
                     let id = server_id.clone();
+                    let was_main = removed && flag(&computer, "wasMain");
                     settings_button(
                         p,
                         SharedString::from(format!("sync-computer-{server_id}")),
@@ -512,7 +513,11 @@ impl SyncTab {
                         disabled,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.call(path, json!({ "serverId": id }), cx)
+                            if was_main {
+                                page.ask_first(turn_on::Ask::MainBack(id.clone()), cx);
+                            } else {
+                                page.call(path, json!({ "serverId": id }), cx);
+                            }
                         },
                         cx,
                     )

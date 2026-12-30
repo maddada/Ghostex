@@ -308,7 +308,7 @@ impl MainComputerView {
                 move |view, cx| {
                     view.saving = true;
                     view.error = None;
-                    let to = json!({ "serverId": id });
+                    let to = json!({ "serverId": id, "seen": true });
                     view.ask("/api/setSettingsSyncPrimary", to, cx);
                     cx.notify();
                 },

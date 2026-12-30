@@ -424,6 +424,7 @@ mod tests {
 
         let (path, reply) = host.borrow_mut().asked.remove(0);
         assert_eq!(path, "/api/turnOnSettingsSync");
+        assert_eq!(host.borrow().sent.last().unwrap()["seen"], json!(true));
         cx.update(|cx| reply(Ok(json!({})), cx));
         cx.run_until_parked();
         cx.update(|cx| press_row(&store, "syncAgents", false, cx));
@@ -461,6 +462,7 @@ mod tests {
     fn it_turns_on_at_once_when_nothing_would_change(cx: &mut TestAppContext) {
         let (_store, host) = press(Ok(preview(json!([]))), cx);
         assert_eq!(asked(&host), ["/api/turnOnSettingsSync"]);
+        assert_eq!(host.borrow().sent.last().unwrap()["seen"], json!(false));
     }
 
     #[gpui::test]
