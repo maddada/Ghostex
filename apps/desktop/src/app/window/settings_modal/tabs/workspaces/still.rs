@@ -679,6 +679,23 @@ mod tests {
         assert_eq!(heights(&first_visit, window), real);
     }
 
+    #[gpui::test]
+    fn a_text_box_is_as_high_the_first_time_it_is_drawn(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let (store, host) = settings(cx);
+        let page = open(&store, cx);
+        answer_a_full_page(&host, cx);
+        let (_, window) = cx.add_window_view(|_, _| gpui::Empty);
+        heights(&page, window);
+        let real = heights(&page, window);
+
+        // The next visit has boxes of its own.
+        let again = open(&store, window);
+        answer_a_full_page(&host, window);
+        assert!(stands(&again, window));
+        assert_eq!(heights(&again, window), real);
+    }
+
     /// Each read the page makes but for the accounts, and nothing more, answered with `answers`.
     fn read_for_the_shape(answers: impl Fn(&str, &str) -> Option<Value>) -> Vec<shape::Answered> {
         let mut answered = Vec::new();

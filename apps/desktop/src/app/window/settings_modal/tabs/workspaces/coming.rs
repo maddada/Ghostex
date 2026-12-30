@@ -3,10 +3,10 @@
 //! from a likely answer (`coming_rows` in fields/row.rs). It is there under a stand-in id and for
 //! that call only, so nothing of it is saved, kept or read. How many rows each part had the last
 //! time comes from the store, which keeps only the numbers.
-use super::super::super::fields::{coming_rows, waiting_bar, waiting_name};
+use super::super::super::fields::{coming_rows, textarea_height, waiting_bar, waiting_name};
 use super::claude_accounts::{AccountsOf, WorkspaceAccountInfo, parse_accounts};
 use super::flow_steps::FlowStepsState;
-use super::slack_flow::{SlackFlowState, TEAM_INSTRUCTIONS_LINES};
+use super::slack_flow::SlackFlowState;
 use super::team::TeamConnectionState;
 use super::tracker::TrackerState;
 use super::*;
@@ -87,7 +87,7 @@ impl WorkspacesTab {
         });
     }
 
-    /// Only how many lines the box shows.
+    /// Only how many lines the box shows, once it was drawn.
     pub(super) fn remember_lines(
         &self,
         at: usize,
@@ -96,22 +96,29 @@ impl WorkspacesTab {
         (least, most): (usize, usize),
         cx: &mut App,
     ) {
-        let lines = text.read(cx).display_map().wrap_row_count();
+        let text = text.read(cx);
+        if text.text_bounds().is_none() {
+            return;
+        }
+        let lines = text.display_map().wrap_row_count();
         self.remember(at, list, lines.clamp(least, most), cx);
     }
 
-    /// An empty box with as many lines as the real one had the last time.
-    pub(super) fn likely_box(
-        &mut self,
+    /// The least height of `list`'s box. A box counts its lines when it is drawn, so until then, and
+    /// as long as it only gives a skeleton its size, it is as high as the last time.
+    pub(super) fn box_height(
+        &self,
         at: usize,
         list: &str,
-        lines: (usize, usize),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<TextareaState> {
-        let id = SharedString::from(format!("workspace-{list}-{}", stand_in(at)));
-        let text = "\n".repeat(self.last_rows(at, list, lines.0, cx).saturating_sub(1));
-        FieldStates::textarea_state(self, &id, &text, None, lines, |_, _, _, _| {}, window, cx)
+        text: &Entity<TextareaState>,
+        (least, most): (usize, usize),
+        cx: &App,
+    ) -> f32 {
+        let lines = match text.read(cx).text_bounds() {
+            Some(_) => least,
+            None => self.last_rows(at, list, least, cx).clamp(least, most),
+        };
+        textarea_height(lines)
     }
 
     /// The workspaces while not even they are known: nothing but how many there were and which of
@@ -266,11 +273,10 @@ impl WorkspacesTab {
         }
         let id = stand_in(at);
         let channels = self.last_rows(at, "channels", 0, cx);
-        let lines = self.last_rows(at, "team-lines", TEAM_INSTRUCTIONS_LINES.0, cx);
         self.team
             .insert(id.clone(), TeamConnectionState::likely(true, owner));
         self.slack_flows
-            .insert(id.clone(), SlackFlowState::likely(owner, channels, lines));
+            .insert(id.clone(), SlackFlowState::likely(owner, channels));
         let section =
             coming_rows(|| self.slack_flow_section(p, at, &id, workspace_name, window, cx));
         self.team.remove(&id);
