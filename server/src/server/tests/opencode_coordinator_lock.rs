@@ -224,25 +224,12 @@ fn create_agent_session(
 
 #[test]
 fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
-    // Subprocess-isolated so `GhostexPaths::resolve()`, `HOME`, `XDG_STATE_HOME`, and the
-    // process-wide `rebuild_log()` / `opencode-events` state point strictly at this test's temp
-    // directory and never touch the user's home.
+    // In a process of its own: `rebuild_log()`, the OpenCode event stream and the mirror cache are
+    // one per process. Its folders are the temporary home every test process gets before `main`
+    // (test_home.rs), which also drops any `XDG_*` a parent would hand it.
     if std::env::var_os(CHILD).is_none() {
-        let temp = tempfile::tempdir().expect("isolated test root");
-        let home = temp.path().join("home");
-        let state_home = home.join(".local/state");
-        let gx_home = temp.path().join("gx-home");
-        std::fs::create_dir_all(&state_home).expect("state_home");
-        std::fs::create_dir_all(&gx_home).expect("gx_home");
         let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .env(CHILD, "1")
-            .env("HOME", &home)
-            .env("XDG_STATE_HOME", &state_home)
-            .env("XDG_DATA_HOME", home.join(".local/share"))
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .env("XDG_CACHE_HOME", home.join(".cache"))
-            .env("GHOSTEX_HOME", &gx_home)
-            .env_remove("XSWAP_HOME")
             .args(["--exact", TEST, "--nocapture"])
             .output()
             .expect("run child test");
@@ -257,8 +244,13 @@ fn slow_opencode_never_blocks_coordinators_inbox_or_sleeping_reports() {
         return;
     }
 
-    let state_home = std::path::PathBuf::from(std::env::var_os("XDG_STATE_HOME").expect("state"));
-    let gx_home = std::path::PathBuf::from(std::env::var_os("GHOSTEX_HOME").expect("gx_home"));
+    let gx_home = crate::test_home::path().to_path_buf();
+    let state_home = crate::resume_lookup::home_dir().join(".local/state");
+    assert_eq!(
+        crate::session_chat_opencode::state_directory(),
+        state_home.join("opencode"),
+        "the stand-in must be the only OpenCode this process can find"
+    );
 
     // Build 12 slow pages (12 * 180ms = ~2.16s per full fetch) for sleeping, working, and
     // lead-linked OpenCode conversations.
