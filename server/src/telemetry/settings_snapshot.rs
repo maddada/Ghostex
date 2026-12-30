@@ -36,7 +36,7 @@ use std::{
     sync::OnceLock,
 };
 
-use ghostex_settings_catalog::{availability, Platform, J};
+use ghostex_settings_catalog::{availability, new_chats_open_in, Platform, J};
 use serde_json::Value;
 
 use super::{
@@ -270,11 +270,7 @@ pub const FIELDS: &[Field] = &[
     ),
     field("workspaces_hidden", "workspacesHidden", Kind::Toggle),
     // Agents, chat and other notable switches.
-    field(
-        "chat_detailed_view",
-        "sessionChatDetailedView",
-        Kind::Toggle,
-    ),
+    field("new_chats_open_in", "sessionChatDetailedView", Kind::Choice),
     field("lean_codex_workers", "leanCodexWorkers", Kind::Toggle),
     field("agent_accept_all", "agentAcceptAllEnabled", Kind::Toggle),
     field("agent_hooks", "useAgentHooks", Kind::Toggle),
@@ -434,7 +430,8 @@ fn has_content(value: &Value) -> bool {
 pub fn settings_properties(settings: Option<&Value>) -> Vec<(&'static str, PropertyValue)> {
     let mut properties = Vec::with_capacity(FIELDS.len());
     for field in FIELDS {
-        let value = setting_value(settings, field.setting);
+        let value = setting_value(settings, field.setting)
+            .map(|value| new_chats_open_in::named(field.setting, value));
         let property = match field.kind {
             Kind::Choice => value
                 .as_ref()

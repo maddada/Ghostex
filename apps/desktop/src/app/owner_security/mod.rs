@@ -22,6 +22,7 @@
 //! token file once this computer has an owner device.
 
 pub(crate) mod chat_asks;
+pub(crate) mod computer_keys;
 mod executor_install;
 pub(crate) mod handover;
 pub(crate) mod mesh_sign;
@@ -44,6 +45,8 @@ use ghostex_gx_protocol::approval::{
 };
 use serde_json::{Value, json};
 
+#[cfg(not(ghostex_web))]
+pub(crate) use places::{HeldBack, held_back, read_own_ask};
 use places::{approver_places, owner_refusal, page_click_refusal};
 
 use crate::app::helpers::{
@@ -83,6 +86,9 @@ struct OwnerSession {
     /// The `addApproverKey` request enrolling the owner key there waits on (another owner key is
     /// enrolled on that computer): later attempts read it instead of asking again.
     waiting_approval: Option<String>,
+    /// The no that request got, by its id: only for the words on a page ([`read_own_ask`]).
+    #[cfg(not(ghostex_web))]
+    refused_ask: Option<(String, HeldBack)>,
     /// That request was denied or lapsed: no more asking there on this app's own (at connect, in
     /// the background) until the app restarts.
     gave_up: bool,

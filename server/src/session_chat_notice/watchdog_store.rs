@@ -312,6 +312,12 @@ pub fn resolve_session_chat_terminal_notice(
     .or_else(|| crate::coordinators::stopped_threads_card(project_id, session_id).filter(visible))
     // A chat that could not go to its project (no_project/after_turn.rs).
     .or_else(|| crate::no_project::stayed_card(project_id, session_id).filter(visible))
+    // A detached Native rewind that failed after the request returned in-progress
+    // (server/src/session_chat_rewind_native.rs).
+    .or_else(|| {
+        crate::session_chat_rewind::native::late_failure_notice(project_id, session_id)
+            .filter(visible)
+    })
     // A chat that runs on its account's long-lasting token because the sign-in ended
     // (server/src/accounts/long_token/night_cover.rs).
     .or_else(|| {

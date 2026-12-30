@@ -11,10 +11,12 @@
 //! Browser tabs are in that list too and always count zero (an idle row with no pending question),
 //! so they are left out here rather than mirrored.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::keys::{MachineId, ProjectKey};
+use ghostex_gx_protocol::PresentationSession;
+
+use crate::keys::{MachineId, ProjectKey, SessionKey};
 use crate::presentation_store::{MachinePresentation, PresentationStore};
 
 use super::collections::CollectionsState;
@@ -22,7 +24,8 @@ use super::groups::GroupPlan;
 use super::inputs::{SidebarHostInputs, SidebarUiState, LOCAL_MACHINE_ID};
 use super::membership::project_members;
 use super::rows::side_chat_needs;
-use super::view::{tile_status, MachineSummary, TileStatus};
+use super::threads::with_ancestors;
+use super::view::{tile_status, with_crew, MachineSummary, TileStatus};
 
 /// Whether `machine`'s rows are held while its stream is not live, so they draw faded. Never this
 /// computer.
@@ -70,6 +73,15 @@ pub fn ghostex_ai_status(store: &PresentationStore, machine: &MachineId) -> Opti
         false,
     )
     .filter(|status| *status != TileStatus::Working)
+    // Its finished turn waits for its workers here too, as on its own row (`hold_finished_turn`).
+    .filter(|status| {
+        let key = SessionKey {
+            machine: machine.clone(),
+            project_id: session.project_id.clone(),
+            session_id: session.session_id.clone(),
+        };
+        *status != TileStatus::Attention || !finished_turn_waits_for_crew(store, &key, &session)
+    })
 }
 
 /// Marks each row whose computer can be reached while its group's can't, or the other way round
@@ -128,6 +140,75 @@ pub(super) fn drawn_project_ids<'a>(
         .collect()
 }
 
+/// A session's project and id.
+type RawKey<'a> = (&'a str, &'a str);
+
+/// The sessions of a machine with a worker under them, at any depth, that works: the store's twin of
+/// `ThreadTally::crew_working`, its threads on other computers as their coordinator reports them.
+fn sessions_with_working_crew<'a>(
+    store: &PresentationStore,
+    machine: &'a MachinePresentation,
+    machine_id: &MachineId,
+) -> HashSet<RawKey<'a>> {
+    let Some(loaded) = machine.loaded() else {
+        return HashSet::new();
+    };
+    let mut parents: HashMap<RawKey<'a>, RawKey<'a>> = HashMap::new();
+    let mut working: Vec<RawKey<'a>> = Vec::new();
+    for session in loaded.server_sessions() {
+        let own = (session.project_id.as_str(), session.session_id.as_str());
+        let works_elsewhere = session
+            .coordinator_remote_threads
+            .iter()
+            .flatten()
+            .filter(|thread| thread.thread_state.as_deref() == Some("working"))
+            .any(|thread| {
+                store
+                    .machine_for_server_session(
+                        &thread.server_id,
+                        &thread.project_id,
+                        &thread.session_id,
+                    )
+                    .filter(|other| other != machine_id)
+                    .and_then(|other| store.machine(&other))
+                    .is_some_and(|other| !other.project_is_muted(&thread.project_id))
+            });
+        if works_elsewhere {
+            working.push(own);
+        }
+        let link = |project: &'a Option<String>, session: &'a Option<String>| {
+            Some((project.as_deref()?, session.as_deref()?))
+        };
+        let Some(parent) = link(
+            &session.coordinator_project_id,
+            &session.coordinator_session_id,
+        )
+        .or_else(|| link(&session.lead_project_id, &session.lead_session_id)) else {
+            continue;
+        };
+        let Some(shown) = machine
+            .effective_session(own.0, own.1)
+            .filter(|shown| shown.listed_in_sidebar())
+        else {
+            continue;
+        };
+        parents.insert(own, parent);
+        let state = shown.coordinator_thread_state.as_deref();
+        if super::rows::session_is_worker(&shown)
+            && state != Some("done")
+            && (state == Some("working") || shown.activity.as_str() == "working")
+            && !machine.project_is_muted(own.0)
+        {
+            working.push(parent);
+        }
+    }
+    working
+        .iter()
+        .flat_map(|first| with_ancestors(first, |key| parents.get(key)))
+        .copied()
+        .collect()
+}
+
 /// The working and attention counts of one machine's tab.
 ///
 /// CDXC:Sidebar 2026-09-20 WHY:
@@ -150,6 +231,7 @@ pub(crate) fn machine_tab_summary(
         return summary;
     };
     let side_chat_needs = side_chat_needs(store, machine_id);
+    let working_crews = sessions_with_working_crew(store, machine, machine_id);
     let drawn = drawn_project_ids(machine, parked);
     let section_key = match machine_id.remote_id() {
         None => LOCAL_MACHINE_ID.to_string(),
@@ -239,25 +321,48 @@ pub(crate) fn machine_tab_summary(
                 }
                 continue;
             }
+            // A coordinator counts as working for its workers (`SessionView::counted_tile_status`).
+            let crew_working = !is_autopilot
+                && super::rows::session_counts_its_crew(&session)
+                && working_crews
+                    .contains(&(session.project_id.as_str(), session.session_id.as_str()));
             // `SessionRow::tile_status`, after the same side-chat rollup as the row. The Autopilot
-            // supervisor counts only its red and pink dots (`SessionRow::mark_autopilot_supervisor`).
-            summary.count(tile_status(
+            // supervisor counts only its red and pink dots (`SessionRow::mark_autopilot_supervisor`),
+            // a coordinator no finished turn while a worker works (`SessionRow::hold_finished_turn`).
+            let held = crew_working && super::rows::session_has_unseen_finished_turn(&session);
+            let own = tile_status(
                 session.awaiting_approval || side_chats.approval,
                 super::rows::session_failed(&session),
                 ghostex_gx_protocol::session_has_question(
                     session.pending_question_count + side_chats.questions,
                     session.awaiting_answer || side_chats.awaiting_answer,
                 ),
-                if is_autopilot {
+                if is_autopilot || held {
                     "idle"
                 } else {
                     session.activity.as_str()
                 },
                 !is_autopilot && session.background_work_detected_at.is_some(),
-            ));
+            );
+            summary.count(with_crew(own, crew_working));
         }
     }
     summary
+}
+
+/// Whether `session` is a coordinator whose finished turn waits for a worker under it that works
+/// (`SessionRow::hold_finished_turn`), for what draws a session's dot off the store.
+pub fn finished_turn_waits_for_crew(
+    store: &PresentationStore,
+    key: &SessionKey,
+    session: &PresentationSession,
+) -> bool {
+    super::rows::session_has_unseen_finished_turn(session)
+        && super::rows::session_counts_its_crew(session)
+        && store.machine(&key.machine).is_some_and(|machine| {
+            sessions_with_working_crew(store, machine, &key.machine)
+                .contains(&(key.project_id.as_str(), key.session_id.as_str()))
+        })
 }
 
 /// The collection each of a machine's drawn projects is filed in (a worktree by its parent's), as

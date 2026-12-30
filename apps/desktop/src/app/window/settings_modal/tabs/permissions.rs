@@ -11,7 +11,7 @@
 //!
 //! CDXC:Permissions 2026-12-06 DECISION: User: "i want 1 cohesive ux ... I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for". Agent approvals, Never stop for approvals and Trust project folders automatically left Settings > Agents; When it asks permission, Removals Claude flags, the hard limits, GitHub commands and read-only threads left Settings > Autopilot. Supersedes CDXC:AgentProviders 2026-11-14 (turning folder trust on asked for the system's prompt): folder trust is part of Ask for risky things, and only Skip permissions asks.
 //!
-//! CDXC:Permissions 2026-12-28 DECISION: User, picking from the page of layouts for Agent Permissions: one page in the order people want it (Q1 "one page", over tabs and over a table of the levels), a list of only what differs from the level (Q2 "only different"), the switches a level sets in one closed row (Q3 "folded"), every line of what always asks on the page (Q4 "on page"), and one short line at Approve with, with the full text behind an i (Q5). Each level's card says what runs and what asks. Supersedes the order, the Custom tag beside the heading and the two folds at the bottom of 2026-12-06.
+//! CDXC:Permissions 2026-12-28 DECISION: User, picking from the page of layouts for Agent Permissions: one page in the order people want it (Q1 "one page", over tabs and over a table of the levels), a list of only what differs from the level (Q2 "only different"), the switches a level sets in one closed row (Q3 "folded"), every line of what always asks on the page (Q4 "on page"), and one short line at Approve with, with the full text behind an i (Q5). Each level's card says what runs and what asks. The list of what always asks went to the docs on 2026-12-29 (CDXC:Security in security.rs). Supersedes the order, the Custom tag beside the heading and the two folds at the bottom of 2026-12-06.
 //! With another computer picked in the title (computer_title.rs) the level and its switches are
 //! that computer's (`/api/machineSettings`, server/src/server/machine_settings.rs) and its Autopilot
 //! choices come from its `/api/autopilot`. That gxserver checks every change as it checks any API
@@ -1159,7 +1159,7 @@ impl Render for PermissionsTab {
                 blocks.push(PageBlock::section("otherPages", section));
             }
             if shown("helperNames")
-                && let Some(section) = super::security::helper_names_section(&p)
+                && let Some(section) = super::security::helper_names_section(&p, cx)
             {
                 blocks.push(PageBlock::section("helperNames", section));
             }

@@ -123,7 +123,7 @@ impl MediaGenPage {
     }
 
     fn the_box(&self, p: &ModalPalette, cx: &mut Context<Self>) -> AnyElement {
-        let model = self.first_spec(cx).map_or_else(
+        let model = self.first_spec().map_or_else(
             || tr("Choose a model").to_string(),
             |spec| self.spec_name(&spec),
         );
@@ -205,11 +205,11 @@ impl MediaGenPage {
 
     fn voice_buttons(&self, p: &ModalPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
-        let (voices, now) = self.voice_choices(cx);
+        let (voices, now) = self.voice_choices();
         if let Some((name, _)) = now.and_then(|at| voices.get(at)) {
             out.push(self.box_button(p, BarMenu::Voice, None, name.clone(), cx));
         }
-        let (languages, now) = self.language_choices(cx);
+        let (languages, now) = self.language_choices();
         if languages.len() > 1
             && let Some(at) = now
         {
@@ -229,7 +229,7 @@ impl MediaGenPage {
         clock: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (lengths, now) = self.length_choices(cx);
+        let (lengths, now) = self.length_choices();
         let words = seconds_words(now?);
         if lengths.len() > 1 {
             return Some(self.box_button(p, BarMenu::Length, clock, words, cx));
