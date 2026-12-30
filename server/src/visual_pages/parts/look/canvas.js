@@ -3,7 +3,9 @@ var IN='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=
 function el(t,c){var e=document.createElement(t);if(c)e.className=c;return e}
 function frame(c){return c.querySelector("iframe")}
 function post(c,m){var w=frame(c).contentWindow;w&&w.postMessage(m,"*")}
-function lay(c){var v=c._v,f=frame(c),room=v.clientWidth,w=c._w||Math.max(room,+c.dataset.min||0),wide=w>room+1,fit=c.dataset.size==="fit",s=fit?Math.min(1,room/w):1,h=+c.dataset.height||Math.min(c._h||120,9000);
+/* A drawing with a phone version of its own (a website) gets the width there is on a phone. */
+function least(c){return "phone" in c.dataset&&innerWidth<640?0:+c.dataset.min||0}
+function lay(c){var v=c._v,f=frame(c),room=v.clientWidth,w=c._w||Math.max(room,least(c)),wide=w>room+1,fit=c.dataset.size==="fit",s=fit?Math.min(1,room/w):1,h=+c.dataset.height||Math.min(c._h||120,9000);
 f.style.width=wide?w+"px":"100%";f.style.transform=s<1?"scale("+s+")":"";f.style.height=h+"px";v.style.height=Math.ceil(h*s)+"px";
 /* A frame that was scrolled before it is shrunk would keep its place and leave the drawing out of sight. */
 v.style.overflow=!fit&&wide?"auto hidden":"clip";if(fit||!wide)v.scrollLeft=0;
@@ -11,7 +13,7 @@ var b=c._switch,what=fit?"Show it in real size":"Shrink it to fit";c._bar.hidden
 /* Last: the bar and its button above the drawing move it down. */
 c._thumb.place()}
 /* A drawing first gets the width there is; only one that needs more gets more, three times at most (a drawing in vw grows with its frame and never ends): after that it scrolls inside its own frame. */
-function hear(c,m){delete c.dataset.dead;c._ok=1;var room=c._v.clientWidth,now=Math.max(c._w||+c.dataset.min||0,room);if(Math.abs(m[2]-now)>2)return;c._h=m[1];
+function hear(c,m){delete c.dataset.dead;c._ok=1;var room=c._v.clientWidth,now=Math.max(c._w||least(c),room);if(Math.abs(m[2]-now)>2)return;c._h=m[1];
 if(m[0]>now+1){if((c._n=(c._n||0)+1)>3)post(c,{gxScroll:true});else c._w=Math.min(m[0],8000)}lay(c)}
 /* The colours of the look a drawing asks for. The page is in one look at a time, so the other one is put on for the moment it takes to read it. */
 var inks={};

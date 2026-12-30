@@ -495,6 +495,16 @@ fn headings_and_sub_headings_come_with_their_numbers() {
     );
 }
 
+#[test]
+fn a_drawing_can_say_that_it_has_a_phone_version() {
+    let folder = folder();
+    let drawn =
+        |canvas: Value| page::build(&spec(json!([{ "canvas": canvas }])), folder.path()).unwrap();
+    let site = drawn(json!({ "html": "<p>Home</p>", "min": 1440, "phone": true }));
+    assert!(site.contains(" data-min=\"1440\" data-phone"));
+    assert!(!drawn(json!({ "html": "<p>Home</p>", "min": 1440 })).contains(" data-phone"));
+}
+
 /// "we need to be able to put details inside question element".
 #[test]
 fn a_question_can_fold_what_only_some_want_and_show_any_part() {

@@ -29,7 +29,7 @@ pub(super) const PARTS: &[Part] = &[
         name: "canvas",
         group: "Drawings",
         what: "Your own drawing: a mockup, a diagram, a graph of a special kind. It can't break the page, and a wide one scrolls or shrinks.",
-        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text), \"min\" (the width in pixels it needs at least), \"height\" (pixels: a taller drawing scrolls inside then, such as a whole website), \"theme\" (\"dark\" or \"light\" whatever the page is, or \"both\": one below the other) and \"switches\" (as in \"try\": the reader's switches above it).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
+        fields: "\"html\" (your markup with its own <style> and, if you need one, <script>; or the path of an .html or .svg file), \"name\" (shown above it), \"wide\" (true: wider than the text), \"min\" (the width in pixels it needs at least), \"phone\" (true: it has a phone version, such as a website, so \"min\" isn't used on a phone), \"height\" (pixels: a taller drawing scrolls inside then, such as a whole website), \"theme\" (\"dark\" or \"light\" whatever the page is, or \"both\": one below the other) and \"switches\" (as in \"try\": the reader's switches above it).\nDraw it at its real size and don't scale it yourself. The page's colours are there by name, right in dark and light: --gx-fg, --gx-muted, --gx-surface, --gx-raised, --gx-line, --gx-accent, --gx-good, --gx-warn, --gx-bad and --chart-1 to --chart-6. In it, data-show=\"step=asked\" shows an element only then, data-go=\"step=asked\" sets it on a press, data-on=\"step=asked\" makes a button look pressed then, data-after=\"5 step=ready\" sets it after 5 seconds.",
         example: r#"{"name": "The new list", "html": "<style>.row{padding:10px 14px;border:1px solid #8886;border-radius:10px;width:420px}</style><div class=\"row\">Fix the login bug</div>"}"#,
         css: &[CANVAS_CSS, THUMB_CSS],
         js: &[THUMB_JS, CANVAS_JS, TRY_JS],
@@ -113,6 +113,9 @@ pub(super) fn canvas(draw: &mut Draw, value: &Value) -> Drawn {
                 .ok_or_else(|| format!("\"{key}\" is a number of pixels, {least} or more."))?;
             own.push_str(&format!(" data-{key}=\"{}\"", size.min(most)));
         }
+    }
+    if value.get("phone") == Some(&Value::Bool(true)) {
+        own.push_str(" data-phone");
     }
     let looks: &[&str] = match field(value, "theme").as_deref() {
         None => &[""],
