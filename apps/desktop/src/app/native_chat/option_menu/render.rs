@@ -252,7 +252,7 @@ impl ChatOptionMenuPanel {
     }
 
     /// The foot of a pick-several ask's Choices menu: a hairline, then Send with how many are
-    /// ticked ("Send 2"), at the right, in the chat's primary button look (never the accent).
+    /// ticked ("Send 2"), or Put in chat, at the right, in the chat's primary button look (never the accent).
     fn render_pick_send(
         &self,
         index: usize,
@@ -262,7 +262,9 @@ impl ChatOptionMenuPanel {
     ) -> gpui::AnyElement {
         let scale = appearance.scale;
         let count = self.ticked_picks().len();
-        let label = if count == 0 {
+        let label = if self.rows[index]["pickSend"]["intoChat"] == true {
+            "Put in chat".to_string()
+        } else if count == 0 {
             "Send".to_string()
         } else {
             format!("Send {count}")

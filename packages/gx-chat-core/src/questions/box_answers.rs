@@ -138,6 +138,12 @@ pub fn applies(state: &ChatState) -> bool {
         && !crate::composer::page_box::is_page_box(state)
 }
 
+/// Whether a button that hands over a tapped answer says Put in chat. Catch up's own say Send while
+/// it is open: its answers go right away.
+pub(crate) fn label_says_so(state: &ChatState) -> bool {
+    applies(state) && !state.extras.panels.inbox_catch_up.open
+}
+
 /// Takes an answer tapped in the chat, or on a row of its Inbox, for the chat box. `None` for every
 /// other action and when the setting is off: those run as they always did. The Inbox of every
 /// project never comes here (`headless/inbox_turn.rs`): the chat a row is from isn't in view there.
@@ -1220,6 +1226,17 @@ mod tests {
         state.session.queue_prompts = Some(vec![row("Half a thought")]).into();
         let place = settled(&mut state, &read, ok(json!("Half a thought")));
         assert_eq!(swap(&place), ("Half a thought", &*format!("{PILL}Yes")));
+    }
+
+    #[test]
+    fn a_button_says_put_in_chat_only_where_its_answer_goes_there() {
+        let (mut state, _) = tapped_yes();
+        assert!(label_says_so(&state));
+        state.extras.panels.inbox_catch_up.open = true;
+        assert!(!label_says_so(&state));
+        state.extras.panels.inbox_catch_up.open = false;
+        state.core.answer_tap_in_chat = false;
+        assert!(!label_says_so(&state));
     }
 
     #[test]

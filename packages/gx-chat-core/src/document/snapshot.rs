@@ -399,6 +399,10 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub inbox_reply_in_chat: bool,
+    /// A tapped answer goes into the chat box (`questions::box_answers::label_says_so`): the Send of
+    /// a pick-several ask's Choices menu says so. Family f.
+    #[serde(default)]
+    pub answers_go_in_chat: bool,
     /// What the chat box answers now, not sent yet: the words after its pill by question tag
     /// (`Q12`), which an ask card marks its answer by; `""` by form id for a card. Family f.
     #[serde(default)]

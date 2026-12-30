@@ -85,7 +85,14 @@ fn pick_key(answers: &[Value]) -> String {
 /// be inside choices". The card keeps its one Choices button, which reads "Choices: 2" once some
 /// are ticked; the menu lists the answers with a box each and "Send 2" at its foot. No summary of
 /// the picks shows anywhere else (the user said no).
-fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Value> {
+///
+/// With tapped answers going into the chat box (`into_chat`), Send says "Put in chat" instead.
+fn pick_menu_rows(
+    answers: &[Value],
+    ticked: &[String],
+    surface: &str,
+    into_chat: bool,
+) -> Vec<Value> {
     let key = pick_key(answers);
     let choices: Vec<&Value> = answers
         .iter()
@@ -114,6 +121,7 @@ fn pick_menu_rows(answers: &[Value], ticked: &[String], surface: &str) -> Vec<Va
                 "key": key,
                 "surface": surface,
                 "command": first["command"],
+                "intoChat": into_chat,
             },
         }));
     }
@@ -495,7 +503,7 @@ impl NativeChatView {
         let (rows, label) = if multiple {
             let ticked = self.ask_ticks(answers);
             (
-                pick_menu_rows(answers, &ticked, key),
+                pick_menu_rows(answers, &ticked, key, self.answers_go_in_chat()),
                 choices_label(ticked.len()),
             )
         } else {
@@ -539,6 +547,10 @@ impl NativeChatView {
             })
         })
         .into_any_element()
+    }
+
+    fn answers_go_in_chat(&self) -> bool {
+        self.snapshot["answersGoInChat"] == true
     }
 
     /// The answers ticked in a pick-several ask's Choices menu, in the order it shows them: those
@@ -938,7 +950,7 @@ impl NativeChatView {
             let (rows, label, count) = if multiple {
                 let ticked = self.ask_ticks(&choices);
                 (
-                    pick_menu_rows(&choices, &ticked, key),
+                    pick_menu_rows(&choices, &ticked, key, self.answers_go_in_chat()),
                     choices_label(ticked.len()),
                     choices.len(),
                 )
