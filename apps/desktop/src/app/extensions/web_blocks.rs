@@ -471,12 +471,13 @@ impl GhostexGpuiApp {
                         .detach();
                 }) as cef::PageLoadEndHandler
             });
+            let profile = extension_web_profile(&key.extension_id);
             let result = if full_sidebar {
                 CefSurface::try_new_windowless_extension(
                     format!("ghostex-gpui-custom-sidebar-{}", key.extension_id),
                     self.parent_ns_view,
                     url.clone(),
-                    format!("sidebar-extension-{}", key.extension_id),
+                    profile,
                     0,
                     gpui::transparent_black(),
                     false,
@@ -493,7 +494,7 @@ impl GhostexGpuiApp {
                     ),
                     self.parent_ns_view,
                     url.clone(),
-                    format!("sidebar-extension-{}", key.extension_id),
+                    profile,
                     pane_prepaint_background_color(),
                     false,
                     gpui::transparent_black(),
@@ -959,6 +960,20 @@ impl GhostexGpuiApp {
         }
         keys
     }
+}
+
+/// Per-extension CEF profile name guaranteed to fit within `cef_profile_cache_segment`'s 64-char
+/// limit so every sandboxed extension gets its own isolated non-global `RequestContext` and never
+/// falls back to the shared Default Browser profile.
+fn extension_web_profile(extension_id: &str) -> String {
+    let candidate = format!("sidebar-extension-{extension_id}");
+    if candidate.len() <= 64 {
+        return candidate;
+    }
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    extension_id.hash(&mut hasher);
+    format!("sidebar-ext-{:016x}", hasher.finish())
 }
 
 /// A web block's place while Broadcast mode covers its page: one line and Show.
