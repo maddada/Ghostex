@@ -18,6 +18,9 @@ const MOST_CHOICES: usize = 4;
 /// this time.
 const COORDINATOR_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 
+/// Why a `--leave` was not taken: the chat has no card or question open for the user.
+pub(super) const NOTHING_WAITS_THERE: &str = "Nothing in that chat waits for the user, so nobody would read this note. If only the user can decide or do it: --ask \"<question>\" with its --choice answers and --recommended, which reaches them. If it needs nothing: --fine \"<why>\".";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Question {
     text: String,
@@ -167,7 +170,7 @@ fn target(
         "running" | "sleeping"
     ) {
         return Err(refused(
-            "That chat is closed, so nothing waits for an answer. Leave it.",
+            "That chat is closed, so nothing waits for an answer. Say --fine.",
         ));
     }
     let db = open_gxserver_database(&state.paths).map_err(|error| DomainStateError {
@@ -176,13 +179,13 @@ fn target(
     })?;
     if crate::coordinators::thread_work_is_closed(&db, &key.0, &key.1) {
         return Err(refused(
-            "That thread's work is finished, so nothing waits for an answer. Leave it.",
+            "That thread's work is finished, so nothing waits for an answer. Say --fine.",
         ));
     }
     let now_iso = crate::coordinators::now_iso();
     if crate::session_approval::session_waits_on_user(session, &now_iso) {
         return Err(refused(
-            "That chat already waits for the user with a card or question of its own. Leave it.",
+            "That chat already waits for the user with a card or question of its own. Say --leave.",
         ));
     }
     let asked = autopilot::asked_about(&state.paths, &key.0, &key.1);
@@ -206,7 +209,7 @@ fn target(
         .any(|asked| asked.tag.is_empty() && now - asked.at_ms < COORDINATOR_GAP_MS)
     {
         return Err(refused(
-            "Its coordinator got a question about this thread from you a short while ago. Leave it.",
+            "Its coordinator got a question about this thread from you a short while ago. Say --fine.",
         ));
     }
     Ok(Target::Coordinator)
@@ -296,7 +299,7 @@ pub(super) async fn hand_over(
             };
             if !autopilot::keep_asked(&state.paths, &asked).map_err(keep)? {
                 return Err(refused(
-                    "You asked that there before. The same question never goes out twice: leave it.",
+                    "You asked that there before. The same question never goes out twice. Say --fine.",
                 ));
             }
             if matches!(target, Target::Coordinator) {

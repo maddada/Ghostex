@@ -733,9 +733,21 @@ async fn decide(
         code: "invalidState",
         message,
     };
-    // A note about a session where nothing waits for the user stays a quiet line in the log.
-    let waits =
-        crate::session_approval::session_waits_on_user(&session, &crate::coordinators::now_iso());
+    // A note reaches nobody: it only goes with a card the user already has. Without one the supervisor
+    // has to say which it is, or something only the user can do would end as a line in the log.
+    if leave.is_some()
+        && answers.is_empty()
+        && message.is_none()
+        && !reload
+        && !crate::session_approval::session_waits_on_user(
+            &session,
+            &crate::coordinators::now_iso(),
+        )
+    {
+        return Err(failed(
+            super::autopilot_ask::NOTHING_WAITS_THERE.to_string(),
+        ));
+    }
     let mut outcome = autopilot::Outcome::Done;
     let did = if let Some(question) = &ask {
         let handed =
@@ -764,13 +776,8 @@ async fn decide(
             .await
             .map_err(failed)?
     } else if let Some(note) = &leave {
-        if waits {
-            outcome = autopilot::Outcome::Parked;
-            format!("Left it for you: {note}")
-        } else {
-            outcome = autopilot::Outcome::Fine;
-            format!("Left it alone: {note}")
-        }
+        outcome = autopilot::Outcome::Parked;
+        format!("Left it for you: {note}")
     } else if let Some(note) = &fine {
         outcome = autopilot::Outcome::Fine;
         format!("Nothing needed: {note}")

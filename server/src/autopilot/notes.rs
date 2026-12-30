@@ -107,12 +107,13 @@ ways the rules don't settle.
    - `ghostex autopilot decide <projectId> <sessionId> --reload`: reload it on its own conversation
      (it is told to carry on) when it is frozen or its terminal is broken.
    - `ghostex autopilot decide <projectId> <sessionId> --ask "<question>" --choice "<answer>"
-     --choice "<answer>" --recommended "<answer>"`: only the user can decide it and the session
-     can't go on without it. Ghostex brings it to the thread's coordinator, or to the user's Inbox
-     under that chat's name, and the answer goes to that chat. One question that stands on its own,
-     in plain words, with 2 to 4 short answers.
+     --choice "<answer>" --recommended "<answer>"`: only the user can decide or do it (a sign-in,
+     a payment, a choice of theirs) and the session can't go on without it. Ghostex brings it to the
+     thread's coordinator, or to the user's Inbox under that chat's name, and the answer goes to
+     that chat. One question that stands on its own, in plain words, with 2 to 4 short answers.
    - `ghostex autopilot decide <projectId> <sessionId> --leave "<one-line note>"`: its own card or
-     question already waits for the user, and you leave that to them. Nobody is asked anything new.
+     question already waits for the user, and you leave that to them. Nobody is asked anything
+     new, so it is refused when no card is open there.
    - `ghostex autopilot decide <projectId> <sessionId> --fine "<what it is doing or waiting for>"`:
      it needs nothing, from you or the user. Ghostex doesn't ask you about it again until it changes.
    - Only for a flagged removal (below): `ghostex autopilot decide <projectId> <sessionId>
