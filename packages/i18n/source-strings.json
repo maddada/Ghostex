@@ -10970,6 +10970,7 @@
  "Update Ghostex on {name} to see its updates",
  "Update Ghostex there to see if it's in use",
  "Update Ghostex.",
+ "Update Settings",
  "Update all",
  "Update all computers",
  "Update asks for your password, then {manager} installs {package} from the {repository} repository.",

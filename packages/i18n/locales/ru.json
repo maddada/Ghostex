@@ -1,4 +1,5 @@
 {
+  "Update Settings": "Настройки обновлений",
   " Skipped: {names}.": " Пропущено: {names}.",
   " · {newer} available": " · доступна {newer}",
   " · {newer} held back by mise": " · {newer} отложена mise",

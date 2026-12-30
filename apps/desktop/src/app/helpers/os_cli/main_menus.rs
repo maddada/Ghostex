@@ -62,6 +62,17 @@ pub(crate) fn register_ghostex_gpui_main_menu_actions(
     });
     cx.on_action({
         let app = app.clone();
+        move |_: &WhatsNewGpui, cx| {
+            let (window, app) = menu_target_window(main_window, &app, cx);
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, _window, cx| {
+                    let _ = app.update(cx, |app, cx| app.open_whats_new(cx));
+                });
+            });
+        }
+    });
+    cx.on_action({
+        let app = app.clone();
         move |_: &CheckForGhostexGpuiUpdates, cx| {
             /*
             CDXC:OsIntegration 2026-07-24:
@@ -185,7 +196,7 @@ fn menu_target_window(
 }
 
 /// Native app menu bar (macOS `installMainMenu` parity, AppDelegate.swift
-/// :2533-2663): App (About/Check for Updates/Settings/Hide/Restart/Quit),
+/// :2533-2663): App (About/What's New/Check for Updates/Settings/Hide/Restart/Quit),
 /// File → New Window ⇧⌘N and Close Pane ⌘W, the Edit clipboard set (first-responder OS actions so
 /// CEF and Ghostty views handle them natively), and Window → Minimize/Zoom, Cycle Through Windows
 /// and the open windows.
@@ -216,6 +227,7 @@ pub(crate) fn ghostex_gpui_main_menus_for_source_focus(
     vec![
         Menu::new("Ghostex").items(vec![
             MenuItem::action(ghostex_i18n::tr("About Ghostex"), AboutGhostexGpui),
+            MenuItem::action(ghostex_i18n::tr("What's New"), WhatsNewGpui),
             MenuItem::action(
                 ghostex_i18n::tr("Check for Updates…"),
                 CheckForGhostexGpuiUpdates,
