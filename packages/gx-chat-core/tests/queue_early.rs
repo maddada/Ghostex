@@ -4,6 +4,7 @@
 
 use ghostex_gx_chat_core::composer::document::queue;
 use ghostex_gx_chat_core::composer::side_chat::starts_side_chat;
+use ghostex_gx_chat_core::composer::upload_tokens::{strip_upload_tokens, upload_path};
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatRpcMethod, Effect, Event, QueuedPrompt, RpcOutcome, StorageKey,
     UserAction,
@@ -432,10 +433,12 @@ fn stashing_queues_paused_on_first_frame_and_skips_unsend() {
 /// do: Stash says no, and the words stay in the chat box.
 #[test]
 fn stashing_a_side_chat_message_is_refused_and_leaves_it_in_the_box() {
-    for text in ["/btw check later", "/side check later"] {
+    let uploading = format!("[Image #1]({}) /btw check later", upload_path(1));
+    for text in ["/btw check later", "/side check later", uploading.as_str()] {
         let mut host = Host::new(Vec::new());
         host.core.state_mut().session.queue_paused = true;
-        assert!(starts_side_chat(host.core.state(), text), "{text}");
+        let (words, _) = strip_upload_tokens(text);
+        assert!(starts_side_chat(host.core.state(), &words), "{text}");
         host.act(json!({
             "type": "queue",
             "paused": true,

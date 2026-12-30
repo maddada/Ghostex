@@ -785,8 +785,10 @@ pub(super) fn submit_now(
         )];
     }
     // A side chat message never reaches the main agent, and Resume or Send now on a stashed one
-    // would take it there, so its words stay in the chat box.
-    if start_paused && crate::composer::side_chat::starts_side_chat(state, text_param(action)) {
+    // would take it there, so its words stay in the chat box. A picture still on its way may stand
+    // before them, and the send reads the message without it.
+    let (words, _) = crate::composer::upload_tokens::strip_upload_tokens(text_param(action));
+    if start_paused && crate::composer::side_chat::starts_side_chat(state, &words) {
         return vec![
             Effect::Toast {
                 level: "warning".to_string(),
