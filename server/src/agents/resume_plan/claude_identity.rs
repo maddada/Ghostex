@@ -21,6 +21,20 @@ pub(super) fn set_aside_seconds(at: &Value) -> Option<f64> {
     })
 }
 
+/// The id a chat starts Claude with when its earlier conversations were set aside and the new one
+/// has not reported an id yet. Without one the start is looked up by the chat's title, which is
+/// still the first agent's, and finds its conversation. The same for every reading of the plan, so
+/// what is shown is what starts.
+fn own_new_id(surface_id: &str, set_aside_at: f64) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{surface_id}\n{set_aside_at}"));
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_random_bytes(bytes)
+        .into_uuid()
+        .to_string()
+}
+
 /// CDXC:SessionIdentity 2026-09-24 WHY:
 /// A Claude that starts in a pane and never receives a prompt reports a conversation id through its hooks but never writes a transcript, and before the transcript guard such an id replaced the pane's real conversation (session G3aa6 on 2026-09-21). Resuming it fails with "No conversation found", so a stored id with no transcript on disk resumes the newest conversation this pane wrote instead; its next hook event stores the repaired id.
 /// CDXC:SessionIdentity 2026-11-09 WHY:
@@ -56,7 +70,10 @@ pub(super) fn written_claude_identity(
                 Some(record.agent_session_id.clone()),
                 record.agent_session_path.clone(),
             ),
-            None => (agent_session_id, agent_session_path),
+            None => (
+                set_aside_before.map(|cutoff| own_new_id(surface_id, cutoff)),
+                agent_session_path,
+            ),
         };
     };
     if written_transcript(agent_session_path.as_deref()).is_some() {
@@ -88,7 +105,7 @@ pub(super) fn written_claude_identity(
 mod tests {
     use serde_json::json;
 
-    use super::set_aside_seconds;
+    use super::{own_new_id, set_aside_seconds};
 
     #[test]
     fn both_ways_to_write_the_time_are_read() {
@@ -99,5 +116,14 @@ mod tests {
         );
         assert_eq!(set_aside_seconds(&json!("soon")), None);
         assert_eq!(set_aside_seconds(&json!(null)), None);
+    }
+
+    #[test]
+    fn a_new_start_has_one_id_per_chat_and_switch() {
+        let id = own_new_id("S1-P1-G1", 60.5);
+        assert!(uuid::Uuid::parse_str(&id).is_ok());
+        assert_eq!(id, own_new_id("S1-P1-G1", 60.5));
+        assert_ne!(id, own_new_id("S1-P1-G1", 61.5));
+        assert_ne!(id, own_new_id("S1-P1-G2", 60.5));
     }
 }
