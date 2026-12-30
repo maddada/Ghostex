@@ -59,6 +59,13 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn open_space_maker(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        // New Space again, while one is being made: what is typed and ticked stays.
+        if let Some(maker) = &self.native_sidebar.space_start.maker {
+            let input = maker.input.clone();
+            self.reclaim_gpui_root_for_native_chat_composer(window);
+            input.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
         let store = self.gx_store.core.presentation();
         let machine = store.machine(&MachineId::Local);
         let rows: Vec<MakerRow> = space_start_rows(store, &self.gx_store.sidebar_list.last_inputs)
@@ -134,7 +141,7 @@ impl GhostexGpuiApp {
         let look = maker.look;
         if self.gx_store_make_space(&name, look, &members, cx) {
             self.native_sidebar.space_start.maker = None;
-            answers::note_started_here();
+            answers::note_started_here(self.native_sidebar.space_start.projects);
             // The names beside the icons and the star follow that answer.
             self.gx_store_sidebar_state_changed(cx);
             cx.refresh_windows();
