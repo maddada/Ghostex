@@ -602,3 +602,31 @@ async fn the_word_for_one_delete_does_not_count_for_a_later_one() {
     assert_eq!(home.removal(&chat, UNDO_FOR_MS + 1), Step::Over);
     assert!(home.listed(&chat));
 }
+
+#[tokio::test]
+async fn threads_of_a_deleted_coordinator_stand_under_the_main_one_until_undo() {
+    let home = Home::new();
+    let [main, coordinator, thread] = home.open_chats(["Main", "Second", "Its thread"]);
+    home.leads(&main, &[]);
+    home.leads(&coordinator, &[&thread]);
+    let db = home.db();
+    let repository = DomainRepository::new(&db, &home.state.metadata.server_id);
+    crate::coordinators::main_coordinators(&db, &repository);
+    crate::server::left_workers_refresh::remember_places(&home.state, &repository);
+    let mut events = home.state.event_hub.subscribe();
+    let mut sent_under = || {
+        let mut last = Value::Null;
+        while let Ok(event) = events.try_recv() {
+            let session = &event["delta"]["session"];
+            if session["sessionId"] == thread {
+                last = session["coordinatorSessionId"].clone();
+            }
+        }
+        last
+    };
+
+    assert_eq!(home.delete(&coordinator).await, StatusCode::OK);
+    assert_eq!(sent_under(), json!(main));
+    assert_eq!(home.undo(&coordinator).await, StatusCode::OK);
+    assert_eq!(sent_under(), json!(coordinator));
+}
