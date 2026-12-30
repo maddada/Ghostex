@@ -335,7 +335,7 @@ pub fn terminal_notice_action_answer(
 /// Trust and Remember, every Sign in (and its Cancel), Reconnect, "Don't show again for this
 /// agent", Update Codex, and "Rewind last message" are deliberately click-only: a shortcut meant
 /// to accept one prompt must not also change what happens on every later one, start or stop a
-/// sign-in, update the Codex every chat runs, or rewind the conversation by accident.
+/// sign-in, update the Codex every chat runs, or rewind or compact the conversation by accident.
 pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -> bool {
     action.kind != "trustAndRemember"
         && !matches!(
@@ -349,6 +349,7 @@ pub fn terminal_notice_action_shortcut_eligible(action: &TerminalNoticeAction) -
                 | "neverShowIgnoredFlags"
                 | "updateCodexToStart"
                 | "rewindLastMessage"
+                | "compactFullChat"
         )
 }
 

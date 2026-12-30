@@ -39,6 +39,7 @@ pub fn handoff(
         slow: false,
         resend: false,
         unsend: None,
+        start_paused: false,
     };
     // The head phase writes the unsubmitted record a handoff parks from.
     start_or_wait(state, context, submission)

@@ -564,9 +564,13 @@ pub(super) fn project_rows(
         .collect()
 }
 
-/// Whether a row is one of this orchestrator's own threads (not a thread of one of its threads).
+/// Whether a row is one of this orchestrator's own threads (not a thread of one of its threads, nor
+/// one it only stands in for while the thread's own coordinator is closed: closing it or Sleep
+/// Inactive Threads leaves that one alone, CDXC:Coordinators 2026-12-30 DECISION in
+/// server/src/coordinators/left_workers.rs).
 fn is_thread_of(row: &ghostex_gx_protocol::PresentationSession, coordinator: &SessionKey) -> bool {
-    row.coordinator_session_id.as_deref() == Some(coordinator.session_id.as_str())
+    !row.coordinator_stands_in
+        && row.coordinator_session_id.as_deref() == Some(coordinator.session_id.as_str())
         && row.coordinator_project_id.as_deref() == Some(coordinator.project_id.as_str())
         && !(row.session_id == coordinator.session_id && row.project_id == coordinator.project_id)
 }
@@ -644,7 +648,8 @@ impl MachineBulkSummary {
                 row.coordinator_project_id.as_deref(),
                 row.coordinator_session_id.as_deref(),
             ) {
-                if cp != row.project_id.as_str() || cs != row.session_id.as_str() {
+                let own = !row.coordinator_stands_in; // `is_thread_of`
+                if own && (cp != row.project_id.as_str() || cs != row.session_id.as_str()) {
                     if let Some(&parent_idx) = key_to_idx.get(&(cp, cs)) {
                         if is_opener(sessions[parent_idx]) {
                             children[parent_idx].push(child_idx);
@@ -756,7 +761,8 @@ impl MachineBulkSummary {
                 row.coordinator_project_id.as_deref(),
                 row.coordinator_session_id.as_deref(),
             ) {
-                if cp != row.project_id.as_str() || cs != row.session_id.as_str() {
+                let own = !row.coordinator_stands_in; // `is_thread_of`
+                if own && (cp != row.project_id.as_str() || cs != row.session_id.as_str()) {
                     coordinators_with_inactive.insert(SessionKey {
                         machine: machine.clone(),
                         project_id: cp.to_string(),

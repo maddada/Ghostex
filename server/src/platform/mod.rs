@@ -1,3 +1,4 @@
+pub(crate) mod child_output;
 #[cfg(windows)]
 pub(crate) mod desktop_session;
 #[cfg(windows)]

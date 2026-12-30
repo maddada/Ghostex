@@ -30,8 +30,7 @@ pub(crate) async fn handle_restore_previous_session_http(
         let outcome = RestorePreviousSessionRequest::read(&params).and_then(|request| {
             let token = worker_state.auth_token.clone();
             let db_access = super::open_conversation_http::PooledRestoreDb {
-                paths: &worker_state.paths,
-                server_id: worker_state.metadata.server_id.as_str(),
+                state: &worker_state,
             };
             let closed = (request.project_id.clone(), request.session_id.clone());
             // Its threads stay with Ghostex AI's record, not with the chat that comes back.

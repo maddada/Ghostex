@@ -1019,14 +1019,14 @@ pub fn is_setting_status(message: &ChatMessage) -> bool {
 
 /// A row after a turn's reply that belongs between turns rather than in the turn's work: a
 /// compaction, a model or effort change, a finished secret request, a forked chat's "Forked from" line, a new worktree's
-/// "Worktree ready" line, what Autopilot did, or the line where an imported chat goes on in Ghostex.
+/// "Worktree ready" line, what Autopilot did, what a thread sent to the Inbox, or the line where an imported chat goes on in Ghostex.
 pub fn is_turn_seam(message: &ChatMessage) -> bool {
     is_compaction_record(message)
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
         || crate::transcript::secret_lines::is_secret_line(message)
-        || crate::transcript::published_pages::is_published_page_row(message)
+        || crate::transcript::step_lines::is_placed_row(message)
         || is_part_divider_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }

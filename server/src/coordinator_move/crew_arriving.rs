@@ -484,6 +484,8 @@ fn put_in(
         workers::is_at_work(db, &row.key)?;
     }
     records::name_worker(db, &coordinator, &its, &row.key)?;
+    // The brief it starts with here (joined_chat/role.rs `thread_brief`) holds today's rules.
+    coordinators::record_thread_rules(db, &row.key, &coordinator, true)?;
     if let Some(role) = &load.standing_role {
         crate::agents::standing_role::write_standing_role(db, &row.key, role, None)?;
     }

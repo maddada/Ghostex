@@ -894,9 +894,7 @@ pub fn resolve_role_query(
             return Ok(decorate_resolved_role(db, repository, server_id, rec));
         }
         let chief = crate::chief::read_record(db).ok_or_else(|| {
-            DomainStateError::not_found(
-                "Ghostex AI (Chief) has no active session on this computer.",
-            )
+            DomainStateError::not_found("Ghostex AI has no active session on this computer.")
         })?;
         let global_ref = create_global_session_ref(server_id, &chief.project_id, &chief.session_id);
         let session = repository.get_session(&chief.project_id, &chief.session_id)?;
@@ -1217,7 +1215,9 @@ pub(super) fn verify_local_target_ready(
             if crate::chief::read_record(db).is_some_and(|r| r.key() == *key)
                 || crate::gbots::chat_of(&session).is_some()
             {
-                return Err(forbidden("Use the separate Chief or GBot role."));
+                return Err(forbidden(
+                    "Use the separate Ghostex AI (chief) or GBot role.",
+                ));
             }
             if read_coordinator(db, &key.0, &key.1)?.is_none() {
                 return Err(DomainStateError::bad_request(
@@ -1229,7 +1229,7 @@ pub(super) fn verify_local_target_ready(
             let is_chief = crate::chief::read_record(db).is_some_and(|c| c.key() == *key);
             if !is_chief {
                 return Err(DomainStateError::bad_request(
-                    "Target session is not the pinned Ghostex AI (Chief) session.",
+                    "Target session is not the pinned Ghostex AI session.",
                 ));
             }
         }

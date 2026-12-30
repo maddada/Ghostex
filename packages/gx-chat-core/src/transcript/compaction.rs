@@ -174,6 +174,11 @@ fn words(reason: &str, setting: &str, by: Option<&str>) -> (String, String) {
             "Compacted automatically after a usage limit",
             "The chat was long and out of the cache, so carrying on this way costs less.".into(),
         ),
+        // The agent refused to go on (`server/src/accounts/refused_request.rs`): really full.
+        "fullChat" => (
+            "Compacted automatically because the chat was full",
+            "The agent couldn't take another message until then.".into(),
+        ),
         "autopilot" => (
             "Compacted automatically between checks",
             "Autopilot keeps its own chat short.".into(),

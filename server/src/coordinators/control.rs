@@ -50,6 +50,14 @@ pub(crate) struct Config {
     pub reminders: Option<bool>,
     pub reply_length_check: Option<bool>,
     pub block_subagents: Option<bool>,
+    /// Its workers may use Claude cloud subworkers without being told each time. Saved beside
+    /// `config`, never in it (`write_config`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_subworkers: Option<bool>,
+    /// Ghostex's own one-line updates in the coordinator's chat (step_lines.rs). Saved beside
+    /// `config`, never in it (`write_config`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step_lines: Option<bool>,
     /// Fresh-chat rollover, removed on 2026-12-24 (rollover.rs): read so an app that still sends it is not refused (`deny_unknown_fields`), never kept or used.
     #[serde(rename = "freshChatRollover", skip_serializing)]
     _fresh_chat_rollover: serde::de::IgnoredAny,
@@ -86,6 +94,9 @@ impl Config {
         if let Some(v) = self.reply_length_check {
             c.reply_length_check = v;
             c.has_explicit_reply_length = true
+        }
+        if let Some(v) = self.cloud_subworkers {
+            c.cloud_subworkers = v
         }
         if let Some(v) = self.block_subagents {
             c.block_subagents = v;
@@ -162,6 +173,13 @@ impl Draft {
         let mut d: Self = serde_json::from_value(v.clone())
             .map_err(|e| bad(format!("Invalid control panel edit: {e}")))?;
         d.config.validate()?;
+        // Left out, not null: a profile never holds them, and an older app doesn't know them.
+        if v["config"].get("stepLines").is_none() {
+            d.config.step_lines = now.config.step_lines;
+        }
+        if v["config"].get("cloudSubworkers").is_none() {
+            d.config.cloud_subworkers = now.config.cloud_subworkers;
+        }
         if let Some(rules) = d.standing_rules.take() {
             let now = now.standing_rules.as_ref().map_or(0, Vec::len);
             d.standing_rules = Some(super::standing_rules::validate_standing_rules(&rules, now)?);
@@ -207,8 +225,12 @@ pub fn apply_controls(
 }
 pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
     let row = read_metadata(db, &storage(k))?;
-    serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
-        .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))
+    let mut config: Config =
+        serde_json::from_value(row.get("config").cloned().unwrap_or(json!({})))
+            .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
+    config.cloud_subworkers = row["cloudSubworkers"].as_bool();
+    config.step_lines = row["stepLines"].as_bool().or(config.step_lines);
+    Ok(config)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -288,12 +310,28 @@ fn write_config(
     config: &Config,
     first_request: &str,
 ) -> Result<()> {
-    let payload = json!({
-        "config": config,
+    let mut payload = json!({
+        "config": without_newer_fields(config),
         "firstRequest": first_request,
         "nonce": uuid::Uuid::new_v4().to_string(),
     });
+    if let Some(on) = config.cloud_subworkers {
+        payload["cloudSubworkers"] = json!(on);
+    }
+    if let Some(on) = config.step_lines {
+        payload["stepLines"] = json!(on);
+    }
     write_metadata(db, &storage(k), &payload)
+}
+
+/// `config` as a Ghostex from before 15.1 can read it: `deny_unknown_fields` there refuses all of
+/// a `config` that holds one field it doesn't know, and with it the coordinator's panel and status.
+fn without_newer_fields(config: &Config) -> Config {
+    Config {
+        cloud_subworkers: None,
+        step_lines: None,
+        ..config.clone()
+    }
 }
 pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
     read_metadata(db, &storage(k))
@@ -695,6 +733,7 @@ pub(crate) fn handle(
                         work_items: custom.work_items,
                         inbox_and_pages: custom.inbox_and_pages,
                         owns_ticket: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
+                        tells: k.1.is_empty() || super::v2_rollout::is_coordinator_v2(db, &k),
                     },
                     "[Task]",
                 );
@@ -720,7 +759,7 @@ pub(crate) fn handle(
                 )?
                 .config;
                 c.profile = name.into();
-                profiles[name] = json!(c);
+                profiles[name] = json!(without_newer_fields(&c));
                 write_metadata(db, PROFILES, &profiles)?;
                 return Ok(json!({"profiles":profiles}));
             }
@@ -1113,4 +1152,68 @@ pub(crate) fn start_thread_computer(
     let rule = matching_case(&config, text(params, "rule"))?;
     let target = picked_computer(&config, rule, &machines, params)?;
     Ok(target.map(|target| (target.clone(), target["id"] == machines["host"])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fields of `Config` in 15.0.2, which refuses any other.
+    const KNOWN_IN_15_0: [&str; 14] = [
+        "profile",
+        "rules",
+        "fallback",
+        "mode",
+        "sections",
+        "extraRules",
+        "customPrompt",
+        "workerRules",
+        "workItems",
+        "inboxAndPages",
+        "autoHeal",
+        "reminders",
+        "replyLengthCheck",
+        "blockSubagents",
+    ];
+
+    #[test]
+    fn a_saved_panel_can_be_read_by_an_older_ghostex() {
+        let mut db = Connection::open_in_memory().expect("a database");
+        crate::storage::run_gxserver_migrations(&mut db).expect("its tables");
+        let k: SessionKey = ("P1".into(), "G1".into());
+        for choice in [Some(false), Some(true), None] {
+            let config = Config {
+                reminders: Some(false),
+                step_lines: choice,
+                cloud_subworkers: choice,
+                ..Config::default()
+            };
+            write_config(&db, &k, &config, "").expect("saved");
+            let row = read_metadata(&db, &storage(&k)).expect("the row");
+            for key in row["config"].as_object().expect("a config").keys() {
+                assert!(KNOWN_IN_15_0.contains(&key.as_str()), "15.0 refuses {key}");
+            }
+            let read = super::config(&db, &k).expect("read back");
+            assert_eq!((read.step_lines, read.reminders), (choice, Some(false)));
+            assert_eq!(read.cloud_subworkers, choice);
+        }
+    }
+
+    #[test]
+    fn a_profile_leaves_the_updates_as_they_are() {
+        let now = Draft {
+            config: Config {
+                step_lines: Some(false),
+                ..Config::default()
+            },
+            ..Draft::default()
+        };
+        let mut draft = json!(now);
+        let after = |draft: &Value| Draft::parse(draft, &now).expect("read").config.step_lines;
+        assert_eq!(after(&draft), Some(false));
+        draft["config"] = json!(without_newer_fields(&now.config));
+        assert_eq!(after(&draft), Some(false), "a profile does not hold it");
+        draft["config"]["stepLines"] = Value::Null;
+        assert_eq!(after(&draft), None, "back to the default");
+    }
 }

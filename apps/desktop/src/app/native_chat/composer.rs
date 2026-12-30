@@ -66,10 +66,12 @@ impl NativeChatView {
             return;
         }
         let requested = mode;
+        let stash = mode == "stash";
         let send_now = mode == "sendNow" || (mode == "send" && self.compact_prompt_open());
         let (mode, interrupt) = match mode {
             "sendNow" => ("send", false),
             "interrupt" => ("send", true),
+            "stash" => ("queue", false),
             mode => (mode, false),
         };
         // One line per send, always kept (send_watch.rs).
@@ -119,6 +121,9 @@ impl NativeChatView {
         if self.draft.trim().is_empty() && !pictures && !starting_coordinator {
             return;
         }
+        if stash && self.snapshot["queue"]["capabilities"]["canStash"] != true {
+            return;
+        }
         if mode != "send" && self.snapshot["queue"]["capabilities"]["canQueue"] != true {
             return;
         }
@@ -135,12 +140,13 @@ impl NativeChatView {
             self.ensure_input(window, cx);
             return;
         }
-        // Text that looks like a key waits for a second Send (secret_send_warning.rs).
-        if self.hold_secret_like_send(cx) {
+        // Text that looks like a key waits for a second Send (secret_send_warning.rs); Stash only
+        // saves the message paused locally and never sends it to the agent yet.
+        if !stash && self.hold_secret_like_send(cx) {
             return;
         }
         // Long chats whose prompt cache expired offer to compact first (compact_prompt.rs, Q4396).
-        if requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
+        if !stash && requested != "sendNow" && self.hold_compact_before_send(mode, interrupt, cx) {
             return;
         }
         let next_id = match crate::app::helpers::gpui_random_uuid_string() {
@@ -193,9 +199,12 @@ impl NativeChatView {
         let mut submission = json!({"type":mode,"text":outgoing_text,"interrupt":interrupt,
             "sendRequestId":send_request_id,"clearArm":true,
             "draftVersion":{"draftId":self.draft_id,"revision":revision}});
-        let unsend_ms = super::unsend::wait_ms();
+        if stash {
+            submission["paused"] = json!(true);
+        }
+        let unsend_ms = if stash { 0 } else { super::unsend::wait_ms() };
         submission["unsendMs"] = json!(unsend_ms);
-        // Whoever has Unsend on is asked about it once (native_sidebar/unsend_card.rs).
+        // Whoever has Unsend on is asked about it once, after a few of these (native_sidebar/unsend_card.rs).
         if unsend_ms > 0
             && !send_now
             && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
@@ -216,7 +225,7 @@ impl NativeChatView {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.emit(super::state::NativeChatEvent::DraftState(true));
-        if send_now || interrupt || self.snapshot["sendWillQueue"] != true {
+        if !stash && (send_now || interrupt || self.snapshot["sendWillQueue"] != true) {
             self.follow_tail_for_send(mode);
         }
         if let Some(target) = pending_target
@@ -315,7 +324,9 @@ impl NativeChatView {
         // A message left the chat box: an open secret card takes the keyboard back (secret_request.rs).
         self.return_keyboard_to_card(window, cx);
         // The sidebar's star request counts sent prompts (native_sidebar/github_star.rs).
-        crate::app::native_sidebar::github_star::note_prompt_sent();
+        if !stash {
+            crate::app::native_sidebar::github_star::note_prompt_sent();
+        }
         // The box is empty now: the view watches the message until the core has it.
         self.watch_send(send_request_id, submission, cx);
     }
@@ -656,6 +667,7 @@ impl NativeChatView {
         self.sync_composer_code(p, cx);
         let maximized = self.maximized_window.is_some();
         self.sync_composer_rows(p, window, cx);
+        self.settle_queue_rows(p, window, cx);
         let rows = self.composer_rows;
         let metrics = &*super::composer_animation::METRICS;
         let input = self.input.as_ref().unwrap().clone();
@@ -769,12 +781,8 @@ impl NativeChatView {
         }
         let has_error_banner = !maximized && !errors.is_empty();
         // A coordinator's dock (work_cards/), built after errors so it knows whether an error
-        // banner is shown above it: with a dock the status rides on its header bar
-        // (`work_dock_header`) and has no bar of its own.
-        //
-        // CDXC:Coordinators 2026-11-11 DECISION:
-        // User, picking on the chat box bars page: "A. The status joins the dock's quiet line",
-        // always on that bar while the chat has a dock; a chat with no dock keeps its own bar.
+        // banner is shown above it: with a dock the status is a plain line above it
+        // (`render_activity_line`, with the user's decision); a chat with no dock keeps its own bar.
         // A question takes the box's and the Inbox's place (below).
         let inbox_shown = !maximized
             && (approval_in_dock == "prompt" || self.snapshot["prompt"]["kind"] != "question");
@@ -798,7 +806,8 @@ impl NativeChatView {
         // extras/dock_stack.rs), the one bar above the box.
         let card_above_box = working_card.is_some();
         // The last transcript row's own gap is the space above the card (working_card.rs), when
-        // the working card is the top element in the stack.
+        // the working card is the top element in the stack. The activity line has no edge of its
+        // own, so it keeps the stack's space above it, or scrolled rows would touch its words.
         footer = footer.when(card_above_box && errors.is_empty(), |this| this.pt_0());
         // The working card joins the stack under the dock (below), so it can sit between the dock
         // and the box.
@@ -853,21 +862,16 @@ impl NativeChatView {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
-        // which sits above the working card, so the order over the box is: transcript, errors,
-        // dock, working card, interactive cards, then the box. With no dock (none, stepped aside
-        // for a long message, or the Work panel docked beside the chat) the working card stays
-        // below any errors.
-        //
-        // CDXC:Coordinators 2026-11-10 DECISION:
-        // User, of the "Worked for 34s · ... updated" bar above the dock: "please i beg you. move
-        // this bar which shows how long we worked for etc to be below the work items cards
-        // please". The gaps stay the stack's own.
+        // so the order over the box is: transcript, errors, the activity line, dock, interactive
+        // cards, then the box. With no dock the working card stands in its place.
         let dock_shown = dock.is_some();
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
+        let activity = dock_shown.then(|| self.render_activity_line(p, cx));
         footer = footer
             .children(self.card_run_around("chat-errors", errors, p, cx))
             .children(extension_slots)
+            .children(activity)
             .children(dock)
             .children(working_card.take());
         self.sync_files_links_menu(window, cx);
@@ -992,6 +996,7 @@ impl NativeChatView {
                     },
                 ))
                 .children(self.quote_drag_listeners(cx))
+                .children(self.queue_drag_listeners(cx))
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {

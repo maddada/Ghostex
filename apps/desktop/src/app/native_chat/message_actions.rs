@@ -383,28 +383,27 @@ impl NativeChatView {
         Some(line.into_any_element())
     }
 
-    /// What a prompt's ⋯ menu offers, the actions its row of buttons held: Copy, Save prompt (where
-    /// the host can stash), Rewind to here (where the agent's rewind can run now), and for a
-    /// message still waiting for the agent Edit, Unsend and Delete.
+    /// What a prompt's ⋯ menu offers: Copy, Copy reference / Reference in chat, Save as Boost
+    /// (while Boosts are on), Rewind to here (where the agent's rewind can run now), Fork from
+    /// here, and for a message still waiting for the agent Edit, Unsend and Delete.
     ///
-    /// CDXC:SavedPrompts 2026-09-06 DECISION:
-    /// User: add Save prompt between Copy and Rewind on user messages, using the input box's stack-push icon.
+    /// CDXC:Boosts 2026-12-30 DECISION:
+    /// User (Q3936, "Save as Boost"): replace "Save prompt" in a sent message's ⋯ menu with
+    /// "Save as Boost" (matching the selection bar and right-click menu; supersedes
+    /// CDXC:SavedPrompts 2026-09-06).
     ///
     /// Rewind is offered only when the host can reach `/api/rewindSessionChat`, the session runs an
     /// agent whose rewind Ghostex drives, and the composer could send right now, because the daemon
     /// types the rewind into that same pane. Which prompt is a rewind target at all is decided in
     /// the core (`canRewind`, packages/gx-chat-core/src/transcript/presentation.rs).
     pub(super) fn user_menu_rows(&self, message: &Value, id: &str, prompt: &str) -> Vec<Value> {
-        let saved = self.snapshot["savedPrompts"][id].as_str().unwrap_or("");
         // A rewind types into the session's own pane, so a child transcript never offers one
         // (React's subagent viewer mounted its list without `rewindToMessage` for the same reason).
         let rewindable = !self.in_subagent
             && message["canRewind"] == true
             && self.snapshot["rewindAvailable"] == true
             && self.snapshot["rewindEnabled"] == true;
-        // React passed `onSavePrompt` only when the host had a stash bridge, the same capability
-        // behind the composer's Stash control, so a host without one offers Copy alone.
-        let savable = self.snapshot["composerActions"]["stash"] == true;
+        let can_save_as_boost = self.boost_pill_shown() && !prompt.trim().is_empty();
         // A message gxserver still holds for the agent can be taken back the way a queued row can
         // (CDXC:SessionChat 2026-10-11 in server/src/session_chat_send_wake.rs).
         let waiting = &message["startupDelivery"];
@@ -463,16 +462,11 @@ impl NativeChatView {
                 }));
             }
         }
-        if savable {
+        if can_save_as_boost {
             rows.push(json!({
-                "label": match saved {
-                    "saved" => "Prompt saved",
-                    "saving" => "Saving prompt",
-                    "error" => "Could not save prompt. Click to retry.",
-                    _ => "Save prompt",
-                },
-                "iconPath": if saved == "saved" { "chat-actions/saved" } else { "chat-actions/savePrompt" },
-                "command":{"type":"savePrompt","messageId":id,"prompt":prompt},
+                "label": "Save as Boost",
+                "iconPath": "titlebar/sparkles.svg",
+                "command": {"type": "saveAsBoost", "text": prompt},
             }));
         }
         if rewindable {

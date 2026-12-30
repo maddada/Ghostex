@@ -759,14 +759,16 @@ skeleton below.
 Wrap a working example in `<gx-example screens="Working, Asked first,
 Archived">` (or give a spec section an `example`). The kit draws it on a
 card with a bar under it: the named screens, which open that state when
-pressed, and Restart. The example stays mounted while the reader picks;
-only Restart starts it over. In the page's script:
+pressed, and Restart. Each shows only once the page's script answers it
+(`onScreen`, `onRestart`). The example stays mounted while the reader picks;
+only Restart starts it over. A still drawing needs no `<gx-example>`: use a
+`canvas`, or put it on the page as it is. In the page's script:
 
 ```js
 ghostex.picks.get("archive");                  // the pick now: a value, a list for `multiple`, or null
 ghostex.picks.on("archive", (value) => draw()); // now and on every change, also when a saved draft comes back
 ghostex.example.onScreen((name) => open(name)); // a Screens button, or `ghostex visual check --screens`
-ghostex.example.onRestart(() => reset());       // the Restart button
+ghostex.example.onRestart(() => reset());       // puts the example back to its start; without it there is no Restart button
 ghostex.example.at("Asked first");             // tell the bar which screen the example is on
 ```
 
@@ -959,8 +961,8 @@ Ghostex injects the page's look, so a page that styles itself fights it:
     for an option's trade-offs and
     `<div class="gx-stats"><div class="gx-stat"><small>Time</small><b>28m</b></div></div>`
     for the numbers each option is judged by (one quiet line in an option).
-  - `<gx-example screens="A, B">` around a working example (see "A working
-    example" above).
+  - `<gx-example screens="A, B">` around a working example, not a still drawing (see
+    "A working example" above).
   - `<figure class="gx-figure">` with an `<img>` or a `.gx-frame`, and a
     `<figcaption>`.
   - `<gx-tabs>` with one child per tab: `<section data-tab="Before">…`. The
@@ -1282,9 +1284,9 @@ and `data-choice` (first bullet below), which gives it a Pick button:
   `"Other"` with that text, or adds a note to a pick) under every choice
   question, ends the page with
   an "Anything else?" box (the reader can type there and paste or attach images), and adds
-  the send bar: a row at the top of the page on a computer, flat on the bottom
-  edge on a phone (above the keyboard while the reader types). On a computer Submit floats at the
-  bottom, in line with the cards' right edge, and the page ends above it, so leave no space for them and put nothing fixed there. Nothing is preselected
+  the send bar: on a computer a row at the top that says how much is answered, and Send in the
+  page's bottom right corner; on a phone both flat on the bottom edge (above the keyboard while the
+  reader types). The page ends above them, so leave no space for them and put nothing fixed there. Nothing is preselected
   unless you mark it `recommended` or `picked` (the reader can also click a
   pick again to clear it), and a question left blank arrives as `"skipped"` (`null` in older
   Ghostex versions). Don't write your

@@ -102,6 +102,49 @@ pub(crate) fn remove(paths: &GxserverPaths, prompt_id: &str) {
     let _ = std::fs::remove_dir_all(folder(paths, prompt_id));
 }
 
+/// Copies a row's queued pictures out of `i/queued/<promptId>` into `i/returned/<promptId>` when the
+/// user presses Edit (Back to the chat box), so removing the queued row does not delete the files
+/// while the draft is back in the box.
+pub(crate) fn keep_for_edit(
+    paths: &GxserverPaths,
+    prompt_id: &str,
+    image_paths: &[String],
+) -> Result<Vec<String>, DomainStateError> {
+    if image_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let directory = paths
+        .app_data_dir
+        .join("i")
+        .join("returned")
+        .join(prompt_id);
+    let copy = || -> Result<Vec<String>, DomainStateError> {
+        std::fs::create_dir_all(&directory)
+            .map_err(|_| internal("Could not create the folder for the message's pictures."))?;
+        image_paths
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let source = Path::new(source);
+                if !source.is_file() {
+                    return Ok(source.to_string_lossy().to_string());
+                }
+                let name = source
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| format!("{}-image.png", index + 1));
+                let target = directory.join(name);
+                std::fs::copy(source, &target)
+                    .map_err(|_| internal("Could not keep a copy of the message's picture."))?;
+                Ok(target.to_string_lossy().to_string())
+            })
+            .collect()
+    };
+    copy().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&directory);
+    })
+}
+
 /// Starts the delivered row's grace hour: the marker file moves the folder's modified time to now.
 pub(crate) fn mark_delivered(paths: &GxserverPaths, prompt_id: &str) {
     let directory = folder(paths, prompt_id);

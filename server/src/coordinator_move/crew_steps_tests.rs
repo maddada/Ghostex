@@ -226,6 +226,7 @@ fn session(on: &Computer, key: &Key) -> Value {
 fn a_worker_follows_with_its_worktree_and_is_told() {
     let shop = Shop::new();
     let (old, new) = (&shop.old, &shop.new);
+    coordinators::mark_coordinator_v2(&old.db(), &shop.lead).expect("version");
     let lead = lead_goes(old, new, &shop.lead, &shop.worker);
     // Until it came nobody starts another in its place, and nobody takes its stop for an end.
     assert!(crew::waits_for_them(&new.db(), &lead)
@@ -269,6 +270,9 @@ fn a_worker_follows_with_its_worktree_and_is_told() {
         .expect("read")
         .is_empty());
     assert!(crew_arriving::is_linked(&new.db(), &here).expect("read"));
+    // Its brief names the command, so the end of its turn alone wakes nobody.
+    let tells = coordinators::TELL_COMMAND;
+    assert!(coordinators::thread_was_told(&new.db(), &here, tells));
 
     let told = new.queued(&here);
     assert!(

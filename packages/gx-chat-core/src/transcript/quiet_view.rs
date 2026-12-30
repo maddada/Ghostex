@@ -60,6 +60,17 @@ pub struct QuietViewDocument {
     /// The cards of the user's answers, each drawn shut as its own small line.
     #[serde(default, skip_serializing_if = "shared_is_empty")]
     pub answers: std::sync::Arc<Vec<QuietAnswers>>,
+    /// Where each day starts, in a coordinator's chat ([`day_headings`]).
+    #[serde(default, skip_serializing_if = "shared_is_empty")]
+    pub days: std::sync::Arc<Vec<QuietDay>>,
+}
+
+/// A day's heading, drawn above what `row` draws first (its line, when a line starts there).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuietDay {
+    pub row: usize,
+    pub text: String,
 }
 
 fn shared_is_empty<T>(list: &std::sync::Arc<Vec<T>>) -> bool {
@@ -309,6 +320,10 @@ pub struct QuietStretch {
     /// has no arrow and stays shut whatever was pressed before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
+    /// The line isn't drawn while it is shut: it holds older compactions and nothing else, and only
+    /// the newest one stands in the chat ([`is_compaction`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// The parts of the last row that stay in view after the line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<QuietTail>,
@@ -740,11 +755,9 @@ pub struct KeptQuiet {
     items: std::sync::Arc<crate::transcript::items::TranscriptItems>,
     inputs: Inputs,
     utc_offset_minutes: i32,
+    clock_format: crate::state::ClockFormat,
     local_day: i64,
-    lines: (
-        std::sync::Arc<Vec<QuietStretch>>,
-        std::sync::Arc<Vec<QuietAnswers>>,
-    ),
+    lines: QuietViewDocument,
 }
 
 /// [`document`], reusing the lines `kept` holds while the rows and everything else they read are
@@ -768,7 +781,7 @@ pub fn document_kept(
 ) -> Option<QuietViewDocument> {
     state.transcript_view.quiet_view_settings?;
     let agents_until = agents_until(state, summary_until);
-    let (stretches, answers) = if state.transcript_view.quiet_view_on || agents_until.is_some() {
+    let lines = if state.transcript_view.quiet_view_on || agents_until.is_some() {
         let items = crate::transcript::rows::rows_shared(state, context);
         let inputs = Inputs::of(state, approvals, turn_lines(work_cards), agents_until);
         let local_day = crate::transcript::message_time::civil(
@@ -780,16 +793,27 @@ pub fn document_kept(
             std::sync::Arc::ptr_eq(&kept.items, &items)
                 && kept.inputs == inputs
                 && kept.utc_offset_minutes == context.utc_offset_minutes
+                && kept.clock_format == context.clock_format
                 && kept.local_day == local_day
         }) {
             Some(kept) => kept.lines.clone(),
             None => {
                 let (stretches, answers) = stretches(items.iter(), &inputs, context);
-                let lines = (std::sync::Arc::new(stretches), std::sync::Arc::new(answers));
+                let days = if inputs.coordinator && inputs.agents_until.is_none() {
+                    day_headings(items.iter(), &stretches, context)
+                } else {
+                    Vec::new()
+                };
+                let lines = QuietViewDocument {
+                    stretches: std::sync::Arc::new(stretches),
+                    answers: std::sync::Arc::new(answers),
+                    days: std::sync::Arc::new(days),
+                };
                 *kept = Some(KeptQuiet {
                     items,
                     inputs,
                     utc_offset_minutes: context.utc_offset_minutes,
+                    clock_format: context.clock_format,
                     local_day,
                     lines: lines.clone(),
                 });
@@ -800,7 +824,65 @@ pub fn document_kept(
         *kept = None;
         Default::default()
     };
-    Some(QuietViewDocument { stretches, answers })
+    Some(lines)
+}
+
+/// When what `item` draws first happened.
+fn starts_at(item: &TranscriptItem) -> Option<i64> {
+    match item {
+        TranscriptItem::Message { message } => message["timestamp"].as_i64(),
+        TranscriptItem::CompletedWork { tally, .. } | TranscriptItem::GroupedWork { tally, .. } => {
+            tally.started_ms.or(tally.ended_ms)
+        }
+        TranscriptItem::Unknown(_) => None,
+    }
+}
+
+fn holds_only_a_compaction(item: &TranscriptItem) -> bool {
+    matches!(item, TranscriptItem::Message { message } if is_compaction(message))
+}
+
+/// The headings of the days a coordinator's chat went through.
+///
+/// CDXC:Coordinators 2026-12-30 DECISION:
+/// User, picking `dates: days` for what threads deliver to the Inbox: a heading for each day, and each delivery then says only its time ("yesterday at 9:12 AM" on every card of a day reads as noise). Coordinators' chats alone, which run for days and are read as a log; every other chat keeps the day in its times.
+fn day_headings<'a>(
+    items: impl Iterator<Item = &'a TranscriptItem>,
+    lines: &[QuietStretch],
+    context: &ChatContext,
+) -> Vec<QuietDay> {
+    let mut lines = lines
+        .iter()
+        .filter(|line| line.after.is_none() && line.end > line.start)
+        .peekable();
+    let items: Vec<&TranscriptItem> = items.collect();
+    let mut days: Vec<QuietDay> = Vec::new();
+    let mut last = i64::MIN;
+    for (row, item) in items.iter().enumerate() {
+        while lines.next_if(|line| line.end <= row).is_some() {}
+        let line = lines.peek().filter(|line| line.start <= row);
+        if line.is_some_and(|line| line.start < row || line.hidden) {
+            continue;
+        }
+        // An older compaction folds into the line after it, which doesn't say so: one from the
+        // evening before must not date the morning's work.
+        let shown = line
+            .and_then(|line| items.get(row..line.end))
+            .and_then(|held| held.iter().find(|item| !holds_only_a_compaction(item)))
+            .unwrap_or(item);
+        let Some(at) = starts_at(shown) else {
+            continue;
+        };
+        let at = crate::transcript::message_time::civil(at, context.utc_offset_minutes);
+        if at.local_day > last {
+            last = at.local_day;
+            days.push(QuietDay {
+                row,
+                text: crate::transcript::message_time::day_heading(at, context),
+            });
+        }
+    }
+    days
 }
 
 /// What the lines are built from besides the rows.
@@ -823,8 +905,8 @@ struct Inputs {
     quiet_style: bool,
     /// The rows an open relayed approval sits under (`relayedApprovals` `anchorId`).
     approvals: BTreeSet<String>,
-    /// The work item lines under replies: (reply id, card key).
-    cards: Vec<(String, String)>,
+    /// The work item lines under replies.
+    cards: Vec<TurnCard>,
     /// The Summary view of a chat whose computer sends no settings ([`agents_until`]): only the lines before
     /// this row that hold messages to or from other agents are drawn, and no answers line.
     agents_until: Option<usize>,
@@ -834,7 +916,7 @@ impl Inputs {
     fn of(
         state: &ChatState,
         approvals: &Value,
-        cards: Vec<(String, String)>,
+        cards: Vec<TurnCard>,
         agents_until: Option<usize>,
     ) -> Self {
         Self {
@@ -882,17 +964,30 @@ pub(crate) fn open_approval_anchors(approvals: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-fn turn_lines(work_cards: &Value) -> Vec<(String, String)> {
+/// A work item line under a reply: the reply's id, the line's key, how many items it names and how
+/// many of them the turn finished.
+#[derive(Clone, Debug, PartialEq)]
+struct TurnCard {
+    anchor: String,
+    key: String,
+    items: usize,
+    finished: usize,
+}
+
+fn turn_lines(work_cards: &Value) -> Vec<TurnCard> {
     work_cards
         .as_array()
         .into_iter()
         .flatten()
         .filter(|card| card["kind"] == "turnLine")
         .filter_map(|card| {
-            Some((
-                card["anchorId"].as_str()?.to_string(),
-                card["key"].as_str()?.to_string(),
-            ))
+            let count = |field: &str| card[field].as_u64().map(|count| count as usize);
+            Some(TurnCard {
+                anchor: card["anchorId"].as_str()?.to_string(),
+                key: card["key"].as_str()?.to_string(),
+                items: count("items").unwrap_or(1),
+                finished: count("finishedItems").unwrap_or(0),
+            })
         })
         .collect()
 }
@@ -940,12 +1035,22 @@ fn is_quiet_ack_text(text: &str) -> bool {
     matches!(trimmed.as_str(), "ok" | "okay" | "noted" | "got it")
 }
 
+/// Whether `row`, the agent's, holds nothing but such an acknowledgement.
+fn is_bare_ack(row: &Value) -> bool {
+    row["text"].as_str().is_some_and(is_quiet_ack_text)
+        && !has(row, "images")
+        && !has(row, "questions")
+        && !asks_or_pages(row)
+}
+
 /// Whom the agent's next words answer, as the rows are walked: the user, or only an internal wake
 /// (a thread's report).
 ///
 /// CDXC:SessionChat 2026-12-29 WHY: the newest user row alone decided this, so a report delivered while the agent worked on the user's own message took that turn over: on Coordinator v2 the answer then folded as narration of the report (SAF-4), and the user saw "3 reports" under their message and no reply. The user's message is owed a reply until a turn ends with one in view, whatever arrives meanwhile (a real reply is never hidden, the 2026-11-18 decision in `session/appended_notes.rs`); what answers a report alone folds as before.
 #[derive(Default)]
 struct Answering {
+    /// The compaction that stays in view; the ones before it fold.
+    newest_compaction: Option<String>,
     /// The newest user row is an internal wake.
     wake: bool,
     /// The user's newest message has no reply yet.
@@ -953,6 +1058,10 @@ struct Answering {
 }
 
 impl Answering {
+    fn older_compaction(&self, message: &Value) -> bool {
+        is_compaction(message) && self.newest_compaction.as_deref() != message["id"].as_str()
+    }
+
     /// Takes in a row that is not the agent's: a message, or a marker.
     fn message(&mut self, row: &Value, inputs: &Inputs) {
         if !inputs.coordinator {
@@ -973,7 +1082,9 @@ impl Answering {
     }
 
     /// Takes in a finished turn's end. Words the agent worked on after are not its reply: a report
-    /// cut the turn there, and the reply is still to come.
+    /// cut the turn there, and the reply is still to come. Neither is a bare "ok": Ghostex sends a
+    /// coordinator back that left the user with one (server `coordinators/stop_guard.rs`), and what
+    /// it says then is the reply.
     fn turn_ended(&mut self, replied: bool, worked_on: bool) {
         self.owed &= !replied || worked_on;
     }
@@ -999,6 +1110,13 @@ fn awaits_a_reply(row: &Value) -> bool {
 /// questions, pages, images, plans, or failed sends.
 fn is_quiet_coordinator_ack(row: &Value, inputs: &Inputs, after_internal_wake: bool) -> bool {
     if !inputs.coordinator || !after_internal_wake || row["role"] != "assistant" {
+        return false;
+    }
+    // Ghostex's own update for the user, not the agent's words about the report above it.
+    if row["id"]
+        .as_str()
+        .is_some_and(super::step_lines::is_step_line_id)
+    {
         return false;
     }
     let waits = waits_on_approval(row)
@@ -1179,9 +1297,19 @@ struct Counts {
     previous_turn: Option<&'static str>,
     first_at: Option<i64>,
     last_at: Option<i64>,
+    /// The work items its cards name, and how many of them were finished.
+    items: usize,
+    finished: usize,
+    /// The older compactions it holds, which it names only when it holds nothing else.
+    compactions: usize,
 }
 
 impl Counts {
+    fn cards(&mut self, card: &TurnCard) {
+        self.items += card.items;
+        self.finished += card.finished;
+    }
+
     fn row(&mut self, row: &Value) {
         if is_report(row) {
             self.reports += 1;
@@ -1257,7 +1385,9 @@ impl Counts {
             }
             answering.message(row, inputs);
             self.sent += sent_count(list(row, "sentMessages"));
-            if reads(row, inputs) {
+            if answering.older_compaction(row) {
+                self.compactions += 1;
+            } else if reads(row, inputs) {
                 if let Some(id) = row["id"].as_str() {
                     kept.push(id.to_string());
                 }
@@ -1269,7 +1399,7 @@ impl Counts {
             self.sent += sent_count(list(reply, "sentMessages"));
         }
         let reply_visible = reply.is_some_and(|row| !answering.folds(row, inputs));
-        answering.turn_ended(reply.is_some(), worked_on);
+        answering.turn_ended(reply.is_some_and(|row| !is_bare_ack(row)), worked_on);
         let tail = QuietTurnTail {
             turn,
             artifacts: kept,
@@ -1305,6 +1435,38 @@ enum Place {
     Ends(Vec<QuietTurnTail>),
 }
 
+/// Whether a row only says the chat was compacted. One the user can still undo, or whose change
+/// failed, says more.
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, of a coordinator's chat that showed nothing but "Compacted" cards, picking `latest`: only the newest compaction stands in the chat. The ones before it fold into the line of the work around them, where opening the line shows them.
+fn is_compaction(message: &Value) -> bool {
+    let suppressed = &message["suppressed"];
+    suppressed["subject"] == "compaction"
+        && !suppressed["compaction"]["undo"].is_object()
+        && suppressed["compaction"]["failed"] != true
+}
+
+/// The id of the chat's newest compaction, between two turns or inside one. Also one that says more
+/// ([`is_compaction`]): turning automatic compaction off on it must not bring the one before it back.
+fn newest_compaction(items: &[&TranscriptItem]) -> Option<String> {
+    let last = |rows: &[crate::document::ProjectedMessage]| {
+        let row = rows
+            .iter()
+            .rev()
+            .find(|row| row["suppressed"]["subject"] == "compaction")?;
+        row["id"].as_str().map(str::to_string)
+    };
+    items.iter().rev().find_map(|item| match item {
+        TranscriptItem::Message { message } => last(std::slice::from_ref(message)),
+        TranscriptItem::CompletedWork { artifacts, .. } => last(artifacts),
+        TranscriptItem::GroupedWork { turns, .. } => {
+            turns.iter().rev().find_map(|turn| last(&turn.artifacts))
+        }
+        TranscriptItem::Unknown(_) => None,
+    })
+}
+
 fn place(
     item: &TranscriptItem,
     counts: &mut Counts,
@@ -1314,6 +1476,10 @@ fn place(
     match item {
         TranscriptItem::Message { message } => {
             answering.message(message, inputs);
+            if answering.older_compaction(message) {
+                counts.compactions += 1;
+                return Place::Folds;
+            }
             if answering.folds(message, inputs) {
                 counts.row(message);
                 return Place::Folds;
@@ -1431,11 +1597,11 @@ fn stretches<'a>(
     let mut replies: Vec<(String, usize)> = Vec::new();
     let mut length = 0usize;
     let mut turn_rows: Vec<TurnRow> = Vec::new();
-    let mut all_items: Vec<&'a TranscriptItem> = Vec::new();
     let mut answering = Answering::default();
-    for (at, item) in items.enumerate() {
+    let all_items: Vec<&'a TranscriptItem> = items.collect();
+    answering.newest_compaction = newest_compaction(&all_items);
+    for (at, item) in all_items.iter().copied().enumerate() {
         length = at + 1;
-        all_items.push(item);
         turn_rows.extend(TurnRow::of(at, item, inputs.worker));
         for id in reply_ids(item) {
             replies.push((id, at));
@@ -1485,27 +1651,42 @@ fn stretches<'a>(
         answers.clear();
         trailing = None;
     }
-    // The work item lines under a reply join the line right after it, or make one of their own.
-    for (anchor, card) in &inputs.cards {
-        let Some((_, row)) = replies.iter().rev().find(|(id, _)| id == anchor) else {
+    // The work item lines under a reply join the line of the work that led to it, else the line
+    // right after it, or make one of their own.
+    //
+    // CDXC:SessionChat 2026-12-30 DECISION:
+    // User, picking `merge-items`: "Work item finished" and "2 items updated" said nothing by themselves under a reply, so the line above it says them with the rest of the work ("27 reports · 1 item finished"), in every chat that folds its work, on the desktop and the phone.
+    for card in &inputs.cards {
+        let Some((_, row)) = replies.iter().rev().find(|(id, _)| *id == card.anchor) else {
             continue;
         };
-        let after = row + 1;
-        match built
-            .iter_mut()
-            .find(|(line, _)| line.start == after && line.after.is_none() && line.end > line.start)
-        {
-            Some((line, _)) => line.cards.push(card.clone()),
-            None => match built.iter_mut().find(|(line, _)| line.after == Some(*row)) {
-                Some((line, _)) => line.cards.push(card.clone()),
-                None => {
-                    let mut line = stretch(format!("quiet-cards:{anchor}"), after, after, None);
-                    line.after = Some(*row);
-                    line.cards.push(card.clone());
-                    built.push((line, Counts::default()));
-                }
-            },
-        }
+        let (row, after) = (*row, row + 1);
+        let holds = |line: &QuietStretch| line.after.is_none() && line.end > line.start;
+        let joined = built
+            .iter()
+            .position(|(line, _)| {
+                // A reply with rows of its turn folded into its line ends that line itself.
+                holds(line)
+                    && match &line.tail {
+                        Some(tail) => tail.row == row,
+                        None => (line.start..=line.end).contains(&row),
+                    }
+            })
+            .or_else(|| {
+                built
+                    .iter()
+                    .position(|(line, _)| holds(line) && line.start == after)
+            })
+            .or_else(|| built.iter().position(|(line, _)| line.after == Some(row)));
+        let joined = joined.unwrap_or_else(|| {
+            let mut line = stretch(format!("quiet-cards:{}", card.anchor), after, after, None);
+            line.after = Some(row);
+            built.push((line, Counts::default()));
+            built.len() - 1
+        });
+        let (line, counts) = &mut built[joined];
+        line.cards.push(card.key.clone());
+        counts.cards(card);
     }
     built.sort_by_key(|(line, _)| (line.start, line.after.is_none()));
     // The stretch of the running turn, which Expand the last turn shows open.
@@ -1641,6 +1822,16 @@ pub fn keep_rows_from(document: &mut Value, first: usize) -> usize {
             shift(turn, "row");
         }
     }
+    if let Some(days) = document
+        .get_mut("quietView")
+        .and_then(|quiet| quiet.get_mut("days"))
+        .and_then(Value::as_array_mut)
+    {
+        days.retain(|day| number(day, "row") >= Some(from));
+        for day in days {
+            shift(day, "row");
+        }
+    }
     from
 }
 
@@ -1696,8 +1887,22 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     if !counts.files.is_empty() {
         parts.push(plural(counts.files.len(), "file edited", "files edited"));
     }
-    if !line.cards.is_empty() {
-        parts.push(plural(line.cards.len(), "item updated", "items updated"));
+    if counts.finished > 0 {
+        parts.push(plural(counts.finished, "item finished", "items finished"));
+    }
+    if counts.items > counts.finished {
+        let updated = counts.items - counts.finished;
+        parts.push(plural(updated, "item updated", "items updated"));
+    }
+    // Compactions alone, between two things the user reads.
+    if parts.is_empty() && counts.worked.is_none() && !line.running && counts.compactions > 0 {
+        line.text = match counts.compactions {
+            1 => "Compacted".to_string(),
+            many => format!("Compacted {many} times"),
+        };
+        line.open_text = line.text.clone();
+        line.hidden = line.tail.is_none();
+        return;
     }
     let joined = parts.join(" \u{b7} ");
     line.open_text = if line.running {
