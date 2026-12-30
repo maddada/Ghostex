@@ -273,8 +273,11 @@ pub(crate) fn resume(state: Arc<AppState>) {
                 if let Some(deliveries) = record["answerDeliveries"].as_object() {
                     let chat = chat_of(&record);
                     for (key, job) in deliveries {
-                        let sent_at = job["sentAtMs"].as_i64().unwrap_or_default();
-                        jobs.push((sent_at, (id.to_string(), key.to_string()), chat.clone()));
+                        let Ok(job) = serde_json::from_value::<Delivery>(job.clone()) else {
+                            continue;
+                        };
+                        let chat = holds_the_line(key, &job).then(|| chat.clone());
+                        jobs.push((job.sent_at_ms, (id.to_string(), key.to_string()), chat));
                     }
                 }
             }
@@ -283,10 +286,12 @@ pub(crate) fn resume(state: Arc<AppState>) {
         .await
         .unwrap_or_default();
         // The first sent first, each in line with its worker before the next one looks.
-        let mut jobs: Vec<(i64, (String, String), String)> = jobs;
+        let mut jobs: Vec<(i64, (String, String), Option<String>)> = jobs;
         jobs.sort();
         for (sent_at, me, chat) in jobs {
-            take_place(&me, chat, sent_at);
+            if let Some(chat) = chat {
+                take_place(&me, chat, sent_at);
+            }
             start(state.clone(), me.0, me.1);
         }
     });
@@ -371,9 +376,9 @@ async fn run(state: Arc<AppState>, guard: Active) {
         note_try(&guard.0, false);
         let earlier = earlier_sends(&record, &guard.0, job.sent_at_ms, &line().lock().unwrap());
         if earlier.iter().any(holds_up) {
-            while earlier.iter().any(holds_up) {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
+            // Looked up anew each time: "Try again" gives a failed job a later place under the same
+            // id, and with an old list the two would wait for each other.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             continue;
         }
         note_try(&guard.0, true);
@@ -1213,6 +1218,22 @@ mod order_tests {
         record["answerDeliveries"] = json!({"card-a": sent(1), "card-b": sent(1)});
         assert_eq!(waits_for(&record, "card-b", 1, &line), ["card-a"]);
         assert!(waits_for(&record, "card-a", 1, &line).is_empty());
+    }
+
+    /// "Try again" on the first while the second waits for it: the second goes, then the first.
+    #[test]
+    fn a_failed_send_that_is_tried_again_goes_behind_the_ones_that_waited_for_it() {
+        let mut record = json!({
+            "sessionRef": "S:P:G",
+            "answerDeliveries": {"card-a": sent(1), "card-b": sent(2)},
+        });
+        let line = Line::new();
+        assert_eq!(waits_for(&record, "card-b", 2, &line), ["card-a"]);
+        record["answerDeliveries"]["card-a"] = json!(sent(3));
+        assert!(waits_for(&record, "card-b", 2, &line).is_empty());
+        assert_eq!(waits_for(&record, "card-a", 3, &line), ["card-b"]);
+        record["answerDeliveries"] = json!({"card-a": sent(3)});
+        assert!(waits_for(&record, "card-a", 3, &line).is_empty());
     }
 
     #[test]
