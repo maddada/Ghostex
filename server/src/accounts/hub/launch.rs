@@ -37,10 +37,12 @@ pub(crate) fn profiles_root(home: &Path, provider: Provider) -> PathBuf {
     home.join(match provider {
         Provider::Claude => ".claude-profiles",
         Provider::Codex => ".codex-profiles",
+        // No hub pools Grok accounts (`apply` refuses them).
+        Provider::Grok => ".grok-profiles",
     })
 }
 
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -263,7 +265,7 @@ fn remove_link_only(path: &Path) -> io::Result<()> {
 /// Creates a real link (`symlink` on Unix; directory symlink with NTFS junction fallback for
 /// directories on Windows, strict file symlink for files so `history.jsonl` is never silently
 /// copied and forked).
-fn create_strict_link(target: &Path, link: &Path, is_dir: bool) -> io::Result<()> {
+pub(crate) fn create_strict_link(target: &Path, link: &Path, is_dir: bool) -> io::Result<()> {
     if is_dir {
         fsx::create_dir_link(target, link).map(|_| ())
     } else {
@@ -1042,6 +1044,7 @@ fn in_profile(provider: Provider, dir: &Path, base: &str) -> String {
     let variable = match provider {
         Provider::Claude => "CLAUDE_CONFIG_DIR",
         Provider::Codex => "CODEX_HOME",
+        Provider::Grok => "GROK_HOME",
     };
     let dir = dir.to_string_lossy();
     if cfg!(windows) {
@@ -1107,6 +1110,7 @@ pub(crate) fn apply(
                 .as_deref(),
         ),
         Provider::Codex => prepare_codex(&dir, &hub.url, &key),
+        Provider::Grok => return Err(DomainStateError::bad_request("A hub can't run Grok Build.")),
     }
     .map_err(io)?;
     // Ghostex's hooks in the new folder only while Use agent hooks is on: Claude and Codex are

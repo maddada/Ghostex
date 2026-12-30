@@ -196,7 +196,8 @@ fn sign_in_agent_in(
         // A Native chat in Antigravity's private profile signs in on its own Settings row.
         "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
-        "grok" => return Some("grok"),
+        // Signed in from its own card unless the chat runs on an account of Settings > Accounts.
+        "grok" => crate::accounts::model::Provider::Grok,
         "claude" => crate::accounts::model::Provider::Claude,
         "codex" => crate::accounts::model::Provider::Codex,
         _ => return None,
@@ -218,6 +219,7 @@ fn sign_in_agent_in(
     Some(match provider {
         crate::accounts::model::Provider::Claude => "claude",
         crate::accounts::model::Provider::Codex => "codex",
+        crate::accounts::model::Provider::Grok => "grok",
     })
 }
 

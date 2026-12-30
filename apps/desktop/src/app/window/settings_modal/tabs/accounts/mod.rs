@@ -359,7 +359,7 @@ impl AccountsTab {
             .request()
             .initial_accounts_provider
             .as_deref()
-            .and_then(|provider| data::PROVIDERS.into_iter().find(|known| *known == provider))
+            .and_then(data::chat_provider)
         {
             page.view = AccountsView::Rules;
             page.rules_provider = provider;
@@ -634,9 +634,8 @@ impl AccountsTab {
                         .next_back()
                         .cloned();
                     if let Some(job) = &page.pending_job
-                        && let Some(provider) = data::PROVIDERS
-                            .into_iter()
-                            .find(|provider| job["provider"] == *provider)
+                        && let Some(provider) =
+                            job["provider"].as_str().and_then(data::chat_provider)
                         && let Some(id) = job["id"].as_str()
                         && !page.completed_jobs.contains(id)
                     {
@@ -936,7 +935,7 @@ impl AccountsTab {
             return;
         }
         let mut notices = Vec::new();
-        for provider in data::PROVIDERS {
+        for provider in data::CHAT_PROVIDERS {
             if self.helper_setup_needed(provider, cx).is_some() {
                 notices.push(Notice::Setup(provider));
             }
@@ -1190,7 +1189,7 @@ impl Render for AccountsTab {
                 && data.as_ref().is_some_and(|data| {
                     providers
                         .iter()
-                        .chain(data::USAGE_PROVIDERS.iter())
+                        .chain(data.usage_providers())
                         .all(|provider| data.listed(provider).is_empty())
                         && data.hubs().is_none_or(|hubs| hubs.is_empty())
                 });

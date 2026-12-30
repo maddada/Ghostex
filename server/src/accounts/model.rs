@@ -5,18 +5,34 @@ use std::collections::BTreeMap;
 pub(crate) enum Provider {
     Claude,
     Codex,
+    /// Grok Build (grok_homes.rs). Its accounts are chosen and switched like the others', but the
+    /// automatic pass (recovery.rs) leaves its chats alone: `launch::provider` does not name it.
+    /// Kept in a stored record of its own (store.rs), which an older Ghostex never reads.
+    Grok,
 }
 impl Provider {
+    pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Grok];
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
+        }
+    }
+    /// The agent's name in messages.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Grok => "Grok",
         }
     }
     pub(crate) fn helper(self) -> &'static str {
         match self {
             Self::Claude => "cswap",
             Self::Codex => "xswap",
+            // Grok Build itself: an account is a folder it is started in.
+            Self::Grok => "grok",
         }
     }
     /// CDXC:AgentProviders 2026-09-18 DECISION:
@@ -39,12 +55,15 @@ impl Provider {
             Self::Codex => {
                 "cargo install --git https://github.com/maddada/codex-swap --locked".to_string()
             }
+            // Installed like any agent, in Settings > Agents.
+            Self::Grok => String::new(),
         }
     }
     pub(crate) fn login_command(self) -> &'static str {
         match self {
             Self::Claude => "ghostex account-login claude",
             Self::Codex => "xswap add --login --share-history",
+            Self::Grok => "ghostex account-login grok",
         }
     }
 }
@@ -248,6 +267,26 @@ pub(crate) struct Registry {
     /// ignores it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits_order: Vec<String>,
+    /// What a Grok chat does at its plan's limit when another Grok account has room (grok_limit.rs).
+    #[serde(default, skip_serializing_if = "GrokAtLimit::is_default")]
+    pub grok_at_limit: GrokAtLimit,
+}
+/// CDXC:AgentProviders 2026-12-30 DECISION:
+/// At its limit a Grok chat waits for the reset (`grok_limit::OFFERED`); anything more is the
+/// user's decision.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum GrokAtLimit {
+    /// The chat waits for the reset, as it does with one account.
+    #[default]
+    Wait,
+    /// The limit card offers the account with the most room.
+    Ask,
+}
+impl GrokAtLimit {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "rule")]

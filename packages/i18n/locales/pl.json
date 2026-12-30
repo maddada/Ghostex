@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Zawsze zaczynaj tu nowe czaty Grok Build",
+ "1 Grok Build account pinned for this workspace": "1 konto Grok Build przypięte do tego obszaru roboczego",
+ "Grok Build accounts": "Konta Grok Build",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Wybierz jedno lub więcej kont Grok Build dla projektów tego obszaru roboczego. Nie zaznaczaj żadnego, aby stosować Ustawienia > Konta. Sesje z telefonu i zdalne automatycznie stosują ten wybór.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "„Pytaj mnie” pokazuje w czacie kartę z kontami, które mają jeszcze zapas. „Czekaj na reset” wznawia na tym samym koncie.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "Grok Build jest zalogowany na tym komputerze na jedno konto. Zaloguj się tutaj na inne: każdy czat działa wtedy na wybranym koncie, a oba pokazują swoje użycie.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "To konto, na które Grok Build jest zalogowany na tym komputerze. Ghostex pokazuje jego użycie na pasku bocznym i tutaj. Po jego dodaniu „Dodaj konto” dodaje kolejne.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Widok Grok Bot: strona, na której się otwiera. Jego logowania są w Ustawienia > Konta.",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Logowania Grok Bot, między którymi przełącza pasek nad stroną Grok Bot, każde z własną sesją. Tutaj je dodasz, zmienisz ich nazwę i usuniesz; usunięcie wylogowuje. Widoczne na tym komputerze, gdy rozszerzenie Grok Bot Embed jest włączone.",
  "Grok Bot page": "Strona Grok Bot",

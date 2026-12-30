@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Sempre iniciar aqui os novos chats do Grok Build",
+ "1 Grok Build account pinned for this workspace": "1 conta do Grok Build fixada neste workspace",
+ "Grok Build accounts": "Contas do Grok Build",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Escolha uma ou mais contas do Grok Build para os projetos deste workspace. Não selecione nenhuma para seguir Configurações > Contas. As sessões do celular e remotas seguem esta escolha automaticamente.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "\"Me perguntar\" mostra no chat um cartão com as contas que ainda têm margem. \"Esperar a redefinição\" retoma na mesma conta.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "O Grok Build está conectado a uma conta neste computador. Entre com outra aqui: cada chat passa a usar a conta que você escolher, e as duas mostram seu uso.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "Esta é a conta à qual o Grok Build está conectado neste computador. O Ghostex mostra o uso dela na barra lateral e aqui. Depois de adicioná-la, \"Adicionar conta\" adiciona outras.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "A visualização do Grok Bot: a página em que ela abre. Os logins ficam em Configurações > Contas.",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Os logins do Grok Bot entre os quais a barra acima da página do Grok Bot alterna, cada um com a própria sessão. Adicione, renomeie e remova logins aqui; remover um o desconecta. Mostrado neste computador enquanto a extensão Grok Bot Embed está ativada.",
  "Grok Bot page": "Página do Grok Bot",

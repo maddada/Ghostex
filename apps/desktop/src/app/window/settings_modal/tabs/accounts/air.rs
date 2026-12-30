@@ -8,7 +8,7 @@ use super::super::super::air::{
 };
 use super::super::super::fields::{settings_switch, skeleton};
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS, UsageWindow, day_and_time};
+use super::data::{Account, AccountsState, PROVIDERS, UsageWindow, day_and_time};
 use super::rows::overview_windows;
 use super::widgets::{account_logo, account_text, usage_bar};
 use super::{AccountsTab, MachineShown, Pane};
@@ -88,9 +88,10 @@ impl AccountsTab {
         let Some(data) = data else {
             return page;
         };
-        let accounts: Vec<Account> = PROVIDERS
+        let accounts: Vec<Account> = data
+            .chat_providers()
             .iter()
-            .chain(USAGE_PROVIDERS.iter())
+            .chain(data.usage_providers())
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();
         if unread {

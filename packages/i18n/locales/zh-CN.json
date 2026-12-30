@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "始终在这里启动新的 Grok Build 聊天",
+ "1 Grok Build account pinned for this workspace": "此工作区已固定 1 个 Grok Build 账户",
+ "Grok Build accounts": "Grok Build 账户",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "为此工作区的项目选择一个或多个 Grok Build 账户。不选择则遵循设置 > 账户。手机和远程会话会自动遵循此选择。",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "“问我”会在聊天中显示一张卡片，列出仍有余量的账户。“等待重置”会在同一账户上继续。",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "此电脑上的 Grok Build 已登录一个账户。在此登录另一个账户：之后每个聊天都使用你选择的账户，两个账户都会显示用量。",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "这是此电脑上 Grok Build 登录的账户。Ghostex 会在侧边栏和此处显示其用量。添加后，可用“添加账户”添加更多账户。",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Grok Bot 视图：打开时显示的页面。其登录位于“设置 > 账户”。",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Grok Bot 页面上方的栏可在这些 Grok Bot 登录之间切换，每个都有各自的会话。可在此处添加、重命名和移除；移除某个会使其退出登录。Grok Bot Embed 扩展开启时在此电脑上显示。",
  "Grok Bot page": "Grok Bot 页面",

@@ -111,7 +111,7 @@ fn refuse_turned_off(
     let Some(current) = runtime["accountId"].as_str() else {
         return Ok(());
     };
-    if launch::provider(project, session).is_none() || drafts::needs_fresh_launch(session) {
+    if launch::account_provider(project, session).is_none() || drafts::needs_fresh_launch(session) {
         return Ok(());
     }
     let registry = store::read(repository.db)?;
@@ -122,10 +122,7 @@ fn refuse_turned_off(
     else {
         return Ok(());
     };
-    let other = match account.provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    };
+    let other = account.provider.label();
     Err(launch::account_refusal(
         session,
         Some(account.provider),

@@ -191,6 +191,7 @@ async fn observe_new_acp_login(
                     let matches_agent = match provider.as_str() {
                         "claude" => lower.contains("claude") && !lower.contains("claude-swap"),
                         "codex" => lower.contains("codex") && !lower.contains("codex-swap"),
+                        "grok" => lower.contains("grok"),
                         _ => false,
                     };
                     if matches_agent {

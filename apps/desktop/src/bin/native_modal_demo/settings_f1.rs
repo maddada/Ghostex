@@ -41,6 +41,9 @@
 //! `accounts-add-wizard-copilot-usage` (then Copilot's usage code),
 //! `accounts-add-wizard-antigravity` (Antigravity's code box), `accounts-add-wizard-done` (the
 //! receipt), `accounts-add-antigravity` / `accounts-add-grok` (their step 2 already signed in),
+//! `accounts-several-grok` (several Grok Build accounts), `accounts-several-grok-add`,
+//! `accounts-several-grok-account`, `accounts-several-grok-rules`, `accounts-several-grok-ask` (its
+//! choices at a limit offered),
 //! `accounts-bot-page` (the Grok Bot page's logins), `accounts-bot-login` (one's own page),
 //! `accounts-bot-login-remove` (its Remove asked),
 //! `accounts-grok` (the Grok Build entry), `accounts-grok-signed-out`, `accounts-add-waiting`,
@@ -84,7 +87,10 @@ pub(super) fn sidebar_accounts(state: &str) -> Vec<Value> {
     if !state.starts_with("accounts") || state == "accounts-empty" {
         return Vec::new();
     }
-    let data = fixture_accounts();
+    let mut data = fixture_accounts();
+    if state.starts_with("accounts-several-grok") {
+        add_grok_accounts(state, &mut data);
+    }
     let all = data["accounts"].as_array().cloned().unwrap_or_default();
     let count = |provider: &Value| all.iter().filter(|a| a["provider"] == *provider).count();
     all.iter()
@@ -422,6 +428,50 @@ fn long_tokens(state: &str) -> Value {
     json!({ "longTokens": [token] })
 }
 
+/// Several Grok Build accounts (server/src/accounts/grok_homes.rs): one at its limit, one with room,
+/// one signed out and one paused.
+fn add_grok_accounts(state: &str, data: &mut Value) {
+    let week = |used: f64, hours: i64| {
+        let resets = (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
+        json!([{ "id": "sevenDay", "label": "7d", "usedPercent": used,
+            "limitWindowSeconds": 604800, "resetsAt": resets }])
+    };
+    let account = |number: &str, name: &str, email: &str, usage: Value| {
+        json!({
+            "id": format!("grok_{number}"), "provider": "grok", "selector": number,
+            "indicator": "", "name": name, "email": email, "color": "neutral",
+            "registered": true, "eligible": true, "status": "ready", "showInTitlebar": number != "4",
+            "sharedHistory": true, "sessionCount": 2, "plan": "SuperGrok", "usage": usage,
+        })
+    };
+    let mut accounts = [
+        account(
+            "1",
+            "Personal",
+            "mara.lindqvist@mail.example",
+            week(100.0, 62),
+        ),
+        account("2", "Work", "mara@harbour-shop.example", week(34.0, 98)),
+        account("3", "Client", "mara@fjordbank.example", json!([])),
+        account("4", "Old trial", "trial@mail.example", json!([])),
+    ];
+    accounts[2]["status"] = json!("loginRequired");
+    accounts[3]["status"] = json!("disabled");
+    accounts[3]["userDisabled"] = json!(true);
+    if let Some(all) = data["accounts"].as_array_mut() {
+        all.extend(accounts);
+    }
+    if let Some(usage) = data["usageAccounts"].as_array_mut() {
+        usage.retain(|account| account["provider"] != "grok");
+    }
+    data["newSessionAccounts"]["grok"] = json!({ "rule": "pinned", "id": "grok_2" });
+    data["grokAtLimit"] = json!("wait");
+    data["grokAtLimitChoices"] = match state {
+        "accounts-several-grok-ask" => json!(["wait", "ask"]),
+        _ => json!(["wait"]),
+    };
+}
+
 fn accounts_rpc(state: &str, params: &Value) -> Answer {
     if state == "accounts-loading" {
         return Answer::Never;
@@ -444,6 +494,9 @@ fn accounts_rpc(state: &str, params: &Value) -> Answer {
         return Answer::Reply(Ok(super::settings_year::answer(state)));
     }
     let mut data = fixture_accounts();
+    if state.starts_with("accounts-several-grok") {
+        add_grok_accounts(state, &mut data);
+    }
     if state.starts_with("accounts-token-held")
         && let Some(accounts) = data["accounts"].as_array_mut()
     {

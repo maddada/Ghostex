@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Yeni Grok Build sohbetlerini her zaman burada başlat",
+ "1 Grok Build account pinned for this workspace": "Bu çalışma alanına 1 Grok Build hesabı sabitlendi",
+ "Grok Build accounts": "Grok Build hesapları",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Bu çalışma alanının projeleri için bir veya daha fazla Grok Build hesabı seçin. Ayarlar > Hesaplar'ı izlemek için hiçbirini seçmeyin. Telefon ve uzak oturumlar bu seçimi otomatik olarak izler.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "\"Bana sor\", sohbette hâlâ yeri olan hesapları içeren bir kart gösterir. \"Sıfırlanmayı bekle\", aynı hesapta sürdürür.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "Grok Build bu bilgisayarda tek bir hesapta oturum açmış. Burada başka bir hesapla oturum açın: her sohbet seçtiğiniz hesapta çalışır ve ikisi de kullanımını gösterir.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "Bu, Grok Build'in bu bilgisayarda oturum açtığı hesaptır. Ghostex kullanımını kenar çubuğunda ve burada gösterir. Eklendikten sonra \"Hesap ekle\" başkalarını ekler.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Grok Bot görünümü: açıldığı sayfa. Girişleri Ayarlar > Hesaplar'da.",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Grok Bot sayfasının üstündeki çubuğun arasında geçiş yaptığı Grok Bot girişleri, her birinin kendi oturumu var. Burada ekleyin, yeniden adlandırın ve kaldırın; birini kaldırmak oturumunu kapatır. Grok Bot Embed eklentisi açıkken bu bilgisayarda gösterilir.",
  "Grok Bot page": "Grok Bot sayfası",

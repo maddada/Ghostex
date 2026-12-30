@@ -242,7 +242,7 @@ fn matches(provider: Provider, live_id: &str, live: &Window, window: &UsageWindo
             && model.eq_ignore_ascii_case(FABLE);
     }
     match provider {
-        Provider::Claude => window.id == live_id,
+        Provider::Claude | Provider::Grok => window.id == live_id,
         // The usage endpoint lists the same two slots as `primary_window`/`secondary_window`; the
         // durations must agree when both are known, so a plan that moved its weekly window into
         // the first slot never lands on the 5h meter.

@@ -222,11 +222,7 @@ impl AccountsTab {
         let hide = self.hide_emails(cx);
         let busy = self.client.read(cx).off(cx);
         let id = account.id();
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let draft = self.editor_draft(account);
         let flow_key = format!("reconnect:{id}");
         let flow_started = self.flow_started(&flow_key);
@@ -758,11 +754,7 @@ impl AccountsTab {
         busy: Off,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let provider: &'static str = if account.provider() == "claude" {
-            "claude"
-        } else {
-            "codex"
-        };
+        let provider = super::data::chat_provider(&account.provider()).unwrap_or("codex");
         let id = account.id();
         let hide = self.hide_emails(cx);
         let unread = self.never_read(cx);
@@ -775,6 +767,7 @@ impl AccountsTab {
         }
         let label = match provider {
             "claude" => "Always start new Claude chats here",
+            "grok" => "Always start new Grok Build chats here",
             _ => "Always start new Codex chats here",
         };
         let hint = if on {
@@ -834,7 +827,9 @@ impl AccountsTab {
         let id = account.id();
         let mut rows: Vec<AnyElement> = Vec::new();
         // A synced account without a local slot has no number to swap.
-        let can_swap = !account.selector().is_empty()
+        // Grok Build accounts have no helper tool that orders them.
+        let can_swap = account.provider() != "grok"
+            && !account.selector().is_empty()
             && accounts
                 .iter()
                 .any(|other| other.id() != id && !other.selector().is_empty());
@@ -1233,6 +1228,11 @@ impl AccountsTab {
                             .child(if account.usage_only() {
                                 format!(
                                     "Its sign-in is deleted from {}. You can add it again at any time.",
+                                    computer.as_deref().unwrap_or("this computer")
+                                )
+                            } else if account.provider() == "grok" && account.selector() != "1" {
+                                format!(
+                                    "{effect} Its sign-in is deleted from {}, its history stays.",
                                     computer.as_deref().unwrap_or("this computer")
                                 )
                             } else {

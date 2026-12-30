@@ -230,10 +230,7 @@ fn millis(value: Option<&str>) -> Option<i64> {
 }
 
 fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 fn supports_login_expired(provider: Provider) -> bool {
@@ -242,10 +239,7 @@ fn supports_login_expired(provider: Provider) -> bool {
 
 /// BLOCKING (`history_facts`).
 fn transcript_login(session: &Value, provider: Provider) -> Option<TranscriptLogin> {
-    let agent_id = match provider {
-        Provider::Claude => "claude",
-        Provider::Codex => "codex",
-    };
+    let agent_id = provider.id();
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some(agent_id))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         agent,
@@ -645,6 +639,7 @@ fn unanswered_own_login_error(session: &Value, provider: Provider) -> Option<i64
     let status = match provider {
         Provider::Claude => crate::session_chat_own_login::claude_signed_in_status(),
         Provider::Codex => crate::session_chat_own_login::codex_signed_in_status(),
+        Provider::Grok => return None,
     };
     let signed_in = match status {
         crate::session_chat_own_login::OwnLoginStatus::Unknown => return None,
@@ -1160,6 +1155,7 @@ fn hold_proven_ready(
         let signed_in = match provider {
             Provider::Claude => crate::session_chat_own_login::claude_signed_in_since(),
             Provider::Codex => crate::session_chat_own_login::codex_signed_in_since(),
+            Provider::Grok => None,
         };
         !has_account_id
             && crate::session_chat_own_login::runs_default_provider_login_in(

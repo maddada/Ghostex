@@ -108,10 +108,10 @@ pub(crate) fn plan(
     session: &Value,
 ) -> Result<RestartPlan, DomainStateError> {
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(session)
-        .filter(|agent| matches!(agent.as_str(), "claude" | "codex"))
+        .filter(|agent| matches!(agent.as_str(), "claude" | "codex" | "grok"))
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "Only Claude and Codex sessions can switch accounts while running.",
+                "Only Claude, Codex and Grok sessions can switch accounts while running.",
             )
         })?;
     let settings = crate::agents::read_agent_settings(repository.db)?;

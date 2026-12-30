@@ -561,7 +561,8 @@ impl AccountsTab {
     ) -> Vec<(String, AnyElement)> {
         let mut sections: Vec<(String, AnyElement)> = Vec::new();
         let chats = self.sign_in_providers(cx);
-        let usage: Vec<Account> = super::data::USAGE_PROVIDERS
+        let usage: Vec<Account> = data
+            .usage_providers()
             .iter()
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .collect();

@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Selalu mulai chat Grok Build baru di sini",
+ "1 Grok Build account pinned for this workspace": "1 akun Grok Build disematkan untuk ruang kerja ini",
+ "Grok Build accounts": "Akun Grok Build",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Pilih satu atau lebih akun Grok Build untuk proyek ruang kerja ini. Biarkan kosong untuk mengikuti Pengaturan > Akun. Sesi ponsel dan jarak jauh mengikuti pilihan ini secara otomatis.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "\"Tanya saya\" menampilkan kartu di chat berisi akun yang masih punya sisa. \"Tunggu reset\" melanjutkan di akun yang sama.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "Grok Build sudah masuk ke satu akun di komputer ini. Masuk dengan akun lain di sini: setiap chat lalu berjalan di akun yang Anda pilih, dan keduanya menampilkan pemakaiannya.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "Ini akun yang dipakai Grok Build di komputer ini. Ghostex menampilkan pemakaiannya di bilah sisi dan di sini. Setelah ditambahkan, \"Tambah akun\" menambahkan akun lainnya.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Tampilan Grok Bot: halaman yang pertama dibuka. Login-nya ada di Pengaturan > Akun.",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Login Grok Bot yang dapat dipilih lewat bilah di atas halaman Grok Bot, masing-masing dengan proses masuknya sendiri. Tambahkan, ganti nama, dan hapus di sini; menghapus login akan mengeluarkannya. Ditampilkan di komputer ini saat ekstensi Grok Bot Embed aktif.",
  "Grok Bot page": "Halaman Grok Bot",

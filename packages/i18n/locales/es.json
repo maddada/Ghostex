@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Empezar siempre aquí los chats nuevos de Grok Build",
+ "1 Grok Build account pinned for this workspace": "1 cuenta de Grok Build fijada para este espacio de trabajo",
+ "Grok Build accounts": "Cuentas de Grok Build",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Elige una o más cuentas de Grok Build para los proyectos de este espacio de trabajo. No selecciones ninguna para seguir Ajustes > Cuentas. Las sesiones del teléfono y remotas siguen esta elección automáticamente.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "«Preguntarme» muestra en el chat una tarjeta con las cuentas que aún tienen margen. «Esperar al restablecimiento» continúa con la misma cuenta.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "Grok Build tiene la sesión iniciada en una cuenta en este ordenador. Inicia sesión con otra aquí: cada chat se ejecuta entonces con la cuenta que elijas, y ambas muestran su uso.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "Esta es la cuenta con la que Grok Build tiene la sesión iniciada en este ordenador. Ghostex muestra su uso en la barra lateral y aquí. Una vez añadida, «Añadir cuenta» añade más.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "La vista Grok Bot: la página en la que se abre. Sus inicios de sesión están en Ajustes > Cuentas.",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Los inicios de sesión de Grok Bot entre los que cambia la barra sobre la página de Grok Bot, cada uno con su propia sesión. Añádelos, cámbiales el nombre y quítalos aquí; quitar uno cierra su sesión. Se muestra en este ordenador mientras la extensión Grok Bot Embed está activada.",
  "Grok Bot page": "Página de Grok Bot",

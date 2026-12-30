@@ -4,7 +4,7 @@
 //! each list had the last time.
 use super::super::super::fields::{settings_list_item, settings_section, skeleton_row};
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, USAGE_PROVIDERS};
+use super::data::{Account, AccountsState, CHAT_PROVIDERS};
 use super::{AccountsTab, Pane};
 use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use gpui_component::v_flex;
@@ -20,20 +20,23 @@ pub(super) const OFFER: usize = 1;
 /// It says how they stand, in a shorter line than the offer's.
 pub(super) const STANDS: usize = 2;
 
+/// The Grok Build accounts that run chats; none on a computer with one sign-in.
+pub(super) const GROK_SAVED: &str = "accounts/grok-saved";
+
 /// Its saved accounts, those in Needs you too.
 fn saved_of(provider: &str) -> &'static str {
-    if provider == "codex" {
-        "accounts/codex-saved"
-    } else {
-        "accounts/claude-saved"
+    match provider {
+        "codex" => "accounts/codex-saved",
+        "grok" => GROK_SAVED,
+        _ => "accounts/claude-saved",
     }
 }
 
 fn list_of(provider: &str) -> &'static str {
-    if provider == "codex" {
-        "accounts/codex"
-    } else {
-        "accounts/claude"
+    match provider {
+        "codex" => "accounts/codex",
+        "grok" => "accounts/grok",
+        _ => "accounts/claude",
     }
 }
 
@@ -43,17 +46,20 @@ pub(super) struct ToCome {
     pub(super) needs_you: usize,
     claude: usize,
     codex: usize,
+    grok: usize,
     pub(super) others: usize,
     hubs: usize,
     /// Whether the agent has a saved account at all.
     claude_saved: bool,
     codex_saved: bool,
+    grok_saved: bool,
 }
 
 impl ToCome {
     pub(super) fn saved(&self, provider: &str) -> bool {
         match provider {
             "codex" => self.codex_saved,
+            "grok" => self.grok_saved,
             _ => self.claude_saved,
         }
     }
@@ -61,12 +67,13 @@ impl ToCome {
     pub(super) fn of(&self, provider: &str) -> usize {
         match provider {
             "codex" => self.codex,
+            "grok" => self.grok,
             _ => self.claude,
         }
     }
 
     pub(super) fn all(&self) -> usize {
-        self.needs_you + self.claude + self.codex + self.others
+        self.needs_you + self.claude + self.codex + self.grok + self.others
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -82,7 +89,7 @@ impl ToCome {
     ) -> Self {
         // Without a single account in the sidebar nothing is known, and one of each is likely.
         let likely = usize::from(known.accounts().is_empty());
-        let (asking, usage) = split(known, &USAGE_PROVIDERS);
+        let (asking, usage) = split(known, known.usage_providers());
         let asking = asking + split(known, providers).0;
         let mut asked = last(NEEDS_YOU, 0).saturating_sub(asking);
         let mut to_come = Self {
@@ -111,6 +118,7 @@ impl ToCome {
                 || last(saved_of(provider), 0) > 0;
             match provider {
                 "codex" => (to_come.codex, to_come.codex_saved) = (rows, saved),
+                "grok" => (to_come.grok, to_come.grok_saved) = (rows, saved),
                 _ => (to_come.claude, to_come.claude_saved) = (rows, saved),
             }
         }
@@ -169,15 +177,19 @@ impl AccountsTab {
         if client.machine().is_some() || self.sign_ins_denied(cx) {
             return;
         }
-        let (asking, usage) = split(data, &USAGE_PROVIDERS);
+        let (asking, usage) = split(data, data.usage_providers());
         let hubs = data.hubs().unwrap_or_default();
         let mut rows = vec![
-            (NEEDS_YOU, asking + split(data, &PROVIDERS).0),
+            (NEEDS_YOU, asking + split(data, data.chat_providers()).0),
             (OTHERS, usage),
             (HUBS, hubs.iter().map(|hub| 1 + hub.accounts().len()).sum()),
         ];
-        for provider in PROVIDERS {
-            let (asking, listed) = split(data, &[provider]);
+        for provider in CHAT_PROVIDERS {
+            // A usage-only Grok Build account is counted among the others.
+            let (asking, listed) = match data.chat_providers().contains(&provider) {
+                true => split(data, &[provider]),
+                false => (0, 0),
+            };
             rows.extend([
                 (list_of(provider), listed),
                 (saved_of(provider), asking + listed),
@@ -233,6 +245,7 @@ pub(super) fn pane_to_come(p: &SettingsPalette) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
+    use super::super::data::PROVIDERS;
     use super::*;
     use serde_json::{Value, json};
 
@@ -254,6 +267,33 @@ mod tests {
             let kept = last.iter().find(|(name, _)| *name == list);
             kept.map_or(likely, |(_, rows)| *rows)
         })
+    }
+
+    #[test]
+    fn grok_build_gets_its_own_list_with_a_second_account() {
+        let one = AccountsState {
+            raw: json!({ "accounts": [], "grokAtLimitChoices": ["wait"],
+                "usageAccounts": [{ "provider": "grok", "usageOnly": true, "registered": true }] }),
+        };
+        assert_eq!(one.chat_providers(), PROVIDERS);
+        assert!(one.usage_providers().contains(&"grok") && one.adds_grok_account());
+        // An older computer keeps only one.
+        let mut older = one.clone();
+        older.raw["grokAtLimitChoices"] = json!(null);
+        assert!(!older.adds_grok_account());
+
+        let several = AccountsState {
+            raw: json!({ "accounts": [{ "provider": "grok", "registered": true }] }),
+        };
+        assert_eq!(several.chat_providers(), CHAT_PROVIDERS);
+        assert!(!several.usage_providers().contains(&"grok"));
+        // Known from the last visit alone, its rows are drawn at once.
+        let none = AccountsState { raw: json!({}) };
+        let rows = ToCome::beside(&none, &CHAT_PROVIDERS, |list, _| {
+            usize::from(list == "accounts/grok" || list == GROK_SAVED) * 2
+        });
+        assert_eq!((rows.of("grok"), rows.saved("grok")), (2, true));
+        assert_eq!((rows.of("claude"), rows.of("codex")), (0, 0));
     }
 
     #[test]

@@ -392,6 +392,10 @@ pub fn usage() -> String {
             "Connect a new Claude account or reconnect a saved cswap account",
         ),
         format_help_command(
+            "account-login grok [--account NUMBER]",
+            "Connect another Grok Build account or sign in to a saved one again",
+        ),
+        format_help_command(
             "autopilot [status|on|off|log|project|session|...]",
             "Supervise sessions while away and inspect Autopilot's decision log",
         ),

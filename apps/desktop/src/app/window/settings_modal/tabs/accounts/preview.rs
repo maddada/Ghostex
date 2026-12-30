@@ -135,6 +135,12 @@ impl AccountsTab {
                 self.pane = Some(Pane::GrokLogin("work".into()));
                 self.grok_login_remove = state == "accounts-bot-login-remove";
             }
+            "accounts-several-grok-add" => self.pane = Some(Pane::Add("grok")),
+            "accounts-several-grok-account" => self.pane = Some(Pane::Account("grok_2".into())),
+            "accounts-several-grok-rules" => {
+                self.view = AccountsView::Rules;
+                self.rules_provider = "grok";
+            }
             "accounts-hubs" => self.pane = Some(Pane::Hub("hub-preview".into())),
             "accounts-hub-add-account" => {
                 self.pane = Some(Pane::Hub("hub-preview".into()));

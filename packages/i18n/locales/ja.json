@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "新しい Grok Build チャットを常にここで開始",
+ "1 Grok Build account pinned for this workspace": "このワークスペースに固定された Grok Build アカウント1件",
+ "Grok Build accounts": "Grok Build アカウント",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "このワークスペースのプロジェクト用に、Grok Build アカウントを1つ以上選びます。1つも選択しない場合は「設定 > アカウント」に従います。スマートフォンとリモートのセッションは、この選択に自動で従います。",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "「確認する」は、余裕のあるアカウントを並べたカードをチャットに表示します。「リセットを待つ」は、同じアカウントで再開します。",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "このコンピューターの Grok Build は1つのアカウントにサインインしています。ここで別のアカウントにサインインすると、各チャットは選んだアカウントで動き、両方の使用量が表示されます。",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "このコンピューターの Grok Build がサインインしているアカウントです。Ghostex は使用量をサイドバーとここに表示します。追加した後は「アカウントを追加」でさらに追加できます。",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Grok Bot ビュー: 開くページ。ログインは「設定 > アカウント」にあります。",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Grok Bot ページ上のバーで切り替える Grok Bot のログイン。それぞれ独自のサインインを持ちます。追加、名前の変更、削除はここで行い、削除するとサインアウトします。Grok Bot Embed 拡張機能がオンの間、このコンピューターに表示されます。",
  "Grok Bot page": "Grok Bot ページ",

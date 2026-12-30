@@ -33,6 +33,12 @@ const TABLE_CONTROL_WIDTH: f32 = 194.0;
 /// The same with room beside them: the longest choice also fits in German and French.
 const TABLE_CONTROL_WIDE: f32 = 240.0;
 
+/// The same with three agents side by side.
+const TABLE_CONTROL_THREE: f32 = 156.0;
+
+/// What a Grok Build chat does at its limit, of what the computer offers (server/src/accounts/grok_limit.rs).
+const GROK_LIMIT_CHOICES: [(&str, &str); 2] = [("ask", "Ask me"), ("wait", "Wait for reset")];
+
 /// The [`LIMIT_CHOICES`] value a saved policy stands for.
 fn limit_choice(policy: &Value) -> &'static str {
     if policy["enabled"].as_bool() != Some(true) {
@@ -58,6 +64,13 @@ impl AccountsTab {
         let policy = data.defaults(provider);
         let mut rows: Vec<AnyElement> =
             vec![self.render_new_session_row(p, provider, data, busy, hide, window, cx)];
+        if provider == "grok" {
+            // No Try first, retries or saved resets: they are Claude's and Codex's.
+            rows.extend(self.render_grok_limit_row(p, data, busy, window, cx));
+            return settings_section(p, "", None, None, rows)
+                .map(IntoElement::into_any_element)
+                .unwrap_or_else(|| div().into_any_element());
+        }
         let mut limit_rows = self.render_limit_rows(p, provider, &policy, busy, window, cx);
         let switching = policy["enabled"].as_bool() == Some(true)
             && policy["atLimit"].as_str() == Some("switch");
@@ -318,6 +331,80 @@ impl AccountsTab {
         rows
     }
 
+    /// What a Grok Build chat does at its limit, on the rules page: gone while there is one choice.
+    fn render_grok_limit_row(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        busy: Off,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if data.grok_limit_choices().len() < 2 {
+            return None;
+        }
+        let control = self.grok_limit_select(p, data, busy, DETAIL_CONTROL_WIDTH, window, cx);
+        Some(setting_row(
+            p,
+            SharedString::from("accounts-grok-policy-limit-row"),
+            RowSpec::new("When an account hits its limit").description(
+                "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.",
+            ),
+            None,
+            control,
+            cx,
+        ))
+    }
+
+    /// Its menu; plain words where the computer offers only one thing.
+    fn grok_limit_select(
+        &mut self,
+        p: &SettingsPalette,
+        data: &AccountsState,
+        busy: Off,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let offered = data.grok_limit_choices();
+        if offered.len() < 2 {
+            return div()
+                .w(px(width))
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(hsla(p.muted))
+                .child(tr_text("Wait for reset"))
+                .into_any_element();
+        }
+        let options: Vec<SettingOption> = GROK_LIMIT_CHOICES
+            .iter()
+            .filter(|(value, _)| offered.iter().any(|one| one == value))
+            .map(|(value, label)| SettingOption {
+                label: label.to_string(),
+                value: value.to_string(),
+            })
+            .collect();
+        settings_select(
+            self,
+            p,
+            SharedString::from("accounts-grok-policy-limit"),
+            &options,
+            data.raw["grokAtLimit"].as_str().unwrap_or("wait"),
+            Some(width),
+            busy,
+            Some("Accounts are being updated.".into()),
+            move |page: &mut Self, next, _window, cx| {
+                page.account_request(
+                    json!({ "operation": "setGrokAtLimit", "choice": next }),
+                    None,
+                    cx,
+                );
+            },
+            window,
+            cx,
+        )
+    }
+
     /// The menu of what happens when an account hits its limit.
     #[allow(clippy::too_many_arguments)]
     fn limit_select(
@@ -402,7 +489,9 @@ impl AccountsTab {
         };
         let busy = self.client.read(cx).off(cx);
         let hide = self.hide_emails(cx);
-        let control_width = if columns_fit(window) {
+        let control_width = if agents.len() > 2 {
+            TABLE_CONTROL_THREE
+        } else if columns_fit(window) {
             TABLE_CONTROL_WIDE
         } else {
             TABLE_CONTROL_WIDTH
@@ -466,6 +555,17 @@ impl AccountsTab {
                 window,
                 cx,
             )));
+            if provider == "grok" {
+                limits.push(known(self.grok_limit_select(
+                    p,
+                    data,
+                    busy,
+                    control_width,
+                    window,
+                    cx,
+                )));
+                continue;
+            }
             limits.push(known(self.limit_select(
                 p,
                 provider,

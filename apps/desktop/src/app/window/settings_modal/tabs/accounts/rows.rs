@@ -10,7 +10,7 @@ use super::super::super::fields::{
     settings_sized_button, skeleton, tooltip_text, waiting_bar, waiting_name,
 };
 use super::super::super::palette::SettingsPalette;
-use super::data::{Account, AccountsState, PROVIDERS, Reset, USAGE_PROVIDERS, UsageWindow};
+use super::data::{Account, AccountsState, CHAT_PROVIDERS, Reset, UsageWindow};
 use super::data::{helper_label, provider_label};
 use super::settled::Notice;
 use super::widgets::{
@@ -133,10 +133,9 @@ impl AccountsTab {
     ) -> Option<AnyElement> {
         let mut rows = self.waiting_sign_in_rows(p, true, cx);
         let chats = self.sign_in_providers(cx);
-        let accounts: Vec<Account> = PROVIDERS
+        let accounts: Vec<Account> = chats
             .iter()
-            .filter(|provider| chats.contains(provider))
-            .chain(USAGE_PROVIDERS.iter())
+            .chain(data.usage_providers())
             .flat_map(|provider| self.settled.in_order(data.listed(provider)))
             .filter(|account| self.settled.in_needs_you(account))
             .collect();
@@ -169,7 +168,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let place = self.helper_place(cx);
-        let waiting: Vec<&'static str> = PROVIDERS
+        let waiting: Vec<&'static str> = CHAT_PROVIDERS
             .into_iter()
             .filter(|provider| self.settled.on_top(Notice::Waiting(provider)) == top)
             .filter(|provider| self.flow_active(&format!("setup:{provider}:new")))
@@ -314,7 +313,8 @@ impl AccountsTab {
         let wide = columns_fit(window);
         let manage = manage_width(window);
         // Every other agent counts its own windows, so those name themselves.
-        let titles = (wide && provider.is_some() && !empty).then(|| column_titles(p, manage));
+        let titles =
+            (wide && provider.is_some() && !empty).then(|| column_titles(p, provider, manage));
         let mut rows: Vec<AnyElement> = accounts
             .iter()
             .map(|account| self.account_row(p, account, wide, manage, cx))
@@ -984,7 +984,7 @@ fn state_words(p: &SettingsPalette, id: &str, standing: Standing) -> AnyElement 
 }
 
 /// "5 hours" and "7 days" over the lists' usage columns.
-fn column_titles(p: &SettingsPalette, manage_width: f32) -> Div {
+fn column_titles(p: &SettingsPalette, provider: Option<&str>, manage_width: f32) -> Div {
     let title = |text: &'static str| {
         div()
             .w(px(WINDOW_WIDTH))
@@ -998,7 +998,11 @@ fn column_titles(p: &SettingsPalette, manage_width: f32) -> Div {
         .gap(px(GAP))
         // As far from the edge as the row's Manage button and the card's own side.
         .pr(px(manage_width + GAP + ROW_PADDING_X - 1.0))
-        .child(title("5 hours"))
+        // Grok Build has one limit, a week long.
+        .child(match provider {
+            Some("grok") => div().w(px(WINDOW_WIDTH)).flex_shrink_0(),
+            _ => title("5 hours"),
+        })
         .child(title("7 days"))
 }
 

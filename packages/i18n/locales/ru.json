@@ -1,4 +1,11 @@
 {
+ "Always start new Grok Build chats here": "Всегда начинать новые чаты Grok Build здесь",
+ "1 Grok Build account pinned for this workspace": "1 аккаунт Grok Build закреплён за этим рабочим пространством",
+ "Grok Build accounts": "Аккаунты Grok Build",
+ "Pick one or more Grok Build accounts for this workspace's projects. Leave none selected to follow Settings > Accounts. Phone and remote sessions follow this choice automatically.": "Выберите один или несколько аккаунтов Grok Build для проектов этого рабочего пространства. Если ничего не выбрано, действуют настройки из раздела «Настройки > Аккаунты». Сессии на телефоне и удалённые сессии автоматически следуют этому выбору.",
+ "Ask me shows a card in the chat with the accounts that have room. Wait for reset picks up on the same account.": "«Спросить меня» показывает в чате карточку с аккаунтами, у которых ещё есть запас. «Ждать сброса» продолжает на том же аккаунте.",
+ "Grok Build is signed in to one account on this computer. Sign in with another one here: each chat then runs on the account you pick, and both show their usage.": "На этом компьютере Grok Build вошёл в один аккаунт. Войдите здесь в другой: каждый чат будет работать на выбранном аккаунте, а использование видно у обоих.",
+ "This is the account Grok Build is signed in to on this computer. Ghostex shows its plan usage in the sidebar and here. Once it is added, Add account adds more.": "Это аккаунт, в который Grok Build вошёл на этом компьютере. Ghostex показывает его использование на боковой панели и здесь. После этого «Добавить аккаунт» добавляет другие.",
  "The Grok Bot view: the page it opens on. Its logins are in Settings > Accounts.": "Вид Grok Bot: страница, на которой он открывается. Его входы находятся в разделе «Настройки > Аккаунты».",
  "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add, rename and remove them here; removing one signs it out. Shown on this computer while the Grok Bot Embed extension is on.": "Входы Grok Bot, между которыми переключается панель над страницей Grok Bot, у каждого своя сессия. Здесь их можно добавлять, переименовывать и удалять; удаление выполняет выход. Показывается на этом компьютере, пока включено расширение Grok Bot Embed.",
  "Grok Bot page": "Страница Grok Bot",

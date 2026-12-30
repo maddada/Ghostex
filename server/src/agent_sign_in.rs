@@ -1211,6 +1211,7 @@ fn has_saved_account(state: &AppState, agent_id: &str) -> bool {
     let provider = match agent_id {
         "claude" => Provider::Claude,
         "codex" => Provider::Codex,
+        "grok" => Provider::Grok,
         _ => return false,
     };
     crate::storage::open_gxserver_database(&state.paths)

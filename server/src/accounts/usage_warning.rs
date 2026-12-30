@@ -1006,10 +1006,7 @@ fn room_model(state: &AppState, provider: Provider, session: &Value) -> Option<S
 }
 
 fn provider_label(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "Claude",
-        Provider::Codex => "Codex",
-    }
+    provider.label()
 }
 
 /// The account as every surface of this warning names it: its short name, else its email
