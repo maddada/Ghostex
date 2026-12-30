@@ -419,13 +419,8 @@ impl NativeChatView {
             })
             + super::row_rest::repeats(&text(row, "count"))
                 .map_or(0.0, |words| dock_text_width(&words, 14.0, p, cx) + DOCK_GAP);
-        let whole = dock_rows_width(self)
-            - DOCK_ROW_PAD_X
-            - DOCK_ROW_PAD_R
-            - 13.0
-            - DOCK_GAP
-            - end_room
-            - word_room;
+        let whole =
+            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - end_room - word_room;
         // With a suggestion's Queue it and Dismiss, its time has no Seen check to give way to
         // (suggestion_queue.rs).
         // They show under the pointer (CDXC:Inbox 2026-12-27 in gx-chat-core extras/row_asks.rs).
