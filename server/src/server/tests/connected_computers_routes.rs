@@ -2398,7 +2398,7 @@ async fn private_pair_participant() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_read_setting_version_and_coordinator_list_cross_relay_and_respect_access() {
+async fn remote_version_and_coordinator_list_cross_relay_and_respect_access() {
     let _serial = crate::connected_computers::tests::serial();
     crate::connected_computers::tests::reset();
     let (_remote_dir, remote) = temp_state("S5r");
@@ -2482,7 +2482,7 @@ async fn remote_read_setting_version_and_coordinator_list_cross_relay_and_respec
     assert_eq!(health_body["serverId"], json!("S5r"));
     assert_eq!(health_body["version"], json!(remote.version));
 
-    // 2. /api/readSetting returns S5r's value (true), never S6l's (false), and names S5r.
+    // 2. /api/readSetting is not a peer route: a connected computer can't read settings.
     let (status, body) = post(
         &local,
         "/api/computers/S5r/relay/api/readSetting",
@@ -2490,38 +2490,7 @@ async fn remote_read_setting_version_and_coordinator_list_cross_relay_and_respec
         json!({ "key": "coordinatorUseV2" }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["result"]["key"], json!("coordinatorUseV2"));
-    assert_eq!(body["result"]["value"], json!(true));
-    assert_eq!(body["result"]["source"], json!("file"));
-    assert_eq!(body["result"]["computer"]["serverId"], json!("S5r"));
-
-    // 3. Secrets, sign-ins, and sensitive keys are refused (403) across the relay.
-    for blocked in [
-        "agentSignIns",
-        "downloadProxyUrl",
-        "remoteMachines",
-        "chatStatusLineCommand",
-    ] {
-        let (status, body) = post(
-            &local,
-            "/api/computers/S5r/relay/api/readSetting",
-            &local.auth_token,
-            json!({ "key": blocked }),
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}: {body}");
-    }
-
-    // 4. Unknown setting key is refused (400).
-    let (status, body) = post(
-        &local,
-        "/api/computers/S5r/relay/api/readSetting",
-        &local.auth_token,
-        json!({ "key": "noSuchSettingKey" }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_ne!(status, StatusCode::OK, "{body}");
 
     // 5. /api/listCoordinators crosses the relay and returns S5r's coordinator.
     let (status, body) = post(
@@ -2570,10 +2539,7 @@ async fn remote_read_setting_version_and_coordinator_list_cross_relay_and_respec
     )
     .await;
     assert_eq!(health_off.response.status(), StatusCode::FORBIDDEN);
-    for path in [
-        "/api/computers/S5r/relay/api/readSetting",
-        "/api/computers/S5r/relay/api/listCoordinators",
-    ] {
+    for path in ["/api/computers/S5r/relay/api/listCoordinators"] {
         let (status, body) = post(
             &local,
             path,

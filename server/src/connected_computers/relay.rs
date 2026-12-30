@@ -1028,7 +1028,6 @@ fn is_safe_idempotent_read(method: &Method, forwarded: &str) -> bool {
         || forwarded == "/api/health/server"
         || forwarded == "/api/checkAgentSessionWrite"
         || forwarded == "/api/listCoordinators"
-        || forwarded == crate::server::READ_SETTING_ENDPOINT
         || super::reachability::is_background_read_route(forwarded)
 }
 

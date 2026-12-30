@@ -427,11 +427,7 @@ pub fn settings_command(args: &[String]) -> CliResult<()> {
         | "import" => format!("ghostex settings {subcommand}"),
         _ => "ghostex settings".to_string(),
     };
-    if subcommand == "get" {
-        super::computers::refuse_non_local_server(&rest, &label)?;
-    } else {
-        super::computers::refuse_other_computer_or_server(args, &label)?;
-    }
+    super::computers::refuse_other_computer_or_server(args, &label)?;
     match subcommand {
         "list" | "ls" => list_command(&rest),
         "get" => get_command(&rest),
@@ -567,7 +563,6 @@ fn required_key(rest: &[String], verb: &str) -> CliResult<String> {
 }
 
 fn get_command(args: &[String]) -> CliResult<()> {
-    let wanted_computer = super::computers::explicit_computer_arg(args)?;
     let parsed = parse_args(args);
     super::args::reject_unknown_flags(
         &parsed.flags,
@@ -576,14 +571,6 @@ fn get_command(args: &[String]) -> CliResult<()> {
     )?;
     let key = required_key(&parsed.rest, "get")?;
     let entry = find_entry(&key)?;
-    if let Some(wanted) = wanted_computer {
-        let local = rpc::resolve_local_gxserver_target()?;
-        if let Some((computer, target)) =
-            super::computers::resolve_computer_target(&local, &wanted)?
-        {
-            return get_remote_command(entry, &computer, &target, &parsed.flags);
-        }
-    }
     let file = read_settings_file()?;
     if parsed.flags.truthy("json") {
         let mut object = entry_json(entry, &file);
@@ -601,94 +588,6 @@ fn get_command(args: &[String]) -> CliResult<()> {
         effective_default(entry),
         hidden_here(entry, &file),
         None,
-    );
-    Ok(())
-}
-
-fn get_remote_command(
-    entry: &CatalogEntry,
-    computer: &super::computers::ConnectedComputer,
-    target: &rpc::Target,
-    flags: &Flags,
-) -> CliResult<()> {
-    let mut rpc_flags = Flags::default();
-    if let Some(timeout) = flags.string_value("timeout") {
-        rpc_flags.insert_text("timeout", timeout);
-    }
-    if flags.truthy("noWait") {
-        rpc_flags.insert_bool("noWait", true);
-    }
-    let answer = rpc::request_gxserver_rpc(
-        target,
-        crate::server::READ_SETTING_ENDPOINT,
-        &json!({ "key": entry.key }),
-        &rpc_flags,
-    )
-    .map_err(|error| match &error {
-        CliError::Rpc { response, .. }
-            if matches!(
-                response.get("error").and_then(Value::as_str),
-                Some("notFound" | "notTakenOverLink")
-            ) =>
-        {
-            CliError::Other(format!(
-                "Update Ghostex on {} to read its settings from another computer.",
-                computer.name
-            ))
-        }
-        _ => error,
-    })?;
-    let remote_name = answer
-        .pointer("/computer/name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or(&computer.name);
-    let remote_server_id = answer
-        .pointer("/computer/serverId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or(&computer.server_id);
-    let current = answer.get("value").cloned().unwrap_or(Value::Null);
-    let source = answer
-        .get("source")
-        .and_then(Value::as_str)
-        .unwrap_or("default");
-    let remote_default = answer
-        .get("default")
-        .filter(|value| !value.is_null())
-        .cloned()
-        .or_else(|| entry.default.clone());
-    let hidden = answer
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if flags.truthy("json") {
-        let mut object = entry_json(entry, &Map::new());
-        if let Some(map) = object.as_object_mut() {
-            map.insert("ok".into(), json!(true));
-            map.insert("current".into(), current);
-            map.insert("currentSource".into(), json!(source));
-            if let Some(default) = remote_default {
-                map.insert("default".into(), default);
-            }
-            map.insert(
-                "computer".into(),
-                json!({
-                    "name": remote_name,
-                    "serverId": remote_server_id,
-                }),
-            );
-        }
-        print_json(&object);
-        return Ok(());
-    }
-    print_setting_details(
-        entry,
-        &current,
-        source,
-        remote_default,
-        hidden,
-        Some((remote_name, remote_server_id)),
     );
     Ok(())
 }
@@ -1369,6 +1268,7 @@ mod computer_and_flag_tests {
             vec!["list", "--computer", "NoSuchComputer"],
             vec!["open", "coordinatorUseV2", "--computer", "NoSuchComputer"],
             vec!["hotkeys", "list", "--computer", "NoSuchComputer"],
+            vec!["get", "coordinatorUseV2", "--computer", "NoSuchComputer"],
         ] {
             let err = settings_command(&s(&argv)).unwrap_err().to_string();
             assert!(

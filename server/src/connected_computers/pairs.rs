@@ -1640,7 +1640,6 @@ pub(super) fn allowed(path: &str) -> bool {
                 | "/api/readSidebarHud"
                 | "/api/listAgentTypes"
                 | "/api/listCoordinators"
-                | crate::server::READ_SETTING_ENDPOINT
                 | crate::free_computers::READ_ENDPOINT
                 | crate::accounts::reset_asks::READ_ENDPOINT
         )
