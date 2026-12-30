@@ -394,6 +394,24 @@ async fn wake(
     if unless_closed {
         body["params"]["unlessClosed"] = json!(true);
     }
+    let look = (
+        state.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        let (state, project_id, session_id) = look;
+        let session = open_gxserver_database(&state.paths).ok().and_then(|db| {
+            DomainRepository::new(&db, state.metadata.server_id.as_str())
+                .get_session(&project_id, &session_id)
+                .ok()
+                .flatten()
+        });
+        if let Some(session) = session {
+            crate::session_chat_native_watch::host_died(&state, &session);
+        }
+    })
+    .await;
     #[cfg(test)]
     if let Some(outcome) = stand_in::wake(state, session_id).await {
         return outcome;

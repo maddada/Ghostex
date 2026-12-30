@@ -452,6 +452,56 @@ pub(crate) fn put_back(
     Ok(true)
 }
 
+/// BLOCKING. Before the agent of the chat `session` is started again: what its host took along when
+/// it died goes back into the queue, in front, and out by itself once the agent runs. A message
+/// waits in the host for as long as the agent works or compacts.
+///
+/// CDXC:SessionChat 2026-12-30 DECISION:
+/// User, after sending while a chat compacted: "whatever I sent, I have to send it again. It didn't send, which sucks."
+/// A host killed in the middle of a compaction left every message it held as Not sent, behind the
+/// ones that waited in the queue. Only with proof that the host is gone, and only what the
+/// transcript lacks; after a Stop the messages wait for the user, as in a chat that moves.
+pub(crate) fn host_died(state: &AppState, session: &Value) {
+    let of = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (project_id, session_id) = (of("projectId"), of("sessionId"));
+    let holds = watched().lock().is_ok_and(|sends| {
+        (sends.iter()).any(|send| send.project_id == project_id && send.session_id == session_id)
+    });
+    if !holds {
+        return;
+    }
+    let Ok(zmx_name) = crate::zmx::provider_zmx_session_name(session) else {
+        return;
+    };
+    bring_back(state, session, || {
+        crate::acp::channel::live(project_id, session_id, "send").is_none()
+            && crate::acp::host_lock::is_host_lock_held(&state.paths, &zmx_name).is_none()
+    });
+    crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+        state, project_id, session_id,
+    );
+}
+
+fn bring_back(state: &AppState, session: &Value, gone: impl FnOnce() -> bool) {
+    let stopped = session.pointer("/runtimeSettings/agentActivity/userInterrupted");
+    let put = open_gxserver_database(&state.paths)
+        .map_err(|error| error.to_string())
+        .and_then(|db| {
+            put_back(
+                state,
+                &db,
+                session,
+                stopped == Some(&Value::Bool(true)),
+                |_| false,
+                gone,
+            )
+            .map_err(|error| error.message)
+        });
+    if let Err(error) = put {
+        eprintln!("[session-chat] messages of a dead host stay followed: {error}");
+    }
+}
+
 /// The message with the pictures that are still on the disk, and a word about each other one: a
 /// missing one would refuse the whole message.
 pub(crate) fn with_what_is_left(text: &str, images: &[String]) -> (String, Vec<String>) {

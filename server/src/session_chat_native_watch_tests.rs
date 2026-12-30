@@ -133,3 +133,97 @@ async fn a_lost_message_becomes_one_not_sent_row_dated_when_it_was_sent() {
     assert_eq!(queue[0].error_message.as_deref(), Some(NOT_RECORDED));
     assert_eq!(queue[0].created_at, "2026-12-26T18:52:13.469Z");
 }
+
+/// The chat's host died while its agent compacted, with three messages and a queued one waiting.
+#[tokio::test]
+async fn what_a_dead_host_held_goes_out_again_first_and_in_order() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = crate::server::tests::helpers::test_app_state(paths.clone());
+    let db = open_gxserver_database(&paths).unwrap();
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    let project = repository
+        .create_project(
+            json!({ "name": "Held", "path": temp.path() })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
+    let project_id = project["projectId"].as_str().unwrap().to_string();
+    let chat = || {
+        repository
+            .create_session(
+                json!({ "projectId": project_id, "kind": "agent", "agentId": "claude",
+                    "cwd": temp.path(), "lifecycleState": "running" })
+                .as_object()
+                .unwrap(),
+                false,
+            )
+            .unwrap()
+    };
+    let follow = |session: &Value, texts: &[&str]| {
+        change(&state, |sends| {
+            sends.extend(texts.iter().map(|text| WatchedSend {
+                id: uuid::Uuid::new_v4().to_string(),
+                project_id: project_id.clone(),
+                session_id: session["sessionId"].as_str().unwrap().to_string(),
+                text: text.to_string(),
+                delivered: None,
+                image_paths: Vec::new(),
+                sent_at_ms: chrono::Utc::now().timestamp_millis(),
+            }))
+        });
+    };
+    let queue = |session: &Value| {
+        let id = session["sessionId"].as_str().unwrap();
+        crate::session_chat_queue::read_session_chat_queue_snapshot(&paths, &project_id, id).queue
+    };
+    let texts = |session: &Value| {
+        queue(session)
+            .into_iter()
+            .map(|row| row.text)
+            .collect::<Vec<_>>()
+    };
+    let session = chat();
+    let id = session["sessionId"].as_str().unwrap();
+    let paths_of = Some(&paths);
+    crate::session_chat_queue::append_prompt(
+        paths_of,
+        &db,
+        &project_id,
+        id,
+        "queued",
+        false,
+        &[],
+        None,
+        None,
+    )
+    .unwrap();
+    let held = ["the page's answers", "second", "second"];
+    follow(&session, &held);
+
+    // Not while the host may still have them.
+    bring_back(&state, &session, || false);
+    assert_eq!(texts(&session), ["queued"]);
+
+    bring_back(&state, &session, || true);
+    let expected = ["the page's answers", "second", "second", "queued"];
+    assert_eq!(texts(&session), expected);
+    assert!((queue(&session).iter()).all(|row| row.state == "queued" && !row.paused));
+    // Once: neither the next start nor the look at lost messages brings them again.
+    bring_back(&state, &session, || true);
+    assert_eq!(texts(&session), expected);
+    assert!(!watched()
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|send| send.session_id == id));
+
+    // After a Stop they wait for the user.
+    let mut stopped = chat();
+    stopped["runtimeSettings"]["agentActivity"]["userInterrupted"] = json!(true);
+    follow(&stopped, &["third"]);
+    bring_back(&state, &stopped, || true);
+    assert!(queue(&stopped).iter().all(|row| row.paused));
+    assert_eq!(texts(&stopped), ["third"]);
+}
