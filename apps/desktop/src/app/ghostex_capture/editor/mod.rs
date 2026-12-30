@@ -157,6 +157,7 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
             let owner = app.clone();
+            let on_close = app.clone();
             let (bounds, display_id) = crate::app::window::popup_frame::place_global(frame, cx);
             #[cfg(target_os = "linux")]
             let in_use = crate::linux_hyprland::usable_areas::workspace_in_use();
@@ -184,6 +185,16 @@ impl GhostexGpuiApp {
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(12.0), false);
                     crate::app::window::window_name::name_window(window, "Edit screenshot", cx);
+                    // The window manager's own key closes it as Escape does, with its place kept.
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let Some(app) = on_close.upgrade() else {
+                            return true;
+                        };
+                        cx.defer(move |cx| {
+                            app.update(cx, |app, cx| app.close_ghostex_capture_editor(cx));
+                        });
+                        false
+                    });
                     let view = cx.new(|cx| EditorView::new(owner, source, reopened, commit, cx));
                     let focus = view.read(cx).focus.clone();
                     focus.focus(window, cx);

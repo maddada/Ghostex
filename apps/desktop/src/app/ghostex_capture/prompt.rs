@@ -173,6 +173,7 @@ impl GhostexGpuiApp {
         let app = cx.weak_entity();
         App::defer(cx, move |cx| {
             let owner = app.clone();
+            let on_close = app.clone();
             let slot: std::rc::Rc<std::cell::RefCell<Option<Entity<PromptView>>>> =
                 Default::default();
             let slot_in = slot.clone();
@@ -204,6 +205,18 @@ impl GhostexGpuiApp {
                 move |window, cx| {
                     crate::app::window::popup_frame::round_popup_window(window, px(14.0), false);
                     crate::app::window::window_name::name_window(window, "Prompt", cx);
+                    // Closed with the window manager's own key, the box still counted as open and
+                    // never opened again.
+                    window.on_window_should_close(cx, move |_, cx| {
+                        let Some(app) = on_close.upgrade() else {
+                            return true;
+                        };
+                        // Once this window can be asked for its place and draft again.
+                        cx.defer(move |cx| {
+                            app.update(cx, |app, cx| app.close_ghostex_capture_prompt(cx));
+                        });
+                        false
+                    });
                     let view = cx.new(|cx| PromptView::new(owner, draft, window, cx));
                     view.update(cx, |view, cx| view.focus_input(window, cx));
                     *slot_in.borrow_mut() = Some(view.clone());
