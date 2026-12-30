@@ -299,6 +299,12 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // The Inbox's search takes the arrows, Enter and Escape while its field has the keyboard.
+        if self.inbox_search_key_down(event, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The find bar over Catch up's Live page owns every key while its field has the keyboard
         // (catch_up_page.rs): Catch up's own keys below are never taken from it.
         if let Some(taken) = self.catch_up_find_key_down(event, window, cx) {
@@ -319,8 +325,9 @@ impl NativeChatView {
         // The transcript's find field and the chat's other fields keep their own typing.
         let other_field_focused = self
             .search_input
-            .as_ref()
-            .is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            .iter()
+            .chain(self.inbox_search_input())
+            .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
             || self
                 .answer_input
                 .iter()

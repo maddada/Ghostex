@@ -227,6 +227,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         work_cards,
         work_ask_tags,
         work_dock,
+        inbox_past,
         work_asks_settled,
         question_states,
         reply_cards,
@@ -641,6 +642,7 @@ pub fn mask_document(document: &mut crate::document::Document, kept: &mut Masked
         work_dock,
         &mut twins,
     );
+    part(kept, "inboxPast", &["word"], inbox_past, &mut twins);
     part(kept, "questionStates", &[], question_states, &mut twins);
     part(kept, "replyCards", &[], reply_cards, &mut twins);
     part(

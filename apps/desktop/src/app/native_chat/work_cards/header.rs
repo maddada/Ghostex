@@ -5,7 +5,7 @@ use super::*;
 
 impl NativeChatView {
     /// The Inbox header: `[inbox icon] Inbox [ghost count chips]` at the left, the count chips only
-    /// while the Inbox is folded (Q776 C below), then Catch up, fold all, the switch to the Work
+    /// while the Inbox is folded (Q776 C below), then the search, Catch up, fold all, the switch to the Work
     /// panel, ⋯ and the chevron at the right.
     ///
     /// CDXC:Coordinators 2026-12-30 DECISION:
@@ -121,6 +121,11 @@ impl NativeChatView {
             _ => "in progress",
         };
         let has_menu = !in_panel && self.snapshot["workDock"]["clearInbox"].is_object();
+        let bar_width = match self.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        };
+        let searching = open && self.board.inbox_search.is_some();
         let switch = open.then(|| self.inbox_to_panel_button(p, cx)).flatten();
         let fold_all = (open.then(|| self.work_dock_fold_all_button(lists, p, cx))).flatten();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
@@ -143,10 +148,8 @@ impl NativeChatView {
         } else {
             0.0
         };
-        let room = match self.board.dock_width.get() {
-            width if width > 0.0 => width,
-            _ => DOCK_ROW_WIDTH_GUESS,
-        } - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
+        let room = bar_width
+            - (DOCK_ROW_PAD_X - HEAD_CHIP_PAD)
             - STRIP_PAD_X
             - HEAD_GAP
             - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
@@ -166,6 +169,16 @@ impl NativeChatView {
                 0.0
             }
             - catch_up_width;
+        // The search's button, or its field while it is open (inbox_search.rs). It is the first of
+        // the buttons at the right, so the field opens into the bar's empty middle and no button
+        // moves; in a narrow chat it takes what the Inbox icon and the other buttons leave.
+        let search_width = if searching {
+            let left = room - (HEAD_CHIP_PAD * 2.0 + 14.0) - 2.0 * HEAD_GAP;
+            super::inbox_search::field_width(bar_width, left)
+        } else {
+            22.0
+        };
+        let room = room - (search_width + HEAD_GAP);
         let chip_width = |number: String, word: Option<&str>| {
             HEAD_CHIP_PAD * 2.0
                 + 13.0
@@ -407,6 +420,7 @@ impl NativeChatView {
                     .children(marks),
             )
             .child(div().flex_1().min_w_0())
+            .child(self.work_dock_search(searching, search_width, p, cx))
             .when(catch_up.is_object(), |head| {
                 head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
             })
@@ -461,6 +475,7 @@ impl NativeChatView {
                         return;
                     }
                     if open {
+                        this.close_inbox_search(cx);
                         this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }
@@ -479,15 +494,18 @@ impl NativeChatView {
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
     /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
-    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and the line under it saying what it
-    /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
-    /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
+    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards/dock.rs) and its (i) hint
+    /// saying what it marks and that questions stay (gx-chat-core `clear_inbox_hint`). It shows
+    /// only while Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
     /// people understand wtf is archive and that it wont get rid of ones that are seen and it should
     /// have undo button also when i click this to undo all the ones archived pls". The item is
-    /// "Clear Inbox", its line names what it marks and that seen pages stay in Resources.
+    /// "Clear Inbox", its line names what it marks. Since 2026-12-30 it no longer says that seen
+    /// pages stay in Resources ("please remove this text here"), and per Q3955 ("put an 'i' next to
+    /// the mark 'Everything as read' I hover to get the text, okay? I don't want the subtitle
+    /// there") the hint sits behind the row's (i) hover card beside the menu instead of a subtitle.
     pub(super) fn work_dock_header_menu(
         &self,
         p: &ChatAppearance,
@@ -502,8 +520,8 @@ impl NativeChatView {
         if clear.is_object() {
             rows.push(json!({
                 "label": text(&clear, "label"),
-                "description": text(&clear, "hint"),
-                "wrap": true,
+                "info": text(&clear, "hint"),
+                "infoCard": "beside",
                 "iconPath": "titlebar/checks.svg",
                 "command": clear["command"],
             }));
@@ -512,7 +530,7 @@ impl NativeChatView {
             "work-dock-head-more",
             "More Inbox actions",
             rows,
-            300.0,
+            200.0,
             p,
             cx,
         ))

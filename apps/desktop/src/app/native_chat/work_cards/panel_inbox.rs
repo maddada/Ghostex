@@ -62,7 +62,7 @@ impl NativeChatView {
 
     /// The bar on the chat box was clicked while the panel had the Inbox: the panel closes and the
     /// Inbox opens here.
-    pub(super) fn bring_inbox_to_chat(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app::native_chat) fn bring_inbox_to_chat(&mut self, cx: &mut Context<Self>) {
         self.board.open = false;
         self.show_inbox(cx);
         cx.notify();

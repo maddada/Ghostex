@@ -39,7 +39,7 @@ fn waiting_pink(p: &ChatAppearance) -> gpui::Hsla {
 
 /// The dot that starts a row (core `dot`): green while the work runs, pink while it waits on the
 /// user, grey once it stopped.
-fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
+pub(super) fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
     match dot {
         "waiting" => waiting_pink(p),
         "stopped" => p.card_muted,
