@@ -242,12 +242,12 @@ fn install_job(
     let field = |key: &str| job.and_then(|job| job.get(key)).and_then(Value::as_str);
     let running = field("status") == Some("running");
     let operation = field("operation").unwrap_or("install").to_string();
-    let verb = match operation.as_str() {
-        "update" => "Updating",
-        "reinstall" => "Reinstalling",
-        "uninstall" => "Uninstalling",
-        "repair" => "Repairing",
-        _ => "Installing",
+    let doing = match operation.as_str() {
+        "update" => ghostex_i18n::tr_args("Updating {name}…", &[("name", name)]),
+        "reinstall" => ghostex_i18n::tr_args("Reinstalling {name}…", &[("name", name)]),
+        "uninstall" => ghostex_i18n::tr_args("Uninstalling {name}…", &[("name", name)]),
+        "repair" => ghostex_i18n::tr_args("Repairing {name}…", &[("name", name)]),
+        _ => ghostex_i18n::tr_args("Installing {name}…", &[("name", name)]),
     };
     let output = field("output").unwrap_or_default().to_string();
     let progress = output
@@ -258,21 +258,35 @@ fn install_job(
         .map(str::to_string);
     let detail = if running {
         Some(format!(
-            "{verb} {name}…{}",
+            "{doing}{}",
             progress
                 .as_ref()
                 .map(|line| format!(" {line}"))
                 .unwrap_or_default()
         ))
     } else if field("status") == Some("failed") {
-        Some(format!(
-            "The last {operation} did not finish: {}",
-            field("error")
-                .filter(|error| !error.is_empty())
-                .map(str::to_string)
-                .or(progress)
-                .unwrap_or_else(|| "no output".to_string())
-        ))
+        Some(match operation.as_str() {
+            "update" => ghostex_i18n::tr_args(
+                "The last update did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "reinstall" => ghostex_i18n::tr_args(
+                "The last reinstall did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "uninstall" => ghostex_i18n::tr_args(
+                "The last uninstall did not finish: {error}",
+                &[("error", &why)],
+            ),
+            "repair" => ghostex_i18n::tr_args(
+                "The last repair did not finish: {error}",
+                &[("error", &why)],
+            ),
+            _ => ghostex_i18n::tr_args(
+                "The last install did not finish: {error}",
+                &[("error", &why)],
+            ),
+        })
     } else {
         None
     };
@@ -282,7 +296,7 @@ fn install_job(
         operation: running.then_some(operation),
         detail,
         output,
-        running_reason: running.then(|| format!("{verb} {name}…")),
+        running_reason: running.then(|| doing.clone()),
         plan: text(status, plan_key).map(str::to_string),
         blocked_reason: blocked_key
             .and_then(|key| text(status, key))
@@ -329,7 +343,9 @@ fn tinted_label(
         .text_size(px(11.0))
         .line_height(px(16.0))
         .text_color(hsla(rgb(if p.light { text_light } else { text_dark })))
-        .child(label.to_string())
+        .child(crate::app::window::native_modal_kit::tr_text(
+            label.to_string(),
+        ))
         .into_any_element()
 }
 
@@ -598,7 +614,9 @@ fn integration_row_with_info(
                 .text_size(px(14.0))
                 .line_height(px(18.9))
                 .text_color(hsla(p.foreground))
-                .child(title.label.clone()),
+                .child(crate::app::window::native_modal_kit::tr_text(
+                    title.label.clone(),
+                )),
         )
         .children(title.link)
         // A product-state badge (Beta) is the Settings row badge (`setting_row` in fields/row.rs): a
@@ -816,7 +834,11 @@ impl IntegrationsTab {
                 link: None,
                 label: "Command line tool".to_string(),
                 description: format!(
-                    "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                    "{}. {}",
+                    ghostex_i18n::tr(label),
+                    ghostex_i18n::tr(
+                        "Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                    )
                 ),
                 badge: None,
                 pill: None,
@@ -927,13 +949,17 @@ impl IntegrationsTab {
         let name = trycua_name();
         let current = text(status, "cuaDriverVersion");
         let installed_suffix = current
-            .map(|current| format!(" (installed v{current})"))
+            .map(|current| {
+                format!(
+                    " {}",
+                    ghostex_i18n::tr_args("(installed v{version})", &[("version", &current)])
+                )
+            })
             .unwrap_or_default();
         let job = trycua_job(status);
-        let checking_reason = job
-            .running_reason
-            .clone()
-            .unwrap_or_else(|| format!("{name} status is being checked."));
+        let checking_reason = job.running_reason.clone().unwrap_or_else(|| {
+            ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
+        });
         let busy = checking || job.running;
         let running = |operations: &[&str]| {
             job.operation
@@ -965,7 +991,8 @@ impl IntegrationsTab {
             },
             p.foreground,
             format!(
-                "Reinstall the latest {name}{installed_suffix}. {}",
+                "{}{installed_suffix}. {}",
+                ghostex_i18n::tr_args("Reinstall the latest {name}", &[("name", &name)]),
                 job.plan.clone().unwrap_or_default()
             )
             .trim()
@@ -988,7 +1015,10 @@ impl IntegrationsTab {
                 ICON_TRASH
             },
             p.foreground,
-            format!("Uninstall {name} (keeps Accessibility and Screen Recording permissions)"),
+            ghostex_i18n::tr_args(
+                "Uninstall {name} (keeps Accessibility and Screen Recording permissions)",
+                &[("name", &name)],
+            ),
             busy,
             checking_reason,
             |page, _window, cx| page.post("uninstallCuaDriver", cx),
@@ -1075,7 +1105,7 @@ impl IntegrationsTab {
         } else {
             let disabled = checking || job.running || job.blocked_reason.is_some();
             let reason = if checking {
-                format!("{name} status is being checked.")
+                ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
             } else {
                 job.running_reason
                     .clone()
@@ -1086,9 +1116,9 @@ impl IntegrationsTab {
                 p,
                 "integrations-trycua-install",
                 if job.running {
-                    format!("Installing {name}…")
+                    ghostex_i18n::tr_args("Installing {name}…", &[("name", &name)])
                 } else {
-                    format!("Install {name}")
+                    ghostex_i18n::tr_args("Install {name}", &[("name", &name)])
                 },
                 Some(if job.running {
                     ICON_LOADER
@@ -1114,8 +1144,11 @@ impl IntegrationsTab {
         let controls = controls_to_come(p, self.coming, controls);
         let installed_prefix = if installed && !self.coming {
             match version {
-                Some(version) => format!("Version {version} installed. "),
-                None => "Installed. ".to_string(),
+                Some(version) => format!(
+                    "{} ",
+                    ghostex_i18n::tr_args("Version {version} installed.", &[("version", version)])
+                ),
+                None => format!("{} ", ghostex_i18n::tr("Installed.")),
             }
         } else {
             String::new()
@@ -1123,9 +1156,14 @@ impl IntegrationsTab {
         // CDXC:ManagedTools 2026-12-08 DECISION: Q845 "plus wording": before Install, the row says
         // that Cua Driver's own setup window comes next on a Mac, so it is no surprise.
         let next_step = if !installed && cfg!(target_os = "macos") {
-            " Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+            format!(
+                " {}",
+                ghostex_i18n::tr(
+                    "Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+                )
+            )
         } else {
-            ""
+            String::new()
         };
         let info = self.trycua_info_button(p, next_step.trim(), cx);
         rows.push(integration_row_with_info(
@@ -1142,9 +1180,7 @@ impl IntegrationsTab {
             RowTitle {
                 link: Some(self.trycua_repository_link(p, cx)),
                 label: name.clone(),
-                description: format!(
-                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.{next_step}"
-                ),
+                description: format!("{installed_prefix}{}{next_step}", ghostex_i18n::tr_args("{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.", &[("name", &name)])),
                 badge: None,
                 pill: None,
             },
@@ -1245,9 +1281,7 @@ impl IntegrationsTab {
                 RowTitle {
                     link: None,
                     label: "Install command".to_string(),
-                    description: format!(
-                        "Install {name} runs this command in the background and shows its progress here. You can also run it yourself."
-                    ),
+                    description: ghostex_i18n::tr_args("Install {name} runs this command in the background and shows its progress here. You can also run it yourself.", &[("name", &name)]),
                     badge: None,
                     pill: None,
                 },
@@ -1358,8 +1392,9 @@ impl IntegrationsTab {
             "Agent skills",
             Some(
                 format!(
-                    "{} Uninstall all removes those too.",
-                    tool_sections::TOOL_SKILLS_POINTER
+                    "{} {}",
+                    ghostex_i18n::tr(tool_sections::TOOL_SKILLS_POINTER),
+                    ghostex_i18n::tr("Uninstall all removes those too.")
                 )
                 .into(),
             ),
@@ -1436,7 +1471,7 @@ impl IntegrationsTab {
                 SharedString::from(format!("integrations-skill-uninstall-{}", skill.id)),
                 ICON_TRASH,
                 p.foreground,
-                format!("Uninstall {}", skill.name),
+                ghostex_i18n::tr_args("Uninstall {name}", &[("name", &skill.name)]),
                 checking,
                 "Skill status is being checked.".to_string(),
                 move |page, _window, cx| {
@@ -1467,9 +1502,15 @@ impl IntegrationsTab {
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
                 pill: if needs_trycua {
-                    Some(format!("Needs {}", trycua_name()))
+                    Some(ghostex_i18n::tr_args(
+                        "Needs {name}",
+                        &[("name", &trycua_name())],
+                    ))
                 } else if needs_spaceo {
-                    Some(format!("Needs {}", spaceo::spaceo_name()))
+                    Some(ghostex_i18n::tr_args(
+                        "Needs {name}",
+                        &[("name", &spaceo::spaceo_name())],
+                    ))
                 } else {
                     None
                 },
@@ -1542,9 +1583,7 @@ impl IntegrationsTab {
             p,
             "Floating Capture",
             Some(
-                format!(
-                    "A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta."
-                )
+                ghostex_i18n::tr_args("A button over every app: screenshot, mark up and send a prompt to any session without switching to Ghostex. {hotkey} opens the button's panel. With the same keys, A captures an area, Space the current app, F the full screen, and T writes a prompt, straight away. Turn it off in Settings > Extensions > Beta.", &[("hotkey", &hotkey)])
                 .into(),
             ),
             None,
@@ -1654,7 +1693,7 @@ impl IntegrationsTab {
             let name = self.shown_machine_label();
             blocks.push(PageBlock::plain(super::super::fields::static_note(
                 p,
-                format!("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}."),
+                ghostex_i18n::tr_args("OpenCode Browse uses the Chrome on the computer it runs on, so it is set up in Settings on {name}.", &[("name", &name)]),
                 false,
             )));
         }

@@ -34,38 +34,58 @@ impl IntegrationsTab {
         let current = text(status, &field("Version"));
         let latest = text(status, &field("LatestVersion"));
         let installed_suffix = current
-            .map(|current| format!(" (installed v{current})"))
+            .map(|current| {
+                format!(
+                    " {}",
+                    ghostex_i18n::tr_args("(installed v{version})", &[("version", &current)])
+                )
+            })
             .unwrap_or_default();
         let note = button
             .update_note
-            .map(|note| format!(". {note}"))
+            .map(|note| format!(". {}", ghostex_i18n::tr(&note)))
             .unwrap_or_default();
         let (icon, color, tooltip, message) = match flag(status, &field("UpdateAvailable")) {
             Some(true) => (
                 ICON_CIRCLE_ARROW_UP,
                 rgb(SKY_400),
                 match latest {
-                    Some(latest) => format!("Update {name} to v{latest}{installed_suffix}{note}"),
-                    None => format!("Update {name}{installed_suffix}{note}"),
+                    Some(latest) => format!(
+                        "{}{installed_suffix}{note}",
+                        ghostex_i18n::tr_args(
+                            "Update {name} to v{version}",
+                            &[("name", &name), ("version", latest)]
+                        )
+                    ),
+                    None => format!(
+                        "{}{installed_suffix}{note}",
+                        ghostex_i18n::tr_args("Update {name}", &[("name", &name)])
+                    ),
                 },
                 button.update_message,
             ),
             Some(false) => (
                 ICON_CIRCLE_CHECK,
                 p.muted,
-                format!(
-                    "{name}{} is up to date. Click to check again.",
-                    current
-                        .or(latest)
-                        .map(|version| format!(" v{version}"))
-                        .unwrap_or_default()
-                ),
+                match current.or(latest) {
+                    Some(version) => ghostex_i18n::tr_args(
+                        "{name} v{version} is up to date. Click to check again.",
+                        &[("name", &name), ("version", &version)],
+                    ),
+                    None => ghostex_i18n::tr_args(
+                        "{name} is up to date. Click to check again.",
+                        &[("name", &name)],
+                    ),
+                },
                 button.check_message,
             ),
             None => (
                 ICON_CLOUD_SEARCH,
                 p.foreground,
-                format!("Check for {name} updates{installed_suffix}"),
+                format!(
+                    "{}{installed_suffix}",
+                    ghostex_i18n::tr_args("Check for {name} updates", &[("name", &name)])
+                ),
                 button.check_message,
             ),
         };

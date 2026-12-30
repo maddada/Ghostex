@@ -78,7 +78,7 @@ impl IntegrationsTab {
         } else {
             let disabled = checking || job.running;
             let reason = if checking {
-                format!("{name} status is being checked.")
+                ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
             } else {
                 job.running_reason.clone().unwrap_or_default()
             };
@@ -86,9 +86,9 @@ impl IntegrationsTab {
                 p,
                 "integrations-spaceo-install",
                 if job.running {
-                    format!("Installing {name}…")
+                    ghostex_i18n::tr_args("Installing {name}…", &[("name", &name)])
                 } else {
-                    format!("Install {name}")
+                    ghostex_i18n::tr_args("Install {name}", &[("name", &name)])
                 },
                 Some(if job.running {
                     ICON_LOADER
@@ -128,8 +128,11 @@ impl IntegrationsTab {
         let controls = controls_to_come(p, self.coming, controls);
         let installed_prefix = if installed && !self.coming {
             match text(status, "spaceoVersion") {
-                Some(version) => format!("Version {version} installed. "),
-                None => "Installed. ".to_string(),
+                Some(version) => format!(
+                    "{} ",
+                    ghostex_i18n::tr_args("Version {version} installed.", &[("version", version)])
+                ),
+                None => format!("{} ", ghostex_i18n::tr("Installed.")),
             }
         } else {
             String::new()
@@ -151,7 +154,11 @@ impl IntegrationsTab {
                 link: None,
                 label: name.clone(),
                 description: format!(
-                    "{installed_prefix}{name} gives agents their own hidden screen on this Mac: apps open on a virtual display, so agents click, type and take screenshots there while you keep your own screen, pointer and focus. Installing it also installs the Ghostex SpaceO skill. Needs an Apple Silicon Mac with macOS 14 or later."
+                    "{installed_prefix}{}",
+                    ghostex_i18n::tr_args(
+                        "{name} gives agents their own hidden screen on this Mac: apps open on a virtual display, so agents click, type and take screenshots there while you keep your own screen, pointer and focus. Installing it also installs the Ghostex SpaceO skill. Needs an Apple Silicon Mac with macOS 14 or later.",
+                        &[("name", &name)]
+                    )
                 ),
                 badge: None,
                 pill: None,
@@ -165,12 +172,9 @@ impl IntegrationsTab {
             .map(|health| {
                 row_card("spaceo-health", RowCardTone::Warning, health.title.clone())
                     .body(health.detail.clone())
-                    .detail(
-                        health
-                            .spaceo_reason
-                            .as_ref()
-                            .map(|reason| format!("SpaceO's reason: {reason}.")),
-                    )
+                    .detail(health.spaceo_reason.as_ref().map(|reason| {
+                        ghostex_i18n::tr_args("SpaceO's reason: {reason}.", &[("reason", &reason)])
+                    }))
                     .action(row_card_dismiss(&self.store, HEALTH_CARD_KEY, cx))
                     .render(p)
             });
@@ -227,13 +231,16 @@ impl IntegrationsTab {
         let repairable = health.is_some_and(|health| health.repairable);
         let disabled = checking || job.running || repairing || !repairable;
         let reason = if repairing {
-            format!("Repairing {name}…")
+            ghostex_i18n::tr_args("Repairing {name}…", &[("name", &name)])
         } else if checking || health.is_none() {
-            format!("{name} status is being checked.")
+            ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
         } else if job.running {
             job.running_reason.clone().unwrap_or_default()
         } else if !repairable {
-            format!("{name} is working; nothing needs repairing.")
+            ghostex_i18n::tr_args(
+                "{name} is working; nothing needs repairing.",
+                &[("name", &name)],
+            )
         } else {
             String::new()
         };
@@ -256,10 +263,14 @@ impl IntegrationsTab {
             return button;
         }
         let tip = match health.map(|health| health.state.as_str()) {
-            Some("stuck") => format!(
-                "Stops {name} (its background service and {name} Viewer), runs `spaceo safety clear-host-health --operator`, starts {name} again and checks it. Refuses while an agent still has a {name} screen open."
+            Some("stuck") => ghostex_i18n::tr_args(
+                "Stops {name} (its background service and {name} Viewer), runs `spaceo safety clear-host-health --operator`, starts {name} again and checks it. Refuses while an agent still has a {name} screen open.",
+                &[("name", &name)],
             ),
-            _ => format!("Starts {name}'s background service again and checks it."),
+            _ => ghostex_i18n::tr_args(
+                "Starts {name}'s background service again and checks it.",
+                &[("name", &name)],
+            ),
         };
         div()
             .id("integrations-spaceo-repair-tip")
@@ -280,12 +291,16 @@ impl IntegrationsTab {
         let name = spaceo_name();
         let current = text(status, "spaceoVersion");
         let installed_suffix = current
-            .map(|current| format!(" (installed v{current})"))
+            .map(|current| {
+                format!(
+                    " {}",
+                    ghostex_i18n::tr_args("(installed v{version})", &[("version", &current)])
+                )
+            })
             .unwrap_or_default();
-        let checking_reason = job
-            .running_reason
-            .clone()
-            .unwrap_or_else(|| format!("{name} status is being checked."));
+        let checking_reason = job.running_reason.clone().unwrap_or_else(|| {
+            ghostex_i18n::tr_args("{name} status is being checked.", &[("name", &name)])
+        });
         let busy = checking || job.running;
         let running = |operations: &[&str]| {
             job.operation
@@ -298,7 +313,10 @@ impl IntegrationsTab {
             prefix: "spaceo",
             update_message: "installSpaceo",
             check_message: "checkSpaceoUpdate",
-            update_note: Some(format!("Agents using {name} finish first.")),
+            update_note: Some(ghostex_i18n::tr_args(
+                "Agents using {name} finish first.",
+                &[("name", &name)],
+            )),
             updating: running(&["update"]),
             disabled: busy,
             disabled_reason: checking_reason.clone(),
@@ -315,7 +333,8 @@ impl IntegrationsTab {
                 },
                 p.foreground,
                 format!(
-                    "Reinstall the latest {name}{installed_suffix}. {}",
+                    "{}{installed_suffix}. {}",
+                    ghostex_i18n::tr_args("Reinstall the latest {name}", &[("name", &name)]),
                     job.plan.clone().unwrap_or_default()
                 )
                 .trim()
@@ -334,8 +353,9 @@ impl IntegrationsTab {
                     ICON_TRASH
                 },
                 p.foreground,
-                format!(
-                    "Uninstall {name} (ends any agent's {name} session; keeps Accessibility and Screen Recording permissions)"
+                ghostex_i18n::tr_args(
+                    "Uninstall {name} (ends any agent's {name} session; keeps Accessibility and Screen Recording permissions)",
+                    &[("name", &name)],
                 ),
                 busy,
                 checking_reason,
@@ -411,8 +431,9 @@ impl IntegrationsTab {
             RowTitle {
                 link: None,
                 label: "Install command".to_string(),
-                description: format!(
-                    "Install {name} runs this command in the background, then keeps {name} running."
+                description: ghostex_i18n::tr_args(
+                    "Install {name} runs this command in the background, then keeps {name} running.",
+                    &[("name", &name)],
                 ),
                 badge: None,
                 pill: None,

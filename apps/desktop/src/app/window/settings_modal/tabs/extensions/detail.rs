@@ -79,7 +79,9 @@ impl ExtensionsTab {
             on_back,
             cx,
         );
-        let description = div().child(description).into_any_element();
+        let description = div()
+            .child(crate::app::window::native_modal_kit::tr_text(description))
+            .into_any_element();
         let description = self.said_or_unread(p, description, cx);
         h_flex()
             .w_full()
@@ -120,7 +122,7 @@ impl ExtensionsTab {
                             .text_size(px(13.0))
                             .line_height(px(21.13))
                             .text_color(hsla(p.muted))
-                            .child(description),
+                            .child(crate::app::window::native_modal_kit::tr_text(description)),
                     ),
             )
             .into_any_element()
@@ -175,7 +177,9 @@ impl ExtensionsTab {
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(hsla(p.foreground_alpha(0.9)))
-                    .child(label.to_string()),
+                    .child(crate::app::window::native_modal_kit::tr_text(
+                        label.to_string(),
+                    )),
             )
             .child(
                 div()
@@ -231,7 +235,9 @@ impl ExtensionsTab {
                                     .text_size(px(14.0))
                                     .line_height(px(20.0))
                                     .text_color(hsla(p.foreground_alpha(0.9)))
-                                    .child(title.to_string()),
+                                    .child(crate::app::window::native_modal_kit::tr_text(
+                                        title.to_string(),
+                                    )),
                             )
                             .child(
                                 div()
@@ -239,7 +245,9 @@ impl ExtensionsTab {
                                     .text_size(px(13.0))
                                     .line_height(px(18.57))
                                     .text_color(hsla(p.muted))
-                                    .child(caption.to_string()),
+                                    .child(crate::app::window::native_modal_kit::tr_text(
+                                        caption.to_string(),
+                                    )),
                             ),
                     ),
             )
@@ -488,9 +496,9 @@ impl ExtensionsTab {
                                     .text_size(px(13.0))
                                     .line_height(px(18.57))
                                     .text_color(hsla(p.muted))
-                                    .child(
+                                    .child(ghostex_i18n::tr(
                                         "Required preferences must be completed before first use.",
-                                    ),
+                                    )),
                             )
                             .child(form)
                             .child(div().mt(px(16.0)).flex().child(save)),
@@ -567,9 +575,9 @@ impl ExtensionsTab {
                 }
             }
         } else if extension.is_terminal_pane() {
-            format!(
-                "Open it from its header icon while pinned, Quick Access (Open {}), or Extensions in the rail's ⋯ menu.",
-                extension.title()
+            ghostex_i18n::tr_args(
+                "Open it from its header icon while pinned, Quick Access (Open {title}), or Extensions in the rail's ⋯ menu.",
+                &[("title", &extension.title())],
             )
         } else {
             "Available from its configured placement.".to_string()
@@ -660,9 +668,9 @@ impl ExtensionsTab {
                             .child(settings_sized_button(
                                 p,
                                 "extension-detail-update",
-                                format!(
-                                    "Update to v{}",
-                                    catalog_version.clone().unwrap_or_default()
+                                ghostex_i18n::tr_args(
+                                    "Update to v{version}",
+                                    &[("version", &catalog_version.clone().unwrap_or_default())],
                                 ),
                                 None,
                                 None,
@@ -857,7 +865,10 @@ impl ExtensionsTab {
                                 .text_size(px(13.0))
                                 .line_height(px(18.57))
                                 .text_color(hsla(p.destructive))
-                                .child(format!("{} is required.", definition.title)),
+                                .child(ghostex_i18n::tr_args(
+                                    "{title} is required.",
+                                    &[("title", &definition.title)],
+                                )),
                         )
                     })
                     .into_any_element(),
@@ -918,7 +929,7 @@ impl ExtensionsTab {
             .as_deref()
             .is_some_and(|installed| is_version_newer(&entry.version(), installed));
         let action_label = if update_available {
-            format!("Update to v{}", entry.version())
+            ghostex_i18n::tr_args("Update to v{version}", &[("version", &entry.version())])
         } else if installed_version.is_some() {
             "Installed".to_string()
         } else {
@@ -1003,7 +1014,10 @@ impl ExtensionsTab {
             v_flex()
                 .w_full()
                 .gap(px(10.0))
-                .child(section_label(p, format!("About {}", entry.title())))
+                .child(section_label(
+                    p,
+                    ghostex_i18n::tr_args("About {title}", &[("title", &entry.title())]),
+                ))
                 .child(readme)
                 .into_any_element(),
         );
@@ -1178,7 +1192,7 @@ impl ExtensionsTab {
                 items.push(item(
                     super::super::super::fields::icon::ALERT_TRIANGLE,
                     "Loads a remote website".into(),
-                    format!("This extension opens {url} directly. The page runs outside Ghostex and cannot use the extension bridge, but it sees whatever you type into it."),
+                    ghostex_i18n::tr_args("This extension opens {url} directly. The page runs outside Ghostex and cannot use the extension bridge, but it sees whatever you type into it.", &[("url", &url)]),
                 ));
             }
             v_flex()
@@ -1277,7 +1291,7 @@ impl ExtensionsTab {
             )
             .child(modal_header(
                 &m,
-                format!("Install {}?", entry.title()),
+                ghostex_i18n::tr_args("Install {title}?", &[("title", &entry.title())]),
                 Some("Review the access this audited extension declares before installing it."),
             ))
             .child(body)

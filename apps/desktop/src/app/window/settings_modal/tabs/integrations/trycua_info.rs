@@ -30,7 +30,10 @@ impl IntegrationsTab {
         let button = div()
             .id("integrations-trycua-info")
             .role(gpui::Role::Button)
-            .aria_label(SharedString::from(format!("How {} works", trycua_name())))
+            .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                "How {name} works",
+                &[("name", &trycua_name())],
+            )))
             .flex_shrink_0()
             .size(px(20.0))
             .flex()

@@ -184,11 +184,15 @@ impl IntegrationsTab {
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match page.remote.error.take() {
-                    Some(error) => ("warning", format!("{skill_label} not fixed"), error),
+                    Some(error) => (
+                        "warning",
+                        ghostex_i18n::tr_args("{name} not fixed", &[("name", &skill_label)]),
+                        error,
+                    ),
                     None => (
                         "success",
-                        format!("{skill_label} fixed"),
-                        format!("{agent_name} can see it now."),
+                        ghostex_i18n::tr_args("{name} fixed", &[("name", &skill_label)]),
+                        ghostex_i18n::tr_args("{agent} can see it now.", &[("agent", &agent_name)]),
                     ),
                 };
                 page.store

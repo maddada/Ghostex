@@ -135,10 +135,14 @@ fn item_subject(item: &Value) -> String {
     let extension = status_extension(text(item, "extension"));
     match text(item, "target").unwrap_or_default() {
         "editor" => extension
-            .map(|extension| format!("Editor default .{extension}"))
+            .map(|extension| {
+                ghostex_i18n::tr_args("Editor default .{extension}", &[("extension", &extension)])
+            })
             .unwrap_or_else(|| "Editor defaults".to_string()),
         "scriptRunner" => extension
-            .map(|extension| format!("Script runner .{extension}"))
+            .map(|extension| {
+                ghostex_i18n::tr_args("Script runner .{extension}", &[("extension", &extension)])
+            })
             .unwrap_or_else(|| "Script runner".to_string()),
         "ghostexLinks" => {
             if text(item, "scheme") == Some("ghostex") {
@@ -234,7 +238,7 @@ impl OsIntegrationTab {
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(hsla(p.muted))
-                    .child(value)
+                    .child(crate::app::window::native_modal_kit::tr_text(value))
                     .into_any_element(),
             ),
         )
@@ -388,7 +392,13 @@ impl Render for OsIntegrationTab {
                     } else if links_default {
                         "Default".to_string()
                     } else {
-                        format!("Default: {}", links_default_id.unwrap_or("None"))
+                        ghostex_i18n::tr_args(
+                            "Default: {browser}",
+                            &[(
+                                "browser",
+                                links_default_id.unwrap_or(ghostex_i18n::tr("None")),
+                            )],
+                        )
                     };
                     let (editor_matching, editor_total) =
                         defaults_count(status, "editorDefaults", bundle_id);
@@ -407,12 +417,24 @@ impl Render for OsIntegrationTab {
                     rows.push(self.diagnostic_row("ghostex:// links", links, cx));
                     rows.push(self.diagnostic_row(
                         "Editor defaults",
-                        format!("{editor_matching}/{editor_total} sampled"),
+                        ghostex_i18n::tr_args(
+                            "{matching}/{total} sampled",
+                            &[
+                                ("matching", &editor_matching.to_string()),
+                                ("total", &editor_total.to_string()),
+                            ],
+                        ),
                         cx,
                     ));
                     rows.push(self.diagnostic_row(
                         "Script defaults",
-                        format!("{script_matching}/{script_total} sampled"),
+                        ghostex_i18n::tr_args(
+                            "{matching}/{total} sampled",
+                            &[
+                                ("matching", &script_matching.to_string()),
+                                ("total", &script_total.to_string()),
+                            ],
+                        ),
                         cx,
                     ));
                 }

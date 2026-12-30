@@ -45,13 +45,17 @@ impl SwitchOffer {
             computer: machine_id.as_ref().map(|_| {
                 item["computerName"]
                     .as_str()
-                    .unwrap_or("that computer")
+                    .unwrap_or(ghostex_i18n::tr("that computer"))
                     .to_string()
             }),
             machine_id,
-            name: item["name"].as_str().unwrap_or("the agent").to_string(),
+            name: item["name"]
+                .as_str()
+                .unwrap_or(ghostex_i18n::tr("the agent"))
+                .to_string(),
             manager: text("manager").unwrap_or_else(|| "system".to_string()),
-            folder: text("folder").unwrap_or_else(|| "your home folder".to_string()),
+            folder: text("folder")
+                .unwrap_or_else(|| ghostex_i18n::tr("your home folder").to_string()),
         })
     }
 }

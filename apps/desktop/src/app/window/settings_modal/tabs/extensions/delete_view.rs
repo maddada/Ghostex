@@ -90,7 +90,7 @@ impl ExtensionsTab {
             )
         };
         let name = if pending.name.trim().is_empty() {
-            "this view".to_string()
+            ghostex_i18n::tr("this view").to_string()
         } else {
             pending.name.trim().to_string()
         };
@@ -127,7 +127,7 @@ impl ExtensionsTab {
             )
             .child(modal_header(
                 &m,
-                format!("Delete {name}?"),
+                ghostex_i18n::tr_args("Delete {name}?", &[("name", &name)]),
                 Some("This removes the view from every project."),
             ))
             .child(modal_footer(vec![cancel, confirm]))

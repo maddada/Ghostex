@@ -120,10 +120,12 @@ impl ExtensionsTab {
                     let done = component["doneBytes"].as_f64().unwrap_or(0.0);
                     let total = component["totalBytes"].as_f64().unwrap_or(0.0);
                     if total > 0.0 {
-                        format!(
-                            "Downloading Collab\u{2026} {}% of {:.0} MB",
-                            ((done / total) * 100.0).floor(),
-                            total / 1_000_000.0
+                        ghostex_i18n::tr_args(
+                            "Downloading Collab… {percent}% of {size} MB",
+                            &[
+                                ("percent", &(((done / total) * 100.0).floor()).to_string()),
+                                ("size", &format!("{:.0}", total / 1_000_000.0)),
+                            ],
                         )
                     } else {
                         "Downloading Collab\u{2026}".to_string()
@@ -131,22 +133,28 @@ impl ExtensionsTab {
                 }
                 "installing" => "Installing Collab\u{2026}".to_string(),
                 "removing" => "Uninstalling Collab\u{2026}".to_string(),
-                "failed" => format!(
-                    "Couldn't install Collab. {}",
-                    component["error"].as_str().unwrap_or_default()
+                "failed" => ghostex_i18n::tr_args(
+                    "Couldn't install Collab. {reason}",
+                    &[("reason", &component["error"].as_str().unwrap_or_default())],
                 ),
                 _ if installed => match component["status"].as_str() {
                     Some("running") => match &update {
                         // A build id is never shown; the card's info tooltip has it.
                         Some(version) => match short_version(version) {
-                            Some(version) => format!("Running. Update {version} is ready."),
+                            Some(version) => ghostex_i18n::tr_args(
+                                "Running. Update {version} is ready.",
+                                &[("version", &version)],
+                            ),
                             None => "Running. An update is ready.".to_string(),
                         },
                         None => "Running. Share is in each chat's header.".to_string(),
                     },
-                    Some("failed") => format!(
-                        "Collab stopped. {}",
-                        component["statusError"].as_str().unwrap_or_default()
+                    Some("failed") => ghostex_i18n::tr_args(
+                        "Collab stopped. {reason}",
+                        &[(
+                            "reason",
+                            &component["statusError"].as_str().unwrap_or_default(),
+                        )],
                     ),
                     _ => "Starting\u{2026}".to_string(),
                 },
@@ -257,11 +265,13 @@ impl ExtensionsTab {
             .text_size(px(13.0))
             .line_height(px(18.57))
             .text_color(hsla(p.muted))
-            .child(status)
+            .child(crate::app::window::native_modal_kit::tr_text(status))
             .into_any_element();
         let mut meta = match component["version"].as_str() {
-            Some(version) if installed => format!("Extension \u{b7} {version}"),
-            _ => "Extension \u{b7} Downloaded when installed".to_string(),
+            Some(version) if installed => {
+                ghostex_i18n::tr_args("Extension · {version}", &[("version", &version)])
+            }
+            _ => ghostex_i18n::tr("Extension · Downloaded when installed").to_string(),
         };
         // Whether it is installed isn't known yet.
         let unread = component.is_null() && self.collab_card.error.is_none();
@@ -271,7 +281,10 @@ impl ExtensionsTab {
             control
         };
         if let Some(update) = update.as_deref().filter(|update| is_long_value(update)) {
-            meta.push_str(&format!(" \u{b7} Update {update}"));
+            meta.push_str(&format!(
+                " · {}",
+                ghostex_i18n::tr_args("Update {version}", &[("version", update)])
+            ));
         }
         let card = grid_card(
             p,

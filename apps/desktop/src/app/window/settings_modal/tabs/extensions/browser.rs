@@ -276,7 +276,10 @@ impl BrowserState {
 
 /// The page's notice when an install left the extension's skill out (a name clash, skills.rs).
 pub(crate) fn skill_left_out_message(reason: String) -> String {
-    format!("Skill not installed. {reason} Ghostex left that one alone.")
+    ghostex_i18n::tr_args(
+        "Skill not installed. {reason} Ghostex left that one alone.",
+        &[("reason", &reason)],
+    )
 }
 
 fn rpc_error(error: String) -> String {

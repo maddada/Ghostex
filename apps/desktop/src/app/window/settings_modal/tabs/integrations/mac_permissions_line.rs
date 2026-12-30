@@ -130,21 +130,30 @@ fn line(list: &MacPermissions) -> Option<(MacPermissionRow, String)> {
         tools.iter().copied().filter(|row| wanted(row)).collect()
     };
     let names = |rows: &[&MacPermissionRow]| {
-        let names: Vec<_> = rows.iter().map(|row| row.id.title()).collect();
-        names.join(" and ")
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| ghostex_i18n::tr(row.id.title()))
+            .collect();
+        crate::app::window::settings_modal::fields::and_list(&names)
     };
     let missing = named(|row| row.state.missing());
     if let Some(first) = missing.first() {
         return Some((
             **first,
-            format!("macOS doesn't allow {} yet.", names(&missing)),
+            ghostex_i18n::tr_args(
+                "macOS doesn't allow {names} yet.",
+                &[("names", &names(&missing))],
+            ),
         ));
     }
     let restart = named(|row| row.state == MacPermissionState::NeedsRestart);
     if let Some(first) = restart.first() {
         return Some((
             **first,
-            format!("macOS allows it. Restart {} to use it.", names(&restart)),
+            ghostex_i18n::tr_args(
+                "macOS allows it. Restart {names} to use it.",
+                &[("names", &names(&restart))],
+            ),
         ));
     }
     let unknown = named(|row| row.state == MacPermissionState::Unknown);

@@ -903,7 +903,11 @@ impl ExtensionsTab {
     pub(crate) fn start_choosing_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choosing_template = true;
         if self.template_query.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search templates"));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(
+                    crate::app::window::native_modal_kit::tr_text("Search templates"),
+                )
+            });
             let subscription = cx.subscribe_in(
                 &input,
                 window,

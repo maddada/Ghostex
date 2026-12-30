@@ -118,7 +118,7 @@ fn list_names(names: &[String]) -> String {
     match names.len() {
         0 => String::new(),
         1 => names[0].clone(),
-        count => format!("{} and {}", names[..count - 1].join(", "), names[count - 1]),
+        count => crate::app::window::settings_modal::fields::and_list(names),
     }
 }
 
@@ -138,30 +138,45 @@ fn scope_sentence(
     };
     if scope.default_shown {
         if selection.targets.is_empty() {
-            return format!("{title} shows in every project.");
+            return ghostex_i18n::tr_args("{title} shows in every project.", &[("title", &title)]);
         }
-        return format!(
-            "{title} shows everywhere except {}{}.",
-            names(&selection.targets),
-            if keep.is_empty() {
-                String::new()
-            } else {
-                format!(", but stays in {keep}")
-            }
-        );
+        return if keep.is_empty() {
+            ghostex_i18n::tr_args(
+                "{title} shows everywhere except {names}.",
+                &[("title", title), ("names", &names(&selection.targets))],
+            )
+        } else {
+            ghostex_i18n::tr_args(
+                "{title} shows everywhere except {names}, but stays in {others}.",
+                &[
+                    ("title", title),
+                    ("names", &names(&selection.targets)),
+                    ("others", &keep),
+                ],
+            )
+        };
     }
     if selection.targets.is_empty() {
-        return format!("{title} is hidden everywhere. Pick where it should show.");
+        return ghostex_i18n::tr_args(
+            "{title} is hidden everywhere. Pick where it should show.",
+            &[("title", &title)],
+        );
     }
-    format!(
-        "{title} shows only in {}{}.",
-        names(&selection.targets),
-        if keep.is_empty() {
-            String::new()
-        } else {
-            format!(", but not in {keep}")
-        }
-    )
+    if keep.is_empty() {
+        ghostex_i18n::tr_args(
+            "{title} shows only in {names}.",
+            &[("title", title), ("names", &names(&selection.targets))],
+        )
+    } else {
+        ghostex_i18n::tr_args(
+            "{title} shows only in {names}, but not in {others}.",
+            &[
+                ("title", title),
+                ("names", &names(&selection.targets)),
+                ("others", &keep),
+            ],
+        )
+    }
 }
 
 /// The editor's options: spaces, then projects, each with the stored entries that no longer
@@ -331,7 +346,9 @@ impl ExtensionsTab {
             let all = all_options.clone();
             move |id: &str| -> String {
                 match all.iter().find(|option| option.id == id) {
-                    Some(option) if option.is_space => format!("the {} space", option.label),
+                    Some(option) if option.is_space => {
+                        ghostex_i18n::tr_args("the {label} space", &[("label", &option.label)])
+                    }
                     Some(option) => option.label.clone(),
                     None => id.to_string(),
                 }
@@ -401,7 +418,13 @@ impl ExtensionsTab {
             )
         };
         let mut rows: Vec<AnyElement> = vec![
-            rule_row(p, None, format!("Show {title}"), false, mode),
+            rule_row(
+                p,
+                None,
+                ghostex_i18n::tr_args("Show {title}", &[("title", &title)]),
+                false,
+                mode,
+            ),
             rule_row(
                 p,
                 None,
@@ -498,7 +521,10 @@ impl ExtensionsTab {
                             .line_height(px(20.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
-                            .child(format!("Where {title} is shown")),
+                            .child(ghostex_i18n::tr_args(
+                                "Where {title} is shown",
+                                &[("title", &title)],
+                            )),
                     )
                     .child(reset),
             )
@@ -804,7 +830,7 @@ impl ExtensionsTab {
             .items_center()
             .justify_between()
             .child(if count > 0 {
-                format!("{count} selected")
+                ghostex_i18n::tr_args("{count} selected", &[("count", &count.to_string())])
             } else {
                 "Nothing selected".to_string()
             })

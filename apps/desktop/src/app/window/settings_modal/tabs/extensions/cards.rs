@@ -201,7 +201,7 @@ pub(crate) fn card_group_with_note(
                 .text_size(px(13.0))
                 .line_height(px(18.57))
                 .text_color(hsla(p.muted))
-                .child(label.into())
+                .child(crate::app::window::native_modal_kit::tr_text(label))
                 .children(
                     note.map(|note| div().text_color(hsla(css_fade(p.muted, 0.7))).child(note)),
                 ),
@@ -427,7 +427,10 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                 .when_some(link_open.clone(), |this, open| {
                     keep_press(this, true)
                         .role(gpui::Role::Link)
-                        .aria_label(SharedString::from(format!("{} details", spec.title)))
+                        .aria_label(SharedString::from(ghostex_i18n::tr_args(
+                            "{title} details",
+                            &[("title", &spec.title)],
+                        )))
                         .cursor_pointer()
                         .hover(|this| this.underline())
                         .on_click(move |event, window, cx| {
@@ -636,7 +639,7 @@ pub(crate) fn card_status(p: &SettingsPalette, text: impl Into<SharedString>) ->
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }
 
@@ -708,7 +711,7 @@ pub(crate) fn empty_state(
                 .text_size(px(14.0))
                 .line_height(px(20.0))
                 .text_color(hsla(p.foreground))
-                .child(title.into()),
+                .child(crate::app::window::native_modal_kit::tr_text(title)),
         )
         .child(
             div()
@@ -717,7 +720,7 @@ pub(crate) fn empty_state(
                 .text_size(px(13.0))
                 .line_height(px(21.13))
                 .text_color(hsla(p.muted))
-                .child(description.into()),
+                .child(crate::app::window::native_modal_kit::tr_text(description)),
         )
         .children(action.map(|action| div().mt(px(8.0)).child(action)))
         .into_any_element()
@@ -776,6 +779,6 @@ pub(crate) fn section_label(p: &SettingsPalette, text: impl Into<SharedString>) 
         .text_size(px(13.0))
         .line_height(px(18.57))
         .text_color(hsla(p.muted))
-        .child(text.into())
+        .child(crate::app::window::native_modal_kit::tr_text(text))
         .into_any_element()
 }

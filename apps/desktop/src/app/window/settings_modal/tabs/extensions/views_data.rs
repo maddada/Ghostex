@@ -309,16 +309,22 @@ pub(crate) fn view_scope_description(
         return if hidden.is_empty() {
             "All projects".to_string()
         } else {
-            format!("Everywhere except {}", hidden.join(", "))
+            ghostex_i18n::tr_args(
+                "Everywhere except {names}",
+                &[("names", &hidden.join(", "))],
+            )
         };
     }
     if shown.is_empty() {
         return "Hidden everywhere".to_string();
     }
     if hidden.is_empty() {
-        format!("Only {}", shown.join(", "))
+        ghostex_i18n::tr_args("Only {names}", &[("names", &shown.join(", "))])
     } else {
-        format!("Only {}, except {}", shown.join(", "), hidden.join(", "))
+        ghostex_i18n::tr_args(
+            "Only {names}, except {others}",
+            &[("names", &shown.join(", ")), ("others", &hidden.join(", "))],
+        )
     }
 }
 
@@ -580,9 +586,10 @@ impl CustomView {
             "report" => {
                 let directory = field("reportDirectory");
                 format!(
-                    "HTML report · {}",
+                    "{} · {}",
+                    ghostex_i18n::tr("HTML report"),
                     if directory.is_empty() {
-                        "Choose an output directory".to_string()
+                        ghostex_i18n::tr("Choose an output directory").to_string()
                     } else {
                         directory
                     }
@@ -594,9 +601,10 @@ impl CustomView {
                 } else {
                     let command = field("command");
                     format!(
-                        "Dev server · {}",
+                        "{} · {}",
+                        ghostex_i18n::tr("Dev server"),
                         if command.is_empty() {
-                            "Set a project command".to_string()
+                            ghostex_i18n::tr("Set a project command").to_string()
                         } else {
                             command
                         }
@@ -608,7 +616,7 @@ impl CustomView {
                 if destination == "project" {
                     "Website · URL supplied by each project".to_string()
                 } else if let Some(rest) = destination.strip_prefix("github-") {
-                    format!("Website · Current repository {rest}")
+                    ghostex_i18n::tr_args("Website · Current repository {rest}", &[("rest", &rest)])
                 } else {
                     let url = self.url();
                     if url.is_empty() {

@@ -97,7 +97,7 @@ impl ExtensionsTab {
     fn shown_machine_label(&self) -> String {
         self.shown_machine_name
             .clone()
-            .unwrap_or_else(|| "the remote machine".to_string())
+            .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string())
     }
 
     fn remote_request(
@@ -154,11 +154,20 @@ impl ExtensionsTab {
                 // A refusal keeps the last answer and says why in a toast; the banner is for a
                 // machine that can't be read at all.
                 if let Some(error) = page.remote.error.take() {
-                    let verb = if on { "on" } else { "off" };
                     page.store.update(cx, |store, cx| {
                         store.toast(
                             "warning",
-                            &format!("{title} not turned {verb} on {machine}"),
+                            &if on {
+                                ghostex_i18n::tr_args(
+                                    "{title} not turned on on {computer}",
+                                    &[("title", &title), ("computer", &machine)],
+                                )
+                            } else {
+                                ghostex_i18n::tr_args(
+                                    "{title} not turned off on {computer}",
+                                    &[("title", &title), ("computer", &machine)],
+                                )
+                            },
                             &error,
                             cx,
                         )
@@ -196,7 +205,10 @@ impl ExtensionsTab {
             body.push(
                 div()
                     .text_color(hsla(p.muted))
-                    .child(format!("Reading {machine}'s extensions…"))
+                    .child(ghostex_i18n::tr_args(
+                        "Reading {computer}'s extensions…",
+                        &[("computer", &machine)],
+                    ))
                     .into_any_element(),
             );
         } else {
@@ -210,11 +222,9 @@ impl ExtensionsTab {
         }
         plain_section(
             p,
-            format!("Built-in on {machine}"),
+            ghostex_i18n::tr_args("Built-in on {computer}", &[("computer", &machine)]),
             div()
-                .child(format!(
-                    "Features Ghostex on {machine} runs itself. Turning one on here turns it on there; this computer's own switches stay as they are."
-                ))
+                .child(ghostex_i18n::tr_args("Features Ghostex on {computer} runs itself. Turning one on here turns it on there; this computer's own switches stay as they are.", &[("computer", &machine)]))
                 .into_any_element(),
             None,
             v_flex().w_full().gap(px(12.0)).children(body).into_any_element(),
@@ -262,9 +272,15 @@ impl ExtensionsTab {
             .collect();
         let description = if !switch.on && !unlocks.is_empty() {
             format!(
-                "Needed for {}. {}",
-                unlocks.join(" and "),
-                extension.description
+                "{} {}",
+                ghostex_i18n::tr_args(
+                    "Needed for {names}.",
+                    &[(
+                        "names",
+                        &crate::app::window::settings_modal::fields::and_list(&unlocks)
+                    )]
+                ),
+                ghostex_i18n::tr(&extension.description)
             )
         } else {
             extension.description.clone()

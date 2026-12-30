@@ -247,10 +247,16 @@ impl StorageTab {
                         (false, Ok(reply)) => {
                             page.clean_up = None;
                             page.freed = Some(match (reply.freed_bytes, reply.refused.len()) {
-                                (bytes, 0) => format!("Freed {}.", format::freed(bytes)),
-                                (bytes, kept) => format!(
-                                    "Freed {}. {kept} kept: they still hold work.",
-                                    format::freed(bytes)
+                                (bytes, 0) => ghostex_i18n::tr_args(
+                                    "Freed {size}.",
+                                    &[("size", &format::freed(bytes))],
+                                ),
+                                (bytes, kept) => ghostex_i18n::tr_args(
+                                    "Freed {size}. {count} kept: they still hold work.",
+                                    &[
+                                        ("size", &format::freed(bytes)),
+                                        ("count", &kept.to_string()),
+                                    ],
                                 ),
                             });
                         }
@@ -299,18 +305,8 @@ impl StorageTab {
                 "downloading" => "Downloading Storage\u{2026}".to_string(),
                 "installing" => "Installing Storage\u{2026}".to_string(),
                 "removing" => "Uninstalling Storage\u{2026}".to_string(),
-                "failed" => format!(
-                    "Couldn't install Storage. {}",
-                    state.phase_detail.clone().unwrap_or_default()
-                ),
-                _ if state.installed => format!(
-                    "Installed{}. Open shows what fills each of your computers' disks. Uninstall removes the scanner and its cache; the switches below keep working.",
-                    state
-                        .version
-                        .as_deref()
-                        .map(|version| format!(" ({version})"))
-                        .unwrap_or_default()
-                ),
+                "failed" => ghostex_i18n::tr_args("Couldn't install Storage. {reason}", &[("reason", &state.phase_detail.clone().unwrap_or_default())]),
+                _ if state.installed => format!("{} {}", match state.version.as_deref() { Some(version) => ghostex_i18n::tr_args("Installed ({version}).", &[("version", version)]), None => ghostex_i18n::tr("Installed.").to_string() }, ghostex_i18n::tr("Open shows what fills each of your computers' disks. Uninstall removes the scanner and its cache; the switches below keep working.")),
                 _ if !state.installable => {
                     "This build of Ghostex has no Storage scanner to install.".to_string()
                 }
@@ -466,22 +462,9 @@ impl StorageTab {
                 (
                     match count {
                         1 => "Remove 1 item?".to_string(),
-                        n => format!("Remove {n} items?"),
+                        n => ghostex_i18n::tr_args("Remove {count} items?", &[("count", &n.to_string())]),
                     },
-                    format!(
-                        "Gives {} back. These delete permanently; they come back from git or the next build.{}",
-                        format::bytes(bytes),
-                        if preview.items.iter().any(|item| {
-                            matches!(
-                                item.kind,
-                                SpaceKind::MergedWorktree | SpaceKind::IdleWorktree
-                            )
-                        }) {
-                            " The chats stay, asleep."
-                        } else {
-                            ""
-                        }
-                    ),
+                    format!("{} {}{}", ghostex_i18n::tr_args("Gives {size} back.", &[("size", &format::bytes(bytes))]), ghostex_i18n::tr("These delete permanently; they come back from git or the next build."), if preview.items.iter().any(|item| { matches!(item.kind, SpaceKind::MergedWorktree | SpaceKind::IdleWorktree) }) { format!(" {}", ghostex_i18n::tr("The chats stay, asleep.")) } else { String::new() }),
                     vec![list],
                     true,
                 )

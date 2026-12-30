@@ -280,7 +280,10 @@ impl UpdatesTab {
                 unread_line(
                     p,
                     "updates-unread",
-                    &ghostex_i18n::tr_args("Couldn't check: {error}", &[("error", error)]),
+                    &ghostex_i18n::tr_args(
+                        "Couldn't check: {error}",
+                        &[("error", &ghostex_i18n::tr_sent(error))],
+                    ),
                     self.trying_again,
                     |tab: &mut Self, _, cx| {
                         tab.trying_again = true;
@@ -364,7 +367,7 @@ impl UpdatesTab {
                             .text_size(px(13.0))
                             .line_height(px(18.85))
                             .text_color(hsla(p.muted))
-                            .child(checked)
+                            .child(crate::app::window::native_modal_kit::tr_text(checked))
                             .when(!running, |this| {
                                 let hover = p.foreground;
                                 this.child("·").child(
@@ -469,11 +472,11 @@ impl UpdatesTab {
             let id = item["id"].as_str().unwrap_or_default().to_string();
             let detail = if item["state"] == "checking" {
                 let note = item["note"].as_str();
-                ghostex_i18n::tr(note.unwrap_or("Checking for an update…")).to_string()
+                ghostex_i18n::tr_sent(note.unwrap_or("Checking for an update…"))
             } else {
                 let why = item["error"].as_str().or(item["note"].as_str());
                 let why = why.unwrap_or("Ghostex can't tell its version from outside.");
-                ghostex_i18n::tr(why).to_string()
+                ghostex_i18n::tr_sent(why)
             };
             let control = (item["state"] == "unknown"
                 && item["kind"] == "agent"
@@ -530,7 +533,7 @@ impl UpdatesTab {
             let error = item["error"].as_str().unwrap_or_default();
             let detail = ghostex_i18n::tr_args(
                 "Install failed: {error}",
-                &[("error", ghostex_i18n::tr(error))],
+                &[("error", &ghostex_i18n::tr_sent(error))],
             );
             let retry = settings_button_sized(
                 p,
@@ -738,9 +741,10 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
                 ),
                 (
                     "error",
-                    only["error"]
-                        .as_str()
-                        .map_or(ghostex_i18n::tr("it stopped"), ghostex_i18n::tr),
+                    &only["error"].as_str().map_or_else(
+                        || ghostex_i18n::tr("it stopped").to_string(),
+                        ghostex_i18n::tr_sent,
+                    ),
                 ),
             ],
         ),
@@ -798,7 +802,7 @@ fn run_row(
                 .whitespace_nowrap()
                 .text_ellipsis()
                 .text_color(hsla(p.muted))
-                .child(line),
+                .child(crate::app::window::native_modal_kit::tr_text(line)),
         )
         .into_any_element()
 }

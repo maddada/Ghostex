@@ -175,21 +175,31 @@ impl IntegrationsTab {
             move |page, cx| {
                 page.remote.busy_skill = None;
                 let (level, title, description) = match (&page.remote.error, action) {
-                    (Some(error), "installSkill") => {
-                        ("warning", format!("{name} install failed"), error.clone())
-                    }
-                    (Some(error), _) => {
-                        ("warning", format!("{name} uninstall failed"), error.clone())
-                    }
+                    (Some(error), "installSkill") => (
+                        "warning",
+                        ghostex_i18n::tr_args("{name} install failed", &[("name", &name)]),
+                        error.clone(),
+                    ),
+                    (Some(error), _) => (
+                        "warning",
+                        ghostex_i18n::tr_args("{name} uninstall failed", &[("name", &name)]),
+                        error.clone(),
+                    ),
                     (None, "installSkill") => (
                         "success",
-                        format!("{name} installed"),
-                        format!("Agents on {machine} can use it now."),
+                        ghostex_i18n::tr_args("{name} installed", &[("name", &name)]),
+                        ghostex_i18n::tr_args(
+                            "Agents on {computer} can use it now.",
+                            &[("computer", &machine)],
+                        ),
                     ),
                     (None, _) => (
                         "success",
-                        format!("{name} uninstalled"),
-                        format!("Removed from {machine}."),
+                        ghostex_i18n::tr_args("{name} uninstalled", &[("name", &name)]),
+                        ghostex_i18n::tr_args(
+                            "Removed from {computer}.",
+                            &[("computer", &machine)],
+                        ),
                     ),
                 };
                 page.store
@@ -202,7 +212,7 @@ impl IntegrationsTab {
     pub(super) fn shown_machine_label(&self) -> String {
         self.shown_machine_name
             .clone()
-            .unwrap_or_else(|| "the remote machine".to_string())
+            .unwrap_or_else(|| ghostex_i18n::tr("the remote machine").to_string())
     }
 
     /// The sections of a picked remote machine, before its Tools.
@@ -246,10 +256,14 @@ impl IntegrationsTab {
                 description: if coming {
                     "Checking…".to_string()
                 } else if installed {
-                    format!("New terminals on {machine} run {path}.")
+                    ghostex_i18n::tr_args(
+                        "New terminals on {computer} run {path}.",
+                        &[("computer", &machine), ("path", &path)],
+                    )
                 } else {
-                    format!(
-                        "New terminals on {machine} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again."
+                    ghostex_i18n::tr_args(
+                        "New terminals on {computer} don't find a ghostex command. Ghostex links it when it installs there; reconnect from Settings > Devices to set it up again.",
+                        &[("computer", &machine)],
                     )
                 },
                 badge: None,
@@ -283,11 +297,11 @@ impl IntegrationsTab {
             let card = NoticeCard::new(
                 "remote-desktop-control-old",
                 "titlebar/download.svg",
-                format!("Update Ghostex on {machine}"),
+                ghostex_i18n::tr_args("Update Ghostex on {computer}", &[("computer", &machine)]),
             )
-            .body(format!(
-                "Its Ghostex is too old to install {} or SpaceO from here.",
-                trycua_name()
+            .body(ghostex_i18n::tr_args(
+                "Its Ghostex is too old to install {name} or SpaceO from here.",
+                &[("name", &trycua_name())],
             ));
             // Without the machine's id there is nothing to send an update to: the card only says why.
             let card = match self.shown_machine.clone() {
@@ -315,8 +329,9 @@ impl IntegrationsTab {
             .render(&settings_notice_colors(p));
             sections.push(("remoteGhostexOld", card));
         }
-        let grants_note = format!(
-            "Only someone at {machine} can allow Accessibility and Screen Recording after an install. Macs only."
+        let grants_note = ghostex_i18n::tr_args(
+            "Only someone at {computer} can allow Accessibility and Screen Recording after an install. Macs only.",
+            &[("computer", &machine)],
         );
         trycua_rows.extend(self.remote_skill_rows(
             p,
@@ -413,7 +428,10 @@ impl IntegrationsTab {
                     SharedString::from(format!("remote-skill-uninstall-{}", skill.id)),
                     ICON_TRASH,
                     p.foreground,
-                    format!("Uninstall {} from {machine}", skill.name),
+                    ghostex_i18n::tr_args(
+                        "Uninstall {name} from {computer}",
+                        &[("name", &skill.name), ("computer", &machine)],
+                    ),
                     busy,
                     "Wait for the current change to finish.".to_string(),
                     move |page, _window, cx| {
@@ -488,9 +506,9 @@ impl IntegrationsTab {
                 description: format!("{}\n\n{}", skill.description, skill.command),
                 badge: None,
                 pill: unavailable.or_else(|| {
-                    skill
-                        .requires_cua_driver
-                        .then(|| format!("Needs {} there", trycua_name()))
+                    skill.requires_cua_driver.then(|| {
+                        ghostex_i18n::tr_args("Needs {name} there", &[("name", &trycua_name())])
+                    })
                 }),
             },
             controls,
@@ -515,8 +533,12 @@ impl IntegrationsTab {
             "Agent skills",
             Some(
                 format!(
-                    "Installed for every agent on {machine}. {}",
-                    tool_sections::TOOL_SKILLS_POINTER
+                    "{} {}",
+                    ghostex_i18n::tr_args(
+                        "Installed for every agent on {computer}.",
+                        &[("computer", &machine)]
+                    ),
+                    ghostex_i18n::tr(tool_sections::TOOL_SKILLS_POINTER)
                 )
                 .into(),
             ),
