@@ -14,6 +14,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -88,13 +89,16 @@ pub fn git_call<S: AsRef<OsStr>>(
     let git = Git {
         program: program.to_os_string(),
         path: path.map(OsStr::to_os_string),
-        deadline: std::time::Instant::now() + LOOK_TIMEOUT,
     };
     let mut folders = vec![(words.folder.clone(), words.git_dir)];
     if let Some(worktree) = words.worktree {
         folders.insert(0, (words.folder.join(worktree), None));
     }
-    match look(&git, folders, read) {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(look(&git, folders, read));
+    });
+    match receiver.recv_timeout(LOOK_TIMEOUT).ok().flatten() {
         Some(found) => {
             if !found.is_bare_project {
                 settings(&mut call.args, &[NAMED_BARE_ONLY]);
@@ -388,16 +392,11 @@ fn look(git: &Git, folders: Vec<(PathBuf, Option<PathBuf>)>, read: Read) -> Opti
 struct Git {
     program: OsString,
     path: Option<OsString>,
-    deadline: std::time::Instant,
 }
 
 impl Git {
-    /// Exit code and output of a question that itself starts nothing, killed and reaped when
-    /// `self.deadline` expires so hung `git` subprocesses never leak.
+    /// Exit code and output of a question that itself starts nothing.
     fn ask(&self, folder: &Path, git_dir: Option<&Path>, args: &[&str]) -> Option<(i32, Vec<u8>)> {
-        if std::time::Instant::now() >= self.deadline {
-            return None;
-        }
         let mut settings_and_args = Vec::new();
         settings(&mut settings_and_args, EVERY_COMMAND);
         settings(&mut settings_and_args, READS);
@@ -415,7 +414,6 @@ impl Git {
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_ALLOW_PROTOCOL", "none")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
             .stderr(Stdio::null());
         if let Some(path) = &self.path {
             command.env("PATH", path);
@@ -426,35 +424,8 @@ impl Git {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let mut child = command.spawn().ok()?;
-        let stdout_reader = child.stdout.take().map(|mut pipe| {
-            std::thread::spawn(move || {
-                use std::io::Read;
-                let mut buf = Vec::new();
-                let _ = pipe.read_to_end(&mut buf);
-                buf
-            })
-        });
-        let status = loop {
-            match child.try_wait().ok()? {
-                Some(status) => break status,
-                None => {
-                    if std::time::Instant::now() >= self.deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        if let Some(handle) = stdout_reader {
-                            let _ = handle.join();
-                        }
-                        return None;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-            }
-        };
-        let stdout = stdout_reader
-            .and_then(|handle| handle.join().ok())
-            .unwrap_or_default();
-        Some((status.code()?, stdout))
+        let output = command.output().ok()?;
+        Some((output.status.code()?, output.stdout))
     }
 
     /// The `<name>` of each `filter.<name>` the project's own settings give a program to.
@@ -641,88 +612,16 @@ fn config_text(git_dirs: &[PathBuf]) -> Option<String> {
     Some(text)
 }
 
-/// Whether the index can hold a submodule: parses the Git index v2/v3/v4 entry modes for
-/// `0o160000` (gitlink) and extension headers for `link` (split-index), falling back to `true` on
-/// any unrecognized or SHA-256 index format so security is never weakened while avoiding false
-/// positives on filenames containing `"link"`.
+/// Whether the index can hold a submodule: it writes each entry's mode out (0o160000 for one), or
+/// names a second file with a `link` section. Saves listing every file of a project without any.
 fn may_have_submodules(git_dir: &Path) -> bool {
     let Ok(index) = fs::read(git_dir.join("index")) else {
         return false;
     };
-    if index.len() < 32 || &index[0..4] != b"DIRC" {
-        return true;
-    }
-    let version = u32::from_be_bytes([index[4], index[5], index[6], index[7]]);
-    if !(2..=4).contains(&version) {
-        return true;
-    }
-    let entries = u32::from_be_bytes([index[8], index[9], index[10], index[11]]);
-    let body_end = index.len().saturating_sub(20);
-    let mut pos: usize = 12;
-    for _ in 0..entries {
-        if pos + 62 > body_end {
-            return true;
-        }
-        let mode = u32::from_be_bytes([
-            index[pos + 24],
-            index[pos + 25],
-            index[pos + 26],
-            index[pos + 27],
-        ]);
-        if (mode & 0o170000) == 0o160000 {
-            return true;
-        }
-        let flags = u16::from_be_bytes([index[pos + 60], index[pos + 61]]);
-        let mut name_pos = pos + 62;
-        if version >= 3 && (flags & 0x4000) != 0 {
-            name_pos += 2;
-            if name_pos > body_end {
-                return true;
-            }
-        }
-        if version == 4 {
-            while name_pos < body_end && (index[name_pos] & 0x80) != 0 {
-                name_pos += 1;
-            }
-            if name_pos >= body_end {
-                return true;
-            }
-            name_pos += 1;
-            let Some(nul_rel) = index[name_pos..body_end].iter().position(|b| *b == 0) else {
-                return true;
-            };
-            pos = name_pos + nul_rel + 1;
-        } else {
-            let Some(nul_rel) = index[name_pos..body_end].iter().position(|b| *b == 0) else {
-                return true;
-            };
-            let entry_len = (name_pos + nul_rel + 1) - pos;
-            pos += (entry_len + 7) & !7;
-        }
-    }
-    while pos < body_end {
-        if pos + 8 > body_end {
-            return true;
-        }
-        let sig = &index[pos..pos + 4];
-        if sig == b"link" {
-            return true;
-        }
-        let ext_len = u32::from_be_bytes([
-            index[pos + 4],
-            index[pos + 5],
-            index[pos + 6],
-            index[pos + 7],
-        ]) as usize;
-        let Some(next) = pos.checked_add(8).and_then(|p| p.checked_add(ext_len)) else {
-            return true;
-        };
-        if next > body_end {
-            return true;
-        }
-        pos = next;
-    }
-    pos != body_end
+    let submodule = 0o160000_u32.to_be_bytes();
+    index
+        .windows(4)
+        .any(|bytes| bytes == submodule || bytes == b"link")
 }
 
 #[cfg(test)]
