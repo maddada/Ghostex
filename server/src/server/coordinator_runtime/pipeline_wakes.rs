@@ -85,6 +85,11 @@ pub(super) fn collect_active_pipeline_wakes(
                 if th.is_resolved() || &th_key == coord_key {
                     continue;
                 }
+                // It said what it waits for (worker_words.rs), so its item has an owner.
+                if coordinators::standing_wait(db, &th_key, now).is_some() {
+                    active_local.insert(th_key);
+                    continue;
+                }
                 let th_sess = sessions.get(&th_key);
                 let st = coordinators::classify_thread_live(
                     th_sess.as_deref(),
