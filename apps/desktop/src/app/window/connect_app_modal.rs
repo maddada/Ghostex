@@ -169,6 +169,8 @@ impl GpuiConnectAppWindow {
             fitted: Shape::default(),
             focus_handle,
         };
+        // Another dialog over it, or the window manager, removes the window without its own close.
+        cx.on_release(|this, cx| this.end_window(cx)).detach();
         this.load(window, cx);
         this
     }
@@ -183,12 +185,19 @@ impl GpuiConnectAppWindow {
         done: impl FnOnce(&mut Self, ConnectAppAnswer, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let answer = (self.calls)(params, cx);
+        let calls = self.calls.clone();
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let opened = answer.as_ref().ok().map(|state| text(&state["windowId"]));
+            let told = this.update_in(cx, |this, window, cx| {
                 done(this, answer, window, cx);
                 cx.notify();
             });
+            // Closed before gxserver said which sign-in it opened: nobody else would end that one.
+            if let Some(id) = opened.filter(|id| told.is_err() && !id.is_empty()) {
+                let cx: &mut gpui::AsyncApp = cx;
+                cx.update(|cx| end_sign_in(&calls, id, cx));
+            }
         })
         .detach();
         cx.notify();
@@ -239,11 +248,11 @@ impl GpuiConnectAppWindow {
 
     fn pick(&mut self, kind: String, window: &mut Window, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.at(Stage::Opening);
         self.open(json!({}), window, cx);
     }
 
-    /// Opens the way (`params`: which one) and the window's ten minutes on gxserver.
+    /// Opens the way (`params`: which one) and the window's ten minutes on gxserver. That ends the
+    /// ones before, so the old address and code go at once, also when no new one comes.
     fn open(&mut self, params: Value, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -252,6 +261,7 @@ impl GpuiConnectAppWindow {
         self.error = None;
         self.offer = None;
         self.end_window(cx);
+        self.at(Stage::Opening);
         let mut params = params;
         params["op"] = json!("openWindow");
         self.call(params, window, cx, |this, answer, window, cx| {
@@ -267,14 +277,18 @@ impl GpuiConnectAppWindow {
                     this.focus_handle.focus(window, cx);
                     this.tell_picked(window, cx);
                 }
-                Err(refusal) => this.refused(refusal),
+                Err(refusal) => {
+                    this.refused(refusal);
+                    // Again the way it was before.
+                    this.offer = this.offer.or(Some(Offer::StartAgain));
+                }
             }
         });
     }
 
-    fn end_window(&mut self, cx: &mut Context<Self>) {
+    fn end_window(&mut self, cx: &mut App) {
         if let Some(id) = self.window_id.take() {
-            (self.calls)(json!({ "op": "closeWindow", "windowId": id }), cx).detach();
+            end_sign_in(&self.calls, id, cx);
         }
     }
 
@@ -439,7 +453,10 @@ impl GpuiConnectAppWindow {
             }
             Offer::StartAgain => {
                 self.polling = None;
-                self.at(Stage::Opening);
+                // From the least again, as a new window.
+                self.level = 0;
+                self.all_projects = false;
+                self.projects.clear();
                 self.open(json!({}), window, cx);
             }
             Offer::NewAddress => {
@@ -1183,6 +1200,10 @@ impl GpuiConnectAppWindow {
             _ => modal_footer(vec![button("connect-app-cancel", "Cancel", cx)]),
         }
     }
+}
+
+fn end_sign_in(calls: &ConnectAppCalls, id: String, cx: &mut App) {
+    calls(json!({ "op": "closeWindow", "windowId": id }), cx).detach();
 }
 
 fn what_to_ask(level: usize) -> &'static str {

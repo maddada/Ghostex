@@ -394,7 +394,14 @@ impl GhostexGpuiApp {
                 let background = cx.background_executor().clone();
                 cx.spawn(async move |this, cx| {
                     let result = background
-                        .spawn(async move { gpui_gxserver_rpc_result(&path, &params, timeout) })
+                        .spawn(async move {
+                            if path == crate::app::connect_app_lifecycle::OUTSIDE_APPS {
+                                crate::app::connect_app_lifecycle::presence_for_more(
+                                    &params, timeout,
+                                )?;
+                            }
+                            gpui_gxserver_rpc_result(&path, &params, timeout)
+                        })
                         .await;
                     if agentbox_status && let Ok(status) = &result {
                         let _ = this.update(cx, |this, cx| {

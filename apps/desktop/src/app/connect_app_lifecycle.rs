@@ -7,13 +7,32 @@ use crate::*;
 use serde_json::{Value, json};
 use std::rc::Rc;
 
-const OUTSIDE_APPS: &str = "/api/outsideApps";
+pub(crate) const OUTSIDE_APPS: &str = "/api/outsideApps";
 
 fn refusal(code: Option<String>, message: String) -> ConnectAppRefusal {
     ConnectAppRefusal {
         code: code.unwrap_or_default(),
         message,
     }
+}
+
+/// Settings > Devices > Apps giving an app more asks for the same as Approve does. BLOCKING.
+pub(crate) fn presence_for_more(
+    params: &Value,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    use ghostex_gx_core::outside_apps::gives_more;
+    // Without the state every change of an app counts as more; what only takes away never asks.
+    if !gives_more(&Value::Null, params) {
+        return Ok(());
+    }
+    let read = json!({ "op": "read" });
+    let state = crate::app::helpers::gpui_gxserver_rpc_result(OUTSIDE_APPS, &read, timeout);
+    if !gives_more(&state.unwrap_or(Value::Null), params) {
+        return Ok(());
+    }
+    let reason = || "let another app do more in Ghostex on this computer".to_string();
+    crate::app::owner_security::presence_when_asked_for(reason)
 }
 
 async fn call(params: Value) -> Result<Value, ConnectAppRefusal> {

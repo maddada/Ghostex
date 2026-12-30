@@ -187,6 +187,8 @@ impl RemoteTab {
                 Ok(state) => {
                     view.changing = None;
                     view.confirming = None;
+                    // Taken away now, but back after a restart: that has to be read.
+                    view.error = state["notSaved"].as_str().map(str::to_string);
                     if state["apps"].is_array() {
                         view.state = Some(state);
                     }
