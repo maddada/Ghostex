@@ -156,6 +156,11 @@ impl GhostexGpuiApp {
                     div()
                         .absolute()
                         .inset_0()
+                        .bg(if slot_key.is_code_editor() {
+                            source_view_background_color()
+                        } else {
+                            chrome_color(0x000000, 0xffffff).into()
+                        })
                         .child(self.render_view_skeleton(mode)),
                 )
             });

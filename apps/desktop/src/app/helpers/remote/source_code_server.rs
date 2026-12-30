@@ -6,7 +6,7 @@
 
 use std::{
     env, fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Write},
     path::Path,
     process::Stdio,
     sync::atomic::Ordering,
@@ -38,9 +38,28 @@ use crate::prelude::*;
 /// The line after the Windows Code launch script on SSH stdin; the input stays open after it.
 const SOURCE_CODE_SERVER_REMOTE_WINDOWS_SCRIPT_END: &str = "#ghostex-code-launch-end";
 
+/// Sent on stdout by the combined Linux remote launch script when the remote payload is missing
+/// or stale, so Ghostex uploads once and retries without a separate preflight SSH round trip on
+/// the common warm path.
+const SOURCE_CODE_SERVER_REMOTE_NEED_UPLOAD_LINE: &str = "GHOSTEX_CODE_NEED_UPLOAD\n";
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+fn gpui_remote_code_server_command_for_execution_target(
+    target: &GpuiRemoteExecutionTarget,
+    command: &str,
+) -> String {
+    match target {
+        GpuiRemoteExecutionTarget::PosixHost => gpui_posix_sh_ghostex_env_remote_command(command),
+        _ => gpui_remote_command_for_execution_target(target, command),
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 /// CDXC:CodeEditor 2026-09-23 WHY:
 /// Remote preflight and payload transfer have their own bounded timeouts; charging them against editor readiness could exhaust its budget before any tunnel starts. Windows sends the launch script through unused SSH stdin so long workspace paths cannot exceed OpenSSH's command-line limit.
+///
+/// CDXC:CodeEditor 2026-12-30 WHY:
+/// On Linux remotes the payload is already present on almost every launch, so checking it inside the launch SSH session avoids an extra SSH connection and login shell while keeping the upload-and-retry path intact when missing or stale. Local tunnel ports are derived deterministically from `remote_machine_id` (falling back linearly if busy) so Chromium keeps its HTTP disk cache, V8 bytecode cache and workbench IndexedDB across remote opens.
 pub(crate) fn source_code_server_spawn_remote_runtime(
     target: &SourceCodeServerRuntimeTarget,
     startup_deadline: Instant,
@@ -50,6 +69,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
         component_platform,
         execution_target,
         machine_config,
+        remote_machine_id,
         ..
     } = &target.endpoint
     else {
@@ -60,6 +80,7 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
         GpuiRemoteExecutionTarget::WindowsPowerShell
     );
     let macos_host = source_code_server_component_platform_is_macos(component_platform);
+    let mut linux_remote_payload: Option<(component_store::InstalledComponent, String)> = None;
     if native_windows {
         let check = gpui_run_remote_ssh_in_execution_target(
             machine_config,
@@ -71,10 +92,12 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             return Err(SOURCE_CODE_SERVER_REMOTE_EDITOR_MISSING_MESSAGE.into());
         }
     } else if macos_host {
-        let link = gpui_run_remote_ssh_in_execution_target(
+        let link = gpui_run_remote_ssh_raw(
             machine_config,
-            execution_target,
-            &source_code_server_remote_macos_editor_link_command(component_platform),
+            &gpui_remote_code_server_command_for_execution_target(
+                execution_target,
+                &source_code_server_remote_macos_editor_link_command(component_platform),
+            ),
             Duration::from_secs(15),
         );
         if link.exit_code == SOURCE_CODE_SERVER_REMOTE_MACOS_EDITOR_MISSING_EXIT_CODE {
@@ -89,20 +112,29 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
         })?;
         let store_platform = source_code_server_component_store_platform(target)
             .unwrap_or_else(|| component_platform.clone());
-        let installed =
-            store.query_current_for_platform(SOURCE_CODE_SERVER_COMPONENT_NAME, &store_platform)?;
+        let installed = store.query_current_verified_once_for_platform(
+            SOURCE_CODE_SERVER_COMPONENT_NAME,
+            &store_platform,
+        )?;
         if !installed.installed {
             return Err("The Linux code-server component is not installed.".to_string());
         }
         #[cfg(not(target_os = "windows"))]
         source_code_server_validate_remote_linux_payload(&installed.path)?;
-        source_code_server_ensure_remote_payload(machine_config, execution_target, &installed)?;
+        let component_key = source_code_server_remote_component_key(&installed)?;
+        linux_remote_payload = Some((installed, component_key));
     }
 
-    let startup_deadline = Instant::now() + readiness_timeout;
+    let mut startup_deadline = Instant::now() + readiness_timeout;
     // Sent over the SSH input, never on the remote command line other users can list.
     let runtime_key = source_code_server_new_launch_key();
-    for local_port in source_code_server_remote_candidate_ports() {
+    let candidate_ports =
+        source_code_server_remote_candidate_ports_for_machine(remote_machine_id.as_str());
+    let mut uploaded_remote_payload = false;
+    let mut port_index = 0usize;
+    while port_index < candidate_ports.len() {
+        let local_port = candidate_ports[port_index];
+        port_index += 1;
         if Instant::now() >= startup_deadline {
             break;
         }
@@ -121,14 +153,19 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
             local_forward,
         ]);
         arguments.extend(gpui_remote_ssh_target_arguments(machine_config)?);
-        arguments.push(gpui_remote_command_for_execution_target(
+        let expected_component_key = linux_remote_payload.as_ref().map(|(_, key)| key.as_str());
+        arguments.push(gpui_remote_code_server_command_for_execution_target(
             execution_target,
             &if native_windows {
                 format!(
                     "$gxLaunch=[Text.StringBuilder]::new(); while (($gxLine=[Console]::In.ReadLine()) -ne $null -and $gxLine -ne '{SOURCE_CODE_SERVER_REMOTE_WINDOWS_SCRIPT_END}') {{ [void]$gxLaunch.AppendLine($gxLine) }}; & ([ScriptBlock]::Create($gxLaunch.ToString()))"
                 )
             } else {
-                source_code_server_remote_launch_command(&target.project_path, macos_host)
+                source_code_server_remote_launch_command(
+                    &target.project_path,
+                    macos_host,
+                    expected_component_key,
+                )
             },
         ));
         let mut command = gpui_remote_background_command(&gpui_remote_ssh_executable());
@@ -191,23 +228,45 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
                 let _ = child.wait();
                 continue;
             }
-            let Some(mut stdout) = child.stdout.take() else {
+            let Some(stdout) = child.stdout.take() else {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("Could not open the remote Code startup receipt.".to_string());
             };
             let (sent, received) = std::sync::mpsc::sync_channel(1);
             let reader = std::thread::spawn(move || {
-                let mut receipt = [0_u8; b"GHOSTEX_CODE_READY\n".len()];
-                let ready =
-                    stdout.read_exact(&mut receipt).is_ok() && receipt == *b"GHOSTEX_CODE_READY\n";
-                let _ = sent.send(ready);
+                let mut line = String::new();
+                let mut buffered = BufReader::new(stdout);
+                let _ = buffered.read_line(&mut line);
+                let _ = sent.send(line);
             });
-            let acknowledged = matches!(
-                received.recv_timeout(startup_deadline.saturating_duration_since(Instant::now())),
-                Ok(true)
-            );
-            if !acknowledged {
+            let receipt = received
+                .recv_timeout(startup_deadline.saturating_duration_since(Instant::now()))
+                .ok();
+            if receipt.as_deref() == Some(SOURCE_CODE_SERVER_REMOTE_NEED_UPLOAD_LINE) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                if uploaded_remote_payload {
+                    return Err(
+                        "Remote Source runtime payload is still missing after upload.".to_string(),
+                    );
+                }
+                if let Some((installed, _)) = linux_remote_payload.as_ref() {
+                    source_code_server_upload_remote_payload(
+                        machine_config,
+                        execution_target,
+                        installed,
+                    )?;
+                    uploaded_remote_payload = true;
+                    // Reset readiness budget after bounded upload and retry the preferred port.
+                    startup_deadline = Instant::now() + readiness_timeout;
+                    port_index = port_index.saturating_sub(1);
+                    continue;
+                }
+                return Err("Remote Source runtime payload is unavailable.".to_string());
+            }
+            if receipt.as_deref() != Some("GHOSTEX_CODE_READY\n") {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = reader.join();
@@ -238,7 +297,29 @@ pub(crate) fn source_code_server_spawn_remote_runtime(
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub(crate) fn source_code_server_ensure_remote_payload(
+fn source_code_server_remote_component_key(
+    installed: &component_store::InstalledComponent,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let linux_archive = component_store::verify_installed_windows_code_server_component(
+            &installed.path,
+            &installed.version,
+            &installed.platform,
+        )?;
+        Ok(format!(
+            "{}:{}",
+            linux_archive.component_version, linux_archive.platform
+        ))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(format!("{}:{}", installed.version, installed.platform))
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+pub(crate) fn source_code_server_upload_remote_payload(
     config: &GpuiRemoteMachineConfig,
     execution_target: &GpuiRemoteExecutionTarget,
     installed: &component_store::InstalledComponent,
@@ -256,16 +337,6 @@ pub(crate) fn source_code_server_ensure_remote_payload(
     );
     #[cfg(not(target_os = "windows"))]
     let component_key = format!("{}:{}", installed.version, installed.platform);
-    let ready_command = source_code_server_remote_payload_ready_command(component_key.as_str());
-    let ready = gpui_run_remote_ssh_in_execution_target(
-        config,
-        execution_target,
-        ready_command.as_str(),
-        Duration::from_secs(15),
-    );
-    if ready.exit_code == 0 {
-        return Ok(());
-    }
 
     #[cfg(target_os = "windows")]
     let archive_path = installed.path.join(format!(
@@ -337,11 +408,12 @@ const SOURCE_CODE_SERVER_APPLEDOUBLE_TAR_EXCLUDE: &str = "--exclude=._*";
 /// CDXC:CodeEditor 2026-12-01 WHY (GitHub #927):
 /// A release an older Mac app uploaded carries thousands of `._name` AppleDouble files, and one of
 /// them next to argon2's native module stops code-server starting. The ready check deletes them
-/// from the installed release, so that remote starts working without a new upload, and an upload
-/// deletes them from a release it finds already there.
+/// once per installed release (recording `.ghostex-no-appledouble` so later opens do not walk all
+/// ~5,800 files over SSH), and every fresh upload deletes them and writes that marker.
+#[allow(dead_code)]
 pub(crate) fn source_code_server_remote_payload_ready_command(component_key: &str) -> String {
     format!(
-        "set -eu\n{}\ntest -f \"$code_root/package/.ghostex-component-key\"\ntest \"$(cat \"$code_root/package/.ghostex-component-key\")\" = {}\ntest -x \"$code_root/package/lib/node\"\ntest -f \"$code_root/package/out/node/entry.js\"\ntest -f \"$code_root/package/lib/vscode/out/server-main.js\"\nfind \"$code_root/package/\" -name '._*' -type f -exec rm -f -- {{}} +",
+        "set -eu\n{}\ntest -f \"$code_root/package/.ghostex-component-key\"\ntest \"$(cat \"$code_root/package/.ghostex-component-key\")\" = {}\ntest -x \"$code_root/package/lib/node\"\ntest -f \"$code_root/package/out/node/entry.js\"\ntest -f \"$code_root/package/lib/vscode/out/server-main.js\"\nif [ ! -f \"$code_root/package/.ghostex-no-appledouble\" ]; then find \"$code_root/package/\" -name '._*' -type f -exec rm -f -- {{}} + && touch \"$code_root/package/.ghostex-no-appledouble\"; fi",
         source_code_server_remote_data_root_script(),
         gpui_shell_single_quote(component_key),
     )
@@ -350,7 +422,7 @@ pub(crate) fn source_code_server_remote_payload_ready_command(component_key: &st
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub(crate) fn source_code_server_remote_payload_upload_command(component_key: &str) -> String {
     format!(
-        "set -eu\n{}\numask 077\nreleases=\"$code_root/releases\"\nmkdir -p \"$releases\"\nstage=\"$releases/.install-$$\"\nrelease=\"$releases/{}\"\npointer_stage=\"$code_root/.package-$$\"\ncleanup() {{ rm -rf -- \"$stage\"; rm -f -- \"$pointer_stage\"; }}\ntrap cleanup EXIT HUP INT TERM\nfor abandoned in \"$releases\"/.install-* \"$code_root\"/.package-*; do\n  if [ ! -e \"$abandoned\" ] && [ ! -L \"$abandoned\" ]; then continue; fi\n  abandoned_pid=${{abandoned##*-}}\n  case \"$abandoned_pid\" in ''|*[!0-9]*) continue ;; esac\n  if [ ! -d \"/proc/$abandoned_pid\" ]; then rm -rf -- \"$abandoned\"; fi\ndone\nrm -rf -- \"$stage\"\nrm -f -- \"$pointer_stage\"\nmkdir \"$stage\"\ntar -xzf - -C \"$stage\"\ntest -x \"$stage/lib/node\"\ntest -f \"$stage/out/node/entry.js\"\ntest -f \"$stage/lib/vscode/out/server-main.js\"\nprintf '%s' {} >\"$stage/.ghostex-component-key\"\nif [ -e \"$release\" ]; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nelif ! mv -T \"$stage\" \"$release\"; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nfi\nfind \"$release/\" -name '._*' -type f -exec rm -f -- {{}} +\nprevious_release=$(readlink -f \"$code_root/package\" 2>/dev/null || true)\nln -s \"releases/{}\" \"$pointer_stage\"\nmv -Tf \"$pointer_stage\" \"$code_root/package\"\nfor candidate in \"$releases\"/*; do\n  [ -d \"$candidate\" ] || continue\n  if [ \"$candidate\" = \"$release\" ] || [ \"$candidate\" = \"$previous_release\" ]; then continue; fi\n  if find \"$candidate\" -maxdepth 0 -mmin +10 -print -quit | grep -q .; then rm -rf -- \"$candidate\"; fi\ndone\ntrap - EXIT HUP INT TERM",
+        "set -eu\n{}\numask 077\nreleases=\"$code_root/releases\"\nmkdir -p \"$releases\"\nstage=\"$releases/.install-$$\"\nrelease=\"$releases/{}\"\npointer_stage=\"$code_root/.package-$$\"\ncleanup() {{ rm -rf -- \"$stage\"; rm -f -- \"$pointer_stage\"; }}\ntrap cleanup EXIT HUP INT TERM\nfor abandoned in \"$releases\"/.install-* \"$code_root\"/.package-*; do\n  if [ ! -e \"$abandoned\" ] && [ ! -L \"$abandoned\" ]; then continue; fi\n  abandoned_pid=${{abandoned##*-}}\n  case \"$abandoned_pid\" in ''|*[!0-9]*) continue ;; esac\n  if [ ! -d \"/proc/$abandoned_pid\" ]; then rm -rf -- \"$abandoned\"; fi\ndone\nrm -rf -- \"$stage\"\nrm -f -- \"$pointer_stage\"\nmkdir \"$stage\"\ntar -xzf - -C \"$stage\"\ntest -x \"$stage/lib/node\"\ntest -f \"$stage/out/node/entry.js\"\ntest -f \"$stage/lib/vscode/out/server-main.js\"\nprintf '%s' {} >\"$stage/.ghostex-component-key\"\nif [ -e \"$release\" ]; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nelif ! mv -T \"$stage\" \"$release\"; then\n  test -f \"$release/.ghostex-component-key\"\n  test \"$(cat \"$release/.ghostex-component-key\")\" = {}\n  test -x \"$release/lib/node\"\n  test -f \"$release/out/node/entry.js\"\n  test -f \"$release/lib/vscode/out/server-main.js\"\n  rm -rf -- \"$stage\"\nfi\nfind \"$release/\" -name '._*' -type f -exec rm -f -- {{}} +\ntouch \"$release/.ghostex-no-appledouble\"\nprevious_release=$(readlink -f \"$code_root/package\" 2>/dev/null || true)\nln -s \"releases/{}\" \"$pointer_stage\"\nmv -Tf \"$pointer_stage\" \"$code_root/package\"\nfor candidate in \"$releases\"/*; do\n  [ -d \"$candidate\" ] || continue\n  if [ \"$candidate\" = \"$release\" ] || [ \"$candidate\" = \"$previous_release\" ]; then continue; fi\n  if find \"$candidate\" -maxdepth 0 -mmin +10 -print -quit | grep -q .; then rm -rf -- \"$candidate\"; fi\ndone\ntrap - EXIT HUP INT TERM",
         source_code_server_remote_data_root_script(),
         installed_key_path_fragment(component_key),
         gpui_shell_single_quote(component_key),
@@ -382,15 +454,27 @@ pub(crate) fn installed_key_path_fragment(component_key: &str) -> String {
 pub(crate) fn source_code_server_remote_launch_command(
     project_path: &Path,
     macos_host: bool,
+    expected_component_key: Option<&str>,
 ) -> String {
     let lock = if macos_host {
         "/usr/bin/perl -MFcntl=:flock -e 'open(my $lock, \">&=\", 9) or exit 1; flock($lock, LOCK_EX) or exit 1'"
     } else {
         "flock 9"
     };
+    let payload_check = match expected_component_key {
+        Some(component_key) => format!(
+            "if [ ! -f \"$package/.ghostex-component-key\" ] || [ \"$(cat \"$package/.ghostex-component-key\")\" != {} ] || [ ! -x \"$package/lib/node\" ] || [ ! -f \"$package/out/node/entry.js\" ] || [ ! -f \"$package/lib/vscode/out/server-main.js\" ]; then printf 'GHOSTEX_CODE_NEED_UPLOAD\\n'; exit 4; fi\nif [ ! -f \"$package/.ghostex-no-appledouble\" ]; then find \"$package/\" -name '._*' -type f -exec rm -f -- {{}} + && touch \"$package/.ghostex-no-appledouble\"; fi\n",
+            gpui_shell_single_quote(component_key),
+        ),
+        None => String::new(),
+    };
+    // Keep compression enabled on remote SSH (unlike local loopback) so slow WAN links still
+    // receive compressed assets on the first uncached load; stable tunnel ports let Chromium cache
+    // them locally for all later opens.
     format!(
-        "set -eu\n{}\npackage=\"$code_root/package\"\nruntime=\"$code_root/runtime\"\nmkdir -p \"$runtime/user-data\" \"$runtime/extensions\"\nexec 9>\"$runtime/launch.lock\"\n{lock}\ncd {}\nIFS= read -r GHOSTEX_CODE_SERVER_KEY\nexport GHOSTEX_CODE_SERVER_KEY\nexec \"$package/lib/node\" --eval {} -- \"$package/out/node/entry.js\" --auth none --log info --bind-addr 127.0.0.1:{} --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --ignore-last-opened --app-name 'ghostex Code' --user-data-dir \"$runtime/user-data\" --extensions-dir \"$runtime/extensions\"",
+        "set -eu\n{}\npackage=\"$code_root/package\"\n{}runtime=\"$code_root/runtime\"\nmkdir -p \"$runtime/user-data\" \"$runtime/extensions\"\nexec 9>\"$runtime/launch.lock\"\n{lock}\ncd {}\nIFS= read -r GHOSTEX_CODE_SERVER_KEY\nexport GHOSTEX_CODE_SERVER_KEY\nexport GHOSTEX_CODE_SERVER_NO_WRAPPER=1\nexport GHOSTEX_CODE_SERVER_PRELOAD_VSCODE=1\nexec \"$package/lib/node\" --eval {} -- \"$package/out/node/entry.js\" --auth none --log info --bind-addr 127.0.0.1:{} --disable-telemetry --disable-update-check --disable-workspace-trust --disable-getting-started-override --ignore-last-opened --app-name 'ghostex Code' --user-data-dir \"$runtime/user-data\" --extensions-dir \"$runtime/extensions\"",
         source_code_server_remote_data_root_script(),
+        payload_check,
         gpui_shell_single_quote(gpui_path_string(project_path).as_str()),
         gpui_shell_single_quote(concat!(
             include_str!("../source_server/source_code_theme.js"),
@@ -449,16 +533,20 @@ fi"#;
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-pub(crate) fn source_code_server_remote_candidate_ports() -> Vec<u16> {
+pub(crate) fn source_code_server_remote_candidate_ports_for_machine(
+    remote_machine_id: &str,
+) -> Vec<u16> {
     let range =
         u64::from(SOURCE_CODE_SERVER_TUNNEL_PORT_MAX - SOURCE_CODE_SERVER_TUNNEL_PORT_MIN + 1);
-    let seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64
-        ^ u64::from(std::process::id());
+    // Stable FNV-1a 64-bit hash so a remote computer keeps the same loopback origin across opens
+    // (preserving Chromium's HTTP disk cache, V8 bytecode cache and workbench IndexedDB).
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in remote_machine_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
     (0..SOURCE_CODE_SERVER_TUNNEL_ATTEMPTS)
-        .map(|offset| SOURCE_CODE_SERVER_TUNNEL_PORT_MIN + ((seed + offset as u64) % range) as u16)
+        .map(|offset| SOURCE_CODE_SERVER_TUNNEL_PORT_MIN + ((hash + offset as u64) % range) as u16)
         .collect()
 }
 

@@ -197,6 +197,23 @@ pub(super) fn validated_wsl_path(path: &str) -> Option<String> {
 }
 
 pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostexPaths, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type CacheKey = (String, Option<String>, Option<String>, Option<String>);
+    static PATHS_CACHE: OnceLock<Mutex<HashMap<CacheKey, WslGhostexPaths>>> = OnceLock::new();
+
+    let cache_key = (
+        distribution.to_string(),
+        env::var("GHOSTEX_WSL_HOME").ok(),
+        env::var("GHOSTEX_HOME").ok(),
+        env::var("WSLENV").ok(),
+    );
+    let cache = PATHS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(&cache_key)
+    {
+        return Ok(cached.clone());
+    }
     let script = format!(
         "set -eu\n{WSL_STORAGE_DIRS_SCRIPT}printf '%s\\n%s\\n' \"$ghostex_data_dir\" \"$ghostex_state_dir\"\n"
     );
@@ -215,10 +232,14 @@ pub(super) fn resolve_wsl_ghostex_paths(distribution: &str) -> Result<WslGhostex
     if lines.next().is_some() {
         return Err("WSL returned invalid Ghostex storage paths.".to_string());
     }
-    Ok(WslGhostexPaths {
+    let resolved = WslGhostexPaths {
         data_dir,
         state_dir,
-    })
+    };
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(cache_key, resolved.clone());
+    }
+    Ok(resolved)
 }
 
 fn wsl_path_join(root: &str, relative: &str) -> String {

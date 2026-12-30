@@ -67,6 +67,45 @@ const CODE_WINDOW_PAGE_SCRIPT: &str = r#"(() => {
   else watch();
 })();"#;
 
+/// Signals when VS Code's workbench has mounted its chrome so the loading skeleton lifts directly
+/// onto the rendered editor instead of exposing an empty blank box after `load`.
+/// Non-VS-Code documents (e.g. an error page) report immediately on DOMContentLoaded.
+/// Note: do not wait on `requestAnimationFrame` here because unmapped X11 / hidden native views
+/// do not tick animation frames until the skeleton lifts and maps the view.
+const CODE_WORKBENCH_PAINT_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || window.__ghostexCodePaintWatch || !/^https?:$/.test(location.protocol)) return;
+  window.__ghostexCodePaintWatch = true;
+  let sent = false;
+  const done = () => {
+    if (sent) return;
+    sent = true;
+    try { window.__ghostexPageBridge(JSON.stringify({ type: 'codeWorkbenchPainted' })); } catch (_) {}
+  };
+  const ready = () =>
+    !!document.querySelector('.monaco-workbench .part.activitybar, .monaco-workbench .part.editor');
+  const check = () => {
+    if (sent) return true;
+    if (ready()) {
+      done();
+      return true;
+    }
+    return false;
+  };
+  const start = () => {
+    if (check()) return;
+    if (!document.getElementById('vscode-workbench-web-configuration')) {
+      done();
+      return;
+    }
+    const obs = new MutationObserver(() => {
+      if (check()) obs.disconnect();
+    });
+    obs.observe(document.documentElement, { childList: true, subtree: true });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+})();"#;
+
 /// The longest a switch keeps the outgoing page in front when the incoming page's view never
 /// reports a new surface, and the one wait on Windows and Linux, which cannot tell.
 ///
@@ -599,23 +638,36 @@ impl GhostexGpuiApp {
         removed || in_panes
     }
 
-    /// Runs once a Code page was created: the stand-in `window.open` for every Code page, and for
-    /// an extra window the script that reports its address and title.
+    /// Runs once a Code page was created: watches for VS Code's first workbench paint (to lift the
+    /// loading skeleton cleanly), plus the stand-in `window.open` and extra-window tracker when
+    /// Code windows as tabs is active.
     pub(crate) fn prepare_code_editor_page(
         &mut self,
         slot_key: ProjectWorkareaCefSurfaceSlotKey,
         surface: &Entity<CefSurface>,
+        page_loaded: std::sync::Arc<std::sync::atomic::AtomicBool>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !self.code_windows_as_tabs_active() {
-            return;
-        }
-        let ProjectWorkareaCefSurfaceSlotKey::CodeWindow(id) = slot_key else {
-            surface.read(cx).add_page_script(CODE_WINDOW_OPEN_SHIM);
-            return;
+        let windows_as_tabs = self.code_windows_as_tabs_active();
+        let extra_window_id = match slot_key {
+            ProjectWorkareaCefSurfaceSlotKey::CodeWindow(id) if windows_as_tabs => Some(id),
+            _ => None,
         };
-        let script = format!("{CODE_WINDOW_OPEN_SHIM}\n{CODE_WINDOW_PAGE_SCRIPT}");
+        let mut script = String::new();
+        if windows_as_tabs {
+            script.push_str(CODE_WINDOW_OPEN_SHIM);
+            script.push('\n');
+        }
+        if extra_window_id.is_some() {
+            script.push_str(CODE_WINDOW_PAGE_SCRIPT);
+            script.push('\n');
+        }
+        script.push_str(CODE_WORKBENCH_PAINT_SCRIPT);
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
+            // Fall back to lifting immediately on load if DevTools bridge isn't available.
+            if windows_as_tabs && extra_window_id.is_none() {
+                surface.read(cx).add_page_script(CODE_WINDOW_OPEN_SHIM);
+            }
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -623,13 +675,32 @@ impl GhostexGpuiApp {
                 let Ok(message) = serde_json::from_str::<serde_json::Value>(&message) else {
                     continue;
                 };
-                let alive = this
-                    .update(cx, |this, cx| {
-                        this.receive_code_window_page_message(id, &message, cx);
-                    })
-                    .is_ok();
-                if !alive {
-                    break;
+                if message["type"].as_str() == Some("codeWorkbenchPainted") {
+                    if !page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let page_loaded = page_loaded.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            let pane = this.view_scope_of_page(slot_key, &page_loaded);
+                            this.in_view_scope(pane.as_ref(), |this| {
+                                this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                            });
+                            this.island_view_pages_due(cx);
+                            cx.notify();
+                        });
+                    }
+                    if extra_window_id.is_none() {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(id) = extra_window_id {
+                    let alive = this
+                        .update(cx, |this, cx| {
+                            this.receive_code_window_page_message(id, &message, cx);
+                        })
+                        .is_ok();
+                    if !alive {
+                        break;
+                    }
                 }
             }
         })

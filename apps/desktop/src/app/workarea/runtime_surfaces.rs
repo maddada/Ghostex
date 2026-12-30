@@ -307,7 +307,11 @@ impl GhostexGpuiApp {
         } else {
             None
         };
-        let page_load_end_handler = self.project_workarea_page_load_end_handler(&page_loaded, cx);
+        let page_load_end_handler = if slot_key.is_code_editor() {
+            self.code_editor_page_load_end_handler(slot_key, &page_loaded, cx)
+        } else {
+            self.project_workarea_page_load_end_handler(&page_loaded, cx)
+        };
         let drawn = in_pane.then(|| {
             cef::note_flow_page();
             cef::CreatingDrawn::start(self.area_of_view_pane(cx))
@@ -473,6 +477,7 @@ impl GhostexGpuiApp {
                 return None;
             }
         };
+        let code_page_loaded = page_loaded.clone();
         self.project_workarea_runtime_cef_surfaces.insert(
             slot_key,
             ProjectWorkareaRuntimeCefSurface {
@@ -484,7 +489,7 @@ impl GhostexGpuiApp {
         );
         self.release_held_page_replaced_by(slot_key);
         if slot_key.is_code_editor() {
-            self.prepare_code_editor_page(slot_key, &surface, cx);
+            self.prepare_code_editor_page(slot_key, &surface, code_page_loaded, cx);
         }
         self.update_project_workarea_runtime_cef_surface_visibility(cx);
         // The skeleton hold ends on its own if the page never reports a load end.
@@ -499,6 +504,48 @@ impl GhostexGpuiApp {
         })
         .detach();
         Some(surface)
+    }
+
+    /// CDXC:CodeEditor 2026-12-30 WHY:
+    /// VS Code finishes `on_load_end` about a second before `.monaco-workbench` mounts, so lifting the skeleton on `on_load_end` exposed an empty box before the editor jumped in. `prepare_code_editor_page` lifts the skeleton as soon as `.monaco-workbench` mounts, while this handler keeps a short fallback timer so error pages or bridge failures still lift cleanly in both Classic and Flow panes.
+    fn code_editor_page_load_end_handler(
+        &self,
+        slot_key: ProjectWorkareaCefSurfaceSlotKey,
+        page_loaded: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+        cx: &mut gpui::Context<Self>,
+    ) -> cef::PageLoadEndHandler {
+        let page_loaded = page_loaded.clone();
+        let app = cx.entity().downgrade();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        let background = cx.background_executor().clone();
+        std::rc::Rc::new(move || {
+            if page_loaded.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
+            let page_loaded = page_loaded.clone();
+            let app = app.clone();
+            let mut async_cx = async_cx.clone();
+            let background = background.clone();
+            foreground
+                .spawn(async move {
+                    background
+                        .timer(std::time::Duration::from_millis(2_500))
+                        .await;
+                    if page_loaded.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    let _ = app.update(&mut async_cx, |this, cx| {
+                        let pane = this.view_scope_of_page(slot_key, &page_loaded);
+                        this.in_view_scope(pane.as_ref(), |this| {
+                            this.update_project_workarea_runtime_cef_surface_visibility(cx);
+                        });
+                        this.island_view_pages_due(cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+        })
     }
 
     /// CDXC:Workarea 2026-09-19 WHY:
@@ -758,17 +805,20 @@ impl GhostexGpuiApp {
         }
         // A page's URL is built only for a page that may show: a hidden Code window costs no URL
         // work on every pass.
+        // CDXC:Workarea 2026-12-30 WHY:
+        // Marking a loading surface `set_visible(false)` called `host.was_hidden(1)` (and X11 `_NET_WM_STATE_HIDDEN`), which put Chromium into background-tab throttling for the entire VS Code load and delayed first paint until after the skeleton dropped. Keep surfaces loading on screen awake while covered by the skeleton.
         for (&slot_key, owned_surface) in &self.project_workarea_runtime_cef_surfaces {
-            let surface_visible = self.project_workarea_view_may_show_page(slot_key)
+            let slot_on_screen = self.project_workarea_view_may_show_page(slot_key)
                 && (!slot_key.is_code_editor()
                     || slot_key == self.active_code_editor_slot()
                     || self.code_window_handoff_keeps_visible(slot_key))
-                && owned_surface.page_ready()
                 && self
                     .project_workarea_runtime_url_for_slot(slot_key)
                     .is_some_and(|runtime_url| owned_surface.matches_runtime_url(&runtime_url));
+            let surface_visible = slot_on_screen && owned_surface.page_ready();
+            let loading_on_screen = slot_on_screen && !owned_surface.page_ready();
             owned_surface.surface.update(cx, |surface, _| {
-                surface.set_visible(surface_visible);
+                surface.set_visible_with_keep_awake(surface_visible, loading_on_screen);
             });
         }
     }

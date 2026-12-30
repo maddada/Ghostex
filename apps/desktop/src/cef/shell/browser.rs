@@ -95,6 +95,7 @@ pub struct CefBrowser {
     pub(crate) _request_context: cef::RequestContext,
     pub(crate) last_bounds: RefCell<Option<(f32, f32, f32, f32, f32)>>,
     pub(crate) last_visible: Cell<Option<bool>>,
+    pub(crate) last_keep_awake: Cell<bool>,
     pub(crate) motion_hidden: Cell<bool>,
     /// The view is see-through until the page paints (`hold_until_first_paint`).
     pub(crate) first_paint_held: Cell<bool>,
@@ -571,6 +572,7 @@ impl CefBrowser {
             _request_context: request_context,
             last_bounds: RefCell::new(None),
             last_visible: Cell::new(None),
+            last_keep_awake: Cell::new(false),
             motion_hidden: Cell::new(false),
             first_paint_held: Cell::new(false),
             covered: Cell::new(false),
@@ -955,7 +957,16 @@ impl CefBrowser {
     }
 
     pub fn set_visible(&self, visible: bool) {
-        if self.last_visible.get() == Some(visible) {
+        self.set_visible_with_keep_awake(visible, false);
+    }
+
+    /// Shows or hides the page. When `keep_awake` is true while `visible` is false (the page is on
+    /// screen behind its loading skeleton), Chromium stays un-throttled (`was_hidden(0)` on
+    /// windowless pages and awake on X11) so initial load and first workbench paint run at full
+    /// foreground speed instead of background-tab throttling.
+    pub fn set_visible_with_keep_awake(&self, visible: bool, keep_awake: bool) {
+        let effective_awake = visible || keep_awake;
+        if self.last_visible.get() == Some(visible) && self.last_keep_awake.get() == keep_awake {
             return;
         }
         // CDXC:Diagnostics 2026-08-24: hiding a CEF surface
@@ -963,14 +974,16 @@ impl CefBrowser {
         // first-responder transition, so this is the only place a
         // visibility-driven focus loss can be observed. Real transitions
         // only — the unchanged case returned above.
-        crate::support_logs::append(
-            crate::support_logs::GpuiSupportLog::TerminalFocus,
-            "gpui.cef.surfaceVisibilityChanged",
-            serde_json::json!({
-                "browserId": self.identifier(),
-                "visible": visible,
-            }),
-        );
+        if self.last_visible.get() != Some(visible) {
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::TerminalFocus,
+                "gpui.cef.surfaceVisibilityChanged",
+                serde_json::json!({
+                    "browserId": self.identifier(),
+                    "visible": visible,
+                }),
+            );
+        }
         if !visible {
             self.blur();
         }
@@ -992,7 +1005,7 @@ impl CefBrowser {
             CDXC:CefRuntime 2026-12-09 WHY:
             A hidden windowless page is only marked hidden (`was_hidden`), which stops its painting the way a background tab's stops; its frame rate stays 60. A page off screen used to drop to one frame a second, and Chromium kept that slow tick after the page came back, so a page opened while its project was off screen stayed blank for about two seconds after the switch and its first dropdown click opened nothing until a later frame. Coming back it is told it is shown, then asked for a fresh frame at once.
             */
-            host.was_hidden(c_int::from(!visible));
+            host.was_hidden(c_int::from(!effective_awake));
             if visible {
                 host.invalidate(cef::PaintElementType::VIEW);
                 self.view.frame_rate().note_load_activity(&browser);
@@ -1003,6 +1016,7 @@ impl CefBrowser {
                 }
             }
             self.last_visible.set(Some(visible));
+            self.last_keep_awake.set(keep_awake);
             note_page_view_on_screen(self.identifier(), visible);
             if visible && !self.is_waiting() {
                 release_held_download(view_key);
@@ -1014,9 +1028,10 @@ impl CefBrowser {
         let native_view = platform::native_view_ptr(host.window_handle());
         set_cef_native_view_hidden(native_view, !visible);
         #[cfg(target_os = "linux")]
-        platform::set_native_view_asleep(native_view, !visible);
+        platform::set_native_view_asleep(native_view, !effective_awake);
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
+        self.last_keep_awake.set(keep_awake);
         note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
         if visible && !self.is_waiting() {
             release_held_download(native_view);

@@ -345,6 +345,8 @@ impl CefBrowser {
 
     pub fn set_visible(&self, _visible: bool) {}
 
+    pub fn set_visible_with_keep_awake(&self, _visible: bool, _keep_awake: bool) {}
+
     pub fn view_origin(&self) -> Option<gpui::Point<Pixels>> {
         None
     }
