@@ -31,6 +31,9 @@ cable() {
   ip link add "$2" netns "$1" type veth peer name "$5" netns "$4"
   ip -n "$1" address add "$3" dev "$2"
   ip -n "$4" address add "$6" dev "$5"
+  # One packet at a time, as on a wire: Linux else hands over dozens as one bundle, and loss or a size limit takes them all.
+  ip -n "$1" link set dev "$2" gso_max_segs 1
+  ip -n "$4" link set dev "$5" gso_max_segs 1
   ip -n "$1" link set dev "$2" up
   ip -n "$4" link set dev "$5" up
 }

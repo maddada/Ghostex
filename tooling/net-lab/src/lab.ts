@@ -208,9 +208,13 @@ export class Lab {
     this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'udp', 'dport', '!=', '53', 'udp', 'sport', '!=', '53', 'drop']);
   }
 
-  /** Larger packets vanish without the message that would tell the sender. */
-  dropAbove(bytes: number): void {
+  /**
+   * Larger packets vanish without the message that would tell the sender. Most such routers lower TCP's segment size to
+   * what fits (`tcpFits`), so only large UDP packets are lost; without that hardly any website loads there either.
+   */
+  dropAbove(bytes: number, tcpFits: boolean): void {
     this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'meta', 'length', '>', String(bytes), 'drop']);
+    if (tcpFits) this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', 'flags', 'syn', 'tcp', 'option', 'maxseg', 'size', 'set', String(bytes - 40)]);
   }
 
   /** The phone's only network goes or comes back, and Android tells the app; answers when. */

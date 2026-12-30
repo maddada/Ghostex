@@ -5,7 +5,7 @@ Measures how long the phone app waits on bad networks, with as much of the real 
 - the phone app's own script (`apps/mobile/app`: its screens, stores, connection and chat code, and the chat core page), under bun;
 - its real Kotlin module with the real SSH library, on a JVM, and its real Go bridge for Easy Connect, as a process;
 - a real `sshd`, a real `gxserver` with its Easy Connect, and relays of the lab's own (Tailscale's `derper`);
-- all of it in Linux network namespaces, with `tc netem` for delay, loss and speed. Nothing reaches a real network, home folder, server or relay.
+- all of it in Linux network namespaces, with `tc netem` for delay, loss and speed, one packet at a time as on a wire (`gso_max_segs 1`; Linux else loses whole bundles). Nothing reaches a real network, home folder, server or relay.
 
 ```sh
 bun tooling/net-lab/src/main.ts cases

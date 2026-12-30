@@ -223,8 +223,9 @@ const cases: Record<string, Case> = {
       return { ...(await times), secondList };
     },
   },
-  '15': startWith('Cold start over Easy Connect, packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280)),
-  '15t': startWith('Cold start over Tailscale, packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280)),
+  '15': startWith('Cold start over Easy Connect, UDP packets above 1280 bytes vanish', 'easyConnect', (lab) => lab.dropAbove(1280, true)),
+  '15t': startWith('Cold start over Tailscale, UDP packets above 1280 bytes vanish', 'tailscale', (lab) => lab.dropAbove(1280, true)),
+  '15x': startWith('Cold start over Easy Connect, all packets above 1280 bytes vanish, TCP too', 'easyConnect', (lab) => lab.dropAbove(1280, false)),
   '16': otherChat('Another chat opened while connected', () => undefined),
   '17': startWith('Cold start, the computer very busy', 'tailscale', (lab) => lab.computer.busy(true)),
   '18': breakWith('Network gone and back every 5 s for 30 s', 'tailscale', async (lab, phone, sent) => {
