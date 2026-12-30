@@ -265,7 +265,7 @@ pub(crate) fn batch_query(owner: &str, name: &str, reads: &[&GithubRead]) -> Str
         let alias = alias(index);
         if read.pull_request {
             fields.push_str(&format!(
-                "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName \
+                "{alias}: pullRequest(number: {}) {{ number state isDraft url title reviewDecision headRefName headRefOid \
                  baseRefName mergeable author {{ login }} \
                  reviews(last: 20) {{ totalCount nodes {{ author {{ login }} state submittedAt createdAt }} }} \
                  comments(last: 20) {{ totalCount nodes {{ author {{ login }} createdAt }} }} \
@@ -313,6 +313,7 @@ pub(crate) fn pull_request_value_of_node(node: &Value) -> Value {
         "title": node.get("title"),
         "reviewDecision": node.get("reviewDecision"),
         "headRefName": node.get("headRefName"),
+        "headRefOid": node.get("headRefOid"),
         "baseRefName": node.get("baseRefName"),
         "mergeable": node.get("mergeable"),
         // The repository's own field, put on each node by `refresh_github_reads`.
@@ -607,6 +608,7 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
             reviewers: None,
             assignees: None,
             viewer_can_merge: None,
+            head_commit: None,
             people: Default::default(),
         };
         cache.pull_requests.insert(

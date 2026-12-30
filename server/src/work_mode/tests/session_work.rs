@@ -421,6 +421,7 @@ fn a_branch_with_a_pr_shows_the_pr_in_the_sessions_work_and_links() {
             reviewers: None,
             assignees: None,
             viewer_can_merge: None,
+            head_commit: None,
             people: Default::default(),
         }],
     );

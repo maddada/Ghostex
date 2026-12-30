@@ -8,6 +8,8 @@
 //! Only a pull request that is ready and that this user may merge asks (`review.rs` `is_ready`), and never one its agent marked `--look-only`. What the agent hears is written here, never by a client, so an old phone app says the same.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_dismiss_all.rs (Merge everything).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -24,6 +26,7 @@ pub(super) const MERGE: &str = "Merge";
 pub(super) const NOT_YET: &str = "Not yet";
 const NOT_YET_SAID: &str = "The user said Not yet to merging ";
 const REPLIED: &str = "The user did not say to merge ";
+const WITH_A_CONDITION: &str = "The user picked Merge, with words of their own, for ";
 
 /// What a merge question is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +36,10 @@ pub(crate) struct Ask {
     pub(crate) status: String,
     /// The pull requests a Merge is for: the ones that were ready when it was asked.
     pub(crate) pull_requests: Vec<String>,
+    /// The commit each was at then. It never moves with the branch: the user's yes is to what was
+    /// there when they were asked.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) commits: BTreeMap<String, String>,
     /// The thread that sent the status, by name and as `<project>:<session>`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) thread: String,
@@ -43,18 +50,28 @@ pub(crate) struct Ask {
 /// Whether `text` is one of the messages below that says no: an answer, so a coordinator logs no
 /// new request for it.
 pub(super) fn is_message(text: &str) -> bool {
-    text.starts_with(NOT_YET_SAID) || text.starts_with(REPLIED)
+    [NOT_YET_SAID, REPLIED, WITH_A_CONDITION]
+        .iter()
+        .any(|start| text.starts_with(start))
 }
 
 fn number_of(link: &str) -> Option<u64> {
     crate::work_mode::repo_and_number_of_url(link).map(|(_, number)| number)
 }
 
-/// "pull request 412", "pull requests 412 and 415".
-fn named(links: &[String]) -> String {
-    let numbers: Vec<String> = (links.iter())
-        .filter_map(|link| number_of(link))
-        .map(|number| number.to_string())
+/// "pull request 412 (commit 1a2b3c4d5e)", "pull requests 412 and 415".
+fn named(ask: &Ask) -> String {
+    let numbers: Vec<String> = (ask.pull_requests.iter())
+        .filter_map(|link| {
+            let number = number_of(link)?;
+            Some(match ask.commits.get(link) {
+                Some(commit) => {
+                    let commit: String = commit.chars().take(10).collect();
+                    format!("{number} (commit {commit})")
+                }
+                None => number.to_string(),
+            })
+        })
         .collect();
     match numbers.as_slice() {
         [] => "its pull request".to_string(),
@@ -92,6 +109,7 @@ fn question_of(note: &StatusNote, ready: Vec<String>) -> (String, String, Ask) {
     let ask = Ask {
         status: note.id.clone(),
         pull_requests: ready,
+        commits: BTreeMap::new(),
         thread: note.thread.clone(),
         thread_ref: note.thread_ref.clone(),
     };
@@ -151,7 +169,9 @@ pub(super) fn settle(
     }
     let agents = asked_by_agents(db, key, record);
     let floor = || super::api::tag_floor(db, key);
-    ask(record, &agents, floor, review::is_ready);
+    ask(record, &agents, floor, review::is_ready, |link| {
+        crate::work_mode::cached_work_pull_request("", link)?.head_commit
+    });
     *record != before
 }
 
@@ -167,6 +187,7 @@ fn ask(
     agents: &[String],
     floor: impl Fn() -> u64,
     is_ready: impl Fn(&str) -> Option<bool>,
+    commit_of: impl Fn(&str) -> Option<String>,
 ) {
     let answered: Vec<(i64, Vec<String>)> = (record.settled.iter())
         .filter_map(|item| {
@@ -229,6 +250,10 @@ fn ask(
         if let Some(item) = same {
             item.title = title;
             item.detail = detail;
+            let mut ask = ask;
+            ask.commits = (item.merge.take().unwrap_or_default().commits.into_iter())
+                .filter(|(link, _)| ask.pull_requests.contains(link))
+                .collect();
             item.merge = Some(ask);
             continue;
         }
@@ -245,6 +270,10 @@ fn ask(
         let note = (record.statuses.iter_mut()).find(|note| note.id == id);
         let asked_before = note.is_some_and(|note| std::mem::replace(&mut note.merge_asked, true));
         if let Some(item) = record.open.iter_mut().find(|item| item.tag == added.tag) {
+            let mut ask = ask;
+            ask.commits = (ask.pull_requests.iter())
+                .filter_map(|link| Some((link.clone(), commit_of(link)?)))
+                .collect();
             item.merge = Some(ask);
             // Checks that fail and pass again make no second sound.
             item.notified = asked_before;
@@ -315,18 +344,30 @@ fn described(title: &str, ask: &Ask) -> String {
 }
 
 /// What the agent hears of the user's `answer` to the question `title`, with what they wrote beside
-/// it.
+/// it. A note that is no yes itself ("not before Friday") holds the merge back, as with work that
+/// waits for an approval (coordinators/clear_yes.rs).
 pub(super) fn message_for(title: &str, ask: &Ask, answer: &str, note: &str) -> String {
     let what = described(title, ask);
-    let which = named(&ask.pull_requests);
+    let which = named(ask);
+    // An update from the base branch is what merging often needs first, so it asks nothing.
+    let since = if ask.commits.is_empty() {
+        ""
+    } else {
+        " Bringing its base branch into it is fine. If anything else in it changed since that commit, don't merge: send a new status, so the user is asked again."
+    };
     let pass_on = if ask.thread.is_empty() {
         ""
     } else {
         " Pass it on to the thread it came from."
     };
-    let said = if answer.eq_ignore_ascii_case(MERGE) {
+    let merges = answer.eq_ignore_ascii_case(MERGE);
+    if merges && !crate::coordinators::note_agrees(note) {
+        let note = note.trim();
+        return format!("{WITH_A_CONDITION}{what}. They wrote: \"{note}\". Merge only when those words allow it, and only {which}.{since}{pass_on}");
+    }
+    let said = if merges {
         format!(
-            "{}{what}. {} That is only {which}.{pass_on}",
+            "{}{what}. {} That is only {which}.{since}{pass_on}",
             review::APPROVED,
             review::GO_AHEAD_START
         )
@@ -348,7 +389,7 @@ pub(super) fn dismissed_name(item_title: &str, ask: &Ask) -> String {
         "{} \"{}\" (question to merge {}, put away: no yes to merge)",
         ask.status,
         title.trim(),
-        named(&ask.pull_requests)
+        named(ask)
     )
 }
 
@@ -376,28 +417,32 @@ mod tests {
             .collect()
     }
 
+    fn commit(_: &str) -> Option<String> {
+        Some("1a2b3c4d5e6f7a8b".to_string())
+    }
+
     /// Nobody sees this fault: the same row would merge one more than it said.
     #[test]
     fn a_tag_never_comes_to_mean_one_more_pull_request() {
         let mut record = NeedsYouRecord::default();
         (record.statuses).push(status("S1", "2026-12-30T10:00:00Z", &[FIRST, SECOND]));
         let only_first = |link: &str| Some(link == FIRST);
-        ask(&mut record, &[], || 0, only_first);
+        ask(&mut record, &[], || 0, only_first, commit);
         let before = asks(&record);
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].1, [FIRST]);
 
         // Not known after a start: it stands as it was.
-        ask(&mut record, &[], || 0, |_| None);
+        ask(&mut record, &[], || 0, |_| None, commit);
         assert_eq!(asks(&record), before);
 
-        ask(&mut record, &[], || 0, |_| Some(true));
+        ask(&mut record, &[], || 0, |_| Some(true), commit);
         let grown = asks(&record);
         assert_eq!(grown.len(), 1);
         assert_eq!(grown[0].1, [FIRST, SECOND]);
         assert_ne!(grown[0].0, before[0].0);
 
-        ask(&mut record, &[], || 0, only_first);
+        ask(&mut record, &[], || 0, only_first, commit);
         assert_eq!(
             asks(&record),
             [(grown[0].0.clone(), vec![FIRST.to_string()])]
@@ -410,7 +455,7 @@ mod tests {
         let mut record = NeedsYouRecord::default();
         (record.statuses).push(status("S1", "2026-12-30T10:00:00Z", &[FIRST]));
         (record.statuses).push(status("S2", "2026-12-30T11:00:00Z", &[FIRST]));
-        ask(&mut record, &[], || 0, |_| Some(true));
+        ask(&mut record, &[], || 0, |_| Some(true), commit);
         assert_eq!(asks(&record).len(), 1);
         let item = record.open[0].clone();
         assert_eq!(
@@ -423,12 +468,35 @@ mod tests {
         note_settled(&mut record, item.merge.as_ref().unwrap(), at);
         assert!(record.settled_of(&item.tag).is_some_and(stays_done));
         record.statuses[0].awaits_merge = true;
-        ask(&mut record, &[], || 0, |_| Some(true));
+        ask(&mut record, &[], || 0, |_| Some(true), commit);
         assert!(asks(&record).is_empty());
 
         // Sent after that answer, it asks again.
         (record.statuses).push(status("S3", "2026-12-30T13:00:00Z", &[FIRST]));
-        ask(&mut record, &[], || 0, |_| Some(true));
+        ask(&mut record, &[], || 0, |_| Some(true), commit);
         assert_eq!(asks(&record).len(), 1);
+    }
+
+    /// Nor this: a yes tied to something would merge at once.
+    #[test]
+    fn a_note_beside_merge_holds_it_back() {
+        let asked = Ask {
+            status: "S1".to_string(),
+            pull_requests: vec![FIRST.to_string()],
+            commits: BTreeMap::from([(FIRST.to_string(), "1a2b3c4d5e6f7a8b".to_string())]),
+            ..Ask::default()
+        };
+        let plain = message_for("Uploads", &asked, MERGE, "");
+        assert!(plain.contains(review::GO_AHEAD_START));
+        assert!(plain.contains("That is only pull request 10 (commit 1a2b3c4d5e)."));
+        assert!(message_for("Uploads", &asked, MERGE, "yes").contains(review::GO_AHEAD_START));
+        for held in [
+            message_for("Uploads", &asked, MERGE, "not before Friday"),
+            message_for("Uploads", &asked, NOT_YET, ""),
+            message_for("Uploads", &asked, "later", ""),
+        ] {
+            assert!(!held.contains(review::GO_AHEAD_START), "{held}");
+            assert!(is_message(&held), "{held}");
+        }
     }
 }

@@ -10,6 +10,7 @@
 //! The user approved S12 "Mic fix is ready" (W34). Go ahead: …[\n\nThey added: "words"]
 //! The user said Not yet to merging S12 "Mic fix is ready" (https://…/pull/412). Don't merge it. …
 //! The user did not say to merge S12 "Mic fix is ready" (https://…/pull/412). They answered: "words". …
+//! The user picked Merge, with words of their own, for S12 "Mic fix is ready" (https://…/pull/412). They wrote: "words". …
 //! W34 Q56: Option B
 //! The user replied about "Remove the helper?" (Q56, from thread "Clean up", their answer was "Yes"): why
 //! The user changed their answer to "Remove the helper?" (Q56, it was "Yes"): No
@@ -56,6 +57,7 @@ const APPROVED: &str = "The user approved ";
 const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged.";
 const NOT_YET: &str = "The user said Not yet to merging ";
 const NOT_MERGED: &str = "The user did not say to merge ";
+const WITH_A_CONDITION: &str = "The user picked Merge, with words of their own, for ";
 const THEY_ADDED: &str = "\n\nThey added: \"";
 const STATUS: &str = "The user replied to the status \"";
 const REPLIED: &str = "The user replied to ";
@@ -364,6 +366,13 @@ fn read_no_merge(text: &str) -> Option<PageChange> {
         let mut item = approved_item(about)?;
         item.note = "Not yet".to_string();
         return Some(with_added(item, text));
+    }
+    if let Some(rest) = text.strip_prefix(WITH_A_CONDITION) {
+        let (about, wrote) = rest.split_once(". They wrote: \"")?;
+        let (words, _) = wrote.rsplit_once("\". Merge only when those words allow it")?;
+        let mut item = approved_item(about)?;
+        say(&mut item, words);
+        return Some(item);
     }
     let rest = text.strip_prefix(NOT_MERGED)?;
     let (about, answer) = rest.split_once(". They answered: \"")?;

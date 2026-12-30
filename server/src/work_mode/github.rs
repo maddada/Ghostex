@@ -50,6 +50,9 @@ pub(crate) struct WorkPullRequestInfo {
     /// Whether the user's own GitHub account may merge in its repository; `None` when the read did
     /// not say (only the batch asks).
     pub(crate) viewer_can_merge: Option<bool>,
+    /// The commit its branch is at, which a question whether to merge is about; `None` when the read
+    /// did not say. Not `head_sha`, whose changes Watch reports.
+    pub(crate) head_commit: Option<String>,
     /// Who opened it and who did what on it lately, for Watch to tell the user's own comments and
     /// reviews from everyone else's (issue #2372).
     pub(crate) people: PullRequestPeople,
@@ -290,7 +293,7 @@ pub(crate) fn refresh_work_pull_request(cwd: &str, selector: &str) -> bool {
             selector,
             "--json",
             // CDXC:SessionLinks 2026-10-24 DECISION: User answered "yes" to reading review status (review requested, approved, changes requested); it comes in the same call, and so do the issues the PR closes, which join the session's links.
-            "number,state,url,isDraft,statusCheckRollup,title,reviewDecision,closingIssuesReferences,headRefName,baseRefName,mergeable",
+            "number,state,url,isDraft,statusCheckRollup,title,reviewDecision,closingIssuesReferences,headRefName,headRefOid,baseRefName,mergeable",
         ],
     )
     .and_then(|output| parse_pull_request(&output));
@@ -430,6 +433,10 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
             .get("viewerPermission")
             .and_then(Value::as_str)
             .map(|may| matches!(may, "ADMIN" | "MAINTAIN" | "WRITE")),
+        head_commit: value
+            .get("headRefOid")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         people: people_of(value),
     })
 }

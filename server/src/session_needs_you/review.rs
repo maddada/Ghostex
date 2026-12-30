@@ -389,7 +389,11 @@ fn described(
         about.extend(
             note.pull_requests
                 .iter()
-                .filter(|link| is_open(link))
+                .filter(|link| match note.awaits_merge {
+                    // What a yes to it is for.
+                    true => is_ready(link) == Some(true),
+                    false => is_open(link),
+                })
                 .cloned(),
         );
         let about = if about.is_empty() {
@@ -432,7 +436,7 @@ fn described(
 /// (gx-chat-core transcript/card_reply.rs), so neither changes.
 pub(super) const APPROVED: &str = "The user approved ";
 pub(super) const GO_AHEAD_START: &str = "Go ahead: merge what is still waiting to be merged.";
-const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged. Pass it on to the thread it came from when it has one.";
+const GO_AHEAD: &str = "Go ahead: merge what is still waiting to be merged. That is only the pull requests named above. Pass it on to the thread it came from when it has one.";
 
 /// Whether `text` is an approval's message or another answer to a merge question, so a coordinator
 /// logs no new request for it.

@@ -1812,6 +1812,12 @@ pub(crate) fn route_board_answer(
     let mut record = NeedsYouRecord::of(&session);
     if !owner_caller
         && matches!(op.as_str(), "snooze" | "unsnooze")
+        && record.merge_of(&tag).is_some()
+    {
+        return Err(bad(super::merge_asks::ONLY_THE_USER));
+    }
+    if !owner_caller
+        && matches!(op.as_str(), "snooze" | "unsnooze")
         && crate::accounts::reset_asks::is_question(db, &project_id, &session_id, &tag)
     {
         return Err(bad(
