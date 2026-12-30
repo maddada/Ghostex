@@ -23,7 +23,7 @@ use std::rc::Rc;
 /// The line's height with its hairline and padding.
 pub(super) const LINE_HEIGHT: f32 = 40.0;
 const BUTTON: f32 = 26.0;
-const HELP_WIDTH: f32 = 272.0;
+const HELP_WIDTH: f32 = 250.0;
 
 /// Whether a footer setting stands on the slider's line; the others get a line of their own.
 pub(super) fn on_the_line(setting: &Value) -> bool {
