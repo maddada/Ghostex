@@ -125,6 +125,12 @@ impl RemoteTab {
         self.wait.off(self.is_fresh(answer), failed, cx)
     }
 
+    /// The same for what Easy Connect's own answer allows.
+    pub(super) fn waits_for_easy_connect(&self, cx: &App) -> Off {
+        let failed = self.request_error.is_some();
+        self.wait.off(self.easy_connect.is_some(), failed, cx)
+    }
+
     pub(super) fn answered(&mut self, answer: Answer) {
         self.fresh.insert(answer);
     }

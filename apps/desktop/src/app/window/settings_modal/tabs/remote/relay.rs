@@ -155,7 +155,7 @@ pub(super) fn relay_rows(
     // Until it answers the rows show what was saved the last time, and nothing can be changed.
     let relay = shown_status(tab).map(|status| status.relay.clone());
     let relay = relay.unwrap_or_default();
-    let can_change = rpc && tab.easy_connect.is_some();
+    let off = tab.waits_for_easy_connect(cx).or(!rpc);
     let custom_open = tab.relay.custom_open;
     let selected = if custom_open {
         2
@@ -203,7 +203,7 @@ pub(super) fn relay_rows(
     );
     let picker = div()
         .w_full()
-        .opacity(if can_change { 1.0 } else { 0.5 })
+        .opacity(if off.dimmed() { 0.5 } else { 1.0 })
         .child(control)
         .into_any_element();
     let row = editor_row(
@@ -237,17 +237,7 @@ pub(super) fn relay_rows(
             &t.p,
             "easyConnectRelayHost",
             RowSpec::new("Relay hostname").dependent(),
-            remote_input(
-                &t.p,
-                &input,
-                32.0,
-                12.0,
-                Some(220.0),
-                true,
-                !can_change,
-                window,
-                cx,
-            ),
+            remote_input(&t.p, &input, 32.0, 12.0, Some(220.0), true, off, window, cx),
         ));
     }
     rows

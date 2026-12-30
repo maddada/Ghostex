@@ -183,7 +183,7 @@ pub(super) fn advanced_rows(
                 .unwrap_or(&[]),
         )
     });
-    let fields_disabled = !rpc || status.is_none();
+    let off = tab.waits_for_easy_connect(cx).or(!rpc);
     let input = ports_input(tab, &ports_value, &api_port.to_string(), window, cx);
     let mut rows = super::relay::relay_rows(tab, t, rpc, window, cx);
     let ports_row = info_row(
@@ -199,7 +199,7 @@ pub(super) fn advanced_rows(
                 12.0,
                 Some(220.0),
                 false,
-                fields_disabled,
+                off,
                 window,
                 cx,
             )
@@ -229,7 +229,7 @@ pub(super) fn advanced_rows(
             if keys_open { "Hide list" } else { "Edit list" },
             false,
             // An empty box would say that no device is let in.
-            fields_disabled,
+            off,
             None,
             |tab: &mut RemoteTab, _window, cx| {
                 tab.advanced.keys_open = !tab.advanced.keys_open;
@@ -296,13 +296,7 @@ pub(super) fn advanced_rows(
                         ))
                     } else {
                         this.child(div().font_family(MODAL_MONO_FONT).child(settings_textarea(
-                            &t.p,
-                            &textarea,
-                            64.0,
-                            true,
-                            fields_disabled,
-                            window,
-                            cx,
+                            &t.p, &textarea, 64.0, true, off, window, cx,
                         )))
                     }
                 })
@@ -437,7 +431,7 @@ pub(super) fn advanced_rows(
             "remote-advanced-raw-toggle",
             if raw_open { "Hide JSON" } else { "Show JSON" },
             false,
-            status.is_none(),
+            off,
             None,
             |tab: &mut RemoteTab, _window, cx| {
                 tab.advanced.raw_open = !tab.advanced.raw_open;
