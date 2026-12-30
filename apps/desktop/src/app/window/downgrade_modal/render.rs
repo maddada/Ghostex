@@ -277,10 +277,14 @@ impl DowngradeModalWindow {
 
     fn version(&self, note: Option<ReportNote>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.config.palette;
-        let stays = if self.config.chats_go_on {
-            "Your chats and projects stay. What runs in your chats goes on."
-        } else {
-            "Your chats and projects stay."
+        let picked = self.picked.as_deref().and_then(|picked| self.row(picked));
+        let stays = match picked {
+            _ if !self.config.chats_go_on => "Your chats and projects stay.",
+            Some(row) if row.native_chats_sleep => {
+                "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them."
+            }
+            Some(_) => "Your chats and projects stay. What runs in your chats goes on.",
+            None => "Your chats and projects stay.",
         };
         let mut content = vec![modal_header(&p, "Downgrade Ghostex", Some(stays))];
         content.extend(note.map(|note| self.note(note)));

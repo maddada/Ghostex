@@ -9589,6 +9589,7 @@
  "You're still on {version}.": "Hâlâ {version} sürümündesiniz.",
  "Your chats and projects stay.": "Sohbetleriniz ve projeleriniz kalır.",
  "Your chats and projects stay. What runs in your chats goes on.": "Sohbetleriniz ve projeleriniz kalır. Sohbetlerinizde çalışanlar devam eder.",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Sohbetleriniz ve projeleriniz kalır. Terminaller çalışmaya devam eder. Yerel sohbetler siz yazana kadar uyur.",
  "Your data couldn't be copied first.": "Verileriniz önce kopyalanamadı.",
  "Your data is copied": "Verileriniz kopyalandı",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Verileriniz kopyalandı. Bu komutu bir terminalde çalıştırın. Ardından Ghostex kendiliğinden yeniden açılır.",

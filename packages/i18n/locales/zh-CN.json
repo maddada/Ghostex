@@ -9595,6 +9595,7 @@
  "You're still on {version}.": "你仍在使用 {version}。",
  "Your chats and projects stay.": "你的聊天和项目会保留。",
  "Your chats and projects stay. What runs in your chats goes on.": "你的聊天和项目会保留。聊天中正在运行的内容会继续。",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "你的聊天和项目会保留。终端继续运行。原生聊天会休眠，直到你在其中输入。",
  "Your data couldn't be copied first.": "未能先复制你的数据。",
  "Your data is copied": "你的数据已复制",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "你的数据已复制。在终端中运行此命令。之后 Ghostex 会自动重新打开。",

@@ -17,6 +17,7 @@ fn row(version: &str, note: &str) -> VersionRow {
         note: ghostex_i18n::tr(note).to_string(),
         usable: !note.starts_with("Not") && !note.starts_with("Needs"),
         opens_page: false,
+        native_chats_sleep: version.starts_with("15.0") || version.starts_with("14."),
     }
 }
 

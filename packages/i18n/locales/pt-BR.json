@@ -9589,6 +9589,7 @@
  "You're still on {version}.": "Você continua na {version}.",
  "Your chats and projects stay.": "Seus chats e projetos ficam.",
  "Your chats and projects stay. What runs in your chats goes on.": "Seus chats e projetos ficam. O que está rodando nos seus chats continua.",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Seus chats e projetos ficam. Os terminais continuam rodando. Os chats nativos dormem até você escrever neles.",
  "Your data couldn't be copied first.": "Não foi possível copiar seus dados antes.",
  "Your data is copied": "Seus dados foram copiados",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Seus dados foram copiados. Execute este comando em um terminal. Depois o Ghostex abre de novo sozinho.",

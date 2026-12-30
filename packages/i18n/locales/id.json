@@ -9589,6 +9589,7 @@
  "You're still on {version}.": "Anda masih di {version}.",
  "Your chats and projects stay.": "Chat dan proyek Anda tetap ada.",
  "Your chats and projects stay. What runs in your chats goes on.": "Chat dan proyek Anda tetap ada. Yang berjalan di chat Anda terus berlanjut.",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "Chat dan proyek Anda tetap ada. Terminal terus berjalan. Chat Native tidur sampai Anda menulis di dalamnya.",
  "Your data couldn't be copied first.": "Data Anda tidak dapat disalin terlebih dahulu.",
  "Your data is copied": "Data Anda sudah disalin",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "Data Anda sudah disalin. Jalankan perintah ini di terminal. Setelah itu Ghostex terbuka lagi sendiri.",

@@ -49,6 +49,8 @@ pub(crate) struct VersionRow {
     pub(crate) usable: bool,
     /// Ghostex can't install it here; its download page opens instead.
     pub(crate) opens_page: bool,
+    /// It can't go on with the Native chats that run now, so they go to sleep first.
+    pub(crate) native_chats_sleep: bool,
 }
 
 /// The versions to go back to.

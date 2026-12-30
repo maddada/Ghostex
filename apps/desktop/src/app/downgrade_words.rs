@@ -40,6 +40,7 @@ pub(super) fn version_row(entry: &DowngradeVersion) -> VersionRow {
         note,
         usable: blocked.is_none(),
         opens_page: matches!(entry.install_method, ManualDownload { .. }),
+        native_chats_sleep: entry.native_chats_sleep,
     }
 }
 
@@ -187,6 +188,7 @@ mod tests {
             fits_on_disk: true,
             compatibility: DataCompatibility::Compatible,
             install_method: DowngradeInstallMethod::DownloadAndSwap,
+            native_chats_sleep: native_chats_sleep_for(version),
         }
     }
 

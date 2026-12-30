@@ -129,6 +129,9 @@ pub(crate) struct DowngradeVersion {
     pub(crate) fits_on_disk: bool,
     pub(crate) compatibility: DataCompatibility,
     pub(crate) install_method: DowngradeInstallMethod,
+    /// This version refuses the hosts of Native chats that run now, so they go to sleep before the
+    /// switch and wake in it ([`native_chats_sleep_for`]).
+    pub(crate) native_chats_sleep: bool,
 }
 
 impl DowngradeVersion {
@@ -336,6 +339,7 @@ pub(crate) fn fetch_downgrade_catalog() -> Result<DowngradeCatalog, DowngradeErr
         };
 
         versions.push(DowngradeVersion {
+            native_chats_sleep: native_chats_sleep_for(&candidate.version),
             version: candidate.version,
             released_at: candidate.released_at,
             is_kept_local,
@@ -356,6 +360,12 @@ pub(crate) fn fetch_downgrade_catalog() -> Result<DowngradeCatalog, DowngradeErr
         versions,
         keeps_sessions_running: support.keeps_sessions_running,
     })
+}
+
+/// 15.1.0 is the first version that knows a running Native chat's host by the session token file
+/// (PR #3317); an older one refuses such a host until its chat has slept.
+pub(crate) fn native_chats_sleep_for(version: &str) -> bool {
+    super::older(version, "15.1.0")
 }
 
 /// Blocking: call on a background executor from a direct user click.
@@ -709,6 +719,7 @@ mod tests {
                     fits: bool,
                     compat: DataCompatibility,
                     method: DowngradeInstallMethod| DowngradeVersion {
+            native_chats_sleep: native_chats_sleep_for(version),
             version: version.to_string(),
             released_at: None,
             is_kept_local: matches!(method, DowngradeInstallMethod::KeptSwap),

@@ -9593,6 +9593,7 @@
  "You're still on {version}.": "引き続き {version} です。",
  "Your chats and projects stay.": "チャットとプロジェクトは残ります。",
  "Your chats and projects stay. What runs in your chats goes on.": "チャットとプロジェクトは残ります。チャットで実行中のものも続きます。",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.": "チャットとプロジェクトは残ります。ターミナルは動き続けます。ネイティブチャットは、次に書き込むまでスリープします。",
  "Your data couldn't be copied first.": "先にデータをコピーできませんでした。",
  "Your data is copied": "データをコピーしました",
  "Your data is copied. Run this command in a terminal. Ghostex then opens again by itself.": "データをコピーしました。ターミナルでこのコマンドを実行してください。そのあと Ghostex が自動で開き直します。",

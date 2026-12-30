@@ -10347,6 +10347,7 @@
  "Your changes to this file aren't saved yet.",
  "Your chat history and preferences stay in place.",
  "Your chats and projects stay.",
+ "Your chats and projects stay. Terminals keep running. Native chats go to sleep until you write in them.",
  "Your chats and projects stay. What runs in your chats goes on.",
  "Your chats are there",
  "Your chats keep running, and the panes are back when you open Ghostex again.",
