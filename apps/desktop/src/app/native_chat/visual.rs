@@ -89,8 +89,8 @@ fn draw_in_progress(key: &str, scene: &Scene, reduce_motion: bool) -> Option<f32
 /// the transcript's diagrams are (`mermaid.rs`).
 #[derive(Default)]
 pub(crate) struct ChatVisualCache {
-    /// By source, width, light theme and 24-hour times.
-    laid_out: RefCell<HashMap<(String, u32, bool, bool), Laid>>,
+    /// By source, width, light theme, 24-hour times and the language of their AM and PM.
+    laid_out: RefCell<HashMap<(String, u32, bool, bool, ghostex_i18n::Language), Laid>>,
     /// The width each block's card last measured, in unscaled logical pixels.
     widths: Rc<RefCell<HashMap<String, u32>>>,
     /// The tooltip region the pointer is over, per block, and where the pointer is.
@@ -367,6 +367,7 @@ impl NativeChatView {
             width,
             p.light,
             ghostex_i18n::clock::hour24(),
+            ghostex_i18n::language(),
         );
         if let Some(laid) = self.visual.laid_out.borrow().get(&key) {
             return laid.clone();
