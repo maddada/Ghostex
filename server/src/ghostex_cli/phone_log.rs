@@ -28,7 +28,7 @@ computer whose Ghostex keeps no timings yet.
 
 Each connection starts at what made the phone connect (the app opened, the network changed, a link
 dropped, a chat opened). Steps marked * were timed by this computer. \"Slow\" in the table is the time
-95 of 100 stayed under.";
+95 of 100 stayed under. After the app's version comes the build of the test app, as in its file's name;\ntimes of two builds are never put together.";
 const BAR: usize = 32;
 
 pub(super) fn run(args: &[String]) -> CliResult<()> {
@@ -80,21 +80,22 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
     println!("Slowest steps");
     for row in slowest(&report, slow) {
         println!(
-            "  {:>7}  {}  {}  {}, {}",
+            "  {:>7}  {}  {}  {}, {}, {}",
             ms_text(row["ms"].as_f64().unwrap_or_default()),
             time_text(row["at"].as_i64().unwrap_or_default()),
             row["step"].as_str().unwrap_or_default(),
             row["route"].as_str().unwrap_or_default(),
             row["network"].as_str().unwrap_or_default(),
+            row["app"].as_str().unwrap_or_default(),
         );
     }
     println!(
-        "\n{:<34} {:<12} {:<14} {:>5} {:>6} {:>9} {:>9}",
+        "\n{:<34} {:<12} {:<14} {:>5} {:>6} {:>9} {:>9}  App",
         "Usual times", "Route", "Network", "Count", "Failed", "Median", "Slow"
     );
     for row in &report.usual {
         println!(
-            "{:<34} {:<12} {:<14} {:>5} {:>6} {:>9} {:>9}",
+            "{:<34} {:<12} {:<14} {:>5} {:>6} {:>9} {:>9}  {}",
             row.step,
             row.route,
             row.network,
@@ -102,6 +103,7 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
             row.failed,
             ms_text(row.median_ms),
             ms_text(row.slow_ms),
+            row.app,
         );
     }
     println!(
@@ -115,11 +117,12 @@ pub(super) fn run(args: &[String]) -> CliResult<()> {
             _ => "not back before the next event".to_string(),
         };
         println!(
-            "  {}  {}  {}, {}  {back}",
+            "  {}  {}  {}, {}, {}  {back}",
             time_text(drop["at"].as_i64().unwrap_or_default()),
             attrs_text(drop["attrs"].as_object().unwrap_or(&Map::new())),
             drop["route"].as_str().unwrap_or_default(),
             drop["network"].as_str().unwrap_or_default(),
+            drop["app"].as_str().unwrap_or_default(),
         );
     }
     Ok(())
@@ -151,7 +154,7 @@ fn slowest(report: &Report, count: usize) -> Vec<Value> {
                     let ms = step.ms?;
                     let row = json!({
                         "at": one.at + step.start_ms as i64, "step": step.name, "ms": ms,
-                        "outcome": step.outcome, "route": one.route, "network": one.network,
+                        "outcome": step.outcome, "route": one.route, "network": one.network, "app": one.app,
                         "computer": step.computer, "attrs": step.attrs,
                     });
                     Some((ms, row))
@@ -169,11 +172,12 @@ fn waterfall(one: &Connection) -> String {
     };
     let phone: String = one.phone.chars().take(8).collect();
     let mut lines = vec![format!(
-        "{}  {}  {ready}  ({}, {}, phone {phone})",
+        "{}  {}  {ready}  ({}, {}, phone {phone}, app {})",
         time_text(one.at),
         one.trigger,
         one.route,
         one.network,
+        one.app,
     )];
     let whole = one
         .steps

@@ -58,6 +58,9 @@ unset GHOSTEX_RELEASE_VERSION GHOSTEX_RELEASE_BUILD_NUMBER GHOSTEX_OTA_SERVER
 export GHOSTEX_ANDROID_SELF_UPDATE=0
 # Its feedback and crash reports would look like the real app's.
 export EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL="${EXPO_PUBLIC_GHOSTEX_FEEDBACK_RELAY_URL:-http://127.0.0.1:9}"
+# Says in every batch of timings which build they come from, as in the file's name: the version stays the same.
+LABEL="${GHOSTEX_NET_TEST_LABEL:-$(git -C "$MOBILE_ROOT" rev-parse --short HEAD)}"
+export EXPO_PUBLIC_GHOSTEX_NET_TEST_LABEL="$LABEL"
 # Puts src/netlog/overSsh.ts into this app, and into no other: without the value the bundler leaves the file out. The
 # bundler keeps files it has read in the temporary folder with such values filled in, so this build has one of its own.
 export EXPO_PUBLIC_GHOSTEX_NET_TEST=1
@@ -105,11 +108,14 @@ done
 	echo "The test app came out without its way in for computers that keep no timings yet" >&2
 	exit 1
 }
+[[ "$(unzip -p "$APK" assets/index.android.bundle | grep -acF -- "$LABEL")" -gt 0 ]] || {
+	echo "The test app came out without its label $LABEL" >&2
+	exit 1
+}
 "$SCRIPT_DIR/android-release-check.sh" "$APK" "$MOBILE_ROOT/android/app/build/outputs/mapping/release" "$BUILD_TOOLS"
 "$BUILD_TOOLS/apksigner" verify "$APK"
 
 mkdir -p "$OUTPUT"
-LABEL="${GHOSTEX_NET_TEST_LABEL:-$(git -C "$MOBILE_ROOT" rev-parse --short HEAD)}"
 NAME="ghostex-net-test-$LABEL.apk"
 cp "$APK" "$OUTPUT/$NAME"
 echo "Ghostex Net Test ready: $OUTPUT/$NAME"
