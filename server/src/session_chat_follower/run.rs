@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::{reading, ReadingLane};
 
 /// How often a follower with no conversation bound asks the agent's process for one: the pace of
 /// the session list's own repair (server/session_repair_gate.rs).
@@ -276,7 +277,7 @@ pub async fn run_session_chat_follower(
             if resolve_due {
                 let agent_session_id = identity.agent_session_id.clone();
                 let agent_session_path = identity.agent_session_path.clone();
-                resolved = tokio::task::spawn_blocking(move || {
+                resolved = reading(ReadingLane::Rows, move || {
                     resolve_session_chat_transcript_path(
                         transcript_agent,
                         agent_session_id.as_deref(),
@@ -284,7 +285,6 @@ pub async fn run_session_chat_follower(
                     )
                 })
                 .await
-                .ok()
                 .flatten();
                 if let Some(path) = resolved.as_deref() {
                     crate::joined_chat::registry::note_file(
@@ -406,7 +406,7 @@ pub async fn run_session_chat_follower(
                     crate::joined_chat::registry::history(&config.project_id, &config.session_id);
                 if let Some(history) = joined_history.clone().filter(|_| !emitted_starting) {
                     let limit = config.limit;
-                    let tail = tokio::task::spawn_blocking(move || {
+                    let tail = reading(ReadingLane::Transcripts, move || {
                         let mut tail = SessionChatTailFileResult::default();
                         crate::session_chat_fork_stitch::stitch_session_chat_snapshot(
                             transcript_agent,
@@ -417,7 +417,7 @@ pub async fn run_session_chat_follower(
                         .map(|()| tail)
                     })
                     .await;
-                    if let Ok(Ok(tail)) = tail {
+                    if let Some(Ok(tail)) = tail {
                         emit_snapshot_frame(
                             &emit,
                             &config,
@@ -1193,7 +1193,7 @@ pub async fn run_session_chat_follower(
             identity.adopt(live);
             let agent_session_id = identity.agent_session_id.clone();
             let agent_session_path = identity.agent_session_path.clone();
-            let re_resolved = tokio::task::spawn_blocking(move || {
+            let re_resolved = reading(ReadingLane::Rows, move || {
                 resolve_session_chat_transcript_path(
                     transcript_agent,
                     agent_session_id.as_deref(),
@@ -1201,7 +1201,6 @@ pub async fn run_session_chat_follower(
                 )
             })
             .await
-            .ok()
             .flatten();
             if let Some(next_path) = re_resolved {
                 if Some(&next_path) != resolved.as_ref() {
@@ -1273,7 +1272,9 @@ async fn read_follower_live_state(
         return cached;
     }
     let reader = Arc::clone(reader);
-    crate::server::blocking_section(move || reader()).await
+    reading(ReadingLane::Rows, move || reader())
+        .await
+        .unwrap_or_default()
 }
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:
