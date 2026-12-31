@@ -1167,9 +1167,7 @@ impl NativeChatView {
         }
         // The box's own lead-in on top of the stack's 8px gap.
         let has_waiting = !waiting.is_empty() || !attached.is_empty();
-        let lead_in = if has_waiting {
-            0.0
-        } else if dock_shown || has_errors {
+        let lead_in = if has_waiting || dock_shown || has_errors {
             0.0
         } else {
             8.0

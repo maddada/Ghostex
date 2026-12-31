@@ -89,9 +89,11 @@ impl NativeChatView {
         let label = text(card, "label");
         let full = label.clone();
         // Nothing in a row may animate in place, so an activity's track stands still.
-        let trailing = (card["labelKind"] == "activity")
-            .then(|| activity_trailing(&card["activity"], &p))
-            .unwrap_or_default();
+        let trailing = if card["labelKind"] == "activity" {
+            activity_trailing(&card["activity"], &p)
+        } else {
+            Vec::new()
+        };
         let line = div()
             .id("chat-status-row")
             .role(gpui::Role::Status)
