@@ -122,7 +122,8 @@ impl PagePane {
         self.questions.clear();
         self.shows = shows;
         self.watch_first_picture(cx);
-        let new = self.page();
+        // Only the pictures of Windows and Linux ask for it.
+        let new = self.page().filter(|_| cfg!(not(target_os = "macos")));
         let new = new.is_some_and(|page| !page.read(cx).has_drawn_windowless_frame());
         self.first_load = new.then(|| {
             // One that goes on and on counts as loaded then, as a view's page does.

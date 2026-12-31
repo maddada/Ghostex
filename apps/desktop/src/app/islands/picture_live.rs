@@ -892,8 +892,12 @@ impl Pictures {
         }
         self.owed.remove(&id);
         let blank = look.body.waits(cx);
+        let before = self.kept.get(&id).map(|picture| picture.taken);
+        let before = before.filter(|_| had_no_page(look.body, cx));
         let picture = self.take(id, size, stands);
         (picture.stale, picture.unsaved) = (blank, !blank);
+        // Nothing new comes of a page that has not drawn, so what stays is as old as it was.
+        picture.taken = before.unwrap_or(picture.taken);
         true
     }
 
