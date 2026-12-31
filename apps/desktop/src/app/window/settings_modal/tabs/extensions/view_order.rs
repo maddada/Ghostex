@@ -1,7 +1,7 @@
 //! `TitlebarViewOrderDialog` (settings-modal/tabs/titlebar-view-order-dialog.tsx (deleted 2026-10-01)): the nested
 //! "Arrange views" dialog over Settings. Every view the user added (websites, extensions, custom
 //! views) in one list, dragged by its grip or moved with the arrows; Reset order and Done. Ghostex's
-//! own views have fixed places (`titlebar_view_order_rank`).
+//! own views are dragged in `Open a view` only (render/view_card_drag.rs).
 //!
 //! CDXC:Settings 2026-09-09 DECISION (see the React twin): a button in Settings opens the
 //! view-order popup with a backdrop behind it, inside the Settings window.
@@ -217,7 +217,8 @@ impl ExtensionsTab {
             |page: &mut Self, _window, cx| {
                 let store = page.store.clone();
                 store.update(cx, |store, cx| {
-                    store.update_setting("titlebarViewOrder", serde_json::json!([]), cx)
+                    store.update_setting("titlebarViewOrder", serde_json::json!([]), cx);
+                    store.update_setting("builtInViewOrder", serde_json::json!([]), cx)
                 });
             },
             cx,
@@ -250,7 +251,7 @@ impl ExtensionsTab {
             "Arrange views",
             Some(
                 div()
-                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. Ghostex's own views have fixed places and letters. Hidden views keep their place for when you enable them."))
+                    .child(ghostex_i18n::tr("Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them."))
                     .into_any_element(),
             ),
             544.0,

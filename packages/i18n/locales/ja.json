@@ -3106,7 +3106,7 @@
   "Drag a chat out of the sidebar and let go between two panes.": "サイドバーからチャットをドラッグし、2つのペインの間で放します。",
   "Drag a handle to reorder, or tap it for Move Up and Move Down.": "ハンドルをドラッグして並べ替えるか、タップして「上へ移動」と「下へ移動」を使います。",
   "Drag one onto another to connect.": "一方をもう一方にドラッグして接続します。",
-  "Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. Ghostex's own views have fixed places and letters. Hidden views keep their place for when you enable them.": "ビューをドラッグで並べ替えるか、矢印を使います。空のペインでは、1 から 9 のキーで、有効なビューの最初の 9 つを開けます。Ghostex 標準のビューは位置と文字キーが固定です。非表示のビューは、有効にしたときのために位置を保持します。",
+  "Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them.": "ビューをドラッグで並べ替えるか、矢印を使います。空のペインでは、1 から 9 のキーで、有効なビューの最初の 9 つを開けます。そこでは Ghostex 標準のものも含め、どのビューもドラッグできます。非表示のビューは、有効にしたときのために位置を保持します。",
   "Drag your artwork into the Artwork box too.": "アートワークを「アートワーク」ボックスにドラッグすることもできます。",
   "Draw bold terminal text in a heavier weight. Turn off to keep bold text at your normal font weight, so it stands out by color only. A font-style-bold or font-variation-bold line in Ghostex's terminal config takes priority.": "太字のターミナルテキストをより太い字重で描画します。オフにすると太字のテキストも通常のフォントの字重のままで、色だけで目立ちます。Ghostex のターミナル設定の font-style-bold または font-variation-bold の行が優先されます。",
   "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.": "サイドバーで各コーディネーターのタイトルを太字で描画します。オフの場合、コーディネーターは王冠、より明るいタイトル、スレッドのより暗いタイトルでスレッドと区別されます。",
