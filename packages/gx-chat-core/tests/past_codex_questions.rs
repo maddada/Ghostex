@@ -164,6 +164,9 @@ fn words_typed_for_a_question_that_goes_away_move_to_the_message_box() {
     let effects = chat.since(ALL_PAST);
     assert_eq!(chat.open_question(), None);
     assert_eq!(message_box(&effects), Some("Dark, but softer"));
+    // The box answers the text it was given with its own edit and save; the sentence stays.
+    chat.act(json!({ "type": "editDraft", "text": "Dark, but softer" }));
+    chat.act(json!({ "type": "saveDraft", "content": "Dark, but softer" }));
     let drawn = chat.document().to_string();
     assert!(drawn.contains("so it was not sent. Your words are in the message box."));
     assert_eq!(message_box(&chat.since(ALL_PAST)), None, "only once");
