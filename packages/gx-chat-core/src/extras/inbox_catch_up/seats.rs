@@ -29,7 +29,7 @@ pub(super) fn of(value: &Value) -> Value {
             let go = &pause["go"];
             json!({
                 "fourth": stop,
-                "next": main(seat("To the top", text(go, "hint"), &go["command"])),
+                "next": main(seat(text(go, "short"), text(go, "hint"), &go["command"])),
             })
         }
         _ => json!({

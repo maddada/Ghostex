@@ -892,10 +892,18 @@ fn drawn(
         } else {
             format!("Still waiting above: {waits}.")
         };
-        let (go, go_hint) = if all_folded {
-            ("Open what you folded", "Go on with what is in them")
+        let (go, short, go_hint) = if all_folded {
+            (
+                "Open what you folded",
+                "Open them",
+                "Go on with what is in them",
+            )
         } else {
-            ("Start from the top", "Go to the first one that still waits")
+            (
+                "Start from the top",
+                "To the top",
+                "Go to the first one that still waits",
+            )
         };
         out["phase"] = json!("pause");
         out["pause"] = json!({
@@ -904,6 +912,7 @@ fn drawn(
             "line": line,
             "go": {
                 "label": go,
+                "short": short,
                 "hint": go_hint,
                 "command": { "type": "inboxCatchUp", "op": "top" },
             },
