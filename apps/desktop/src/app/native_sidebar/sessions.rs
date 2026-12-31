@@ -578,6 +578,11 @@ impl GhostexGpuiApp {
             },
             if approval { "waiting for approval" } else { "" },
             if question { "needs an answer" } else { "" },
+            if self.row_waiting_for_its_computer() == Some(session_id.as_str()) {
+                "opens once its computer is connected"
+            } else {
+                ""
+            },
             elsewhere_dot.map_or("", super::status::elsewhere_words),
             time.as_str(),
         ]
@@ -665,11 +670,12 @@ impl GhostexGpuiApp {
                         app.dispatch_native_sidebar_ui(json!({"type": "sessionAction", "sessionId": session_id, "action": "rename"}), cx);
                         return;
                     }
-                    if stale { return; }
                     let modifiers = event.modifiers();
                     // Shift and Cmd/Ctrl select along the Project list's order, which a Unified thread is not drawn in; a Unified card ignores them too.
                     if unified && (modifiers.shift || modifiers.platform || modifiers.control) { return; }
                     let mode = if modifiers.shift { "range" } else if modifiers.platform || modifiers.control { "additive" } else { "focus" };
+                    // A chat opens with its saved messages, a terminal once its computer is there (app/row_wait.rs).
+                    if stale && !(mode == "focus" && app.row_opens_while_away(&session_id)) { return; }
                     // A coordinator's thread nested from another computer this app has not connected to yet: connect, then open it.
                     if mode == "focus" { app.note_row_click(&session_id, modifiers.alt); }
                     if mode == "focus" && borrowed_thread && app.open_borrowed_thread_row_when_connected(&session_id, cx) { return; }
@@ -688,7 +694,7 @@ impl GhostexGpuiApp {
                         }
                         if pending.is_none() {
                             let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                            app.reveal_floating_sessions(cx);
+                            app.reveal_opened_session(&session_id, cx);
                         }
                     }
                 }))

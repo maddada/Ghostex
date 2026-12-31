@@ -135,6 +135,10 @@ impl GhostexGpuiApp {
     }
 
     fn still_where_asked(&self, asked: &AskedFrom, created: Option<&SessionKey>) -> bool {
+        // They clicked a terminal since, which opens once its computer is connected.
+        if self.row_waits_since(asked.at) {
+            return false;
+        }
         let page = self.page_in_front();
         if page.is_some() && page != asked.page {
             return false;

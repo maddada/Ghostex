@@ -617,6 +617,7 @@ impl GhostexGpuiApp {
                 canvas: Default::default(),
                 native_kanban: Default::default(),
                 row_open: None,
+                row_wait: None,
                 session_popups: Default::default(),
                 side_panel_windows: crate::app::side_panel_window::SidePanelWindows::load(),
                 side_panel_instance: None,

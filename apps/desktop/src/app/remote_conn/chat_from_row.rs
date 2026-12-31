@@ -57,6 +57,14 @@ impl GhostexGpuiApp {
         Some(metadata)
     }
 
+    /// Whether a session of a computer that isn't connected has a chat to open meanwhile.
+    pub(crate) fn chat_opens_while_away(&self, session: &GpuiRemoteAttachSessionKey) -> bool {
+        // A Cloud Box and a shared link say in their own words why they are away.
+        !gpui_is_cloud_box_machine(&session.remote_machine_id)
+            && crate::app::gx_store::linked::server(&session.remote_machine_id).is_none()
+            && self.remote_chat_metadata(session).is_some()
+    }
+
     /// Opens a chat whose computer isn't connected: it shows its saved messages and says so, and its
     /// terminal attaches when the computer is back (`attach_surfaced_remote_workspace_terminals`).
     pub(super) fn open_remote_chat_while_away(
@@ -65,16 +73,9 @@ impl GhostexGpuiApp {
         message: &GpuiSidebarNativeProjectPathActionMessage,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        // A Cloud Box and a shared link say in their own words why they are away.
+        let session = GpuiRemoteAttachSessionKey::from(reference);
         if message.preferred_interface != GpuiPreferredAgentInterface::Chat
-            || gpui_is_cloud_box_machine(&reference.remote_machine_id)
-            || crate::app::gx_store::linked::server(&reference.remote_machine_id).is_some()
-        {
-            return false;
-        }
-        if self
-            .remote_chat_metadata(&GpuiRemoteAttachSessionKey::from(reference))
-            .is_none()
+            || !self.chat_opens_while_away(&session)
         {
             return false;
         }
