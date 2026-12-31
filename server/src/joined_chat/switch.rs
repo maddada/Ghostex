@@ -869,6 +869,17 @@ async fn switch(
     if plan.from_id.eq_ignore_ascii_case(&plan.to_id) {
         return Ok(json!({ "switched": false, "agentId": plan.to_id }));
     }
+    // No agent can start without the chat's folder: the one it has stays, and is not stopped first.
+    let (worker, session) = (state.clone(), plan.session.clone());
+    if let Some(folder) = blocking(move || folder_away(&worker, &session)).await? {
+        return Err(DomainStateError {
+            code: AGENT_NOT_STARTED,
+            message: format!(
+                "This chat's folder can't be reached: {folder}. Switch again once it's back. This chat is still on {}, and nothing was lost.",
+                plan.from_name
+            ),
+        });
+    }
     let mut stopped = false;
     if is_working(&plan.session).await {
         if params.get("stopWorking").and_then(Value::as_bool) != Some(true) {
@@ -1016,6 +1027,23 @@ async fn switch(
     let _ = lifecycle(state, "/api/sleepSession", &project_id, &session_id).await;
     give_back(state, &plan, &project_id, &session_id, true).await;
     Err(DomainStateError { code, message })
+}
+
+/// The chat's folder when it is not there, as on a drive that isn't connected. None for a chat of
+/// a removed worktree, which starts in its project's folder.
+fn folder_away(state: &AppState, session: &Value) -> Result<Option<String>, DomainStateError> {
+    let Some(folder) =
+        read_session_text(session, "cwd").filter(|folder| !std::path::Path::new(folder).is_dir())
+    else {
+        return Ok(None);
+    };
+    let db = open(state)?;
+    let project = DomainRepository::new(&db, &state.metadata.server_id)
+        .get_project(&read_session_text(session, "projectId").unwrap_or_default())?
+        .unwrap_or_default();
+    let moves =
+        crate::worktree_sessions::plan_removed_worktree_move(session, &project, "").is_some();
+    Ok((!moves).then_some(folder))
 }
 
 fn log_failure(state: &AppState, plan: &Plan, error: &str) {
