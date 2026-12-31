@@ -255,3 +255,116 @@ pub(super) fn nothing_picked_words(list: &InboxList) -> Option<(&'static str, &'
     };
     Some(words)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str, muted: bool, left_out: bool) -> InboxProject {
+        InboxProject {
+            machine: MachineId::Local,
+            computer: None,
+            project_id: id.to_string(),
+            name: id.to_string(),
+            muted,
+            muted_by_space: false,
+            left_out,
+            unread: 0,
+            pings: Vec::new(),
+            review: Vec::new(),
+            finished: Vec::new(),
+            suggestions: Vec::new(),
+            snoozed: Vec::new(),
+            marks_pings_read: true,
+        }
+    }
+
+    fn list(projects: Vec<InboxProject>) -> InboxList {
+        InboxList {
+            projects,
+            ..InboxList::default()
+        }
+    }
+
+    fn labels(rows: &[Value]) -> Vec<&str> {
+        (rows.iter())
+            .filter_map(|row| row["label"].as_str())
+            .collect()
+    }
+
+    fn works(rows: &[Value]) -> Vec<bool> {
+        let tools = rows[0]["tools"].as_array().unwrap();
+        tools.iter().map(|tool| tool["disabled"] == false).collect()
+    }
+
+    #[test]
+    fn muted_projects_stand_folded_at_the_end() {
+        let list = list(vec![
+            project("a", false, false),
+            project("b", true, false),
+            project("c", false, true),
+        ]);
+        let rows = projects_menu(&list);
+        assert_eq!(labels(&rows), ["a", "c", "Muted"]);
+        assert_eq!(rows.last().unwrap()["suffix"], "1");
+        assert_eq!(works(&rows), [true, true, true]);
+        let open = Standing {
+            muted_open: true,
+            known: None,
+        };
+        let rows = menu_rows(&list, &open);
+        assert_eq!(labels(&rows), ["a", "c", "Muted", "b"]);
+        assert_eq!(rows.last().unwrap()["command"]["op"], "unmuteProject");
+    }
+
+    #[test]
+    fn without_muted_projects_there_is_no_muted_row_and_idle_buttons_are_dimmed() {
+        let all = projects_menu(&list(vec![project("a", false, false)]));
+        assert_eq!(labels(&all), ["a"]);
+        assert_eq!(works(&all), [false, true, true]);
+        assert!(all[1].get("only").is_none());
+        let muted = projects_menu(&list(vec![project("a", true, false)]));
+        assert_eq!(works(&muted), [false, false, false]);
+    }
+
+    #[test]
+    fn a_project_that_comes_later_goes_below() {
+        let list = list(vec![
+            project("new", false, false),
+            project("a", false, false),
+        ]);
+        let known = HashSet::from([project("a", false, false).key()]);
+        let standing = Standing {
+            muted_open: false,
+            known: Some(&known),
+        };
+        assert_eq!(labels(&menu_rows(&list, &standing)), ["a", "new"]);
+    }
+
+    #[test]
+    fn select_all_sends_the_changes_and_never_a_muted_project() {
+        let list = list(vec![
+            project("a", false, false),
+            project("b", true, true),
+            project("c", false, true),
+        ]);
+        let changes = left_out_changes(&list, |_| true);
+        assert_eq!(changes.len(), 1);
+        assert_eq!(Value::Object(changes[0].1.clone()), json!({ "c": false }));
+    }
+
+    #[test]
+    fn the_button_and_the_empty_page_say_that_nothing_is_picked() {
+        let none = list(vec![project("a", false, true), project("b", true, false)]);
+        assert_eq!(none.projects_label(), "No projects");
+        assert_eq!(
+            nothing_picked_words(&none).unwrap().0,
+            "No projects selected"
+        );
+        let muted = list(vec![project("b", true, false)]);
+        assert_eq!(muted.projects_label(), "No projects");
+        assert!(nothing_picked_words(&muted).unwrap().0.contains("muted"));
+        assert_eq!(list(Vec::new()).projects_label(), "All projects");
+        assert!(nothing_picked_words(&list(Vec::new())).is_none());
+    }
+}
