@@ -178,12 +178,12 @@ pub(crate) fn handle_coordinator_http_with_caller(
         } else if let Some(((project_id, session_id), reopened)) =
             crate::session_needs_you::forward_answer(db, repository, &ask, params)
         {
+            crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                state,
+                &project_id,
+                &session_id,
+            );
             if reopened {
-                crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
-                    state,
-                    &project_id,
-                    &session_id,
-                );
                 let _ = crate::server::schedule_presentation_session_delta(
                     state,
                     db,

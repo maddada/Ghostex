@@ -563,13 +563,18 @@ fn held_behind_failed(queue: &[SessionChatQueuedPrompt], at: usize) -> bool {
         && !stands_alone(row)
 }
 
+/// Whether `text` answers a question by its tag, or a form or page.
+fn is_answer(text: &str) -> bool {
+    crate::coordinators::answers_question(text)
+        || !ghostex_gx_chat_core::transcript::page_answers::answers_page_ids(text).is_empty()
+}
+
 /// Whether a row means the same whatever came before it: a message sent rather than queued for the next stop, an answer to a question (from the Inbox, a work item, a form or a page), a message from another agent, the suggestions the user queued, or a note of Ghostex's own.
 fn stands_alone(row: &SessionChatQueuedPrompt) -> bool {
-    use ghostex_gx_chat_core::transcript::{internal_wake, page_answers};
+    use ghostex_gx_chat_core::transcript::internal_wake;
     row.startup_send
         || !row.suggestions.is_empty()
-        || crate::coordinators::answers_question(&row.text)
-        || !page_answers::answers_page_ids(&row.text).is_empty()
+        || is_answer(&row.text)
         || crate::session_chat_queue_undelivered::agent_message_reply_to(&row.text).is_some()
         || internal_wake::is_internal_coordinator_wake_text(&row.text)
         || row.text.trim_start().starts_with("<ghostex-")
@@ -2346,6 +2351,10 @@ pub(crate) fn append_prompt(
         })?;
         // A new row goes in ahead of the paused ones, which stay at the bottom.
         settle_paused_order(db, project_id, session_id, None)?;
+        // A form's or page's answer that could not go straight in.
+        if startup_send && is_answer(text) {
+            put_answer_ahead(db, project_id, session_id, &prompt.id)?;
+        }
         if insert_paused {
             crate::session_chat_rewind::native::note_late_failure_paused(project_id, session_id);
         }
@@ -2373,6 +2382,57 @@ pub(crate) fn enqueue_session_chat_prompt(
         None,
         None,
     )
+}
+
+/// Puts what the user answered in the Inbox in line for the agent that asked: a startup send, so it
+/// goes out as soon as the agent's input box is up, in the middle of a turn too.
+///
+/// CDXC:SessionChat 2026-12-31 WHY: GitHub #3611: an answer to a working agent was queued like a message for the next stop, so it waited for the whole turn, up to 2 hours and 24 minutes, and behind everything else queued for that stop. As a startup send it follows the 2026-11-13 DECISION in scheduler.rs: a question or an approval still holds it.
+pub(crate) fn enqueue_answer(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    text: &str,
+) -> Result<SessionChatQueuedPrompt, DomainStateError> {
+    with_write_tx(db, |db| {
+        let row = enqueue_session_chat_prompt(db, project_id, session_id, text, true)?;
+        put_answer_ahead(db, project_id, session_id, &row.id)?;
+        Ok(row)
+    })
+}
+
+/// Moves the answer just put last ahead of what waits for the end of the turn, which would hold it
+/// that long. Every answer goes there, so they keep the order they were given in. `append_prompt`
+/// numbered the rows without gaps, so making room is one shift.
+fn put_answer_ahead(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+) -> Result<(), DomainStateError> {
+    let position = |sql: &str| -> Result<Option<i64>, DomainStateError> {
+        db.query_row(sql, params![project_id, session_id, prompt_id], |row| {
+            row.get(0)
+        })
+        .map_err(sql_error)
+    };
+    let first = position(
+        "SELECT MIN(position) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND promptId != ?3 AND state = 'queued' AND startupSend = 0",
+    )?;
+    let own = position(
+        "SELECT MIN(position) FROM session_chat_queued_prompts WHERE projectId = ?1 AND sessionId = ?2 AND promptId = ?3",
+    )?;
+    let (Some(first), Some(own)) = (first, own) else {
+        return Ok(());
+    };
+    if first < own {
+        db.execute(
+            "UPDATE session_chat_queued_prompts SET position = CASE WHEN promptId = ?3 THEN ?4 ELSE position + 1 END WHERE projectId = ?1 AND sessionId = ?2 AND position BETWEEN ?4 AND ?5",
+            params![project_id, session_id, prompt_id, first, own],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
 }
 
 /// Replaces the text of a queued (not yet sending or failed) prompt in place, returning true if the

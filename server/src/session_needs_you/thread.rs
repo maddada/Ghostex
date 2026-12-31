@@ -333,7 +333,7 @@ pub(super) struct Told {
     pub prompt_id: String,
 }
 
-/// Sends `message` to the chat of `key`, which it wakes.
+/// Sends `message` to the chat of `key`, which it wakes, or reaches in the middle of its turn.
 pub(super) fn tell(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -356,18 +356,10 @@ pub(super) fn tell_noting(
     let reopen_plan = crate::coordinators::prepare_reopen(db, repository, key, now_ms, |_| true)
         .ok()
         .flatten();
-    // CDXC:Coordinators 2026-12-24 WHY: a closed session's queued rows wait until someone opens it
-    // (scheduler.rs `not_running_head`), so the answer to a worker that closed would never arrive.
-    // Held as a startup send, it wakes the session.
-    let wakes = repository
-        .get_session(&key.0, &key.1)?
-        .is_some_and(|session| {
-            crate::presentation::effective_lifecycle_state(&session) != "running"
-        });
+    // Queued as an answer it also wakes a session that closed, whose ordinary rows wait until someone
+    // opens it (scheduler.rs `not_running_head`).
     let row = crate::session_chat_queue::with_write_tx(db, |db| {
-        let row = crate::session_chat_queue::enqueue_session_chat_prompt(
-            db, &key.0, &key.1, message, wakes,
-        )?;
+        let row = crate::session_chat_queue::enqueue_answer(db, &key.0, &key.1, message)?;
         note(db, &row.id)?;
         Ok(row)
     })?;
