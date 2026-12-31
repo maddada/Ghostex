@@ -28,7 +28,8 @@ use super::spaces::{
 };
 use super::view::{
     CollectionView, EmptyState, GroupSummary, GroupView, MachineSummary, MachineTabView, OrderItem,
-    OrderKind, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon, SpaceView,
+    OrderKind, SessionRow, ShowAllProjectsRow, SidebarView, SpaceProject, SpaceSavedIcon,
+    SpaceView,
 };
 use crate::keys::{parse_workspace_subgroup_id, MachineId, ProjectKey};
 
@@ -41,6 +42,8 @@ pub(crate) struct AssembleInput<'a> {
     /// each with the group that lists its sessions.
     pub(crate) listed_in: &'a BTreeMap<String, String>,
     pub(crate) active_facts: &'a ActiveFacts,
+    /// The Ghostex AI chats its one row stands for, by its group (`chief.rs` `one_ghostex_ai_row`).
+    pub(crate) ghostex_ai_not_drawn: &'a [(String, std::sync::Arc<SessionRow>)],
     pub(crate) builds: &'a BTreeMap<String, GroupBuild>,
     pub(crate) meta: &'a ProjectMeta,
     pub(crate) ui: &'a SidebarUiState,
@@ -272,9 +275,12 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> (SidebarView, Vec<GroupView>
                 Stay::Passing => _ = passing.insert(owner.clone()),
                 Stay::No => {}
             }
+            let rows = build.store_rows.iter().map(|it| it.row.as_ref());
+            let not_drawn = input.ghostex_ai_not_drawn.iter();
+            let not_drawn = not_drawn.filter(|(group, _)| *group == plan.group_id);
             groups.push(ActiveGroup {
                 owner,
-                rows: build.store_rows.iter().map(|it| it.row.as_ref()).collect(),
+                rows: rows.chain(not_drawn.map(|(_, row)| row.as_ref())).collect(),
                 gbot: gbot_looks.get(plan.group_id.as_str()).copied(),
             });
         }

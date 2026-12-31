@@ -108,6 +108,7 @@ fn view_of(
         placed: &Default::default(),
         listed_in: &Default::default(),
         active_facts: &Default::default(),
+        ghostex_ai_not_drawn: &[],
         plans: &plans,
         builds: &builds,
         meta: &meta,

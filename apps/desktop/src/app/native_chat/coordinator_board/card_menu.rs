@@ -29,7 +29,7 @@ pub(super) fn board_menu_entries(row: &Value) -> Vec<Value> {
         extra.push(json!({"label": "Snooze", "icon": "moon", "submenu": "snooze"}));
     }
     if dock["dismiss"].is_object() {
-        let label = dock["dismissLabel"].as_str().unwrap_or("Dismiss");
+        let label = dock["dismissLabel"].as_str().unwrap_or("Discard");
         let icon = if super::work_actions::is_clear_label(label) {
             "check"
         } else {
