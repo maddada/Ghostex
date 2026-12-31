@@ -717,6 +717,10 @@ pub fn usage_all() -> String {
             "Report a mobile connection failure reason to local usage analytics",
         ),
         format_help_command(
+            "phone-log [--last <n>] [--since <minutes>] [--slow <n>] [--phone <id>] [--from <folder>] [--json]",
+            "Show where the time went when a phone with the Net Test app connected or opened a chat",
+        ),
+        format_help_command(
             "paired-device-seen --device-id <id> --json",
             "Mark a paired device as connected now (run by the mobile app over SSH)",
         ),
