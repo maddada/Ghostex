@@ -1,10 +1,11 @@
 //! The `cargo xtask typecheck` step that fails when code writes a time of day by itself: a Rust
-//! strftime literal with `%H:%M` or `%p` that ends at the minutes, or `toLocaleTimeString` in a page. Times people read follow
+//! strftime literal with `%H:%M` or `%p` that ends at the minutes, or `toLocaleTimeString` or
+//! `new Date(…).toLocaleString()` in a page. Times people read follow
 //! Settings > General > Time format through the shared formatter (CDXC:TimeFormat 2026-12-31 in
 //! packages/i18n/src/clock.rs, where the user's decision is, and "Shared UI controls" in
 //! ai/ui-rules.md). A form a machine reads (command input, a file name, a report's UTC stamp) says
 //! so with a `machine-time: <why>` comment on its line or just above it. One with seconds
-//! (`%H:%M:%S`) is a log or ISO form and passes, unless it has an AM or PM.
+//! (`%H:%M:%S`, SQLite's `%f`) is a log or ISO form and passes, unless it has an AM or PM.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -59,7 +60,9 @@ fn writes_a_time(line: &str) -> bool {
     if code.starts_with("//") {
         return false;
     }
-    if code.contains("toLocaleTimeString(") {
+    if code.contains("toLocaleTimeString(")
+        || (code.contains("new Date(") && code.contains(".toLocaleString()"))
+    {
         return true;
     }
     let minutes = [
@@ -70,7 +73,11 @@ fn writes_a_time(line: &str) -> bool {
         code.match_indices(pattern)
             .map(move |(at, _)| at + pattern.len())
     })
-    .any(|end| !code[end..].starts_with(":%S"));
+    .any(|end| {
+        ![":%S", ":%f", ".%S"]
+            .into_iter()
+            .any(|seconds| code[end..].starts_with(seconds))
+    });
     let meridiem = code.contains('"')
         && ["%p", "%P"].into_iter().any(|word| {
             code.match_indices(word).any(|(at, _)| {
@@ -153,12 +160,16 @@ mod tests {
             r#"at.format("%-I:%M %p")"#,
             r#"at.format("%-I:%M:%S %p")"#,
             "d.toLocaleTimeString([])",
+            "new Date(at).toLocaleString()",
         ] {
             assert_eq!(violations(bad).len(), 1, "{bad}");
         }
         for good in [
             r#"moment(&at, "%b %-d {time}")"#,
             r#"at.format("%Y-%m-%dT%H:%M:%S")"#,
+            r#"strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"#,
+            r#"at.format("%Y-%m-%d %H.%M.%S")"#,
+            "count.toLocaleString()",
             "// machine-time: a file name.\nat.format(\"%H.%M\")",
             r#"/// "%H:%M" in a comment"#,
             r#"like("%r%f%p%")"#,

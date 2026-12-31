@@ -14,6 +14,7 @@
 //! names, the database, and what a command or a time field takes as input. `cargo xtask typecheck`
 //! refuses a new `%H:%M` or `%p` elsewhere (tooling/xtask/src/clock_times.rs).
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{language, Language};
@@ -93,6 +94,14 @@ impl Meridiem {
         }
     }
 
+    /// The one with this [`code`](Self::code); one this build doesn't know writes `AM`/`PM`.
+    pub fn from_code(code: &str) -> Meridiem {
+        Meridiem::ALL
+            .into_iter()
+            .find(|meridiem| meridiem.code() == code)
+            .unwrap_or_default()
+    }
+
     /// What goes before and after a morning's or an afternoon's time, spaces included.
     pub fn around(self, afternoon: bool) -> (&'static str, &'static str) {
         match (self, afternoon) {
@@ -108,6 +117,29 @@ impl Meridiem {
             (Meridiem::Turkish, true) => ("ÖS ", ""),
         }
     }
+}
+
+thread_local! {
+    static GIVEN: Cell<Option<(bool, Meridiem)>> = const { Cell::new(None) };
+}
+
+/// Runs `work` with times written this way, whatever this process's settings and language say: for
+/// a host that hands its format in with the call, as the phone does with a chart.
+pub fn with_format<R>(hour24: bool, meridiem: Meridiem, work: impl FnOnce() -> R) -> R {
+    struct Restore(Option<(bool, Meridiem)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GIVEN.set(self.0);
+        }
+    }
+    let _restore = Restore(GIVEN.replace(Some((hour24, meridiem))));
+    work()
+}
+
+fn format_now() -> (bool, Meridiem) {
+    GIVEN
+        .get()
+        .unwrap_or_else(|| (hour24(), Meridiem::of(language())))
 }
 
 /// A time of day written out: `1:30 PM` or `13:30`, with `:05` after the minutes when `second` is
@@ -133,18 +165,14 @@ pub fn write(
 
 /// A time of day as Settings says, in the app's language: `1:30 PM` or `13:30`.
 pub fn time(hour: u32, minute: u32) -> String {
-    write(hour24(), Meridiem::of(language()), hour, minute, None)
+    let (hour24, meridiem) = format_now();
+    write(hour24, meridiem, hour, minute, None)
 }
 
 /// [`time`] with its seconds: `1:30:05 PM` or `13:30:05`.
 pub fn time_with_seconds(hour: u32, minute: u32, second: u32) -> String {
-    write(
-        hour24(),
-        Meridiem::of(language()),
-        hour,
-        minute,
-        Some(second),
-    )
+    let (hour24, meridiem) = format_now();
+    write(hour24, meridiem, hour, minute, Some(second))
 }
 
 /// A strftime pattern with the time put in for its `{time}` or `{time:s}` (with seconds), ready
@@ -332,5 +360,17 @@ mod tests {
                 assert_eq!(parse(&text), Some((hour, 7)), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn a_format_handed_in_holds_for_that_call_alone() {
+        let before = time(13, 30);
+        assert_eq!(with_format(true, Meridiem::AmPm, || time(13, 30)), "13:30");
+        assert_eq!(
+            with_format(false, Meridiem::from_code("japanese"), || time(13, 30)),
+            "午後1:30"
+        );
+        assert_eq!(time(13, 30), before);
+        assert_eq!(Meridiem::from_code("unknown"), Meridiem::AmPm);
     }
 }

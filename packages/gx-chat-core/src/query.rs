@@ -169,7 +169,8 @@ pub fn answer_query(
 
 /// `renderVisual(source, width, theme, fontFamily, progress?)`: one ```visual block laid out at
 /// `width` for the phone, which paints the returned SVG (the GPUI renderers paint the same scene
-/// directly). `theme` is the theme object (or its JSON text) `Theme::from_json` reads; `progress`
+/// directly). `theme` is the theme object (or its JSON text) `Theme::from_json` reads, with
+/// the phone's Time format (`hour24`, `meridiem`) beside the colours; `progress`
 /// (0 to 1) asks for the chart that far through drawing in, and its absence for the finished one.
 fn render_visual(arguments: &[Value]) -> Option<String> {
     let source = arguments.first()?.as_str()?;

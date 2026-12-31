@@ -89,10 +89,7 @@ mod meridiem_code {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Meridiem, D::Error> {
         let code = String::deserialize(from)?;
-        Ok(Meridiem::ALL
-            .into_iter()
-            .find(|meridiem| meridiem.code() == code)
-            .unwrap_or_default())
+        Ok(Meridiem::from_code(&code))
     }
 }
 
@@ -531,7 +528,7 @@ impl ChatContext {
 
 #[cfg(test)]
 mod clock_format_tests {
-    use super::{ClockFormat, DateOrder};
+    use super::{ClockFormat, DateOrder, Meridiem};
 
     fn format(hour24: bool, date_order: DateOrder, date_separator: char) -> ClockFormat {
         ClockFormat {
