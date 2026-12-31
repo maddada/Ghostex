@@ -111,7 +111,7 @@ pub(crate) struct ViewPages {
 }
 
 impl GhostexGpuiApp {
-    /// A view draws its page. Until the page is `ready` its placeholder lies over it.
+    /// A view draws its page, or its skeleton: over the page until that is `ready`, or in its place.
     pub(crate) fn note_view_page_drawn(&self, ready: bool) {
         self.islands.view_pages.drawn_page.set(Some(ready));
     }
