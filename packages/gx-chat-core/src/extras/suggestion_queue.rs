@@ -10,6 +10,7 @@
 
 use ghostex_gx_protocol::suggestion_types;
 use ghostex_gx_protocol::suggestion_types::COMMENT_DRAFT;
+use ghostex_gx_protocol::Tri;
 use serde_json::{json, Map, Value};
 
 use super::inbox_statuses::{note_key, notes};
@@ -38,6 +39,27 @@ pub(super) fn do_it_label(state: &ChatState) -> &'static str {
     } else {
         suggestion_types::DO_IT
     }
+}
+
+/// Queue and pause for suggestion `id`: Queue it whose row waits for the user. `null` while gxserver
+/// takes no `paused`: an older one would send it.
+pub(super) fn pause(state: &ChatState, id: &str) -> Value {
+    let takes = (state.session.needs_you.as_ref()).is_some_and(|v| v["queuesPaused"] == true);
+    if !takes || !queues(state) {
+        return Value::Null;
+    }
+    json!({
+        "label": suggestion_types::QUEUE_PAUSED,
+        "command": {
+            "type": "inboxStatuses", "op": "answer", "id": id, "answer": "do", "paused": true,
+        },
+    })
+}
+
+/// Whether suggestion `id` (lowercased) was just queued here to wait paused.
+fn asked_paused(state: &ChatState, id: &str) -> bool {
+    (state.extras.panels.board_answer_calls.values())
+        .any(|call| call["paused"] == true && text(call, "item").eq_ignore_ascii_case(id))
 }
 
 /// Where the comment typed for the suggestion with row key `key` is kept until it is queued.
@@ -268,7 +290,15 @@ pub(crate) fn put_in_queue(
             ..Default::default()
         };
         show_entry(&mut prompt, vec![item], false);
-        prompts.push(prompt);
+        // Where gxserver puts it: a paused one last, any other ahead of the paused ones.
+        let is_paused = |prompt: &QueuedPrompt| prompt.paused == Tri::Value(true);
+        let place = if asked_paused(state, &id) {
+            prompt.paused = Tri::Value(true);
+            prompts.len()
+        } else {
+            (prompts.iter().position(is_paused)).unwrap_or(prompts.len())
+        };
+        prompts.insert(place, prompt);
     }
 }
 

@@ -7914,6 +7914,7 @@
   "Questions wait for you.": "Pytania czekają na Ciebie.",
   "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.": "Pytania, zatwierdzenia i blokady, które możesz rozwiązać tylko Ty. Zakończona praca pozostaje w Ghostex: w czacie agenta, w Czeka na Ciebie i w panelu Work.",
   "Queue a message with Tab, so it goes out when the agent is done.": "Dodaj wiadomość do kolejki klawiszem Tab, aby wyszła, gdy agent skończy.",
+  "Queue and pause": "Dodaj do kolejki i wstrzymaj",
   "Queue all": "Dodaj wszystko do kolejki",
   "Queue while working": "Kolejkuj podczas pracy",
   "Queued": "W kolejce",

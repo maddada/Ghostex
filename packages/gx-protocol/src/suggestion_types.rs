@@ -62,6 +62,11 @@ pub const SUGGESTION_TYPES: [SuggestionType; 6] = [
 /// CDXC:Inbox 2026-12-31 DECISION:
 /// User, of Catch up's "Comment + queue" and "Queue it": "I don't like comment + queue / Call it just Reply / and call queue it \"Handle it\"". Both do what they did, so notes from before this day still say Queue it and Comment + queue.
 pub const HANDLE_IT: &str = "Handle it";
+/// [`HANDLE_IT`], but its row waits paused until the user sends or resumes it.
+///
+/// CDXC:Inbox 2027-01-01 DECISION:
+/// User: "i want to be able to click to queue & pause on these suggestions so they don't get sent but they get put in queue so i can send them later / And handle it for these shouldn't send it should put in last place in the queue please (unpaused)". So a suggestion has both, on its row and its card, and Handle it goes behind every message that is not paused. Both Catch ups keep the answers they had, so no number key means something else.
+pub const QUEUE_PAUSED: &str = "Queue and pause";
 /// Handle it with the user's words about it, both in one message
 /// (CDXC:Coordinators 2026-12-28 in packages/gx-chat-core/src/extras/suggestion_queue.rs).
 pub const REPLY: &str = "Reply";

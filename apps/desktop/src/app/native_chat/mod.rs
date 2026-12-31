@@ -108,7 +108,9 @@ pub(crate) use row_rest::{
     AGE_WIDTH, mark_text, pointer_can_hover, rating_mark, rating_of, repeat_mark, rest_mark,
     without_rating,
 };
-pub(crate) use suggestion_queue::{COMMENT_ICON, DISMISS_ICON, QUEUE_ICON, queue_answer_icon};
+pub(crate) use suggestion_queue::{
+    COMMENT_ICON, DISMISS_ICON, PAUSE_ICON, QUEUE_ICON, queue_answer_icon,
+};
 pub(crate) use tone_card::secret_lock_color;
 pub(crate) use work_cards::dock_row_mark;
 pub(crate) mod indicator_overlay;

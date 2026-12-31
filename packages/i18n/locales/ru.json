@@ -7915,6 +7915,7 @@
   "Questions wait for you.": "Вопросы ждут вас.",
   "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.": "Только вопросы, подтверждения и блокировки, которые можете снять только вы. Завершённая работа остаётся в Ghostex: чат агента, «Нужны вы» и панель «Работа».",
   "Queue a message with Tab, so it goes out when the agent is done.": "Поставьте сообщение в очередь клавишей Tab: оно уйдёт, когда агент закончит.",
+  "Queue and pause": "В очередь на паузе",
   "Queue all": "Всё в очередь",
   "Queue while working": "Ставить в очередь во время работы",
   "Queued": "В очереди",

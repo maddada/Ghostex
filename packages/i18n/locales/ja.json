@@ -7916,6 +7916,7 @@
   "Questions wait for you.": "質問があなたを待っています。",
   "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.": "あなただけが解消できる質問、承認、ブロッカー。完了した作業は Ghostex に残ります: エージェントのチャット、「要対応」、「作業」パネル。",
   "Queue a message with Tab, so it goes out when the agent is done.": "Tab でメッセージをキューに入れる。エージェントが終わると送信されます。",
+  "Queue and pause": "キューに追加して一時停止",
   "Queue all": "すべてキューに追加",
   "Queue while working": "作業中はキューに入れる",
   "Queued": "キュー待ち",

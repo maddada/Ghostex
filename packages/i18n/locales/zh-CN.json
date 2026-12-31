@@ -7918,6 +7918,7 @@
   "Questions wait for you.": "问题会等你处理。",
   "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.": "只有你能解决的问题、审批和阻塞项。已完成的工作留在 Ghostex 中：智能体的聊天、待你处理和工作面板。",
   "Queue a message with Tab, so it goes out when the agent is done.": "按 Tab 把消息加入队列，智能体完成后就会发送。",
+  "Queue and pause": "加入队列并暂停",
   "Queue all": "全部加入队列",
   "Queue while working": "工作期间排队",
   "Queued": "已排队",

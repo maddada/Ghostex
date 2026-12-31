@@ -7746,6 +7746,7 @@
  "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.",
  "Queue a message with Tab, so it goes out when the agent is done.",
  "Queue all",
+ "Queue and pause",
  "Queue while working",
  "Queued",
  "Queued · Tab",

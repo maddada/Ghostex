@@ -7913,6 +7913,7 @@
   "Questions wait for you.": "Les questions vous attendent.",
   "Questions, approvals and blockers only you can clear. Finished work stays in Ghostex: the agent's chat, Needs you and the Work panel.": "Questions, approbations et blocages que vous seul pouvez lever. Le travail terminé reste dans Ghostex : le chat de l'agent, Action requise et le panneau Travail.",
   "Queue a message with Tab, so it goes out when the agent is done.": "Mettez un message en file d'attente avec Tab : il part quand l'agent a fini.",
+  "Queue and pause": "Mettre en file et en pause",
   "Queue all": "Tout mettre en file",
   "Queue while working": "Mettre en file pendant le travail",
   "Queued": "En file d’attente",

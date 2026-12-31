@@ -841,6 +841,8 @@ fn suggestion(state: &ChatState, row: &Value) -> Value {
         "answers": answers,
         // Beside Queue it. Apart from the answers, which an older client presses as they are.
         "comment": comment_of(id, &own["comment"]),
+        // The same for Queue and pause, which only the row has.
+        "pause": own["pause"],
         "read": row["seen"],
         "body": body_of(row),
         "why": why::asked(state, row),

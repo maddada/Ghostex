@@ -1,5 +1,5 @@
 //! A suggestion's floating card foot (dock_ask_modal.rs): Dismiss and Tomorrow as plain text at the
-//! left, Reply, Comment + queue and Queue it (both icons) at the right in the card's neutral button look. Queue it shows the next
+//! left, Reply, Comment + queue, Queue and pause and Queue it (all icons) at the right in the card's neutral button look. Queue it shows the next
 //! suggestion in the same card (suggestion_queue.rs). Reply is every ping's
 //! Reply button (work_actions.rs `reply_answer`): it opens the floating reply box
 //! (reply_popover.rs), which sends the words through the suggestion's own `send`. The buttons and
@@ -13,7 +13,7 @@
 use super::{
     appearance::ChatAppearance,
     state::NativeChatView,
-    suggestion_queue::{COMMENT_ICON, QUEUE_ICON},
+    suggestion_queue::{COMMENT_ICON, PAUSE_ICON, QUEUE_ICON},
     tone_card::ToneButton,
     transcript::text,
 };
@@ -74,7 +74,14 @@ impl NativeChatView {
         let comment = &actions["comment"];
         let comment =
             (comment.is_object()).then(|| json!({ "label": comment["label"], "comment": comment }));
-        for answer in in_card_order(vec![actions["doIt"].clone()], comment) {
+        let mut answers = vec![actions["doIt"].clone()];
+        if actions["pause"]["command"].is_object() {
+            let mut pause = actions["pause"].clone();
+            pause["queues"] = json!(true);
+            pause["pauses"] = json!(true);
+            answers.insert(0, pause);
+        }
+        for answer in in_card_order(answers, comment) {
             let label = text(&answer, "label");
             let label = ghostex_i18n::tr(&label);
             // Its box opens over the card too.
@@ -92,10 +99,14 @@ impl NativeChatView {
             let queues = answer["queues"] == true;
             let queue_it = answer["command"].clone();
             let own_key = key.to_string();
-            let id = gpui::SharedString::from(format!("suggestion-do-it:{key}"));
+            let (name, icon) = match answer["pauses"] == true {
+                true => ("suggestion-pause", PAUSE_ICON),
+                false => ("suggestion-do-it", QUEUE_ICON),
+            };
+            let id = gpui::SharedString::from(format!("{name}:{key}"));
             // Queue it is an icon here (CDXC:Coordinators 2026-12-26 DECISION, suggestion_queue.rs).
             let button = if queues {
-                self.tone_square_icon_button(id, label, QUEUE_ICON, busy, p)
+                self.tone_square_icon_button(id, label, icon, busy, p)
             } else {
                 self.dock_tone_button(id, label, None, ToneButton::Secondary, None, busy, p)
             };

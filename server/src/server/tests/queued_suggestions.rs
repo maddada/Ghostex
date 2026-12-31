@@ -272,3 +272,45 @@ async fn queue_all_waits_for_its_undo() {
     board(&chat, json!({ "item": "S1", "op": "do" }));
     assert!(snapshot(&chat).deliverable_head().is_some());
 }
+
+/// Queue and pause waits for the user behind everything else, and Handle it goes ahead of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_one_is_never_sent_on_its_own_and_goes_out_once() {
+    let chat = chat_with(&THREE);
+    let host = Host::open(&chat, None);
+    users_row(&chat, 0, "Mine first");
+    let pause = json!({ "item": "S1", "op": "do", "paused": true });
+    board(&chat, pause.clone());
+    // The same press again, by a client that never heard of the first.
+    board(&chat, pause);
+    board(&chat, json!({ "item": "S2", "op": "do" }));
+    let waiting = |chat: &Chat| -> Vec<(String, bool)> {
+        (chat.waiting().iter())
+            .map(|row| {
+                let id = row.suggestions.first().map(|one| one.id.clone());
+                (id.unwrap_or_else(|| row.text.clone()), row.paused)
+            })
+            .collect()
+    };
+    let is = |id: &str, paused: bool| (id.to_string(), paused);
+    let all = [is("Mine first", false), is("S2", false), is("S1", true)];
+    assert_eq!(waiting(&chat), all);
+    starts_again(&chat);
+    assert_eq!(waiting(&chat), all);
+
+    let _queue = chat.runs_queue();
+    let second = message("S2", THREE[1].1, THREE[1].2);
+    all_taken(&host, &["Mine first", &second]).await;
+    // The agent is free now, and the paused one still waits.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert_eq!(waiting(&chat), [is("S1", true)]);
+    assert_eq!(note(&chat, "S1")["answer"], "Queued");
+
+    let row = chat.waiting()[0].id.clone();
+    let path = "/api/updateSessionChatQueuedPrompt";
+    queue_call(&chat, path, json!({ "promptId": row, "paused": false }));
+    let first = message("S1", THREE[0].1, THREE[0].2);
+    all_taken(&host, &["Mine first", &second, &first]).await;
+    assert!(chat.waiting().is_empty());
+    assert_eq!(note(&chat, "S1")["answer"], "Sent");
+}

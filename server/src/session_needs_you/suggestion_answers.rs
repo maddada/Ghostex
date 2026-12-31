@@ -136,7 +136,7 @@ fn reply_message(note: &StatusNote, id: &str, words: &str, owner: &str) -> Strin
 
 /// `op: "do" | "reply"` on a suggestion status (`/api/coordinatorBoard {item: "S3", text}`): marks
 /// it seen with its answer. `do` queues it, with `text` as the user's comment and, from Queue all,
-/// how long its Undo is offered (`undoMs`); a reply's message is saved and its delivery starts.
+/// how long its Undo is offered (`undoMs`), or `paused` for a row that waits for the user; a reply's message is saved and its delivery starts.
 pub(super) fn answer(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -195,6 +195,7 @@ pub(super) fn answer(
         note.comment = words;
         note.hold_until =
             suggestion_queue::held_for(params.get("undoMs").and_then(Value::as_i64).unwrap_or(0));
+        note.queue_paused = params.get("paused").and_then(Value::as_bool) == Some(true);
         let handled =
             super::suggestion_cards::Handled::answered(note, &note.comment, &note.seen_at);
         record.keep_handled(handled);
