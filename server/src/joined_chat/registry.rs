@@ -23,9 +23,21 @@ pub(crate) struct Joined {
     pub(crate) divider: String,
     pub(crate) since: i64,
     start: Option<(PathBuf, u64)>,
+    /// When the Codex that had the chat before started (`past_questions`).
+    pub(crate) codex_started: Option<i64>,
+    /// Codex's questions the user skipped.
+    pub(crate) skipped: Vec<String>,
 }
 
 impl Joined {
+    fn same_part(&self, other: &Self) -> bool {
+        self.history == other.history
+            && self.history_bytes == other.history_bytes
+            && self.divider == other.divider
+            && self.since == other.since
+            && self.start == other.start
+    }
+
     /// Where this chat's part of `path` starts: 0 except for the file the agent resumed.
     pub(crate) fn start_in(&self, path: &Path) -> u64 {
         self.start
@@ -82,6 +94,15 @@ pub(crate) fn note_session(session: &Value) {
         return;
     };
     let history = PathBuf::from(&joined.history);
+    let codex_started = joined
+        .parts
+        .iter()
+        .filter_map(|part| {
+            let started = part.runtime_settings.get("sessionChatCodexStartedAt")?;
+            chrono::DateTime::parse_from_rfc3339(started.as_str()?).ok()
+        })
+        .map(|started| started.timestamp_millis())
+        .max();
     let entry = Arc::new(Joined {
         history: history.clone(),
         history_bytes: joined.history_bytes,
@@ -90,13 +111,18 @@ pub(crate) fn note_session(session: &Value) {
         start: joined
             .start
             .map(|start| (PathBuf::from(start.path), start.offset)),
+        codex_started,
+        skipped: crate::session_chat_async_questions::retired_question_ids(session),
     });
     let Ok(mut registry) = registry().write() else {
         return;
     };
-    if registry.sessions.get(&key) != Some(&entry) {
+    let known = registry.sessions.get(&key).cloned();
+    if known.as_ref() != Some(&entry) {
         // Another agent has the chat now: its old transcript is that agent's own file again.
-        registry.files.retain(|_, session| *session != key);
+        if !known.is_some_and(|known| known.same_part(&entry)) {
+            registry.files.retain(|_, session| *session != key);
+        }
         registry.sessions.insert(key.clone(), entry);
     }
     registry.files.insert(history, key.clone());

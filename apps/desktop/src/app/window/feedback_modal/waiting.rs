@@ -6,11 +6,13 @@ use super::state::{FeedbackStep, GpuiFeedbackModalWindow};
 use crate::app::gx_store::gx_rpc;
 use crate::app::window::native_modal_kit::*;
 use gpui::{
-    AnyElement, ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px, size,
 };
 use gpui_component::v_flex;
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
 
 const MAY_BE_POSTED: &str =
     "It may be on GitHub already, so please look there before you send it again.";
@@ -22,6 +24,42 @@ pub(super) enum ReportState {
     Sending,
     Sent { url: String },
     Refused,
+}
+
+/// The first page fills a window of a fixed height and its text box takes what is left, so the
+/// window grows by the height of the list instead of squeezing that box flat.
+#[derive(Clone, Default)]
+pub(super) struct KeptRoom {
+    /// The window's height without the list.
+    opened: Rc<Cell<Option<f32>>>,
+    asked: Rc<Cell<Option<f32>>>,
+}
+
+impl KeptRoom {
+    pub(super) fn make(&self, extra: f32, window: &mut Window, cx: &mut App) {
+        let opened = match self.opened.get() {
+            Some(opened) => opened,
+            None if extra == 0.0 => return,
+            None => {
+                let opened = f32::from(window.viewport_size().height).round();
+                self.opened.set(Some(opened));
+                opened
+            }
+        };
+        let limit = modal_height_limit(window, cx).unwrap_or(f32::MAX);
+        let height = (opened + extra).round().min(limit.max(opened));
+        if self.asked.get().unwrap_or(opened) == height {
+            return;
+        }
+        self.asked.set(Some(height));
+        let handle = window.window_handle();
+        let width = window.viewport_size().width;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_root, window, _cx| {
+                window.resize(size(width, px(height)));
+            });
+        });
+    }
 }
 
 pub(super) struct KeptReport {
@@ -160,10 +198,20 @@ impl GpuiFeedbackModalWindow {
         .detach();
     }
 
-    pub(super) fn render_kept_reports(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.kept.is_empty() && self.kept_notice.is_none() {
+    pub(super) fn shows_kept_reports(&self) -> bool {
+        !self.kept.is_empty() || self.kept_notice.is_some()
+    }
+
+    pub(super) fn render_kept_reports(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.shows_kept_reports() {
+            self.kept_room.make(0.0, window, cx);
             return None;
         }
+        let room = self.kept_room.clone();
         let p = self.palette;
         let rows = self.kept.iter().enumerate().map(|(index, report)| {
             let id = report.id.clone();
@@ -209,26 +257,35 @@ impl GpuiFeedbackModalWindow {
             )
             .id(("feedback-kept", index))
         });
+        let list = v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(modal_section_title(&p, "Reports you sent earlier"))
+            .children((!self.kept.is_empty()).then(|| {
+                modal_panel(&p).child(
+                    div()
+                        .id("feedback-kept-list")
+                        .max_h(px(150.0))
+                        .overflow_y_scroll()
+                        .children(rows),
+                )
+            }))
+            .children(
+                self.kept_notice
+                    .clone()
+                    .map(|notice| modal_hint(&p, notice)),
+            );
         Some(
-            v_flex()
+            div()
                 .w_full()
                 .flex_shrink_0()
-                .gap(px(8.0))
-                .child(modal_section_title(&p, "Reports you sent earlier"))
-                .children((!self.kept.is_empty()).then(|| {
-                    modal_panel(&p).child(
-                        div()
-                            .id("feedback-kept-list")
-                            .max_h(px(150.0))
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
-                }))
-                .children(
-                    self.kept_notice
-                        .clone()
-                        .map(|notice| modal_hint(&p, notice)),
-                )
+                .on_children_prepainted(move |bounds, window, cx| {
+                    if let Some(list) = bounds.first() {
+                        let height = f32::from(list.size.height);
+                        room.make(height + MODAL_SECTION_GAP, window, cx);
+                    }
+                })
+                .child(list)
                 .into_any_element(),
         )
     }
