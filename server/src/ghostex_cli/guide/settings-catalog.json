@@ -61,6 +61,28 @@
       "agentWritable": true
     },
     {
+      "key": "timeFormat",
+      "title": "Time format",
+      "subtitle": "How Ghostex and your agents write the time of day, on all your computers and your phone.",
+      "tab": "experience",
+      "tabTitle": "General",
+      "section": "experience",
+      "sectionTitle": "General",
+      "type": "enum",
+      "default": "12h",
+      "options": [
+        {
+          "label": "1:30 PM",
+          "value": "12h"
+        },
+        {
+          "label": "13:30",
+          "value": "24h"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "agentsInTerminal",
       "title": "How often do you use agents in the terminal?",
       "subtitle": "Daily shows everything about agents that run in a terminal: Copilot, Amp and others that only run there, Switch to Terminal-based, and their settings. Rarely and Sometimes hide it, and idle chats that run in a terminal become native chats. Terminals themselves always stay.",
