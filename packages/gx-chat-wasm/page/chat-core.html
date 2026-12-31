@@ -51,6 +51,14 @@
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
     frameAt        H [last, nowMs]  -> the frame envelope object  (last: number or null for none)
+    settle         H [events, ctx, stored, last, nowMs]
+                                    -> {"effects": [<effects per event>], "frame": <envelope>|null}
+                                       (events in order as JSON texts, all under one ctx. stored is
+                                       what the host has ready for the core's reads: event texts
+                                       under readComposerBoot and readRetainedSnapshot, and records
+                                       {"<store>\u0000<suffix>": string|null}. A read answered from it
+                                       is not in the effects; the lists of the rounds that adds
+                                       follow the host's. frame is null while a read is left open.)
     query          H [name, args]   -> the helper's answer        (args is the JSON argument array)
     nextWakeMs     H                -> number or null
     revision       H                -> number
