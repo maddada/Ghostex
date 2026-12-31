@@ -42,6 +42,10 @@ impl GhostexGpuiApp {
         };
         self.close_whats_new_picture(cx);
         let parent = self.parent_ns_view;
+        // CDXC:Updates 2026-12-31 WHY:
+        // Owned by the main window, the picture opened behind What's New on Windows: own_gpui_popup_window stacks a window right over its owner, and What's New stands there already. Owned by What's New (or the update window) it is always in front of it.
+        #[cfg(target_os = "windows")]
+        let under = self.native_app_modal.as_ref().map(|modal| modal.window);
         let glass = crate::app::helpers::window_glass_active();
         let app = cx.weak_entity();
         cx.defer(move |cx| {
@@ -56,6 +60,17 @@ impl GhostexGpuiApp {
             let Ok((bounds, owner)) = place else {
                 return;
             };
+            #[cfg(target_os = "windows")]
+            let parent = under
+                .and_then(|under| {
+                    under
+                        .update(cx, |_, window, _| {
+                            crate::app::native_chat::child_window::window_native_view(window)
+                        })
+                        .ok()
+                        .flatten()
+                })
+                .unwrap_or(parent);
             let options = WindowOptions {
                 kind: crate::app::window::popup_frame::child_window_kind(),
                 window_decorations: crate::app::window::popup_frame::child_window_decorations(),
