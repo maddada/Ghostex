@@ -168,6 +168,12 @@ impl Phone {
         self.tell();
     }
 
+    /// The computer gave a sign: its connection is there again, whether or not anybody noticed it was gone.
+    fn answers(&mut self) {
+        self.computer.answered_at_ms = Some(self.now_ms);
+        self.tell();
+    }
+
     fn send(&mut self, text: &str, id: &str) {
         let action: UserAction = serde_json::from_value(json!({ "type": "send", "text": text,
             "sendRequestId": id, "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
@@ -1679,4 +1685,99 @@ fn a_stashed_message_nobody_can_tell_about_stays_paused_on_retry() {
     assert_eq!(*method, Queue);
     assert_ne!(params["sendRequestId"], "id-1");
     assert_eq!(params["paused"], true, "{params}");
+}
+
+/// The list still shows the computer as there when the connection is gone: the chat never counts it
+/// as offline, and the message waits for its own next try, 15 s apart by now.
+#[test]
+fn a_waiting_message_goes_as_soon_as_the_computer_answers() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.lost(Send);
+    for step in [
+        2_000.0, 2_000.0, 2_000.0, 2_000.0, 2_000.0, 4_000.0, 8_000.0,
+    ] {
+        phone.wait(step);
+        phone.lost(Send);
+    }
+    let tried = phone.called(Send);
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Send), tried, "it waits for its next try");
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1, "it goes at once");
+    // No second copy while that call is out.
+    phone.wait(100.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1);
+    phone.ok(Send);
+    phone.wait(20_000.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried + 1, "it arrived");
+    assert!(phone.ids(Send).iter().all(|id| *id == "id-1"));
+}
+
+/// Its call was still out over the old connection when the new one was there, and broke off after.
+#[test]
+fn a_call_that_breaks_off_after_the_computer_answered_goes_again_at_once() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.wait(3_000.0);
+    phone.answers();
+    assert_eq!(phone.called(Send), 1, "its call is still out");
+    phone.wait(100.0);
+    phone.lost(Send);
+    phone.wait(0.0);
+    assert_eq!(phone.ids(Send), ["id-1", "id-1"]);
+    // One sign is good for one try: after that the usual steps.
+    phone.lost(Send);
+    phone.wait(1_900.0);
+    assert_eq!(phone.called(Send), 2);
+    phone.wait(100.0);
+    assert_eq!(phone.called(Send), 3);
+}
+
+/// The connection was there for a moment and is gone again: the short steps begin anew.
+#[test]
+fn a_try_that_fails_after_the_computer_answered_is_soon_followed_by_the_next() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.lost(Send);
+    for step in [2_000.0, 2_000.0, 2_000.0, 2_000.0, 2_000.0, 4_000.0] {
+        phone.wait(step);
+        phone.lost(Send);
+    }
+    phone.answers();
+    phone.lost(Send);
+    let tried = phone.called(Send);
+    phone.wait(2_000.0);
+    assert_eq!(phone.called(Send), tried + 1);
+}
+
+/// A sign lets nothing go that waits for the person: "Not sent" stays until Retry.
+#[test]
+fn a_message_that_was_not_sent_stays_when_the_computer_answers() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.give_up("hello", "id-1");
+    let tried = phone.called(Send);
+    phone.answers();
+    phone.wait(1_000.0);
+    assert_eq!(phone.called(Send), tried);
+    assert_eq!(phone.not_sent(), ["hello"]);
+}
+
+/// The desktop holds messages on its own Ghostex and tries by its own steps, as before.
+#[test]
+fn a_host_that_holds_messages_itself_is_not_hurried() {
+    let mut phone = Phone::new(None);
+    phone.send("hello", "id-1");
+    phone.ok(Save);
+    phone.refused(Send, "serverStarting");
+    let tried = phone.called(Send);
+    phone.answers();
+    assert_eq!(phone.called(Send), tried);
+    phone.wait(2_000.0);
+    assert_eq!(phone.called(Send), tried + 1);
 }
