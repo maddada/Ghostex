@@ -33,6 +33,37 @@ pub(super) struct QuietLines {
     /// The answers cards drawn shut as a line of their own, by row id (`<turn id>#questions` for a
     /// turn's answered questions).
     answers: HashMap<String, QuietAnswers>,
+    /// The heading over the first row of each day, in a coordinator's chat.
+    days: HashMap<usize, String>,
+}
+
+/// A day's heading, in the middle of the chat's column.
+pub(super) fn day_heading(day: String, p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    div()
+        .w_full()
+        .text_center()
+        .text_size(px(12.0 * s))
+        .line_height(px(18.0 * s))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(p.muted)
+        .child(day)
+        .into_any_element()
+}
+
+/// The empty space the row above a quiet line ends with: a message's time line has some, a card a
+/// thread sent and a day's heading have none.
+fn slack_above(above: Option<&TranscriptItem>, day: bool) -> f32 {
+    match above {
+        _ if day => 0.0,
+        Some(TranscriptItem::Message { message })
+            if message["delivered"]["card"].is_object()
+                || message["suppressed"]["subject"] == "compaction" =>
+        {
+            0.0
+        }
+        _ => TIME_ROW_SLACK,
+    }
 }
 
 impl QuietLines {
@@ -51,6 +82,15 @@ impl QuietLines {
         let answers = answers
             .into_iter()
             .map(|card| (card.id.clone(), card))
+            .collect();
+        let days = quiet_view["days"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|day| {
+                let row = day["row"].as_u64()? as usize;
+                Some((row, day["text"].as_str()?.to_string()))
+            })
             .collect();
         let mut rows = HashMap::new();
         let mut after = HashMap::new();
@@ -75,6 +115,7 @@ impl QuietLines {
             cards,
             turns,
             answers,
+            days,
         }
     }
 }
@@ -409,7 +450,14 @@ impl NativeChatView {
                 self.closing_rail.clear_key(key(line));
             }
         }
-        if old == new {
+        // The days' headings that came, went, moved or read differently ("Today" at midnight).
+        fn days(snapshot: &Value) -> &[Value] {
+            snapshot["quietView"]["days"]
+                .as_array()
+                .map_or(&[], Vec::as_slice)
+        }
+        let (old_days, new_days) = (days(before), days(&snapshot));
+        if old == new && old_days == new_days {
             return;
         }
         // The lines in only one of the two snapshots, matched by key; a key held twice keeps
@@ -429,6 +477,15 @@ impl NativeChatView {
         };
         let count = self.list.item_count();
         let mut spans: Vec<std::ops::Range<usize>> = Vec::new();
+        for day in old_days
+            .iter()
+            .filter(|day| !new_days.contains(day))
+            .chain(new_days.iter().filter(|day| !old_days.contains(day)))
+        {
+            if let Some(row) = index(day, "row").filter(|row| *row < count) {
+                spans.push(row..row + 1);
+            }
+        }
         for line in old
             .iter()
             .filter(|line| missing_from(&new_by_key, line))
@@ -472,6 +529,11 @@ impl NativeChatView {
         let start = line.start.min(line.after.unwrap_or(line.start));
         let end = line.end.max(line.after.map_or(0, |after| after + 1));
         (start < end).then_some(start..end)
+    }
+
+    /// The heading over row `index`, the first of its day.
+    pub(super) fn quiet_day(&self, index: usize) -> Option<String> {
+        self.quiet_lines().days.get(&index).cloned()
     }
 
     /// Whether a work item line under a reply moved into a quiet line.
@@ -537,7 +599,7 @@ impl NativeChatView {
                 // fold motion (disclosure_motion.rs), each row's part clipped to the same frame.
                 let frame = self.disclosure_frame(&line.key, open, cx);
                 let shown = open || frame.is_some();
-                if index == line.start {
+                if index == line.start && (shown || !line.hidden) {
                     // Midway between the time line of the row above and what follows the line: its
                     // reply, or the next row (`balanced_line`).
                     let below = if line.tail.is_some() {
@@ -545,7 +607,11 @@ impl NativeChatView {
                     } else {
                         p.row_gap() + top_leading(items.get(line.end))
                     };
-                    let shift = (below - (TIME_ROW_SLACK + p.row_gap())) / 2.0;
+                    let above = slack_above(
+                        index.checked_sub(1).and_then(|above| items.get(above)),
+                        lines.days.contains_key(&index),
+                    );
+                    let shift = (below - (above + p.row_gap())) / 2.0;
                     // Opening it reads back the rows of the turns it draws straight on its rail
                     // (gx-chat-core `QuietStretch::loads`); serialized lazily on click inside
                     // `toggle_quiet_line` so scrolling never allocates `loadWork` JSON per row.

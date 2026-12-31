@@ -241,12 +241,24 @@ impl GhostexGpuiApp {
     /// Goes to the strip of the project `group` is in the sidebar, as it was left. Returns whether
     /// there was anything to do: something of it is open, and another strip is in view.
     ///
-    /// CDXC:Islands 2026-12-27 DECISION:
-    /// User: "pleas ein flow we need to change click on a project in the sidebar to be just like it works in classic or ppl will complain". So a click on a project never comes here, it only folds and unfolds the project's list, by Classic's own code (native_sidebar/project_header.rs). The keys for project 1 to 9 do come here. Supersedes 2026-12-25, when a click went to the project's strip first, for the page of Q135 said "Pick a project and its strip comes back the way you left it".
+    /// CDXC:Islands 2026-12-30 DECISION:
+    /// User: "clicking on a project always takes u to it's flow lane showing it as it was when u left it and u can click again to expand or u can click the chevron to just expand from beginning", for everyone, with a "toggle in settings to revert behavior" (Q4037: `sidebarProjectClickOpens`, native_sidebar/header_click.rs). Supersedes 2026-12-27, "just like it works in classic", under which a click only folded and unfolded the project's list; that is what the setting off gives back.
     pub(crate) fn islands_go_to_project(&mut self, group: &str, cx: &mut Context<Self>) -> bool {
         let project = ProjectKey::parse_sidebar_group_id(group).filter(|_| self.islands_on());
         let lane = project.and_then(|project| self.gx_store_flow_lane_of_project(&project));
         lane.is_some_and(|lane| self.islands_go_to_strip(&lane, cx))
+    }
+
+    /// Whether the strip in view is that of the project `group` is in the sidebar.
+    pub(crate) fn islands_project_strip_in_view(&self, group: &str, cx: &App) -> bool {
+        let in_view = || {
+            let project = ProjectKey::parse_sidebar_group_id(group)?;
+            let lane = self.gx_store_flow_lane_of_project(&project)?;
+            let stage = self.islands.stage.as_ref()?.read(cx);
+            let current = stage.scene.lanes.current()?.id;
+            Some(self.islands.lanes.flow(current) == Some(lane.as_str()))
+        };
+        in_view().unwrap_or(false)
     }
 
     fn islands_go_to_strip(&mut self, lane: &str, cx: &mut Context<Self>) -> bool {
@@ -366,8 +378,12 @@ impl GhostexGpuiApp {
             let (Some(lane), Some(session), Some(place)) = (lane, session, place) else {
                 continue;
             };
-            // Nothing goes in or out of Ghostex AI, as in the sidebar.
-            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP) || place.lane == lane {
+            // Nothing goes in or out of Ghostex AI or a GBot, as in the sidebar.
+            let project = Some(lane).filter(|lane| *lane != NO_PROJECT_STRIP);
+            if [lane, &place.lane].contains(&GHOSTEX_AI_STRIP)
+                || place.lane == lane
+                || !list.takes_chat(&place.chat, project)
+            {
                 continue;
             }
             beside = Some(session.to_sidebar_session_id());

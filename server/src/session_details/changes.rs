@@ -410,13 +410,31 @@ pub(super) fn read_changes_progressive(cwd: &str) -> SectionLoad<Option<Value>> 
 /// checkout. Cached with folder-watch invalidation + stale-while-revalidate and time-boxed; never
 /// blocks on `gh pr view`.
 pub(crate) fn read_changes(cwd: &str) -> Option<Value> {
+    let (snapshot, _) = lookup_changes(cwd, true)?;
+    Some(format_changes(cwd, &snapshot?))
+}
+
+/// [`read_changes`] for somebody who looks now and won't ask again: it waits for the new lines, up to
+/// [`GIT_SYNC_WAIT`]. `false` when they didn't come in time: beside the old ones, or beside `None` when
+/// this folder was never read.
+pub(crate) fn read_changes_now(cwd: &str) -> (Option<Value>, bool) {
+    match lookup_changes(cwd, false) {
+        Some((Some(snapshot), fresh)) => (Some(format_changes(cwd, &snapshot)), fresh),
+        Some((None, _)) => (None, true),
+        None => (None, false),
+    }
+}
+
+/// The kept or new answer (`None` in it: no git checkout) and whether it is known to be a new one.
+fn lookup_changes(cwd: &str, old_will_do: bool) -> Option<(Option<GitChangesSnapshot>, bool)> {
     seed_from_sidebar_cache(cwd);
     let cache_key = crate::session_git_status::git_stamp::canonical_path_key(cwd);
     let dirty = folder_watch_dirty(cwd) || branch_moved(cwd, &cache_key);
     let cwd_owned = cwd.to_string();
-    let snapshot =
-        git_cache().get_or_wait(cache_key, GIT_FRESH_FOR, dirty, GIT_SYNC_WAIT, move || {
-            probe_git_fast(&cwd_owned)
-        })??;
-    Some(format_changes(cwd, &snapshot))
+    let probe = move || probe_git_fast(&cwd_owned);
+    if old_will_do {
+        let kept = git_cache().get_or_wait(cache_key, GIT_FRESH_FOR, dirty, GIT_SYNC_WAIT, probe);
+        return Some((kept?, false));
+    }
+    git_cache().wait_for_new(cache_key, GIT_FRESH_FOR, dirty, GIT_SYNC_WAIT, probe)
 }

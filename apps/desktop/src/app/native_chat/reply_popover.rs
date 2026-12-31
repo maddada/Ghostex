@@ -436,7 +436,7 @@ impl NativeChatView {
         let content = super::child_window::content_bounds(window);
         let view = self.bounds.get();
         // It stays inside the chat column (the chat box's width, which is the transcript's) of the
-        // chat's own window; opened from the floating Work card or the columns, inside that window.
+        // chat's own window; opened from the floating Work card, inside that window.
         //
         // CDXC:Coordinators 2026-11-11 WHY:
         // A Reply near the right edge opened its box past the chat column, out to the window's

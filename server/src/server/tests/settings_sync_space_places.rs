@@ -648,3 +648,44 @@ async fn a_group_another_computer_took_a_project_out_of_leaves_a_line_and_one_de
         );
     }
 }
+
+/// A bot is filed by its own id (the 2026-12-30 decision in gx-core sidebar_view/gbots.rs): one of
+/// the same name on another computer is another bot.
+#[tokio::test]
+async fn a_bots_space_syncs_as_that_bots_and_not_as_a_folder_of_its_name() {
+    let (studio, project) = studio().await;
+    let settings = crate::shared_settings_file::shared_settings_path(&studio.state.paths);
+    std::fs::create_dir_all(&studio.state.paths.app_config_dir).expect("settings folder");
+    std::fs::write(settings, json!({ "gbotsEnabled": true }).to_string()).expect("settings");
+    let added = json!({ "op": "create", "name": "Ada", "agentId": "claude" });
+    let bot = studio.call("/api/gbots", added).await["bot"].clone();
+    let bot_id = bot["botId"].as_str().expect("its id");
+    let of_bot = bot["projectId"].as_str().expect("its project");
+
+    studio.file(&[of_bot, &project]).await;
+    studio.exchange("S8b", json!([])).await;
+    let key = format!("spaces/repo/place/gbot:{bot_id}");
+    let stored = studio.stored();
+    assert_eq!(stored["entries"][&key]["value"], json!({ "space": SPACE }));
+    let places = stored["entries"].as_object().expect("entries").keys();
+    let places = places.filter(|key| key.starts_with("spaces/repo/place/"));
+    assert_eq!(places.count(), 2, "the project and the bot, nothing else");
+
+    let from_laptop = |key: &str, value: Value| {
+        json!([{ "key": key, "value": value, "hlc": stamp(1_000, "S8b"),
+                 "origin": "S8b", "originName": "Laptop" }])
+    };
+    let nowhere = json!({ "space": null });
+    let folder = bot["folder"].as_str().expect("its folder");
+    let name = folder.rsplit('/').next().unwrap_or_default();
+    let theirs = format!("spaces/repo/place/dir:{name}");
+    let answer = studio
+        .exchange("S8b", from_laptop(&theirs, nowhere.clone()))
+        .await;
+    assert!(answer.is_object());
+    assert_eq!(studio.members().await, json!([of_bot, project]));
+
+    // The bot itself taken out there is taken out here, and so back at Home.
+    studio.exchange("S8b", from_laptop(&key, nowhere)).await;
+    assert_eq!(studio.members().await, json!([project]));
+}

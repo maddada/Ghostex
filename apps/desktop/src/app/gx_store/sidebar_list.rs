@@ -512,7 +512,10 @@ impl GhostexGpuiApp {
             .sidebar_list
             .note_machine_state(loaded, now_ms);
 
-        let settings = self.gx_store.sidebar_list.settings();
+        #[cfg_attr(ghostex_web, allow(unused_mut))]
+        let mut settings = self.gx_store.sidebar_list.settings();
+        #[cfg(not(ghostex_web))]
+        self.gx_store_settle_space_start(&mut settings);
         let settings = self.gx_store_manual_order_seed(settings, loaded, cx);
         let joined = self
             .gx_store
@@ -637,6 +640,8 @@ impl GhostexGpuiApp {
             list.last_built_at_ms = now_ms;
             list.built = true;
         }
+        #[cfg(not(ghostex_web))]
+        self.gx_store_count_space_start(cx);
         // Keep the adaptive sidebar clock in sync with armed Delayed Send / Close After Done
         // timers across snapshots, deltas and local delayed-send mutations.
         self.gx_store_sync_armed_actions_clock(cx);
@@ -787,7 +792,6 @@ impl GhostexGpuiApp {
             autopilot_available: false,
             autopilot_mode: false,
             autopilot_needs_you: false,
-            gbots_available: false,
             gbots_mode: false,
             automations_row: false,
             automations_today: 0,

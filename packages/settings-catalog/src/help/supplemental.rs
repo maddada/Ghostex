@@ -364,7 +364,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Beta",
         title: "GBots",
-        subtitle: "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
+        subtitle: "Turn GBots on or off: your own team of bots, each a row in the sidebar in any Space you like, running on any agent you have turned on. Beta, off by default; found in Settings > Extensions (Staff picks or Beta).",
         options: &[],
         user_only: false,
     },

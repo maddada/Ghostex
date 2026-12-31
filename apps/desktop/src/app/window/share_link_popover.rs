@@ -1335,6 +1335,7 @@ fn show_link_toast(
                         chat: gpui::WeakEntity::new_invalid(),
                         command: json!({ "copyShareLink": action.id }),
                         label: Some("Copy link".to_string()),
+                        clock: Default::default(),
                         run: Some(run),
                     },
                 ))),

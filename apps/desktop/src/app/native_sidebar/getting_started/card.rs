@@ -45,7 +45,11 @@ impl GhostexGpuiApp {
             return notice.into_iter().chain(row).collect();
         };
         let low = window.viewport_size().height < px(LOW_WINDOW * appearance.scale);
-        let folded = board.folded || ((notice.is_some() || low) && !opened_over);
+        #[cfg(not(ghostex_web))]
+        let suggests_spaces = self.space_start_shown(cx);
+        #[cfg(ghostex_web)]
+        let suggests_spaces = false;
+        let folded = board.folded || ((notice.is_some() || suggests_spaces || low) && !opened_over);
         let card = if folded {
             self.getting_started_line(&board, phone, appearance, cx)
         } else {

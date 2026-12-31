@@ -55,7 +55,7 @@ impl GpuiVisualPageModalWindow {
     /// none and gxserver says the page can take one.
     fn offers_ask_for_changes(&self) -> bool {
         if self.send_bar.page_has_bar() {
-            // The page has the button itself, beside Submit; only the bar of an older gxserver's
+            // The page has it itself, in Send's menu; only the bar of an older gxserver's
             // page brings it here.
             self.send_bar.ask_folded()
         } else {
@@ -198,7 +198,6 @@ impl GpuiVisualPageModalWindow {
         let Some(button) = self.more_button.get() else {
             return;
         };
-        self.close_split_menu(cx);
         // The page may hold the keyboard (a text box in it), and the menu's letters are read here.
         let page_had_keys = self
             .surface

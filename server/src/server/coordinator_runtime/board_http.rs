@@ -552,6 +552,8 @@ pub(crate) fn handle_coordinator_http_with_caller(
                                         pre_seen,
                                         allow_same_title: false,
                                         review,
+                                        look_only: params.get("lookOnly").and_then(Value::as_bool)
+                                            == Some(true),
                                         links,
                                         rating: String::new(),
                                     },

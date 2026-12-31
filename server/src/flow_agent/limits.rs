@@ -21,6 +21,7 @@ const REFUSED: &[&str] = &[
     "/api/deleteSyncedProjectGroup",
     "/api/deleteWorkspace",
     "/api/deleteWorktreeProject",
+    "/api/closeSessions",
     "/api/killSession",
     "/api/moveMachineToWorkspace",
     "/api/moveProjectToWorkspace",

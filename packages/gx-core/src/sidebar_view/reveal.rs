@@ -183,11 +183,14 @@ pub fn reveal_plan(
     // row's kind names the mode the reveal has to be in. Bots switched off draws no bot row at all.
     // An Autopilot row is only in Autopilot's list, except in the Unified sidebar, which keeps it
     // with the Ghostex AI rows.
+    // A GBot's row is among the projects and in All GBots, whichever the user has open.
+    let in_all_gbots = effective_sidebar_mode(&inputs.settings, &inputs.ui) == SidebarMode::Gbots
+        && !inputs.settings.unified_sidebar
+        && row_is_gbot(core, sidebar_session_id);
     let row_mode = match sidebar_mode_of_row(core, sidebar_session_id) {
+        _ if in_all_gbots => SidebarMode::Gbots,
         SidebarMode::Bots if !inputs.settings.bots_enabled => return None,
-        SidebarMode::Autopilot | SidebarMode::Gbots if inputs.settings.unified_sidebar => {
-            SidebarMode::Projects
-        }
+        SidebarMode::Autopilot if inputs.settings.unified_sidebar => SidebarMode::Projects,
         mode => mode,
     };
     let select_mode = (row_mode != effective_sidebar_mode(&inputs.settings, &inputs.ui))
@@ -210,7 +213,10 @@ pub fn reveal_plan(
     let located = built.as_ref().unwrap_or(view);
     let group = located.group(&found.group_id)?;
     let collection_id = group.collection_id.clone();
-    let space = space_of_row_group(core, inputs, located, group, now_ms);
+    // All GBots has no Spaces.
+    let space = (!in_all_gbots)
+        .then(|| space_of_group(core, inputs, group))
+        .flatten();
     let collection_storage_id = collection_id
         .as_ref()
         .map(|collection_id| format!("{}:{collection_id}", inputs.ui.section_key()));
@@ -357,12 +363,12 @@ pub fn space_for_focused_row(
         .then(|| find_group(view, sidebar_session_id))
         .flatten();
     let space = match drawn {
-        Some(group) => space_of_row_group(core, inputs, view, group, now_ms)?,
+        Some(group) => space_of_group(core, inputs, group)?,
         None => {
             let unfiltered_inputs = unfiltered(inputs, SidebarMode::Projects);
             let built = SidebarViewModel::build_from_scratch(core, &unfiltered_inputs, now_ms);
             let group = find_group(&built, sidebar_session_id)?;
-            space_of_row_group(core, inputs, &built, group, now_ms)?
+            space_of_group(core, inputs, group)?
         }
     };
     // `rememberNativeSidebarFocus` writes the section's Space when the setting is on, and writes it
@@ -405,14 +411,12 @@ fn inputs_for_row_machine(
 }
 
 /// The mode of the sidebar that lists a row: the bots', Autopilot's (`chief.rs`
-/// `split_autopilot_rows`), the GBots' (gbots.rs) or the projects'.
+/// `split_autopilot_rows`) or the projects', which has the GBots' too.
 pub fn sidebar_mode_of_row(core: &Core, sidebar_session_id: &str) -> SidebarMode {
     if row_is_bot(core, sidebar_session_id) {
         SidebarMode::Bots
     } else if row_is_autopilot(core, sidebar_session_id) {
         SidebarMode::Autopilot
-    } else if row_is_gbot(core, sidebar_session_id) {
-        SidebarMode::Gbots
     } else {
         SidebarMode::Projects
     }
@@ -589,49 +593,6 @@ fn space_of_group(core: &Core, inputs: &SidebarInputs, group: &GroupView) -> Opt
     };
     let hidden = spaces.spaces.get(&id).is_some_and(|space| space.hidden);
     Some(GroupSpace { id, hidden })
-}
-
-/// [`space_of_group`] for the group holding a row, read from `list` (the list the row was found
-/// in) where it can be.
-///
-/// CDXC:GBots 2026-12-05 WHY:
-/// A GBot's group has no Space project of its own: it is drawn only in Main Hub's GBots section
-/// (gbots.rs), so its chats are in whichever Space shows Main Hub. Asked as a project-less group it
-/// answered Other, so clicking a GBot chat in Main Hub's Space switched the sidebar to Other,
-/// where Main Hub (and so the chat) is not drawn. A list without Main Hub's group (the drawn one
-/// of a Space that does not show it) is asked again with nothing filtering.
-fn space_of_row_group(
-    core: &Core,
-    inputs: &SidebarInputs,
-    list: &SidebarView,
-    group: &GroupView,
-    now_ms: u64,
-) -> Option<GroupSpace> {
-    let is_gbot = group
-        .core
-        .project_context
-        .as_ref()
-        .is_some_and(|project| project.gbot.is_some());
-    if !is_gbot {
-        return space_of_group(core, inputs, group);
-    }
-    if let Some(home) = home_group(list) {
-        return space_of_group(core, inputs, home);
-    }
-    let built = SidebarViewModel::build_from_scratch(
-        core,
-        &unfiltered(inputs, SidebarMode::Projects),
-        now_ms,
-    );
-    space_of_group(core, inputs, home_group(&built)?)
-}
-
-/// Main Hub's group: the first home project group, the one the GBots section is drawn under
-/// (assemble.rs `gbots_section`).
-fn home_group(list: &SidebarView) -> Option<&GroupView> {
-    list.groups
-        .iter()
-        .find(|group| is_home_project_group(group))
 }
 
 fn is_home_project_group(group: &GroupView) -> bool {

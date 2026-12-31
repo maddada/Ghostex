@@ -55,6 +55,8 @@ pub(crate) fn create_authenticated_health(state: &AppState) -> ServerHealthRespo
         #[cfg(not(windows))]
         launch_context: None,
         open_files: open_files_report(),
+        blocking_pool_full_ms: super::stall_watch::blocking_pool_full_for()
+            .map(|waited| waited.as_millis() as u64),
     }
 }
 

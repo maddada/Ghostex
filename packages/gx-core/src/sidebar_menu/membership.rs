@@ -4,6 +4,8 @@
 //! `tooling/gx-core/sidebar-page-frozen/membership.ts`; see git history).
 
 use crate::sidebar_view::collections::CollectionsState;
+use crate::sidebar_view::gbots::bot_stands_at_home;
+use crate::sidebar_view::home_space::{HOME_SPACE_ICON, HOME_SPACE_ID, HOME_SPACE_LABEL};
 use crate::sidebar_view::spaces::SpacesState;
 
 use super::commands::MenuCommand;
@@ -65,6 +67,39 @@ pub(crate) fn space_membership_menu(
             })
         })
         .collect();
+    children.push(MenuItem::separator());
+    children.push(MenuItem::row("New Space", "plus", member.command(None)));
+    Some(MenuItem::submenu("Spaces", "stack", children).with_page())
+}
+
+/// The Spaces page of a GBot, which is in one Space at a time and at Home while none has it
+/// (gbots.rs), so a row moves it there.
+pub(crate) fn gbot_space_menu(
+    spaces: Option<&SpacesState>,
+    group_id: &str,
+    project_id: &str,
+) -> Option<MenuItem> {
+    let spaces = spaces?;
+    let row = |id: &str, name: &str, icon: &str, checked: bool| MenuItem {
+        label: Some(name.to_string()),
+        icon: Some(icon.to_string()),
+        checked,
+        command: Some(MenuCommand::move_to_space(group_id, id)),
+        ..MenuItem::default()
+    };
+    let member = SpaceMember::Project(project_id);
+    let at_home = bot_stands_at_home(spaces, project_id, None);
+    let mut children = vec![row(
+        HOME_SPACE_ID,
+        HOME_SPACE_LABEL,
+        HOME_SPACE_ICON,
+        at_home,
+    )];
+    children.extend(spaces.order.iter().filter_map(|space_id| {
+        let space = spaces.spaces.get(space_id)?;
+        let checked = member.is_member_of(spaces, space_id);
+        Some(row(space_id, &space.name, space.own_look().0, checked))
+    }));
     children.push(MenuItem::separator());
     children.push(MenuItem::row("New Space", "plus", member.command(None)));
     Some(MenuItem::submenu("Spaces", "stack", children).with_page())

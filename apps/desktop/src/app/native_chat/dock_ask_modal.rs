@@ -172,6 +172,14 @@ pub(super) fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_h
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // An approval's reason line, or the notice its button opened (approval_why.rs).
+    let why = &row["approvalWhy"];
+    if why["notice"].is_object() {
+        body_unscaled += 8.0 + 20.0 + 17.0 + 8.0 + 30.0;
+        body_unscaled += wrapped_lines(&text(&why["notice"], "text"), 6.4, body_col - 24.0) * 17.0;
+    } else if !text(why, "text").is_empty() {
+        body_unscaled += 16.0 + wrapped_lines(&text(why, "text"), 6.4, body_col - 20.0) * 17.0;
+    }
     let what = text(&row["review"], "what");
     if !what.is_empty() {
         body_unscaled += 12.0 + (1.0 + wrapped_lines(&what, 6.8, body_col)) * PROSE_LINE_HEIGHT;
@@ -671,6 +679,29 @@ impl NativeChatView {
     /// The row the panel shows, as the dock has it now, or `None` when it has left the dock.
     pub(super) fn dock_ask_row(&self) -> Option<Value> {
         self.dock_row_of(self.board.dock_modal.as_deref()?)
+    }
+
+    /// The key of the Inbox's row for the status, question or to-do `item` (`S12`, `Q61`).
+    pub(super) fn dock_key_of_item(&self, item: &str) -> Option<String> {
+        let dock = &self.snapshot["workDock"];
+        ["rows", "snoozed", "recent", "done"]
+            .into_iter()
+            .flat_map(|list| dock[list].as_array().into_iter().flatten())
+            .chain(dock["statuses"]["rows"].as_array().into_iter().flatten())
+            .find(|row| {
+                [
+                    &row["statusId"],
+                    &row["markUnread"]["statusId"],
+                    &row["tag"],
+                ]
+                .into_iter()
+                .any(|known| {
+                    known
+                        .as_str()
+                        .is_some_and(|known| known.eq_ignore_ascii_case(item))
+                })
+            })
+            .and_then(|row| row["key"].as_str().map(str::to_string))
     }
 
     /// The Inbox's row `key`, whichever of its lists it stands in.

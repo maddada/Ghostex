@@ -239,6 +239,16 @@ impl MenuCommand {
         Self(Value::Object(object))
     }
 
+    /// `{ type: 'moveToSpace', sourceKind, sourceId, spaceId }`, the drop on that Space's tile.
+    pub(crate) fn move_to_space(group_id: &str, space_id: &str) -> Self {
+        Self(json!({
+            "type": "moveToSpace",
+            "sourceKind": "group",
+            "sourceId": group_id,
+            "spaceId": space_id,
+        }))
+    }
+
     /// `{ type: 'projectAction', groupId, action, agentId? }`.
     pub(crate) fn project_action(group_id: &str, action: &str, agent_id: Option<&str>) -> Self {
         let mut object = Map::new();
@@ -419,10 +429,6 @@ pub(crate) mod message {
 
     pub(crate) fn fork_session(session_id: &str) -> Value {
         json!({ "type": "forkSession", "sessionId": session_id })
-    }
-
-    pub(crate) fn bring_back_fork(session_id: &str) -> Value {
-        json!({ "type": "bringBackFork", "sessionId": session_id })
     }
 
     pub(crate) fn full_reload_session(session_id: &str) -> Value {

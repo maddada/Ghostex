@@ -227,14 +227,18 @@ pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),
     )?;
-    let path = crate::session_chat::resolve_session_chat_transcript_path(
+    let path = crate::session_chat::resolve_session_chat_transcript_path_local(
         agent,
         read_runtime_text(session, "agentSessionId").as_deref(),
         read_runtime_text(session, "agentSessionPath").as_deref(),
     )?;
-    let page =
-        crate::session_chat::read_session_chat_tail_page(agent, &path, DRIFT_SCAN_LIMIT, None)
-            .ok()?;
+    let page = crate::session_chat::read_session_chat_tail_page_local(
+        agent,
+        &path,
+        DRIFT_SCAN_LIMIT,
+        None,
+    )
+    .ok()?;
     match &*page {
         crate::session_chat::SessionChatTailPage::Page { messages, .. } => Some(messages.clone()),
         crate::session_chat::SessionChatTailPage::NotFound => None,
@@ -279,7 +283,7 @@ pub(crate) fn newest_compaction_for_session(session: &Value) -> Option<String> {
 }
 
 /// `markdown` without its fenced code blocks.
-fn without_code(markdown: &str) -> String {
+pub(super) fn without_code(markdown: &str) -> String {
     let mut out = Vec::new();
     let mut fenced = false;
     for line in markdown.lines() {
@@ -361,6 +365,34 @@ pub(super) fn turn_prompt_is_internal_wake(messages: &[SessionChatMessage]) -> b
         .collect::<Vec<_>>()
         .join("\n");
     super::is_internal_coordinator_wake_text(&text)
+}
+
+/// Whether the turn that `messages` end with was an internal wake's alone, with no message of the
+/// user in it.
+///
+/// CDXC:Coordinators 2026-12-30 WHY: the newest prompt alone decided this, so a thread's report that landed while the coordinator worked on the user's message took the turn over, and the coordinator was told off for answering the user: 172 of 301 "reply only `ok`" reminders in a week of real chats. That taught it to leave the next question unanswered. A turn that began before `messages` counts as the user's, since a false reminder is worse than a missed one.
+fn turn_was_an_internal_wake(messages: &[SessionChatMessage], session: &Value) -> bool {
+    if !turn_prompt_is_internal_wake(messages) || super::stop_guard::asked_for_answer(messages) {
+        return false;
+    }
+    let reply = messages.iter().rposition(|message| {
+        message.role == SessionChatRole::Assistant
+            && !message.queued
+            && !text_of(message).is_empty()
+    });
+    reply.is_some_and(|at| {
+        let since = crate::session_status::working_started_ms(
+            session.pointer("/runtimeSettings/agentActivity"),
+        );
+        !crate::session_chat_joined_report::turn_before_ack(
+            messages,
+            at,
+            since,
+            true,
+            super::is_internal_coordinator_wake_text,
+        )
+        .users
+    })
 }
 
 /// Whether the newest turn invoked `start-thread`.
@@ -1393,8 +1425,8 @@ pub fn coordinator_drift_delivery(
             // (1) internal wakes (thread reports/notes/pipeline/peer messages) must reply only `ok`
             //     in chat (routing any user-facing result to Inbox);
             // (2) start-thread turns keep chat to 1 short line (putting catches in Inbox > Pings);
-            // (3) direct answers longer than a quick 1-2 line lookup belong in Inbox via
-            //     `ghostex coordinator answer` or a Live page.
+            // (3) an answer is up to four short lines, with a Live page for the rest (Q4006,
+            //     2026-12-30).
             if is_v2 {
                 let server_id = session
                     .get("serverId")
@@ -1403,7 +1435,7 @@ pub fn coordinator_drift_delivery(
                 let repo = crate::domain::DomainRepository::new(db, server_id);
                 let checks = super::control::checks(paths, &repo, &key.0, &key.1);
                 if checks.reply_length_check {
-                    let internal_wake = turn_prompt_is_internal_wake(&messages);
+                    let internal_wake = turn_was_an_internal_wake(&messages, session);
                     if internal_wake && !super::is_quiet_ack_text(&reply) {
                         notes.push(
                             "Reminder: your last turn replied in chat to an internal wake/report instead of replying `ok`. Never narrate merges, releases, or thread updates in chat; put user-facing results into Inbox (`item done`, `ghostex coordinator answer`, `item ask`, or `ghostex show`) and reply only `ok`.".to_string(),
@@ -1423,7 +1455,7 @@ pub fn coordinator_drift_delivery(
                             );
                         } else {
                             notes.push(
-                                "Reminder: put each answer in one place only (never repeat the same text in chat and an Inbox card). Keep quick direct Q&A in chat, or put opinions (\"what do you think?\") and longer answers or steps in Inbox with `ghostex coordinator answer \"<subject>: <short answer>\" --detail \"<markdown>\"` (one topic per card, naming the subject in the title) and only a 1-line pointer in chat.".to_string(),
+                                "Reminder: answer the user in at most four short lines, the answer and its reason. Put the rest, and any pictures, on a Live page and say in the answer that it is coming. Never repeat the same text in chat and an Inbox card.".to_string(),
                             );
                         }
                     }
@@ -1551,4 +1583,43 @@ pub fn coordinator_drift_delivery(
         record,
         changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_that_joins_the_users_turn_does_not_make_it_a_wake() {
+        let wake = |entries: &[(&str, &str)]| {
+            let rows: Vec<SessionChatMessage> = entries
+                .iter()
+                .enumerate()
+                .map(|(at, (role, text))| {
+                    serde_json::from_value(json!({
+                        "id": format!("row{at}"), "role": role, "source": "transcript",
+                        "timestamp": at as i64 * 1_000, "byteOffset": at * 100,
+                        "blocks": [{"type": "text", "text": text}],
+                    }))
+                    .expect("row")
+                })
+                .collect();
+            turn_was_an_internal_wake(&rows, &Value::Null)
+        };
+        let asked = ("user", "How far is the lake page?");
+        let answer = ("assistant", "The lake page is half done.");
+        let report = ("user", "Ghostex thread report: finished its turn.");
+        assert!(!wake(&[asked, answer]));
+        assert!(!wake(&[asked, report, answer]), "the user's own answer");
+        assert!(wake(&[asked, answer, report, answer]));
+
+        // Sent back to answer, its words are for the user.
+        let note = super::super::stop_guard::still_waits_note(asked.1);
+        assert!(!wake(&[
+            asked,
+            ("assistant", "ok"),
+            ("user", &note),
+            answer
+        ]));
+    }
 }

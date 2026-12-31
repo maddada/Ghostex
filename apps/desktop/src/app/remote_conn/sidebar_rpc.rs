@@ -29,6 +29,10 @@ use crate::prelude::*;
 pub(crate) const GPUI_REMOTE_GXSERVER_REQUEST_FAILED: &str = "Remote gxserver request failed.";
 pub(crate) const GPUI_REMOTE_HOOKS_UPDATE_REQUIRED: &str = "Remote Ghostex needs an update.";
 pub(crate) const GPUI_REMOTE_HOOKS_TIMED_OUT: &str = "The remote computer did not answer in time.";
+/// Returned by `start_gpui_remote_sidebar_rpc` when an older remote gxserver does not expose
+/// `/api/closeSessions` (HTTP 404/426), so batch close falls back ONLY for older daemons and never
+/// bypasses refusals or transport/timeout errors.
+pub(crate) const GPUI_REMOTE_CLOSE_SESSIONS_UNSUPPORTED: &str = "closeSessionsUnsupported";
 
 /// What a waited caller's failure toast says: the machine's own reason when it rejected the
 /// request, else the caller's `fallback`, which names what did not happen.
@@ -63,6 +67,7 @@ fn goes_over_a_link(path: &str) -> bool {
             | "/api/sleepSession"
             | "/api/wakeSession"
             | "/api/killSession"
+            | "/api/closeSessions"
             | "/api/sendSessionMessage"
             | "/api/queueSessionChatPrompt"
     )
@@ -154,6 +159,10 @@ impl GhostexGpuiApp {
                         ) && matches!(status_code, 404 | 426)
                         {
                             return Err(GPUI_REMOTE_HOOKS_UPDATE_REQUIRED.to_string());
+                        }
+                        if path.as_str() == "/api/closeSessions" && matches!(status_code, 404 | 426)
+                        {
+                            return Err(GPUI_REMOTE_CLOSE_SESSIONS_UNSUPPORTED.to_string());
                         }
                         // It has no such session any more, so there is nothing left to close.
                         if path == "/api/killSession"

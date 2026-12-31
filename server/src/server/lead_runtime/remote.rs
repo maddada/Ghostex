@@ -633,7 +633,7 @@ async fn deliver_remote(
                 LeadReport::Quiet { since, .. } => {
                     entry.reported_quiet_since = Some(*since);
                 }
-                LeadReport::HeldFlush { .. } => {}
+                LeadReport::HeldFlush { .. } | LeadReport::Unread { .. } => {}
             });
         })
         .await;

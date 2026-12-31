@@ -134,7 +134,9 @@ impl Retained {
         Self {
             identity,
             core: {
-                let core = ChatCore::new();
+                let mut core = ChatCore::new();
+                // The where pill says when its card is looked at (native_chat/where_pill.rs).
+                core.state_mut().core.counts_on_look = true;
                 #[cfg(target_arch = "wasm32")]
                 let core = {
                     let mut core = core;

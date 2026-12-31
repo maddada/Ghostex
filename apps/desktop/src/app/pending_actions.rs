@@ -42,7 +42,7 @@ use crate::app::model::GpuiRemoteGxserverRequestTarget;
 use crate::app::native_chat::state::NativeChatView;
 use crate::app::native_sidebar::pending_actions::{PendingActionCommand, SidebarPendingActions};
 use crate::app::window::toast::{
-    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast,
+    GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel, GpuiChatUndoToast, UndoClock,
 };
 
 const MIB: i64 = 1024 * 1024;
@@ -525,6 +525,7 @@ pub(crate) fn undo_toast(
             chat: WeakEntity::new_invalid(),
             command,
             label: None,
+            clock: UndoClock::on_time(),
             run: Some(run),
         }))),
         loading: false,
@@ -532,6 +533,20 @@ pub(crate) fn undo_toast(
         duration_ms,
         epoch: 0,
     }
+}
+
+/// The time the Undo of what `page_id` sent has.
+pub(crate) fn undo_clock(page_id: &str, cx: &App) -> Option<UndoClock> {
+    let queue = cx.try_global::<PendingActions>()?;
+    let (action, waits) = (queue.queued.iter().rev())
+        .filter(|queued| {
+            page_id_of(&queued.action).is_some_and(|id| id.eq_ignore_ascii_case(page_id))
+        })
+        .find_map(|queued| Some((&queued.action, queued.action.waits.as_ref()?)))?;
+    let wait = pending_action_wait_ms(action.kind, crate::app::gx_chat::undo_wait_ms());
+    let left = (waits.until_ms - now_ms()).max(0) as u64;
+    let millis = std::time::Duration::from_millis;
+    Some(UndoClock::running(millis(wait), millis(left)))
 }
 
 /// Undo on what `page_id` sent (on `machine_id`, when that is known), from Catch up's own notice. `reopen`

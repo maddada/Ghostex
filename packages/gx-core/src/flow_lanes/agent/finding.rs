@@ -77,7 +77,7 @@ impl FlowFindAsk {
         let mut lanes: Vec<&FlowLane> = list
             .shown_lanes()
             .filter(|lane| within.is_none_or(|within| within.contains(&lane.id)))
-            .filter(|lane| !lane.made && lane.projects.len() == 1)
+            .filter(|lane| !lane.made && !lane.is_gbots() && lane.projects.len() == 1)
             .collect();
         lanes.sort_by_key(|lane| std::cmp::Reverse(lane.last_used_ms));
         lanes.truncate(PROJECTS);

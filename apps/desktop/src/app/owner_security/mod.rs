@@ -30,6 +30,7 @@ mod places;
 pub(crate) mod plain;
 pub(crate) mod re_added;
 pub(crate) mod server_link_back;
+mod skip_everywhere;
 pub(crate) mod ui;
 
 use std::{

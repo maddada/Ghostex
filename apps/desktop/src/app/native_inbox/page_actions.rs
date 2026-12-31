@@ -206,6 +206,7 @@ impl GhostexGpuiApp {
                     chat: gpui::WeakEntity::new_invalid(),
                     command: json!({ "putAnswerBack": page_id }),
                     label: None,
+                    clock: Default::default(),
                     run: Some(run),
                 }))),
                 loading: false,

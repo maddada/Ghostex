@@ -23,6 +23,9 @@ pub struct Queue {
 pub struct QueueCapabilities {
     pub supported: bool,
     pub can_queue: bool,
+    /// True when gxserver can queue a message directly as paused (Stash, Q3826), even while idle.
+    #[serde(default)]
+    pub can_stash: bool,
     pub can_edit: bool,
     pub can_remove: bool,
     pub can_reorder: bool,

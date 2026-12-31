@@ -189,6 +189,10 @@ pub struct ServerHealthResponse {
     /// Unix only: the daemon's open-file soft limit and how many descriptors it holds now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_files: Option<OpenFilesReport>,
+    /// Set while no thread is free for blocking work, so chats can't be read or sent: for how many
+    /// milliseconds (`server/stall_watch.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocking_pool_full_ms: Option<u64>,
 }
 
 /// CDXC:ServerDaemon 2026-11-05 WHY:
@@ -753,6 +757,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/reloadSessionAgent"
         | "/api/startSessionProvider"
         | "/api/killSession"
+        | "/api/closeSessions"
         | "/api/readResourceSessionOwners"
         | "/api/listSessions"
         | crate::connected_computers::probe::ENDPOINT
@@ -808,6 +813,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setAutomaticCompaction"
         // CDXC:SessionChat 2026-11-14 WHY: remote-allowed like reloadSessionAgent: the Mode menu's "Restart in Bypass when idle" restarts the agent on the machine that runs it; it carries only ids, the mode and on or off (session_chat_mode_restart.rs).
         | "/api/restartSessionInMode"
+        // CDXC:Permissions 2026-12-30 WHY: remote-allowed like restartSessionInMode: "Stop asking in this chat" on an approval card changes the chat on the computer that runs it. Its handler takes it only from the user's own devices, never from an agent or another computer (stop_asking/endpoint.rs).
+        | "/api/stopAskingInChat"
         // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
         | "/api/reloadSessionConnectors"
         | "/api/readSessionChatSkills"

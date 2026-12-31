@@ -165,6 +165,174 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
             }
         };
     }
+    if endpoint_path == "/api/closeSessions" {
+        let Some(raw_sessions) = params.get("sessions").and_then(Value::as_array) else {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError::bad_request("closeSessions requires a sessions array."),
+            );
+        };
+        if raw_sessions.len() > 500 {
+            return domain_error_response(
+                endpoint_path,
+                request_id,
+                DomainStateError::bad_request("closeSessions accepts at most 500 sessions."),
+            );
+        }
+        let mut roots: Vec<(String, String)> = Vec::with_capacity(raw_sessions.len());
+        for entry in raw_sessions {
+            let Some(obj) = entry.as_object() else {
+                return domain_error_response(
+                    endpoint_path,
+                    request_id,
+                    DomainStateError::bad_request("Each closeSessions entry must be an object."),
+                );
+            };
+            let lifecycle = match crate::zmx::read_lifecycle_params(obj) {
+                Ok(lifecycle) => lifecycle,
+                Err(error) => return domain_error_response(endpoint_path, request_id, error),
+            };
+            let key = (lifecycle.project_id, lifecycle.session_id);
+            if !roots.contains(&key) {
+                roots.push(key);
+            }
+        }
+        let respect_claude_cloud = params
+            .get("respectClaudeCloudSleep")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        return match super::coordinator_close::execute_atomic_close(
+            state,
+            &db,
+            &repository,
+            &endpoint_path,
+            &params,
+            &roots,
+            None,
+            respect_claude_cloud,
+        ) {
+            Ok(outcome) => {
+                let closed_sessions: Vec<Value> = outcome
+                    .closed_sessions
+                    .iter()
+                    .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                    .collect();
+                let kept_open_sessions: Vec<Value> = outcome
+                    .kept_open_sessions
+                    .iter()
+                    .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                    .collect();
+                let failed_sessions: Vec<Value> = outcome
+                    .failed_sessions
+                    .iter()
+                    .map(|((pid, sid), error)| {
+                        json!({ "projectId": pid, "sessionId": sid, "error": error })
+                    })
+                    .collect();
+                routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(
+                        request_id,
+                        json!({
+                            "closedCount": closed_sessions.len(),
+                            "closedSessions": closed_sessions,
+                            "closedThreads": outcome.closed_threads,
+                            "keptOpenSessions": kept_open_sessions,
+                            "failedSessions": failed_sessions,
+                        }),
+                    ),
+                )
+            }
+            Err(error) => zmx_error_response(endpoint_path, request_id, error),
+        };
+    }
+    if is_close_request(&endpoint_path, &params) {
+        let lifecycle = match crate::zmx::read_lifecycle_params(&params) {
+            Ok(lifecycle) => lifecycle,
+            Err(error) => return domain_error_response(endpoint_path, request_id, error),
+        };
+        let root = (lifecycle.project_id.clone(), lifecycle.session_id.clone());
+        let respect_claude_cloud = endpoint_path == "/api/transitionSession";
+        return match super::coordinator_close::execute_atomic_close(
+            state,
+            &db,
+            &repository,
+            &endpoint_path,
+            &params,
+            std::slice::from_ref(&root),
+            Some(&root),
+            respect_claude_cloud,
+        ) {
+            Ok(outcome) => {
+                let Some(session) = outcome.primary_session else {
+                    return domain_error_response(
+                        endpoint_path,
+                        request_id,
+                        DomainStateError::not_found(format!(
+                            "Session {}/{} does not exist.",
+                            root.0, root.1
+                        )),
+                    );
+                };
+                let kill_value = outcome
+                    .primary_kill
+                    .as_ref()
+                    .map(crate::zmx::kill_to_value)
+                    .unwrap_or(Value::Null);
+                let mut body = if endpoint_path == "/api/transitionSession" {
+                    json!({
+                        "action": "close",
+                        "keptAsleep": outcome.primary_kept_asleep,
+                        "session": session,
+                        "transition": {
+                            "kill": kill_value,
+                            "session": session,
+                        },
+                    })
+                } else {
+                    json!({
+                        "kill": kill_value,
+                        "session": session,
+                    })
+                };
+                if outcome.closed_threads > 0 {
+                    body["closedThreads"] = json!(outcome.closed_threads);
+                }
+                body["closedSessions"] = json!(outcome
+                    .closed_sessions
+                    .iter()
+                    .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                    .collect::<Vec<_>>());
+                if !outcome.kept_open_sessions.is_empty() {
+                    body["keptOpenSessions"] = json!(outcome
+                        .kept_open_sessions
+                        .iter()
+                        .map(|(pid, sid)| json!({ "projectId": pid, "sessionId": sid }))
+                        .collect::<Vec<_>>());
+                }
+                if !outcome.failed_sessions.is_empty() {
+                    body["failedSessions"] = json!(outcome
+                        .failed_sessions
+                        .iter()
+                        .map(|((pid, sid), error)| {
+                            json!({ "projectId": pid, "sessionId": sid, "error": error })
+                        })
+                        .collect::<Vec<_>>());
+                }
+                routed_json(
+                    Some(endpoint_path),
+                    StatusCode::OK,
+                    rpc_success(request_id, body),
+                )
+            }
+            Err(error) => {
+                log_close_request(state, &endpoint_path, &params, "failed");
+                zmx_error_response(endpoint_path, request_id, error)
+            }
+        };
+    }
     let agent_settings = match read_agent_settings(&db) {
         Ok(settings) => settings,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
@@ -198,23 +366,9 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                     schedule_first_user_input_draft(state.clone(), target);
                 }
             }
-            // One line per close, before the threads a coordinator's close takes with it
-            // (session_close_log.rs).
-            if is_close_request(&endpoint_path, &params) {
-                log_close_request(
-                    state,
-                    &endpoint_path,
-                    &params,
-                    output
-                        .result
-                        .pointer("/session/lifecycleState")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown"),
-                );
-            }
             if matches!(
                 endpoint_path.as_str(),
-                "/api/sleepSession" | "/api/killSession" | "/api/transitionSession"
+                "/api/sleepSession" | "/api/transitionSession"
             ) && output.result.get("declined").is_none()
                 && matches!(
                     output
@@ -271,77 +425,13 @@ pub(crate) fn dispatch_zmx_lifecycle_http_blocking(
                     }
                 }
             }
-            if matches!(
-                endpoint_path.as_str(),
-                "/api/killSession" | "/api/transitionSession"
-            ) && output
-                .result
-                .pointer("/session/lifecycleState")
-                .and_then(Value::as_str)
-                == Some("stopped")
-            {
-                if let Ok(lifecycle) = crate::zmx::read_lifecycle_params(&params) {
-                    let close_actor =
-                        crate::session_chat_queue_undelivered::CloseActor::from_params(&params);
-                    crate::session_chat_send_wake::retire_held_messages_of_closed_session_with_actor(
-                        state,
-                        &lifecycle.project_id,
-                        &lifecycle.session_id,
-                        Some(&close_actor),
-                    );
-                    let (settled_senders, remote_notices) =
-                        crate::session_chat_send::settle_held_for_closed_session_with_actor(
-                            &db,
-                            state.metadata.server_id.as_str(),
-                            &lifecycle.project_id,
-                            &lifecycle.session_id,
-                            &close_actor,
-                        );
-                    for (sender_project, sender_session) in settled_senders {
-                        super::coordinator_runtime::republish_session_chat(
-                            state,
-                            &sender_project,
-                            &sender_session,
-                        );
-                    }
-                    for notice in remote_notices {
-                        if let Some(computer) = crate::connected_computers::find(&notice.server_id)
-                        {
-                            let _ = super::coordinator_remote_runtime::remote_rpc(
-                                &computer,
-                                "/api/sendSessionChatMessage",
-                                json!({
-                                    "projectId": notice.sender.0,
-                                    "sessionId": notice.sender.1,
-                                    "text": notice.notice,
-                                    "withNext": true,
-                                }),
-                            );
-                        }
-                    }
-                    let closed_threads = super::coordinator_close::close_threads_with_coordinator(
-                        state,
-                        &db,
-                        &repository,
-                        &(lifecycle.project_id.clone(), lifecycle.session_id.clone()),
-                    );
-                    if closed_threads > 0 {
-                        output.result["closedThreads"] = json!(closed_threads);
-                    }
-                }
-            }
             routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
                 rpc_success(request_id, output.result),
             )
         }
-        Err(error) => {
-            if is_close_request(&endpoint_path, &params) {
-                log_close_request(state, &endpoint_path, &params, "failed");
-            }
-            zmx_error_response(endpoint_path, request_id, error)
-        }
+        Err(error) => zmx_error_response(endpoint_path, request_id, error),
     }
 }
 

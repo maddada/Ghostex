@@ -13,7 +13,9 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use ghostex_gx_chat_core::extras::{inbox_hold, owner_asks, work_cards::dock_more_label};
+use ghostex_gx_chat_core::extras::{
+    inbox_dismiss_all::merge_action, inbox_hold, owner_asks, work_cards::dock_more_label,
+};
 
 use gpui::SharedString;
 
@@ -259,6 +261,10 @@ impl DockLists {
             } else {
                 pings_head = Value::Null;
             }
+        }
+        // Merge everything takes and counts only the pings drawn here, also while newer ones wait.
+        if pings_head.is_object() {
+            pings_head["mergeAll"] = merge_action(pings.iter().map(|(_, row)| *row));
         }
         let more_label = dock_more_label(pings.iter().skip(dock_limit(dock)).map(|(_, row)| *row));
         Self {

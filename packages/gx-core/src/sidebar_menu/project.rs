@@ -13,7 +13,7 @@ use super::header::ProjectHeaderRows;
 use super::host::MenuOpenTarget;
 use super::item::MenuItem;
 use super::layout::{assemble_project_menu, entry_row, ProjectMenuSpot};
-use super::membership::project_membership_menu;
+use super::membership::{gbot_space_menu, project_membership_menu};
 
 /// Everything the project menu reads besides the group.
 pub struct ProjectMenuInput<'a> {
@@ -154,6 +154,14 @@ pub fn project_menu(input: &ProjectMenuInput<'_>) -> Vec<MenuItem> {
             MenuCommand::host(serde_json::json!({ "type": "openNoProjectSettings" })),
         ));
         return menu;
+    }
+    // Where a GBot is in the sidebar. The rest of its menu is its own (the desktop's gbots_rows.rs).
+    if project.gbot.is_some() {
+        let spaces = gbot_space_menu(input.spaces, group_id, &project.project_id);
+        let hide = MenuCommand::project_membership(group_id, "hide", None);
+        return (spaces.filter(|_| input.collection_id.is_none()).into_iter())
+            .chain([entry_row("hide", input.hidden_group, hide)])
+            .collect();
     }
     if project.worktree.is_some() {
         // A worktree's own short menu (unchanged by Q4313): the header buttons, then its rows.

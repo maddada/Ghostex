@@ -18,6 +18,7 @@ use serde_json::{json, Map, Value};
 
 use super::records::SessionKey;
 use super::state::{asked_card_text, TurnAfterCard};
+use crate::agents::session_chat_prompt_setting;
 use crate::connectors::{
     connector_card_label_of, connector_card_labels, connector_card_outcome, ConnectorCardAnswer,
 };
@@ -103,6 +104,38 @@ pub(super) fn short_hash(text: &str) -> String {
         .chars()
         .take(16)
         .collect()
+}
+
+/// [`relay_card`] as a chat draws it: an approval also says which level asked, for its reason line
+/// and "Stop asking in that chat" (stop_asking/). Reads this computer's settings. BLOCKING.
+pub fn relay_card_to_show(session: &Value) -> Option<Value> {
+    let card = relay_card(session)?;
+    // A test's sessions belong to no home folder: this would read the real one.
+    if cfg!(test) {
+        return Some(card);
+    }
+    Some(with_why(
+        &crate::paths::get_gxserver_paths(None),
+        session,
+        card,
+    ))
+}
+
+/// The `card` of `session` with that reason. BLOCKING.
+pub(super) fn with_why(
+    paths: &crate::paths::GxserverPaths,
+    session: &Value,
+    mut card: Value,
+) -> Value {
+    let why = card["prompt"].is_object().then(|| {
+        let stored = session_chat_prompt_setting(session)?;
+        let prompt = parse_stored_session_chat_prompt(&stored)?;
+        crate::stop_asking::why_of(paths, session, &prompt)
+    });
+    if let Some(why) = why.flatten() {
+        card["prompt"]["why"] = json!(why);
+    }
+    card
 }
 
 /// The card a waiting thread relays: a Connectors card, a hook approval (with the permission
@@ -200,10 +233,14 @@ pub fn relay_card(session: &Value) -> Option<Value> {
     // notice alone, as the thread's own card draws it.
     let screen_wait = matches!(kind, "account" | "signIn" | "dialog" | "screen");
     if kind != "trust" && !terminal_only_omp && !screen_wait {
-        if let Some(prompt) = stored_text
+        if let Some(mut prompt) = stored_text
             .as_deref()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
         {
+            // Never the stored copy's own: `relay_card_to_show` works it out.
+            if let Some(prompt) = prompt.as_object_mut() {
+                prompt.remove("why");
+            }
             card["prompt"] = prompt;
         }
     }
@@ -1369,6 +1406,26 @@ pub(crate) fn settle_answer(
 }
 
 fn record_applied(state: &crate::server::AppState, answer: &RelayedAnswer) {
+    // The coordinator's chat keeps a card for it. Without it the answer still went through.
+    if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+        let (project_id, session_id) = &answer.coordinator;
+        let noted = crate::inbox_deliveries::note_approval(
+            &db,
+            (project_id, session_id),
+            &super::WorkThread {
+                server_id: answer.server_id.clone().unwrap_or_default(),
+                project_id: answer.thread.0.clone(),
+                session_id: answer.thread.1.clone(),
+            },
+            &answer.key,
+            &answer.question,
+            &answer.label,
+            now_ms(),
+        );
+        if noted.is_ok() {
+            crate::server::republish_session_chat(state, project_id, session_id);
+        }
+    }
     // A thread on another computer: that computer wrote its audit line when it applied the answer.
     if answer.server_id.is_some() {
         return;
@@ -1504,6 +1561,31 @@ mod tests {
                 "agentActivity": { "sessionChatPrompt": prompt.to_string() }
             }
         })
+    }
+
+    #[test]
+    fn a_shown_approval_says_which_level_asked_and_never_trusts_the_stored_reason() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+        let mut session = session_with_prompt(&json!({
+            "kind": "approval", "tool": "Bash", "summary": "git push", "toolUseId": "t1",
+            "why": { "level": "auto", "from": "chat", "canStop": true, "counts": "now", "deletesChecked": true },
+        }));
+        session["agentId"] = json!("claude");
+        let runtime = session["runtimeSettings"].as_object_mut().unwrap();
+        runtime.insert("nonCliMode".into(), json!(true));
+        runtime.insert("acpFamily".into(), json!("claude"));
+        runtime.insert("acpApprovalLevel".into(), json!("full-access"));
+        let plain = relay_card(&session).expect("an approval relays");
+        assert!(plain["prompt"]["why"].is_null());
+        // On Skip permissions there is nothing left to switch, whatever the stored card claims.
+        let shown = with_why(&paths, &session, plain.clone());
+        assert_eq!(shown["prompt"]["why"]["from"], "earlier");
+        assert_eq!(shown["prompt"]["why"]["canStop"], false);
+        session["runtimeSettings"]["acpApprovalLevel"] = json!("ask");
+        let shown = with_why(&paths, &session, plain);
+        assert_eq!(shown["prompt"]["why"]["level"], "ask");
+        assert_eq!(shown["prompt"]["why"]["canStop"], true);
     }
 
     fn row(session: &str, relay: Option<Value>) -> Value {

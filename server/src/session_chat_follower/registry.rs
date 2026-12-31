@@ -18,18 +18,28 @@ pub(crate) struct CachedLiveSession {
     write_gen: u64,
     session: Option<Value>,
     prompt: Option<crate::session_chat::SessionChatInteractivePrompt>,
+    /// When a waiting approval's reason was worked out ([`Self::holds`]).
+    reason_read_at: Option<std::time::Instant>,
     agent_session_id: Option<String>,
     agent_session_path: Option<String>,
     native: bool,
 }
 
+const REASON_READ_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl CachedLiveSession {
-    fn from_session(write_gen: u64, session: Option<Value>) -> Self {
+    fn from_session(
+        paths: &crate::paths::GxserverPaths,
+        write_gen: u64,
+        session: Option<Value>,
+    ) -> Self {
         let prompt = session
             .as_ref()
             .and_then(crate::agents::session_chat_prompt_setting)
             .as_deref()
-            .and_then(crate::session_chat::parse_stored_session_chat_prompt);
+            .and_then(crate::session_chat::parse_stored_session_chat_prompt)
+            .zip(session.as_ref())
+            .map(|(prompt, session)| crate::stop_asking::with_why(paths, session, prompt));
         let agent_session_id = session
             .as_ref()
             .and_then(|session| read_runtime_text(session, "agentSessionId"));
@@ -37,14 +47,31 @@ impl CachedLiveSession {
             .as_ref()
             .and_then(|session| read_runtime_text(session, "agentSessionPath"));
         let native = session.as_ref().is_some_and(crate::acp::session_is_acp);
+        let reason_read_at = (native
+            && matches!(
+                prompt,
+                Some(crate::session_chat::SessionChatInteractivePrompt::Approval { .. })
+            ))
+        .then(std::time::Instant::now);
         Self {
             write_gen,
             session,
             prompt,
+            reason_read_at,
             agent_session_id,
             agent_session_path,
             native,
         }
+    }
+
+    /// Whether this still is the row at `write_gen`. While an approval waits it is read again every
+    /// few seconds: its reason line also follows Settings and the agent's host, which write no row
+    /// (stop_asking/why.rs).
+    fn holds(&self, write_gen: u64) -> bool {
+        self.write_gen == write_gen
+            && self
+                .reason_read_at
+                .is_none_or(|at| at.elapsed() < REASON_READ_EVERY)
     }
 
     fn to_live_state(&self) -> crate::session_chat::SessionChatLiveState {
@@ -104,9 +131,7 @@ pub(crate) fn try_read_cached_live_state(
     }
     let current_gen = crate::domain::sessions_write_generation();
     let guard = cache.lock().ok()?;
-    let cached = guard
-        .as_ref()
-        .filter(|entry| entry.write_gen == current_gen)?;
+    let cached = guard.as_ref().filter(|entry| entry.holds(current_gen))?;
     Some(cached.to_live_state())
 }
 
@@ -279,9 +304,25 @@ pub(crate) fn sync_session_chat_follower_for_session(
     let Some(entry) = followers.get_mut(&key) else {
         return; // Nobody subscribed — nothing to follow.
     };
-    if !entry.wanted() || !is_session_chat_followable_session(session) {
+    if !entry.wanted() {
+        entry.abort_tasks();
+        return;
+    }
+    if !is_session_chat_followable_session(session) {
         if let Some(task) = entry.task.take() {
             task.abort();
+        }
+        // If a subscribed session transitioned `running -> sleeping` before its live follower
+        // emitted `seq == 1`, establish a sleeping generation right away so subsequent state
+        // frames are not dropped waiting for a resubscribe.
+        let needs_sleeping_snapshot = entry.stream.current().1 == 0
+            && entry
+                .snapshot_task
+                .as_ref()
+                .is_none_or(|task| task.is_finished());
+        drop(followers);
+        if needs_sleeping_snapshot {
+            spawn_sleeping_session_chat_snapshot(state, &project_id, &session_id);
         }
         return;
     }
@@ -312,9 +353,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    if let Some(task) = entry.task.take() {
-        task.abort();
-    }
+    entry.abort_tasks();
     entry.fingerprint = fingerprint;
     // Authoritative snapshot/replaced frames re-read the CURRENT stored
     // interactive prompt so a card pending across subscribe/rotation is
@@ -339,8 +378,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
             let read_gen = crate::domain::sessions_write_generation();
             if active_before == 0 {
                 if let Ok(guard) = cache_for_reader.lock() {
-                    if let Some(cached) = guard.as_ref().filter(|entry| entry.write_gen == read_gen)
-                    {
+                    if let Some(cached) = guard.as_ref().filter(|entry| entry.holds(read_gen)) {
                         return cached.to_live_state();
                     }
                 }
@@ -351,7 +389,7 @@ pub(crate) fn sync_session_chat_follower_for_session(
             });
             match fetched {
                 Some(session) => {
-                    let entry = CachedLiveSession::from_session(read_gen, session);
+                    let entry = CachedLiveSession::from_session(&paths, read_gen, session);
                     let live = entry.to_live_state();
                     if active_before == 0
                         && crate::domain::sessions_active_writers() == 0
@@ -825,15 +863,14 @@ pub(crate) fn sync_session_chat_followers_for_all_sessions(state: &AppState, rea
             }
         }
     }
-    // Subscribed sessions that vanished: stop their tasks. The refcounted
-    // entry itself lives until the subscribers unsubscribe or disconnect.
+    // Subscribed sessions that vanished: stop their tasks and reset their stream so stale frames
+    // cannot be resumed. The refcounted entry itself lives until subscribers leave.
     if let Ok(mut followers) = state.session_chat_followers.lock() {
         for key in subscribed_keys {
             if !seen_keys.contains(&key) {
                 if let Some(entry) = followers.get_mut(&key) {
-                    if let Some(task) = entry.task.take() {
-                        task.abort();
-                    }
+                    entry.abort_tasks();
+                    entry.stream.reset();
                 }
             }
         }
@@ -848,9 +885,8 @@ pub(crate) fn stop_session_chat_follower(
 ) {
     if let Ok(mut followers) = state.session_chat_followers.lock() {
         if let Some(entry) = followers.get_mut(&session_observer_key(project_id, session_id)) {
-            if let Some(task) = entry.task.take() {
-                task.abort();
-            }
+            entry.abort_tasks();
+            entry.stream.reset();
         }
     }
     // A killed/slept session's statusline is gone; a stale detection must not
@@ -861,9 +897,7 @@ pub(crate) fn stop_session_chat_follower(
 pub(crate) fn stop_all_session_chat_followers(state: &AppState) {
     if let Ok(mut followers) = state.session_chat_followers.lock() {
         for (_, mut entry) in followers.drain() {
-            if let Some(task) = entry.task.take() {
-                task.abort();
-            }
+            entry.abort_tasks();
         }
     }
     if let Ok(mut cache) = state.session_chat_option_cache.lock() {
@@ -872,8 +906,9 @@ pub(crate) fn stop_all_session_chat_followers(state: &AppState) {
 }
 
 /// Asks a live follower to answer its subscribers with a fresh authoritative
-/// snapshot (new generation), exactly as a new subscriber would. No-op when
-/// nobody is following the session.
+/// snapshot (new generation), exactly as a new subscriber would. For a subscribed sleeping session
+/// with no running follower, spawns a fresh one-shot sleeping snapshot. No-op when nobody is
+/// subscribed.
 ///
 /// CDXC:SessionChat 2026-09-02: the rewind driver calls this after
 /// recording a pending rewind, so every open chat view drops the rewound rows
@@ -883,13 +918,21 @@ pub(crate) fn request_session_chat_resnapshot(
     project_id: &str,
     session_id: &str,
 ) {
-    let Ok(followers) = state.session_chat_followers.lock() else {
-        return;
-    };
-    if let Some(entry) = followers.get(&session_observer_key(project_id, session_id)) {
+    let sleeping_wanted = {
+        let Ok(followers) = state.session_chat_followers.lock() else {
+            return;
+        };
+        let Some(entry) = followers.get(&session_observer_key(project_id, session_id)) else {
+            return;
+        };
         if entry.task.as_ref().is_some_and(|task| !task.is_finished()) {
             entry.resnapshot.notify_one();
+            return;
         }
+        entry.wanted()
+    };
+    if sleeping_wanted {
+        spawn_sleeping_session_chat_snapshot(state, project_id, session_id);
     }
 }
 
@@ -911,6 +954,7 @@ pub(crate) fn subscribe_session_chat_follower(
                 fingerprint: String::new(),
                 limit,
                 task: None,
+                snapshot_task: None,
                 stream: Arc::new(crate::session_chat::SessionChatStream::new()),
                 resnapshot: Arc::new(tokio::sync::Notify::new()),
                 heartbeat: Arc::new(crate::session_chat::SessionChatFollowerHeartbeat::new()),
@@ -947,7 +991,11 @@ pub(crate) fn subscribe_session_chat_follower(
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     if let Ok(Some(session)) = repository.get_session(project_id, session_id) {
-        sync_session_chat_follower_for_session(state, &session, "session-chat-subscribe");
+        if is_session_chat_followable_session(&session) {
+            sync_session_chat_follower_for_session(state, &session, "session-chat-subscribe");
+        } else {
+            spawn_sleeping_session_chat_snapshot(state, project_id, session_id);
+        }
     }
 }
 
@@ -968,9 +1016,7 @@ pub(crate) fn unsubscribe_session_chat_follower(
         // Lingers so a client that comes back soon resumes instead of taking a new snapshot
         // (CDXC:SessionChat 2026-11-12 in session_chat_stream.rs); `end_lingering_follower` stops it.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            if let Some(task) = entry.task.take() {
-                task.abort();
-            }
+            entry.abort_tasks();
             followers.remove(&key);
             return;
         };
@@ -1002,16 +1048,15 @@ fn end_lingering_follower(
     if entry.wanted() {
         return;
     }
-    if let Some(task) = entry.task.take() {
-        task.abort();
-    }
+    entry.abort_tasks();
     followers.remove(key);
 }
 
 /// A subscribe that brings a position of the follower's current generation: the frames it missed
-/// go to this socket alone, with no new snapshot for the session's other clients. False when the
-/// follower is not running, would have to widen its window, or cannot bridge the position; the
-/// caller then subscribes as before.
+/// go to this socket alone, with no new snapshot for the session's other clients. Works for both
+/// running followers and sleeping/stopped entries whose stream holds an active generation
+/// (`epoch != 0`). False when no active stream exists, the window would have to widen, or the
+/// buffer cannot bridge the position; the caller then subscribes as before.
 pub(crate) fn resume_session_chat_follower(
     state: &AppState,
     project_id: &str,
@@ -1030,7 +1075,9 @@ pub(crate) fn resume_session_chat_follower(
         return false;
     };
     let task_alive = entry.task.as_ref().is_some_and(|task| !task.is_finished());
-    if !task_alive || limit > entry.limit {
+    let (epoch, seq) = entry.stream.current();
+    let stream_active = epoch != 0 && seq > 0;
+    if (!task_alive && !stream_active) || limit > entry.limit {
         return false;
     }
     let delivered = match position {

@@ -130,12 +130,17 @@ pub(crate) async fn submit_http(
     }
 }
 
-/// The page took answers from a client: none of its waiting copies goes out after them, not even
-/// when the reader takes the answers back meanwhile (take_back.rs).
+/// The page took answers from a client, or explicitly refused them (422): none of its waiting
+/// copies goes out after them, not even when the reader takes the answers back (take_back.rs) or
+/// discards unsent change words meanwhile (issue #3505).
 pub(crate) fn note_answered(path: &str, status: StatusCode) {
     let id = (path.strip_prefix(VISUAL_PAGE_ROUTE_PREFIX))
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX));
-    if let Some(id) = id.filter(|_| status.is_success() || status == StatusCode::CONFLICT) {
+    if let Some(id) = id.filter(|_| {
+        status.is_success()
+            || status == StatusCode::CONFLICT
+            || status == StatusCode::UNPROCESSABLE_ENTITY
+    }) {
         pages::landed(id, "answers");
     }
 }

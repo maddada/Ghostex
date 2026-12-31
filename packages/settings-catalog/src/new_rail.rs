@@ -23,7 +23,7 @@ pub fn apply(settings: &mut Map<String, Value>) {
         "sidebarRailPins": [
             "allPanes", "search", "remote",
             "flow", "mediaGen", "docs", "usage", "heyGhostex",
-            "gbots", "remoteScreen", "hermes", "autopilot", "claude", "grok", "codexWeb",
+            "remoteScreen", "hermes", "autopilot", "claude", "grok", "codexWeb",
             "hermesWeb", "freefall", "settings",
         ],
         "sidebarRailKept": ["allPanes", "search", "remote", "settings"],

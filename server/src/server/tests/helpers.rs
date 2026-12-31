@@ -106,6 +106,7 @@ fn test_app_state_on_with_push(
     let live_activity = closed_live_activity(&paths, &metadata.server_id);
     let sharing_root = paths.root_dir.clone();
     Arc::new(AppState {
+        coordinator_places: Default::default(),
         accounts: Arc::new(crate::accounts::runtime::AccountRuntime::default()),
         auth_token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
         device_api_tokens: crate::auth::DeviceApiTokens::default(),
@@ -235,6 +236,7 @@ pub(super) fn test_health(build_identity: &str) -> ServerHealthResponse {
         tools: vec![],
         launch_context: None,
         open_files: None,
+        blocking_pool_full_ms: None,
     }
 }
 

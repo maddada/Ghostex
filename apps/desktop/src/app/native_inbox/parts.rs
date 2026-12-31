@@ -45,7 +45,7 @@ pub(super) fn icon_at(path: &'static str, size: f32, color: Rgba) -> Svg {
 /// SEE-ALSO: `dock_header_clear_button` in native_chat/inbox_pings.rs.
 pub(super) fn clear_button(id: impl Into<ElementId>, p: &ModalPalette) -> Stateful<Div> {
     icon_box(id, "titlebar/checks.svg", "Clear all", p).tooltip(|window, cx| {
-        let hint = InboxSweep::ClearFinished.hint();
+        let hint = InboxSweep::ClearFinished.hint(0);
         compact_card_tooltip(format!("Clear all\n{hint}"), 280.0, window, cx)
     })
 }

@@ -21,7 +21,7 @@ mod draft_arrivals;
 mod drop_landing;
 pub mod extension_panel;
 pub(crate) mod folder_problem;
-mod gbots;
+pub(crate) mod gbots;
 mod groups;
 #[cfg(test)]
 mod hide_empty_tests;
@@ -63,6 +63,7 @@ mod space_project_icon;
 #[cfg(test)]
 mod space_project_icon_tests;
 mod space_sleep;
+mod space_start;
 mod space_switch;
 pub(crate) mod spaces;
 pub(crate) mod status_tags;
@@ -163,6 +164,10 @@ pub use slot_hotkey::{project_slot_plan, ProjectSlotPlan};
 pub use space_groups::{SpaceGroups, SpacePlace};
 pub use space_landing::space_landing_project_ids;
 pub use space_sleep::{plan_space_sleep, SpaceSleepPlan, SpaceSleepPlans, SpaceSleepScope};
+pub use space_start::{
+    has_any_space, next_space_look, space_start_rows, space_suggestion_step, SpaceStartRow,
+    SPACE_SUGGESTION_STEPS,
+};
 pub use space_switch::{
     plan_space_switch_restore, plan_workspace_switch_restore, SpaceSwitchFocus,
 };

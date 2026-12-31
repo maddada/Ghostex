@@ -5,9 +5,9 @@
 use std::time::Duration;
 
 use ghostex_gx_core::git_menu::{
-    GIT_HUB_DEFERRED_PROBE_DELAY_MS, GitPreferences, GitState, GitToastLevel, ProjectGitRead,
-    RemoteGitReadFailure, RemoteGitReadStep, git_state_from_read, plan_remote_git_read_failure,
-    remote_git_disconnected_toast, titlebar_menu,
+    GIT_HUB_DEFERRED_PROBE_DELAY_MS, GitDiffStatsRead, GitPreferences, GitState, GitToastLevel,
+    ProjectGitRead, RemoteGitReadFailure, RemoteGitReadStep, git_state_from_read,
+    plan_remote_git_read_failure, remote_git_disconnected_toast, titlebar_menu,
 };
 use serde_json::json;
 
@@ -40,6 +40,11 @@ pub(crate) struct GitReadOptions {
     /// shows a notice, the Git state just stays in its quiet "not connected" look and the read is
     /// tried again when the computer connects (`CDXC:Git 2026-11-09`).
     pub(crate) background: bool,
+    /// The poll's read of the active project: it brings the project header's numbers too, and asks
+    /// for them alone only when the answer has none (`git_header_from_full_read`).
+    pub(crate) header_too: bool,
+    /// The poll's read: where Git is slow it may get the last answer again.
+    pub(crate) paced: bool,
 }
 
 impl GhostexGpuiApp {
@@ -226,6 +231,30 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// The header's three dots opened with the Commit button among their rows, whose numbers the
+    /// poll doesn't read there (`git_poll_probe`). Quiet, like every read the user didn't ask for.
+    /// Only panes of the active project have that row (`island_acts_on_project`).
+    #[cfg_attr(ghostex_web, allow(dead_code))]
+    pub(crate) fn git_refresh_for_header_menu(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(active) = self.git_active_scoped_project_id() else {
+            return;
+        };
+        match self.git_scope_for_project(&active) {
+            Ok(scope) if !scope.is_remote() => self
+                .git_refresh_state(
+                    scope,
+                    GitReadOptions {
+                        defer_git_hub: true,
+                        force: true,
+                        ..GitReadOptions::default()
+                    },
+                    cx,
+                )
+                .detach(),
+            _ => self.git_refresh_scoped(&active, true, cx),
+        }
+    }
+
     pub(crate) fn git_scope_is_active(&self, scope: &GitScope) -> bool {
         self.git_active_scoped_project_id().as_deref() == Some(scope.scoped_id().as_str())
     }
@@ -285,8 +314,13 @@ impl GhostexGpuiApp {
             // attempt it ended on decides whether the failure is shown.
             let mut attempt = 0;
             let result = loop {
-                let result =
-                    calls::read_git_state(remote.clone(), project_id.clone(), git_hub).await;
+                let result = calls::read_git_state(
+                    remote.clone(),
+                    project_id.clone(),
+                    git_hub,
+                    options.paced,
+                )
+                .await;
                 let delay_ms = match &result {
                     Err(error) if is_remote => match plan_remote_git_read_failure(
                         attempt,
@@ -326,6 +360,14 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> GitState {
         let project_id = scope.project_id();
+        if options.header_too {
+            // A folder outside Git has no numbers to ask for again (`is_repo` false).
+            let stats = result.as_ref().ok().and_then(|read| match read.is_repo {
+                true => read.diff_stats.clone(),
+                false => Some(GitDiffStatsRead::default()),
+            });
+            self.git_header_from_full_read(scope, stats, options.paced, cx);
+        }
         let read = match result {
             Ok(read) => read,
             Err(error) if scope.is_remote() => {
