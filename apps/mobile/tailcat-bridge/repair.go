@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"time"
 
 	"tailscale.com/ipn/ipnstate"
@@ -220,6 +221,60 @@ func (f *forward) probe(run *checkRun, limit time.Duration) error {
 			return errNetworkChanged
 		case <-ctx.Done():
 			return fmt.Errorf("%w (%v)", errTunnelDead, elapsed(start))
+		}
+	}
+}
+
+// dial opens a connection to a port of the computer.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// A tunnel that answered within the last second is used without asking it again. When its relay link died just then, the connection waited 20 s and more, because nothing looked at the tunnel any more. So the tunnel is checked for a connection that stays unanswered as long as a check would, and once it answers the connection is asked for again: the first request repeats itself only after 1, 3 and 7 s.
+func (f *forward) dial(ctx context.Context, port uint16) (net.Conn, error) {
+	ctx, done := context.WithCancel(ctx)
+	defer done()
+	type answer struct {
+		conn net.Conn
+		err  error
+	}
+	answers := make(chan answer, 2)
+	ask := func() {
+		conn, err := f.client.DialTCPPort(ctx, port)
+		answers <- answer{conn, err}
+	}
+	go ask()
+	asked := 1
+	unanswered := time.NewTimer(quickCheckLimit(f.roundTrip()))
+	defer unanswered.Stop()
+	checked := make(chan error, 1)
+	for {
+		select {
+		case a := <-answers:
+			asked--
+			if asked > 0 {
+				if a.err != nil {
+					continue
+				}
+				go func() {
+					if late := <-answers; late.err == nil {
+						_ = late.conn.Close()
+					}
+				}()
+			}
+			return a.conn, a.err
+		case <-unanswered.C:
+			if !f.settled() {
+				continue
+			}
+			go func() {
+				f.forgetAnswer()
+				_, err := f.check(ctx, false, 1)
+				checked <- err
+			}()
+		case err := <-checked:
+			if err == nil {
+				asked++
+				go ask()
+			}
 		}
 	}
 }

@@ -26,10 +26,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/tailcat"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tsd"
 	"tailscale.com/types/key"
 )
 
@@ -91,7 +93,7 @@ var newTunnel = func(id, token string, k key.NodePrivate) tunnel {
 	// CDXC:RemotePairing 2026-09-15 WHY:
 	// The tailcat library must be newer than v0.5.0: gxserver installs the tailcat v0.6.0 helper, which serves addresses carrying a WireGuard pre-shared key, and an older client still passes the reachability ping but never completes the handshake, so every dial hangs and the phone reports "Reached the computer, but Ghostex there did not answer".
 	// SEE-ALSO: server/src/tailcat/install.rs (TAILCAT_MODULE) and the go.mod pin next to this file.
-	return clientTunnel{&tailcat.Client{
+	return clientTunnel{running: new(atomic.Pointer[tsd.System]), Client: &tailcat.Client{
 		Server: tailcat.Addr(withKnownRelay(token)),
 		Key:    k,
 		Logf:   forwardLogf(id),
@@ -1003,7 +1005,7 @@ func serveConn(f *forward, local net.Conn, remotePort int) {
 	defer f.connEnded(isSSH)
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
-	remote, err := f.client.DialTCPPort(ctx, uint16(remotePort))
+	remote, err := f.dial(ctx, uint16(remotePort))
 	if err != nil {
 		// Closing the accepted connection is all the SSH client can observe, so
 		// the real cause must be logged and kept for LastError; otherwise the

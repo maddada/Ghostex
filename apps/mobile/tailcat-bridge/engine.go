@@ -21,7 +21,12 @@ import (
 //
 // CDXC:RemotePairing 2026-12-30 WHY:
 // A tailcat client has no way to say "the network changed": a tunnel whose relay connection died with the Wi-Fi could only be thrown away, with every SSH connection and socket inside it, and built again. The parts that repair it in place (magicsock, the WireGuard device) sit in unexported fields, so they are reached by name here. A field that is gone after a library update makes system or wireguard return nil, the bridge then builds a new tunnel as before, and TestEngineFieldsAreThere fails first.
-type clientTunnel struct{ *tailcat.Client }
+type clientTunnel struct {
+	*tailcat.Client
+	// running keeps what system found. The lock it takes for that is held for a moment by every hello too, and a tunnel
+	// that could not be asked just then once passed for one whose session need not answer.
+	running *atomic.Pointer[tsd.System]
+}
 
 // field returns the address of an unexported field of the struct p points to, or nil when it is not a T.
 func field[T any](p reflect.Value, name string) *T {
@@ -37,13 +42,18 @@ func field[T any](p reflect.Value, name string) *T {
 
 // system is the client's running parts; nil before they exist, and while the client is still being set up.
 func (t clientTunnel) system() *tsd.System {
+	if sys := t.running.Load(); sys != nil {
+		return sys
+	}
 	c := reflect.ValueOf(t.Client)
 	starting := field[sync.Mutex](c, "startMu")
 	if starting == nil || !starting.TryLock() {
 		return nil
 	}
 	defer starting.Unlock()
-	return systemOf(c)
+	sys := systemOf(c)
+	t.running.Store(sys)
+	return sys
 }
 
 // systemOf returns the running parts of a tailcat client or server.
