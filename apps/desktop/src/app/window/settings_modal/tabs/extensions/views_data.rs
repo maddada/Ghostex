@@ -457,8 +457,11 @@ const VIEW_ORDER_KEY: &str = "titlebarViewOrder";
 /// Whether Arrange views lists the view with this slug.
 pub(crate) fn view_can_be_arranged(slug: &str) -> bool {
     // The Community's Canvas is one the user added, and has the id of Ghostex's own.
+    #[cfg(not(ghostex_web))]
+    if slug == "extension:canvas" && crate::app::canvas::canvas_extension_installed() {
+        return true;
+    }
     !BUILT_IN_VIEW_ORDER.contains(&slug)
-        || slug == "extension:canvas" && crate::app::canvas::canvas_extension_installed()
 }
 
 /// The order of the views, Ghostex's own first.
@@ -500,8 +503,9 @@ impl ViewOrder {
         let usual = match added {
             false => BUILT_IN_VIEW_ORDER.iter().position(|id| *id == slug),
             // Websites, then the others by name, in Settings as in the picker.
-            true => crate::app::project_websites::website_providers()
+            true => official_extensions()
                 .iter()
+                .filter(|extension| extension.category == "project-websites")
                 .position(|site| slug.strip_prefix("extension:") == Some(site.id.as_str())),
         };
         let saved = match added {
