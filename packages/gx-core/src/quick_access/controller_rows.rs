@@ -536,6 +536,10 @@ impl QuickAccessController {
             return false;
         }
         if id == "chat:preview" {
+            if self.search.lost_choice {
+                self.search.hold_order();
+                self.search.previewed.insert(key.to_string());
+            }
             self.selected_key = key.to_string();
             self.search.preview.on = !self.search.preview.on;
             return false;
