@@ -259,6 +259,11 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
             context,
             action.param("messageId").and_then(Value::as_str),
         ),
+        ActionKind::QueueWaiting => crate::composer::unsend::queue(
+            state,
+            context,
+            action.param("messageId").and_then(Value::as_str),
+        ),
         // A row of the queue strip that has not left yet: Edit is its Unsend.
         ActionKind::RemoveQueue
             if crate::composer::unsend::is_waiting_row(string_param(action, "promptId")) =>
