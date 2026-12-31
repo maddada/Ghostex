@@ -111,6 +111,7 @@ impl Phone {
                             method,
                             ChatRpcMethod::SetSessionChatDraft
                                 | ChatRpcMethod::SendSessionChatMessage
+                                | ChatRpcMethod::QueueSessionChatPrompt
                                 | ChatRpcMethod::HoldSessionChatSend
                                 | ChatRpcMethod::HoldSessionChatAnswer
                                 | ChatRpcMethod::CancelHeldSessionChatSend
@@ -170,6 +171,17 @@ impl Phone {
     fn send(&mut self, text: &str, id: &str) {
         let action: UserAction = serde_json::from_value(json!({ "type": "send", "text": text,
             "sendRequestId": id, "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
+        .expect("the action parses");
+        self.drive(Event::Action(Box::new(action)));
+    }
+
+    /// Stash: into the queue, paused from the first moment.
+    fn stash(&mut self, text: &str, id: &str) {
+        self.core.state_mut().session.queue_paused = true;
+        *self.core.state_mut().session.queue_prompts = Some(Vec::new());
+        let action: UserAction = serde_json::from_value(json!({ "type": "queue", "paused": true,
+            "text": text, "sendRequestId": id,
+            "draftVersion": { "draftId": format!("draft-{id}"), "revision": 1 } }))
         .expect("the action parses");
         self.drive(Event::Action(Box::new(action)));
     }
@@ -311,7 +323,7 @@ const WORDS: [&str; 6] = [
 
 use ChatRpcMethod::{
     CancelHeldSessionChatSend as Unhold, HoldSessionChatAnswer as Ask, HoldSessionChatSend as Hold,
-    SendSessionChatMessage as Send, SetSessionChatDraft as Save,
+    QueueSessionChatPrompt as Queue, SendSessionChatMessage as Send, SetSessionChatDraft as Save,
 };
 
 #[test]
@@ -1628,4 +1640,43 @@ fn a_cancelled_message_does_not_show_again_from_an_older_list() {
     phone.wait(6_000.0);
     assert!(phone.rows().is_empty());
     assert_eq!(phone.called(Unhold), 1);
+}
+
+/// "It stays here until you press Retry, and is paused there then": also after the app was closed.
+#[test]
+fn a_stashed_message_that_was_not_sent_stays_paused_after_the_app_was_closed() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.stash("hello", "id-1");
+    phone.offline(true);
+    phone.lost(Save);
+    phone.wait(ALONE_MS);
+    assert_eq!(phone.not_sent(), ["hello"]);
+    assert!(phone.says().contains("is paused there then"));
+    let (key, record) = phone.record.clone().expect("the device keeps it");
+    let mut again = Phone::new(Some(ALONE_MS));
+    again.drive(Event::StorageLoaded {
+        key,
+        value: Some(record),
+    });
+    assert_eq!(again.not_sent(), ["hello"]);
+    again.press("retryQueue", "hello");
+    let (method, params) = again.calls.last().expect("it goes again");
+    assert_eq!(*method, Queue);
+    assert_eq!(params["paused"], true, "{params}");
+}
+
+/// Ghostex on the computer was restarted while it stored the message and can't tell what became of
+/// it, so a Retry goes under a new id: still paused.
+#[test]
+fn a_stashed_message_nobody_can_tell_about_stays_paused_on_retry() {
+    let mut phone = Phone::new(Some(ALONE_MS));
+    phone.stash("hello", "id-1");
+    phone.ok(Save);
+    phone.refused(Queue, "sendOutcomeUnknown");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.press("retryQueue", "hello");
+    let (method, params) = phone.calls.last().expect("it goes again");
+    assert_eq!(*method, Queue);
+    assert_ne!(params["sendRequestId"], "id-1");
+    assert_eq!(params["paused"], true, "{params}");
 }

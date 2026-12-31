@@ -283,6 +283,7 @@ pub(super) fn unsent_of(
         interrupt: submission.interrupt,
         away: false,
         uncertain: submission.tried,
+        paused: crate::composer::queue_early::is_paused(state, submission),
     }
 }
 
@@ -329,6 +330,7 @@ pub(crate) fn keep_failed_combined_send(
             interrupt: false,
             away: false,
             uncertain: false,
+            paused: false,
         },
         message,
         code,
@@ -386,6 +388,8 @@ pub(crate) struct KeptUnsent {
     away: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     uncertain: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
     /// The row's own words for why.
     error: String,
 }
@@ -401,6 +405,7 @@ impl KeptUnsent {
             interrupt: unsent.interrupt,
             away: unsent.away,
             uncertain: unsent.uncertain,
+            paused: unsent.paused,
             error: unsent
                 .echo
                 .startup_delivery
@@ -442,6 +447,7 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         interrupt: kept.interrupt,
         away: kept.away,
         uncertain: kept.uncertain,
+        paused: kept.paused,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -478,6 +484,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 interrupt: false,
                 away: false,
                 uncertain: false,
+                paused: false,
                 echo,
             }
         }
@@ -526,6 +533,9 @@ pub(crate) fn resend(
         .send_request_id
         .clone()
         .or_else(|| (context.random_ids[0] != 0).then(|| context.random_id(0)));
+    if let (true, Some(id)) = (unsent.paused, send_request_id.as_deref()) {
+        crate::composer::queue_early::pause_waiting(state, id);
+    }
     let (phase, pending_id) = match unsent.mode {
         SubmissionMode::Queue => (SendPhase::QueueText, None),
         _ => {
@@ -566,7 +576,7 @@ pub(crate) fn resend(
         past_held,
         resend: true,
         unsend: None,
-        start_paused: false,
+        start_paused: unsent.paused,
     };
     let effects = crate::composer::send::start_or_wait(state, context, submission);
     state.core.publish_after(&effects);

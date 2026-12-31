@@ -212,6 +212,8 @@ pub struct UnsentSend {
     pub away: bool,
     /// A call with it left and never answered, so the agent may have it (`composer/arrived.rs`).
     pub uncertain: bool,
+    /// Stashed or paused: a Retry queues it paused.
+    pub paused: bool,
 }
 
 /// The `/`, `$` and `@` popup's own state.
