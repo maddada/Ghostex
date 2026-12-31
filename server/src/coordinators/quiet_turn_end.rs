@@ -1,24 +1,35 @@
-//! A coordinator's turn that ends while its threads still work is stored as already seen: no
-//! dot, no Notifications row, no sound, banner or push, on any client. Decided once, where the
-//! turn end is stored, so a later thread finishing never raises it after the fact.
+//! A coordinator's turn that ends while its work goes on is stored as already seen: no dot, no
+//! unread Notifications row, no sound, banner or push, on any client. Decided once, where the turn
+//! end is stored, so a later thread finishing never raises it after the fact. What "goes on" means
+//! is in still_open.rs, the one place that answers it.
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:
 //! User: "please don't show the blue dot on any coordinator while it has workers still working. ur
 //! spamming me with notifications this is annoying af. only 1 notification when u send me when all
 //! done and no running workers. dont put blue dot on sidebar if not all workers done under the
 //! coordinator". So:
-//! - A coordinator's turn that ends while any of its threads (on this computer or another) is
-//!   working stays quiet: it enters no attention (the acknowledged idle a sidebar click
-//!   leaves), so no blue dot and no notification. When the last thread finishes later, nothing is
-//!   raised then either: the thread's report wakes the coordinator, and its next turn end decides.
-//! - A coordinator's turn that ends with no thread working gets the dot and one notification (the
-//!   alert rule's `Coordinator` finished turn, packages/gx-core/src/alert_rule.rs, under Alert me
-//!   for). Supersedes the part of the 2026-11-13 decision there that kept every plain finished
+//! - A coordinator's turn that ends while its work goes on stays quiet: it enters no attention (the
+//!   acknowledged idle a sidebar click leaves), so no blue dot and no notification. When the last
+//!   thread finishes later, nothing is raised then either: the thread's report wakes the
+//!   coordinator, and its next turn end decides.
+//! - A coordinator's turn that ends with nothing open gets the dot and one notification (the alert
+//!   rule's `Coordinator` finished turn, packages/gx-core/src/alert_rule.rs, under Alert me for).
+//!   Supersedes the part of the 2026-11-13 decision there that kept every plain finished
 //!   coordinator turn quiet.
-//! - What needs the user still alerts while threads work: a new `item ask --holds` from that turn
-//!   (the turn keeps its dot and alert), a question form it asked (open questions raise it,
-//!   session_chat_open_questions/), and any approval, question card or red dot, which are not
-//!   finished turns.
+//!
+//! CDXC:Notifications 2026-12-31 DECISION:
+//! User: "I just got a notification about "Finished" on my GhostX PM, even though it still has
+//! workers under it. ... We should show the notification based on the actual pings and blockers that
+//! come in, not on this." This rule stepped aside while the coordinator had an open question, so
+//! every turn after one said Finished until the user answered it. What needs the user never goes
+//! through a finished turn now: a question form, page or to-do raises Needs input once
+//! (session_chat_open_questions/tell_user.rs, also after a quiet turn end), an `item ask` alerts
+//! when it is asked (server/coordinator_runtime/board_http.rs), and approvals, question cards and
+//! red dots are no finished turns.
+//! The coordinator's answer to the user's own message, given while its work goes on, is listed in
+//! Notifications already read, without a dot, sound or push (`answers_the_user`,
+//! notification_feed/producer.rs). With nothing open but a question that waits on the user, such an
+//! answer finishes like any chat's.
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:
 //! User (Q3241 on the worker-notifications page): a thread's finished turn leaves nothing, no
@@ -37,21 +48,17 @@
 //! SEE-ALSO: server/src/agents/activity.rs and server/src/agents/session_state_ingest.rs (where it
 //! is applied), packages/gx-core/src/alert_rule.rs (the alert rule).
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::live::classify_thread_live;
-use super::records::{list_threads_for, read_coordinator, SessionKey};
-use super::remote_threads::list_remote_threads_for;
-use super::state::{ThreadProgress, ThreadState};
-use super::work::{list_work_items, WorkItem};
+use super::records::{read_coordinator, SessionKey};
+use super::still_open::{still_open, StillOpen};
 use crate::domain::DomainRepository;
 use crate::session_status::{
     settle_entered_turn_end_as_seen, update_enters_turn_complete_attention, ActivityUpdate,
 };
 
 /// Stores a finished turn as already seen when nobody should hear of it: a Ghostex background
-/// session's (`quiet_background_turn_end`), a coordinator's while its threads still work
+/// session's (`quiet_background_turn_end`), a coordinator's while its work goes on
 /// (`quiet_coordinator_turn_end`), or a thread's while Workers is Off (`quiet_thread_turn_end`).
 /// Returns whether it did (`quietTurnEnd` on the endpoint's result).
 pub(crate) fn quiet_turn_end(
@@ -130,11 +137,11 @@ pub(crate) fn quiet_thread_turn_end(
     true
 }
 
-/// Stores the coordinator's finished turn `update` enters as already seen while its threads still
-/// work (and the turn put no holding ask on its board), OR when the coordinator ended an internal
-/// wake/report turn with a bare quiet acknowledgement (`ok`/`noted`) and no open question or ask
-/// (CDXC:Coordinators 2026-12-18 Q1125 `hide-internal-turns`). Returns whether it did, so the
-/// caller can tell the turn-end observers (`quietTurnEnd` on the endpoint's result).
+/// Stores the coordinator's finished turn `update` enters as already seen while its work goes on
+/// (still_open.rs), OR when the coordinator ended an internal wake/report turn with a bare quiet
+/// acknowledgement (`ok`/`noted`) (CDXC:Coordinators 2026-12-18 Q1125 `hide-internal-turns`).
+/// Returns whether it did, so the caller can tell the turn-end observers (`quietTurnEnd` on the
+/// endpoint's result).
 pub(crate) fn quiet_coordinator_turn_end(
     repository: &DomainRepository<'_>,
     session: &Value,
@@ -146,37 +153,59 @@ pub(crate) fn quiet_coordinator_turn_end(
     {
         return false;
     }
-    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
-    let key: SessionKey = (text("projectId").to_string(), text("sessionId").to_string());
-    let db = repository.connection();
-    if !read_coordinator(db, &key.0, &key.1).is_ok_and(|record| record.is_some()) {
+    let Some(key) = coordinator_key(repository, session) else {
         return false;
-    }
+    };
     // CDXC:Coordinators 2026-12-23 DECISION (Q1129 `one-place-no-auto-mirror`):
     // An internal wake/report turn ending in bare `ok` / `noted` must always settle quietly even
     // while unrelated Live pages or Pings wait in Inbox; otherwise every internal wake with an
     // open page bypassed `is_quiet_internal_ack_turn` and wrote an `"ok"` Finished feed row.
-    let quiet_ack = is_quiet_internal_ack_turn(session, update);
-    if !quiet_ack && crate::session_approval::session_has_question(session) {
-        return false;
-    }
-    let quiet_reason = quiet_ack || coordinator_threads_still_working(repository, &key);
-    if !quiet_reason {
-        return false;
-    }
-    let turn_started = update
-        .activity
-        .get("workingStartedAt")
-        .and_then(Value::as_str)
-        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.with_timezone(&Utc));
-    if let Some(since) = turn_started {
-        if list_work_items(db, &key).is_ok_and(|items| raised_holding_ask_since(&items, since)) {
-            return false;
+    if !is_quiet_internal_ack_turn(session, update) {
+        match still_open(repository, &key, session) {
+            None => return false,
+            Some(StillOpen::WaitsOnUser) if answers_the_user(session) => return false,
+            Some(_) => {}
         }
     }
     settle_entered_turn_end_as_seen(update);
     true
+}
+
+/// `session` as a coordinator's key, when it is one.
+fn coordinator_key(repository: &DomainRepository<'_>, session: &Value) -> Option<SessionKey> {
+    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let key: SessionKey = (text("projectId").to_string(), text("sessionId").to_string());
+    read_coordinator(repository.connection(), &key.0, &key.1)
+        .is_ok_and(|record| record.is_some())
+        .then_some(key)
+}
+
+/// Whether the turn a coordinator just ended quietly answered the user's own message, which its
+/// Notifications list keeps although nothing alerts.
+pub(crate) fn quiet_answer_to_user(repository: &DomainRepository<'_>, session: &Value) -> bool {
+    coordinator_key(repository, session).is_some() && answers_the_user(session)
+}
+
+/// Whether the chat's newest turn is the user's: a message of theirs opened it, or reached the
+/// agent while it worked. Unknown (no transcript yet) reads as no.
+fn answers_the_user(session: &Value) -> bool {
+    use crate::notification_feed::body::{tail_messages_and_more_local, EARLIER_TURNS_SCAN_LIMIT};
+    let since = crate::session_status::working_started_ms(
+        session.pointer("/runtimeSettings/agentActivity"),
+    );
+    tail_messages_and_more_local(session, EARLIER_TURNS_SCAN_LIMIT).is_some_and(
+        |(rows, more_before)| {
+            crate::session_chat_joined_report::turn_before_ack(
+                &rows,
+                rows.len(),
+                since,
+                more_before,
+                is_internal_coordinator_wake_text,
+            )
+            .asked
+            .is_some()
+        },
+    )
 }
 
 /// Shared classifier for a coordinator's bare quiet acknowledgement (`ok`, `ok.`, `okay`, `noted`,
@@ -279,51 +308,6 @@ fn turn_ended_with_an_ack_to(
     };
     !crate::session_chat_joined_report::turn_before_ack(&rows, at, since, more_before, prompt_is)
         .users
-}
-
-/// Whether any open thread of the coordinator is working: one here as the sidebar classifies it
-/// (`coordinatorThreadState` `working`, a thread whose brief has not run yet included), or one on
-/// another computer last seen working. A waiting thread does not count: one that waits on the user
-/// alerts by itself, and one stuck waiting must not keep its coordinator quiet for good.
-fn coordinator_threads_still_working(repository: &DomainRepository<'_>, key: &SessionKey) -> bool {
-    let db = repository.connection();
-    let now = crate::presentation::now_iso();
-    let local = list_threads_for(db, &key.0, &key.1).is_ok_and(|threads| {
-        threads
-            .iter()
-            .filter(|thread| !thread.is_resolved() && thread.key() != *key)
-            .any(|thread| {
-                let session = repository
-                    .get_session(&thread.project_id, &thread.session_id)
-                    .ok()
-                    .flatten();
-                classify_thread_live(session.as_ref(), ThreadProgress::of(thread), &now)
-                    == ThreadState::Working
-            })
-    });
-    local
-        || list_remote_threads_for(db, key).is_ok_and(|threads| {
-            threads.iter().any(|thread| {
-                thread.resolved_at.is_none()
-                    && thread.last_state.as_deref() == Some(ThreadState::Working.as_str())
-            })
-        })
-}
-
-/// Whether an open ask that holds the work up (`item ask --holds`) was opened since `since`, on an
-/// item still open.
-fn raised_holding_ask_since(items: &[WorkItem], since: DateTime<Utc>) -> bool {
-    items
-        .iter()
-        .filter(|item| item.finished_at.is_none() && item.dropped_at.is_none())
-        .flat_map(|item| item.asks.iter())
-        .any(|ask| {
-            ask.is_open()
-                && ask.holds
-                && !ask.withdrawn
-                && DateTime::parse_from_rfc3339(&ask.asked_at)
-                    .is_ok_and(|at| at.with_timezone(&Utc) >= since)
-        })
 }
 
 #[cfg(test)]

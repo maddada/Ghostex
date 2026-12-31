@@ -96,6 +96,7 @@ pub(crate) mod standing_rules;
 mod state;
 pub(crate) mod stays_here;
 mod step_lines;
+mod still_open;
 mod stop_guard;
 mod stopped_by_restart;
 mod subagent_output;

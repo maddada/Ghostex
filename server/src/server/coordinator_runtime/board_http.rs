@@ -72,9 +72,17 @@ pub(crate) fn handle_coordinator_http_with_caller(
     // CDXC:Notifications 2026-12-23 (GitHub #2069, Q1126/Q1127): a worker filing an ask directly
     // via `coordinator item ask` alerts once from its coordinator, matching `needs-you add` and
     // 60s built-in question Pings.
+    // CDXC:Notifications 2026-12-31: a coordinator's own `item ask` alerts the same way, since its
+    // turn's end stays quiet while its work goes on (coordinators/quiet_turn_end.rs). One that
+    // names a question the chat or a page asked (`--tag`) alerts there.
+    let worker_scoped = output.result.get("workerScoped") == Some(&Value::Bool(true));
+    let names_a_question = params
+        .get("tag")
+        .and_then(Value::as_str)
+        .is_some_and(|tag| !tag.trim().is_empty());
     if endpoint_path == "/api/coordinatorWork"
         && params.get("op").and_then(Value::as_str) == Some("ask")
-        && output.result.get("workerScoped") == Some(&Value::Bool(true))
+        && (worker_scoped || !names_a_question)
         && output.result.get("alreadyOpen").is_none()
     {
         let text = |v: &Value, key: &str| {
@@ -83,22 +91,22 @@ pub(crate) fn handle_coordinator_http_with_caller(
                 .unwrap_or_default()
                 .to_string()
         };
-        let coord = (
-            text(&output.result, "coordinatorProjectId"),
-            text(&output.result, "coordinatorSessionId"),
-        );
-        let worker = (
+        let param = |key: &str| {
             params
-                .get("projectId")
+                .get(key)
                 .and_then(Value::as_str)
                 .unwrap_or_default()
-                .to_string(),
-            params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        );
+                .to_string()
+        };
+        let worker = (param("projectId"), param("sessionId"));
+        let coord = if worker_scoped {
+            (
+                text(&output.result, "coordinatorProjectId"),
+                text(&output.result, "coordinatorSessionId"),
+            )
+        } else {
+            worker.clone()
+        };
         let ask_title = params
             .get("text")
             .and_then(Value::as_str)

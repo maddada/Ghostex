@@ -66,6 +66,7 @@ pub(crate) fn observe_agent_activity_result(
     if result.get("quietTurnEnd").and_then(Value::as_bool) == Some(true) {
         if let Some(session) = result.get("session") {
             announce_quiet_thread_report(state, session);
+            list_quiet_answer(state, session);
         }
     }
     let entered_attention = result.get("enteredAttention").and_then(Value::as_bool) == Some(true);
@@ -450,6 +451,52 @@ fn announce_quiet_thread_report(state: &AppState, session: &Value) {
         session,
         crate::push::message::AlertKind::ThreadReport,
     );
+}
+
+/// A coordinator's answer to the user's own message while its work goes on alerts nobody
+/// (CDXC:Notifications 2026-12-31 in coordinators/quiet_turn_end.rs): it is a row in the bell's
+/// list, written already read, so no dot, number, sound or push says it, on any client.
+fn list_quiet_answer(state: &AppState, session: &Value) {
+    let Ok(db) = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
+    else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    if !crate::coordinators::quiet_answer_to_user(&repository, session) {
+        return;
+    }
+    let Some(words) = last_assistant_message_words(session)
+        .filter(|words| !crate::coordinators::is_quiet_ack_text(words))
+    else {
+        return;
+    };
+    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    let project_id = text("projectId");
+    let Ok((title, subtitle)) = session_row_heading(&repository, project_id, session) else {
+        return;
+    };
+    let listed = db.unchecked_transaction().is_ok_and(|transaction| {
+        super::store::insert_row_superseding_nothing(
+            &transaction,
+            NewNotificationFeedRow {
+                project_id: project_id.to_string(),
+                session_id: text("sessionId").to_string(),
+                kind: super::store::NOTIFICATION_FEED_KIND_CUSTOM,
+                title,
+                subtitle,
+                body: bounded_notification_body(&format!("Answered you: {words}")),
+                agent_name: notification_agent_icon(session),
+                attention_event_id: None,
+            },
+        )
+        .ok()
+        .and_then(|row| row["id"].as_str().map(str::to_string))
+        .is_some_and(|id| super::store::mark_notification_feed_row_read(&transaction, &id).is_ok())
+            && transaction.commit().is_ok()
+    });
+    if listed {
+        broadcast_notification_feed_changed(state);
+    }
 }
 
 struct RowAlertVerdict {

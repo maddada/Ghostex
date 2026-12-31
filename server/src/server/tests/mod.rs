@@ -18,6 +18,7 @@ mod coordinator_handoff_locking;
 mod coordinator_import_questions;
 mod coordinator_main_merge_import;
 mod coordinator_panel_switches;
+mod coordinator_says_finished;
 mod coordinator_v2_handoff;
 mod delete_chat;
 mod draft_worktree_routes;

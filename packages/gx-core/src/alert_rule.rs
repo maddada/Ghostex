@@ -49,10 +49,16 @@
 //! done and no running workers. dont put blue dot on sidebar if not all workers done under the
 //! coordinator". gxserver stores a coordinator's turn that ends while its threads still work as
 //! already seen (no dot, row or alert; server/src/coordinators/quiet_turn_end.rs), so a
-//! coordinator's finished turn reaches this rule only when no thread works, or when the turn opened
-//! an ask that holds the work. That turn alerts once, like any session's, under Alert me for.
+//! coordinator's finished turn reaches this rule only when nothing of its work is open. That turn
+//! alerts once, like any session's, under Alert me for.
 //! Supersedes the 2026-11-08 and 2026-11-13 rules above that a plain finished coordinator turn never
 //! alerts.
+//!
+//! CDXC:Notifications 2026-12-31 DECISION:
+//! User: "We should show the notification based on the actual pings and blockers that come in, not on
+//! this." What counts as open is decided in one place, server/src/coordinators/still_open.rs: a
+//! thread that works or owes work, an item that waits on something, a question that waits on the
+//! user (which alerted when it was asked).
 //!
 //! CDXC:Notifications 2026-11-14 DECISION:
 //! User: "lets pls not show notifications on done for workers". A coordinator's thread (a worker)
