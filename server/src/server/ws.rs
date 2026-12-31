@@ -12,6 +12,7 @@ pub(crate) async fn handle_events(
     method: Method,
     uri: Uri,
 ) -> Response<Body> {
+    let arrived = std::time::Instant::now();
     let request_id = request_id(&headers);
     let Ok(ws) = ws else {
         let message = if method == Method::OPTIONS {
@@ -126,6 +127,23 @@ pub(crate) async fn handle_events(
                         || state.security.session_tokens.is_owner_session(token)
                 }))
         && !headers.contains_key(crate::audit::CALLER_SESSION_HEADER);
+    // A phone that logs its connections names each one (phone_net_log/timings.rs).
+    let net_link = authentication
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|device| {
+            crate::phone_net_log::PhoneLinkTimings::new(
+                &state.paths,
+                device.device_id(),
+                query_value(&uri, "netLink"),
+                super::phone_link_log::stream_name(mode),
+                arrived,
+            )
+        })
+        .map(Arc::new);
+    if let Some(link) = &net_link {
+        link.signed_in();
+    }
     ws.on_upgrade(move |socket| {
         handle_event_socket_scoped(
             socket,
@@ -140,6 +158,7 @@ pub(crate) async fn handle_events(
                 list_position,
                 first_messages,
                 sign_in_link,
+                net_link,
             },
             authentication.flatten(),
         )
@@ -160,6 +179,7 @@ pub(crate) struct SocketOptions {
     /// What the client would send as soon as the socket is open (`first=`).
     pub(crate) first_messages: std::collections::VecDeque<Message>,
     pub(crate) sign_in_link: bool,
+    pub(crate) net_link: Option<Arc<crate::phone_net_log::PhoneLinkTimings>>,
 }
 
 /// The most messages and characters `first=` may bring; a client sends the rest once it is open.
@@ -348,7 +368,12 @@ pub(crate) async fn handle_event_socket_scoped(
         list_position,
         mut first_messages,
         sign_in_link,
+        net_link,
     } = options;
+    if let Some(link) = &net_link {
+        link.socket_open();
+    }
+    let sender_net_link = net_link.clone();
     let guest = only.is_some();
     let (mut socket_sender, mut socket_receiver) = socket.split();
     let (outbound_tx, mut outbound_rx) = state.event_hub.client_channel();
@@ -532,9 +557,20 @@ pub(crate) async fn handle_event_socket_scoped(
                 event
             };
             let event = chat_frames.pass(event);
+            let timed = sender_net_link.as_ref().map(|link| {
+                let kind = event
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                (link, kind, event.text().len())
+            });
+            let mut left = timed.as_ref().map_or(0, |(_, _, bytes)| *bytes);
             let sent = match deflater.as_mut() {
                 Some(deflater) => match deflater.frame(&event.text()) {
-                    Some(bytes) => socket_sender.send(Message::Binary(bytes.into())).await,
+                    Some(bytes) => {
+                        left = bytes.len();
+                        socket_sender.send(Message::Binary(bytes.into())).await
+                    }
                     None => break,
                 },
                 None => send_event_message(&mut socket_sender, event).await,
@@ -542,6 +578,9 @@ pub(crate) async fn handle_event_socket_scoped(
             if sent.is_err() {
                 sender_send_failed.store(true, std::sync::atomic::Ordering::Relaxed);
                 break;
+            }
+            if let Some((link, kind, bytes)) = timed {
+                link.frame_sent(kind.as_deref(), bytes, left);
             }
         }
     };
@@ -633,6 +672,11 @@ pub(crate) async fn handle_event_socket_scoped(
             }
         }
         if let Message::Text(text) = &message {
+            if let Some(link) = &net_link {
+                if text.contains("\"subscribeSessionChat\"") {
+                    link.chat_asked();
+                }
+            }
             super::chat_frame_dedupe::note_client_message(text, &thread_patches);
         }
         if !handle_event_client_message(
