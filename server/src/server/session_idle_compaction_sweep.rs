@@ -310,7 +310,8 @@ fn chat_qualifies(
     }) {
         return None;
     }
-    // Any coordinator or active lead whose agent supports `/compact` is compacted by its own pass
+    // Coordinators, active leads and sessions with a standing role share a pass when their agent
+    // supports `/compact`.
     // (coordinator_compaction.rs) so incoming reports are held cleanly and Antigravity/Claude
     // coordinators never run two overlapping idle-compaction loops (CDXC:Coordinators 2026-12-27 Q1135 RT-2).
     if crate::carry_on_compaction::compact_command(session).is_some()
@@ -319,7 +320,9 @@ fn chat_qualifies(
             .flatten()
             .is_some()
             || crate::agents::lead_links::is_lead(db, project_id, session_id)
-            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id))
+            || crate::agents::lead_links::has_remote_links_of_lead(db, project_id, session_id)
+            || crate::agents::standing_role::read_standing_role(db, project_id, session_id)
+                .is_some())
     {
         return None;
     }
