@@ -41,10 +41,21 @@ pub(crate) struct RemoteAppUpdate {
     refreshed_at: Option<Instant>,
 }
 
+impl RemoteAppUpdate {
+    /// A request got no answer. `starts_update`: it was one of an update's own, so that update isn't running. Without the note, a computer that lost its connection at the yes read as "Updating…" for good once it was back, since only `error` said otherwise and the next good read clears that.
+    fn request_failed(&mut self, error: String, starts_update: bool) {
+        self.error = Some(error);
+        if starts_update {
+            self.question = Some(UpdateQuestion::Declined);
+        }
+    }
+}
+
 /// Where the question before a computer's update stands. An answered yes leaves none: the update runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UpdateQuestion {
     Open,
+    /// Not updated: a Cancel, or the update couldn't be started there.
     Declined,
 }
 
@@ -453,12 +464,22 @@ impl GhostexGpuiApp {
         after: AfterRequest,
         cx: &mut gpui::Context<Self>,
     ) {
+        let starts_update =
+            path == "/api/appUpdateInstall" || matches!(after, AfterRequest::AskThenInstall(_));
         let Some(target) = self.gpui_remote_gxserver_request_target(&machine_id) else {
             with_updates(|updates| {
-                let entry = updates.entry(machine_id.clone()).or_default();
-                entry.error = Some("Connect to this machine first.".to_string());
+                updates
+                    .entry(machine_id.clone())
+                    .or_default()
+                    .request_failed("Connect to this machine first.".to_string(), starts_update);
             });
             self.publish_remote_app_update(&machine_id, cx);
+            if starts_update {
+                let app = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = app.update(cx, |app, cx| app.publish_updates(cx));
+                });
+            }
             return;
         };
         with_updates(|updates| updates.entry(machine_id.clone()).or_default().busy = true);
@@ -480,7 +501,7 @@ impl GhostexGpuiApp {
                         entry.error = None;
                     }
                     Err(error) => {
-                        entry.error = Some(error);
+                        entry.request_failed(error, starts_update);
                         // The version kept from before this failed read is only a guess; read again soon.
                         entry.refreshed_at =
                             Instant::now().checked_sub(REFRESH_INTERVAL - ERROR_RETRY);
@@ -496,6 +517,8 @@ impl GhostexGpuiApp {
                     this.follow_remote_app_update(machine_id, path == "/api/appUpdateInstall", cx);
                 } else if let (AfterRequest::AskThenInstall(said), true) = (after, answered) {
                     this.ask_then_install_remote_app_update(machine_id, said, cx);
+                } else if starts_update {
+                    this.publish_updates(cx);
                 }
             });
         })
@@ -582,7 +605,9 @@ impl GhostexGpuiApp {
                 }
             });
             let _ = this.update(cx, |this, cx| {
-                this.publish_remote_app_update(&machine_id, cx)
+                this.publish_remote_app_update(&machine_id, cx);
+                // Settings > Updates is only read every few seconds while an update runs, so without this it kept "Updating…" for up to five minutes after the end.
+                this.publish_updates(cx);
             });
         })
         .detach();
@@ -823,5 +848,19 @@ pub(crate) fn with_remote_update_action(
             .busy(true),
         ),
         None => card,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_that_could_not_start_is_not_running() {
+        let mut update = RemoteAppUpdate::default();
+        update.request_failed("No answer.".to_string(), false);
+        assert_eq!(update.question, None);
+        update.request_failed("No answer.".to_string(), true);
+        assert_eq!(update.question, Some(UpdateQuestion::Declined));
     }
 }
