@@ -21,6 +21,7 @@ mod relay_watch;
 mod saved_computers;
 mod scope;
 mod thread_scope;
+pub(crate) mod user_acted;
 
 pub use held_sends::read_known_computers;
 pub(crate) use held_sends::{

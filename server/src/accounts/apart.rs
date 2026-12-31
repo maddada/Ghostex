@@ -8,6 +8,8 @@
 //! SEE-ALSO: membership.rs, model.rs (`SavedAccount::keep_apart`), launch.rs (`history_flag`), endpoint.rs (`setKeepApart`, `select`), wake_account.rs, Settings > Accounts (`workspace.rs`).
 
 pub(crate) mod files;
+pub(crate) mod leaving;
+pub(crate) mod own_files;
 mod place;
 
 use std::collections::BTreeSet;
@@ -23,6 +25,7 @@ use super::{
 };
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::server::AppState;
+use own_files::OwnFiles;
 use place::Place;
 
 pub(super) const KEY: &str = "agents.accounts.apart.v1";
@@ -40,7 +43,7 @@ pub(super) fn kept(db: &Connection) -> Result<BTreeSet<String>, DomainStateError
     })
 }
 
-fn save(db: &Connection, id: &str, apart: bool) -> Result<(), DomainStateError> {
+pub(crate) fn save(db: &Connection, id: &str, apart: bool) -> Result<(), DomainStateError> {
     let mut ids = kept(db)?;
     if apart {
         ids.insert(id.to_string());
@@ -60,11 +63,37 @@ pub(super) fn fill(db: &Connection, registry: &mut Registry) -> Result<(), Domai
     for account in &mut registry.accounts {
         account.keep_apart = ids.contains(&account.id);
     }
+    registry.kept_apart = ids;
     Ok(())
 }
 
 fn data_dir() -> PathBuf {
+    #[cfg(test)]
+    if let Some((_, data)) = TEST_PLACES.with_borrow(Clone::clone) {
+        return data;
+    }
     crate::paths::get_gxserver_paths(None).app_data_dir
+}
+
+/// The person's home, where the agents and their account helpers keep their files.
+fn user_home() -> Result<PathBuf, DomainStateError> {
+    #[cfg(test)]
+    if let Some((home, _)) = TEST_PLACES.with_borrow(Clone::clone) {
+        return Ok(home);
+    }
+    launch::home()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The home and data folder of a test's own computer, for this thread.
+    static TEST_PLACES: std::cell::RefCell<Option<(PathBuf, PathBuf)>> = Default::default();
+}
+
+#[cfg(test)]
+pub(crate) fn use_places_for_test(paths: &crate::paths::GxserverPaths) {
+    let places = (paths.home_dir.clone(), paths.app_data_dir.clone());
+    TEST_PLACES.set(Some(places));
 }
 
 fn refused(message: impl Into<String>) -> DomainStateError {
@@ -209,7 +238,7 @@ fn owner(
 ) -> Option<String> {
     let runtime = &session["runtimeSettings"];
     if let Some(id) = runtime["accountId"].as_str() {
-        let place = launch::home().map(|home| place::of_chat(&home, data, ids, registry, session));
+        let place = user_home().map(|home| place::of_chat(&home, data, ids, registry, session));
         return Some(match place {
             Ok(Place::OnlyIn(other)) => other,
             _ => id.to_string(),
@@ -234,7 +263,7 @@ fn owner(
     if let Some(id) = ids.iter().find(|id| inside(files::store(data, id))) {
         return Some(id.clone());
     }
-    let home = launch::home().ok()?;
+    let home = user_home().ok()?;
     registry
         .accounts
         .iter()
@@ -399,7 +428,7 @@ fn started_with(runtime: &Value) -> Vec<&'static str> {
 }
 
 /// Refuses to move a conversation off an account kept apart, or onto one.
-pub(super) fn refuse_move(
+pub(crate) fn refuse_move(
     db: &Connection,
     registry: &Registry,
     session: &Value,
@@ -411,14 +440,47 @@ pub(super) fn refuse_move(
     }
 }
 
-/// Where one chat may move. Whose conversation it is takes a look through folders, so it is asked
-/// once for all the accounts a menu lists.
+/// `agents::session_has_no_conversation`, except that a conversation only an own history has is
+/// found by its id, also when the path the chat saved leads nowhere.
+pub(crate) fn has_no_conversation(
+    db: &Connection,
+    registry: &Registry,
+    session: &Value,
+) -> Result<bool, DomainStateError> {
+    Ok(crate::agents::session_has_no_conversation(db, session)
+        && Moves::of(db, registry, session)?.holder().is_none())
+}
+
+/// The own histories on this computer, for the step that links a conversation's file.
+pub(super) fn own_files(registry: &Registry) -> Result<OwnFiles, DomainStateError> {
+    Ok(OwnFiles::read(&user_home()?, &data_dir(), registry))
+}
+
+/// Why the chat of a removed account can't go on with this computer's login.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Stays {
+    /// It can.
+    #[default]
+    No,
+    /// The removed account kept its chats apart: adding it again helps.
+    WithRemoved,
+    /// The conversation belongs to this account of Ghostex, which it may switch to.
+    With(String),
+    /// It was kept apart, and no account can be named that has it.
+    Unclear,
+}
+
+/// Where one chat may move. The card of a removed account, the account menu and the switch itself
+/// all ask this, so none offers what another refuses. Whose conversation it is takes a look
+/// through folders, so it is asked once for all the accounts a menu lists.
 pub(super) struct Moves<'a> {
     db: &'a Connection,
     registry: &'a Registry,
     session: &'a Value,
     ids: BTreeSet<String>,
     owner: Option<String>,
+    /// The account kept apart that alone has the conversation, whichever the chat is saved with.
+    holder: std::cell::OnceCell<Option<String>>,
     empty: std::cell::OnceCell<bool>,
 }
 
@@ -440,25 +502,62 @@ impl<'a> Moves<'a> {
             session,
             ids,
             owner,
+            holder: Default::default(),
             empty: Default::default(),
         })
     }
 
+    /// Asked only when the saved account doesn't settle it: this looks through folders.
+    fn holder(&self) -> Option<&str> {
+        let find = || {
+            let home = user_home().ok()?;
+            let own = own_files(self.registry).ok()?;
+            conversation_link::held_by(&home, &own, self.session)
+        };
+        self.holder.get_or_init(find).as_deref()
+    }
+
+    pub(super) fn stays(&self) -> Stays {
+        if self.refusal(None).is_none() {
+            return Stays::No;
+        }
+        let known = |id: &str| self.registry.accounts.iter().find(|a| a.id == id);
+        let saved = self.session["runtimeSettings"]["accountId"].as_str();
+        let owner = self.owner.as_deref().filter(|id| self.ids.contains(*id));
+        match owner {
+            Some(id) if known(id).is_some() => Stays::With(
+                known(id)
+                    .map(SavedAccount::display_name)
+                    .unwrap_or_default(),
+            ),
+            // Unless accounts still in Ghostex have the conversation, more than one of them.
+            Some(_) if owner == saved && self.holder().is_none_or(|id| known(id).is_none()) => {
+                Stays::WithRemoved
+            }
+            _ => Stays::Unclear,
+        }
+    }
+
     pub(super) fn refusal(&self, to: Option<&str>) -> Option<String> {
-        let from = self.owner.as_deref();
+        let owner = self.owner.as_deref();
+        if self.ids.is_empty() || owner == to {
+            return None;
+        }
         let apart = |id: &&str| self.ids.contains(*id);
-        if from == to || (from.filter(apart).is_none() && to.filter(apart).is_none()) {
+        let from = owner.filter(apart).or_else(|| self.holder());
+        if from.is_none() && to.filter(apart).is_none() {
             return None;
         }
         let empty = || crate::agents::session_has_no_conversation(self.db, self.session);
-        if *self.empty.get_or_init(empty) {
+        // A chat whose saved path leads nowhere looks empty, also when its file lies elsewhere.
+        if *self.empty.get_or_init(empty) && self.holder().is_none() {
             return None;
         }
         let name = |id: &str| {
             let account = self.registry.accounts.iter().find(|a| a.id == id);
             account.map_or("This account".to_string(), SavedAccount::display_name)
         };
-        Some(match (from.filter(apart), to) {
+        Some(match (from, to) {
             (Some(from), _) => format!(
                 "{} keeps its chats apart, so this chat stays on it. Start a new chat to use another account.",
                 name(from)

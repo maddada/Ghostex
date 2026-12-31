@@ -270,7 +270,8 @@ fn happened(place: &str, kind: &str, outcome: &str, answer: &str) -> String {
         match answer {
             "Queued" | "Sent" => return "You sent it to the agent".to_string(),
             "In the chat box" => return "You put it in the chat box".to_string(),
-            "Dismissed" => return "You dismissed it".to_string(),
+            // "Dismissed" is what Ghostex before 15.1 kept.
+            "Discarded" | "Dismissed" => return "You discarded it".to_string(),
             _ => {}
         }
     }

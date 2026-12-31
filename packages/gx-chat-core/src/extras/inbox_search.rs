@@ -76,7 +76,7 @@ fn past(state: &ChatState, context: &ChatContext, list: &[QuestionListSection]) 
             let word = match row.status.as_str() {
                 "answered" => "Answered",
                 SEEN_STATUS | "opened" => "Seen",
-                "canceled" => "Dismissed",
+                "canceled" => "Discarded",
                 "later" => "For later",
                 "waiting" => "Not answered",
                 // One its agent replaced by a newer version would only stand beside that one.
@@ -140,7 +140,7 @@ pub fn word_of(row: &Value) -> &str {
     }
     let key = text(row, "key");
     if key.starts_with("dismissed:") {
-        return "Dismissed";
+        return "Discarded";
     }
     if key.starts_with("answered:status:") {
         return "Seen";

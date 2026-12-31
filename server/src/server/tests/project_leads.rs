@@ -197,6 +197,12 @@ fn only_the_apps_own_session_is_the_user_here() {
         Principal::Peer {
             server_id: "S5x".into(),
             name: "Laptop".into(),
+            user_acted: None,
+        },
+        Principal::Peer {
+            server_id: "S5x".into(),
+            name: "Laptop".into(),
+            user_acted: Some(true),
         },
         Principal::Guest {
             share_id: "share".into(),
@@ -345,4 +351,48 @@ async fn a_removed_project_takes_its_switch_along() {
         .remove_project(&rig.project)
         .expect("remove");
     assert!(!allowed(&rig.state, &rig.project));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pane_leads_only_itself_and_with_the_users_word() {
+    let rig = rig("S4h").await;
+    let token = rig.state.auth_token.clone();
+    let project = rig.project.clone();
+    let check =
+        |lead: &str| json!({ "op": "check", "leadProjectId": project, "leadSessionId": lead });
+    for pane in [
+        format!("S4h:{project}:G1abc"),
+        format!("S4h-{project}-G1abc"),
+    ] {
+        let (_, body) = call(
+            &rig.state,
+            LEAD_LINKS_ENDPOINT,
+            &token,
+            Some(&pane),
+            check("G1abc"),
+        )
+        .await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(message.contains("Lead mode is locked"), "{pane}: {body}");
+        let (_, body) = call(
+            &rig.state,
+            LEAD_LINKS_ENDPOINT,
+            &token,
+            Some(&pane),
+            check("G2abc"),
+        )
+        .await;
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(message.contains("only link sessions to itself"), "{body}");
+    }
+    // The user's own terminal, outside Ghostex, may as before.
+    let (_, body) = call(
+        &rig.state,
+        LEAD_LINKS_ENDPOINT,
+        &token,
+        None,
+        check("G1abc"),
+    )
+    .await;
+    assert_eq!(body["message"], "The lead was not found on this computer.");
 }

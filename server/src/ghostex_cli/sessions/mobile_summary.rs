@@ -280,6 +280,10 @@ pub(crate) fn mobile_session_list_with_preview(
     {
         map.insert("sidebarActiveProjects".to_string(), json!(false));
     }
+    // CDXC:Autopilot 2026-12-31 DECISION: User, of Autopilot in the phone's Spaces: "Autopilot is hidden on my PC, so I need to hide it". On the computer it is an icon of the rail (gx-core sidebar_rail_off.rs), tucked away behind the arrow unless the user keeps it in view; the phone lists it only while it is in view there, else under its Show hidden. An older computer sends nothing, which reads as tucked away, the default there too.
+    if ghostex_gx_core::sidebar_rail_off::rail_item_in_view(settings, "autopilot") {
+        map.insert("sidebarAutopilotInView".to_string(), json!(true));
+    }
     // CDXC:GxAir 2026-12-26 SEE-ALSO: apps/desktop/src/app/gx_air/list.rs and switch.rs; the phone's Gx Air list follows the computer's big picture and Archive quiet projects (apps/mobile/app/src/contract/airList.ts). Sent only when picked; older phones ignore them.
     for key in ["gxAirShowBig", "gxAirArchiveAfter"] {
         insert_present(&mut map, key, settings.get(key));

@@ -110,7 +110,12 @@ pub(super) fn know(db: &Connection, path: &str, known: &Known) -> Result<()> {
 }
 
 /// Why this worker stays, whatever its code is.
-fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -> Option<String> {
+pub(super) fn why_it_stays(
+    state: &AppState,
+    db: &Connection,
+    session: &Value,
+    key: &Key,
+) -> Option<String> {
     let runtime = object_field(session, "runtimeSettings");
     if runtime.get(STAYS_KEY) == Some(&Value::Bool(true)) {
         return Some("it is marked to stay on this computer".to_string());
@@ -121,7 +126,9 @@ fn why_it_stays(state: &AppState, db: &Connection, session: &Value, key: &Key) -
     if let Some(reason) = switch::keeps_its_agent(db, session) {
         return Some(plain(reason));
     }
-    if is_kept_apart(db, session).unwrap_or(true) {
+    if is_kept_apart(db, session).unwrap_or(true)
+        || crate::accounts::apart::leaving::refuse(db, session).is_err()
+    {
         return Some("its account keeps its chats apart".to_string());
     }
     if crate::gbots::chat_of(session).is_some() {

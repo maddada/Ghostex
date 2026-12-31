@@ -17,27 +17,27 @@ use cef::{
     App, BeforeDownloadCallback, BrowserProcessHandler, BrowserSettings, Callback, CefString,
     Client, CommandLine, ContentSettingTypes, ContentSettingValues, ContextMenuHandler,
     ContextMenuMediaType, ContextMenuParams, DictionaryValue, DisplayHandler, DownloadHandler,
-    DownloadImageCallback, DownloadItem, EventFlags, FindHandler, FocusHandler, FocusSource, Frame,
-    ImplApp, ImplBeforeDownloadCallback as _, ImplBinaryValue as _, ImplBrowser as _,
-    ImplBrowserHost as _, ImplBrowserProcessHandler, ImplClient, ImplCommandLine as _,
-    ImplContextMenuHandler, ImplContextMenuParams as _, ImplDictionaryValue as _,
-    ImplDisplayHandler, ImplDownloadHandler, ImplDownloadImageCallback, ImplFindHandler,
-    ImplFocusHandler, ImplFrame as _, ImplImage as _, ImplJsdialogCallback as _,
-    ImplJsdialogHandler, ImplLifeSpanHandler, ImplListValue as _, ImplLoadHandler,
-    ImplMediaAccessCallback as _, ImplMenuModel as _, ImplPermissionHandler,
-    ImplPermissionPromptCallback as _, ImplProcessMessage as _, ImplRenderProcessHandler,
-    ImplRequest as _, ImplRequestContext as _, ImplRequestHandler, ImplResourceHandler,
-    ImplResourceRequestHandler, ImplResponse as _, ImplStreamReader as _, ImplTask,
-    ImplV8Context as _, ImplV8Handler, ImplV8Value as _, JsdialogCallback, JsdialogHandler,
-    JsdialogType, KeyboardHandler, LifeSpanHandler, LoadHandler, MediaAccessCallback,
-    MediaAccessPermissionTypes, MenuModel, PermissionHandler, PermissionPromptCallback,
-    PermissionRequestResult, PermissionRequestTypes, PopupFeatures, ProcessId, ProcessMessage,
-    RenderProcessHandler, Request, RequestHandler, ResourceHandler, ResourceReadCallback,
-    ResourceRequestHandler, ResourceSkipCallback, Response, ReturnValue, State, StreamReader, Task,
-    ThreadId, V8Handler, V8Propertyattribute, V8Value, ValueType, WindowInfo,
-    WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler,
-    WrapDisplayHandler, WrapDownloadHandler, WrapDownloadImageCallback, WrapFindHandler,
-    WrapFocusHandler, WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler,
+    DownloadImageCallback, DownloadItem, DownloadItemCallback, EventFlags, FindHandler,
+    FocusHandler, FocusSource, Frame, ImplApp, ImplBeforeDownloadCallback as _,
+    ImplBinaryValue as _, ImplBrowser as _, ImplBrowserHost as _, ImplBrowserProcessHandler,
+    ImplClient, ImplCommandLine as _, ImplContextMenuHandler, ImplContextMenuParams as _,
+    ImplDictionaryValue as _, ImplDisplayHandler, ImplDownloadHandler, ImplDownloadImageCallback,
+    ImplDownloadItemCallback as _, ImplFindHandler, ImplFocusHandler, ImplFrame as _,
+    ImplImage as _, ImplJsdialogCallback as _, ImplJsdialogHandler, ImplLifeSpanHandler,
+    ImplListValue as _, ImplLoadHandler, ImplMediaAccessCallback as _, ImplMenuModel as _,
+    ImplPermissionHandler, ImplPermissionPromptCallback as _, ImplProcessMessage as _,
+    ImplRenderProcessHandler, ImplRequest as _, ImplRequestContext as _, ImplRequestHandler,
+    ImplResourceHandler, ImplResourceRequestHandler, ImplResponse as _, ImplStreamReader as _,
+    ImplTask, ImplV8Context as _, ImplV8Handler, ImplV8Value as _, JsdialogCallback,
+    JsdialogHandler, JsdialogType, KeyboardHandler, LifeSpanHandler, LoadHandler,
+    MediaAccessCallback, MediaAccessPermissionTypes, MenuModel, PermissionHandler,
+    PermissionPromptCallback, PermissionRequestResult, PermissionRequestTypes, PopupFeatures,
+    ProcessId, ProcessMessage, RenderProcessHandler, Request, RequestHandler, ResourceHandler,
+    ResourceReadCallback, ResourceRequestHandler, ResourceSkipCallback, Response, ReturnValue,
+    State, StreamReader, Task, ThreadId, V8Handler, V8Propertyattribute, V8Value, ValueType,
+    WindowInfo, WindowOpenDisposition, WrapApp, WrapBrowserProcessHandler, WrapClient,
+    WrapContextMenuHandler, WrapDisplayHandler, WrapDownloadHandler, WrapDownloadImageCallback,
+    WrapFindHandler, WrapFocusHandler, WrapJsdialogHandler, WrapLifeSpanHandler, WrapLoadHandler,
     WrapPermissionHandler, WrapRenderProcessHandler, WrapRequestHandler, WrapResourceHandler,
     WrapResourceRequestHandler, WrapTask, WrapV8Handler, ZoomCommand, post_task,
     stream_reader_create_for_file, string_multimap_alloc, string_multimap_append, wrap_app,
@@ -162,6 +162,7 @@ mod claude_cloud_page;
 mod client;
 mod devtools_relay;
 mod docked_devtools;
+mod download_close_guard;
 mod hidden_page_dialogs;
 mod lifecycle;
 mod linux_deferred_close;
@@ -184,6 +185,7 @@ mod sign_in_popup;
 mod site_permissions;
 mod site_requests;
 mod stuck_video;
+mod tab_downloads;
 mod v8_bridges;
 mod workspace_browser;
 
@@ -199,6 +201,7 @@ pub(crate) use claude_cloud_page::*;
 pub(crate) use client::*;
 pub(crate) use devtools_relay::*;
 pub(crate) use docked_devtools::*;
+pub(crate) use download_close_guard::*;
 pub(crate) use hidden_page_dialogs::*;
 pub(crate) use lifecycle::*;
 pub(crate) use linux_deferred_close::*;
@@ -217,5 +220,6 @@ pub(crate) use request_handling::*;
 pub(crate) use sign_in_popup::*;
 pub(crate) use site_permissions::*;
 pub(crate) use site_requests::*;
+pub(crate) use tab_downloads::*;
 pub(crate) use v8_bridges::*;
 pub(crate) use workspace_browser::*;

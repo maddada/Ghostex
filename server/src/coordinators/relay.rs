@@ -277,7 +277,8 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             if !others.is_empty() {
                 card["switchTo"] = Value::Array(others);
             }
-            if kind == "account" {
+            // Another agent would take the chat off an account that keeps it apart.
+            if kind == "account" && !crate::accounts::store::keeps_apart(current) {
                 if let Some(offer) = switch_agent_offer(provider) {
                     card["switchAgent"] = offer;
                 }

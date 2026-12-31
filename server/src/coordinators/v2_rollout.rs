@@ -1457,7 +1457,8 @@ fn resolved_approval_level(
 pub(crate) struct Allowed {
     /// The level of its chat.
     pub(crate) chat: AcpApprovalLevel,
-    /// What the agent's own saved Command turns off, whatever level the chat has.
+    /// The most the agent's own saved Command turns off, whatever level the chat has. A Native
+    /// chat whose own mode asks runs without those switches (`native_command_level`).
     pub(crate) command: AcpApprovalLevel,
 }
 
@@ -1550,9 +1551,15 @@ fn higher(one: AcpApprovalLevel, other: AcpApprovalLevel) -> AcpApprovalLevel {
     }
 }
 
-/// [`Allowed::command`] of a Native chat, a session's row or what one is made of: its host starts
-/// the agent's own Command as it is (acp/spec.rs `build_acp_server_argv`), and the launch only
-/// names it. Ask for an agent without one and for a Terminal.
+/// [`Allowed::command`] of a Native chat, a session's row or what one is made of: what the agent's
+/// own Command turns off with every switch typed into it, for the launch only names it. Ask for an
+/// agent without one and for a Terminal.
+///
+/// The host takes the switches that skip asking out where the chat's own mode asks
+/// (acp/custom_command.rs), so for such a chat this says more than it does. Nothing wider starts by
+/// that only because a successor always has the same agent
+/// (`populate_successor_session_create_params`): the same mode and Command decide both sides. A
+/// handover that may name another agent has to read the mode here too.
 fn native_command_level(project: &Value, chat: &Value) -> AcpApprovalLevel {
     let agent_id = chat.get("agentId").and_then(Value::as_str);
     crate::acp::session_acp_family(chat)
@@ -1721,8 +1728,8 @@ pub(crate) fn create_successor_session_params(
                 ));
             }
         }
-        // No launch flag takes a switch out of the agent's own Command, and a Terminal's launch
-        // line says it with the rest. `source_level` can come from a launch before the user
+        // The agent's own Command counts with every switch in it (`native_command_level`), and a
+        // Terminal's launch line says it with the rest. `source_level` can come from a launch before the user
         // lowered the level.
         let before = Allowed::of_chat(db, project, source_session)?;
         let before = higher(before.chat, before.command);

@@ -509,7 +509,7 @@ fn seen_row(note: &Value, answer: &str, at: i64, now_ms: i64) -> Value {
         "askKind": "todo",
         // Its read-only view says "Seen 5m ago" where an answer's says "Answered".
         "settledWord": match (answer.is_empty(), kind) {
-            (true, "suggestion") => "Dismissed",
+            (true, "suggestion") => "Discarded",
             (true, _) => "Seen",
             _ => "Answered",
         },
@@ -767,11 +767,11 @@ fn found_by(note: &Value) -> String {
 }
 
 /// A suggestion card's foot: Dismiss at the left (its Seen: the card goes and the same
-/// suggestion is not sent again) and Later (`row_snooze::later`, added once the row is known to be
-/// listed: away until tomorrow), Reply and Queue it at the right. Reply is every ping's Reply: its `reply` opens the
-/// floating reply box (desktop reply_popover.rs, the phone's QuestionReply sheet) on the session's
-/// one Reply draft, and the box sends its words through `send` as `text`. The user's decision is in
-/// server/src/session_needs_you/suggestion_answers.rs.
+/// suggestion is not sent again) and Tomorrow (`row_snooze::later`, added once the row is known to be
+/// listed: away until tomorrow), Add to Chat, Reply and Handle it at the right. Add to Chat is its
+/// `reply`: it puts `pill` in the chat box (the user's decision is at `ADD_TO_CHAT` in gx-protocol
+/// suggestion_types.rs). A client from before it opens the floating reply box, which sends its words
+/// through `send` as `text`.
 ///
 /// CDXC:Coordinators 2026-12-08 DECISION:
 /// User, of the first build's text field in the card: "this way of replying is different than the
@@ -793,6 +793,10 @@ fn suggestion_actions(
             "tag": "",
             "name": title,
             "send": answer("reply"),
+            // Add to Chat: straight into the chat box, with no form (desktop row_reply.rs).
+            "label": suggestion_types::ADD_TO_CHAT,
+            "toChat": true,
+            "pill": crate::questions::answer_pills::pill(title, id, false),
         },
         "doIt": {
             "label": super::suggestion_queue::do_it_label(state),

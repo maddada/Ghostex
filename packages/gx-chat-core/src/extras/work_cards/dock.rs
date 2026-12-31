@@ -403,7 +403,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
                 // One gxserver moved here because its question is over says why.
                 "outcome": crate::questions::open_questions::over_because(state, &asker.id)
-                    .unwrap_or_else(|| "Dismissed".to_string()),
+                    .unwrap_or_else(|| "Discarded".to_string()),
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "at": at,
                 "open": open_resource(state, asker),
@@ -506,7 +506,7 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             // No green shield: that one says it was allowed.
             "askKind": "",
             "title": title,
-            "outcome": "Dismissed",
+            "outcome": "Discarded",
             "age": crate::transcript::message_time::age_label(now_ms, at),
             "at": at,
             "readOnly": super::recent_answers::read_only(&[], "", ""),
@@ -1089,7 +1089,7 @@ fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let parts: Vec<String> = [
         (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings"))),
         (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses"))),
-        (todos > 0).then(|| format!("{} dismissed", count(todos, "to-do", "to-dos"))),
+        (todos > 0).then(|| format!("{} discarded", count(todos, "to-do", "to-dos"))),
     ]
     .into_iter()
     .flatten()

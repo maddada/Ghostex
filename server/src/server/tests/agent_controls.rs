@@ -246,6 +246,9 @@ async fn an_older_change_is_not_undone_past_a_newer_one() {
         controls.ok(&agent, name(next)).await;
     }
     let changes = controls.changes().await;
+    let count = json!({"op": "changes", "countOnly": true});
+    let count = controls.ok(&agent, count).await;
+    assert_eq!(count, json!({"count": changes.len()}));
     let undo = |index: usize| json!({"op": "undo", "id": changes[index]["id"]});
     let (status, _) = controls.answer(&agent, undo(2)).await;
     assert_ne!(

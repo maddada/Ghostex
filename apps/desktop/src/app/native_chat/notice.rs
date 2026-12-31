@@ -754,13 +754,19 @@ impl NativeChatView {
                         && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID)
                         .then(|| text(action, "accountId"))
                         .filter(|account| !account.is_empty());
+                    let action_label = text(action, "label");
+                    let action_label = if action["id"] == "useOwnLogin" {
+                        ghostex_i18n::tr(&action_label)
+                    } else {
+                        action_label.as_str()
+                    };
                     actions.push(
                         self.tone_button(
                             gpui::SharedString::from(format!(
                                 "notice-action:{}",
                                 text(action, "id")
                             )),
-                            &text(action, "label"),
+                            action_label,
                             None,
                             kind,
                             None,

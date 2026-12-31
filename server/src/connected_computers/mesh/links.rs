@@ -73,6 +73,7 @@ pub(in crate::connected_computers) fn send(
     server_id: &str,
     path: &str,
     body: &[u8],
+    user_acted: bool,
 ) -> Result<pairs::Reply> {
     let (pair, me, backup, ways) = {
         let guard = mesh();
@@ -99,6 +100,7 @@ pub(in crate::connected_computers) fn send(
         &me,
         path,
         body,
+        user_acted,
         backup,
         "Agent access is off on the other computer, or it just woke up and is checking your other computers. Try again in a minute, or open Settings › Devices.",
         "That computer did not answer. Check that it is on and online in Settings › Devices.",

@@ -53,6 +53,7 @@ mod publish;
 mod question_numbers;
 mod questions;
 mod retire;
+pub(crate) mod saves;
 mod scroll;
 mod search_text;
 mod section_numbers;
@@ -165,13 +166,16 @@ pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
     retire_pages, retired_page_ids, take_back_retired_pages,
 };
+pub(crate) use saves::save_from_page;
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use search_text::{
     page_files, page_record, page_words, PageFiles, PageRecord, PageWords,
 };
 pub(crate) use section_numbers::{section_numbers, SectionNumber};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
-pub(crate) use shared::{online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY};
+pub(crate) use shared::{
+    online_page, shared_page, SHARED_PAGE_CONTENT_SECURITY_POLICY, SHARED_PAGE_SANDBOX,
+};
 pub(crate) use size_report::size_report;
 pub(crate) use source::{
     handle_read_http as handle_read_visual_page_source_http,

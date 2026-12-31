@@ -6,6 +6,7 @@
 //! CDXC:AgentProviders 2026-09-28 SEE-ALSO:
 //! Ported from packages/shared/sidebar-agents.ts (deleted 2026-10-01) (`getDefaultSidebarAgentById` / `ByIcon`), packages/shared/sidebar-agent-accept-all.ts (deleted 2026-10-01) (`resolveAgentAcceptAllSpec`), packages/shared/session-chat-agents.ts (`resolveSessionChatTranscriptAgent`), packages/shared/ghostex-settings/option-tables.ts (deleted 2026-10-01) (`getPreferredAgentInterfaceOverrideOptions`), packages/shared/ghostex-settings/session-title-generation.ts (deleted 2026-10-01) (`getSessionTitleGenerationCommandPreview`) and packages/core-ui/settings-modal/drag-data.ts (deleted 2026-10-01); the data tables come from the generated catalog, so only this logic must follow those files.
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
+use ghostex_settings_catalog::permission_level::PermissionLevel;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -18,6 +19,11 @@ pub(in super::super) struct AgentButton {
     pub(in super::super) command: Option<String>,
     pub(in super::super) icon: Option<String>,
     pub(in super::super) accept_all_mode: Option<String>,
+    /// The level its new chats get whatever the computer's is, as gxserver counts its mode and its
+    /// command (server/src/agents/permission_level.rs).
+    pub(in super::super) permission_level: Option<PermissionLevel>,
+    /// Without one: the level its new chats get where a stricter one is set.
+    pub(in super::super) least_permission_level: Option<PermissionLevel>,
     /// The agent is on: it shows in the launcher, the New Thread picker and the phone.
     pub(super) enabled: bool,
     /// A built-in agent (no Delete, only off).
@@ -57,6 +63,10 @@ fn agent_button(agent: &Value, enabled: bool) -> Option<AgentButton> {
         command: text(agent, "command"),
         icon: text(agent, "icon").filter(|icon| !icon.is_empty()),
         accept_all_mode: text(agent, "acceptAllMode"),
+        permission_level: text(agent, "permissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
+        least_permission_level: text(agent, "leastPermissionLevel")
+            .and_then(|level| PermissionLevel::parse(&level)),
         enabled: agent
             .get("enabled")
             .and_then(Value::as_bool)
@@ -124,6 +134,9 @@ pub(super) fn agents_known_first(hud: Option<&Value>) -> Vec<AgentButton> {
             default_command: Some(default.command.clone()),
             synced_from: None,
             terminal_only: terminal_only(&default.agent_id),
+            // Only the list says these.
+            permission_level: None,
+            least_permission_level: None,
         });
     }
     agents

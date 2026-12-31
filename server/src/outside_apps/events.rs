@@ -380,6 +380,11 @@ fn still(runtime: &Runtime, app_id: &str) -> Result<OutsideApp, Wrong> {
         .ok_or_else(forbidden)
 }
 
+/// Whether the app still hears of `project`.
+fn still_hears(runtime: &Runtime, app_id: &str, project: &str) -> bool {
+    still(runtime, app_id).is_ok_and(|app| app.projects.allows(project))
+}
+
 pub(super) fn list() -> Value {
     let named = |what: &str| {
         json!({
@@ -490,18 +495,33 @@ async fn wanted(state: &Arc<AppState>, app: &OutsideApp, params: &Value) -> Resu
         .map_err(invalid)
 }
 
+/// The page as the app may have it once it is read: the user may have closed the door on the app, or
+/// taken a project away, while it was.
 async fn page(
     runtime: &Arc<Runtime>,
     state: &Arc<AppState>,
-    app: OutsideApp,
+    mut app: OutsideApp,
     wanted: &Wanted,
     from: Option<i64>,
     max: usize,
-) -> Result<Page, String> {
-    let (runtime, state, wanted) = (runtime.clone(), state.clone(), wanted.clone());
-    let read = move || runtime.events.page(&state, &app, &wanted, from, max);
-    let read = tokio::task::spawn_blocking(read).await;
-    read.unwrap_or_else(|_| Err("Try again.".into()))
+) -> Result<Page, Wrong> {
+    loop {
+        let (log, state, wanted) = (runtime.clone(), state.clone(), wanted.clone());
+        let reader = app.clone();
+        let read = move || {
+            #[cfg(test)]
+            log.begins_to_read();
+            log.events.page(&state, &reader, &wanted, from, max)
+        };
+        let read = tokio::task::spawn_blocking(read).await;
+        let now = still(runtime, &app.id)?;
+        if now.projects == app.projects {
+            return read
+                .unwrap_or_else(|_| Err("Try again.".into()))
+                .map_err(|message| wrong(StatusCode::OK, -32603, message));
+        }
+        app = now;
+    }
 }
 
 fn working_in(runtime: &Runtime) -> Result<Arc<AppState>, Wrong> {
@@ -521,9 +541,7 @@ pub(super) async fn poll(
     let wanted = wanted(&state, &app, params).await?;
     let asked = params["maxEvents"].as_u64();
     let max = asked.map_or(PAGE, |max| (max.min(KEPT_MAX as u64) as usize).max(1));
-    let page = page(runtime, &state, app, &wanted, from, max)
-        .await
-        .map_err(|message| wrong(StatusCode::OK, -32603, message))?;
+    let page = page(runtime, &state, app, &wanted, from, max).await?;
     let events: Vec<Value> = page.events.into_iter().map(|(_, event)| event).collect();
     Ok(json!({
         "events": events,
@@ -542,13 +560,24 @@ struct Stream {
     /// The request's id, which every message carries.
     id: Value,
     heartbeat: Duration,
-    out: mpsc::Sender<String>,
+    out: mpsc::Sender<Line>,
+}
+
+/// One message on its way to the app, and the project an event in it is about.
+struct Line {
+    project: Option<String>,
+    text: String,
 }
 
 impl Stream {
     /// False once nobody reads any more.
     async fn say(&self, message: Value) -> bool {
-        self.out.send(format!("data: {message}\n\n")).await.is_ok()
+        let project = message["params"]["data"]["project"].as_str();
+        let line = Line {
+            project: project.map(str::to_string),
+            text: format!("data: {message}\n\n"),
+        };
+        self.out.send(line).await.is_ok()
     }
 
     async fn tell(&self, method: &str, mut params: Value) -> bool {
@@ -572,6 +601,14 @@ impl Stream {
         let result = json!({ "resultType": "complete", "_meta": { STREAM_KEY: self.id } });
         self.say(json!({ "jsonrpc": "2.0", "id": self.id, "result": result }))
             .await;
+    }
+
+    async fn shut_out(&self) {
+        let error =
+            json!({ "code": -32024, "message": "Forbidden", "data": { "reason": NOT_ANY_MORE } });
+        if self.tell("terminated", json!({ "error": error })).await {
+            self.over().await;
+        }
     }
 
     async fn run(self, first: Page) {
@@ -619,18 +656,17 @@ impl Stream {
                 still(&self.runtime, &self.app_id),
                 working_in(&self.runtime),
             ) else {
-                let error = json!({ "code": -32024, "message": "Forbidden", "data": { "reason": NOT_ANY_MORE } });
-                if self.tell("terminated", json!({ "error": error })).await {
-                    self.over().await;
-                }
-                return;
+                return self.shut_out().await;
             };
             let from = page.cursor;
             let read = self::page(&self.runtime, &state, app, &self.wanted, Some(from), PAGE);
             match read.await {
                 Ok(next) => page = next,
-                Err(message) => {
-                    let error = json!({ "code": -32603, "message": message });
+                Err(_) if still(&self.runtime, &self.app_id).is_err() => {
+                    return self.shut_out().await;
+                }
+                Err(wrong) => {
+                    let error = json!({ "code": wrong.code, "message": wrong.message });
                     if !self.tell("error", json!({ "error": error })).await {
                         return;
                     }
@@ -655,14 +691,12 @@ pub(super) async fn stream(
     let place = runtime.events.place(&app.id, "streams");
     let place = place.ok_or_else(|| too_many(AT_ONCE))?;
     let app_id = app.id.clone();
-    let first = page(runtime, &state, app, &wanted, from, PAGE)
-        .await
-        .map_err(|message| wrong(StatusCode::OK, -32603, message))?;
+    let first = page(runtime, &state, app, &wanted, from, PAGE).await?;
     let asked = params["heartbeatMs"].as_u64().unwrap_or(HEARTBEAT_MS);
     let (out, read) = mpsc::channel(16);
     let stream = Stream {
         runtime: runtime.clone(),
-        app_id,
+        app_id: app_id.clone(),
         wanted: Wanted {
             // It bounds where a stream begins, not what comes later.
             max_age_ms: None,
@@ -676,9 +710,15 @@ pub(super) async fn stream(
         let _place = place;
         stream.run(first).await;
     });
-    let read = futures_util::stream::unfold(read, |mut read| async {
-        let next = read.recv().await?;
-        Some((Ok::<_, Infallible>(next), read))
+    // An app that reads slowly lets lines wait here, so each event is looked at as it leaves.
+    let from = (read, runtime.clone(), app_id);
+    let read = futures_util::stream::unfold(from, |(mut read, runtime, app_id)| async {
+        loop {
+            let Line { project, text } = read.recv().await?;
+            if project.is_none_or(|project| still_hears(&runtime, &app_id, &project)) {
+                return Some((Ok::<_, Infallible>(text), (read, runtime, app_id)));
+            }
+        }
     });
     let mut response = Response::new(Body::from_stream(read));
     set(&mut response, "content-type", "text/event-stream");

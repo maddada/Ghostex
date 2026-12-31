@@ -6,7 +6,8 @@ use std::sync::Arc;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 
 use super::super::reach::Reach;
-use super::super::store::{Level, Projects, Store};
+use super::super::service::now_ms;
+use super::super::store::{Closing, Level, Projects, Store};
 use super::*;
 use crate::domain::DomainRepository;
 use crate::server::tests::helpers::test_app_state;
@@ -28,7 +29,7 @@ fn rig(level: Level, projects: Projects) -> Rig {
     let app = serde_json::from_value(app).unwrap();
     let added = runtime.store.change(|apps| {
         apps.on = true;
-        apps.add(app, 1).is_some()
+        apps.add(app, now_ms()).is_some()
     });
     assert_eq!(added, Ok(true));
     Rig {
@@ -99,6 +100,14 @@ impl Rig {
             let chat = chat.unwrap()["sessionId"].as_str().unwrap().to_string();
             (project, chat)
         });
+        // As in Ghostex: the tools and the server they work in share one list of apps.
+        let app = self.app();
+        self.runtime = state.outside_apps.runtime.clone();
+        let added = self.runtime.store.change(|apps| {
+            apps.on = true;
+            apps.add(app, now_ms()).is_some()
+        });
+        assert_eq!(added, Ok(true));
         self.runtime.work_in(&state);
         self.state = Some(state);
         made
@@ -321,12 +330,79 @@ async fn ghostexs_own_places_are_out_of_reach_even_when_listed() {
     }
 }
 
+/// What the user may take away: the whole app, its sign-in, or the project Shop.
+fn taken_away() -> [Closing; 3] {
+    let app = || "app-1".to_string();
+    [
+        Closing::AppOff(app()),
+        Closing::SignOut(app()),
+        Closing::OnlyProjects(app(), Vec::new()),
+    ]
+}
+
+#[tokio::test]
+async fn a_look_that_waited_or_took_long_tells_nothing_the_user_took_away() {
+    for name in ["read_chat", "list_chats", "list_projects"] {
+        for held in ["turn", "reading"] {
+            for closing in taken_away() {
+                let what = format!("{name}, {held}, {closing:?}");
+                let mut rig = rig(Level::Look, Projects::All);
+                let [(shop, chat), _] = rig.with_chats();
+                let only = Projects::Only(vec![shop.clone()]);
+                let given = rig.runtime.store.change(|apps| {
+                    apps.app_mut("app-1").unwrap().projects = only;
+                });
+                assert_eq!(given, Ok(()));
+                let arguments = json!({ "chat": format!("{shop}:{chat}") });
+                let told = |said: &Result<Value, String>| format!("{said:?}").contains("Shop");
+                let look = || super::super::tools::run(&rig.runtime, "app-1", name, &arguments);
+                assert!(told(&look().await), "{what}: it reads this otherwise");
+
+                let runtime = rig.runtime.clone();
+                let close = move || drop(runtime.store.close(closing));
+                let said = if held == "turn" {
+                    let turn = rig.runtime.turn_to_look("app-1").lock_owned().await;
+                    let then = async {
+                        // The look has been polled first and waits for its turn.
+                        close();
+                        drop(turn);
+                    };
+                    tokio::join!(biased; look(), then).0
+                } else {
+                    rig.runtime.while_reading(close);
+                    look().await
+                };
+                assert!(rig.runtime.has_read() && !told(&said), "{what}: {said:?}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_chat_starts_for_an_app_the_user_just_shut_out() {
+    for closing in taken_away() {
+        let mut rig = rig(Level::Start, Projects::All);
+        let [(shop, _), _] = rig.with_chats();
+        let runtime = rig.runtime.clone();
+        rig.runtime
+            .while_reading(move || drop(runtime.store.close(closing)));
+        let asked = json!({ "project": shop, "text": "Hello" });
+        assert!(rig.call("start_chat", asked).await.is_err());
+        assert!(rig.runtime.has_read());
+        let state = rig.state.as_ref().unwrap();
+        let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let chats = repository.list_sessions(Some(&shop)).unwrap();
+        assert_eq!(chats.len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn switched_off_in_the_middle_of_a_call_counts() {
     let mut rig = rig(Level::Look, Projects::All);
     rig.with_chats();
     let before = rig.app();
-    let off = super::super::store::Closing::AppOff("app-1".into());
+    let off = Closing::AppOff("app-1".into());
     let _ = rig.runtime.store.close(off);
     let params = json!({ "name": "list_projects" });
     let called = call(&rig.runtime, &before, &params).await.ok().unwrap();

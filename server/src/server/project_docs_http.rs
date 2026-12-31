@@ -201,12 +201,14 @@ async fn browser_link(
         .unwrap_or_else(|error| Err(error.to_string()))
     };
     let path = request.path.clone();
+    let download = request.download;
     let target = match project_path {
         Ok((project_path, working_directory)) => tokio::task::spawn_blocking(move || {
             let target = project_docs::browser_link_target(
                 &project_path,
                 working_directory.as_deref(),
                 &path,
+                download,
             );
             if let Err(error) = &target {
                 log_file_link_not_opened(&project_path, working_directory.as_deref(), &path, error);
@@ -219,7 +221,7 @@ async fn browser_link(
     };
     let named = match &target {
         Ok(project_docs::BrowserLinkTarget::Outside { .. }) if any_file => true,
-        Ok(project_docs::BrowserLinkTarget::Outside { named, asked, .. })
+        Ok(project_docs::BrowserLinkTarget::Outside { named, target, .. })
             if !request.session_id.is_empty() =>
         {
             let names = |path: String| async move {
@@ -232,15 +234,11 @@ async fn browser_link(
                 )
                 .await
             };
-            names(named.clone()).await && {
-                let path = asked.clone();
-                match tokio::task::spawn_blocking(move || project_docs::linked_target(&path)).await
-                {
-                    Ok(Some(target)) => names(target).await,
-                    Ok(None) => true,
-                    Err(_) => false,
+            names(named.clone()).await
+                && match target {
+                    Some(target) => names(target.clone()).await,
+                    None => true,
                 }
-            }
         }
         _ => false,
     };

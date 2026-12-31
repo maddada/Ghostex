@@ -806,6 +806,30 @@ mod tests {
     }
 
     #[test]
+    fn mobile_summary_says_autopilot_is_in_view_only_when_the_rail_shows_it() {
+        let result = json!({ "ok": true, "projects": [], "sessions": [] });
+        let said = |settings: Value| {
+            let summary = to_mobile_session_list(&result, settings.as_object().unwrap());
+            summary.get("sidebarAutopilotInView").cloned()
+        };
+        // Behind the rail's arrow until the user keeps it in view.
+        assert_eq!(said(json!({})), None);
+        let pins = json!(["search", "autopilot"]);
+        assert_eq!(
+            said(json!({ "sidebarRailPins": pins, "sidebarRailKept": ["search"] })),
+            None
+        );
+        assert_eq!(
+            said(json!({ "sidebarRailPins": ["search"], "sidebarRailKept": ["autopilot"] })),
+            None
+        );
+        let mut kept = json!({ "sidebarRailPins": pins, "sidebarRailKept": ["autopilot"] });
+        assert_eq!(said(kept.clone()), Some(json!(true)));
+        kept["sidebarRailOff"] = json!({ "autopilot": false });
+        assert_eq!(said(kept), None);
+    }
+
+    #[test]
     fn mobile_summary_carries_dim_sleeping_sessions_only_when_on() {
         let result = json!({ "ok": true, "projects": [], "sessions": [] });
         let off = to_mobile_session_list(&result, &serde_json::Map::new());

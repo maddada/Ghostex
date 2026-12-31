@@ -1,5 +1,5 @@
-//! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
-//! Dismiss, and Seen or Next, with Seen or Merge for a page for review at its end (page_bar.rs). And
+//! The bar under an item, the same four seats for all of them: Snooze, Reply, Open or
+//! Dismiss, and Seen or Skip, with Seen or Merge for a page for review at its end (page_bar.rs). And
 //! the last thing done with its Undo, at the bottom of the list.
 //!
 //! CDXC:Inbox 2026-12-28 DECISION:
@@ -23,7 +23,7 @@ use super::parts::{Look, RunButton, key_cap, key_of};
 use crate::app::gx_store::InboxWrite;
 use crate::app::helpers::floating_glass_active;
 use crate::app::native_chat::card_deck::CardDeck as _;
-use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, seat_sizes};
+use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, WORDS_FROM, seat_sizes};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
@@ -87,7 +87,7 @@ fn run_bar(lined: bool, p: &ModalPalette) -> gpui::Div {
         })
 }
 
-/// The five seats in the middle of the row.
+/// The four seats in the middle of the row.
 fn run_seats() -> gpui::Div {
     h_flex()
         .flex_1()
@@ -96,11 +96,13 @@ fn run_seats() -> gpui::Div {
         .gap(at(SEATS_GAP))
 }
 
-/// One of the bar's five places, as wide on every item.
+/// One of the bar's four places, as wide on every item.
 struct RunSeat {
     button: RunButton,
     sizes: SeatSizes,
     width: f32,
+    /// Several words, which take the seat's whole room.
+    words: bool,
 }
 
 impl RunSeat {
@@ -109,7 +111,13 @@ impl RunSeat {
             button: RunButton::new(label),
             sizes,
             width: sizes.seat,
+            words: false,
         }
+    }
+
+    fn words(mut self) -> Self {
+        self.words = true;
+        self
     }
 
     /// The seat that goes on, with what it is mostly for.
@@ -123,6 +131,11 @@ impl RunSeat {
         if self.sizes.roomy {
             self.button = self.button.icon(icon);
         }
+        self
+    }
+
+    fn only(mut self, icon: &'static str) -> Self {
+        self.button = self.button.only(icon);
         self
     }
 
@@ -153,14 +166,19 @@ impl RunSeat {
             true => self.button,
             false => self.button.key(""),
         };
-        let edge = if self.sizes.roomy { 6.0 } else { 3.0 };
+        let edge = if self.sizes.roomy && !self.words {
+            6.0
+        } else {
+            3.0
+        };
+        let small = !self.sizes.roomy || (self.words && self.width < WORDS_FROM);
         button
             .draw(id, p)
             .w(at(self.width))
             .px(at(edge))
             .justify_center()
             .overflow_hidden()
-            .when(!self.sizes.roomy, |seat| seat.text_size(at(12.0)))
+            .when(small, |seat| seat.text_size(at(12.0)))
     }
 
     fn on(
@@ -210,6 +228,21 @@ pub(in crate::app::native_inbox) fn run_dismiss(row: &Value) -> Option<Value> {
 
 fn dismisses(row: &Value, answer: &Value) -> bool {
     text(row, "kind") == "suggestion" && answer["command"]["type"] == "markAllInboxRead"
+}
+
+/// What a suggestion's Add to Chat puts in the box of its chat; `None` for every other Reply, and
+/// for one from a Ghostex before it.
+fn run_reply_pill(row: &Value) -> Option<&str> {
+    row["reply"]["pill"]
+        .as_str()
+        .filter(|pill| !pill.is_empty())
+}
+
+pub(super) fn run_reply_word(row: &Value) -> &'static str {
+    match run_reply_pill(row) {
+        Some(_) => ghostex_i18n::tr(suggestion_types::ADD_TO_CHAT),
+        None => "Reply",
+    }
 }
 
 /// The numbered answers above the bar: Seen or Merge for what is for review, and an item's own without
@@ -402,8 +435,8 @@ impl InboxPage {
         Some(row)
     }
 
-    /// The five seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
-    /// sizes: what the item does not have is dimmed, and nothing moves from one item to the next.
+    /// The four seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
+    /// sizes: what the item does not have is an empty place, and nothing moves from one item to the next.
     pub(super) fn render_run_bar(
         &self,
         run: &InboxRun,
@@ -425,6 +458,13 @@ impl InboxPage {
         let looking = run.looking();
         let open = !looking && !gone && row["busy"] != true;
         let seat = |label: &'static str| RunSeat::new(label, sizes);
+        // What the item has nothing for is an empty place (seats.rs in gx-chat-core has the user's
+        // words); what only waits for its answer to go out is dimmed.
+        let sending = !looking && !gone && row["busy"] == true;
+        let absent = |seat: RunSeat, id: &'static str, has: bool| match sending && has {
+            true => seat.dimmed(id, p),
+            false => (div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0))).into_any_element(),
+        };
 
         let restores = looking && self.run_restores(run, step.entry, cx).is_ok();
         let (snooze, reply) = (
@@ -441,57 +481,63 @@ impl InboxPage {
                 cx.listener(|this, _, _, cx| this.run_step(cx, InboxRun::look_back)),
             )
         };
-        let later = if restores {
+        // The first seat: Snooze, or on a done item the way back. Snooze's list also leaves what is
+        // only there to be seen (`show_run_snooze`).
+        let first = if restores {
             back(seat("Back").key(key_of("catchUpLater")), cx)
-        } else {
+        } else if snooze {
+            let (on, row) = (on.clone(), row.clone());
+            seat("Snooze")
+                .menu()
+                .tip("Hide it, then bring it back later")
+                .seat("inbox-run-snooze", p)
+                .on_prepaint(record_menu_owner(&self.run_view.snooze_button))
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        let press = press_position(event);
+                        this.show_run_snooze(&on, &row, press, window, cx);
+                    }),
+                )
+                .into_any_element()
+        } else if seen.is_some() {
             let on = on.clone();
-            let later = seat("Later")
-                .icon("titlebar/clock.svg")
-                .key(key_of("catchUpLater"));
-            match open && seen.is_some() {
-                true => later.tip("Go on. It stays in your Inbox").on(
+            (seat("Skip").key(key_of("catchUpLater")))
+                .tip("Go on. It stays in your Inbox")
+                .on(
                     "inbox-run-later",
                     p,
                     cx.listener(move |this, _, _, cx| this.run_later(on.clone(), cx)),
-                ),
-                false => later.dimmed("inbox-run-later", p),
-            }
-        };
-        let snooze_seat = match snooze {
-            true => {
-                let (on, row) = (on.clone(), row.clone());
-                seat("Snooze")
-                    .menu()
-                    .tip("Hide it, then bring it back later")
-                    .seat("inbox-run-snooze", p)
-                    .on_prepaint(record_menu_owner(&self.run_view.snooze_button))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            let press = press_position(event);
-                            this.show_run_snooze(&on, &row, press, window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            }
-            false => seat("Snooze").menu().dimmed("inbox-run-snooze", p),
+                )
+        } else {
+            absent(
+                seat("Snooze").menu(),
+                "inbox-run-snooze",
+                row["snooze"].is_array(),
+            )
         };
         let reply_seat = match reply {
             true => {
-                let on = on.clone();
-                seat("Reply")
-                    .icon("titlebar/arrow-back-up.svg")
-                    .key(key_of("catchUpReply"))
-                    .on(
-                        "inbox-run-reply",
-                        p,
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_run_reply(&on, InboxWrite::Reply, window, cx)
-                        }),
-                    )
+                let (on, row) = (on.clone(), row.clone());
+                // Add to Chat takes the seat's whole room: its word stands alone.
+                let button = match run_reply_pill(&row) {
+                    Some(_) => (seat(run_reply_word(&row)).words()).tip("Reply in the chat box"),
+                    None => seat("Reply")
+                        .icon("titlebar/arrow-back-up.svg")
+                        .key(key_of("catchUpReply")),
+                };
+                button.on(
+                    "inbox-run-reply",
+                    p,
+                    cx.listener(move |this, _, window, cx| {
+                        this.press_run_reply(&on, &row, window, cx)
+                    }),
+                )
             }
-            false => seat("Reply")
-                .icon("titlebar/arrow-back-up.svg")
-                .dimmed("inbox-run-reply", p),
+            false => absent(
+                seat("Reply").icon("titlebar/arrow-back-up.svg"),
+                "inbox-run-reply",
+                super::secret::takes_reply(&row),
+            ),
         };
         let fourth = if !link.is_empty() {
             seat("Open")
@@ -503,18 +549,22 @@ impl InboxPage {
                 )
         } else if let Some(command) = dismiss {
             let on = on.clone();
-            seat("Dismiss")
+            seat("Discard")
                 .tip("Drop it unanswered. Undo from Recent")
                 .on(
                     "inbox-run-fourth",
                     p,
                     cx.listener(move |this, _, _, cx| {
-                        let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
+                        let (mark, said) = (InboxMark::NotNeeded, "Discarded".to_string());
                         this.run_answer(on.clone(), mark, said, command.clone(), cx)
                     }),
                 )
         } else {
-            seat("Open").dimmed("inbox-run-fourth", p)
+            absent(
+                seat("Discard"),
+                "inbox-run-fourth",
+                run_dismiss(&row).is_some(),
+            )
         };
         let next = if restores {
             let key = step.entry.key.clone();
@@ -534,8 +584,11 @@ impl InboxPage {
         } else {
             let next = match seen.is_some() {
                 true => seat("Seen").last().tip("Mark it seen and go on"),
-                false if gone => seat("Next").last().tip("Go on to the next one"),
-                false => (seat("Next").last())
+                false if gone => (seat("Next").last())
+                    .only("titlebar/arrow-right.svg")
+                    .tip("Go on to the next one"),
+                false => (seat("Skip").last())
+                    .only("titlebar/arrow-right.svg")
                     .look(Look::Plain)
                     .tip("Go on. It stays in your Inbox"),
             };
@@ -561,8 +614,7 @@ impl InboxPage {
                 .child(own)
         });
         let seats = run_seats()
-            .child(later)
-            .child(snooze_seat)
+            .child(first)
             .child(reply_seat)
             .child(fourth)
             .child(next);
@@ -578,7 +630,7 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        let seats = run_seats().children((0..4).map(|_| empty())).child(
+        let seats = run_seats().children((0..3).map(|_| empty())).child(
             RunSeat::new("Done", sizes)
                 .last()
                 .key(key)
@@ -636,9 +688,18 @@ impl InboxPage {
         let Some(button) = button else {
             return;
         };
+        let mut rows = snooze_menu(row, key);
+        if run_seen(row).is_some() && !self.run_floats(cx) {
+            rows.push(serde_json::json!({ "separator": true }));
+            rows.push(serde_json::json!({
+                "label": "Skip for now",
+                "tooltip": "Go on. It stays in your Inbox",
+                "command": { "type": "inboxMenu", "op": "skip", "key": key },
+            }));
+        }
         self.show_menu(
             "inbox-run-snooze".to_string(),
-            snooze_menu(row, key),
+            rows,
             button,
             press,
             window,
@@ -650,6 +711,22 @@ impl InboxPage {
         self.run_view.reply.as_ref().is_some_and(|reply| {
             gpui::Focusable::focus_handle(reply.input.read(cx), cx).is_focused(window)
         })
+    }
+
+    /// The item's Reply: its box, or for a suggestion's Add to Chat the box of its chat.
+    pub(super) fn press_run_reply(
+        &mut self,
+        on: &InboxStepId,
+        row: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pill) = run_reply_pill(row).map(str::to_string) else {
+            self.open_run_reply(on, InboxWrite::Reply, window, cx);
+            return;
+        };
+        let on = on.clone();
+        self.with_app(cx, move |app, cx| app.inbox_run_add_to_chat(&on, &pill, cx));
     }
 
     pub(super) fn open_run_reply(

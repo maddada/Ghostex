@@ -452,7 +452,11 @@ pub(crate) fn switch_draft_agent(
     // Not only drafts: a coordinator before Start and an agent that has recorded no prompt switch
     // in place too (CDXC:Drafts 2026-11-21 in agents/no_conversation.rs). Each keeps what it is:
     // a draft stays a draft, the others stay off the Drafts shelf.
-    if !session_has_no_conversation(db, &session) {
+    if !crate::accounts::apart::has_no_conversation(
+        db,
+        &crate::accounts::store::read(db)?,
+        &session,
+    )? {
         return Err(DomainStateError {
             code: "invalidState",
             message:

@@ -774,6 +774,6 @@ mod tests {
         );
         assert_eq!(WebPlace::Grok.icon(), crate::app::helpers::HEADER_GROK_ICON);
         assert_eq!(header_icon_size(WebPlace::Grok.icon()), 12.0);
-        assert_eq!(header_icon_size("titlebar/users.svg"), HEADER_ICON_BOX);
+        assert_eq!(header_icon_size(HeaderSlot::Share.icon()), HEADER_ICON_BOX);
     }
 }

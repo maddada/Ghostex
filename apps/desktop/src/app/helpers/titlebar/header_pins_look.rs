@@ -120,7 +120,7 @@ impl HeaderSlot {
         match self {
             Self::Work => "titlebar/layout-board-split.svg",
             Self::SessionDetails => "titlebar/circle-half.svg",
-            Self::Share => "titlebar/users.svg",
+            Self::Share => ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
             Self::Popout => "titlebar/external-link.svg",
             Self::Start => TITLEBAR_ICON_PLAYER_PLAY,
             Self::Open => TITLEBAR_ICON_FOLDER_OPEN,

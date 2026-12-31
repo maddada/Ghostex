@@ -641,7 +641,7 @@ impl InboxPage {
         let title = masked_string(text(&entry.row, "title"));
         let done = entry.mark.is_some() || entry.gone;
         let (icon, color) = match entry.mark {
-            Some(InboxMark::Later) => ("titlebar/clock.svg", p.muted),
+            Some(InboxMark::Later) => ("titlebar/arrow-right.svg", p.muted),
             _ if done => ("titlebar/check.svg", p.muted),
             _ => mark(&entry.row, p),
         };

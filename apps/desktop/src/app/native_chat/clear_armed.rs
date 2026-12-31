@@ -2,9 +2,11 @@
 //! this session to take it back. gx-chat-core decides when it shows and what the next message
 //! does (`packages/gx-chat-core/src/composer/clear_arm.rs`, where the user's Q5400 pick is
 //! quoted); this file draws it in the worktree tray's place and look (`worktree_tray.rs`): the
-//! chat box's own fill and border, inset by its corner radius, attached to its top edge.
+//! chat box's own fill and border, inset by its corner radius, attached to its top edge. In a chat
+//! with an Inbox it is a line of its own above that, as wide as the Inbox.
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
@@ -18,6 +20,7 @@ const LINE_HEIGHT: f32 = 24.0;
 impl NativeChatView {
     pub(super) fn render_clear_armed(
         &self,
+        on_box: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -31,8 +34,10 @@ impl NativeChatView {
             div()
                 .w_full()
                 .relative()
-                .px(px(super::composer_rows::COMPOSER_RADIUS * s))
-                .mb(px(-FOOTER_GAP * s))
+                .when(on_box, |this| {
+                    this.px(px(super::composer_rows::COMPOSER_RADIUS * s))
+                        .mb(px(-FOOTER_GAP * s))
+                })
                 .child(
                     div()
                         .id("chat-clear-armed")
@@ -45,7 +50,10 @@ impl NativeChatView {
                         .pb(px(6.0 * s))
                         .rounded_t(px(12.0 * s))
                         .border_1()
-                        .border_b_0()
+                        .map(|this| match on_box {
+                            true => this.border_b_0(),
+                            false => this.rounded_b(px(12.0 * s)),
+                        })
                         .border_color(p.composer_border)
                         .bg(p.composer_background)
                         .text_size(px(12.5 * s))

@@ -48,7 +48,7 @@ pub(super) fn item_icon(p: &SettingsPalette, item: &Value, size: f32) -> AnyElem
         "spaceo" => "modals/settings/device-laptop.svg",
         "code" => "titlebar/brand-vscode.svg",
         "cef" => "modals/settings/browser.svg",
-        "collab" => "modals/settings/users.svg",
+        "collab" => ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
         "easyConnect" => "modals/settings/plug-connected.svg",
         "extension" => "modals/settings/puzzle.svg",
         "node" => "modals/settings/brand-nodejs.svg",
