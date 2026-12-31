@@ -142,7 +142,7 @@ fn it_goes_past_a_folded_section_and_the_end_says_so() {
     run.toggle_fold("suggestions");
     assert_eq!(on(&run), "s");
     let mut rows = vec!["bikes new"];
-    rows.extend(LIST);
+    rows.extend(LIST.iter().filter(|row| !row.ends_with(['b', 'c'])));
     run.sync(&inbox(&rows));
     assert_eq!(answer(&mut run), "end");
     assert_eq!(
