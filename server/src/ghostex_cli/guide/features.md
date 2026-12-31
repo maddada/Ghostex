@@ -482,7 +482,7 @@ View and control another connected computer's full screen (plus audio, mic, file
   - **macOS** requires Screen & System Audio Recording + Accessibility for `GhostexScreen` (macOS 15+ re-prompts monthly locally); closed-lid sharing requires Keep Awake closed-lid mode.
   - **Linux / Windows** require Ghostex >13.6.0. Windows cannot receive lock/Ctrl+Alt+Del remotely and needs a virtual mic (e.g., VB-CABLE) for Phone microphone.
   - Agents, Ghostex terminal panes, and phones cannot enable Remote screen; locked computers cannot be unlocked from a phone.
-  - A locked computer does not stop its own agents while **Allow agents to use this screen** is on: `ghostex screen screenshot`, `click` and `type` go through, but reach only what the system allows while locked, usually just the lock screen. If that is all you see, ask the user to unlock it. Paired phones are still refused.
+  - A locked computer does not stop its own agents while **Allow agents to use this screen** is on. Before typing on a computer that may be locked, take a screenshot: if it shows the lock screen, don't type and never enter a password there (what you type lands in the password box); ask the user to unlock it. Paired phones are still refused.
 
 ---
 
