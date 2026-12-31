@@ -247,7 +247,7 @@ pub use stale_report::*;
 pub use stall::*;
 pub use standing_rules::*;
 pub use state::*;
-pub(crate) use step_lines::{note_answer as note_answer_line, write_due_lines};
+pub(crate) use step_lines::{note_answer as note_answer_line, note_next_model, write_due_lines};
 pub(crate) use stop_guard::*;
 pub use stopped_by_restart::*;
 pub(crate) use suggestion_sections::suggestion_bullets;
