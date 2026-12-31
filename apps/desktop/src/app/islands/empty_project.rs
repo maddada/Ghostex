@@ -434,6 +434,7 @@ impl IslandsStage {
                 scale,
                 dashed: false,
                 dim: 1.0,
+                corner: 0.0,
             };
             picker_card(
                 SharedString::from(format!("islands-recent-{}", chat.session)),
@@ -560,6 +561,7 @@ impl IslandsStage {
                 scale,
                 dashed: false,
                 dim: 1.0,
+                corner: 0.0,
             };
             picker_card(
                 SharedString::from(format!("islands-recent-small-{}", chat.session)),

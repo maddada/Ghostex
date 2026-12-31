@@ -424,14 +424,16 @@ pub(crate) fn view_order_items(
         source: "Custom view",
         visible: view.enabled(),
     }));
-    let order = titlebar_view_order(values);
-    let order: Vec<&str> = order.iter().map(String::as_str).collect();
+    let order = ViewOrder::new(
+        &values.value(BUILT_IN_VIEW_ORDER_KEY),
+        &values.value(VIEW_ORDER_KEY),
+    );
     // The sort is stable: views without a place keep their order at the end.
-    items.sort_by_key(|item| titlebar_view_order_rank(&order, &item.id));
+    items.sort_by_cached_key(|item| order.rank(&item.id));
     items
 }
 
-/// Ghostex's own views, in the order they always have.
+/// Ghostex's own views, in the order they have until the user drags them.
 const BUILT_IN_VIEW_ORDER: [&str; 12] = [
     "agents",
     "terminal",
@@ -447,24 +449,92 @@ const BUILT_IN_VIEW_ORDER: [&str; 12] = [
     "bot-feed",
 ];
 
-/// Whether Arrange views can move the view with this slug.
+/// Where the order of Ghostex's own views is saved, and that of the views the user added. The second
+/// one held them all until 2027; the places of Ghostex's own in it are not read.
+const BUILT_IN_VIEW_ORDER_KEY: &str = "builtInViewOrder";
+const VIEW_ORDER_KEY: &str = "titlebarViewOrder";
+
+/// Whether Arrange views lists the view with this slug.
 pub(crate) fn view_can_be_arranged(slug: &str) -> bool {
+    // The Community's Canvas is one the user added, and has the id of Ghostex's own.
+    #[cfg(not(ghostex_web))]
+    if slug == "extension:canvas" && crate::app::canvas::canvas_extension_installed() {
+        return true;
+    }
     !BUILT_IN_VIEW_ORDER.contains(&slug)
 }
 
-/// Where a view with `slug` sorts: Ghostex's own first, each in its fixed place, then the views the
-/// user added by the saved `titlebarViewOrder`, and last those it does not know.
+/// The order of the views, Ghostex's own first.
 ///
 /// CDXC:Titlebar 2026-12-31 DECISION:
-/// User: "the ones built in shouldn't be able to be arranged around but the ones that user added below should be numbered to launch 1 to 9 basically". Supersedes the one order for built-in, extension and custom views of 2026-09-09 and 2026-09-20; places of built-in views in a saved order are ignored.
+/// User: "the ones built in shouldn't be able to be arranged around but the ones that user added below should be numbered to launch 1 to 9 basically". Supersedes the one order for built-in, extension and custom views of 2026-09-09 and 2026-09-20. Since 2027-01-01 the built-in ones can be dragged too, among themselves (CDXC:Workarea in render/view_card_drag.rs).
 ///
 /// CDXC:Changes 2026-10-25 DECISION: User wants the Changes view on by default and, in the default order of views, right after Files.
-pub(crate) fn titlebar_view_order_rank(order: &[&str], slug: &str) -> (usize, usize) {
-    if let Some(place) = BUILT_IN_VIEW_ORDER.iter().position(|id| *id == slug) {
-        return (0, place);
+pub(crate) struct ViewOrder {
+    built_in: Vec<String>,
+    added: Vec<String>,
+}
+
+impl ViewOrder {
+    fn new(built_in: &Value, added: &Value) -> Self {
+        Self {
+            built_in: string_list(Some(built_in)),
+            added: string_list(Some(added)),
+        }
     }
-    let place = order.iter().position(|id| *id == slug);
-    (1, place.unwrap_or(usize::MAX))
+
+    pub(crate) fn saved() -> Self {
+        let settings = crate::shared_settings::shared_sidebar_settings_snapshot();
+        let value = |key| settings.object().get(key).cloned().unwrap_or_default();
+        Self::new(&value(BUILT_IN_VIEW_ORDER_KEY), &value(VIEW_ORDER_KEY))
+    }
+
+    /// Where the view `slug` sorts: by group, then its saved place, then its usual one.
+    pub(crate) fn rank(&self, slug: &str) -> (bool, usize, usize) {
+        let added = view_can_be_arranged(slug);
+        let usual = match added {
+            false => BUILT_IN_VIEW_ORDER.iter().position(|id| *id == slug),
+            // Websites, then the others by name, in Settings as in the picker.
+            true => official_extensions()
+                .iter()
+                .filter(|extension| extension.category == "project-websites")
+                .position(|site| slug.strip_prefix("extension:") == Some(site.id.as_str())),
+        };
+        let saved = match added {
+            false => &self.built_in,
+            true => &self.added,
+        };
+        let saved = saved.iter().position(|id| id == slug);
+        let last = usize::MAX;
+        (added, saved.unwrap_or(last), usual.unwrap_or(last))
+    }
+
+    /// What to save, and in which setting, once the views in `shown`, all of one group, are to stand
+    /// in that order. Views that are not shown (turned off, not of this project, or Chat in Classic)
+    /// keep their places.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn reordered(&self, shown: &[String]) -> (&'static str, Value) {
+        let added = shown.first().is_some_and(|id| view_can_be_arranged(id));
+        let (key, mut order) = if added {
+            (VIEW_ORDER_KEY, self.added.clone())
+        } else {
+            let mut all = BUILT_IN_VIEW_ORDER.map(str::to_string).to_vec();
+            all.sort_by_cached_key(|id| self.rank(id));
+            (BUILT_IN_VIEW_ORDER_KEY, all)
+        };
+        for id in shown {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        let mut next = shown.iter();
+        for id in order.iter_mut().filter(|id| shown.contains(*id)) {
+            if let Some(view) = next.next() {
+                id.clone_from(view);
+            }
+        }
+        (key, json!(order))
+    }
 }
 
 /// `settings.titlebarViewOrder`.
