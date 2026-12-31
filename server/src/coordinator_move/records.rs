@@ -111,7 +111,7 @@ const fn own(before: &'static str, between: char) -> Own {
     }
 }
 
-const OWN: [Own; 13] = [
+const OWN: [Own; 14] = [
     own("coordinatorControl/v1/", '/'),
     Own {
         before: "coordinatorControl/v1/",
@@ -129,7 +129,11 @@ const OWN: [Own; 13] = [
     own("coordinatorDigest:", ':'),
     own("coordinatorUnlinkedPages:", ':'),
     own("coordinatorLeftOverPoints:", ':'),
+    // That it still owes the user "all done" (coordinators/workers_run.rs): its workers stay its
+    // own, whether they follow or not.
+    own(ALL_DONE_OWED, '/'),
 ];
+const ALL_DONE_OWED: &str = "coordinatorAllDoneOwed/";
 
 impl Own {
     fn key(&self, chat: &Key) -> String {
@@ -711,6 +715,8 @@ impl Records {
                 row.retain(|name, _| !table.clocks.contains(&name.as_str()));
             }
         }
+        // Set and cleared as its workers start and end.
+        kept.own.remove(&own(ALL_DONE_OWED, '/').name());
         sha2::Digest::update(seal, json!(kept).to_string().as_bytes());
     }
 }

@@ -122,6 +122,10 @@ fn a_whole_one(db: &Connection, key: &Key) {
             json!([]),
         ),
         (
+            format!("coordinatorAllDoneOwed/{}/{}", key.0, key.1),
+            json!({ "owed": true }),
+        ),
+        (
             "sessionWorkTopics".to_string(),
             json!({ format!("{}:{}", key.0, key.1): { "text": "Doors" }, "P1:G5": { "text": "x" } }),
         ),
@@ -284,6 +288,11 @@ fn a_clock_is_no_change_and_a_new_note_is_one() {
     .expect("seen");
     db.execute("UPDATE coordinators SET updatedAt = 'now'", [])
         .expect("touched");
+    db.execute(
+        "DELETE FROM metadata WHERE key LIKE 'coordinatorAllDoneOwed/%'",
+        [],
+    )
+    .expect("said");
     assert_eq!(sealed(&Records::read(&db, &key).expect("read")), before);
     coordinators::record_coordinator_digest(&db, &key, "One more");
     assert_ne!(sealed(&Records::read(&db, &key).expect("read")), before);
