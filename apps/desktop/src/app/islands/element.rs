@@ -571,11 +571,12 @@ impl IslandsStage {
     }
 
     /// How far a pane that ends at `right` reaches into the corner with the window's own buttons:
-    /// not at all while it ends in the room before the first of them, where it needs no step.
+    /// not at all while it ends in the room before the first of them, where it needs no step. The
+    /// widest pane with a neighbour peeking in ends right at that button, so half a point is let go.
     fn under_caption(&self, right: f32) -> f32 {
         let corner = self.size.width.as_f32() - self.place.margin - self.place.caption;
         let under = right - corner;
-        if under > BEFORE_BUTTONS * self.scale {
+        if under > BEFORE_BUTTONS * self.scale + 0.5 {
             under
         } else {
             0.0
