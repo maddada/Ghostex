@@ -1535,3 +1535,97 @@ fn a_message_on_hold_again_is_not_taken_back_once_its_computer_is_there() {
     assert_eq!(phone.called(Ask), 0);
     assert_eq!(phone.rows().len(), 1);
 }
+
+/// Cancelled and sent again at once, and the hold overtakes the cancel: the other computer names its
+/// old copy for the hold, then the cancel takes that copy away. The words must be somewhere.
+#[test]
+fn a_hold_that_overtakes_the_cancel_does_not_lose_the_message() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let yes = RpcOutcome::Ok {
+        result: json!({ "held": held }),
+    };
+    phone.send("hello", "id-1");
+    phone.answer(Hold, yes.clone());
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    phone.out.reverse();
+    phone.answer(Hold, yes);
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    // The other computer has nothing any more.
+    phone.held.clear();
+    phone.wait(6_000.0);
+    let held_again = phone.called(Hold) == 3 && phone.rows().len() == 1;
+    let back_in_the_box = phone.boxed.len() == 2;
+    assert!(held_again || back_in_the_box, "the message is nowhere");
+}
+
+/// The other way round: the cancel is answered first, and the hold still names the copy it took
+/// off. The message goes on hold once more.
+#[test]
+fn a_hold_answered_with_a_copy_that_was_cancelled_is_made_again() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held =
+        |id: &str| json!({ "id": id, "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    let yes = |id: &str| RpcOutcome::Ok {
+        result: json!({ "held": held(id) }),
+    };
+    phone.send("hello", "id-1");
+    phone.answer(Hold, yes("held-9"));
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.answer(Hold, yes("held-9"));
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1", "id-1"]);
+    phone.answer(Hold, yes("held-10"));
+    phone.held = vec![held("held-10")];
+    for _ in 0..3 {
+        phone.wait(6_000.0);
+    }
+    assert_eq!(phone.rows().len(), 1);
+    assert_eq!(phone.called(Hold), 3);
+    assert_eq!(phone.boxed, ["hello"], "only from the press");
+}
+
+/// A list the other computer read before the cancel, and that comes after it.
+#[test]
+fn a_cancelled_message_does_not_show_again_from_an_older_list() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-9", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.held = vec![held.clone()];
+    phone.send("hello", "id-1");
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    phone.wait(6_000.0);
+    assert_eq!(phone.rows().len(), 1);
+    phone.press("removeQueue", "hello");
+    phone.answer(
+        Unhold,
+        RpcOutcome::Ok {
+            result: json!({ "cancelled": true, "text": "hello" }),
+        },
+    );
+    phone.wait(6_000.0);
+    assert!(phone.rows().is_empty());
+    assert_eq!(phone.called(Unhold), 1);
+}

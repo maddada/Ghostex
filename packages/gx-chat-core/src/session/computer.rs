@@ -35,6 +35,9 @@ const CHECK_AFTER_MS: f64 = 10_000.0;
 /// A wait that is over by this much ended while the app was asleep: its timer fires on time.
 const SLEPT_MS: f64 = 5_000.0;
 
+/// How many ids of cancelled holds are remembered: answers are late by seconds, not by messages.
+const TAKEN_OFF_KEPT: usize = 20;
+
 /// What the host knows about the computer the session runs on ([`Event::ComputerChanged`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -147,6 +150,9 @@ pub struct ComputerState {
     unsure_holds: Vec<UnsureHold>,
     /// Returned messages already put back in the box, so a second read does not do it twice.
     returned_seen: Vec<String>,
+    /// The held ids a cancel took off, the last [`TAKEN_OFF_KEPT`]. The other computer never uses
+    /// one again, so an answer that still names one is older than the cancel.
+    taken_off: Vec<String>,
     local_counter: u64,
 }
 
@@ -776,6 +782,11 @@ fn settle_call(
         return match (outcome, still_shown) {
             (RpcOutcome::Ok { result }, Some(index)) => {
                 if let Some(held) = held_of(&result["held"]) {
+                    // The same message from before, which its cancel took off meanwhile.
+                    if computer.taken_off.contains(&held.id) {
+                        computer.held.remove(index);
+                        return self::hold(state, context, hold.unsent, hold.past_held);
+                    }
                     computer.held[index] = held;
                 }
                 arm_poll(state, context);
@@ -851,6 +862,19 @@ fn settle_call(
     }
     if let Some(at) = (computer.cancels.iter()).position(|cancel| cancel.request == request_id) {
         let cancel = computer.cancels.remove(at);
+        let taken_off = matches!(outcome, RpcOutcome::Ok { result } if result["cancelled"] == true);
+        if taken_off {
+            computer.taken_off.push(cancel.held_id.clone());
+            let over = computer.taken_off.len().saturating_sub(TAKEN_OFF_KEPT);
+            computer.taken_off.drain(..over);
+            // Sent again meanwhile, and that hold got the copy this cancel took off.
+            let again = (computer.held.iter()).position(|held| held.id == cancel.held_id);
+            if let Some(at) = again {
+                let held = computer.held.remove(at);
+                changed_rows(state);
+                return vec![restore(state, held.text, held.send_request_id)];
+            }
+        }
         match outcome {
             // Without a text another device of the user took the words first.
             RpcOutcome::Ok { result } if cancel.returned.is_some() => {
@@ -909,6 +933,9 @@ fn adopt_list(state: &mut ChatState, result: &Value, context: &ChatContext) -> V
             continue;
         };
         let computer = &state.session.computer;
+        if computer.taken_off.contains(&message.id) {
+            continue;
+        }
         let mut cancels = computer.cancels.iter();
         // Shown all the same when it was sent again: the other computer keeps one id for both.
         if cancels.any(|cancel| cancel.held_id == message.id)
