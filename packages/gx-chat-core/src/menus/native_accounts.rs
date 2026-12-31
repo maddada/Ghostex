@@ -747,13 +747,8 @@ pub fn native_account_switch_card(
     })
 }
 
-/// `new Date(value).toLocaleString()` as the engine renders it with no locale argument.
-///
-/// CDXC:SessionChat 2026-09-22 WHY:
-/// This is the one locale-dependent call in the whole chat brain (`native-accounts.ts:65`). The
-/// core reads no locale, so it writes the `en-US` form QuickJS produced for the default locale
-/// rather than guessing the user's. It reaches a document only on the recovery line of a session
-/// whose automatic continuation is retrying.
+/// A stamp's full date and time, in the date order and with the clock the host passed. It reaches a
+/// document only on the recovery line of a session whose automatic continuation is retrying.
 fn locale_date_time(value: &str, context: &crate::ChatContext) -> String {
     use crate::menus::time::parse_iso_millis;
     let Some(millis) = parse_iso_millis(value) else {
@@ -763,30 +758,11 @@ fn locale_date_time(value: &str, context: &crate::ChatContext) -> String {
     if let Some(text) = context.formatted_time(crate::FormattedTimeStyle::AccountDateTime, millis) {
         return text.to_string();
     }
-    // A host that passed the user's date order and clock gets them, in local time.
-    if context.clock_format != crate::ClockFormat::default() {
-        let at = crate::transcript::message_time::civil(millis, context.utc_offset_minutes);
-        let second =
-            (millis + i64::from(context.utc_offset_minutes) * 60_000).rem_euclid(60_000) / 1_000;
-        return crate::menus::context::time::locale_date_time(
-            at.year,
-            at.month,
-            at.day,
-            at.hour,
-            at.minute,
-            second as u32,
-            &context.clock_format,
-        );
-    }
-    // `M/D/YYYY, h:mm:ss AM`, local too: since every user starts on `1:30 PM`, a host that passed
-    // its format can look like one that passed none.
-    let at = crate::transcript::message_time::civil(millis, context.utc_offset_minutes);
-    let second =
-        (millis + i64::from(context.utc_offset_minutes) * 60_000).rem_euclid(60_000) / 1_000;
-    let clock = context
-        .clock_format
-        .clock_with_seconds(at.hour, at.minute, second as u32);
-    format!("{}/{}/{}, {clock}", at.month, at.day, at.year)
+    crate::menus::context::time::to_locale_string(
+        millis as f64,
+        context.utc_offset_minutes,
+        &context.clock_format,
+    )
 }
 
 #[cfg(test)]

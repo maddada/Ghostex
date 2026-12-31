@@ -1,29 +1,12 @@
-//! The two locale-formatted stamps the host owes the core, in the form desktop users see today.
+//! The two full dates the host owes the core.
 //!
 //! CDXC:SessionChat 2026-09-22 WHY:
-//! `new Date(ms).toLocaleString()` is the only locale call in the whole chat brain, in two places:
+//! `new Date(ms).toLocaleString()` was the only locale call in the whole chat brain, in two places:
 //! the Codex context panel's "Started" row and the account panel's "Next attempt" recovery line.
 //! The core cannot read a locale, so it takes the rendering from
-//! [`ChatContext::formatted_times`](ghostex_gx_chat_core::ChatContext) and falls back to its own
-//! `en-US` form.
-//!
-//! **That fallback is not what the desktop printed.** The chat brain ran in QuickJS, which is built
-//! with no `Intl` and no locale data at all (`typeof Intl === 'undefined'` inside the runtime), so
-//! its `toLocaleString()` ignores the user's locale AND V8's `en-US` shape and always writes a
-//! zero-padded `MM/DD/YYYY, hh:mm:ss AM/PM` in the machine's local timezone. Measured against
-//! `rquickjs` 0.12, the engine the app embedded until 2026-09-25 (this format is kept so the text
-//! did not change when the brain moved to Rust):
-//!
-//! | stamp (UTC) | QuickJS, `TZ=UTC` |
-//! |---|---|
-//! | 2026-01-02T00:05:09Z | `01/02/2026, 12:05:09 AM` |
-//! | 2026-01-02T12:00:00Z | `01/02/2026, 12:00:00 PM` |
-//! | 2026-01-02T13:07:03Z | `01/02/2026, 01:07:03 PM` |
-//!
-//! The crate's fallback writes `1/2/2026, 12:05:09 AM` for the first of those, and applies no
-//! offset at all on the account line. So the host supplies both, in the shape above, and the
-//! switch to the Rust brain changes neither string. Whether this form should become the user's
-//! real locale is a separate, visible product change; it is not this milestone's to make.
+//! [`ChatContext::formatted_times`](ghostex_gx_chat_core::ChatContext). Since 2026-12-31 both are
+//! written in the computer's own date order with the time as Settings says (CDXC:TimeFormat in
+//! packages/i18n/src/clock.rs), as the core itself does from the same `ClockFormat`.
 
 use ghostex_gx_chat_core::{ChatState, FormattedTime, FormattedTimeStyle};
 use serde_json::Value;
@@ -74,33 +57,13 @@ pub(super) fn formatted_times(state: &ChatState, utc_offset_minutes: i32) -> Vec
     times
 }
 
-/// The stamp in the computer's own date order and clock (GitHub #1417), or in the QuickJS form
-/// below while the OS format could not be read.
+/// The stamp in the computer's own date order (GitHub #1417), its time as Settings says.
 fn locale_string(epoch_ms: i64, utc_offset_minutes: i32) -> String {
-    let format = super::platform::clock_format();
-    if format == ghostex_gx_chat_core::ClockFormat::default() {
-        return quickjs_locale_string(epoch_ms, utc_offset_minutes);
-    }
     ghostex_gx_chat_core::menus::context::time::to_locale_string(
         epoch_ms as f64,
         utc_offset_minutes,
-        &format,
+        &super::platform::clock_format(),
     )
-}
-
-/// `new Date(ms).toLocaleString()` as QuickJS with no locale data writes it:
-/// `MM/DD/YYYY, hh:mm:ss AM/PM`, every field zero padded to two digits, in local time.
-pub(super) fn quickjs_locale_string(epoch_ms: i64, utc_offset_minutes: i32) -> String {
-    let local = epoch_ms + i64::from(utc_offset_minutes) * 60_000;
-    let days = local.div_euclid(86_400_000);
-    let time_of_day = local.rem_euclid(86_400_000);
-    let (year, month, day) = civil_from_days(days);
-    let clock = ghostex_i18n::clock::time_with_seconds(
-        (time_of_day / 3_600_000) as u32,
-        (time_of_day / 60_000 % 60) as u32,
-        (time_of_day / 1_000 % 60) as u32,
-    );
-    format!("{month:02}/{day:02}/{year}, {clock}")
 }
 
 /// `new Date(ms).toISOString()`: `YYYY-MM-DDTHH:MM:SS.sssZ`.

@@ -36,8 +36,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year + i64::from(month <= 2), month, day)
 }
 
-/// `new Date(ms).toLocaleString()` in V8's default `en-US` form: `M/D/YYYY, h:mm:ss AM/PM`, or
-/// the user's own date order and clock when the host passed a non-default [`ClockFormat`].
+/// A stamp's full date and time in local time, in the date order and with the clock the host passed.
 pub fn to_locale_string(epoch_ms: f64, utc_offset_minutes: i32, format: &ClockFormat) -> String {
     let local_ms = epoch_ms + f64::from(utc_offset_minutes) * 60_000.0;
     let total_millis = local_ms.floor() as i64;
@@ -47,19 +46,15 @@ pub fn to_locale_string(epoch_ms: f64, utc_offset_minutes: i32, format: &ClockFo
     let hour24 = time_of_day / 3_600_000;
     let minute = (time_of_day / 60_000) % 60;
     let second = (time_of_day / 1_000) % 60;
-    if *format != ClockFormat::default() {
-        return locale_date_time(
-            year,
-            month as u32,
-            day as u32,
-            hour24 as u32,
-            minute as u32,
-            second as u32,
-            format,
-        );
-    }
-    let clock = format.clock_with_seconds(hour24 as u32, minute as u32, second as u32);
-    format!("{month}/{day}/{year}, {clock}")
+    locale_date_time(
+        year,
+        month as u32,
+        day as u32,
+        hour24 as u32,
+        minute as u32,
+        second as u32,
+        format,
+    )
 }
 
 /// A full date and time in the user's format: `12/04/2026, 20:13:05` or `04.12.2026, 8:13:05 PM`.
