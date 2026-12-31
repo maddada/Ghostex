@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The lab's agent, an "Any ACP agent" for Ghostex: starts with a long chat, notes every message it gets and answers at once."""
+"""The lab's agent, an "Any ACP agent" for Ghostex: starts with a long chat, notes every message it gets and answers at once,
+or, while the file "works" is there, only once that is gone: until then it is in the middle of its turn."""
 import json, os, sys, time, uuid
 
 OUT, TURNS = os.environ["LAB_OUT"], int(os.environ.get("LAB_TURNS", "200"))
@@ -54,6 +55,8 @@ for line in iter(sys.stdin.readline, ""):
             file.write(json.dumps({"at": time.time() * 1000, "session": params["sessionId"], "text": text}) + "\n")
         out({"method": "session/update", "params": {"sessionId": params["sessionId"], "update": {
             "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"Noted ({count})."}}}})
+        while os.path.exists(f"{OUT}/works"):
+            time.sleep(0.05)
         out({"id": number, "result": {"stopReason": "end_turn"}})
     else:
         out({"id": number, "result": {}})

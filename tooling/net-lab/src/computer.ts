@@ -1,5 +1,5 @@
 /** The lab's computer: a real sshd and a real gxserver with a real Easy Connect, in a file system of their own. */
-import { mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,8 @@ export type Session = { projectId: string; sessionId: string; title: string };
 /** A process and everything it started, children first. */
 function family(pid: number): number[] {
   try {
-    const children = readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').split(' ').filter(Boolean).map(Number);
+    // Each thread has a list of its own: a program can start another one from any of them.
+    const children = readdirSync(`/proc/${pid}/task`).flatMap((thread) => readFileSync(`/proc/${pid}/task/${thread}/children`, 'utf8').split(' ').filter(Boolean).map(Number));
     return [...children.flatMap(family), pid];
   } catch {
     return []; // It ended meanwhile.
@@ -135,6 +136,14 @@ export class Computer {
     await this.startServer();
   }
 
+  /** No phone's second Easy Connect key is accepted any more. */
+  async forgetSecondKeys(): Promise<void> {
+    await this.stopServer();
+    const gone = Number(this.do(['python3', '-c', readFileSync(join(LAB, 'computer/forget.py'), 'utf8')]));
+    if (gone === 0) throw new Error('net-lab: the computer had no second key to forget');
+    await this.startServer();
+  }
+
   /** A request as the computer's own programs send it. */
   api(method: string, params: object): any {
     const script = `curl -s "http://127.0.0.1:58744/api/$1" -H "Authorization: Bearer $(cat ${TOKEN})" -H 'Content-Type: application/json' -H 'x-gxserver-protocol-version: 1' -d "$2"`;
@@ -148,12 +157,26 @@ export class Computer {
     this.do(['python3', '/mnt/lab/append.py', file!, text]);
   }
 
+  /** While on, the agent does not finish the turn it is in, so what is queued behind it waits. */
+  agentWorks(on: boolean): void {
+    const file = join(this.folder, 'out/works');
+    if (on) writeFileSync(file, '');
+    else rmSync(file, { force: true });
+  }
+
   received(): { at: number; session: string; text: string }[] {
     try {
       return readFileSync(join(this.folder, 'out/received.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     } catch {
       return [];
     }
+  }
+
+  /** Easy Connect's helper dies on the computer; gxserver starts it again. Only programs that this gxserver started. */
+  killHelper(): void {
+    const helpers = family(this.server!.pid).filter((pid) => /tailcat\0(?:.*\0)?serve\0/.test(readFileSync(`/proc/${pid}/cmdline`, 'utf8')));
+    if (helpers.length === 0) throw new Error('gxserver has no running Easy Connect helper');
+    for (const pid of helpers) process.kill(pid, 'SIGKILL');
   }
 
   /** The computer loses its power: the server, sshd and every login it serves, and nothing that is not the lab's own. */

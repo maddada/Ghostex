@@ -50,6 +50,8 @@ func kindOf(expr ast.Expr) string {
 		return t.Name
 	case *ast.ArrayType:
 		return "[]" + kindOf(t.Elt)
+	case *ast.StarExpr:
+		return "*" + kindOf(t.X)
 	}
 	return fmt.Sprintf("%T", expr)
 }
@@ -93,6 +95,28 @@ var javaTypes = map[string]string{
 // Android it only looks every ten minutes, so a bridge built for Linux would recover far faster than a phone's.
 var asOnAndroid = []string{"net/netmon", "net/netns", "net/netknob", "net/dnscache", "wgengine/magicsock"}
 
+var constraint = regexp.MustCompile(`(?m)^//go:build .*$`)
+
+// bridgeLikeAndroid gives the Linux build a copy of the bridge with the files it has only for Android.
+func bridgeLikeAndroid(files []string, goOut string) {
+	own := filepath.Join(goOut, "bridge")
+	must(os.MkdirAll(own, 0o755))
+	bridge := filepath.Dir(files[0])
+	for _, file := range append([]string{filepath.Join(bridge, "go.mod"), filepath.Join(bridge, "go.sum")}, files...) {
+		name := filepath.Base(file)
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		must(err)
+		if start, ok := strings.CutSuffix(name, "_android.go"); ok {
+			name = start + "_netlab.go"
+			source = constraint.ReplaceAll(source, nil)
+		}
+		must(os.WriteFile(filepath.Join(own, name), source, 0o644))
+	}
+}
+
 // likeAndroid gives the Linux build a copy of the module in which those packages have their Android files.
 func likeAndroid(goOut string) {
 	list := exec.Command("go", "list", "-mod=mod", "-m", "-f", "{{.Dir}}", "tailscale.com")
@@ -102,7 +126,6 @@ func likeAndroid(goOut string) {
 	root := strings.TrimSpace(string(found))
 	android, linux := build.Default, build.Default
 	android.GOOS, linux.GOOS = "android", "linux"
-	constraint := regexp.MustCompile(`(?m)^//go:build .*$`)
 	own := filepath.Join(goOut, "tailscale")
 	must(filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || strings.HasSuffix(path, "_test.go") {
@@ -170,6 +193,8 @@ func main() {
 	must(err)
 	var functions []function
 	callbacks := map[string]callback{}
+	// Types Java gets one of, such as a Dial, and what it can ask of them.
+	objects, methods := map[string]bool{}, map[string][]function{}
 	for _, file := range files {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
@@ -179,13 +204,23 @@ func main() {
 		for _, decl := range parsed.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
-				if d.Recv == nil && d.Name.IsExported() {
+				if !d.Name.IsExported() {
+					continue
+				}
+				if d.Recv == nil {
 					functions = append(functions, read(d.Name.Name, d.Type))
+				} else {
+					of := strings.TrimPrefix(kindOf(d.Recv.List[0].Type), "*")
+					methods[of] = append(methods[of], read(d.Name.Name, d.Type))
 				}
 			case *ast.GenDecl:
 				for _, spec := range d.Specs {
 					t, ok := spec.(*ast.TypeSpec)
 					if !ok || !t.Name.IsExported() {
+						continue
+					}
+					if _, ok := t.Type.(*ast.StructType); ok {
+						objects[t.Name.Name] = true
 						continue
 					}
 					i, ok := t.Type.(*ast.InterfaceType)
@@ -208,6 +243,9 @@ func main() {
 		}
 		if _, ok := callbacks[kind]; ok {
 			return kind
+		}
+		if name, ok := strings.CutPrefix(kind, "*"); ok && objects[name] {
+			return name
 		}
 		must(fmt.Errorf("the lab can't hand a %s to Java yet", kind))
 		return ""
@@ -264,11 +302,12 @@ func main() {
 	mod, err := os.ReadFile(filepath.Join(bridge, "go.mod"))
 	must(err)
 	text := regexp.MustCompile(`(?m)^module .*$`).ReplaceAllString(string(mod), "module ghostex.local/netlabbridge")
-	text += "\nrequire ghostex.local/tailcatbridge v0.0.0\n\nreplace ghostex.local/tailcatbridge => " + bridge + "\n"
+	text += "\nrequire ghostex.local/tailcatbridge v0.0.0\n\nreplace ghostex.local/tailcatbridge => ./bridge\n"
 	must(os.WriteFile(filepath.Join(goOut, "go.mod"), []byte(text), 0o644))
 	sum, err := os.ReadFile(filepath.Join(bridge, "go.sum"))
 	must(err)
 	must(os.WriteFile(filepath.Join(goOut, "go.sum"), sum, 0o644))
+	bridgeLikeAndroid(files, goOut)
 	likeAndroid(goOut)
 
 	signature := func(f function) string {
@@ -291,32 +330,45 @@ func main() {
 		b.WriteString("}\n")
 		must(os.WriteFile(filepath.Join(javaOut, name+".java"), []byte(b.String()), 0o644))
 	}
-	var b strings.Builder
-	b.WriteString("package dev.ghostex.tailcatbridge;\n\npublic final class Tailcatbridge {\n")
-	b.WriteString("  public static void connectTo(String socket) throws java.io.IOException { netlab.BridgeLink.connect(socket); }\n")
-	for _, f := range functions {
+	through := func(link string, f function) string {
 		var args []string
 		for _, p := range f.params {
 			args = append(args, p.name)
 		}
-		body := fmt.Sprintf("netlab.BridgeLink.call(%q, new Object[] {%s})", lower(f.name), strings.Join(args, ", "))
-		switch java(f.result) {
-		case "void":
-		case "String":
+		body := fmt.Sprintf("netlab.BridgeLink.%s%q, new Object[] {%s})", link, lower(f.name), strings.Join(args, ", "))
+		switch kind := java(f.result); {
+		case kind == "void":
+		case kind == "String":
 			body = "return (String) " + body
-		case "boolean":
+		case kind == "boolean":
 			body = "return (Boolean) " + body
-		case "byte[]":
+		case kind == "byte[]":
 			body = "return java.util.Base64.getDecoder().decode((String) " + body + ")"
+		case objects[kind]:
+			body = fmt.Sprintf("return new %s(((Number) %s).intValue())", kind, body)
 		default:
-			body = fmt.Sprintf("return ((Number) %s).%sValue()", body, java(f.result))
+			body = fmt.Sprintf("return ((Number) %s).%sValue()", body, kind)
 		}
 		if !f.failing {
-			body = "try { " + body + "; } catch (Exception error) { throw new RuntimeException(error); }"
-		} else {
-			body += ";"
+			return "try { " + body + "; } catch (Exception error) { throw new RuntimeException(error); }"
 		}
-		fmt.Fprintf(&b, "  public static %s { %s }\n", signature(f), body)
+		return body + ";"
+	}
+	for name := range objects {
+		var b strings.Builder
+		fmt.Fprintf(&b, "package dev.ghostex.tailcatbridge;\n\n/** Lives in the bridge, which knows it by this number. */\npublic final class %s {\n", name)
+		fmt.Fprintf(&b, "  private final int object;\n  %s(int object) { this.object = object; }\n", name)
+		for _, f := range methods[name] {
+			fmt.Fprintf(&b, "  public %s { %s }\n", signature(f), through("callOn(this.object, ", f))
+		}
+		b.WriteString("}\n")
+		must(os.WriteFile(filepath.Join(javaOut, name+".java"), []byte(b.String()), 0o644))
+	}
+	var b strings.Builder
+	b.WriteString("package dev.ghostex.tailcatbridge;\n\npublic final class Tailcatbridge {\n")
+	b.WriteString("  public static void connectTo(String socket) throws java.io.IOException { netlab.BridgeLink.connect(socket); }\n")
+	for _, f := range functions {
+		fmt.Fprintf(&b, "  public static %s { %s }\n", signature(f), through("call(", f))
 	}
 	b.WriteString("}\n")
 	must(os.WriteFile(filepath.Join(javaOut, "Tailcatbridge.java"), []byte(b.String()), 0o644))

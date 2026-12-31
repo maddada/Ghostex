@@ -103,11 +103,24 @@ private fun call(function: LabFunction, args: JSONArray, reply: Reply) {
   }
 }
 
+/** A connection nobody listens to. From 15.2 on it reports one thing more, so its listeners are made to fit. */
+private fun connection(context: LabContext, config: SshConfigRecord): GhostexSshConnection {
+  val constructor = GhostexSshConnection::class.java.constructors.single()
+  val listeners = constructor.parameterTypes.drop(3).map<Class<*>, Any> { type ->
+    when (type.simpleName) {
+      "Function2" -> { _: Any?, _: Any? -> }
+      "Function3" -> { _: Any?, _: Any?, _: Any? -> }
+      else -> error("net-lab: GhostexSshConnection takes a ${type.simpleName}")
+    }
+  }
+  return constructor.newInstance(context, "warm-up", config, *listeners.toTypedArray()) as GhostexSshConnection
+}
+
 /** Loads and compiles the SSH code before the clock starts, as an installed Android app has it compiled ahead of time. */
 private fun warmUp(context: LabContext, config: JSONObject, rounds: Int) {
   repeat(rounds) {
     val record = readRecord(config, SshConfigRecord::class) as SshConfigRecord
-    val connection = GhostexSshConnection(context, "warm-up", record) { _, _ -> }
+    val connection = connection(context, record)
     connection.connect()
     repeat(3) { connection.exec("true", 5_000, null) }
     connection.closeQuietly()

@@ -80,6 +80,8 @@ export async function startNative(): Promise<void> {
   const started = event('started');
   write({ lab: 'start' });
   for (const { name, async: isAsync } of (await started).functions!) available.set(name, isAsync);
+  // From 15.2 on the module names what it can do, and JS goes by that; asked now, as JS cannot wait for the answer.
+  if (available.has('netFeatures')) SYNCHRONOUS.netFeatures = await call('netFeatures', []);
 }
 
 export const lab = {
@@ -87,7 +89,11 @@ export const lab = {
   slept: (ms: number) => write({ lab: 'slept', ms }),
 };
 
+/** What the app calls to begin a new connection, the tunnel under it included; the same names in every version. */
+const DIALS = new Set(['connect', 'startTailcatForward']);
+
 function call(name: string, args: unknown[]): Promise<unknown> {
+  if (DIALS.has(name)) process.stdout.write(`${JSON.stringify({ event: 'dial', at: performance.timeOrigin + performance.now(), call: name })}\n`);
   const id = nextId++;
   const answer = new Promise((resolve, reject) => waiting.set(id, { resolve, reject }));
   write({ id, call: name, args: args.map((arg) => arg ?? null) });

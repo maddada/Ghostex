@@ -15,6 +15,7 @@ public class ConnectivityManager {
     public void onLost(Network network) { }
     public void onUnavailable() { }
     public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) { }
+    public void onLinkPropertiesChanged(Network network, LinkProperties properties) { }
     public void onBlockedStatusChanged(Network network, boolean blocked) { }
   }
 
@@ -62,6 +63,7 @@ public class ConnectivityManager {
       if (!available) { callback.onLost(network); return; }
       callback.onAvailable(network);
       callback.onCapabilitiesChanged(network, new NetworkCapabilities(network.labTransport()));
+      callback.onLinkPropertiesChanged(network, network.labLinkProperties());
     });
   }
 

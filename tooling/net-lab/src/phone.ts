@@ -14,6 +14,12 @@ export class Phone {
   private process!: Bun.Subprocess<'pipe', 'pipe', Bun.BunFile>;
   private pids: number[] = [];
   private ended = false;
+  /** When the present case broke something. */
+  brokenAt?: number;
+  /** The same phone after its app was closed and opened again; from then on it stands for this one. */
+  next?: Phone;
+  /** What went wrong for the person in this case, in words. */
+  readonly faults: string[] = [];
 
   constructor(private readonly network: Network, private readonly built: Built, private readonly app: AppBuild, readonly folder: string) {}
 
@@ -52,6 +58,13 @@ export class Phone {
     }
     this.ended = true;
     for (const wake of [...this.waiting]) wake();
+  }
+
+  /** Something the lab itself saw, among the phone's own reports. */
+  note(event: string, more: object): void {
+    const report = { event, at: Date.now(), ...more };
+    this.reports.push(report);
+    appendFileSync(join(this.folder, 'reports.jsonl'), `${JSON.stringify(report)}\n`);
   }
 
   tell(command: string, args: object = {}): void {
@@ -97,6 +110,23 @@ export class Phone {
     const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['app.log.v1'];
     if (from === undefined || saved === undefined) return undefined;
     return (JSON.parse(saved) as { at: number; message: string }[]).filter(({ at, message }) => at >= from && /(?:replaced|ended) by the phone \(/.test(message)).length;
+  }
+
+  /** Whether the computer has accepted a second Easy Connect key of this phone (src/machines/easyConnectLinkKeyState.ts in the app). */
+  hasSecondKey(): boolean {
+    try {
+      const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['easyConnect.linkKeys.v1'];
+      return Object.keys(JSON.parse(saved ?? '{}')).some((id) => id.endsWith('#2'));
+    } catch {
+      return false; // The app writes it just now.
+    }
+  }
+
+  /** When the app's own log first said this, after `from`. */
+  logged(words: string, from: number): number | null {
+    const saved = JSON.parse(readFileSync(join(this.folder, 'data/async-storage.json'), 'utf8'))['app.log.v1'];
+    const entries: { at: number; message: string }[] = JSON.parse(saved ?? '[]');
+    return entries.find(({ at, message }) => at >= from && message.includes(words))?.at ?? null;
   }
 
   /** The bridge's own word (Tailscale's magicsock) that the tunnel left the relay. */

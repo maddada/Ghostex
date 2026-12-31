@@ -10,13 +10,17 @@ import { Phone, type AppBuild } from './phone';
 
 export type Setup = { built: Built; app: AppBuild; programs: string; folder: string; turns: number; sessions: number; keep: boolean };
 /** Which way the phone reached the computer last, so what its next start tries first. */
-export type Route = 'tailscale' | 'easyConnect' | 'easyConnectOnly' | 'fourComputers';
+/** `easyConnectNew` is `easyConnect` on a phone that has not been connected long enough to register a second key. */
+export type Route = 'tailscale' | 'easyConnect' | 'easyConnectNew' | 'easyConnectOnly' | 'fourComputers';
 
 const WIFI = { name: 'wlan0', address: '192.168.1.50', transport: 'wifi' };
 const CELLULAR = { name: 'cell0', address: '10.64.0.50', transport: 'cellular' };
+const MOBILE_ROUTE = ['default', 'via', '10.64.0.1', 'dev', 'cell0', 'metric', '600'];
 
 /** An assumption: how long Tailscale on a phone takes to find its way over the new network. Case 5s takes twice that. */
 export const TAILSCALE_FOLLOWS_MS = 1000;
+/** So long after a chat's handshake with the computer, a phone that leaves the app over Easy Connect registers its second key. */
+export const SECOND_KEY_DUE = 17_000;
 
 export class Lab {
   readonly network: Network;
@@ -25,6 +29,8 @@ export class Lab {
   private second?: Computer;
   private readonly key: string;
   private readonly kept = new Map<Route, string>();
+  /** What a phone keeps that was paired, and later used over Easy Connect until it had all its keys. */
+  private used!: string;
   private count = 0;
 
   private tailscaleIsSlow = false;
@@ -49,16 +55,19 @@ export class Lab {
     this.computer.startChats(['Oven schedule', 'Order list', 'Last winter'], this.setup.turns);
     this.computer.ghostex('sleep', this.computer.sessions[2]!.sessionId);
     if (this.setup.sessions > 0) await this.computer.addSleeping(this.setup.sessions);
-    await this.firstUse();
+    this.used = await this.usedOverEasyConnect(await this.pairedPhone('first-use'));
   }
 
   private warmUp(): object {
     return { config: { host: '100.64.0.1', port: 22, username: 'lab', privateKey: this.key, keepAliveEnabled: true, keepAliveIntervalSec: 15 }, rounds: 5 };
   }
 
-  /** The phone adds the computer over Tailscale, is paired for Easy Connect, and uses both routes once. */
-  private async firstUse(): Promise<void> {
-    const first = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, 'first-use'));
+  /**
+   * The phone adds the computer over Tailscale and is paired for Easy Connect; answers what it keeps. The app's own pairing
+   * screens don't run here, so for the app it is a phone that was paired by an earlier version.
+   */
+  private async pairedPhone(name: string): Promise<string> {
+    const first = new Phone(this.network, this.setup.built, this.setup.app, join(this.setup.folder, name));
     await first.prepare(this.warmUp());
     first.tell('network', { ...WIFI, up: true });
     first.tell('start');
@@ -70,6 +79,22 @@ export class Lab {
     first.tell('background');
     await Bun.sleep(1000);
     await first.stop();
+    return join(first.folder, 'data');
+  }
+
+  /** A chat over Easy Connect, then the app is left: from then on a phone has its second key, in versions that register one. */
+  private async usedOverEasyConnect(data: string): Promise<string> {
+    const phone = await this.phone('easyConnect', data);
+    phone.tell('start');
+    await phone.event('list.fresh', 60);
+    phone.tell('open', { chat: this.chat });
+    await phone.event('chat.painted', 30);
+    await Bun.sleep(SECOND_KEY_DUE);
+    phone.tell('background');
+    for (let waited = 0; waited < 8000 && !phone.hasSecondKey(); waited += 100) await Bun.sleep(100);
+    await Bun.sleep(1000);
+    await phone.stop();
+    return join(phone.folder, 'data');
   }
 
   /** The computer accepts the keys this phone shows: its id, its token and the computer's Easy Connect addresses. */
@@ -117,9 +142,17 @@ export class Lab {
       this.second.startChats(['Van'], 5);
     }
     const only = route === 'easyConnectOnly';
-    const phone = only ? await this.pairedOnly() : await this.phone(route, join(this.setup.folder, 'first-use/data'));
+    let first = this.used;
+    if (route === 'easyConnectNew') {
+      // A pairing of its own: the key that its runs register must not take the place of the other phone's.
+      this.restore();
+      this.tailscale(true);
+      await this.tailscaleOnWifi();
+      first = await this.pairedPhone('first-use-new');
+    }
+    const phone = only ? await this.pairedOnly() : await this.phone(route, first);
     if (!only) phone.tell('start');
-    await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : []);
+    await this.useOnce(phone, route === 'fourComputers' ? ['Van', 'Shop', 'Mill'] : [], route !== 'easyConnectNew');
     const kept = join(this.setup.folder, `kept-${route}`);
     await phone.stop();
     cpSync(join(phone.folder, 'data'), kept, { recursive: true, filter: (path) => !path.endsWith('.sock') });
@@ -127,20 +160,29 @@ export class Lab {
     return kept;
   }
 
-  /** Until the list and the chat are fresh and saved on the phone. */
-  private async useOnce(phone: Phone, more: string[]): Promise<void> {
+  /** A copy of what the phone kept from this route, after `change`. */
+  async keptButChanged(route: Route, change: (data: string) => void): Promise<string> {
+    const copy = join(this.setup.folder, `kept-${route}-changed-${this.count}`);
+    cpSync(await this.keptFor(route), copy, { recursive: true });
+    change(copy);
+    return copy;
+  }
+
+  /** Until the list and the chat are fresh and saved on the phone. One that never leaves the app has no second key yet. */
+  private async useOnce(phone: Phone, more: string[], leaves = true): Promise<void> {
     await phone.event('list.fresh', 60);
     for (const [index, name] of more.entries()) {
       phone.tell('addComputer', { machine: { name, host: `100.64.0.${3 + index}`, username: 'lab', port: 22, savePassword: false, syncsSettings: false }, key: this.key });
       await phone.event(`list.live:${index + 1}`, 60);
     }
-    phone.tell('open', { chat: this.chat });
-    await phone.event('chat.painted', 30);
+    // Saved rows show at once; a message can go only when the chat itself is there.
+    phone.tell('open', { chat: this.chat, marker: this.change().answer });
+    await phone.event('chat.live', 30);
     const text = this.marker('first');
     phone.tell('send', { text });
     await phone.event(`inChat:${text}`, 30);
     // The phone saves the list and the chat's rows a little after they changed, and in the background at the latest.
-    phone.tell('background');
+    if (leaves) phone.tell('background');
     await Bun.sleep(3000);
   }
 
@@ -177,6 +219,23 @@ export class Lab {
     return phone;
   }
 
+  /** The app is swiped away and opened again: what the phone kept, on its usual network. */
+  async reopened(phone: Phone, route: Route): Promise<Phone> {
+    await phone.stop();
+    phone.next = await this.phone(route, join(phone.folder, 'data'));
+    return phone.next;
+  }
+
+  /** The phone's open connections to the relays carry nothing more and nobody says so; new ones work. */
+  relayLinksDie(): void {
+    const open = this.network.in('phone', ['ss', '-Htn', 'state', 'established']).split('\n').map((line) => line.trim().split(/\s+/));
+    const ports = open.filter(([, , , peer]) => /^20\.0\.[45]\.2:/.test(peer ?? '')).map(([, , own]) => own!.split(':').at(-1)!);
+    if (ports.length === 0) throw new Error('the phone has no open connection to a relay');
+    for (const port of ports) {
+      for (const end of ['sport', 'dport']) this.network.in('home', ['nft', 'add', 'rule', 'inet', 'lab', 'forward', 'tcp', end, port, 'drop']);
+    }
+  }
+
   /** What the phone sends still arrives, but nothing comes back any more. */
   answersLost(lost: boolean): void {
     this.network.in('home', ['nft', ...(lost ? ['add', 'rule', 'inet', 'lab', 'forward', 'oifname', 'lan', 'drop'] : ['flush', 'chain', 'inet', 'lab', 'forward'])]);
@@ -197,6 +256,7 @@ export class Lab {
     for (const space of ['home', 'carrier', 'office']) this.network.in(space, ['nft', 'flush', 'chain', 'inet', 'lab', 'forward']);
     this.network.in('pc2', ['nft', 'flush', 'chain', 'inet', 'lab', 'in']);
     run(['ip', '-n', 'phone', 'route', 'replace', 'default', 'via', '192.168.1.1', 'dev', 'wlan0', 'metric', '100']);
+    run(['ip', '-n', 'phone', 'route', 'replace', ...MOBILE_ROUTE]);
   }
 
   /** Every connection the phone has now goes silent: no answer and no error, as after a router forgot it. */
@@ -251,13 +311,29 @@ export class Lab {
     return Date.now();
   }
 
+  /** Back from mobile data to the usual Wi-Fi, which Android then prefers. */
+  toWifi(phone: Phone): number {
+    this.network.usual('wifi');
+    run(['ip', '-n', 'phone', 'route', 'replace', 'default', 'via', '192.168.1.1', 'dev', 'wlan0', 'metric', '100']);
+    this.tailscaleMoves();
+    phone.tell('network', { ...WIFI, up: true });
+    return Date.now();
+  }
+
   /** Wi-Fi goes out of reach and mobile data takes over; Tailscale, where it is on, follows a second later (README). */
-  toCellular(phone: Phone, tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS): void {
-    setTimeout(() => this.tailscaleMoves(), tailscaleFollowsMs);
+  toCellular(phone: Phone, tailscaleFollowsMs = TAILSCALE_FOLLOWS_MS, mobileLaterMs = 0): void {
+    setTimeout(() => this.tailscaleMoves(), tailscaleFollowsMs + mobileLaterMs);
     this.network.cable('wifi', { delay: 2, loss: 100 });
     run(['ip', '-n', 'phone', 'route', 'delete', 'default', 'dev', 'wlan0', 'metric', '100']);
-    phone.tell('network', { ...CELLULAR, up: true });
+    // Android keeps mobile data up beside Wi-Fi unless a setting turns that off; then there is no network in between.
+    if (mobileLaterMs > 0) run(['ip', '-n', 'phone', 'route', 'delete', ...MOBILE_ROUTE]);
+    else phone.tell('network', { ...CELLULAR, up: true });
     phone.tell('network', { ...WIFI, up: false });
+    if (mobileLaterMs === 0) return;
+    setTimeout(() => {
+      run(['ip', '-n', 'phone', 'route', 'replace', ...MOBILE_ROUTE]);
+      phone.tell('network', { ...CELLULAR, up: true });
+    }, mobileLaterMs);
   }
 
   marker(word: string): string {

@@ -14,6 +14,7 @@ public class Network {
   }
 
   public String labTransport() { return transport; }
+  LinkProperties labLinkProperties() { return new LinkProperties(name, address); }
   public long getNetworkHandle() { return name.hashCode() & 0xffffffffL; }
 
   public void bindSocket(Socket socket) throws IOException { socket.bind(new InetSocketAddress(address, 0)); }

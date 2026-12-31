@@ -23,6 +23,11 @@ class PhoneDate extends RealDate {
 }
 globalThis.Date = PhoneDate as DateConstructor;
 
+/** React Native calls back with the next picture, 60 times a second; bun draws none. */
+const PICTURE_MS = 1000 / 60;
+globalThis.requestAnimationFrame = (callback) => Number(setTimeout(() => callback(performance.now()), PICTURE_MS - (performance.now() % PICTURE_MS)));
+globalThis.cancelAnimationFrame = (picture) => clearTimeout(picture);
+
 type Chat = { projectId: string; sessionId: string; title: string };
 let app: any;
 let pairing: { privateKey: string; publicKey: string; tailcatClientKey: string } | null = null;
@@ -54,12 +59,17 @@ let open: { chat: Chat; host: any; marker: string | null } | null = null;
 const sending = new Map<string, number>();
 /** Every message written in this run, and how it stands in the chat now: in the transcript, waiting, or "Not sent". */
 const rows = new Map<string, string>();
+/** The card above the chat box, "Bakery is offline" for example; empty while there is none. */
+let notice = '';
 function lookAtChat(): void {
   if (open === null) return;
   const state = open.host.getState();
   // A message stands inside its row; the answer of a finished turn is that row's last line, under the folded work.
   const items = (state.items as any[]).flatMap((item) => (item.final ? [item, item.final] : [item.message ?? item]));
   if (items.length > 0) once('chat.painted', { by: 'core' });
+  const title: string = state.document?.computerNotice?.title ?? '';
+  if (title !== notice && title !== '') say('notice', { title });
+  notice = title;
   if (open.marker !== null && items.some((item) => String(item.text ?? '').includes(open!.marker!))) once('chat.live');
   for (const [text, before] of rows) {
     const now = items.filter((item) => String(item.text ?? '').includes(text)).map(({ startupDelivery: waits }) => (waits ? `${waits.state} ${waits.promptId}` : 'in the transcript'));
@@ -74,6 +84,24 @@ function lookAtChat(): void {
     const waiting = row.source === 'client' && ['queued', 'sending', 'reconnecting', 'failed'].includes(row.startupDelivery?.state);
     if (row.source !== 'client') once(`inChat:${text}`);
     if (!waiting && row.source !== 'client') sending.delete(text);
+  }
+}
+
+/** Messages put behind the agent's turn, and their rows in the queue now. */
+const queued = new Map<string, string>();
+/** Those whose Pause is tapped as soon as the row has that button. */
+const pausing = new Set<string>();
+const rowsOf = (text: string): any[] =>
+  (open?.host.getState().document?.queue?.prompts ?? []).filter((one: object) => JSON.stringify(one).includes(text));
+function lookAtQueue(): void {
+  for (const [text, before] of queued) {
+    const mine = rowsOf(text);
+    if (mine[0]?.canPause === true && pausing.delete(text)) setTimeout(() => commands.pause!({ text, paused: true }), 0);
+    // Until the computer has answered for it, a row has a name of the phone's own.
+    const now = mine.map(({ id, paused, state }) => `${paused === true ? 'paused' : state} ${String(id).startsWith('queueing:') ? 'on the phone' : 'on the computer'}`);
+    if (now.join() === before) continue;
+    queued.set(text, now.join());
+    say('queue.rows', { text, rows: now });
   }
 }
 
@@ -170,6 +198,7 @@ const commands: Record<string, (args: any) => unknown> = {
     if (open?.host !== host) traceChatBox(host, (text) => say('returned', { text }));
     open = { chat, host, marker: marker ?? null };
     host.subscribe(lookAtChat);
+    host.subscribe(lookAtQueue);
     lookAtChat();
   },
   send({ text }: { text: string }) {
@@ -178,6 +207,36 @@ const commands: Record<string, (args: any) => unknown> = {
     say('send', { text });
     open!.host.composerInput.replace(text);
     if (open!.host.composerInput.submit('send') === false) say('send.refused', { text });
+  },
+  /** A message for after the agent's turn; `pause` taps Pause on it as soon as that is possible. */
+  async queue({ text, pause }: { text: string; pause: boolean }) {
+    sending.set(text, clock());
+    rows.set(text, '');
+    queued.set(text, '');
+    if (pause) pausing.add(text);
+    open!.host.composerInput.replace(text);
+    // The chat takes none before it has read its queue.
+    for (let tries = 0; open!.host.composerInput.submit('queue') === false; tries++) {
+      if (tries === 200) throw new Error('the chat took no message for its queue');
+      await Bun.sleep(50);
+    }
+    say('queue', { text });
+    lookAtQueue();
+  },
+  /** A message written before the app was closed: how it stands now, in the chat and in the queue. */
+  follow({ text }: { text: string }) {
+    sending.set(text, clock());
+    rows.set(text, '');
+    queued.set(text, '');
+    lookAtChat();
+    lookAtQueue();
+  },
+  /** Pause or Resume, as a tap on the row (QueueList.tsx in the app). */
+  pause({ text, paused }: { text: string; paused: boolean }) {
+    const row = rowsOf(text)[0];
+    if (row === undefined) throw new Error('no row to pause or resume');
+    say(paused ? 'pause.tap' : 'resume.tap', { text });
+    open!.host.dispatch({ type: 'pauseQueue', promptId: row.id, paused });
   },
   /** A tap on a session whose terminal is shown. */
   terminal({ chat }: { chat: Chat }) {

@@ -12,7 +12,7 @@ export function quantile(values: number[], q: number): number {
 }
 
 const WORDS: Record<string, string> = {
-  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', secondList: 'second live computer', terminalOpen: 'terminal open', pictureShown: 'picture there', uploadDone: 'upload there',
+  listSaved: 'saved list', listFresh: 'fresh list', chatSaved: 'saved chat', chatFresh: 'fresh chat', sendAccepted: 'message accepted', dropNoticed: 'drop noticed', newDial: 'first new dial', messageBack: 'message back in the box', pausedThere: 'paused on the computer', listGap: 'longest gap in the list', keyRefused: 'refused key noticed', chatGap: 'longest gap in the chat', secondList: 'second live computer', terminalOpen: 'terminal open', pictureShown: 'picture there', uploadDone: 'upload there', messageThere: 'message with the agent', secondKey: 'second key registered',
 };
 const seconds = (ms: number) => (ms === Infinity ? 'never' : ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
 
@@ -37,8 +37,9 @@ export function rows(results: Results): Row[] {
 function problems(results: Results): string[] {
   return results.runs.flatMap((run) => {
     if ('error' in run) return [`- Case ${run.case}, run ${run.run}: ${run.error.split('\n')[0]}`];
+    const faults = (run.faults ?? []).map((fault) => `- Case ${run.case}, run ${run.run}: ${fault.toUpperCase()}`);
     const { sent, arrived, twice, inOrder, returned = 0, both = 0, notSent = 0, notSentArrived = 0 } = run.messages;
-    return sent === arrived && twice === 0 && inOrder && both === 0 && notSent === 0 ? [] : [`- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}${returned > both ? `; ${returned - both} went back into the chat box unsent` : ''}${both > 0 ? `; ${both} ARRIVED AND WENT BACK INTO THE CHAT BOX` : ''}${notSent > 0 ? `; ${notSent} said "Not sent"${notSentArrived > 0 ? `, ${notSentArrived} of them had arrived` : ''}` : ''}`];
+    return sent === arrived && twice === 0 && inOrder && both === 0 && notSent === 0 ? faults : [...faults, `- Case ${run.case}, run ${run.run}: ${sent} messages sent, ${arrived} arrived, ${twice} twice, ${inOrder ? 'in order' : 'OUT OF ORDER'}${returned > both ? `; ${returned - both} went back into the chat box unsent` : ''}${both > 0 ? `; ${both} ARRIVED AND WENT BACK INTO THE CHAT BOX` : ''}${notSent > 0 ? `; ${notSent} said "Not sent"${notSentArrived > 0 ? `, ${notSentArrived} of them had arrived` : ''}` : ''}`];
   });
 }
 
@@ -56,6 +57,12 @@ export function table(results: Results): string {
     const runs = results.runs.filter((run): run is Run & Outcome => run.case === name && !('error' in run));
     if (runs.length > 0) lines.push(`| ${name} | data | ${runs.length} | ${(quantile(runs.map((run) => run.sentBytes + run.receivedBytes), 0.5) / 1024).toFixed(0)} kB | ${quantile(runs.map((run) => run.packets), 0.5).toFixed(0)} packets |`);
   }
+  for (const name of [...new Set(results.runs.map((run) => run.case))]) {
+    const shown = results.runs.flatMap((run) => (run.case === name && !('error' in run) && run.notices?.length ? [run.notices] : []));
+    if (shown.length > 0) lines.push(`| ${name} | card above the chat box | ${shown.length} | ${[...new Set(shown.flat())].map((title) => `"${title}"`).join(', ')} | |`);
+  }
+  const keys = [...new Set(results.runs.flatMap((run) => (!('error' in run) && run.secondKey ? [run.case] : [])))];
+  if (keys.length > 0) lines.push('', `Phones with a second Easy Connect key: in cases ${keys.join(', ')}.`);
   lines.push(...roundTrips(results));
   const wrong = problems(results);
   return [...lines, '', wrong.length === 0 ? 'Every message arrived exactly once and in order.' : `Not a clean result:\n${wrong.join('\n')}`, ''].join('\n');

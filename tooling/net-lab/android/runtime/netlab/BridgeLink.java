@@ -62,7 +62,10 @@ public final class BridgeLink {
     synchronized (WAITING) { out.write((line + "\n").getBytes(StandardCharsets.UTF_8)); }
   }
 
-  public static Object call(String name, Object[] args) throws Exception {
+  public static Object call(String name, Object[] args) throws Exception { return callOn(0, name, args); }
+
+  /** Asks something the bridge handed out before, such as a Dial, by its number there; 0 is the bridge itself. */
+  public static Object callOn(int target, String name, Object[] args) throws Exception {
     JSONArray values = new JSONArray();
     for (Object arg : args) {
       if (arg == null || arg instanceof String || arg instanceof Number || arg instanceof Boolean) values.put(arg == null ? JSONObject.NULL : arg);
@@ -76,7 +79,9 @@ public final class BridgeLink {
     int id = NEXT.getAndIncrement();
     CompletableFuture<JSONObject> answer = new CompletableFuture<>();
     WAITING.put(id, answer);
-    send(new JSONObject().put("id", id).put("call", name).put("args", values));
+    JSONObject question = new JSONObject().put("id", id).put("call", name).put("args", values);
+    if (target != 0) question.put("object", target);
+    send(question);
     JSONObject line = answer.get();
     if (line.has("error")) throw new Exception(line.getString("error"));
     Object value = line.opt("ok");

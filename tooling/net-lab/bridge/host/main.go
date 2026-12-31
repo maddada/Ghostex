@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 )
 
@@ -28,6 +29,8 @@ var (
 	mu      sync.Mutex
 	nextID  = 1
 	waiting = map[int]chan message{}
+	// What the bridge handed to Java, such as a Dial, by the number Java knows it by.
+	held = map[int]reflect.Value{}
 )
 
 func send(m message) {
@@ -72,6 +75,14 @@ func run(m message) (reply message) {
 		}
 	}()
 	f := reflect.ValueOf(functions[m.Call])
+	if m.Object != 0 {
+		mu.Lock()
+		object := held[m.Object]
+		mu.Unlock()
+		if object.IsValid() {
+			f = object.MethodByName(strings.ToUpper(m.Call[:1]) + m.Call[1:])
+		}
+	}
 	if !f.IsValid() {
 		reply.Error = "the bridge has no " + m.Call
 		return
@@ -99,6 +110,13 @@ func run(m message) (reply message) {
 	for _, result := range f.Call(args) {
 		if err, ok := result.Interface().(error); ok {
 			reply.Error = err.Error()
+		} else if result.Kind() == reflect.Pointer && !result.IsNil() {
+			mu.Lock()
+			id := nextID
+			nextID++
+			held[id] = result
+			mu.Unlock()
+			reply.Ok, _ = json.Marshal(id)
 		} else if result.Type() != reflect.TypeFor[error]() {
 			reply.Ok, _ = json.Marshal(result.Interface())
 		}
