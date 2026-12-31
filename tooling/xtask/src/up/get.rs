@@ -242,18 +242,18 @@ pub fn libraries() -> Res {
         if path == PHONE_APP {
             // Its pin moves often and the desktop app doesn't need it; a clean one follows, so the folder shows no change.
             if own_work(&path).is_none() {
-                let _ = move_library(&path);
+                let _ = move_library(&path, &pin);
             }
             continue;
         }
-        if let Err(why) = move_library(&path) {
+        if let Err(why) = move_library(&path, &pin) {
             bail!("Couldn't get {path} at the version this Ghostex needs: {why}");
         }
     }
     Ok(())
 }
 
-fn move_library(path: &str) -> Res {
+fn move_library(path: &str, pin: &str) -> Res {
     if let Ok(branch) = git_in(
         &root().join(path),
         &["symbolic-ref", "--short", "-q", "HEAD"],
@@ -262,8 +262,14 @@ fn move_library(path: &str) -> Res {
             "{path} was on its branch {branch}, which stays as it is."
         ));
     }
+    // Git skips a library that isn't registered without a word.
+    git(&["submodule", "init", "--quiet", "--", path])?;
     git(&["submodule", "sync", "--quiet", "--", path])?;
     git(&["submodule", "update", "--quiet", "--recursive", "--", path])?;
+    let at = git_in(&root().join(path), &["rev-parse", "HEAD"])?;
+    if at != pin {
+        bail!("it is still at {at}.");
+    }
     Ok(())
 }
 
