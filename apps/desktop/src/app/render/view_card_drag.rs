@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, DragMoveEvent, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
+    AnyElement, AppContext as _, Context, DragMoveEvent, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Point, Render, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
