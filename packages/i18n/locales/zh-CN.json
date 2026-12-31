@@ -3108,7 +3108,7 @@
   "Drag a chat out of the sidebar and let go between two panes.": "将聊天从侧边栏拖出，在两个窗格之间松开。",
   "Drag a handle to reorder, or tap it for Move Up and Move Down.": "拖动手柄可重新排序，或点按它使用“上移”和“下移”。",
   "Drag one onto another to connect.": "将一台拖到另一台上即可连接。",
-  "Drag views into order or use the arrows. A view you open lands in this order in the view panel's tabs, and numbered view shortcuts follow those tabs. Hidden views keep their place for when you enable them.": "将视图拖动排序，或使用箭头。你打开的视图会按此顺序排在视图面板的标签页中，带编号的视图快捷键也跟随这些标签页。隐藏的视图会保留位置，供你启用时使用。",
+  "Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them.": "将视图拖动排序，或使用箭头。在空窗格中，按 1 到 9 可打开前九个已启用的视图。你也可以在那里拖动任何视图，包括 Ghostex 自带的视图。隐藏的视图会保留位置，供你启用时使用。",
   "Drag your artwork into the Artwork box too.": "也可以将你的艺术图拖到“艺术图”框中。",
   "Draw bold terminal text in a heavier weight. Turn off to keep bold text at your normal font weight, so it stands out by color only. A font-style-bold or font-variation-bold line in Ghostex's terminal config takes priority.": "以更粗的字重绘制终端粗体文本。关闭后粗体文本保持正常字重，仅靠颜色突出。Ghostex 终端配置中的 font-style-bold 或 font-variation-bold 行优先。",
   "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.": "在侧边栏中以粗体绘制每个协调器的标题。关闭后，协调器靠皇冠、更亮的标题以及其线程更暗的标题与线程区分开。",

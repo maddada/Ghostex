@@ -17,7 +17,6 @@
 //! glass (the user's standing rule: no black fills on glass).
 
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
-use super::pills_strip::STRIP_PAD_X;
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use super::{
     approval_text, cards, composer, coordinator_board, disclosure_motion, fonts, inbox_blocked,

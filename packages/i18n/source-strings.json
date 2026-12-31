@@ -3053,7 +3053,7 @@
  "Drag a chat out of the sidebar and let go between two panes.",
  "Drag a handle to reorder, or tap it for Move Up and Move Down.",
  "Drag one onto another to connect.",
- "Drag views into order or use the arrows. A view you open lands in this order in the view panel's tabs, and numbered view shortcuts follow those tabs. Hidden views keep their place for when you enable them.",
+ "Drag views into order or use the arrows. In an empty pane, the keys 1 to 9 open the first nine that are on. You can also drag any view there, Ghostex's own too. Hidden views keep their place for when you enable them.",
  "Drag your artwork into the Artwork box too.",
  "Draw bold terminal text in a heavier weight. Turn off to keep bold text at your normal font weight, so it stands out by color only. A font-style-bold or font-variation-bold line in Ghostex's terminal config takes priority.",
  "Draw each coordinator's title in bold in the sidebar. Off, a coordinator stands apart from its threads by its crown, its brighter title and its threads' dimmer titles.",

@@ -80,7 +80,7 @@ impl GhostexGpuiApp {
             .top(px(8.0))
             .right(px(8.0))
             .tooltip(move |window, cx| titlebar_tooltip(hint, window, cx))
-            // The card opens its view as a press goes down on it.
+            // A press on it takes no card.
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -92,7 +92,7 @@ impl GhostexGpuiApp {
         Some(x.into_any_element())
     }
 
-    fn view_card_rows(&mut self, in_flow: bool) -> Vec<Vec<TitlebarModeSwitcherItem>> {
+    pub(super) fn view_card_rows(&mut self, in_flow: bool) -> Vec<Vec<TitlebarModeSwitcherItem>> {
         if in_flow {
             // What a project offers is asked for the strip's.
             self.in_view_scope(Some(&Default::default()), |app| app.view_picker_rows(true))
@@ -218,7 +218,19 @@ impl GhostexGpuiApp {
                 cards.chosen.set(None);
                 cx.notify();
             }
-            _ => return false,
+            _ => {
+                let mode = if in_flow {
+                    self.in_view_scope(Some(&Default::default()), |app| {
+                        app.view_picker_mode_for_key(true, key)
+                    })
+                } else {
+                    self.view_picker_mode_for_key(false, key)
+                };
+                let Some(mode) = mode else {
+                    return false;
+                };
+                self.open_view_card(pane, mode, window, cx);
+            }
         }
         true
     }

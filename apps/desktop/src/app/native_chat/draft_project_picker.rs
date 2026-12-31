@@ -875,12 +875,9 @@ impl NativeChatView {
             ),
             None => {
                 let projects = card_width(
-                    rows.iter().filter(|row| row.worktree.is_none()).map(|row| {
-                        (
-                            row.choice.label.as_str(),
-                            (!row.choice.has_sessions).then_some("No sessions"),
-                        )
-                    }),
+                    rows.iter()
+                        .filter(|row| row.worktree.is_none())
+                        .map(|row| (row.choice.label.as_str(), project_note(&row.choice))),
                     false,
                     &appearance,
                     window,
@@ -1294,6 +1291,11 @@ fn machine_note(machine: &UnifiedChoiceMachine) -> Option<&'static str> {
     } else {
         (!machine.connected).then_some("Not connected")
     }
+}
+
+/// After a project's name: which one it is, when another has that name, or that it has no chats.
+fn project_note(choice: &UnifiedProjectChoice) -> Option<&str> {
+    (choice.detail.as_deref()).or((!choice.has_sessions).then_some("No sessions"))
 }
 
 /// What picking a row of the project list does.
@@ -1732,7 +1734,7 @@ impl Render for ProjectPickerCard {
                     ),
                     None => (
                         row.choice.label.clone(),
-                        (!row.choice.has_sessions).then(|| "No sessions".to_owned()),
+                        project_note(&row.choice).map(str::to_owned),
                         row.choice.label.clone(),
                     ),
                 };
