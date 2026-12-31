@@ -201,6 +201,9 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
     match id {
         CONTROL_PANEL => ghostex_gx_core::protocol::coordinator_icon::COORDINATOR_ICON_PATH,
         "threads" => "titlebar/users-group.svg",
+        ghostex_gx_chat_core::extras::collab::COLLAB_PILL => {
+            ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH
+        }
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
             "titlebar/circle-minus-filled.svg"
