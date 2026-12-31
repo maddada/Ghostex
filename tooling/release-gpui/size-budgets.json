@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "maxGrowthBytes": 2000000,
-  "notes": "Ceilings use decimal MB (1,000,000 bytes). Mac and x64: set before 15.0.0 from builds with its size cuts (2026-12-27; the small Windows update 2026-12-28). ARM and WSL: about 5% above the published 15.0.0 files, the small Windows update 8%. Linux, Windows and the servers: raised for 15.1.0 from an estimate (2026-12-31), about 12% above 15.0.2 for the servers and 10% for the apps; set them again from the published 15.1.0 files. Android is unchanged since v14.2.0, because the cuts did not touch it. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
+  "notes": "Ceilings use decimal MB (1,000,000 bytes). Mac and x64: set before 15.0.0 from builds with its size cuts (2026-12-27; the small Windows update 2026-12-28). ARM and WSL: about 5% above the published 15.0.0 files, the small Windows update 8%. Mac, Linux, Windows and the servers: raised for 15.1.0 from an estimate (2026-12-31), about 12% above 15.0.2 for the servers and 10% for the apps; set them again from the published 15.1.0 files. Android is unchanged since v14.2.0, because the cuts did not touch it. Any release whose download grows by more than maxGrowthBytes over the previous stable release requires a written reason under growthOverrides[version][key] (or '*') or GHOSTEX_RELEASE_SIZE_GROWTH_REASON.",
   "ceilings": {
     "macos-arm64.dmg": {
-      "maxBytes": 88000000,
+      "maxBytes": 89000000,
       "baseline14_2_0Bytes": 99393696
     },
     "macos-arm64-installer.dmg": {
