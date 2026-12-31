@@ -187,18 +187,17 @@ pub(crate) fn project(state: &ChatState, queue: &[Value]) -> Vec<Value> {
     rows
 }
 
-/// Whether row `prompt_id` is already on its way out (sent, deleted or back to the chat box), so
-/// another press must not send it a second time or take it from under the first.
+/// Whether row `prompt_id` is already sent or deleted here, so another press must not send it a
+/// second time or take it from under the first. An Edit does not count: its row still shows, and
+/// if the answer got lost its other buttons must go on working. gxserver refuses a press on a row
+/// that has left the queue.
 pub(crate) fn leaves(state: &ChatState, prompt_id: &str) -> bool {
     let presses = state.composer.queue_mutations.iter();
     presses
         .filter_map(|mutation| mutation.press.as_ref())
         .any(|press| {
             press.prompt_id == prompt_id
-                && matches!(
-                    press.shows,
-                    Shows::Deleted(_) | Shows::TakenBack | Shows::Sending(_)
-                )
+                && matches!(press.shows, Shows::Deleted(_) | Shows::Sending(_))
         })
 }
 

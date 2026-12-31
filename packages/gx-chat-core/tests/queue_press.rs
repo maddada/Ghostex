@@ -237,16 +237,15 @@ fn a_second_edit_waits_for_the_first() {
     assert!(handle(&mut state, &again, &now()).is_empty());
 }
 
-/// Send now, Edit and Delete are on the message's row and in its popup: whichever is pressed first
-/// is the only call that goes out, and after a refusal the message is there to press again.
+/// The buttons are on the message's row and in its popup: after Send now or Delete no other call
+/// goes out, and after a refusal the message is there to press again.
 #[test]
 fn a_message_on_its_way_out_takes_no_second_press() {
     let send = json!({ "type": "sendQueue", "promptId": "b" });
     let edit = json!({ "type": "removeQueue", "promptId": "b", "edit": true });
     let delete = json!({ "type": "removeQueue", "promptId": "b" });
-    for first in [&send, &edit, &delete] {
+    for first in [&send, &delete] {
         let mut state = chat();
-        state.composer.transport.queue_prompt = true;
         let request = press(&mut state, first.clone());
         for second in [&send, &edit, &delete] {
             let second = serde_json::from_value(second.clone()).expect("an action");
@@ -256,5 +255,24 @@ fn a_message_on_its_way_out_takes_no_second_press() {
         refuse(&mut state, request);
         assert_eq!(waiting(&state), ["one", "two", "three"], "{first}");
         press(&mut state, send.clone());
+    }
+}
+
+/// The answer to an Edit can get lost with the view that asked: the message still waits then, and
+/// Send now and Delete must work on it.
+#[test]
+fn an_unanswered_edit_leaves_the_other_buttons_working() {
+    for next in [
+        json!({ "type": "sendQueue", "promptId": "b" }),
+        json!({ "type": "removeQueue", "promptId": "b" }),
+    ] {
+        let mut state = chat();
+        state.composer.transport.queue_prompt = true;
+        press(
+            &mut state,
+            json!({ "type": "removeQueue", "promptId": "b", "edit": true }),
+        );
+        press(&mut state, next);
+        assert_eq!(waiting(&state), ["one", "three"]);
     }
 }

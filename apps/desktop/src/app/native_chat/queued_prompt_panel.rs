@@ -251,7 +251,11 @@ impl NativeChatView {
             .line_height(px(PROSE_LINE_HEIGHT * s));
         let suggestions = row["suggestions"].as_array();
         if let Some(suggestions) = suggestions.filter(|list| !list.is_empty()) {
-            column = column.child(self.queued_suggestions(suggestions, row["busy"] == true, p, cx));
+            // The foot's Take back is a single suggestion's own.
+            let in_foot = suggestions.len() == 1
+                && (self.queue_row_actions(&row).iter()).any(|action| action.name == "canRemove");
+            let going = row["busy"] == true || in_foot;
+            column = column.child(self.queued_suggestions(suggestions, going, p, cx));
         }
         // A suggestion has words here only when the user edited its message.
         let suggested = suggestions.is_some_and(|list| !list.is_empty());
