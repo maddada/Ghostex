@@ -23,7 +23,7 @@ use super::parts::{Look, RunButton, key_cap, key_of};
 use crate::app::gx_store::InboxWrite;
 use crate::app::helpers::floating_glass_active;
 use crate::app::native_chat::card_deck::CardDeck as _;
-use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, seat_sizes};
+use crate::app::native_chat::seats::{SEATS_GAP, SeatSizes, WORDS_FROM, seat_sizes};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_inbox::menus::snooze_menu;
 use crate::app::native_inbox::page::InboxPage;
@@ -101,6 +101,8 @@ struct RunSeat {
     button: RunButton,
     sizes: SeatSizes,
     width: f32,
+    /// Several words, which take the seat's whole room.
+    words: bool,
 }
 
 impl RunSeat {
@@ -109,7 +111,13 @@ impl RunSeat {
             button: RunButton::new(label),
             sizes,
             width: sizes.seat,
+            words: false,
         }
+    }
+
+    fn words(mut self) -> Self {
+        self.words = true;
+        self
     }
 
     /// The seat that goes on, with what it is mostly for.
@@ -158,14 +166,19 @@ impl RunSeat {
             true => self.button,
             false => self.button.key(""),
         };
-        let edge = if self.sizes.roomy { 6.0 } else { 3.0 };
+        let edge = if self.sizes.roomy && !self.words {
+            6.0
+        } else {
+            3.0
+        };
+        let small = !self.sizes.roomy || (self.words && self.width < WORDS_FROM);
         button
             .draw(id, p)
             .w(at(self.width))
             .px(at(edge))
             .justify_center()
             .overflow_hidden()
-            .when(!self.sizes.roomy, |seat| seat.text_size(at(12.0)))
+            .when(small, |seat| seat.text_size(at(12.0)))
     }
 
     fn on(
@@ -507,7 +520,7 @@ impl InboxPage {
                 let (on, row) = (on.clone(), row.clone());
                 // Add to Chat takes the seat's whole room: its word stands alone.
                 let button = match run_reply_pill(&row) {
-                    Some(_) => seat(run_reply_word(&row)).tip("Reply in the chat box"),
+                    Some(_) => (seat(run_reply_word(&row)).words()).tip("Reply in the chat box"),
                     None => seat("Reply")
                         .icon("titlebar/arrow-back-up.svg")
                         .key(key_of("catchUpReply")),
