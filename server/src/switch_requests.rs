@@ -360,7 +360,7 @@ pub(crate) fn emit_renderer_command_toast(
             let tab = str_in_map(&payload, "tab");
             let search = str_in_map(&payload, "searchQuery");
             let target = match tab.as_deref() {
-                Some(tab) => format!("Settings > {}", title_case_tab(tab)),
+                Some(tab) => format!("Settings > {}", settings_page_name(tab)),
                 None => "Settings".to_string(),
             };
             let title = match requester_prefix {
@@ -703,7 +703,19 @@ fn extract_url_host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
-fn title_case_tab(tab: &str) -> String {
+/// The page's name as Settings shows it: `remote` is Devices.
+fn settings_page_name(tab: &str) -> String {
+    use ghostex_settings_catalog::{devices_page_title, extra_pages, pages, settings_page};
+    let id = settings_page(tab).unwrap_or(tab);
+    let platform = ghostex_settings_catalog::Platform::current();
+    let all = pages(platform).into_iter().chain(extra_pages(platform));
+    let page = all.into_iter().find(|page| page.id == id);
+    if let Some(page) = page {
+        return page.title.to_string();
+    }
+    if let Some(page) = devices_page_title(tab) {
+        return format!("Devices > {page}");
+    }
     let mut chars = tab.chars();
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),

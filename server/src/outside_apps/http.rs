@@ -249,6 +249,14 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             };
             return Ok(json!({ "computers": offered }));
         }
+        // Reads Tailscale, changes nothing: the user does every step there.
+        "funnel" => {
+            let port = service.own_port();
+            return service
+                .off_thread(move |_| super::funnel::read(port))
+                .await
+                .map_err(failed);
+        }
         "stopVisitor" | "letVisitor" => return set_visitor(service, caller, params, op).await,
         _ => {}
     }
@@ -268,6 +276,11 @@ async fn answer(service: &Service, caller: &Principal, params: &Value) -> Answer
             }
             confirmed(service, params)?;
             switch_on(service, params, For::Good).await?;
+        }
+        // Grok Bot on this computer; the window opens its website where that fails.
+        "openApp" => {
+            crate::grokbot::open_desktop_app().map_err(failed)?;
+            return Ok(json!({}));
         }
         "newAddress" => {
             if service
