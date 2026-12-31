@@ -31,7 +31,7 @@ async function pageWith(effects) {
       log.push(event.value === undefined ? event.type : `${event.type}:${event.value}`);
       return put(JSON.stringify(effects[event.type] ?? []));
     },
-    gx_core_frame_at: (_handle, last, now) => (log.push('frame'), put(JSON.stringify({ revision: 7, last, now }))),
+    gx_core_frame_changes_at: (_handle, now) => (log.push('frame'), put(JSON.stringify({ revision: 7, now }))),
   };
   const answers = [];
   let ready;
@@ -82,7 +82,7 @@ test('what came along is answered in the page, and the frame after it comes back
   ]);
   expect(log).toEqual(['start', 'composerBootRead', 'retainedSnapshotLoaded', 'storageLoaded:kept', 'frame']);
   expect(answer.result.effects).toEqual([[{ type: 'subscribe' }], [{ type: 'sendRpc' }], [], []]);
-  expect(answer.result.frame).toEqual({ revision: 7, last: -1, now: 5 });
+  expect(answer.result.frame).toEqual({ revision: 7, now: 5 });
 });
 
 test('a read that did not come along goes to the phone, everything after it too, and no frame is made', async () => {
@@ -100,7 +100,7 @@ test('a batch of records is answered only when all of them came along; a record 
   const { ask, log } = await pageWith({ ask: [{ type: 'readStorageBatch', keys }] });
   expect(ask('settle', [events('ask'), '{}', { records: { 'unsend\u0000a': null } }, 3, 5]).result.frame).toBeNull();
   const records = { 'unsend\u0000a': null, 'notices\u0000a': '1' };
-  expect(ask('settle', [events('ask'), '{}', { records }, 3, 5]).result.frame).toEqual({ revision: 7, last: 3, now: 5 });
+  expect(ask('settle', [events('ask'), '{}', { records }, 3, 5]).result.frame).toEqual({ revision: 7, now: 5 });
   expect(log).toEqual(['ask', 'ask', 'storageBatchLoaded', 'frame']);
 });
 
@@ -128,7 +128,7 @@ test('what comes along behind a message answers the reads that one left open, be
   expect(log).toEqual(['start', 'composerBootRead', 'retainedSnapshotLoaded', 'live', 'storageLoaded:kept', 'frame']);
   expect([second.lead, second.left]).toEqual([2, 0]);
   expect(second.effects).toEqual([[], [], [], []]);
-  expect(second.frame).toEqual({ revision: 7, last: -1, now: 6 });
+  expect(second.frame).toEqual({ revision: 7, now: 6 });
 });
 
 test('a read that is still open after what came along is counted, and no frame is made', async () => {
@@ -141,7 +141,7 @@ test('a read that is still open after what came along is counted, and no frame i
   expect([second.lead, second.left, second.frame]).toEqual([1, 1, null]);
   const third = ask('settle', [[], '{}', { readRetainedSnapshot: events('late') }, null, 7, true]).result;
   expect([third.lead, third.left]).toEqual([1, 0]);
-  expect(third.frame).toEqual({ revision: 7, last: -1, now: 7 });
+  expect(third.frame).toEqual({ revision: 7, now: 7 });
   expect(log).toEqual(['start', 'composerBootRead', 'live', 'late', 'frame']);
 });
 
@@ -170,4 +170,11 @@ test('what the core wrote is never answered with the older value that came along
   const { ask, log } = await pageWith({ start: [boot, write], composerBootRead: [{ type: 'readStorage', key: unsend }] });
   ask('settle', [events('start'), '{}', { readComposerBoot: events('composerBootRead'), records }, null, 5]);
   expect(log).toEqual(['start', 'composerBootRead']);
+});
+
+test('a frame asked for by itself goes by what was sent too, whatever revision the host names', async () => {
+  const { ask, log } = await pageWith({});
+  expect(ask('frameAt', [3, 9]).result).toEqual({ revision: 7, now: 9 });
+  expect(ask('frameAt', [null, 10]).result).toEqual({ revision: 7, now: 10 });
+  expect(log).toEqual(['frame', 'frame']);
 });

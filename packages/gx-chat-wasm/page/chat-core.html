@@ -50,7 +50,8 @@
     new                             -> H
     dispose        H                -> null
     handle         H [event, ctx]   -> the effects array          (event and ctx are JSON texts)
-    frameAt        H [last, nowMs]  -> the frame envelope object  (last: number or null for none)
+    frameAt        H [last, nowMs]  -> the frame envelope object  (last is not used: a handle's first frame has the
+                                       whole document as snapshot, later ones what changed as documentPatch)
     settle         H [events, ctx, stored, last, nowMs, along?]
                                     -> {"lead": N, "left": N, "effects": [<effects per event>],
                                         "frame": <envelope>|null}
@@ -201,11 +202,8 @@
         return { raw: callText('gx_core_handle', [handle], [str(args[0]), str(args[1])]) };
       case 'settle':
         return settle(handle, args);
-      case 'frameAt': {
-        var last = typeof args[0] === 'number' ? args[0] : -1;
-        var now = typeof args[1] === 'number' ? args[1] : Date.now();
-        return { raw: take(wasm.gx_core_frame_at(handle, last, now)) };
-      }
+      case 'frameAt':
+        return { raw: frameNow(handle, args[1]) };
       case 'query':
         return { raw: callText('gx_core_query', [handle], [str(args[0]), str(args[1])]) };
       case 'nextWakeMs': {
@@ -276,6 +274,12 @@
     });
   }
 
+  // The frame with only what changed since the last one this handle made. The core goes by that and not by the revision
+  // the host names: a host that sends the next message before it has the answer to the last one still names an old one.
+  function frameNow(handle, now) {
+    return take(wasm.gx_core_frame_changes_at(handle, typeof now === 'number' ? now : Date.now()));
+  }
+
   // Events in order, then the frame, in one answer: `{"effects":[<one list per event>],"frame":…}`. An effect that asks
   // for something in `stored` is answered here, as the host would: after the round it came in, in the order of asking.
   // Its own rounds' lists follow the host's. While something is asked for that is not here, the frame is null: what the
@@ -318,8 +322,7 @@
       events = next;
     }
     if (events.length > 0) return { error: { code: 'unsettled', message: 'The stored answers never ended.' } };
-    var last = typeof args[3] === 'number' ? args[3] : -1;
-    var frame = open ? 'null' : take(wasm.gx_core_frame_at(handle, last, typeof args[4] === 'number' ? args[4] : Date.now()));
+    var frame = open ? 'null' : frameNow(handle, args[4]);
     return { raw: '{"lead":' + lead.length + ',"left":' + left.length + ',"effects":[' + lists.join(',') + '],"frame":' + frame + '}' };
   }
 
