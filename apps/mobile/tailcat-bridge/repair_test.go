@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/tailscale/tailcat"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/ipproto"
+	"tailscale.com/types/key"
 )
 
 // The repair reaches unexported fields by name; a library update that moves them must fail here, not on a phone.
@@ -451,6 +453,122 @@ func TestConnectionThatStaysKeepsItsTunnel(t *testing.T) {
 		t.Fatal("the machine does not use the tunnel of the connection that stayed")
 	}
 	echo(t, old, 10*time.Second)
+}
+
+func TestLateLaneLeavesTheTunnelOfAConnection(t *testing.T) {
+	first, second := newLab(t, 929), newLabOn(t, 930, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "lane"))
+	defer old.Close()
+	echo(t, old, 10*time.Second)
+	carrying := currentForward(t, "lane")
+	echo(t, dialEcho(t, mustStart(t, second, "lane")), 10*time.Second)
+	// The dial asked the old address too, and its answer came right behind the winner's.
+	late := make(chan lane, 1)
+	late <- lane{f: carrying, reused: true}
+	dropLate("lane", late, 1)
+	mu.Lock()
+	leaving := len(retired["lane"])
+	mu.Unlock()
+	if leaving != 0 {
+		t.Fatal("the tunnel of an open connection is on its way out")
+	}
+	echo(t, old, 10*time.Second)
+}
+
+// deafTunnel is a tunnel whose pings get no answer while it is deaf, as behind a full slow link.
+type deafTunnel struct {
+	tunnel
+	deaf    atomic.Bool
+	relinks atomic.Int32
+}
+
+func (d *deafTunnel) unanswered(ctx context.Context) error {
+	if !d.deaf.Load() {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (d *deafTunnel) Ping(ctx context.Context) (tailcat.PingResult, error) {
+	if err := d.unanswered(ctx); err != nil {
+		return tailcat.PingResult{}, err
+	}
+	return d.tunnel.Ping(ctx)
+}
+
+func (d *deafTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, error) {
+	if err := d.unanswered(ctx); err != nil {
+		return nil, err
+	}
+	return d.tunnel.DiscoPing(ctx)
+}
+
+func (d *deafTunnel) SessionPing(ctx context.Context) error {
+	if err := d.unanswered(ctx); err != nil {
+		return err
+	}
+	return d.tunnel.SessionPing(ctx)
+}
+
+func (d *deafTunnel) Relink() bool {
+	d.relinks.Add(1)
+	return d.tunnel.Relink()
+}
+
+func TestTunnelThatStillBringsDataIsNotDead(t *testing.T) {
+	var d *deafTunnel
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		d = &deafTunnel{tunnel: before(id, token, k)}
+		return d
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 931)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "slow"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "slow")
+
+	d.deaf.Store(true)
+	loading, loaded := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-loading:
+				loaded <- nil
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := c.Write([]byte{'x'}); err != nil {
+				loaded <- err
+				return
+			}
+			if _, err := io.ReadFull(c, make([]byte, 1)); err != nil {
+				loaded <- err
+				return
+			}
+		}
+	}()
+	f.forgetAnswer()
+	mustStart(t, l, "slow")
+	if n := d.relinks.Load(); n != 0 || currentForward(t, "slow") != f {
+		t.Fatalf("the tunnel was repaired %d times or replaced under a running answer", n)
+	}
+	close(loading)
+	if err := <-loaded; err != nil {
+		t.Fatalf("the answer was lost: %v", err)
+	}
+
+	// Without data the same silence is a dead tunnel.
+	time.Sleep(200 * time.Millisecond)
+	f.forgetAnswer()
+	if got := readCheck(t, "slow"); got.Alive || d.relinks.Load() == 0 {
+		t.Fatalf("a silent tunnel counts as alive: %+v after %d repairs", got, d.relinks.Load())
+	}
 }
 
 func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {

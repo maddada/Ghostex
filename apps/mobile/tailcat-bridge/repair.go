@@ -106,16 +106,27 @@ func (f *forward) runCheck(run *checkRun, relinkFirst bool, repairs int) {
 	close(run.done)
 }
 
+// checkAndRepair asks and repairs until the tunnel answers.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// Pings wait behind the data on a slow link. Someone loading a large answer over one had its tunnel counted as dead when the app dialled beside it: the relay connection was made again, which threw away what was on its way, and a tunnel still silent after that was stopped with the answer in it. Data that keeps coming proves a tunnel as well as a pong does. At first only what came late counts, because the relay can still hold data for a phone whose way out is gone; over a new relay connection everything does.
 func (f *forward) checkAndRepair(run *checkRun, relinkFirst bool, repairs int) error {
 	limit := quickCheckLimit(f.roundTrip())
 	for repaired := 0; ; {
 		if !relinkFirst {
+			since := time.Now()
+			if repaired == 0 {
+				since = since.Add(limit / 2)
+			}
 			answer := f.probe(run, limit)
 			if answer == nil {
 				return nil
 			}
 			if f.ctx.Err() != nil {
 				return fmt.Errorf("the tunnel was stopped: %w", f.ctx.Err())
+			}
+			if !errors.Is(answer, errNetworkChanged) && f.heardSince(since) {
+				return nil
 			}
 			if repaired >= repairs && !errors.Is(answer, errNetworkChanged) {
 				return answer
