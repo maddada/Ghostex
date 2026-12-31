@@ -18,17 +18,16 @@ use gpui::{
     Pixels, ScrollHandle, Styled as _, Window, canvas, point, px,
 };
 
-/// A section in the list's content: where its header starts to be pushed out, and where it is gone.
+/// Where a section's header starts to be pushed out, and where it is gone, in the window as laid out
+/// in this frame.
 type Leaves = (f32, f32);
 
 /// Layouts come rounded to the screen's pixels.
 const ROUNDING: f32 = 0.5;
 
-/// The room to add under a list whose last scroll position is `end`.
+/// The room to add under a list that scrolls, whose top edge stands at `end` once it is scrolled to
+/// its end. `end` and the sections are measured from the same place, wherever that is.
 fn room_at_end(end: f32, sections: &[Leaves]) -> f32 {
-    if end <= 0.0 {
-        return 0.0;
-    }
     sections
         .iter()
         .find(|(pushed, gone)| end > pushed + ROUNDING && end < gone - ROUNDING)
@@ -51,14 +50,20 @@ impl StickyEnd {
     /// frame later.
     pub(super) fn element(&self, scroll: &ScrollHandle, padding: f32) -> AnyElement {
         let (state, scroll) = (self.0.clone(), scroll.clone());
-        let room = state.borrow().room;
+        let drawn = state.borrow().room;
         canvas(
             move |bounds, window, _| {
-                let view = scroll.bounds();
-                let rows = (bounds.top() - view.top() - scroll.offset().y).as_f32();
                 let mut state = state.borrow_mut();
                 let sections = std::mem::take(&mut state.sections);
-                let room = room_at_end(rows + padding - view.size.height.as_f32(), &sections);
+                // Never by the scroll's offset: what scrolls the list in this same prepaint
+                // (opened_into_view.rs) has already moved it on, while the bounds have not.
+                let scrolls = scroll.max_offset().y.as_f32() - drawn > ROUNDING;
+                let end = (bounds.top() - scroll.bounds().size.height).as_f32() + padding;
+                let room = if scrolls {
+                    room_at_end(end, &sections)
+                } else {
+                    0.0
+                };
                 if (room - state.room).abs() > ROUNDING {
                     state.room = room;
                     window.request_animation_frame();
@@ -67,7 +72,7 @@ impl StickyEnd {
             |_, _, _, _| {},
         )
         .w_full()
-        .h(px(room))
+        .h(px(drawn))
         .flex_shrink_0()
         .into_any_element()
     }
@@ -158,7 +163,7 @@ impl Element for StickySection {
         let header_height = self
             .header_layout
             .map_or(px(0.0), |id| window.layout_bounds(id).size.height);
-        let gone = bounds.bottom() - self.scroll.bounds().top() - self.scroll.offset().y;
+        let gone = bounds.bottom();
         (self.end.0.borrow_mut().sections).push(((gone - header_height).as_f32(), gone.as_f32()));
         let room = (bounds.size.height - header_height).max(px(0.0));
         let lift = (self.scroll.bounds().top() - bounds.top())
@@ -244,12 +249,15 @@ mod tests {
                     let (sections, content) = list(title, &heights);
                     for view in (40..900).step_by(7) {
                         let end = content - view as f32;
+                        if end <= 0.0 {
+                            continue;
+                        }
                         let room = room_at_end(end, &sections);
                         assert!((0.0..title).contains(&room));
                         let end = end + room;
                         let cut = (sections.iter())
                             .any(|(pushed, gone)| end > pushed + ROUNDING && end < gone - ROUNDING);
-                        assert!(end <= 0.0 || !cut, "{title} {rows} {open} {view}");
+                        assert!(!cut, "{title} {rows} {open} {view}");
                     }
                 }
             }
@@ -257,13 +265,23 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_fits_or_ends_with_its_header_whole_gets_no_room() {
+    fn a_list_that_ends_with_its_header_whole_gets_no_room() {
         let (sections, _) = list(42.0, &[84.0, 0.0, 0.0]);
-        assert_eq!(room_at_end(0.0, &sections), 0.0);
-        assert_eq!(room_at_end(-50.0, &sections), 0.0);
         assert_eq!(room_at_end(80.0, &sections), 0.0);
         // Half of the first header is out: the room that takes it away whole.
         assert_eq!(room_at_end(109.0, &sections), 21.0);
         assert_eq!(room_at_end(100.0, &[]), 0.0);
+    }
+
+    #[test]
+    fn the_room_is_the_same_wherever_the_list_is_scrolled_to() {
+        let (sections, _) = list(42.0, &[84.0, 0.0, 0.0]);
+        for moved in [-3000.0, -109.0, -17.0, 0.0, 260.0] {
+            let sections: Vec<Leaves> = (sections.iter())
+                .map(|(pushed, gone)| (pushed + moved, gone + moved))
+                .collect();
+            assert_eq!(room_at_end(109.0 + moved, &sections), 21.0);
+            assert_eq!(room_at_end(80.0 + moved, &sections), 0.0);
+        }
     }
 }
