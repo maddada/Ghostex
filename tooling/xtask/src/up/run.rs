@@ -1,0 +1,363 @@
+//! The update's own process, apart from the terminal it was typed in, and the terminal's view of it.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use super::store;
+use crate::bail;
+use crate::start::windows::relay_new_output;
+use crate::util::{sleep_ms, Res};
+
+/// How long the process gets to show up (Windows starts it through the Task Scheduler).
+const START_PATIENCE: Duration = Duration::from_secs(40);
+const STOPPED: &str = "Stopped. Nothing was installed.";
+
+fn file(name: &str) -> PathBuf {
+    store::folder().join("run").join(name)
+}
+
+pub fn build_log_path() -> PathBuf {
+    file("build.log")
+}
+
+pub fn build_log() -> String {
+    String::from_utf8_lossy(&fs::read(build_log_path()).unwrap_or_default()).into_owned()
+}
+
+/// "1:30 PM"
+fn clock() -> String {
+    let stamp = crate::util::local_timestamp();
+    let time = stamp.split_once(' ').map_or("", |(_, time)| time);
+    let (clock, half) = time.split_once(' ').unwrap_or((time, ""));
+    let minutes = clock.rsplit_once(':').map_or(clock, |(minutes, _)| minutes);
+    format!(
+        "{} {}",
+        minutes.trim_start_matches('0'),
+        half.to_uppercase()
+    )
+}
+
+/// One line for the user. Written to the log itself, because the start that installs has its own output elsewhere.
+pub fn say(line: &str) {
+    let written = OpenOptions::new()
+        .append(true)
+        .open(file("log.txt"))
+        .and_then(|mut log| writeln!(log, "{:>8}  {line}", clock()));
+    if written.is_err() {
+        println!("{line}");
+    }
+}
+
+fn worker_pid() -> Option<u32> {
+    fs::read_to_string(file("pid")).ok()?.trim().parse().ok()
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    crate::util::pid_alive(pid)
+}
+
+pub fn is_running() -> bool {
+    !file("result").exists() && worker_pid().is_some_and(alive)
+}
+
+/// Starts `cargo xtask up --worker`, which goes on when this terminal, its session or its Ghostex ends.
+pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
+    let folder = store::make_folder()?.join("run");
+    fs::create_dir_all(&folder)?;
+    for name in ["pid", "result", "cancel", "replacing", "build.log"] {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    let log = fs::File::create(folder.join("log.txt"))?;
+    let program = std::env::current_exe()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let own_scope = cfg!(target_os = "linux")
+            && crate::util::stdout_if_ok(Command::new("systemd-run").args([
+                "--user",
+                "--scope",
+                "--collect",
+                "--quiet",
+                "--",
+                "true",
+            ]))
+            .is_some();
+        let mut command = if own_scope {
+            let mut scope = Command::new("systemd-run");
+            scope
+                .args(["--user", "--scope", "--collect", "--quiet"])
+                .args(["--description=cargo up", "--"])
+                .arg(&program);
+            scope
+        } else {
+            Command::new(&program)
+        };
+        command
+            .args(["up", "--worker"])
+            .args(flags)
+            .current_dir(crate::util::root())
+            .stdin(Stdio::null())
+            .stderr(log.try_clone()?)
+            .stdout(log);
+        // The session it was typed in ends processes that carry its marks.
+        for (key, _) in std::env::vars() {
+            let settings = key.starts_with("GHOSTEX_GPUI_")
+                || key.starts_with("GHOSTEX_START_")
+                || key == "GHOSTEX_INSTALL_DIR"
+                || key == "ZMX_ROOT";
+            if !settings && crate::linux_desktop::is_shell_session_variable(&key) {
+                command.env_remove(key);
+            }
+        }
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        Ok(Some(command.spawn()?))
+    }
+    /*
+    CDXC:Build 2027-01-01 WHY:
+    `cargo run` puts its children in a job Windows ends together with the terminal, and refuses to let one leave it, so the update runs from the Task Scheduler, as the install of a session-0 start does (DesktopTask). It shows as a small window on the desktop.
+    */
+    #[cfg(windows)]
+    {
+        drop(log);
+        // A percent sign is a variable in a batch file.
+        let quoted = |text: String| text.replace('%', "%%");
+        let mut script = format!(
+            "@echo off\r\nchcp 65001 >nul\r\ntitle Updating Ghostex - closing this window stops it\r\necho Updating Ghostex. This window closes by itself.\r\ncd /d \"{}\"\r\n",
+            quoted(crate::util::root().display().to_string())
+        );
+        for key in [
+            "PATH",
+            "GHOSTEX_INSTALL_DIR",
+            "GHOSTEX_HOME",
+            "CARGO_BUILD_JOBS",
+        ] {
+            if let Some(value) = crate::util::env_trimmed(key) {
+                script += &format!("set \"{key}={}\"\r\n", quoted(value));
+            }
+        }
+        script += &format!(
+            "\"{}\" up --worker {} >> \"{}\" 2>&1\r\n",
+            quoted(program.display().to_string()),
+            flags.join(" "),
+            quoted(folder.join("log.txt").display().to_string())
+        );
+        let path = folder.join("update.cmd");
+        fs::write(&path, script)?;
+        // Its definition goes away once it runs; the process stays.
+        drop(crate::start::windows::DesktopTask::run(
+            "Ghostex cargo up".into(),
+            &path,
+        )?);
+        Ok(None)
+    }
+}
+
+/// Ends the update's process: the result is there for the terminal, or for `--last`.
+pub fn finish(result: Res<i32>) -> i32 {
+    let code = result.unwrap_or_else(|why| {
+        println!("{why}");
+        1
+    });
+    let _ = std::io::stdout().flush();
+    let _ = fs::write(file("result"), code.to_string());
+    code
+}
+
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn catch_ctrl_c() {
+    extern "C" fn caught(_: libc::c_int) {
+        INTERRUPTED.store(true, Ordering::SeqCst);
+        // A second one ends this view right away.
+        unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+    }
+    unsafe { libc::signal(libc::SIGINT, caught as *const () as libc::sighandler_t) };
+}
+
+#[cfg(windows)]
+fn catch_ctrl_c() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetConsoleCtrlHandler(handler: unsafe extern "system" fn(u32) -> i32, add: i32) -> i32;
+    }
+    unsafe extern "system" fn caught(event: u32) -> i32 {
+        i32::from(event == 0 && !INTERRUPTED.swap(true, Ordering::SeqCst))
+    }
+    unsafe { SetConsoleCtrlHandler(caught, 1) };
+}
+
+/// Shows the update's lines as they are written, until it ends. Ctrl+C stops the update itself, as long as nothing is being replaced.
+pub fn follow(mut worker: Option<Child>) -> Res<i32> {
+    catch_ctrl_c();
+    let began = Instant::now();
+    let mut offset = 0;
+    let mut told = false;
+    let mut polls = 0u32;
+    loop {
+        // Read before the lines, so none written before it is missed.
+        let result = fs::read_to_string(file("result"))
+            .ok()
+            .and_then(|code| code.trim().parse().ok());
+        relay_new_output(&file("log.txt"), &mut offset);
+        if let Some(code) = result {
+            return Ok(code);
+        }
+        if INTERRUPTED.load(Ordering::SeqCst) && !told {
+            told = true;
+            fs::write(file("cancel"), "")?;
+            println!(
+                "{}",
+                if replacing() {
+                    "Ghostex is being replaced right now, so this finishes first."
+                } else {
+                    "Stopping..."
+                }
+            );
+        }
+        polls += 1;
+        // Asking Windows for a process is slow, so not every time.
+        if polls % 20 == 0 {
+            let ended = match &mut worker {
+                Some(child) => child.try_wait()?.is_some(),
+                None => match worker_pid() {
+                    Some(pid) => !alive(pid),
+                    None => began.elapsed() > START_PATIENCE,
+                },
+            };
+            if ended && !file("result").exists() {
+                bail!(
+                    "The update ended without a result. Its output so far: {}",
+                    build_log_path().display()
+                );
+            }
+        }
+        sleep_ms(250);
+    }
+}
+
+pub fn show_last() -> Res<i32> {
+    if is_running() {
+        return follow(None);
+    }
+    let Ok(log) = fs::read_to_string(file("log.txt")) else {
+        println!("cargo up has not run here yet.");
+        return Ok(0);
+    };
+    print!("{log}");
+    let result = fs::read_to_string(file("result"));
+    if result.is_err() {
+        println!("It ended without a result, for example because the computer went off.");
+    }
+    Ok(result
+        .ok()
+        .and_then(|code| code.trim().parse().ok())
+        .unwrap_or(1))
+}
+
+fn cancelled() -> bool {
+    file("cancel").exists()
+}
+
+pub fn stop_if_asked() -> Res {
+    if cancelled() {
+        bail!("{STOPPED}");
+    }
+    Ok(())
+}
+
+/// From here on the installed app changes, and Ctrl+C no longer stops it.
+pub fn begin_replacing() -> Res {
+    fs::write(file("replacing"), "")?;
+    stop_if_asked().inspect_err(|_| {
+        let _ = fs::remove_file(file("replacing"));
+    })
+}
+
+pub fn replacing() -> bool {
+    file("replacing").exists()
+}
+
+/// Runs a start with its output in the build log, and ends it with everything it started when the user presses Ctrl+C.
+pub fn build(command: &mut Command) -> Res<i32> {
+    fs::write(file("pid"), std::process::id().to_string())?;
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(build_log_path())?;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stderr(log.try_clone()?)
+        .stdout(log)
+        .spawn()
+        .map_err(|error| crate::util::spawn_error(command, error))?;
+    let mut waiting = false;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(1));
+        }
+        if cancelled() && !replacing() {
+            end_tree(child.id());
+            let _ = child.wait();
+            bail!("{STOPPED}");
+        }
+        if !waiting
+            && cfg!(target_os = "linux")
+            && build_log().contains("test-slot: waiting to start")
+        {
+            waiting = true;
+            say("Other heavy work runs on this computer. This one is next and starts by itself.");
+        }
+        sleep_ms(500);
+    }
+}
+
+/// Every process below `pid` is listed before any is ended: a build's helpers have process groups of their own.
+#[cfg(unix)]
+fn end_tree(pid: u32) {
+    let listed = crate::util::stdout_if_ok(Command::new("ps").args(["-axo", "pid=,ppid="]))
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = listed
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace().map(|word| word.parse().ok());
+            Some((words.next()??, words.next()??))
+        })
+        .collect();
+    let mut ending = vec![pid];
+    let mut next = 0;
+    while next < ending.len() {
+        let parent = ending[next];
+        ending.extend(
+            pairs
+                .iter()
+                .filter(|(_, above)| *above == parent)
+                .map(|(pid, _)| *pid),
+        );
+        next += 1;
+    }
+    for pid in ending {
+        crate::util::kill_pid(pid as i32, false);
+    }
+}
+
+#[cfg(windows)]
+fn end_tree(pid: u32) {
+    let _ =
+        crate::util::output(Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]));
+}

@@ -14,6 +14,7 @@ use crate::util::{self, home_dir, root, sleep_ms, Res, Summary};
 impl Start {
     pub fn install_and_launch(&self) -> Res {
         let installed = self.installed_app_path.clone();
+        crate::up::before_install(&installed)?;
         if self.is_windows && windows::runs_in_services_session()? {
             return self.hand_off_install_to_desktop();
         }
@@ -330,6 +331,13 @@ impl Start {
 
     fn ensure_installed_app_signature(&self) -> Res {
         let (reusable, reason) = self.inspect_installed_signature()?;
+        if self.opts.staged_app.is_some() {
+            // A kept app goes back with the signature it had, so macOS keeps its permissions.
+            if reason == BROKEN_SIGNATURE {
+                bail!("The kept app's signature is damaged after the copy.");
+            }
+            return Ok(());
+        }
         if reusable {
             self.log.detail(&format!(
                 "Installed signature is current; skipping re-sign ({reason})."
@@ -363,7 +371,7 @@ impl Start {
                 .arg(&self.installed_app_path),
         )?;
         if !verify.status.success() {
-            return Ok((false, "existing signature failed deep verification"));
+            return Ok((false, BROKEN_SIGNATURE));
         }
         let Some(details) = crate::codesign::signature_details(&self.installed_app_path) else {
             return Ok((
@@ -596,15 +604,7 @@ impl Start {
     }
 
     fn bundled_gxserver_build_identity(&self) -> Option<String> {
-        let identity_path = if self.is_windows {
-            self.app_path.join("resources").join("build-identity.json")
-        } else if self.is_darwin {
-            self.app_path
-                .join("Contents/Resources/Web/gxserver/build-identity.json")
-        } else {
-            self.app_path.join("gxserver").join("build-identity.json")
-        };
-        gxserver::read_build_identity(&identity_path)
+        gxserver::read_build_identity(&gxserver::build_identity_file(&self.app_path))
     }
 
     /// Whether the installed Linux app already carries this build's gxserver package, byte for byte.
@@ -757,6 +757,8 @@ impl Start {
         Ok(())
     }
 }
+
+const BROKEN_SIGNATURE: &str = "existing signature failed deep verification";
 
 /// `<app>.old-*`, `.broken-*`, `.bak-*`, `.backup-*`, `-new` and `-old` copies of the app bundle.
 fn is_leftover_copy_name(name: &str, app_name: &str) -> bool {
