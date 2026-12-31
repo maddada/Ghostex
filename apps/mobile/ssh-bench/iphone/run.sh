@@ -4,9 +4,9 @@
 # Usage: run.sh [<folder of the phone app>]
 set -u
 here=$(cd "$(dirname "$0")" && pwd); native=$(cd "${1:-$here/../../app}" && pwd)/modules/ghostex-native/ios; ssh2=$native/Vendor/libssh2
-out=$(mktemp -d "${TMPDIR:-/tmp}/ghostex-wait.XXXXXX") || exit 3; server=
+out=$(mktemp -d "${TMPDIR:-/tmp}/ghostex-wait.XXXXXX") || exit 3; server=; rekeys=
 end() {
-  if [ -n "$server" ]; then for p in $(pgrep -P "$server"); do kill -9 $(pgrep -P "$p") "$p" 2>/dev/null; done; kill "$server" 2>/dev/null; fi
+  for s in $server $rekeys; do for p in $(pgrep -P "$s"); do kill -9 $(pgrep -P "$p") "$p" 2>/dev/null; done; kill "$s" 2>/dev/null; done
   rm -rf "$out"; defaults delete ghostex-wait-checks 2>/dev/null
 }
 trap end EXIT
@@ -21,8 +21,9 @@ port=$((20000 + RANDOM % 20000))
 printf '%s\n' "Port $port" "ListenAddress 127.0.0.1" "HostKey $out/host" "PidFile none" "AuthorizedKeysFile $out/phone.pub" "StrictModes no" \
   "PermitUserRC no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "UsePAM no" > sshd.conf
 /usr/sbin/sshd -D -f "$out/sshd.conf" -E "$out/sshd.log" & server=$!
-sleep 1; kill -0 "$server" 2>/dev/null || { cat sshd.log; exit 3; }
-./ghostex-wait-checks "$port" "$out/phone" "$(id -un)" "$server" & checks=$!
+/usr/sbin/sshd -D -f "$out/sshd.conf" -p $((port + 1)) -o "RekeyLimit 64K" -E "$out/sshd.log" & rekeys=$!
+sleep 1; kill -0 "$server" "$rekeys" 2>/dev/null || { cat sshd.log; exit 3; }
+./ghostex-wait-checks "$port" "$out/phone" "$(id -un)" "$server" $((port + 1)) & checks=$!
 ( sleep 70; kill -9 "$checks" 2>/dev/null ) & limit=$!
 wait "$checks"; result=$?; kill "$limit" 2>/dev/null
 echo "exit $result"; exit $result

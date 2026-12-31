@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 /// Who waits when a computer stops answering, against a real sshd: a terminal that opens must not hold its connection,
-/// and dials that hang must not hold the rest of the app. Arguments: port, private key file, user name, the sshd's pid.
+/// and dials that hang must not hold the rest of the app. Arguments: port, private key file, user name, the sshd's pid, and
+/// the port of a second sshd, which changes the keys after every 64 KB.
 @main
 enum WaitChecks {
     nonisolated(unsafe) static var failed = 0
@@ -33,6 +34,20 @@ enum WaitChecks {
                 return try await ["\(first.id)", "\(second.id)", said]
             }
             try require(all[0] != all[1] && all[2].contains("there"), "\(all)")
+        }
+        check("terminals open while the keys change again and again") {
+            let connection = try connected(timeout: 5, port: Int(arguments[5])!)
+            let much = Task.detached { try await connection.execute("head -c 3000000 /dev/zero | tr '\\0' x").stdout.utf8.count }
+            for _ in 0..<5 {
+                let opened = DispatchSemaphore(value: 0)
+                Task.detached {
+                    if (try? await connection.startShell(cols: 80, rows: 24, startupCommand: "sleep 1")) != nil { opened.signal() }
+                }
+                try atOnce("isConnected") { _ = await connection.isConnected }
+                try require(opened.wait(timeout: .now() + 5) == .success, "a terminal did not open")
+            }
+            let got = try value { try await much.value }
+            try require(got == 3_000_000, "\(got) bytes came")
         }
         check("a computer goes silent while a terminal opens: nobody else waits") {
             let connection = try connected(timeout: 5)
@@ -105,8 +120,8 @@ enum WaitChecks {
         return SSHConnection(config: config)
     }
 
-    static func connected(timeout: TimeInterval) throws -> SSHConnection {
-        let made = connection(Int(arguments[1])!, timeout: timeout)
+    static func connected(timeout: TimeInterval, port: Int = Int(arguments[1])!) throws -> SSHConnection {
+        let made = connection(port, timeout: timeout)
         do { try value { try await made.connect() } } catch {
             print("NO CONNECTION  \(error)")
             exit(4)
