@@ -175,6 +175,8 @@ fn ask_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     effects
 }
 
+pub(super) const MAY_HAVE_IT: &str = "The agent may already have this message.";
+
 /// What the computer said about a message it is not known to have.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
@@ -199,9 +201,7 @@ fn grant(state: &mut ChatState, id: &str, wish: Wish, answer: Answer) -> Vec<Eff
     };
     match answer {
         Answer::No => {}
-        Answer::Unknown => effects.push(toast(
-            "The agent may already have this message.".to_string(),
-        )),
+        Answer::Unknown => effects.push(toast(MAY_HAVE_IT.to_string())),
         Answer::None => effects.push(toast(format!(
             "Couldn't ask {}. The agent may already have this message.",
             computer::name(state)
@@ -275,6 +275,10 @@ fn answered(
         RpcOutcome::Ok { result } if result["waiting"] == true => {
             ask.again_at_ms = context.now_ms + TYPING_MS;
             ask.wish = wish.map(|(wish, _)| (wish, context.now_ms + WISH_WAIT_MS));
+            if wish.is_some() {
+                let timers = &mut state.core.timers;
+                timers.arm(WISH_TIMER, context.now_ms, WISH_WAIT_MS);
+            }
             Vec::new()
         }
         // The row stays one that may have arrived: Edit and Remove ask anew.

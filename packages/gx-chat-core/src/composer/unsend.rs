@@ -1207,7 +1207,21 @@ fn settle_rpc(
             if let Some(echo) = &left.echo {
                 sends::drop_send(state, echo);
             }
-            return give_back(state, "", left.text);
+            // Sent again unchanged, it is the same message to the computer, which may have it after
+            // all: a restart there cut it off, or it is still on its way.
+            state.composer.failed_send = Some(crate::state::FailedSend {
+                text: left.text.clone(),
+                mode: SubmissionMode::Send,
+                send_request_id: left.id,
+            });
+            let mut effects = give_back(state, "", left.text);
+            if matches!(outcome, RpcOutcome::Ok { result } if result["unknown"] == true) {
+                effects.push(Effect::Toast {
+                    level: "error".to_string(),
+                    message: crate::composer::arrived::MAY_HAVE_IT.to_string(),
+                });
+            }
+            return effects;
         }
         // Answers from the chat box went after the app closed: what the reader was writing before
         // them still waits to come back.

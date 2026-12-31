@@ -1397,6 +1397,14 @@ pub fn settle_request(
                     sends::drop_send(state, &pending_id);
                 }
             }
+            // It is there: a copy another computer may hold for it is not needed.
+            let there = (state.composer.submitting.as_ref())
+                .filter(|submission| {
+                    let phase = submission.phases.first();
+                    matches!(phase, Some(SendPhase::SendText | SendPhase::QueueText))
+                })
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::session::computer::unwanted(state, there.as_deref());
             if let Some(submission) = state.composer.submitting.as_mut() {
                 let sent = submission.phases.first().copied();
                 submission.request = None;
