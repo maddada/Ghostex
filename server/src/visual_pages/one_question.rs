@@ -6,6 +6,7 @@
 //! User: "if i see just 1 question in the live page then please let's not show the live page and send this one buttons like we do now". Done here, where a page is published, so every agent gets it without knowing.
 //! - The page keeps no question ([`without_question`]), so nothing on it can go stale and the card is the only place that asks. This is why it doesn't go against the 2026-12-15 DECISION in coordinators/ask_guard.rs (`live_page_pointer_refusal`): an agent's own card that points at a page is still refused.
 //! - It stays a page when buttons can't hold the question faithfully ([`card_of`]), or when the card would land in another chat than the page or lose what the reader already picked ([`publish`]). `ghostex show` tells the agent which.
+//!
 //! SEE-ALSO: ghostex_cli/show.rs (`oneQuestionCard`), packages/gx-chat-core/src/extras/work_cards/waiting.rs (`live_page_link`, the card's button).
 
 use std::{ops::Range, path::Path, sync::Arc};
