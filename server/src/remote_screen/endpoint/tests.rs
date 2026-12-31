@@ -715,6 +715,9 @@ async fn locked_host_refuses_snapshot_windows_screenshot_input_and_confirms_lock
         session_id: "s1".into(),
         role: crate::security::SessionRole::Agent,
     };
+    assert!(windows::authorize_screen_caller(&paths, &agent, true, None).is_ok());
+    let shared = windows::authorize_screen_caller(&paths, &Principal::LocalAgent, true, None);
+    assert_eq!(shared.unwrap_err().0, StatusCode::LOCKED);
     assert!(!access::lock_refuses(&paths, &Principal::LocalAgent));
     assert!(!access::lock_refuses(&paths, &agent));
     assert!(access::lock_refuses(&paths, &owner));
