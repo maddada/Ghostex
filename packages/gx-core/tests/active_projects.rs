@@ -79,6 +79,7 @@ fn frame(server_id: &str, projects: &[(&str, &str)], chats: &[Value]) -> String 
         json!({
             "projectId": id,
             "isHome": *id == "home",
+            "isNoProject": *id == "chats",
             // A folder only an agent's worker made a project.
             "addedByAgent": id.starts_with("worker-"),
             "gitRemoteOriginUrl": origin,
@@ -312,6 +313,60 @@ fn ghostex_ai(remote_threads: Value) -> Value {
 
 const HOME: (&str, &str) = ("home", "/home/me/.config/ghostex/home");
 const SITE: (&str, &str) = ("site", "/Users/me/site");
+
+const CHATS: (&str, &str) = ("chats", "/home/me/.config/ghostex/no-project");
+
+/// The chat with a computer's Ghostex AI, last used at `used`.
+fn talked(id: &str, used: &str, extra: Value) -> Value {
+    let mut talked = chat("home", id, json!({ "meaningfulActivityAt": used }));
+    let object = talked.as_object_mut().expect("an object");
+    object.extend(extra.as_object().expect("an object").clone());
+    talked
+}
+
+#[test]
+fn chats_without_a_project_are_listed_while_one_of_them_is_recent() {
+    let here = |used: &str| {
+        let chats = [
+            chat("chats", "note", json!({ "meaningfulActivityAt": used })),
+            chat(
+                "chats",
+                "older",
+                json!({ "meaningfulActivityAt": DAYS_AGO }),
+            ),
+            chat("shop", "till", json!({})),
+        ];
+        listed(&core(
+            (&[CHATS, ("shop", "/home/me/shop")], &chats),
+            (&[], &[]),
+        ))
+    };
+    let of = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    let shop = ("shop".to_string(), of(&["till"]));
+    // First, as in Home, with every chat of theirs.
+    let chats = ("Chats".to_string(), of(&["note", "older"]));
+    assert_eq!(here(AN_HOUR_AGO), [chats, shop.clone()]);
+    assert_eq!(here(DAYS_AGO), [shop]);
+}
+
+#[test]
+fn ghostex_ai_is_listed_while_a_chat_with_any_computers_is_recent() {
+    let chief = json!({ "isChief": true });
+    let earlier = json!({ "chiefEarlier": true, "lifecycleState": "sleeping" });
+    let rows =
+        |here: &[Value], there: &[Value]| listed(&core((&[HOME, CHATS], here), (&[HOME], there)));
+    let old = talked("ai", DAYS_AGO, chief.clone());
+    let recent = talked("ai", AN_HOUR_AGO, chief.clone());
+    let row = [("home".to_string(), vec!["ai".to_string()])];
+    assert_eq!(rows(&[old.clone()], &[old.clone()]), []);
+    assert_eq!(rows(&[recent.clone()], &[old.clone()]), row);
+    // Its one row stands for the other computer's too, and for the chat before New Chat.
+    assert_eq!(rows(&[old.clone()], &[recent]), row);
+    let before = talked("before", AN_HOUR_AGO, earlier.clone());
+    assert_eq!(rows(&[old.clone(), before], &[]), row);
+    let long_before = talked("before", DAYS_AGO, earlier);
+    assert_eq!(rows(&[old, long_before], &[]), []);
+}
 
 #[test]
 fn what_another_computers_ghostex_ai_started_keeps_its_project_once_it_is_done() {
