@@ -294,12 +294,15 @@ pub fn begin_with_pause(
     } else {
         mode
     };
+    let failed = state.composer.failed_send.clone();
     let send_request_id = submission_send_request_id(state, context, mode, text, named);
     if start_paused {
         if let Some(id) = send_request_id.as_deref() {
             crate::composer::queue_early::pause_waiting(state, id);
         }
     }
+    // The same message as before, whose first copy may have arrived.
+    let tried = failed.is_some_and(|failed| Some(failed.send_request_id) == send_request_id);
     let capabilities = crate::composer::document::queue(state).capabilities;
     let steps = match submission_steps(
         text,
@@ -381,7 +384,7 @@ pub fn begin_with_pause(
         retry: None,
         slow: false,
         unanswered_since: None,
-        tried: false,
+        tried,
         past_held: false,
         resend: false,
         unsend,
@@ -1488,6 +1491,22 @@ pub fn settle_request(
                 submission.request = None;
                 submission.draft_unsaved = true;
                 submission.phases.remove(0);
+            }
+            effects.extend(run_head(state, context));
+        }
+        // Its first copy was taken back (`composer/arrived.rs`), and that answer never came: no copy
+        // under this id arrived or will, so the same words go as a new message.
+        crate::wire::RpcOutcome::Err { code, .. } if code.as_deref() == Some("sendTakenBack") => {
+            state.core.refusal_claimed = true;
+            // A copy another computer still holds under the old id comes back refused as well.
+            let old = (state.composer.submitting.as_ref())
+                .and_then(|submission| submission.send_request_id.clone());
+            crate::session::computer::unwanted(state, old.as_deref());
+            let id = (context.random_ids[0] != 0).then(|| context.random_id(0));
+            if let Some(submission) = state.composer.submitting.as_mut() {
+                submission.request = None;
+                submission.send_request_id = id;
+                submission.tried = false;
             }
             effects.extend(run_head(state, context));
         }

@@ -472,6 +472,7 @@ pub(crate) fn domain_error_response(
         "notFound" => StatusCode::NOT_FOUND,
         "corruptState" => StatusCode::CONFLICT,
         "conflict" => StatusCode::CONFLICT,
+        crate::session_chat_send_requests::SEND_TAKEN_BACK => StatusCode::CONFLICT,
         "changesUnreadable" => StatusCode::CONFLICT,
         crate::zmx::TERMINAL_BUSY_CODE => StatusCode::CONFLICT,
         "projectPathUnavailable" => StatusCode::CONFLICT,
