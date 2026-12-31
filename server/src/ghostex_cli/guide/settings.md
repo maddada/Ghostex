@@ -850,7 +850,7 @@ New, and off until you turn it on. A chat changes over the next time it starts, 
 
 ### Views
 
-- **Arrange views** `titlebarViewOrder` (structured value; change it in Settings, not with `ghostex settings set`): Reorder built-in, extension, and custom views. New tabs open in this order, and Option+1 through Option+9 follow the tabs in the view panel.
+- **Arrange views** `titlebarViewOrder` (structured value; change it in Settings, not with `ghostex settings set`): Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. Option+1 through Option+9 follow the tabs in the view panel.
 - **Hide VS Code view** `codeViewTabHidden` (boolean, default true): Stop offering the VS Code view, so it is missing from the view panel tab strip, its + menu and the view picker.
 - **Hide Browser view** `browserViewTabHidden` (boolean, default false): Stop offering the Browser view, so it is missing from the view panel tab strip, its + menu and the view picker.
 - **Hide Beads view** `kanbanViewTabHidden` (boolean, default true): Stop offering the Beads view and hide Settings > Beads from the sidebar, view panel tab strip, + menu and view picker. Off by default; turn Beads on in Settings > Extensions > Views (or with `ghostex features on Beads`).
