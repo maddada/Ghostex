@@ -137,3 +137,64 @@ fn epoch_zero_does_not_confirm_a_copy() {
         "gxserver has not said the copy is current"
     );
 }
+
+fn rows(core: &mut ChatCore, seq: u64, working: bool, words: &str, ms: f64) -> Vec<Option<String>> {
+    let mut chat = chat(3, Some(words));
+    chat["seq"] = json!(seq);
+    chat["working"] = json!(working);
+    chat["status"] = json!(if working { "working" } else { "ready" });
+    let frame = serde_json::from_value(chat).unwrap();
+    let frame = Event::Frame(Box::new(ChatFrame::Snapshot(Box::new(frame))));
+    drive(core, frame, ms)
+}
+
+/// When the copies of the next `seconds` were written, with a new row each second from `from` on.
+fn written_while_working(core: &mut ChatCore, from: u64, seconds: u64) -> Vec<u64> {
+    (from..from + seconds)
+        .filter(|&second| {
+            let ms = second as f64 * 1_000.0;
+            let words = format!("Row of second {second}");
+            let mut written = rows(core, second, true, &words, ms);
+            written.extend(drive(core, Event::Tick, ms + 1.0));
+            assert!(written.len() <= 1);
+            !written.is_empty()
+        })
+        .collect()
+}
+
+#[test]
+fn while_the_agent_works_the_copy_is_written_every_fifteen_seconds() {
+    let mut core = open(false, None);
+    // The first one as soon as ever: until then the chat has none.
+    assert_eq!(written_while_working(&mut core, 1, 40), [2, 17, 32]);
+}
+
+#[test]
+fn an_agent_that_stops_is_saved_within_a_second() {
+    let mut core = open(false, None);
+    written_while_working(&mut core, 1, 5);
+    assert!(rows(&mut core, 6, false, "The last word", 6_000.0).is_empty());
+    assert!(copy_after_its_own_wake(&mut core, 6_000.0).contains("The last word"));
+}
+
+#[test]
+fn a_chat_that_is_left_is_saved_at_once() {
+    let mut core = open(false, None);
+    written_while_working(&mut core, 1, 5);
+    let mut written = drive(&mut core, Event::Visibility { shown: false }, 5_100.0);
+    assert_eq!(written.len(), 1);
+    assert!(written.remove(0).unwrap().contains("Row of second 5"));
+    // Nothing new since: left once more, there is nothing to write.
+    assert!(drive(&mut core, Event::Visibility { shown: false }, 5_200.0).is_empty());
+}
+
+#[test]
+fn a_clock_that_was_set_back_does_not_hold_the_copy_back() {
+    let mut core = open(false, None);
+    written_while_working(&mut core, 10_000, 5);
+    assert_eq!(written_while_working(&mut core, 10_005, 1), [] as [u64; 0]);
+    drive(&mut core, Event::Visibility { shown: false }, 10_005_100.0);
+    let words = "Row after the clock was set back";
+    assert!(rows(&mut core, 10_006, true, words, 6_000.0).is_empty());
+    assert_eq!(drive(&mut core, Event::Tick, 21_001.0).len(), 1);
+}

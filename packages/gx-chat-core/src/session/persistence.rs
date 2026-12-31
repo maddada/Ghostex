@@ -12,7 +12,7 @@ use crate::effect::Effect;
 use crate::session::apply::{apply_authoritative, apply_draft_agent_carriage, apply_saved_copy};
 use crate::session::constants::{
     INITIAL_LIMIT, MAX_LIMIT, PERSISTED_MAX_AGE_MS, PERSISTED_MAX_RECORD_BYTES,
-    STORE_PERSISTENCE_DEBOUNCE_MS,
+    STORE_PERSISTENCE_DEBOUNCE_MS, STORE_PERSISTENCE_WORKING_MS,
 };
 use crate::session::fold::FoldedSnapshot;
 use crate::state::{ChatContext, ChatState, PendingSend};
@@ -344,6 +344,12 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
 
 /// `schedulePersistence()`: stamp the fold, then debounce the write.
 ///
+/// CDXC:SessionChat 2026-12-31 WHY: each write carries the whole record, about 950 KB in a long
+/// chat, and while the agent works something changes every second. The phone passed that through
+/// its main thread every second or two, for each chat it runs. The copy only has to be good when
+/// the chat is opened again, so a working agent's rows are written every 15 seconds; what can't
+/// wait is written as before ([`hasten`]).
+///
 /// The deadline is a plain field and not a row in `state.core.timers`;
 /// [`crate::ChatCore::next_wake_ms`] wakes the chat for it.
 pub fn schedule(state: &mut ChatState, context: &ChatContext) {
@@ -351,7 +357,34 @@ pub fn schedule(state: &mut ChatState, context: &ChatContext) {
     if state.messages.persist_due_ms.is_some() {
         return;
     }
-    state.messages.persist_due_ms = Some(context.now_ms + STORE_PERSISTENCE_DEBOUNCE_MS as f64);
+    let soon = context.now_ms + STORE_PERSISTENCE_DEBOUNCE_MS as f64;
+    let working = STORE_PERSISTENCE_WORKING_MS as f64;
+    let due = match state.messages.persisted_at_ms {
+        // Never further away than that, also when the clock was set back.
+        Some(last) => soon.max((last + working).min(context.now_ms + working)),
+        None => soon,
+    };
+    state.messages.persist_due_ms = Some(due);
+}
+
+/// Brings a pending write forward: at once when the chat is left (`left`), and to the usual second
+/// when the agent doesn't work or a sent message it has not recorded came or went, which only this
+/// record keeps.
+pub fn hasten(
+    state: &mut ChatState,
+    left: bool,
+    sends_changed: fn(&ChatState) -> bool,
+    context: &ChatContext,
+) {
+    let Some(due) = state.messages.persist_due_ms else {
+        return;
+    };
+    let soon = context.now_ms + STORE_PERSISTENCE_DEBOUNCE_MS as f64;
+    if left {
+        state.messages.persist_due_ms = Some(due.min(context.now_ms));
+    } else if due > soon && (sends_changed(state) || !crate::session::working::is_working(state)) {
+        state.messages.persist_due_ms = Some(soon);
+    }
 }
 
 /// The debounce coming due, checked on every event the way the host's tick drives every other
@@ -362,6 +395,7 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         _ => return Vec::new(),
     }
     state.messages.persist_due_ms = None;
+    state.messages.persisted_at_ms = Some(context.now_ms);
     let Some(snapshot) = state.messages.snapshot.as_ref() else {
         return Vec::new();
     };

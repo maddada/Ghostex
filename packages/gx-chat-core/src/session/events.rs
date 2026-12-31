@@ -61,6 +61,8 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
         // ones the agent has not recorded yet (`session::persistence::kept_sends`, #1050).
         crate::session::persistence::schedule(state, context);
     }
+    let left = matches!(event, Event::Visibility { shown: false });
+    crate::session::persistence::hasten(state, left, kept_sends_changed, context);
     effects
         .into_iter()
         .chain(record_deliveries(state))

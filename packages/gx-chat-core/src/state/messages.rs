@@ -109,6 +109,8 @@ pub struct MessagesState {
     pub retained_saved_at_ms: f64,
     /// When the debounced retained write is due, or `None` when none is pending.
     pub persist_due_ms: Option<f64>,
+    /// When the last retained write was made, or `None` before the first.
+    pub persisted_at_ms: Option<f64>,
     /// The last retained write found the snapshot over the record bound, so the next one goes
     /// straight to keeping its newest rows (`session::persistence::flush_due`).
     pub persisted_over_bound: bool,

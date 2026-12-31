@@ -140,6 +140,8 @@ pub const STORE_RESYNC_BASE_DELAY_MS: u64 = 250;
 pub const STORE_RESYNC_MAX_DELAY_MS: u64 = 10_000;
 /// How long the store waits before writing the snapshot it just folded.
 pub const STORE_PERSISTENCE_DEBOUNCE_MS: u64 = 1_000;
+/// The least between two of those writes while the agent works.
+pub const STORE_PERSISTENCE_WORKING_MS: u64 = 15_000;
 
 /// The default verified command catalog for local "Ran /x" markers.
 /// `packages/core-ui/chat/session-chat-send-classification.ts`.
