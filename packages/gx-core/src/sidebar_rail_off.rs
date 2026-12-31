@@ -9,8 +9,8 @@ use ghostex_settings_catalog::built_in_extensions;
 use serde_json::{Map, Value};
 
 use crate::sidebar_rail::{
-    rail_extension_pin_id, rail_item, rail_item_ready, rail_link_pin_id, RAIL_FLOW_ITEM,
-    RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
+    rail_extension_pin_id, rail_item, rail_item_ready, rail_kept, rail_layout, rail_link_pin_id,
+    RAIL_FLOW_ITEM, RAIL_FOOT_ITEM, RAIL_ITEMS, RAIL_MENU_PANELS,
 };
 
 /// The settings key holding what was turned off from ⋯: each one's key, with whether turning it on
@@ -107,6 +107,15 @@ pub fn rail_is_off(settings: &Map<String, Value>, key: &str) -> bool {
         .and_then(Value::as_object)
         .is_some_and(|off| off.contains_key(key))
         && rail_switch(key).is_none_or(|id| !switch_on(settings, id))
+}
+
+/// Whether `key` stands in the rail without opening its arrow: pinned, kept in view and not turned
+/// off. The phone's row of Spaces has Autopilot by this (server mobile_summary.rs).
+pub fn rail_item_in_view(settings: &Map<String, Value>, key: &str) -> bool {
+    let layout = rail_layout(settings);
+    layout.contains(key)
+        && rail_kept(settings, &layout).contains(key)
+        && !rail_is_off(settings, key)
 }
 
 /// The keys of the menu's items and panels that have an x and exist in this version, in its order.
