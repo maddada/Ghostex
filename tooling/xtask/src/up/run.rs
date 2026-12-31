@@ -77,7 +77,12 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
     for name in ["pid", "result", "cancel", "replacing", "build.log"] {
         let _ = fs::remove_file(folder.join(name));
     }
-    let log = fs::File::create(folder.join("log.txt"))?;
+    let _ = fs::remove_file(folder.join("log.txt"));
+    // Appending, because the start that installs writes its lines here too.
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join("log.txt"))?;
     let program = std::env::current_exe()?;
     #[cfg(unix)]
     {

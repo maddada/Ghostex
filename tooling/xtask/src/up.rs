@@ -112,6 +112,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         }
         println!("{}", news.line(installed.as_deref()));
     }
+    if !opts.back && util::output(&mut util::bun(["--version"])).is_err() {
+        bail!("bun isn't on this terminal's PATH, and the build needs it. Install it from https://bun.sh, or open a new terminal. Nothing was changed.");
+    }
     let worker = run::start_worker(&opts.passed_on())?;
     run::follow(worker)
 }
