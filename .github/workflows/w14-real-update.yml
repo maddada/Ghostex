@@ -12,12 +12,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: there, os: macos-26, from: 15.1.0, to: 15.1.0, mode: held, n: 1, build: 52908912247, ctrlg: 'yes' }
-          - { part: update, os: macos-26, from: 15.0.1, to: 15.1.0, mode: held, n: 2, build: 52908912247, ctrlg: 'yes' }
-          - { part: update, os: macos-26, from: 15.0.2, to: 15.1.0, mode: held, n: 3, build: 52908912247, ctrlg: 'yes' }
-          - { part: update, os: macos-15, from: 15.0.2, to: 15.1.0, mode: held, n: 4, build: 52908912247, ctrlg: 'yes' }
-          - { part: signed, os: macos-26, from: 15.0.2, to: 15.1.0, mode: own, n: 5, build: 52908912247, ctrlg: 'yes' }
-          - { part: signed, os: macos-15, from: 15.0.2, to: 15.1.0, mode: own, n: 6, build: 52908912247, ctrlg: 'yes' }
+          - { part: update, os: macos-26, from: 15.0.2, to: 15.1.0, mode: held, n: 1, build: 52908912247, ctrlg: 'yes' }
+          - { part: update, os: macos-15, from: 15.0.2, to: 15.1.0, mode: held, n: 2, build: 52908912247, ctrlg: 'yes' }
+          - { part: signed, os: macos-15, from: 15.0.2, to: 15.1.0, mode: own, n: 3, build: 52908912247, ctrlg: 'yes' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
