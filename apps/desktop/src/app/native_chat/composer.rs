@@ -763,13 +763,15 @@ impl NativeChatView {
         };
         // What stacks between the dock/working card and the box.
         let mut waiting: Vec<AnyElement> = Vec::new();
-        // Agent not responding is a warning, with the error banners; Branch changed waits by the
-        // box (composer_cards.rs).
+        // CDXC:Inbox 2026-12-31 DECISION:
+        // User, of "Updating" under the phone's Inbox: "We should never, ever, ever show something between the inbox area and the chat box. They are always together." The lines and notices that come and go (Branch changed, an account switch that waits, the waiting `/clear`) stand above the Inbox, after the error banners and before the activity line; without an Inbox they stay by the box. The phone: apps/mobile/app/src/chat/native/cards/PassingLines.tsx.
+        let mut passing: Vec<AnyElement> = Vec::new();
+        // Agent not responding is a warning, with the error banners (composer_cards.rs).
         if let Some(cards) = self.render_composer_cards(true, p, cx) {
             errors.push(super::suggestions::stack_member(cards, &stack_top).into_any_element());
         }
         if let Some(cards) = self.render_composer_cards(false, p, cx) {
-            waiting.push(cards);
+            passing.push(cards);
         }
         if let Some(notice) = rendered_notice {
             if notice_is_error {
@@ -830,6 +832,7 @@ impl NativeChatView {
                     None if dock.is_some() => self.render_working_card(p, cx),
                     card => card,
                 };
+                waiting.splice(0..0, passing);
                 return self
                     .composer_row()
                     .child(
@@ -860,9 +863,16 @@ impl NativeChatView {
             waiting.push(card);
         }
         // Error banners sit at the top of the stack, above the coordinator's dock (work_cards/),
-        // so the order over the box is: transcript, errors, the activity line, dock, interactive
-        // cards, then the box. With no dock the working card stands in its place.
+        // so the order over the box is: transcript, errors, passing notices, the activity line, dock,
+        // interactive cards, then the box. With no dock the working card stands in its place.
         let dock_shown = dock.is_some();
+        if dock_shown {
+            // A typed `/clear` waiting for the next message (clear_armed.rs).
+            passing.extend(self.render_clear_armed(false, p, cx));
+            errors.extend(passing);
+        } else {
+            waiting.splice(0..0, passing);
+        }
         let has_errors = !errors.is_empty();
         let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
         let activity = dock_shown.then(|| self.render_activity_line(p, cx));
@@ -1168,8 +1178,12 @@ impl NativeChatView {
         if !maximized && let Some(tray) = self.render_worktree_tray(p, window, cx) {
             attached.push(tray);
         }
-        // A typed `/clear` waiting for the next message sits in the same place (clear_armed.rs).
-        if !maximized && let Some(line) = self.render_clear_armed(p, cx) {
+        // Without an Inbox, a typed `/clear` waiting for the next message sits in the same place
+        // (clear_armed.rs).
+        if !maximized
+            && !dock_shown
+            && let Some(line) = self.render_clear_armed(true, p, cx)
+        {
             attached.push(line);
         }
         // The box's own lead-in on top of the stack's 8px gap.
