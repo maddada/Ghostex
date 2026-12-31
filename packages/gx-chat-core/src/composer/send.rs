@@ -1074,7 +1074,8 @@ pub fn end_wait(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     hold_head(state, context)
 }
 
-/// The computer is back: a message waiting to go again goes now, not when its timer fires.
+/// The computer is back: a message waiting to go again goes now, not when its timer fires. Should
+/// this try fail as well, the steps begin anew.
 pub fn go_again(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     let waits = state
         .composer
@@ -1085,6 +1086,10 @@ pub fn go_again(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         });
     if !waits {
         return Vec::new();
+    }
+    let submission = state.composer.submitting.as_mut();
+    if let Some(retry) = submission.and_then(|submission| submission.retry.as_mut()) {
+        retry.attempts = 0;
     }
     state
         .core
@@ -1910,6 +1915,7 @@ fn owe_answer(state: &mut ChatState, context: &ChatContext, phase: SendPhase) {
 }
 
 fn wait_request(state: &mut ChatState, request_id: u64) {
+    crate::session::computer::new_call(state);
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.request = Some(request_id);
         submission.storage = None;

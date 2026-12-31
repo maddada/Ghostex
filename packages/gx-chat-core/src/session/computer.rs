@@ -65,8 +65,9 @@ pub struct SessionComputer {
     /// The app's own id for it, which this computer's gxserver also knows it by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
-    /// When the host's last check of the computer ([`Effect::HostAction`] `checkComputer`) got an
-    /// answer: a slow agent, not a computer that is off.
+    /// When the computer last gave the host a sign: it answered a check ([`Effect::HostAction`]
+    /// `checkComputer`), so the agent is slow and the computer not off, or its connection was made
+    /// or checked anew.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answered_at_ms: Option<f64>,
     /// How long a message keeps going to the computer itself, under its one id, before it is held,
@@ -153,6 +154,8 @@ pub struct ComputerState {
     /// The held ids a cancel took off, the last [`TAKEN_OFF_KEPT`]. The other computer never uses
     /// one again, so an answer that still names one is older than the cancel.
     taken_off: Vec<String>,
+    /// The computer gave a sign while the head message's call was out ([`is_there`]).
+    there_while_out: bool,
     local_counter: u64,
 }
 
@@ -665,6 +668,7 @@ pub fn changed(
     count_anew(state, context, false);
     let first = state.session.computer.computer.is_none();
     let was_offline = holds_sends(state);
+    let answered_before = remote(state).and_then(|computer| computer.answered_at_ms);
     if state.session.computer.computer == computer {
         return Vec::new();
     }
@@ -704,14 +708,48 @@ pub fn changed(
         if !may_try(state, context) {
             effects.extend(crate::composer::send::hold_in_flight(state, context));
         }
-    } else if was_offline && remote(state).is_some_and(|computer| computer.send_wait_ms.is_some()) {
-        effects.extend(crate::composer::send::go_again(state, context));
+    }
+    let gave_sign = remote(state)
+        .and_then(|computer| computer.answered_at_ms)
+        .is_some_and(|at| answered_before.is_none_or(|before| at > before));
+    let there = if holds_sends(state) {
+        gave_sign && may_try(state, context)
+    } else {
+        gave_sign || was_offline
+    };
+    if there && remote(state).is_some_and(|computer| computer.send_wait_ms.is_some()) {
+        effects.extend(is_there(state, context));
     }
     // The first news, and every return, shows what this computer still holds for it.
     if first || (was_offline && !holds_sends(state)) {
         effects.extend(read_held(state));
     }
     effects
+}
+
+/// The computer is there again, as far as the host can tell: a message waiting for its next try goes
+/// now. A call that is still out may be on the connection before this one: when it breaks off, the
+/// message goes again at once ([`broke_off`]).
+///
+/// CDXC:SessionChat 2026-12-31 WHY:
+/// The host notices only at its next look at the list that a computer is gone. Until then the chat
+/// does not count it as offline, so its return was no news here, and a message waited out its own
+/// step, up to 15 s, on a connection that was already back.
+fn is_there(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    state.session.computer.there_while_out = crate::composer::send::delivering(state);
+    crate::composer::send::go_again(state, context)
+}
+
+/// A call of the head message leaves: a sign from before says nothing about it, also when it was
+/// given during the message ahead of this one.
+pub(crate) fn new_call(state: &mut ChatState) {
+    state.session.computer.there_while_out = false;
+}
+
+/// Whether the head message's call, which just broke off, goes again at once: the computer gave a
+/// sign while it was out. Each sign is good for one such try.
+pub(crate) fn broke_off(state: &mut ChatState) -> bool {
+    std::mem::take(&mut state.session.computer.there_while_out)
 }
 
 /// A delivering call left for the computer: check it if no answer comes in time.
