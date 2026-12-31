@@ -1448,8 +1448,10 @@ impl GhostexGpuiApp {
         let panel_index = menu.panels.len() - 1;
         let panel = &mut menu.panels[panel_index];
         if let Some(index) = panel.selected {
-            let tools = panel.items[index].get("tools").is_some();
-            let only = key == "right" && panel.items[index].get("only").is_some();
+            let has =
+                |part: &str| (panel.items.get(index)).is_some_and(|item| item.get(part).is_some());
+            let tools = has("tools");
+            let only = key == "right" && has("only");
             let (run, tool) = match key {
                 "left" | "right" if tools => {
                     panel.move_tool(Some(key == "right"));
