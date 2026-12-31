@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::GhostexGpuiApp;
+use crate::app::model::GpuiAppModalKind;
 use crate::app::remote_conn::app_update::UpdateQuestion;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,17 @@ impl GhostexGpuiApp {
                     .await;
             }
             let _ = this.update(cx, |app, cx| app.publish_updates(cx));
+        })
+        .detach();
+    }
+
+    /// The window is open. When its workspace window closes, nobody answers it any more.
+    pub(crate) fn own_update_window_opened(&mut self, cx: &mut gpui::Context<Self>) {
+        self.set_own_update_question(UpdateQuestion::Open, cx);
+        cx.on_release(|app, _| {
+            if app.native_app_modal_kind() == Some(GpuiAppModalKind::UpdateAvailable) {
+                set(OwnUpdate::Asked(UpdateQuestion::Declined));
+            }
         })
         .detach();
     }
