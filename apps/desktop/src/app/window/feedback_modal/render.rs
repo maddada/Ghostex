@@ -11,7 +11,7 @@ use gpui_component::v_flex;
 use std::rc::Rc;
 
 impl GpuiFeedbackModalWindow {
-    fn render_compose(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn render_compose(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = self.palette;
         let paste: ModalPasteHandler = Rc::new(Self::paste_handler(cx.entity().downgrade()));
         let paste_chord = crate::hotkey_label::terminal_overlay_hotkey_chord_label("cmd+v");
@@ -31,6 +31,10 @@ impl GpuiFeedbackModalWindow {
             .w_full()
             .flex_1()
             .min_h_0()
+            // On a screen too low for the list above it, the page scrolls instead.
+            .when(self.shows_kept_reports(), |message| {
+                message.min_h(px(150.0))
+            })
             .gap(px(8.0))
             .child(modal_section_title(&p, "Feedback"))
             .child(modal_text_area_with_paste(
@@ -127,7 +131,7 @@ impl GpuiFeedbackModalWindow {
              posted publicly on the Ghostex GitHub."
         };
         let mut content = vec![modal_header(&p, "Send Bug / Feedback", Some(subtitle))];
-        content.extend(self.render_kept_reports(cx));
+        content.extend(self.render_kept_reports(window, cx));
         content.extend(self.render_newer_version(cx));
         content.extend([github, message, agent]);
         content
