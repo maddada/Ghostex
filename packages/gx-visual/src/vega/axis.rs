@@ -17,6 +17,8 @@ pub(crate) enum AxisKind {
     Band {
         labels: Vec<String>,
         padding: f32,
+        /// The labels are dates and times.
+        times: bool,
     },
 }
 
@@ -105,7 +107,9 @@ pub(crate) fn build(
                 .fold(0.0, f32::max);
             (Scale::Linear(scale), labels, widest)
         }
-        AxisKind::Band { labels, padding } => {
+        AxisKind::Band {
+            labels, padding, ..
+        } => {
             let widest = widest(&labels, size).min((width * 0.35).max(40.0));
             let band = Band {
                 n: labels.len(),
@@ -124,6 +128,7 @@ pub(crate) fn build(
 
     let mut left = gutter;
     let mut right = width - RIGHT_PAD;
+    let x_times = matches!(x.kind, AxisKind::Band { times: true, .. });
     let (x_scale, x_labels) = match x.kind {
         AxisKind::Linear {
             domain,
@@ -146,7 +151,9 @@ pub(crate) fn build(
             scale.r1 = right;
             (Scale::Linear(scale), labels)
         }
-        AxisKind::Band { labels, padding } => {
+        AxisKind::Band {
+            labels, padding, ..
+        } => {
             if right - left < 20.0 {
                 right = left + 20.0;
             }
@@ -184,7 +191,11 @@ pub(crate) fn build(
         draw_y_axis(block, theme, &frame, &y_labels, gutter);
     }
     if !x.hidden {
-        draw_x_axis(block, theme, &frame, &x_labels);
+        if x_times {
+            draw_times(block, theme, &frame, &x_labels, width);
+        } else {
+            draw_x_axis(block, theme, &frame, &x_labels);
+        }
     }
     if let Some(title) = &x_title {
         block.text_line(
@@ -322,6 +333,44 @@ fn draw_x_axis(block: &mut Block, theme: &Theme, frame: &Frame, labels: &[String
                 );
             }
         }
+    }
+}
+
+/// The x axis of dates and times. A cut one would lose its AM or PM, so each is written whole and
+/// fewer are shown when they don't all fit. The first and last keep inside the drawing.
+fn draw_times(block: &mut Block, theme: &Theme, frame: &Frame, labels: &[String], width: f32) {
+    let Scale::Band(band) = &frame.x else {
+        return;
+    };
+    let size = theme.text_size;
+    // UI fonts draw every digit at one width; `text_width` takes "1" for half of one.
+    let half = |label: &String| text_width(&label.replace('1', "0"), size, 400).min(width) / 2.0;
+    let places: Vec<(f32, f32)> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let half = half(label);
+            (band.center(i).min(width - half).max(half), half)
+        })
+        .collect();
+    let every = (1..places.len())
+        .find(|every| {
+            let shown: Vec<(f32, f32)> = places.iter().copied().step_by(*every).collect();
+            shown
+                .windows(2)
+                .all(|pair| (pair[1].0 - pair[0].0).abs() >= pair[0].1 + pair[1].1 + 8.0)
+        })
+        .unwrap_or(places.len().max(1));
+    for ((at, _), label) in places.iter().zip(labels).step_by(every) {
+        block.text_line(
+            *at,
+            frame.bottom + LABEL_GAP,
+            truncate(label, width, size, 400),
+            size,
+            400,
+            theme.muted,
+            Anchor::Middle,
+        );
     }
 }
 

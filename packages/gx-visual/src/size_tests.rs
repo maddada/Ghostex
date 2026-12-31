@@ -126,3 +126,54 @@ fn the_theme_json_carries_the_text_size() {
         14.0
     );
 }
+
+/// `1:30 PM` is longer than `13:30`: on a chart of any width no time is cut and none touch.
+#[test]
+fn times_under_a_chart_are_whole_and_apart() {
+    let rows: Vec<String> = [9, 11, 13, 15, 17]
+        .iter()
+        .map(|hour| format!(r#"{{"t":"2026-12-30T{hour:02}:00:00","n":{hour}}}"#))
+        .collect();
+    for mark in ["line", "bar", "point"] {
+        let source = format!(
+            r#"{{"mark":"{mark}","data":{{"values":[{}]}},"encoding":{{"x":{{"field":"t","type":"temporal"}},"y":{{"field":"n","type":"quantitative"}}}}}}"#,
+            rows.join(",")
+        );
+        for width in [260.0_f32, 330.0, 480.0, 712.0, 900.0] {
+            for hour24 in [false, true] {
+                let drawn = ghostex_i18n::clock::with_format(
+                    hour24,
+                    ghostex_i18n::clock::Meridiem::AmPm,
+                    || render(&source, width, &Theme::dark()),
+                );
+                let Ok(Visual::Drawing(scene)) = drawn else {
+                    panic!("{mark} at {width} draws");
+                };
+                let times: Vec<(f32, f32)> = scene
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Text { x, text, size, .. } if text.starts_with("2026") => {
+                            let end = if hour24 { ":00" } else { "M" };
+                            assert!(text.ends_with(end), "{mark} at {width}: {text}");
+                            let digits = text.replace('1', "0");
+                            Some((*x, crate::text::text_width(&digits, *size, 400) / 2.0))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert!(!times.is_empty(), "{mark} at {width}");
+                for (at, half) in &times {
+                    assert!(
+                        at - half >= -0.5 && at + half <= width + 0.5,
+                        "{mark} {width}"
+                    );
+                }
+                for pair in times.windows(2) {
+                    let gap = (pair[1].0 - pair[0].0).abs() - pair[0].1 - pair[1].1;
+                    assert!(gap >= 7.5, "{mark} at {width}: {gap}");
+                }
+            }
+        }
+    }
+}

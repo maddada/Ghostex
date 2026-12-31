@@ -686,7 +686,8 @@ fn back_when(end: DateTime<Local>, this_year: i32) -> String {
     format!(
         "{}, {}",
         day_label(end.date_naive(), this_year),
-        crate::app::helpers::clock::moment(&end, "{time}")
+        // The narrow line may wrap before the time, never inside it.
+        crate::app::helpers::clock::moment(&end, "{time}").replace(' ', "\u{a0}")
     )
 }
 
@@ -711,10 +712,13 @@ mod tests {
             back("90", SnoozeUnit::Minutes).unwrap(),
             "Tue 22 Dec, 10:30 AM"
         );
-        assert_eq!(back("2", SnoozeUnit::Days).unwrap(), "Thu 24 Dec, 9:00 AM");
+        assert_eq!(
+            back("2", SnoozeUnit::Days).unwrap(),
+            "Thu 24 Dec, 9:00\u{a0}AM"
+        );
         assert_eq!(
             back("2", SnoozeUnit::Weeks).unwrap(),
-            "Tue 5 Jan 2027, 9:00 AM"
+            "Tue 5 Jan 2027, 9:00\u{a0}AM"
         );
         assert!(back("0", SnoozeUnit::Hours).is_none());
         assert!(back("", SnoozeUnit::Hours).is_none());
