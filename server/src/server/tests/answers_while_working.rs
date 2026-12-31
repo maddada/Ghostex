@@ -149,6 +149,12 @@ async fn held_page_and_inbox_answers_keep_their_order() {
     let page =
         "<ghostex-page-answers page=\"p1\" title=\"Colours\">\nQ9: Blue\n</ghostex-page-answers>";
     worker.takes_answer(&first, "Yes").await;
+    crate::session_chat_send::sender_mark::note_user_send(
+        &worker.chat.state.paths,
+        &worker.chat.project,
+        &worker.chat.session,
+        page,
+    );
     crate::server::queue_session_chat_prompt(
         &worker.chat.state,
         &worker.chat.project,
@@ -213,4 +219,143 @@ async fn an_answer_that_could_not_be_queued_is_not_called_forwarded() {
     let (status, body) = worker.answered(&ask, "Yes").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["result"]["forwardedToThread"].is_null(), "{body}");
+}
+
+/// Only the user's answers go in while the agent works: one an agent gave waits for the turn's end,
+/// and an agent's message that reads like an answer passes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_answer_waits_as_before() {
+    let worker = Worker::new("claude");
+    let host = Host::open_mid_turn(&worker.chat);
+    let (tag, item) = worker.asks("Commit it?");
+    {
+        let state = &worker.chat.state;
+        let db = open_gxserver_database(&state.paths).unwrap();
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let params = json!({ "op": "answer", "projectId": worker.chat.project,
+            "sessionId": worker.coordinator, "item": item, "ask": tag, "answer": "Yes" });
+        crate::server::handle_coordinator_http(
+            state,
+            "/api/coordinatorBoard",
+            &db,
+            &repository,
+            params.as_object().unwrap(),
+        )
+        .unwrap();
+    }
+    let _queue = worker.chat.runs_queue();
+    nothing_taken(&host).await;
+    worker
+        .chat
+        .set("agentActivity", json!({ "activity": "idle" }));
+    all_taken(&host, &[&format!("{tag}: Yes")]).await;
+
+    let worker = Worker::new("claude");
+    worker.waits_for_the_next_stop("Then write the changelog");
+    let (chat, agents) = (&worker.chat, "Q7: go ahead");
+    crate::server::queue_session_chat_prompt(
+        &chat.state,
+        &chat.project,
+        &chat.session,
+        agents,
+        true,
+    )
+    .unwrap();
+    assert_eq!(worker.still_waiting(), ["Then write the changelog", agents]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_waits_for_a_compaction() {
+    let worker = Worker::new("claude");
+    let host = Host::open_mid_turn(&worker.chat);
+    let ask = worker.asks("Commit it?");
+    let compacting = crate::session_chat_compacting::SESSION_CHAT_COMPACTING_DETECTED_AT_KEY;
+    let now = chrono::Utc::now().to_rfc3339();
+    worker.chat.set(compacting, json!(now));
+    let _queue = worker.chat.runs_queue();
+    worker.takes_answer(&ask, "Yes").await;
+    nothing_taken(&host).await;
+    worker.chat.set(compacting, Value::Null);
+    all_taken(&host, &[&format!("{}: Yes", ask.0)]).await;
+}
+
+/// An agent that can't take a message while it works has the answer at its first stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_takes_nothing_mid_turn_gets_the_answer_at_its_stop() {
+    let worker = Worker::new("claude");
+    let host = Host::open(&worker.chat, None);
+    worker.waits_for_the_next_stop("Then write the changelog");
+    let ask = worker.asks("Commit it?");
+    let _queue = worker.chat.runs_queue();
+    worker.takes_answer(&ask, "Yes").await;
+    nothing_taken(&host).await;
+    worker
+        .chat
+        .set("agentActivity", json!({ "activity": "idle" }));
+    let yes = format!("{}: Yes", ask.0);
+    all_taken(&host, &[&yes, "Then write the changelog"]).await;
+}
+
+/// What the user paused stays paused, and holds no answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_goes_in_past_paused_messages() {
+    let worker = Worker::new("claude");
+    let host = Host::open_mid_turn(&worker.chat);
+    worker.waits_for_the_next_stop("Not yet");
+    {
+        let (chat, id) = (&worker.chat, worker.chat.waiting()[0].id.clone());
+        let db = open_gxserver_database(&chat.state.paths).unwrap();
+        crate::session_chat_queue::set_prompt_paused(&db, &chat.project, &chat.session, &id, true)
+            .unwrap();
+    }
+    let ask = worker.asks("Commit it?");
+    let _queue = worker.chat.runs_queue();
+    worker.takes_answer(&ask, "Yes").await;
+    all_taken(&host, &[&format!("{}: Yes", ask.0)]).await;
+    let left = worker.chat.waiting();
+    assert_eq!(left.len(), 1);
+    assert!(left[0].paused && left[0].text == "Not yet");
+}
+
+/// gxserver stopped while it typed the answer. The agent's conversation has it: never again. It
+/// has not: once, at the agent's next stop, when the conversation can say so for certain.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_cut_off_by_a_restart_is_never_doubled() {
+    use crate::session_chat_send_requests::{begin, SendRequestKey};
+    for arrived in [true, false] {
+        let worker = Worker::new("claude");
+        let chat = &worker.chat;
+        let ask = worker.asks("Commit it?");
+        worker.takes_answer(&ask, "Yes").await;
+        let yes = format!("{}: Yes", ask.0);
+        let id = chat.waiting()[0].id.clone();
+        let key = SendRequestKey::new(&chat.project, &chat.session, &format!("queuedPrompt:{id}"));
+        let needles = crate::coordinators::delivery_needles(&yes);
+        drop(begin(&chat.state.paths, &key, "queuedPromptDelivery", &needles).unwrap());
+        open_gxserver_database(&chat.state.paths)
+            .unwrap()
+            .execute(
+                "UPDATE session_chat_queued_prompts SET state = 'sending' WHERE promptId = ?1",
+                [&id],
+            )
+            .unwrap();
+        if arrived {
+            chat.write_row(json!({ "type": "user",
+                "message": { "role": "user", "content": yes } }));
+        }
+        chat.answers();
+        crate::session_chat_queue::recover_session_chat_queue_after_restart(&chat.state.paths)
+            .unwrap();
+        let host = Host::open_mid_turn(chat);
+        let _queue = chat.runs_queue();
+        nothing_taken(&host).await;
+        chat.set("agentActivity", json!({ "activity": "idle" }));
+        if arrived {
+            chat.until("the answer is settled", |chat| chat.waiting().is_empty())
+                .await;
+            nothing_taken(&host).await;
+        } else {
+            all_taken(&host, &[&yes]).await;
+        }
+    }
 }

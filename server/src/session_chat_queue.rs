@@ -2351,8 +2351,14 @@ pub(crate) fn append_prompt(
         })?;
         // A new row goes in ahead of the paused ones, which stay at the bottom.
         settle_paused_order(db, project_id, session_id, None)?;
-        // A form's or page's answer that could not go straight in.
-        if startup_send && is_answer(text) {
+        // The user's answer on a form or page that could not go straight in. An agent's message
+        // waits its turn, whatever it says.
+        if startup_send
+            && is_answer(text)
+            && crate::session_chat_send::sender_mark::is_user_send_in(
+                db, project_id, session_id, text,
+            )
+        {
             put_answer_ahead(db, project_id, session_id, &prompt.id)?;
         }
         if insert_paused {
