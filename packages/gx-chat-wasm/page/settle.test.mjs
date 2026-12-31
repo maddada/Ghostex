@@ -152,3 +152,22 @@ test('without the word that it comes along, a message leaves the open reads to t
   expect([next.lead, next.left]).toEqual([0, 0]);
   expect(log).toEqual(['start', 'composerBootRead', 'frame']);
 });
+
+test('what the core wrote is never answered with the older value that came along', async () => {
+  const write = { type: 'writeStorage', key: unsend, value: 'new', durable: true };
+  const batch = { type: 'writeStorageBatch', writes: [{ key: unsend, value: null, durable: true }] };
+  const records = { 'unsend\u0000a': 'old' };
+  for (const wrote of [write, batch]) {
+    const { ask, log } = await pageWith({ start: [wrote], next: [{ type: 'readStorage', key: unsend }] });
+    ask('settle', [events('start'), '{}', {}, null, 5]);
+    // Sent before the phone had carried out the write, so the old value is still in it.
+    const behind = ask('settle', [events('next'), '{}', { records }, null, 6, true]).result;
+    expect(behind.effects).toEqual([[{ type: 'readStorage', key: unsend }]]);
+    expect(behind.frame).toBeNull();
+    expect(log).toEqual(['start', 'frame', 'next']);
+  }
+  // The same inside one message.
+  const { ask, log } = await pageWith({ start: [boot, write], composerBootRead: [{ type: 'readStorage', key: unsend }] });
+  ask('settle', [events('start'), '{}', { readComposerBoot: events('composerBootRead'), records }, null, 5]);
+  expect(log).toEqual(['start', 'composerBootRead']);
+});

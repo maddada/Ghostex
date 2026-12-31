@@ -194,6 +194,7 @@
       case 'dispose':
         live.delete(handle);
         delete owed[handle];
+        delete written[handle];
         wasm.gx_core_dispose(handle);
         return { value: null };
       case 'handle':
@@ -243,13 +244,13 @@
   // CDXC:SessionChat 2026-12-31 WHY: a chat that opens asks for its stored settings three times in a row, and each
   // time the host answered it over Android's main thread, there and back, while that thread mounts the chat's screen:
   // seven such trips stood between a tap and the first text (1.4 s on an emulator, nearly none of it computing).
-  function storedAnswer(effect, stored) {
+  function storedAnswer(effect, stored, wrote) {
     var events = stored[effect.type];
     if (events !== undefined) return delete stored[effect.type], events;
     var records = stored.records;
     if (records === undefined) return null;
-    var known = function (key) { return Object.prototype.hasOwnProperty.call(records, key.store + '\u0000' + key.suffix); };
-    var value = function (key) { return records[key.store + '\u0000' + key.suffix]; };
+    var known = function (key) { return wrote[recordName(key)] !== true && Object.prototype.hasOwnProperty.call(records, recordName(key)); };
+    var value = function (key) { return records[recordName(key)]; };
     if (effect.type === 'readStorage' && known(effect.key)) {
       return [JSON.stringify({ type: 'storageLoaded', key: effect.key, value: value(effect.key) })];
     }
@@ -258,6 +259,21 @@
       return [JSON.stringify({ type: 'storageBatchLoaded', records: loaded })];
     }
     return null;
+  }
+
+  function recordName(key) {
+    return key.store + '\u0000' + key.suffix;
+  }
+
+  // The records the core wrote, by handle. The host sends a message along before it has carried out what the last one
+  // wrote, so what comes with it can be older: such a record is always read by the host, after the write.
+  var written = {};
+  function noteWrites(wrote, text) {
+    if (text.indexOf('"writeStorage') === -1 || text.lastIndexOf(ERROR_PREFIX, 0) === 0) return;
+    JSON.parse(text).forEach(function (effect) {
+      if (effect.type === 'writeStorage') wrote[recordName(effect.key)] = true;
+      if (effect.type === 'writeStorageBatch') effect.writes.forEach(function (write) { wrote[recordName(write.key)] = true; });
+    });
   }
 
   // Events in order, then the frame, in one answer: `{"effects":[<one list per event>],"frame":…}`. An effect that asks
@@ -270,10 +286,11 @@
     var context = str(args[1]);
     var stored = args[2] || {};
     var lists = [];
+    var wrote = written[handle] = written[handle] || {};
     var left = [];
     var lead = [];
     (args[5] === true && owed[handle] || []).forEach(function (effect) {
-      var answers = left.length > 0 ? null : storedAnswer(effect, stored);
+      var answers = left.length > 0 ? null : storedAnswer(effect, stored, wrote);
       if (answers === null) left.push(effect);
       else lead = lead.concat(answers);
     });
@@ -284,13 +301,14 @@
       var next = [];
       for (var i = 0; i < events.length; i++) {
         var text = callText('gx_core_handle', [handle], [str(events[i]), context]);
+        noteWrites(wrote, text);
         if (text.indexOf('"read') === -1 || text.lastIndexOf(ERROR_PREFIX, 0) === 0) {
           lists.push(text);
           continue;
         }
         var kept = JSON.parse(text).filter(function (effect) {
           if (typeof effect.type !== 'string' || effect.type.lastIndexOf('read', 0) !== 0) return true;
-          var answers = open ? null : storedAnswer(effect, stored);
+          var answers = open ? null : storedAnswer(effect, stored, wrote);
           if (answers === null) return asked.push(effect), (open = true);
           next = next.concat(answers);
           return false;
