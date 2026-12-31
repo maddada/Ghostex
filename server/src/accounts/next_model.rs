@@ -1,0 +1,465 @@
+//! A coordinator's thread at its limit goes on with the next model of its list, once no account of
+//! its agent has room.
+//!
+//! CDXC:Coordinators 2027-01-01 DECISION:
+//! User (GitHub discussion #3600, answers of 2026-12-31): the switch in Settings > Coordinators that lets a thread go on with the next model by itself is on by default ("setting please in that page default to yes"), and "we should prefer switching to another account within the same provider before switching to the next provider", so this runs only once the account switch found none. A thread that was told to use one exact model never moves by itself: it stops and asks, and "show blocker about this please on notifications and pings say why in this case there's blocker (because model was specified to an exact one)".
+//! The list goes before the Fable to Opus change of model_fallback.rs, which stays for every other chat.
+//! SEE-ALSO: server/src/coordinators/thread_models.rs (what a thread keeps of its list), server/src/joined_chat/switch.rs (`carry_on_with`).
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use chrono::Utc;
+use serde_json::{json, Map, Value};
+
+use super::continuation::SwitchSource;
+use super::endpoint;
+use super::model::{Priority, Provider, Registry, Snapshot};
+use super::model_fallback::{account_for, continue_with, Alternative};
+use crate::coordinators::{after_move, thread_models, ListModel, THREAD_MODELS_KEY};
+use crate::domain::{DomainRepository, DomainStateError};
+use crate::logging::LogLevel;
+use crate::server::AppState;
+use crate::storage::open_gxserver_database;
+
+/// One model a thread can go on with now.
+pub(crate) struct Step {
+    pub next: ListModel,
+    /// For another model of the agent the thread is on: the account that has room for it.
+    same_agent: Option<Alternative>,
+}
+
+pub(crate) enum Next {
+    /// No list, or no model of it has room: the thread waits as every other chat does.
+    Nothing,
+    /// The user named what the thread runs on, so only they change it.
+    Exact { named: String, model: bool },
+    /// The models with room, in order, to go on with now.
+    Go(Vec<Step>),
+    /// The same with the switch off: the user picks on the card.
+    Offer(Step),
+    /// It is changing its agent right now.
+    Moving,
+}
+
+impl Next {
+    /// Neither the list nor the Fable to Opus change moves the thread: its model was asked for by
+    /// name, or the user picks on the card.
+    pub(super) fn keeps_model(&self) -> bool {
+        matches!(self, Self::Exact { model: true, .. } | Self::Offer(_))
+    }
+
+    /// The offered model when it is one of the agent the thread is on: the card's "Continue with
+    /// Opus 5.6 on ST" takes it.
+    pub(super) fn offers_same_agent(&self) -> Option<&Alternative> {
+        match self {
+            Self::Offer(step) => step.same_agent.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+/// What Ghostex reads of a session's accounts, for an agent that has saved ones.
+pub(super) struct Accounts<'a> {
+    pub registry: &'a Registry,
+    pub snapshot: &'a Snapshot,
+    pub provider: Provider,
+    pub current: Option<&'a str>,
+    pub priority: Priority,
+    pub pool: Option<&'a [String]>,
+}
+
+type Key = (String, String);
+
+fn moving() -> &'static Mutex<HashSet<Key>> {
+    static MOVING: OnceLock<Mutex<HashSet<Key>>> = OnceLock::new();
+    MOVING.get_or_init(Default::default)
+}
+
+fn key_of(session: &Value) -> Option<Key> {
+    Some((
+        session["projectId"].as_str()?.to_string(),
+        session["sessionId"].as_str()?.to_string(),
+    ))
+}
+
+/// Whether the limit `model` ran into is that model's own, so another model of the same agent can
+/// still have room.
+fn own_limit(accounts: &Accounts<'_>, model: &str, next: &str) -> bool {
+    accounts
+        .snapshot
+        .accounts
+        .iter()
+        .filter(|account| account.provider == accounts.provider)
+        .flat_map(|account| account.limits())
+        .filter_map(|window| window.model.as_deref())
+        .any(|own| {
+            super::recovery::model_counts(own, model) && !super::recovery::model_counts(own, next)
+        })
+}
+
+/// Whether another agent has room for `next`. One Ghostex reads no usage for counts as having it.
+fn has_room(state: &AppState, next: &ListModel) -> bool {
+    let model = Some(next.model.as_str()).filter(|model| !model.is_empty());
+    if !super::autopilot::agent_has_room(&state.paths, &next.family, model) {
+        return false;
+    }
+    let read: Vec<Value> =
+        super::usage_only::rows(&state.paths, false, super::usage_only::Wait::Never, false)
+            .into_iter()
+            .filter(|row| row["provider"] == next.family.as_str())
+            .collect();
+    let full = |row: &Value| {
+        row["usage"].as_array().into_iter().flatten().any(|window| {
+            window["model"].is_null()
+                && window["id"] != "spend"
+                && window["usedPercent"].as_f64().unwrap_or_default() >= 100.
+        })
+    };
+    read.is_empty() || !read.iter().all(full)
+}
+
+/// What `session`, at its limit on `model`, does next. `accounts` is `None` for an agent without
+/// saved ones.
+pub(super) fn next(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    model: &str,
+    accounts: Option<&Accounts<'_>>,
+) -> Result<Next, DomainStateError> {
+    let Some(list) = thread_models(repo, session)? else {
+        return Ok(Next::Nothing);
+    };
+    if key_of(session).is_some_and(|key| {
+        moving()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+    }) {
+        return Ok(Next::Moving);
+    }
+    let agent_id = session["agentId"].as_str().unwrap_or_default();
+    if !list.is_as_started(agent_id) {
+        return Ok(Next::Nothing);
+    }
+    if let Some(named) = list.exact {
+        return Ok(Next::Exact {
+            named,
+            model: list.exact_model,
+        });
+    }
+    // Before the first reading nothing is known of the thread's own other accounts.
+    if accounts.is_some_and(|accounts| accounts.snapshot.fetched_at.is_none()) {
+        return Ok(Next::Nothing);
+    }
+    let mut steps: Vec<Step> = Vec::new();
+    for next in list.others(agent_id, model, Utc::now()) {
+        if !next.agent.eq_ignore_ascii_case(agent_id) {
+            if has_room(state, &next) {
+                steps.push(Step {
+                    next,
+                    same_agent: None,
+                });
+            }
+            continue;
+        }
+        // Only Claude changes its model and account together (model_fallback.rs).
+        let Some(accounts) = accounts.filter(|accounts| {
+            accounts.provider == Provider::Claude && own_limit(accounts, model, &next.model)
+        }) else {
+            continue;
+        };
+        let same_agent = account_for(
+            accounts.registry,
+            accounts.snapshot,
+            accounts.provider,
+            accounts.current,
+            (
+                next.model.clone(),
+                next.model_label.clone(),
+                next.effort.clone(),
+            ),
+            accounts.priority,
+            session,
+            accounts.pool,
+        );
+        if same_agent.is_some() {
+            steps.push(Step { next, same_agent });
+        }
+    }
+    Ok(if steps.is_empty() {
+        Next::Nothing
+    } else if list.carry_on {
+        Next::Go(steps)
+    } else {
+        Next::Offer(steps.swap_remove(0))
+    })
+}
+
+fn remember(
+    repo: &DomainRepository<'_>,
+    key: &Key,
+    next: &ListModel,
+    started: bool,
+) -> Result<(), DomainStateError> {
+    let Some(session) = repo.get_session(&key.0, &key.1)? else {
+        return Ok(());
+    };
+    let Some(record) = after_move(&session, next, started) else {
+        return Ok(());
+    };
+    let mut runtime = session["runtimeSettings"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    runtime.insert(THREAD_MODELS_KEY.into(), record);
+    endpoint::update_session_changes(repo, &session, &runtime, Map::new()).map(|_| ())
+}
+
+fn log(state: &AppState, event: &str, error: Option<String>, details: Value) {
+    let _ = state.logger.log(crate::logging::GxserverLogInput {
+        level: if error.is_some() {
+            LogLevel::Warn
+        } else {
+            LogLevel::Info
+        },
+        event: event.to_string(),
+        server_id: Some(state.metadata.server_id.clone()),
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error,
+        details: Some(details),
+    });
+}
+
+/// Goes on with the first of `steps` that starts. Another model of the same agent is changed right
+/// here; another agent takes a moment to come up, so that goes on by itself. Whether it is on its
+/// way.
+pub(super) fn go(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    project: &Value,
+    session: &Value,
+    from_label: Option<&str>,
+    accounts: Option<&Accounts<'_>>,
+    steps: Vec<Step>,
+) -> Result<bool, DomainStateError> {
+    let Some(key) = key_of(session) else {
+        return Ok(false);
+    };
+    let mut steps = std::collections::VecDeque::from(steps);
+    while let Some(alternative) = steps.front().and_then(|step| step.same_agent.as_ref()) {
+        let Some(accounts) = accounts else { break };
+        // A model change already waiting is that same step still on its way.
+        if crate::session_chat_model_selection::read_pending(repo.db, &key.0, &key.1)
+            .is_some_and(|pending| pending.state != "failed")
+        {
+            return Ok(true);
+        }
+        let went = continue_with(
+            state,
+            repo,
+            accounts.registry,
+            accounts.snapshot,
+            project,
+            session,
+            alternative,
+            from_label,
+            SwitchSource::Automatic,
+        );
+        let step = steps.pop_front().expect("looked at above");
+        remember(repo, &key, &step.next, went.is_ok())?;
+        match went {
+            Ok(()) => {
+                note_in_coordinator(repo, session, &agent_name(project, session), &step.next);
+                if let Some(row) = repo.get_session(&key.0, &key.1)? {
+                    endpoint::publish(state, repo, &row)?;
+                }
+                return Ok(true);
+            }
+            Err(error) => log(
+                state,
+                "threadNextModelFailed",
+                Some(error.message),
+                json!({ "sessionId": key.1, "to": step.next.label }),
+            ),
+        }
+    }
+    // Another model of the agent it leaves means nothing once that is gone.
+    let others: Vec<ListModel> = steps
+        .into_iter()
+        .filter(|step| step.same_agent.is_none())
+        .map(|step| step.next)
+        .collect();
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return Ok(false);
+    };
+    if others.is_empty()
+        || !moving()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone())
+    {
+        return Ok(!others.is_empty());
+    }
+    let from = agent_name(project, session);
+    let state = Arc::new(state.clone());
+    runtime.spawn(async move {
+        for next in others {
+            let because = format!("{from} is at its limit. Switched to {}", next.label);
+            let went = crate::joined_chat::switch::carry_on_with(
+                &state,
+                &key,
+                &next.agent,
+                (&next.model, &next.effort),
+                Some(&because),
+            )
+            .await;
+            let (worker, moved, from) = (state.clone(), key.clone(), from.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                let Ok(db) = open_gxserver_database(&worker.paths) else {
+                    return;
+                };
+                let repo = DomainRepository::new(&db, &worker.metadata.server_id);
+                let _ = remember(&repo, &moved, &next, went);
+                log(
+                    &worker,
+                    if went {
+                        "threadWentOnWithNextModel"
+                    } else {
+                        "threadNextModelFailed"
+                    },
+                    (!went).then(|| "It did not start.".to_string()),
+                    json!({ "sessionId": moved.1, "to": next.label }),
+                );
+                if went {
+                    if let Ok(Some(session)) = repo.get_session(&moved.0, &moved.1) {
+                        note_in_coordinator(&repo, &session, &from, &next);
+                    }
+                }
+            })
+            .await;
+            if went {
+                break;
+            }
+        }
+        moving()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
+    });
+    Ok(true)
+}
+
+fn agent_name(project: &Value, session: &Value) -> String {
+    let id = session["agentId"].as_str().unwrap_or_default();
+    let name = crate::joined_chat::switch::agent_name(project, id);
+    name.strip_suffix(" CLI").unwrap_or(&name).to_string()
+}
+
+/// Ghostex's own line in the coordinator's chat, which wakes no agent.
+fn note_in_coordinator(repo: &DomainRepository<'_>, thread: &Value, from: &str, next: &ListModel) {
+    crate::coordinators::note_next_model(
+        repo.db,
+        thread,
+        &format!("{from} is at its limit, so it goes on with {}.", next.label),
+    );
+}
+
+/// The facts a limit card and its bell row say it with (gx-chat-core questions/account_wait.rs).
+pub(super) fn add_card_facts(wait: &mut Value, next: &Next) {
+    match next {
+        Next::Exact { named, .. } => wait["exactModel"] = json!(named),
+        Next::Offer(Step {
+            next,
+            same_agent: None,
+        }) => {
+            wait["nextModel"] = json!({ "agentId": next.agent, "label": next.label });
+        }
+        _ => {}
+    }
+}
+
+/// The bell row and the phone's notification of a thread that stops because its model was asked for
+/// by name.
+pub(super) fn announce_exact(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    named: &str,
+) {
+    super::limit_wait::announce_blocked_chat(
+        state,
+        repo,
+        session,
+        &format!("Blocked: it was asked to use exactly {named}, which is at its limit. Ghostex didn't switch it to another model. Pick one or wait."),
+        crate::push::BlockedWhy::Usage,
+    );
+}
+
+/// The model a Switch to on `session`'s limit card goes on with, when it is `agent_id`'s in the
+/// thread's own list.
+fn listed(
+    state: &AppState,
+    repo: &DomainRepository<'_>,
+    session: &Value,
+    agent_id: &str,
+) -> Option<ListModel> {
+    let own = session["agentId"].as_str().unwrap_or_default();
+    let list = thread_models(repo, session).ok()??;
+    let others = list.others(own, "", Utc::now()).into_iter();
+    let mut others = others.filter(|next| next.agent.eq_ignore_ascii_case(agent_id));
+    others.find(|next| has_room(state, next))
+}
+
+/// Refuses a Switch to that the thread's own card no longer offers.
+pub(crate) fn offers(state: &AppState, key: &Key, agent_id: &str) -> Result<(), DomainStateError> {
+    let db = open_gxserver_database(&state.paths)
+        .map_err(|error| DomainStateError::corrupt_state(error.to_string()))?;
+    let repo = DomainRepository::new(&db, &state.metadata.server_id);
+    repo.get_session(&key.0, &key.1)?
+        .and_then(|session| listed(state, &repo, &session, agent_id))
+        .map(|_| ())
+        .ok_or_else(|| DomainStateError::bad_request("That model has no room any more."))
+}
+
+/// The user picked Switch to on `key`'s limit card: it goes on with `agent_id`, on the model its
+/// list names for it. Answers what it went on with, or `None` when nothing changed.
+pub(crate) async fn switch_from_card(
+    state: &Arc<AppState>,
+    key: &Key,
+    agent_id: &str,
+) -> Option<String> {
+    let (worker, thread, wanted) = (state.clone(), key.clone(), agent_id.to_string());
+    let next = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&worker.paths).ok()?;
+        let repo = DomainRepository::new(&db, &worker.metadata.server_id);
+        let session = repo.get_session(&thread.0, &thread.1).ok()??;
+        listed(&worker, &repo, &session, &wanted)
+    })
+    .await
+    .ok()
+    .flatten();
+    let on = next
+        .as_ref()
+        .map(|next| (next.model.as_str(), next.effort.as_str()))
+        .unwrap_or_default();
+    if !crate::joined_chat::switch::carry_on_with(state, key, agent_id, on, None).await {
+        return None;
+    }
+    let Some(next) = next else {
+        let name = crate::sidebar_hud::default_agent_name(agent_id).unwrap_or(agent_id);
+        return Some(name.strip_suffix(" CLI").unwrap_or(name).to_string());
+    };
+    let label = next.label.clone();
+    let (worker, thread) = (state.clone(), key.clone());
+    let _ = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&worker.paths).ok()?;
+        let repo = DomainRepository::new(&db, &worker.metadata.server_id);
+        remember(&repo, &thread, &next, true).ok()
+    })
+    .await;
+    Some(label)
+}

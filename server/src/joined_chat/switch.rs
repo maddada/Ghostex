@@ -37,6 +37,8 @@ use crate::storage::{open_gxserver_database, GxserverDatabase};
 pub(crate) const AGENT_WORKING: &str = "agentWorking";
 /// The caller tells the thread's coordinator about the change itself.
 const COORDINATOR_TOLD: &str = "coordinatorTold";
+/// What the line in the chat says instead of "Switched from Claude to Codex". Only gxserver's own.
+const SWITCHED_BECAUSE: &str = "switchedBecause";
 /// The new agent did not start; the chat is as it was.
 pub(crate) const AGENT_NOT_STARTED: &str = "agentNotStarted";
 /// The new agent is not signed in; the chat is as it was.
@@ -52,6 +54,7 @@ const START_WAIT: Duration = Duration::from_secs(20);
 pub(crate) fn read_request(body: &Value) -> Result<Map<String, Value>, DomainStateError> {
     let mut params = read_domain_rpc_params(body)?;
     params.remove("runtimeSettings");
+    params.remove(SWITCHED_BECAUSE);
     Ok(params)
 }
 
@@ -110,11 +113,14 @@ pub(crate) async fn change_agent(
 }
 
 /// The thread `key` goes on with `agent_id` and is told to carry on, for a pick on its usage limit
-/// card (session_chat_send/answer_http.rs). Whether it did; nothing changed when not.
+/// card (session_chat_send/answer_http.rs) or by itself (accounts/next_model.rs), on `model` and
+/// `effort` when named, with `because` as the chat's line. Whether it did; nothing changed when not.
 pub(crate) async fn carry_on_with(
     state: &Arc<AppState>,
     key: &(String, String),
     agent_id: &str,
+    (model, effort): (&str, &str),
+    because: Option<&str>,
 ) -> bool {
     let mut params = Map::new();
     params.insert("projectId".into(), json!(key.0));
@@ -122,6 +128,17 @@ pub(crate) async fn carry_on_with(
     params.insert("agentId".into(), json!(agent_id));
     params.insert("stopWorking".into(), json!(true));
     params.insert(COORDINATOR_TOLD.into(), json!(true));
+    for (name, value) in [
+        ("agentModel", model),
+        ("agentEffort", effort),
+        (SWITCHED_BECAUSE, because.unwrap_or_default()),
+    ] {
+        if !value.is_empty() {
+            params.insert(name.into(), json!(value));
+        }
+    }
+    let model_named = !model.is_empty();
+    let picked = params.clone();
     let Ok(changed) = change_agent(state, params).await else {
         return false;
     };
@@ -129,16 +146,28 @@ pub(crate) async fn carry_on_with(
     let new_here = changed.get("returned").and_then(Value::as_bool) != Some(true);
     let (worker, key) = (state.clone(), key.clone());
     blocking(move || {
-        // Nobody picks a model here, so a Terminal-based OpenCode or Neon Hub starts on its default.
+        // With no model picked, a Terminal-based OpenCode or Neon Hub starts on its default.
         // A switch from the model picker sends its pick itself once the agent runs.
         let db = open(&worker)?;
         let repository = DomainRepository::new(&db, &worker.metadata.server_id);
         if let (true, Some(project), Some(session)) = (
-            new_here,
+            new_here && !model_named,
             repository.get_project(&key.0)?,
             repository.get_session(&key.0, &key.1)?,
         ) {
             crate::session_chat_opencode::queue_start_model(&db, &project, &session);
+        }
+        // OpenCode's and ZCode's terminal apps take their model as a line of the chat.
+        if let (Some(project), Some(session)) = (
+            repository.get_project(&key.0)?,
+            repository.get_session(&key.0, &key.1)?,
+        ) {
+            if let Some(line) = crate::agents::session_agent_family_id(&project, &session)
+                .filter(|_| !crate::acp::session_is_acp(&session))
+                .and_then(|family| crate::coordinators::coordinator_model_line(&family, &picked))
+            {
+                crate::server::queue_session_chat_prompt(&worker, &key.0, &key.1, &line, false)?;
+            }
         }
         crate::server::queue_session_chat_prompt(
             &worker,
@@ -470,6 +499,7 @@ fn new_row(
             to: &plan.to_name,
             to_id: &plan.to_id,
             to_icon: &plan.to_icon,
+            because: params.get(SWITCHED_BECAUSE).and_then(Value::as_str),
         },
     )?;
     let returning = joined

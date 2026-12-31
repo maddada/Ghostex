@@ -376,6 +376,15 @@ pub(crate) fn normalize_worktree_session_create_request(
             agent_session_params.insert(key.to_string(), Value::Bool(true));
         }
     }
+    if let Some(models) = params
+        .get(crate::coordinators::THREAD_MODELS_KEY)
+        .filter(|models| models.is_object())
+    {
+        agent_session_params.insert(
+            crate::coordinators::THREAD_MODELS_KEY.to_string(),
+            models.clone(),
+        );
+    }
     let standing_role = match params.get("standingRole") {
         Some(Value::Null) | None => None,
         Some(Value::String(raw)) => {

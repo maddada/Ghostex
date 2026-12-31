@@ -18,7 +18,9 @@ Note: a tool call rejected with "STOP what you are doing and wait" when a report
 `start-thread` picks the automatic account with the most room. Manual-only and disabled accounts are excluded unless named by the user (`--user-named`).
 
 - `LOW`: every usable account is >=80% 7d (or >=95% 5h with >=1h left). `OUT`: none has room. Inspect details via `ghostex coordinator status usage`.
-- `Switch agent` / `Wait for reset`: applied automatically by `start-thread --work`; mention in one line.
+- A kind of work or a Control panel case can name several models in order: `start-thread` takes the first with room, and a thread whose model runs out goes on with the next one itself. Say either in one line ("Opus is low, so this runs on Sonnet 5.6"). Change a list when the user asks: `coordinator setup threads <large|focused|simple> --models "<agent> <model> <effort>, ..."`, `setup case <number|default> --models "..."`, `setup carry-on <on|off>`.
+- Pass `--agent` or `--model` only when the user named one for this work: that thread never moves to another model by itself. At its limit it stops and the user's card says why.
+- `Switch agent` / `Wait for reset`: applied automatically by `start-thread --work` once the whole list is low; mention in one line.
 - `Ask me`: ask once per agent via `item ask W<n> "<agent> running low: switch agent?" --holds` with concrete model mappings (`large / focused / simple`). Save the answer with `remember`.
 - Never spend a limit reset (`accounts use-reset`) without explicit user instruction. A `scope`-labeled Claude reset like `Fable` (`clears: ["seven_day_overage_included"]`) only clears Fable's weekly bucket — it does NOT reset regular weekly (`7d`) usage for Opus or Sonnet. Before running `ghostex accounts use-reset` on a scoped reset (even when the user asks to use a reset), check that bucket's current usage first (`ghostex accounts status` / `--json`): if Fable is at 0% (or only regular weekly `7d` is full), do NOT spend it silently — tell the user plainly that it only clears Fable (currently 0%) and won't give Opus or Sonnet any room, so using it would waste the reset.
 

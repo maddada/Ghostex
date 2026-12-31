@@ -1501,8 +1501,39 @@ pub(crate) fn plan_session(
         )
     })
     .flatten();
+    // A coordinator's thread goes on with the next model of its list, or says why it doesn't.
+    let list_accounts = super::next_model::Accounts {
+        registry: &registry,
+        snapshot,
+        provider,
+        current: current_id.as_deref(),
+        priority: policy.priority,
+        pool: workspace_pool.as_deref(),
+    };
+    let mut next_model = if matches!(target, SwitchTarget::None)
+        && notice.kind == "usageLimit"
+        && policy.enabled
+        && policy.at_limit == LimitAction::Switch
+    {
+        super::next_model::next(state, repo, &session, &model, Some(&list_accounts))?
+    } else {
+        super::next_model::Next::Nothing
+    };
+    if matches!(next_model, super::next_model::Next::Moving) {
+        return Ok(None);
+    }
+    if let super::next_model::Next::Go(steps) = next_model {
+        super::limit_wait::forget(state, repo, &session);
+        let from = model_label.as_deref();
+        let accounts = Some(&list_accounts);
+        if super::next_model::go(state, repo, &project, &session, from, accounts, steps)? {
+            return Ok(None);
+        }
+        next_model = super::next_model::Next::Nothing;
+    }
     let fall_back = alternative.as_ref().filter(|_| {
-        super::model_fallback::enabled(state)
+        !next_model.keeps_model()
+            && super::model_fallback::enabled(state)
             && crate::session_chat_model_selection::read_pending(db, pid, sid)
                 .is_none_or(|pending| pending.state == "failed")
     });
@@ -1809,10 +1840,11 @@ pub(crate) fn plan_session(
                         current_id.as_deref(),
                         &model,
                         model_label.as_deref(),
-                        alternative.as_ref(),
+                        next_model.offers_same_agent().or(alternative.as_ref()),
                         workspace_pool.as_deref(),
                         now,
                     );
+                    super::next_model::add_card_facts(&mut wait, &next_model);
                     if let Some(pool) = &workspace_pool {
                         super::space_pool::add_card_facts(
                             &mut wait,

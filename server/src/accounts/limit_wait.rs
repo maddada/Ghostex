@@ -548,6 +548,12 @@ pub(super) fn enter_in_pool(
     if let Some(ack) = episode.acknowledged_at.or(session_ack) {
         wait["acknowledgedAt"] = json!(ack);
     }
+    // Once per wait: a pass keeps what the one before saved.
+    if let Some(named) = wait["exactModel"].as_str() {
+        if recovery["accountWait"]["exactModel"].is_null() {
+            super::next_model::announce_exact(state, repo, session, named);
+        }
+    }
     recovery["accountWait"] = wait.clone();
     waits()
         .lock()

@@ -359,6 +359,8 @@ pub(super) fn rule(parsed: &ParsedArgs) -> CliResult<()> {
 pub(super) struct Launch {
     pub parsed: ParsedArgs,
     pub pick: Value,
+    /// The caller named the agent or the model, so the case's own list doesn't count.
+    pub named: bool,
     request: Value,
 }
 impl Launch {
@@ -392,6 +394,9 @@ impl Launch {
             }
         }
         Ok(Self {
+            named: ["agent", "model"]
+                .iter()
+                .any(|name| flag_text(&parsed.flags, name).is_some()),
             pick,
             parsed: out,
             request: body,
@@ -445,7 +450,7 @@ impl Launch {
         // Each RPC has a fresh requestId. Compare only the decision the server returned.
         let latest = call_gxserver_rpc(ENDPOINT, &self.request, flags)?;
         if [
-            "revision", "rule", "agent", "model", "effort", "computer", "local",
+            "revision", "rule", "agent", "model", "effort", "then", "computer", "local",
         ]
         .iter()
         .any(|key| latest[*key] != self.pick[*key])

@@ -32,6 +32,18 @@ pub(crate) struct Rule {
     pub model: String,
     pub effort: String,
     pub computer: String,
+    /// The models to go on with once the ones before have no room, in order. Saved beside
+    /// `config`, never in it (`write_config`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<RuleModel>,
+}
+/// One more model of a case.
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub(crate) struct RuleModel {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
 }
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -135,6 +147,17 @@ impl Config {
             {
                 return Err(bad("Choose a valid agent, model, effort and computer."));
             }
+            if r.then.len() >= super::setup_lineup::MODELS_MAX
+                || (r.agent.is_empty() && !r.then.is_empty())
+                || r.then.iter().any(|m| {
+                    m.agent.is_empty()
+                        || [&m.model, &m.agent, &m.effort]
+                            .iter()
+                            .any(|s| s.len() > 512 || s.chars().any(char::is_control))
+                })
+            {
+                return Err(bad("Choose up to six valid models for a case."));
+            }
         }
         if self.sections.values().any(|s| s.trim().is_empty())
             || json!(self).to_string().len() > 100_000
@@ -179,6 +202,22 @@ impl Draft {
         }
         if v["config"].get("cloudSubworkers").is_none() {
             d.config.cloud_subworkers = now.config.cloud_subworkers;
+        }
+        let config = &mut d.config;
+        let sent = v["config"]["rules"].as_array().into_iter().flatten();
+        for (rule, sent) in config
+            .rules
+            .iter_mut()
+            .zip(sent)
+            .chain([(&mut config.fallback, &v["config"]["fallback"])])
+        {
+            let kept = now.config.rules.iter().chain([&now.config.fallback]);
+            if sent.get("then").is_none() {
+                rule.then = kept
+                    .filter(|kept| case_name(kept) == case_name(rule) && kept.agent == rule.agent)
+                    .find_map(|kept| Some(kept.then.clone()).filter(|then| !then.is_empty()))
+                    .unwrap_or_default();
+            }
         }
         if let Some(rules) = d.standing_rules.take() {
             let now = now.standing_rules.as_ref().map_or(0, Vec::len);
@@ -230,7 +269,66 @@ pub(crate) fn config(db: &Connection, k: &SessionKey) -> Result<Config> {
             .map_err(|_| bad("Could not read coordinator controls. Reopen the control panel."))?;
     config.cloud_subworkers = row["cloudSubworkers"].as_bool();
     config.step_lines = row["stepLines"].as_bool().or(config.step_lines);
+    for rule in config.rules.iter_mut().chain([&mut config.fallback]) {
+        if let Some(then) = row[CASE_MODELS].get(case_name(rule)) {
+            rule.then = serde_json::from_value(then.clone()).unwrap_or_default();
+        }
+    }
     Ok(config)
+}
+
+/// Where a saved panel keeps the further models of its cases, by the case's own words.
+const CASE_MODELS: &str = "caseModels";
+
+/// What a case's further models are saved under; everything else has no words.
+fn case_name(rule: &Rule) -> String {
+    rule.when.trim().to_lowercase()
+}
+
+/// The models of the case `case` (its number, or `default`) of `k`'s panel, and its words.
+pub(crate) fn case_models(
+    db: &Connection,
+    k: &SessionKey,
+    case: &str,
+) -> Result<(String, Vec<RuleModel>)> {
+    let config = config(db, k)?;
+    let rule = matching_case(&config, case)?;
+    let first = RuleModel {
+        agent: rule.agent.clone(),
+        model: rule.model.clone(),
+        effort: rule.effort.clone(),
+    };
+    let models = std::iter::once(first)
+        .filter(|first| !first.agent.is_empty())
+        .chain(rule.then.iter().cloned())
+        .collect();
+    Ok((rule.when.clone(), models))
+}
+
+/// Gives the case with the words `when` (none for everything else) `models`, in order.
+pub(crate) fn set_case_models(
+    db: &Connection,
+    k: &SessionKey,
+    when: &str,
+    models: &[RuleModel],
+) -> Result<()> {
+    let mut draft = read(db, k)?;
+    let name = when.trim().to_lowercase();
+    let config = &mut draft.config;
+    let rule = if name.is_empty() {
+        &mut config.fallback
+    } else {
+        config
+            .rules
+            .iter_mut()
+            .find(|rule| case_name(rule) == name)
+            .ok_or_else(|| bad("That case is no longer in the Control panel."))?
+    };
+    let first = models.first().cloned().unwrap_or_default();
+    (rule.agent, rule.model, rule.effort) = (first.agent, first.model, first.effort);
+    rule.then = models.iter().skip(1).cloned().collect();
+    draft.config.validate()?;
+    write_config(db, k, &draft.config, &draft.first_request)
 }
 fn read(db: &Connection, k: &SessionKey) -> Result<Draft> {
     if k.1.is_empty() {
@@ -321,17 +419,31 @@ fn write_config(
     if let Some(on) = config.step_lines {
         payload["stepLines"] = json!(on);
     }
+    let lists: Map<String, Value> = config
+        .rules
+        .iter()
+        .chain([&config.fallback])
+        .filter(|rule| !rule.then.is_empty())
+        .map(|rule| (case_name(rule), json!(rule.then)))
+        .collect();
+    if !lists.is_empty() {
+        payload[CASE_MODELS] = Value::Object(lists);
+    }
     write_metadata(db, &storage(k), &payload)
 }
 
 /// `config` as a Ghostex from before 15.1 can read it: `deny_unknown_fields` there refuses all of
 /// a `config` that holds one field it doesn't know, and with it the coordinator's panel and status.
 fn without_newer_fields(config: &Config) -> Config {
-    Config {
+    let mut config = Config {
         cloud_subworkers: None,
         step_lines: None,
         ..config.clone()
+    };
+    for rule in config.rules.iter_mut().chain([&mut config.fallback]) {
+        rule.then.clear();
     }
+    config
 }
 pub(super) fn has_custom_config(db: &Connection, k: &SessionKey) -> bool {
     read_metadata(db, &storage(k))
@@ -1050,11 +1162,11 @@ fn resolve(c: &Config, machines: &Value, rev: &str, p: &Map<String, Value>) -> R
     // Any free computer: the CLI picks one from the readings and asks again with its id.
     let Some(target) = picked_computer(c, rule, machines, p)? else {
         return Ok(
-            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
+            json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":{"id":AUTO_COMPUTER,"name":"Any free computer"},"local":false,"auto":true}),
         );
     };
     Ok(
-        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"computer":target,"local":target["id"]==machines["host"]}),
+        json!({"revision":rev,"rule":rule.when,"agent":model.agent,"model":model.model,"effort":model.effort,"then":model.then,"computer":target,"local":target["id"]==machines["host"]}),
     )
 }
 
@@ -1186,6 +1298,15 @@ mod tests {
                 reminders: Some(false),
                 step_lines: choice,
                 cloud_subworkers: choice,
+                rules: vec![Rule {
+                    when: "Design".into(),
+                    agent: "claude".into(),
+                    then: vec![RuleModel {
+                        agent: "codex".into(),
+                        ..RuleModel::default()
+                    }],
+                    ..Rule::default()
+                }],
                 ..Config::default()
             };
             write_config(&db, &k, &config, "").expect("saved");
@@ -1193,9 +1314,12 @@ mod tests {
             for key in row["config"].as_object().expect("a config").keys() {
                 assert!(KNOWN_IN_15_0.contains(&key.as_str()), "15.0 refuses {key}");
             }
+            let case = row["config"]["rules"][0].as_object().expect("a case");
+            assert!(!case.contains_key("then"), "15.0 refuses it");
             let read = super::config(&db, &k).expect("read back");
             assert_eq!((read.step_lines, read.reminders), (choice, Some(false)));
             assert_eq!(read.cloud_subworkers, choice);
+            assert_eq!(read.rules[0].then[0].agent, "codex");
         }
     }
 

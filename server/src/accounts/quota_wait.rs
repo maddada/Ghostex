@@ -349,7 +349,34 @@ pub(crate) fn observe(
         }
     }
     super::grok_limit::reached(state, &db, &project, &session, model_label, &mut record);
+    // Another account of the same agent comes before another model of the thread's list.
+    let next = if record["moveTo"].is_null() {
+        super::next_model::next(
+            state,
+            &repo,
+            &session,
+            model_label.unwrap_or_default(),
+            None,
+        )
+        .unwrap_or(super::next_model::Next::Nothing)
+    } else {
+        super::next_model::Next::Nothing
+    };
+    super::next_model::add_card_facts(&mut record, &next);
     let _ = save_state(state, &repo, &session, Some(record));
+    match next {
+        super::next_model::Next::Exact { named, .. } => {
+            super::next_model::announce_exact(state, &repo, &session, &named);
+        }
+        super::next_model::Next::Go(steps) => {
+            if let Ok(true) =
+                super::next_model::go(state, &repo, &project, &session, model_label, None, steps)
+            {
+                return;
+            }
+        }
+        _ => {}
+    }
     if auto_arm {
         if let Some(at) = resume_at {
             super::api_errors::wake_at(state, project_id, session_id, at);
@@ -583,12 +610,19 @@ pub(crate) fn attach_to_notice(
         Some("waiting") => "quotaWaiting",
         _ => return,
     };
-    notice.quota_wait = Some(json!({
+    let mut wait = json!({
         "mode": mode,
         "resetsAt": record.get("resetsAt").cloned().unwrap_or(Value::Null),
         "resumeAt": record.get("resumeAt").cloned().unwrap_or(Value::Null),
         "model": record.get("model").cloned().unwrap_or(Value::Null),
-    }));
+    });
+    // Why a coordinator's thread stays, or the model it can go on with (next_model.rs).
+    for key in ["exactModel", "nextModel"] {
+        if let Some(fact) = record.get(key) {
+            wait[key] = fact.clone();
+        }
+    }
+    notice.quota_wait = Some(wait);
     // Include Wait for reset as a standard `restartAgent` action on the notice when blocked, so
     // even older v11.2.1+ phones that ignore `quotaWait` can arm automatic continuation.
     if mode == "quotaBlocked" && !notice.actions.iter().any(|a| a.id == ACTION_WAIT_FOR_RESET) {

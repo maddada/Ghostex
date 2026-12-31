@@ -301,6 +301,14 @@ fn wait_action_menu(
             Some(action.answer.clone()),
         ));
     }
+    if let Some((label, answer)) = next_model_answer(wait) {
+        items.push(menu_item(
+            "switchAgent",
+            &label,
+            "switchAgent",
+            Some(answer),
+        ));
+    }
     let (fixes_first, fixes_last): (Vec<&AccountFix>, Vec<&AccountFix>) =
         words.fixes.iter().partition(|fix| fix.kind != "accountUse");
     items.extend(words.others.iter().map(fix_item));
@@ -483,6 +491,10 @@ fn decorate_quota_wait(
                 ),
                 None => "This model reached its quota. Choose Wait for reset to continue automatically, or switch models now.".to_string(),
             };
+            let detail = match exact_words(wait) {
+                Some(exact) => format!("{exact} {detail}"),
+                None => detail,
+            };
             (title, detail)
         }
     };
@@ -577,6 +589,14 @@ fn decorate_quota_wait(
             "primary": true,
             "answer": { "kind": "restartAgent", "actionId": "waitForQuotaReset" },
         }));
+        if let Some((label, answer)) = next_model_answer(wait) {
+            actions.push(json!({
+                "id": "switchAgent",
+                "label": label,
+                "kind": "switchAgent",
+                "answer": answer,
+            }));
+        }
         actions.push(json!({
             "id": "switchModel",
             "label": "Switch model",
@@ -835,6 +855,10 @@ pub fn wait_words(
             }
             _ => format!("{provider_label} is out of room"),
         };
+        let why = match exact_words(wait) {
+            Some(exact) => format!("{why} {exact}"),
+            None => why,
+        };
         return WaitWords {
             title,
             detail: format!("{why} {when}"),
@@ -884,6 +908,32 @@ pub fn wait_words(
         fixes,
         others: Vec::new(),
     }
+}
+
+/// Why a coordinator's thread stays where it is although other models have room.
+///
+/// CDXC:Coordinators 2026-12-31 DECISION: User (Q4059), of a thread told to use one exact model that
+/// runs out: "show blocker about this please on notifications and pings say why in this case
+/// there's blocker (because model was specified to an exact one)".
+/// SEE-ALSO: server/src/accounts/next_model.rs (`exactModel` and `nextModel`).
+fn exact_words(wait: &Map<String, Value>) -> Option<String> {
+    let named = wait.get("exactModel").and_then(Value::as_str)?.trim();
+    (!named.is_empty()).then(|| {
+        format!(
+            "This thread was asked to use exactly {named}, so Ghostex didn\u{2019}t switch it to another model."
+        )
+    })
+}
+
+/// "Switch to Sonnet 5.6 · Medium": the next model of a coordinator's thread, on its own card.
+fn next_model_answer(wait: &Map<String, Value>) -> Option<(String, Value)> {
+    let next = wait.get("nextModel")?;
+    let label = next["label"].as_str().filter(|label| !label.is_empty())?;
+    let agent = next["agentId"].as_str().filter(|agent| !agent.is_empty())?;
+    Some((
+        format!("Switch to {label}"),
+        json!({ "kind": "switchAgent", "agentId": agent }),
+    ))
 }
 
 /// Why each other account can't take the session, in the card's one sentence, and the fixes for

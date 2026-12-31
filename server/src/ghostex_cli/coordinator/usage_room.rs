@@ -51,12 +51,13 @@ const SHORT_RESET_HOURS: i64 = 1;
 
 /// The agents whose accounts report usage, in the order status lists them. The key is the
 /// roster's `provider`; Antigravity's is what the Antigravity CLI on this computer reports (`agy usage`).
-const AGENTS: [(&str, &str); 5] = [
+const AGENTS: [(&str, &str); 6] = [
     ("claude", "Claude"),
     ("codex", "Codex"),
     ("antigravity", "Antigravity"),
     ("cursor", "Cursor"),
     ("copilot", "Copilot"),
+    ("grok", "Grok Build"),
 ];
 
 /// The roster provider an agent id runs on: a built-in id, or a custom launcher named after its
@@ -70,6 +71,7 @@ pub(super) fn provider_of(agent_id: &str) -> Option<&'static str> {
         ("agy", "antigravity"),
         ("cursor", "cursor"),
         ("copilot", "copilot"),
+        ("grok", "grok"),
     ]
     .into_iter()
     .find(|(family, _)| id == *family || id.starts_with(&format!("{family}-")))
@@ -113,6 +115,8 @@ struct Account {
     long: Option<f64>,
     /// The 5h window's percent and when it resets, `None` with no 5h window.
     short: Option<(f64, Option<DateTime<Utc>>)>,
+    /// The limits single models have of their own (Fable's week), by model name.
+    models: BTreeMap<String, f64>,
     windows: String,
     windows_json: Vec<Value>,
     resets: accounts_cli::LimitResetSummary,
@@ -245,6 +249,19 @@ fn account(row: &Value, coordinator: &Value, now: DateTime<Utc>) -> Account {
         used,
         long,
         short,
+        models: row["usage"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|window| window["id"] != "spend")
+            .filter_map(|window| {
+                Some((
+                    window["model"].as_str()?.trim().to_string(),
+                    window["usedPercent"].as_f64()?,
+                ))
+            })
+            .filter(|(model, _)| !model.is_empty())
+            .collect(),
         windows: windows
             .iter()
             .map(|window| {
@@ -375,6 +392,26 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
         } else {
             None
         };
+        // A model whose own limit is low or full on every account a thread may use.
+        let model_flags: serde_json::Map<String, Value> = usable
+            .first()
+            .into_iter()
+            .flat_map(|account| account.models.keys())
+            .filter_map(|model| {
+                let least = usable
+                    .iter()
+                    .map(|account| account.models.get(model).copied().unwrap_or(0.0))
+                    .fold(f64::INFINITY, f64::min);
+                let flag = if least >= 100.0 {
+                    "out"
+                } else if least >= LONG_PERCENT {
+                    "low"
+                } else {
+                    return None;
+                };
+                Some((model.clone(), json!(flag)))
+            })
+            .collect();
         out.push(json!({
             "agent": provider,
             "label": label,
@@ -394,6 +431,7 @@ pub(super) fn summarize(view: &Value, roster: &Value, now: DateTime<Utc>) -> Val
             "usedBy": { "coordinator": coordinator, "threads": threads },
             "inUse": in_use,
             "flag": flag,
+            "modelFlags": model_flags,
         }));
     }
     json!({

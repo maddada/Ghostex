@@ -350,9 +350,25 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     if coordinator_row["isChief"] == true {
         create[crate::agents::subworker_links::SUBWORKER_PARAM] = json!(false);
     }
-    for field in ["agentModel", "agentEffort"] {
+    for field in [
+        "agentModel",
+        "agentEffort",
+        crate::coordinators::THREAD_MODELS_KEY,
+    ] {
         if let Some(v) = pick.get(field) {
             create[field] = v.clone();
+        }
+    }
+    // Here a kind of work's list is read from Settings when it is needed; the thread on another
+    // computer takes this one's along.
+    if let Some(models) = create[crate::coordinators::THREAD_MODELS_KEY].as_object_mut() {
+        if remote_server_id.is_some() {
+            models.remove("kind");
+        } else {
+            models.remove("carryOn");
+            if models.contains_key("kind") {
+                models.remove("models");
+            }
         }
     }
     let work_note = Some(format!(
@@ -1615,24 +1631,33 @@ pub(super) fn thread_pick(
 ) -> CliResult<(Value, String)> {
     let parsed = &launch.parsed;
     let coordinator = &view["coordinator"];
-    let work_pick = if agents::text(&launch.pick, "agent").is_empty() {
-        super::work_pick::resolve(parsed, view, local_flags)?
+    // A Control panel case with several models: the first with room, unless the caller named one.
+    let case = Some(&launch.pick).filter(|pick| {
+        !launch.named
+            && pick["then"]
+                .as_array()
+                .is_some_and(|models| !models.is_empty())
+    });
+    let work_pick = if case.is_some() || agents::text(&launch.pick, "agent").is_empty() {
+        super::work_pick::resolve(parsed, view, local_flags, case)?
     } else {
         None
     };
-    let agent_id = flag_text(&parsed.flags, "agent")
+    // The case put its first model into the flags (control.rs `Launch::resolve`).
+    let given = |name: &str| flag_text(&parsed.flags, name).filter(|_| case.is_none());
+    let agent_id = given("agent")
         .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
         .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
     let mut create = json!({"agentId":agent_id});
     // The pick's model and effort, unless the coordinator named another agent or its own.
     let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
-    if let Some(model) = flag_text(&parsed.flags, "model")
+    if let Some(model) = given("model")
         .or_else(|| picked.map(|pick| pick.model.clone()))
         .filter(|model| !model.is_empty())
     {
         create["agentModel"] = json!(model);
     }
-    if let Some(effort) = flag_text(&parsed.flags, "effort")
+    if let Some(effort) = given("effort")
         .or_else(|| {
             picked
                 .filter(|pick| create["agentModel"] == pick.model)
@@ -1642,6 +1667,14 @@ pub(super) fn thread_pick(
     {
         create["agentEffort"] = json!(effort);
     }
+    // What the thread may go on with once this has no room (coordinators/thread_models.rs).
+    let mut models = if launch.named {
+        json!({ "exact": if flag_text(&parsed.flags, "model").is_some() { "model" } else { "agent" } })
+    } else {
+        picked.map_or_else(|| json!({}), |pick| pick.models.clone())
+    };
+    models["now"] = json!({ "agent": agent_id, "model": create["agentModel"] });
+    create[crate::coordinators::THREAD_MODELS_KEY] = models;
     Ok((
         create,
         picked
