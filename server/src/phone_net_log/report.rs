@@ -306,12 +306,24 @@ fn connections(
     found.retain(|one| one.trigger == "drop.detected" || one.steps.iter().any(|step| !step.moment));
     for one in &mut found {
         one.steps.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms));
-        if let Some((ms, goal)) = reached(&one.steps, 0.0) {
+        if let Some((ms, goal)) = held(one).or_else(|| reached(&one.steps, 0.0)) {
             one.ready_ms = Some(ms);
             one.ready = Some(goal);
         }
     }
     found
+}
+
+/// The network changed and the connection lived through it: nobody waits for the list, and its next
+/// refresh, seconds later, is no answer to the change.
+fn held(one: &Connection) -> Option<(f64, String)> {
+    let dialled = one.steps.iter().any(|step| step.name.starts_with("dial."));
+    let check = one
+        .steps
+        .iter()
+        .find(|step| step.name == "link.check" && step.outcome.as_deref() == Some("ok"))?;
+    (one.trigger == "net.changed" && !dialled)
+        .then(|| (check.start_ms + check.ms.unwrap_or(0.0), check.name.clone()))
 }
 
 /// The first of what the person waited for that was there after `from`, and when.
@@ -509,6 +521,23 @@ mod tests {
         assert_eq!(triggers, ["app.start", "chat.open"]);
         assert_eq!(report.connections[1].route, "tailscale");
         assert_eq!(report.connections[1].ready_ms, Some(90.0));
+    }
+
+    #[test]
+    fn a_connection_that_lives_through_a_new_network_waits_for_no_list() {
+        let read = |dials: bool| {
+            let mut records = vec![event(1, "net.changed", 0.0, json!({}))];
+            records.extend(step(2, 1, "link.check", 20.0, 13.0, json!({})));
+            if dials {
+                records.extend(step(4, 2, "dial.ssh", 40.0, 300.0, json!({})));
+            }
+            records.push(event(9, "list.fresh", 11_000.0, json!({})));
+            let run = json!({ "at": 1, "device": "p", "run": { "id": "r" }, "records": records });
+            let one = report(&[run], None, None).connections.remove(0);
+            (one.ready.unwrap(), one.ready_ms.unwrap())
+        };
+        assert_eq!(read(false), ("link.check".to_string(), 33.0));
+        assert_eq!(read(true), ("list.fresh".to_string(), 11_000.0));
     }
 
     /// A newer test app goes over the older one with the same version number.
