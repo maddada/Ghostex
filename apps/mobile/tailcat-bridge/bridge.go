@@ -141,6 +141,8 @@ type forward struct {
 	// it came.
 	rtt        time.Duration
 	answeredAt time.Time
+	// heardAt is when the computer last sent something through one of conns.
+	heardAt time.Time
 }
 
 // linkPath is how a tunnel reaches its computer: straight there, or through the
@@ -186,6 +188,18 @@ func (f *forward) forgetAnswer() {
 	f.errMu.Lock()
 	defer f.errMu.Unlock()
 	f.answeredAt = time.Time{}
+}
+
+func (f *forward) noteHeard() {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	f.heardAt = time.Now()
+}
+
+func (f *forward) heardSince(start time.Time) bool {
+	f.errMu.Lock()
+	defer f.errMu.Unlock()
+	return f.heardAt.After(start)
 }
 
 func (f *forward) roundTrip() time.Duration {
@@ -1018,5 +1032,25 @@ func serveConn(f *forward, local net.Conn, remotePort int) {
 		case <-done:
 		}
 	}()
-	tailcat.ProxyConns(local, remote)
+	tailcat.ProxyConns(heardConn{local, f.noteHeard}, remote)
+}
+
+// heardConn is the phone's end of a connection: what is written to it came
+// through the tunnel. The other end stays as it is, because ProxyConns closes
+// the library's own type in a way of its own.
+type heardConn struct {
+	net.Conn
+	heard func()
+}
+
+func (c heardConn) Write(b []byte) (int, error) {
+	c.heard()
+	return c.Conn.Write(b)
+}
+
+func (c heardConn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return c.Close()
 }

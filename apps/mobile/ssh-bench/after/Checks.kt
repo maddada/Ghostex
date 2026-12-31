@@ -247,6 +247,37 @@ fun main(args: Array<String>) {
     next.closeQuietly()
   }
 
+  check("an old connection that is kept finishes what is open on it") {
+    val old = newConnection("pc", config())
+    old.connect()
+    val port = old.startPortForward(SERVER, "127.0.0.1")
+    val asked = List(2) { Socket("127.0.0.1", port).apply { soTimeout = 20_000 } }
+    asked.forEach { it.getOutputStream().write("GET / HTTP/1.0\r\n".toByteArray()) }
+    var answered = ""
+    val command = thread { answered = runCatching { old.exec("sleep 2; echo $hello", 10_000).stdout.trim() }.getOrElse { it.toString() } }
+    Thread.sleep(1_000)
+    val next = newConnection("pc#2", config { dialFor = "pc" })
+    next.connect()
+    next.takeOver("pc", old, "pc#3")
+    expect(listOf(next.machineId, old.machineId, old.isConnected()), listOf("pc", "pc#3", true))
+    expect(code { old.startPortForward(SERVER, "127.0.0.1") }, GhostexErrorCode.NOT_CONNECTED)
+    expect(next.startPortForward(SERVER, "127.0.0.1"), port)
+    check(answer(port).contains("200 OK")) { "no answer through the new connection" }
+    // The forward is the new connection's: stopping it leaves the old one's answers alone.
+    next.stopPortForward(SERVER)
+    asked[0].getOutputStream().write("\r\n".toByteArray())
+    check(asked[0].getInputStream().readBytes().toString(Charsets.UTF_8).contains("200 OK")) { "the answer was lost" }
+    command.join()
+    expect(answered, hello)
+    old.closeQuietly()
+    val endedAt = System.nanoTime()
+    runCatching { asked[1].getInputStream().readBytes() }
+    check((System.nanoTime() - endedAt) / 1_000_000 < 2_000) { "a connection outlived the one it ran through" }
+    asked.forEach(Socket::close)
+    check(answer(next.startPortForward(SERVER, "127.0.0.1")).contains("200 OK")) { "the new connection went too" }
+    next.closeQuietly()
+  }
+
   check("a ping measures the link, and a dead link is told within its limit and back") {
     val told = CopyOnWriteArrayList<Pair<Boolean, Long>>()
     val connection = GhostexSshConnection(Context(), "watched", config(), { _, silent, _ -> told.add(silent to System.nanoTime()) }) { _, _ -> }

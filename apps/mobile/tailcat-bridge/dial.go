@@ -231,7 +231,10 @@ func dropLate(id string, results <-chan lane, lanes int) {
 			if used != nil {
 				replacedBy = used.token
 			}
-			retireLocked(l.f, replacedBy)
+			// A tunnel that was there already may carry the connection the app has now.
+			if !l.f.staysBeside(replacedBy) {
+				retireLocked(l.f, replacedBy)
+			}
 		}
 		mu.Unlock()
 	}
