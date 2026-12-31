@@ -29,6 +29,13 @@ pub(crate) struct RemoteUpdateQuestion {
     ends: EndingSessions,
 }
 
+/// However a question goes away, its computer isn't updated, and Settings > Updates says so instead of "Updating…": Cancel, another dialog in its place, a closed workspace window. A yes takes that back when it starts the update.
+impl Drop for RemoteUpdateQuestion {
+    fn drop(&mut self) {
+        set_update_question(&self.machine_id, Some(UpdateQuestion::Declined));
+    }
+}
+
 /// What an update of the computer that sent `status` ends. `platform` is its gxserver's own system, so WSL reads as Linux, where the sessions stay. A Ghostex from before the count is known only to end some.
 fn sessions_remote_update_ends(status: &Value) -> EndingSessions {
     if status["platform"] != "windows" {
@@ -108,15 +115,16 @@ impl GhostexGpuiApp {
             self.install_remote_app_update(machine_id, cx);
             return;
         }
+        set_update_question(&machine_id, Some(UpdateQuestion::Open));
         // Update was pressed twice: it is asked about already.
         if self
             .remote_update_questions
             .iter()
             .any(|question| question.machine_id == machine_id)
         {
+            self.publish_updates(cx);
             return;
         }
-        set_update_question(&machine_id, Some(UpdateQuestion::Open));
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         self.remote_update_questions
             .push_back(RemoteUpdateQuestion {
@@ -167,23 +175,14 @@ impl GhostexGpuiApp {
             );
             if self.native_app_modal_kind() != Some(GpuiAppModalKind::RemoteUpdateConfirm) {
                 // It could not open: that computer isn't updated without asking.
-                self.decline_first_remote_update_question();
+                self.remote_update_questions.pop_front();
             }
-        }
-    }
-
-    /// The first waiting computer isn't updated: Settings > Updates says so instead of "Updating…". A yes takes that back when it starts the update.
-    fn decline_first_remote_update_question(&mut self) {
-        if let Some(question) = self.remote_update_questions.pop_front() {
-            set_update_question(&question.machine_id, Some(UpdateQuestion::Declined));
         }
     }
 
     /// Another dialog took the open question's place: a Cancel for every computer that waits.
     pub(crate) fn decline_remote_update_questions(&mut self, cx: &mut gpui::Context<Self>) {
-        while !self.remote_update_questions.is_empty() {
-            self.decline_first_remote_update_question();
-        }
+        self.remote_update_questions.clear();
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| app.publish_updates(cx));
@@ -192,7 +191,7 @@ impl GhostexGpuiApp {
 
     /// The open question was answered or closed: the next computer's.
     pub(crate) fn remote_update_question_closed(&mut self, cx: &mut gpui::Context<Self>) {
-        self.decline_first_remote_update_question();
+        self.remote_update_questions.pop_front();
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
