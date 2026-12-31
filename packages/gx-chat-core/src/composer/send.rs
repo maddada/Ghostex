@@ -390,8 +390,9 @@ pub fn begin_with_pause(
         unsend,
         start_paused,
     };
+    let mut effects = crate::session::computer::kept_go_first(state, context);
     draw_at_enter(state, context, &mut submission);
-    let mut effects = start_or_wait(state, context, submission);
+    effects.extend(start_or_wait(state, context, submission));
     for (form, more) in answers {
         effects.extend(crate::questions::forms::dispatch_answers(
             state, context, &form, more,
@@ -669,13 +670,15 @@ fn run_head(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     {
         return stop_head(state, context);
     }
-    // Behind the messages still held for the computer, also once it is back: they go first.
-    let waits_its_turn = crate::session::computer::holds_earlier(state)
-        && state
-            .composer
-            .submitting
-            .as_ref()
-            .is_some_and(|submission| !submission.past_held);
+    // Behind the messages still held for the computer, also once it is back: they go first. So do
+    // the ones this device keeps.
+    let waits_its_turn = crate::session::computer::keeps_earlier(state)
+        || crate::session::computer::holds_earlier(state)
+            && state
+                .composer
+                .submitting
+                .as_ref()
+                .is_some_and(|submission| !submission.past_held);
     let away = crate::session::computer::holds_sends(state)
         && !crate::session::computer::may_try(state, context);
     if holds_head(state, phase) && (away || waits_its_turn) {

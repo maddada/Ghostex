@@ -6,6 +6,9 @@
 //!
 //! CDXC:RemoteMachines 2026-12-17 DECISION:
 //! User, on the "m7-arch is offline" card a Windows PC showed while only its own Tailscale was off: "it's wrong. actually just tailscale wasnt running on my windows machine so it couldn't access arch machine. pls fix this". This computer only knows it can't reach the other one, not why (switched off, asleep, or no route because Tailscale or a VPN is down on either side), so the card says "Can't reach m7-arch" and tells what to check, instead of "is offline", which blamed the other computer. Supersedes the "is offline" title of Q1830; the card, last seen, Retry and the hold are unchanged.
+//!
+//! CDXC:RemoteMachines 2026-12-31 DECISION:
+//! User, asked "Should the phone itself keep a message you send while its computer is offline?": "Keep it on the phone" (Q5 of the 15.2 connection work). When none of the user's other computers can hold it, the phone does: the row says "Sends when Windows PC is back" at once with Cancel, it survives closing the app, it is sent exactly once when the phone reaches the computer again, and after 24 hours it goes back into the chat box. The phone can only send while Ghostex is open on it, so a computer that can hold the message stays the first choice. Supersedes the "Not sent" row there (Q1839).
 //! SEE-ALSO: server/src/connected_computers/held_sends.rs (the hold itself), apps/desktop/src/app/gx_chat/computer.rs (the desktop host's half), apps/mobile/app/src/chat/rust/computer.ts (the phone's).
 
 use ghostex_gx_protocol::StartupDelivery;
@@ -21,6 +24,16 @@ use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// The id every held message carries, so the queue's Remove reaches [`cancel`] instead.
 pub const HELD_PREFIX: &str = "held-";
+/// The id of a message this device keeps itself, before its row's own.
+const KEPT_PREFIX: &str = "held-kept-";
+const TIMER_KEPT: &str = "a:computer-kept";
+/// When a kept message is tried again although nothing said that the computer is back: the host may
+/// count one as there that no call reaches.
+const KEPT_TRY_MS: f64 = 30_000.0;
+/// How long this device keeps a message: a day, as another computer does, less the time its last
+/// try may take. gxserver forgets an id a day after its last use
+/// (server/src/session_chat_send_requests.rs), and one it forgot would be typed twice.
+const KEPT_FOR_MS: i64 = (24 * 60 - 5) * 60 * 1000;
 const TIMER_HELD_POLL: &str = "a:computer-held-poll";
 const TIMER_CHECK: &str = "a:computer-check";
 const TIMER_RETRY: &str = "a:computer-retry";
@@ -77,6 +90,11 @@ pub struct SessionComputer {
     /// leave it off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_wait_ms: Option<f64>,
+    /// The device keeps a message itself when nothing else can hold it, and sends it once the
+    /// computer is there and `send_wait_ms` says that it takes an id once. The phone; off for a
+    /// computer known to be too old for that.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_sends: bool,
 }
 
 /// One message this computer holds for the session's computer.
@@ -156,6 +174,8 @@ pub struct ComputerState {
     taken_off: Vec<String>,
     /// The computer gave a sign while the head message's call was out ([`is_there`]).
     there_while_out: bool,
+    /// The kept messages wait until then for a sign of the computer ([`settle_kept`]).
+    try_kept_at_ms: f64,
     local_counter: u64,
 }
 
@@ -440,19 +460,125 @@ fn changed_rows(state: &mut ChatState) {
     state.core.request_publish();
 }
 
+/// Whether this device keeps the message when nothing else can hold it.
+pub(crate) fn keeps(state: &ChatState, unsent: &UnsentSend) -> bool {
+    remote(state).is_some_and(|computer| computer.keeps_sends) && unsent.send_request_id.is_some()
+}
+
+/// Whether this device keeps messages for the computer.
+pub(crate) fn keeps_earlier(state: &ChatState) -> bool {
+    state.composer.unsent.iter().any(|unsent| unsent.waits)
+}
+
+/// What a kept message's row says: the same as one held on another computer.
+pub(crate) fn kept_delivery(state: &ChatState, echo_id: &str) -> StartupDelivery {
+    StartupDelivery {
+        prompt_id: format!("{KEPT_PREFIX}{echo_id}"),
+        state: "held".to_string(),
+        error_message: None,
+        wait_reason: Some(format!("Sends when {} is back.", name(state))),
+        slow_start: None,
+    }
+}
+
+/// Cancel on a kept message: it goes nowhere any more, and its words are the chat box's again.
+/// `None` for a row that is no kept one.
+pub(crate) fn cancel_kept(
+    state: &mut ChatState,
+    context: &ChatContext,
+    prompt_id: &str,
+) -> Option<Vec<Effect>> {
+    let echo_id = prompt_id.strip_prefix(KEPT_PREFIX)?;
+    let mut unsent = state.composer.unsent.iter_mut();
+    // Until the computer has answered whether it has the message already, it is one that waits for
+    // the person (`composer/arrived.rs`).
+    if let Some(unsent) = unsent.find(|unsent| unsent.echo.id == echo_id) {
+        unsent.waits = false;
+    }
+    changed_rows(state);
+    let row = format!(
+        "{}{echo_id}",
+        crate::composer::delivery::UNSENT_PROMPT_PREFIX
+    );
+    Some(crate::composer::delivery::edit_unsent(state, context, &row))
+}
+
+/// A new message is about to leave: what is kept for the computer goes ahead of it.
+pub(crate) fn kept_go_first(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    state.session.computer.try_kept_at_ms = 0.0;
+    settle_kept(state, context)
+}
+
+/// The messages this device keeps: they go once the computer can be reached, and after a day they
+/// are the chat box's again.
+fn settle_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let Some(computer) = remote(state).filter(|_| keeps_earlier(state)) else {
+        return Vec::new();
+    };
+    // Until the host knows that the computer takes an id once, nothing goes by itself.
+    let there = !computer.offline && computer.send_wait_ms.is_some();
+    if !computer.keeps_sends {
+        // It is too old for that: the person decides, by the row's Retry.
+        for unsent in &mut state.composer.unsent {
+            unsent.waits = false;
+        }
+        changed_rows(state);
+        return Vec::new();
+    }
+    let mut effects = Vec::new();
+    let now = context.now_millis();
+    let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
+    let over: Vec<String> = kept
+        .filter(|unsent| now - unsent.echo.sent_at_ms >= KEPT_FOR_MS)
+        .map(|unsent| format!("{KEPT_PREFIX}{}", unsent.echo.id))
+        .collect();
+    if !over.is_empty() {
+        let words = format!("Not sent: {} was offline for a day.", name(state));
+        state.core.fail(words, Some("heldReturned".to_string()));
+    }
+    // The host puts one that comes back right after another behind it.
+    for id in &over {
+        effects.extend(cancel_kept(state, context, id).unwrap_or_default());
+    }
+    if there && context.now_ms >= state.session.computer.try_kept_at_ms {
+        state.session.computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
+        effects.extend(crate::composer::delivery::send_kept(state, context));
+    }
+    let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
+    let mut next = kept
+        .map(|unsent| (unsent.echo.sent_at_ms + KEPT_FOR_MS) as f64)
+        .fold(f64::INFINITY, f64::min);
+    if there && next.is_finite() {
+        next = next.min(state.session.computer.try_kept_at_ms);
+    }
+    let timers = &mut state.core.timers;
+    if next.is_finite() {
+        timers.arm(TIMER_KEPT, context.now_ms, (next - context.now_ms).max(0.0));
+    } else {
+        timers.cancel(TIMER_KEPT);
+    }
+    effects
+}
+
 /// Holds one message: drawn at once, and handed to this computer's gxserver.
 pub(crate) fn hold(
     state: &mut ChatState,
     context: &ChatContext,
-    unsent: UnsentSend,
+    mut unsent: UnsentSend,
     past_held: bool,
 ) -> Vec<Effect> {
+    unsent.waits = keeps(state, &unsent);
     let computer = &mut state.session.computer;
     // Taken back once under this id and sent again: from here on it is wanted.
     let mut unsure = computer.unsure_holds.iter_mut();
     if let Some(note) = unsure.find(|note| Some(&note.id) == unsent.send_request_id.as_ref()) {
         note.revoked = false;
     }
+    // Behind one that is kept here, so that the order holds.
+    if unsent.waits && keeps_earlier(state) {
+        return keep_here(state, context, unsent);
+    }
+    let computer = &mut state.session.computer;
     computer.local_counter += 1;
     let local_id = format!("{HELD_PREFIX}local-{}", computer.local_counter);
     computer.held.push(HeldMessage {
@@ -486,6 +612,17 @@ pub(crate) fn hold(
         method: ChatRpcMethod::HoldSessionChatSend,
         params: Box::new(params),
     }]
+}
+
+/// This device keeps the message until the computer is there.
+fn keep_here(state: &mut ChatState, context: &ChatContext, unsent: UnsentSend) -> Vec<Effect> {
+    let computer = &mut state.session.computer;
+    computer.checking_since_ms = None;
+    // It was tried just now, or the computer is known to be away: the next sign lets it go.
+    computer.try_kept_at_ms = context.now_ms + KEPT_TRY_MS;
+    let reason = crate::composer::delivery_words::cant_reach(&name(state));
+    crate::composer::delivery::keep_here(state, unsent, &reason);
+    settle_kept(state, context)
 }
 
 /// The messages that wait for an answer whether another computer holds them, for this device's
@@ -674,6 +811,10 @@ pub fn changed(
     }
     state.session.computer.computer = computer;
     state.core.request_publish();
+    if keeps_earlier(state) {
+        // Their rows name the computer.
+        state.messages.new_composition_identity();
+    }
     let mut effects = Vec::new();
     if !holds_sends(state) {
         state.session.computer.offline_since_ms = None;
@@ -717,6 +858,9 @@ pub fn changed(
     } else {
         gave_sign || was_offline
     };
+    if there {
+        state.session.computer.try_kept_at_ms = 0.0;
+    }
     if there && remote(state).is_some_and(|computer| computer.send_wait_ms.is_some()) {
         effects.extend(is_there(state, context));
     }
@@ -796,6 +940,7 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
     if state.core.timer_fired(TIMER_HELD_POLL) {
         effects.extend(read_held(state));
     }
+    effects.extend(settle_kept(state, context));
     if let Event::RpcSettled {
         request_id,
         outcome,
@@ -883,7 +1028,12 @@ fn settle_call(
                     let id = hold.unsent.send_request_id.as_deref();
                     doubt_hold(state, context, id, false);
                 }
-                crate::composer::delivery::keep_away(state, hold.unsent, &reason);
+                let mut unsent = hold.unsent;
+                if unheld && unsent.waits {
+                    return keep_here(state, context, unsent);
+                }
+                unsent.waits = false;
+                crate::composer::delivery::keep_away(state, unsent, &reason);
                 Vec::new()
             }
         };

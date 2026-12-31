@@ -279,6 +279,10 @@ pub(super) fn unsent_of(
             state.pending.sends.remove(at)
         }
     };
+    as_unsent(state, submission, echo)
+}
+
+fn as_unsent(state: &ChatState, submission: &Submission, echo: PendingSend) -> UnsentSend {
     UnsentSend {
         echo,
         typed: submission.typed_text().to_string(),
@@ -290,6 +294,7 @@ pub(super) fn unsent_of(
         away: false,
         uncertain: submission.tried,
         paused: crate::composer::queue_early::is_paused(state, submission),
+        waits: false,
     }
 }
 
@@ -298,14 +303,88 @@ pub(super) fn unsent_of(
 ///
 /// CDXC:SessionChat 2026-12-31 WHY:
 /// The row waits for its Retry also once the computer is back, and a new message goes past it: the
-/// person saw "Not sent", so nothing goes out that nobody pressed. This is the one place that
-/// decides it. Should such a message go out by itself one day, it is resent from here (`resend`,
-/// once `composer/arrived.rs` knows that it did not arrive), ahead of anything newer.
+/// person saw "Not sent", so nothing goes out that nobody pressed. One the phone keeps is no such
+/// row ([`keep_here`]).
 pub(crate) fn keep_away(state: &mut ChatState, mut unsent: UnsentSend, reason: &str) {
     unsent.away = true;
     push_failed_unsent_row(state, unsent, reason, None);
     let unsent = &mut state.composer.unsent;
     unsent.sort_by_key(|unsent| unsent.echo.sent_at_ms);
+}
+
+/// The session's computer can't be reached, no other computer holds the message, and this device
+/// keeps it: it goes by itself once the computer is there (`session/computer.rs`, `settle_kept`).
+/// Its row is drawn as a held one; the record says "Not sent" beside it for an app from before.
+pub(crate) fn keep_here(state: &mut ChatState, mut unsent: UnsentSend, reason: &str) {
+    unsent.waits = true;
+    keep_away(state, unsent, reason);
+}
+
+/// The messages this device keeps go, in the order they were sent, each under its first id like a
+/// Retry.
+pub(crate) fn send_kept(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
+    let kept = state.composer.unsent.iter().filter(|unsent| unsent.waits);
+    let rows: Vec<String> = kept
+        .map(|unsent| format!("{UNSENT_PROMPT_PREFIX}{}", unsent.echo.id))
+        .collect();
+    // All are off the shelf before the first one goes: none waits behind another there.
+    let kept: Vec<UnsentSend> = rows
+        .iter()
+        .filter_map(|row| take_unsent(state, row))
+        .collect();
+    let mut effects = Vec::new();
+    for unsent in kept {
+        effects.extend(resend(state, context, unsent, false));
+    }
+    effects
+}
+
+/// A message still trying to reach a computer that is away, or going there again, as the record
+/// keeps it: the app may be closed before it is given to anybody ([`keep_here`]), and then it is one
+/// this device keeps. One whose pictures are still on their way comes back into the chat box.
+pub(super) fn waiting_as_kept(state: &ChatState, submission: &Submission) -> Option<UnsentSend> {
+    // The ones behind the first wait for the same connection.
+    let head = state.composer.submitting.as_ref();
+    let waits = (submission.resend
+        || head.is_some_and(|head| head.retry.is_some())
+        || crate::session::computer::holds_sends(state))
+        && delivering(submission)
+        && !submission.cancelled
+        && matches!(
+            submission.mode,
+            SubmissionMode::Send | SubmissionMode::Queue
+        )
+        && submission.attaching.is_none()
+        && crate::composer::side_chat::side_chat_question(&submission.text).is_none();
+    let id = submission.send_request_id.as_deref().filter(|_| waits)?;
+    let echo = match submission.pending_id.as_deref() {
+        Some(pending_id) => {
+            let mut sends = state.pending.sends.iter();
+            sends.find(|entry| entry.id == pending_id)?.clone()
+        }
+        // One that queues has no bubble until it waits here.
+        None => PendingSend {
+            id: format!("queue:{id}"),
+            queued_prompt_id: None,
+            startup_delivery: None,
+            text: submission.typed_text().to_string(),
+            image_paths: submission.image_paths.clone(),
+            sent_at_ms: submission.unanswered_since?,
+            after_message_id: None,
+            after_message_timestamp: submission.unanswered_since,
+            matching_occurrence: None,
+            matching_after_timestamp: None,
+            sent_while_working: false,
+            shell_command: false,
+            left_queue_at_ms: None,
+            awaiting_attachments: false,
+            card: None,
+        },
+    };
+    let mut unsent = as_unsent(state, submission, echo);
+    unsent.away = true;
+    unsent.waits = crate::session::computer::keeps(state, &unsent);
+    unsent.waits.then_some(unsent)
 }
 
 /// Moves a permanently refused combined answer resend into `state.composer.unsent` so its sibling
@@ -337,6 +416,7 @@ pub(crate) fn keep_failed_combined_send(
             away: false,
             uncertain: false,
             paused: false,
+            waits: false,
         },
         message,
         code,
@@ -396,11 +476,19 @@ pub(crate) struct KeptUnsent {
     uncertain: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
+    /// It goes by itself once its computer is there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    waits: bool,
     /// The row's own words for why.
     error: String,
 }
 
 impl KeptUnsent {
+    /// Whether it goes by itself, and whether the agent may have it.
+    pub(crate) fn mark(&self) -> (bool, bool) {
+        (self.waits, self.uncertain)
+    }
+
     pub(crate) fn of(unsent: &UnsentSend) -> Self {
         Self {
             row: KeptSend::of(&unsent.echo),
@@ -412,6 +500,7 @@ impl KeptUnsent {
             away: unsent.away,
             uncertain: unsent.uncertain,
             paused: unsent.paused,
+            waits: unsent.waits,
             error: unsent
                 .echo
                 .startup_delivery
@@ -454,6 +543,7 @@ pub(crate) fn restore_unsent(state: &mut ChatState, kept: KeptUnsent, typed: Str
         away: kept.away,
         uncertain: kept.uncertain,
         paused: kept.paused,
+        waits: kept.waits,
     });
     state.messages.new_composition_identity();
     state.core.request_publish();
@@ -491,6 +581,7 @@ fn take_unsent(state: &mut ChatState, prompt_id: &str) -> Option<UnsentSend> {
                 away: false,
                 uncertain: false,
                 paused: false,
+                waits: false,
                 echo,
             }
         }
@@ -637,7 +728,14 @@ pub fn unsent_rows(state: &ChatState) -> Vec<PendingSend> {
         .composer
         .unsent
         .iter()
-        .map(|unsent| unsent.echo.clone())
+        .map(|unsent| {
+            let mut echo = unsent.echo.clone();
+            if unsent.waits {
+                echo.startup_delivery =
+                    Some(crate::session::computer::kept_delivery(state, &echo.id));
+            }
+            echo
+        })
         .collect()
 }
 

@@ -214,6 +214,9 @@ pub struct UnsentSend {
     pub uncertain: bool,
     /// Stashed or paused: a Retry queues it paused.
     pub paused: bool,
+    /// This device keeps it for its computer: it goes by itself once that is there, and its row is
+    /// drawn as a held one (`session/computer.rs`, `settle_kept`).
+    pub waits: bool,
 }
 
 /// The `/`, `$` and `@` popup's own state.

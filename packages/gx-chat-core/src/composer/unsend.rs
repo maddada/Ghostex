@@ -65,7 +65,7 @@ use crate::event::{Event, StorageKey};
 use crate::session::constants::PENDING_ID_PREFIX;
 use crate::session::persistence::{KeptSend, KEPT_SEND_MAX_AGE_MS};
 use crate::session::sends;
-use crate::state::{ChatContext, ChatState};
+use crate::state::{ChatContext, ChatState, UnsentSend};
 use crate::wire::{ChatRpcMethod, RpcOutcome};
 
 /// Settings > Chat > Unsend, and the seconds under it.
@@ -215,8 +215,8 @@ pub struct UnsendState {
     /// What an earlier run left waiting.
     left_over: Vec<LeftOver>,
     record_read: bool,
-    /// The ids on the record as it was last written, their words, and whether each failed.
-    recorded: Vec<(String, String, bool)>,
+    /// The record as it was last written.
+    recorded: Vec<Mark>,
 }
 
 impl UnsendState {
@@ -1355,6 +1355,9 @@ fn kept(state: &ChatState) -> Vec<Kept> {
             // A handoff stays in the chat box, and a side chat's question is not this chat's.
             let sends = !submission.handoff
                 && crate::composer::side_chat::side_chat_question(&submission.text).is_none();
+            if let Some(waits) = crate::composer::delivery::waiting_as_kept(state, submission) {
+                return Some(as_row(&waits));
+            }
             let id = match &submission.unsend {
                 Some(ticket) => &ticket.id,
                 None => submission.send_request_id.as_ref().filter(|_| sends)?,
@@ -1371,24 +1374,7 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         });
     // One another computer is being asked to hold is nowhere else until that answers.
     let holding = crate::session::computer::holding(state);
-    let not_sent = composer.unsent.iter().chain(holding).map(|unsent| {
-        let text = masked(&unsent.typed);
-        // A Retry must send what was typed, so words that are kept masked come back into the
-        // chat box instead, for the reader to put right.
-        let whole = text == unsent.typed && masked(&unsent.text) == unsent.text;
-        Kept {
-            id: unsent
-                .send_request_id
-                .clone()
-                .unwrap_or_else(|| unsent.echo.id.clone()),
-            text,
-            version: None,
-            echo: None,
-            until_ms: 0,
-            unsent: whole.then(|| KeptUnsent::of(unsent)),
-            moved: None,
-        }
-    });
+    let not_sent = composer.unsent.iter().chain(holding).map(as_row);
     let waiting = composer.unsend.waiting.iter().map(|waiting| Kept {
         id: waiting.id.clone(),
         text: masked(text_of(&waiting.action)),
@@ -1409,10 +1395,36 @@ fn kept(state: &ChatState) -> Vec<Kept> {
         .collect()
 }
 
+/// A message that comes back as its row.
+fn as_row(unsent: &UnsentSend) -> Kept {
+    let text = masked(&unsent.typed);
+    // A Retry must send what was typed, so words that are kept masked come back into the
+    // chat box instead, for the reader to put right.
+    let whole = text == unsent.typed && masked(&unsent.text) == unsent.text;
+    Kept {
+        id: unsent
+            .send_request_id
+            .clone()
+            .unwrap_or_else(|| unsent.echo.id.clone()),
+        text,
+        version: None,
+        echo: None,
+        until_ms: 0,
+        unsent: whole.then(|| KeptUnsent::of(unsent)),
+        moved: None,
+    }
+}
+
+/// A message on the record: its id, its words, and for one with a row what may still change of it.
+type Mark = (String, String, Option<(bool, bool)>);
+
 /// What tells one state of the record from the next.
-fn marks(kept: &[Kept]) -> Vec<(String, String, bool)> {
+fn marks(kept: &[Kept]) -> Vec<Mark> {
     kept.iter()
-        .map(|kept| (kept.id.clone(), kept.text.clone(), kept.unsent.is_some()))
+        .map(|kept| {
+            let row = kept.unsent.as_ref().map(KeptUnsent::mark);
+            (kept.id.clone(), kept.text.clone(), row)
+        })
         .collect()
 }
 
@@ -1545,7 +1557,7 @@ fn adopt_record(state: &mut ChatState, context: &ChatContext, value: Option<&str
                 .composer
                 .unsend
                 .recorded
-                .push((kept.id, kept.text, false));
+                .push((kept.id, kept.text, None));
             // A chat first opened here much later has its message in the transcript.
             if ((now - moved.sent_at_ms) as f64) < KEPT_SEND_MAX_AGE_MS {
                 // In the order they were sent.
