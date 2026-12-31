@@ -1030,6 +1030,7 @@ pub fn read_session_chat_tail_page_stitched_with_pictures(
         } else {
             crate::joined_chat::history::read_page(&joined.history, end, wanted)?
         };
+        crate::joined_chat::past_questions::write_out(joined, &mut rows, end);
         for row in &mut rows {
             row.byte_offset = row
                 .byte_offset

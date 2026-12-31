@@ -43,6 +43,7 @@ mod login_expired_hold;
 mod moved_chat_asks;
 mod named_session_reads;
 mod notification_failures;
+mod old_codex_questions;
 #[cfg(unix)]
 mod omp_screen_approval;
 mod omp_subagent_viewer;

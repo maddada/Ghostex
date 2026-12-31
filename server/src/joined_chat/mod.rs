@@ -29,6 +29,7 @@
 //! - [`switch`]: `/api/switchChatAgent`, another agent on the same computer.
 //! - [`handed_over`]: what an agent was handed right before a move stops it.
 //! - [`fork_at`]: a fork from a message the current agent did not see or can't go back to.
+//! - [`past_questions`]: what Codex asked before another agent got the chat, as text.
 //! - [`place`]: another project on the same computer (no_project/move_chat.rs moves the row).
 //! - [`computer`]: another computer, `/api/packChatMove` to `/api/finishChatMove`.
 //! - [`open_asks`]: what waits for the user in a chat, which goes along to the other computer.
@@ -45,6 +46,7 @@ pub(crate) mod leave;
 pub(crate) mod moved_away;
 pub(crate) mod open_asks;
 mod outside_mark;
+pub(crate) mod past_questions;
 pub(crate) mod place;
 pub(crate) mod record;
 pub(crate) mod registry;
