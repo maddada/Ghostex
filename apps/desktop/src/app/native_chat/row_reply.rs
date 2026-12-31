@@ -8,6 +8,11 @@ use gpui::{Context, Window};
 use serde_json::{Value, json};
 
 impl NativeChatView {
+    /// Whether a press on `reply` goes straight to the chat box, so what lies over it closes.
+    pub(super) fn replies_in_chat(&self, reply: &Value) -> bool {
+        self.snapshot["inboxReplyInChat"] == true || reply["toChat"] == true
+    }
+
     /// A row's reply arrow (`command` is the Reply popover's: `{question, at}`).
     ///
     /// CDXC:SessionChat 2026-11-26 DECISION:
@@ -26,17 +31,24 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pill = (self.snapshot["inboxReplyInChat"] == true)
-            .then(|| super::reply_popover::question_reply_of(command))
-            .flatten()
-            .and_then(|question| {
+        // A suggestion's Add to Chat brings its own pill.
+        let own = Some(command)
+            .filter(|command| command["question"]["toChat"] == true)
+            .and_then(super::reply_popover::question_reply_of)
+            .and_then(|question| question.pill);
+        let pill = own.or_else(|| {
+            let question = (self.snapshot["inboxReplyInChat"] == true)
+                .then(|| super::reply_popover::question_reply_of(command))
+                .flatten();
+            question.and_then(|question| {
                 let pill = super::reply_popover::answer_pill(&question)?;
                 let picks = self.ticked_for(&question);
                 Some(match picks.is_empty() {
                     true => pill,
                     false => pill + &ghostex_gx_protocol::answer_to_note(&picks.join(", "), ""),
                 })
-            });
+            })
+        });
         let Some(pill) = pill else {
             self.open_reply_popover(command, window, cx);
             return;

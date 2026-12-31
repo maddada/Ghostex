@@ -62,8 +62,7 @@ impl NativeChatView {
                 .into_any_element();
             left.push(self.closes_panel(button, cx));
         }
-        // Reply stays out of `closes_panel`: its box opens over the card, which closes once the
-        // reply is sent and the suggestion leaves the Inbox.
+        // Add to Chat stays out of `closes_panel`: `open_row_reply` closes the card itself.
         let reply = Self::reply_answer(&actions["reply"], "", busy);
         let mut right = self.work_answer_buttons(
             &format!("suggestion:{key}:reply"),

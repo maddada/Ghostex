@@ -153,8 +153,10 @@ fn snooze(lengths: &Value) -> Value {
 
 fn reply(row: &Value) -> Value {
     let replied = text(row, "replied");
+    // A suggestion's says Add to Chat.
+    let own = Some(text(&row["reply"], "label")).filter(|label| !label.is_empty());
     json!({
-        "label": if replied.is_empty() { "Reply" } else { "Replied" },
+        "label": if replied.is_empty() { own.unwrap_or("Reply") } else { "Replied" },
         "reply": row["reply"],
         "replied": replied,
     })

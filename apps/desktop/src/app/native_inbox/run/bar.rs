@@ -212,6 +212,21 @@ fn dismisses(row: &Value, answer: &Value) -> bool {
     text(row, "kind") == "suggestion" && answer["command"]["type"] == "markAllInboxRead"
 }
 
+/// What a suggestion's Add to Chat puts in the box of its chat; `None` for every other Reply, and
+/// for one from a Ghostex before it.
+fn run_reply_pill(row: &Value) -> Option<&str> {
+    row["reply"]["pill"]
+        .as_str()
+        .filter(|pill| !pill.is_empty())
+}
+
+pub(super) fn run_reply_word(row: &Value) -> &'static str {
+    match run_reply_pill(row) {
+        Some(_) => ghostex_i18n::tr(suggestion_types::ADD_TO_CHAT),
+        None => "Reply",
+    }
+}
+
 /// The numbered answers above the bar: Seen or Merge for what is for review, and an item's own without
 /// what the bar has.
 pub(super) fn run_item_answers(row: &Value) -> Vec<Value> {
@@ -477,17 +492,21 @@ impl InboxPage {
         };
         let reply_seat = match reply {
             true => {
-                let on = on.clone();
-                seat("Reply")
-                    .icon("titlebar/arrow-back-up.svg")
-                    .key(key_of("catchUpReply"))
-                    .on(
-                        "inbox-run-reply",
-                        p,
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_run_reply(&on, InboxWrite::Reply, window, cx)
-                        }),
-                    )
+                let (on, row) = (on.clone(), row.clone());
+                // Add to Chat takes the seat's whole room: its word stands alone.
+                let button = match run_reply_pill(&row) {
+                    Some(_) => seat(run_reply_word(&row)).tip("Reply in the chat box"),
+                    None => seat("Reply")
+                        .icon("titlebar/arrow-back-up.svg")
+                        .key(key_of("catchUpReply")),
+                };
+                button.on(
+                    "inbox-run-reply",
+                    p,
+                    cx.listener(move |this, _, window, cx| {
+                        this.press_run_reply(&on, &row, window, cx)
+                    }),
+                )
             }
             false => seat("Reply")
                 .icon("titlebar/arrow-back-up.svg")
@@ -650,6 +669,22 @@ impl InboxPage {
         self.run_view.reply.as_ref().is_some_and(|reply| {
             gpui::Focusable::focus_handle(reply.input.read(cx), cx).is_focused(window)
         })
+    }
+
+    /// The item's Reply: its box, or for a suggestion's Add to Chat the box of its chat.
+    pub(super) fn press_run_reply(
+        &mut self,
+        on: &InboxStepId,
+        row: &Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pill) = run_reply_pill(row).map(str::to_string) else {
+            self.open_run_reply(on, InboxWrite::Reply, window, cx);
+            return;
+        };
+        let on = on.clone();
+        self.with_app(cx, move |app, cx| app.inbox_run_add_to_chat(&on, &pill, cx));
     }
 
     pub(super) fn open_run_reply(
