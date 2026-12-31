@@ -15,6 +15,7 @@ use super::super::super::model::SettingsTabId;
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::client::AccountsClient;
+use super::connect::SignInFor;
 use super::connect::{check_mark, notice_box};
 use super::data::{AccountsState, provider_label};
 use super::editor::DETAIL_INSET;
@@ -803,7 +804,21 @@ impl AccountsTab {
             ));
             buttons.push(self.check_again_button(p, &id, reading, cx));
         } else if signing_in {
-            body.push(self.account_line(p, provider, None, self.hide_emails(cx), cx));
+            // An entry that is signed out signs in again; only one without an entry is new.
+            let entry = account_id.as_deref().and_then(|id| {
+                let data = self.client.read(cx).data.as_ref()?;
+                data.accounts().into_iter().find(|entry| entry.id() == id)
+            });
+            let who = if state["switching"] == true {
+                SignInFor::Another
+            } else if let Some(entry) = &entry {
+                SignInFor::Account(entry)
+            } else if account_id.is_some() {
+                SignInFor::Another
+            } else {
+                SignInFor::New
+            };
+            body.push(self.account_line(p, provider, who, hide, cx));
             body.push(self.render_cli_login_waiting(p, provider, &state, window, cx));
         } else if account_id.is_some() && !started && (!has_cli || signed_in != Some(false)) {
             body.push(notice_box(

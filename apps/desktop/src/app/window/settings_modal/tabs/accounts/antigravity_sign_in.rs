@@ -346,6 +346,13 @@ impl AccountsTab {
             })
     }
 
+    /// Whether the entry's sign-in, running or just failed, is Switch Google account.
+    pub(crate) fn antigravity_switch(&self, id: &str) -> bool {
+        self.antigravity_sign_in
+            .as_ref()
+            .is_some_and(|flow| flow.account_id == id && (flow.switch || flow.switching()))
+    }
+
     /// Whether the entry's pane shows a sign-in (running, starting or just failed) instead of
     /// its signed-out card.
     pub(crate) fn antigravity_sign_in_shown(&self, id: &str) -> bool {

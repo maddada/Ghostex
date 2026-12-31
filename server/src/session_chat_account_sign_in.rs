@@ -19,6 +19,7 @@ use crate::session_chat_notice::{
     SessionChatTerminalNoticeActionKind, SessionChatTerminalNoticeSeverity,
     SESSION_CHAT_NOTICE_ACTION_RECONNECT,
 };
+use crate::session_chat_sign_in_words::{sign_in_words, Hidden, Step, Which};
 use crate::storage::open_gxserver_database;
 
 const LABEL: &str = "Sign in again";
@@ -162,54 +163,6 @@ fn card_name(account: &SavedAccount) -> String {
     )
 }
 
-/// The words of the card's sign-in that say which account it is for, on every step.
-///
-/// CDXC:AgentProviders 2027-01-01 DECISION: User, of a sign-in that named only the computer: "Didn't even say which account I'm logging into". Every step names the account as Settings > Accounts does, its address, its number and the computer, and the browser step says which account to pick there. Broadcast mode leaves only the number (`card_account_name`).
-struct Which {
-    /// "Work", as the card's title names it.
-    name: String,
-    /// The account to pick in the browser: its address, or its name.
-    pick: String,
-    /// "Codex account 3", or "Codex" for an account without a number on this computer.
-    numbered: String,
-    /// "account 3 (work@example.com)", or "this account".
-    account: String,
-    /// "Work (Codex account 3 on m7-arch)".
-    whole: String,
-}
-
-fn which_account(agent: &str, account: &SavedAccount, computer: &str) -> Which {
-    let name = card_name(account);
-    // The address as the card may show it: masked while emails are hidden, none in Broadcast mode.
-    let email = account_email(account)
-        .filter(|_| !crate::session_chat_notice::screenshot_mode_on())
-        .map(|email| {
-            crate::session_chat_notice::card_account_name(&account.selector, None, Some(&email))
-        });
-    let number = Some(account.selector.trim()).filter(|number| !number.is_empty());
-    let numbered = match number {
-        Some(number) => format!("{agent} account {number}"),
-        None => agent.to_string(),
-    };
-    Which {
-        pick: email.clone().unwrap_or_else(|| name.clone()),
-        // An account named by its number alone (Broadcast mode) isn't said twice.
-        whole: if name == format!("Account {}", account.selector) {
-            format!("{numbered} on {computer}")
-        } else {
-            format!("{name} ({numbered} on {computer})")
-        },
-        numbered,
-        account: match (number, email) {
-            (Some(number), Some(email)) => format!("account {number} ({email})"),
-            (Some(number), None) => format!("account {number}"),
-            (None, Some(email)) => email,
-            (None, None) => "this account".to_string(),
-        },
-        name,
-    }
-}
-
 /// Puts Reconnect on a sign-in error card (session_chat_options/detection.rs), and says what a
 /// Reconnect already running or just failed is doing.
 pub(crate) fn enrich_notice(
@@ -279,15 +232,15 @@ pub(crate) fn enrich_notice_in(
         Provider::Codex => "Codex",
         Provider::Grok => "Grok Build",
     };
+    let email = account_email(&account);
     let computer = crate::connected_computers::this_computer_name();
-    let which = which_account(agent, &account, &computer);
-    let Which {
-        name,
-        pick,
-        numbered,
-        account: numbered_account,
-        whole,
-    } = &which;
+    let which = Which {
+        agent,
+        selector: &account.selector,
+        name: &account.name,
+        email: email.as_deref(),
+        computer: &computer,
+    };
     let running = SIGN_INS.lock().ok().and_then(|sign_ins| {
         sign_ins.get(&key(project_id, session_id)).map(|sign_in| {
             (
@@ -298,26 +251,15 @@ pub(crate) fn enrich_notice_in(
         })
     });
     // CDXC:AgentProviders 2026-11-03 DECISION: User picked the simpler card text (Q1102 to Q1104): "<account> is signed out" with what happened and what to do; while the browser sign-in is open the card is a wait ("Finish signing in") without its sign-in button; after a failed one it says "Sign-in didn't finish" and offers Try again. The account is named as Settings > Accounts names it (`card_account_name`).
-    let (title, detail, button) = match running {
+    let (step, button) = match &running {
         Some((true, _, _)) => {
             notice.severity = SessionChatTerminalNoticeSeverity::Warning;
-            (
-                "Finish signing in".to_string(),
-                format!("Pick {pick} in the browser on {computer}. This signs in {numbered}, and the chat continues as soon as you're done."),
-                None,
-            )
+            (Step::InBrowser, None)
         }
-        Some((false, _, Some(error))) => (
-            "Sign-in didn't finish".to_string(),
-            format!("{whole} is still signed out. {error} Try again, or switch to another account."),
-            Some("Try again"),
-        ),
-        _ => (
-            format!("{name} is signed out"),
-            format!("{agent}'s login for {numbered_account} on {computer} expired. Sign in again, or switch this chat to another account. Queued messages wait until then."),
-            Some(LABEL),
-        ),
+        Some((false, _, Some(error))) => (Step::Failed(error), Some("Try again")),
+        _ => (Step::SignedOut, Some(LABEL)),
     };
+    let (title, detail) = sign_in_words(&which, step, Hidden::now());
     notice.title = title;
     notice.detail = Some(detail);
     if let Some(button) = button {

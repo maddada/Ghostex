@@ -16,6 +16,7 @@ use super::super::super::fields::{
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::{post_store_message, store_copy_to_clipboard};
 use super::client::ACCOUNT_SETUP_OWNER;
+use super::connect::SignInFor;
 use super::connect::spinner;
 use super::data::{Account, provider_label};
 use super::details_usage::usage_rows;
@@ -810,7 +811,12 @@ impl AccountsTab {
             .then(|| self.render_antigravity_sign_in(p, &id, &email, hide, window, cx))
             .flatten();
         if antigravity_flow.is_some() || signing_in {
-            blocks.push(self.account_line(p, &provider, Some(account), hide, cx));
+            let who = if antigravity && self.antigravity_switch(&id) {
+                SignInFor::Another
+            } else {
+                SignInFor::Account(account)
+            };
+            blocks.push(self.account_line(p, &provider, who, hide, cx));
         }
         if let Some(flow) = antigravity_flow {
             blocks.push(flow);

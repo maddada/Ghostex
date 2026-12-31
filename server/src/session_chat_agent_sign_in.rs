@@ -624,7 +624,7 @@ fn word_card(
             ("didntFinish", None)
         }
     };
-    // CDXC:AgentProviders 2027-01-01 DECISION: every sign-in says which account it is for (`which_account` in session_chat_account_sign_in.rs). This one is the computer's own login, which has no saved account to name and keeps whichever account the browser picks, so the card says that.
+    // CDXC:AgentProviders 2027-01-01 DECISION: every sign-in says which account it is for (session_chat_sign_in_words.rs). This one is the computer's own login, which has no saved account to name and keeps whichever account the browser picks, so the card says that.
     if matches!(state, "signedOut" | "waiting") {
         if let Some(detail) = notice.detail.as_mut() {
             detail.push_str(&format!(
