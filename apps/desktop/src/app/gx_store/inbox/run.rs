@@ -331,9 +331,16 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Later: the item stays in the Inbox and the run goes on.
+    /// Skip: the item stays in the Inbox and the run goes on.
     pub(crate) fn inbox_run_later(&mut self, on: &InboxStepId, cx: &mut gpui::Context<Self>) {
-        self.inbox_run_send(on, InboxMark::Later, "Kept for later", Vec::new(), true, cx);
+        self.inbox_run_send(
+            on,
+            InboxMark::Later,
+            ghostex_i18n::tr("Skipped"),
+            Vec::new(),
+            true,
+            cx,
+        );
     }
 
     pub(crate) fn inbox_run_skip(&mut self, project: &str, cx: &mut gpui::Context<Self>) {
@@ -367,6 +374,23 @@ impl GhostexGpuiApp {
         let answers = vec![(on.0.clone(), command)];
         self.inbox_run_send(on, InboxMark::Answered, label, answers, false, cx);
         if let Some(session) = session {
+            self.open_inbox_chat(&session, None, cx);
+        }
+    }
+
+    /// A suggestion's Add to Chat: `pill` goes into the box of its chat, which opens. Nothing is sent,
+    /// and the suggestion keeps waiting here.
+    pub(crate) fn inbox_run_add_to_chat(
+        &mut self,
+        on: &InboxStepId,
+        pill: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let session = self
+            .inbox_run()
+            .and_then(|run| run.session(run.entry(&on.0)?));
+        if let Some(session) = session {
+            self.add_to_native_panel_coordinator_draft(&session, pill, cx);
             self.open_inbox_chat(&session, None, cx);
         }
     }

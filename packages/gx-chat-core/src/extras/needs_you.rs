@@ -186,7 +186,7 @@ pub fn rows_split(
             // goes through Clear Inbox's own action, with no toast: it waits in Recent, where Mark
             // as unread brings it back (extras/actions.rs, CDXC:Coordinators 2026-12-08).
             "dismiss": { "type": "markAllInboxRead", "pageIds": [], "todoTags": [tag] },
-            "dismissLabel": "Dismiss",
+            "dismissLabel": "Discard",
             "snooze": snooze,
             "chips": [],
             "needs": true,
@@ -323,7 +323,7 @@ pub fn answered_rows(
             let key = format!("answered:needs-you:{tag}");
             let dismissed = text(item, "outcome") == "dismissed";
             let outcome = if dismissed {
-                "Dismissed".to_string()
+                "Discarded".to_string()
             } else {
                 super::recent_answers::outcome(text(item, "answer"))
             };
@@ -339,8 +339,8 @@ pub fn answered_rows(
                 } else {
                     json!({ "type": "markInboxUnread", "todoTag": tag })
                 },
-                // Its read-only view says "Dismissed 5m ago" where an answer's says "Answered".
-                "settledWord": if dismissed { "Dismissed" } else { "" },
+                // Its read-only view says "Discarded 5m ago" where an answer's says "Answered".
+                "settledWord": if dismissed { "Discarded" } else { "" },
                 "title": text(item, "title"),
                 "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,

@@ -19324,14 +19324,14 @@
     },
     {
       "id": "catchUpLater",
-      "title": "Catch up: Later",
-      "description": "While Catch up is open, keep the current item in your Inbox for later and go on.",
+      "title": "Catch up: Skip",
+      "description": "While Catch up is open, leave the current item in your Inbox and go on.",
       "defaultKey": "left",
       "noTerminalBinding": true
     },
     {
       "id": "catchUpRead",
-      "title": "Catch up: Seen or Next",
+      "title": "Catch up: Seen or Skip",
       "description": "While Catch up is open, mark a finished item seen, or go on from anything else and leave it in your Inbox. It never approves or answers.",
       "defaultKey": "right",
       "noTerminalBinding": true
