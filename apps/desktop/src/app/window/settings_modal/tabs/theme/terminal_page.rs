@@ -1,5 +1,5 @@
 //! The rows this view draws on Settings > Terminal: the Monospace font and its size in front, and in
-//! Customize the terminal the colours, how the text is drawn, and where the Commands pane docks.
+//! Power User Flags the colours, how the text is drawn, and where the Commands pane docks.
 //! The Terminal page (tabs/general/terminal.rs) holds a [`ThemeTab`] made for it and asks for them,
 //! so each row has one drawing whatever page it is on (CDXC:Settings 2026-12-27 in the settings
 //! catalog's general/terminal.rs).
