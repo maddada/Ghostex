@@ -201,6 +201,12 @@ impl GhostexGpuiApp {
         if rows != panel.items {
             panel.replace_items_in_place(rows);
         }
+        // At the end of a long menu the muted ones unfold below its edge: as many as fit come into
+        // view, and nothing moves when they already are.
+        let unfolded = panel.items.iter().position(|item| item["fold"] == true);
+        if let Some(row) = unfolded.filter(|_| toggle_muted) {
+            panel.scroll.scroll_to_top_of_item(row);
+        }
     }
 
     /// Select all, Deselect all and Invert the selection. Muted projects stay muted.
