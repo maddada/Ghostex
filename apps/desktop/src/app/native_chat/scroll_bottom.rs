@@ -744,8 +744,8 @@ pub(super) fn floating_face(
         )
 }
 
-/// The centred row the toasts sit in, at the transcript's bottom edge, just above the working card
-/// or the composer.
+/// The centred row the toasts sit in, at the transcript's bottom edge, just above the
+/// composer's stack.
 fn pill_row(p: &ChatAppearance) -> gpui::Div {
     div()
         .absolute()

@@ -4,7 +4,7 @@
 //! no more than the pane has), so it follows a dragged divider, a growing box and the zoom in the
 //! same frame.
 //!
-//! Under about 235 points the activity line, the Inbox's bar and the box do not fit together either. Then the box goes
+//! Under about 235 points the Inbox's bar and the box do not fit together either. Then the box goes
 //! without its row of pills until they do, so the bar can still be read and pressed.
 
 use super::{appearance::ChatAppearance, state::NativeChatView};
