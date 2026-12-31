@@ -460,9 +460,19 @@ fn changed_rows(state: &mut ChatState) {
     state.core.request_publish();
 }
 
-/// Whether this device keeps the message when nothing else can hold it.
+/// Whether the host knows that the computer takes a message once, however often it goes there
+/// under its id ([`SessionComputer::send_wait_ms`]).
+fn takes_an_id_once(state: &ChatState) -> bool {
+    remote(state).is_some_and(|computer| computer.send_wait_ms.is_some())
+}
+
+/// Whether this device keeps a message with an id when nothing else can hold it.
+pub(crate) fn keeps_here(state: &ChatState) -> bool {
+    remote(state).is_some_and(|computer| computer.keeps_sends)
+}
+
 pub(crate) fn keeps(state: &ChatState, unsent: &UnsentSend) -> bool {
-    remote(state).is_some_and(|computer| computer.keeps_sends) && unsent.send_request_id.is_some()
+    keeps_here(state) && unsent.send_request_id.is_some()
 }
 
 /// Whether this device keeps messages for the computer.
@@ -574,8 +584,9 @@ pub(crate) fn hold(
     if let Some(note) = unsure.find(|note| Some(&note.id) == unsent.send_request_id.as_ref()) {
         note.revoked = false;
     }
-    // Behind one that is kept here, so that the order holds.
-    if unsent.waits && keeps_earlier(state) {
+    // Behind one that is kept here, so that the order holds. Another computer would give a paused
+    // one to the agent, and this device knows how to put it into the queue as it is.
+    if unsent.waits && (unsent.paused || keeps_earlier(state)) {
         return keep_here(state, context, unsent);
     }
     let computer = &mut state.session.computer;
@@ -806,6 +817,7 @@ pub fn changed(
     let first = state.session.computer.computer.is_none();
     let was_offline = holds_sends(state);
     let answered_before = remote(state).and_then(|computer| computer.answered_at_ms);
+    let took_ids = takes_an_id_once(state);
     if state.session.computer.computer == computer {
         return Vec::new();
     }
@@ -858,10 +870,11 @@ pub fn changed(
     } else {
         gave_sign || was_offline
     };
-    if there {
+    // What is kept waits for either: the computer is there, or it is known now to take an id once.
+    if there || (!took_ids && takes_an_id_once(state)) {
         state.session.computer.try_kept_at_ms = 0.0;
     }
-    if there && remote(state).is_some_and(|computer| computer.send_wait_ms.is_some()) {
+    if there && takes_an_id_once(state) {
         effects.extend(is_there(state, context));
     }
     // The first news, and every return, shows what this computer still holds for it.

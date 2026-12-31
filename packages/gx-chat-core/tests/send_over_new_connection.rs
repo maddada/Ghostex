@@ -2105,15 +2105,25 @@ fn a_message_that_was_refused_everywhere_waits_behind_a_kept_one() {
     phone.send("message 0", "id-0");
     phone.send("message 1", "id-1");
     phone.ok(Save);
-    for _ in 0..400 {
+    let mut story = Vec::new();
+    for second in 0..400 {
         phone.lose_all();
+        let now = format!(
+            "{} kept, {} holds, {:?}",
+            phone.kept().len(),
+            phone.called(Hold),
+            phone.rows()
+        );
+        if story.last().is_none_or(|(_, last)| *last != now) {
+            story.push((second, now));
+        }
         if phone.called(Hold) >= 2 && phone.kept().len() == 2 {
             break;
         }
         phone.wait(1_000.0);
     }
     phone.lose_all();
-    assert_eq!(phone.kept(), ["message 0", "message 1"]);
+    assert_eq!(phone.kept(), ["message 0", "message 1"], "{story:#?}");
     let before = phone.ids(Send).len();
     phone.computer.answered_at_ms = Some(phone.now_ms);
     phone.tell();
@@ -2165,7 +2175,7 @@ fn a_stashed_message_that_is_kept_stays_paused() {
     let mut phone = Phone::keeping();
     phone.away_for_long();
     phone.stash("hello", "id-1");
-    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.called(Hold), 0, "that one would give it to the agent");
     assert_eq!(phone.kept(), ["hello"]);
     let mut again = phone.reopened(true);
     assert_eq!(again.kept(), ["hello"]);

@@ -344,6 +344,10 @@ pub(crate) fn keep_from_agent(state: &mut ChatState, context: &ChatContext) -> O
         .clone()?;
     let press = press_on(state, &name).filter(|press| press.holds())?;
     if press == Press::Paused(true) {
+        // This device keeps it, still paused (`session/computer.rs`, `hold`).
+        if crate::session::computer::keeps_here(state) {
+            return None;
+        }
         let reason = format!(
             "{} is offline. It stays here until you press Retry, and is paused there then.",
             crate::session::computer::name(state)
