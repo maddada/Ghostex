@@ -15,8 +15,13 @@ use crate::{bail, gxserver, rebuild};
 
 /// Copies of the database kept: the one before the last install and the one before that.
 const DATABASES: usize = 2;
-/// Browser engine versions of its own kept: other worktrees link to this folder and may still build with the one before.
-const ENGINES: usize = 2;
+/// Folders with one download per version, and how its versions are named: the browser engine, and on Windows the parts for WSL.
+const DOWNLOADS: [(&str, &str); 2] = [
+    ("apps/desktop/build/cef-cache", ""),
+    ("build/runtime-artifacts", "ghostex-"),
+];
+/// Versions of its own kept in each: other worktrees link to the first and may still build with the one before.
+const DOWNLOADS_KEPT: usize = 2;
 const MADE_HERE: &str = ".made-by-cargo-up";
 const GB: u64 = 1_000_000_000;
 /// Build output above this is cleared after an install, and the next build is a full one.
@@ -338,20 +343,29 @@ pub fn has_build_output() -> bool {
     root().join("apps/desktop/target/release").exists()
 }
 
-fn engines() -> Vec<String> {
-    fs::read_dir(root().join("apps/desktop/build/cef-cache"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name.starts_with(|first: char| first.is_ascii_digit()))
+/// Every downloaded version, as a path in this checkout.
+fn downloads() -> Vec<String> {
+    DOWNLOADS
+        .iter()
+        .flat_map(|(folder, prefix)| {
+            fs::read_dir(root().join(folder))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| {
+                    name.strip_prefix(prefix)
+                        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+                })
+                .map(move |name| format!("{folder}/{name}"))
+        })
         .collect()
 }
 
 /// What was there before a build, so that what the build adds is known to be its own.
 pub struct BuildOutput {
     folders: Vec<PathBuf>,
-    engines: Vec<String>,
+    downloads: Vec<String>,
 }
 
 impl BuildOutput {
@@ -361,7 +375,7 @@ impl BuildOutput {
                 .into_iter()
                 .filter(|folder| folder.exists())
                 .collect(),
-            engines: engines(),
+            downloads: downloads(),
         }
     }
 
@@ -372,15 +386,15 @@ impl BuildOutput {
                 let _ = fs::write(folder.join(MADE_HERE), "");
             }
         }
-        let new: Vec<String> = engines()
+        let new: Vec<String> = downloads()
             .into_iter()
-            .filter(|name| !self.engines.contains(name))
+            .filter(|name| !self.downloads.contains(name))
             .collect();
         let _ = write_state(|state| {
             state["buildSeconds"] = json!(took.as_secs());
-            let mut own: Vec<Value> = state["engines"].as_array().cloned().unwrap_or_default();
+            let mut own: Vec<Value> = state["downloads"].as_array().cloned().unwrap_or_default();
             own.extend(new.into_iter().map(Value::from));
-            state["engines"] = own.into();
+            state["downloads"] = own.into();
         });
     }
 }
@@ -422,20 +436,26 @@ fn on_disk(about: &fs::Metadata) -> u64 {
 /// Brings what this command made back to its limits. Never fails an update.
 pub fn trim() {
     let _ = remove(&folder().join("previous.new"));
-    let mut own: Vec<String> = state()["engines"]
+    let mut own: Vec<String> = state()["downloads"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_string))
         .collect();
-    while own.len() > ENGINES {
-        let old = own.remove(0);
-        if remove(&root().join("apps/desktop/build/cef-cache").join(&old)).is_err() {
-            own.insert(0, old);
-            break;
+    for (folder, _) in DOWNLOADS {
+        let of_folder: Vec<String> = own
+            .iter()
+            .filter(|path| path.starts_with(folder))
+            .cloned()
+            .collect();
+        // The oldest come first.
+        for old in of_folder.iter().rev().skip(DOWNLOADS_KEPT) {
+            if remove(&root().join(old)).is_ok() {
+                own.retain(|path| path != old);
+            }
         }
     }
-    let _ = write_state(|state| state["engines"] = json!(own));
+    let _ = write_state(|state| state["downloads"] = json!(own));
 
     let (mine, others): (Vec<PathBuf>, Vec<PathBuf>) = output_folders()
         .into_iter()

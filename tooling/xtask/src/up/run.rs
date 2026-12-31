@@ -70,6 +70,14 @@ pub fn is_running() -> bool {
     !file("result").exists() && worker_pid().is_some_and(alive)
 }
 
+/// Variables that say how to build and where to install, as opposed to the marks of the session this was typed in.
+fn is_setting(key: &str) -> bool {
+    ["GHOSTEX_GPUI_", "GHOSTEX_START_", "GHOSTEX_WINDOWS_"]
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
+        || ["GHOSTEX_HOME", "GHOSTEX_INSTALL_DIR", "ZMX_ROOT"].contains(&key)
+}
+
 /// Starts `cargo xtask up --worker`, which goes on when this terminal, its session or its Ghostex ends.
 pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
     let folder = store::make_folder()?.join("run");
@@ -116,11 +124,7 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
             .stdout(log);
         // The session it was typed in ends processes that carry its marks.
         for (key, _) in std::env::vars() {
-            let settings = key.starts_with("GHOSTEX_GPUI_")
-                || key.starts_with("GHOSTEX_START_")
-                || key == "GHOSTEX_INSTALL_DIR"
-                || key == "ZMX_ROOT";
-            if !settings && crate::linux_desktop::is_shell_session_variable(&key) {
+            if !is_setting(&key) && crate::linux_desktop::is_shell_session_variable(&key) {
                 command.env_remove(key);
             }
         }
