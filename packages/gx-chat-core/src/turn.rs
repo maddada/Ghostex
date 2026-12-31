@@ -20,8 +20,16 @@ pub(crate) fn dispatch(
     mut event: Event,
     context: &ChatContext,
 ) -> Vec<Effect> {
-    if let Event::RpcSettled { outcome, .. } = &mut event {
-        note_answer(state, outcome, context);
+    if let Event::RpcSettled {
+        request_id,
+        outcome,
+    } = &mut event
+    {
+        // That another computer, which holds messages for this one, is away says nothing about it.
+        let refused = matches!(**outcome, RpcOutcome::Err { .. });
+        if !refused || !crate::session::computer::asked_holder(state, *request_id) {
+            note_answer(state, outcome, context);
+        }
     }
     // Index zero of the turn's clock reads is `now_ms` itself.
     state.core.clock_cursor = 1;
