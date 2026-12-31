@@ -17,6 +17,7 @@ use super::live::{classify_thread_live, thread_live, waits_for_users_approval};
 use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, SessionKey, ThreadRecord};
 use super::remote_threads::list_remote_threads_for;
+use super::stall::session_stuck_since;
 use super::state::{ThreadProgress, ThreadState};
 use super::work::{list_work_items, WorkThread};
 use crate::domain::DomainRepository;
@@ -56,7 +57,9 @@ pub(super) fn workers_run(repository: &DomainRepository<'_>, key: &SessionKey) -
 fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> bool {
     let state = classify_thread_live(session, ThreadProgress::of(thread), now);
     match state {
-        ThreadState::Working => true,
+        ThreadState::Working => {
+            session_stuck_since(&thread.project_id, &thread.session_id).is_none()
+        }
         ThreadState::Finished | ThreadState::Sleeping => {
             match thread_live(&thread.project_id, &thread.session_id) {
                 Some(live) => {
@@ -74,14 +77,11 @@ fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> boo
     }
 }
 
-/// Whether a worker waits for the user: for an approval, or for the answer to a question it put on
-/// the coordinator's board before it ended its turn, or one on another computer that waits. It has
-/// not ended, so all is not done; what it waits for has rung. A question the user put off counts as
-/// nothing until it is back.
-pub(super) fn a_worker_waits_for_the_user(
-    repository: &DomainRepository<'_>,
-    key: &SessionKey,
-) -> bool {
+/// Whether a worker is held up: it is stuck, or waits for the user's approval, or for the answer to
+/// a question it put on the coordinator's board before it ended its turn, or waits on another
+/// computer. It has not ended, so all is not done; what holds it up has rung. A question the user
+/// put off counts as nothing until it is back.
+pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &SessionKey) -> bool {
     let db = repository.connection();
     let open: Vec<ThreadRecord> = list_threads_for(db, &key.0, &key.1)
         .unwrap_or_default()
@@ -93,15 +93,18 @@ pub(super) fn a_worker_waits_for_the_user(
         .into_iter()
         .filter(|thread| thread.resolved_at.is_none())
         .collect();
-    let approval = open.iter().any(|thread| {
-        repository
-            .get_session(&thread.project_id, &thread.session_id)
-            .ok()
-            .flatten()
-            .is_some_and(|session| waits_for_users_approval(&session, ThreadProgress::of(thread)))
+    let held_up = open.iter().any(|thread| {
+        session_stuck_since(&thread.project_id, &thread.session_id).is_some()
+            || repository
+                .get_session(&thread.project_id, &thread.session_id)
+                .ok()
+                .flatten()
+                .is_some_and(|session| {
+                    waits_for_users_approval(&session, ThreadProgress::of(thread))
+                })
     });
     let waiting = Some(ThreadState::Waiting.as_str());
-    if approval
+    if held_up
         || remote
             .iter()
             .any(|thread| thread.last_state.as_deref() == waiting)
@@ -157,7 +160,7 @@ fn all_done_key(key: &SessionKey) -> String {
 /// where a coordinator's turn ends while one runs. Kept in the database, so a restart does not lose
 /// it.
 pub(super) fn all_done_is_owed(db: &Connection, key: &SessionKey) -> bool {
-    read_metadata(db, &all_done_key(key)).is_ok_and(|owed| owed == json!(true))
+    read_metadata(db, &all_done_key(key)).is_ok_and(|owed| owed["owed"] == true)
 }
 
 pub(super) fn owe_all_done(db: &Connection, key: &SessionKey, owed: bool) {
@@ -165,7 +168,7 @@ pub(super) fn owe_all_done(db: &Connection, key: &SessionKey, owed: bool) {
         return;
     }
     if owed {
-        let _ = write_metadata(db, &all_done_key(key), &json!(true));
+        let _ = write_metadata(db, &all_done_key(key), &json!({ "owed": true }));
     } else {
         let _ = db.execute("DELETE FROM metadata WHERE key = ?1", [all_done_key(key)]);
     }

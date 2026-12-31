@@ -19,8 +19,8 @@
 //! come in, not on this." This rule stepped aside while the coordinator had an open question, so
 //! every turn after one said Finished until the user answered it. Now:
 //! - "All done" is said once, by the first turn end after the last worker is done
-//!   (`all_done_is_owed`). A worker that waits for the user is not done. Later turns that Ghostex
-//!   or another agent started (reports, timers) stay quiet.
+//!   (`all_done_is_owed`). A worker that waits for the user or is stuck is not done. Later turns
+//!   that Ghostex or another agent started (reports, timers) stay quiet.
 //! - An answer to the user's own message is never lost. With no worker running it finishes like any
 //!   chat's; while workers run it is listed in Notifications already read, without a dot, sound or
 //!   push (notification_feed/producer.rs). A turn that cannot be told is taken for the user's.
@@ -50,7 +50,7 @@ use serde_json::Value;
 
 use super::records::{read_coordinator, SessionKey};
 use super::workers_run::{
-    a_report_is_due, a_worker_waits_for_the_user, all_done_is_owed, owe_all_done, workers_run,
+    a_report_is_due, a_worker_is_held_up, all_done_is_owed, owe_all_done, workers_run,
 };
 use crate::domain::DomainRepository;
 use crate::session_status::{
@@ -168,11 +168,11 @@ pub(crate) fn quiet_coordinator_turn_end(
     } else if !ack {
         let users = turn_of(session) != TurnOf::Others;
         let owed = all_done_is_owed(db, &key);
-        let one_waits = a_worker_waits_for_the_user(repository, &key);
-        let says_finished = (users || (owed && !one_waits)) && !its_ask_rang(db, &key, session);
-        // Still to be said: a worker that waits for the user goes on once it is answered, and one
-        // that ended during the user's turn has yet to report.
-        let still_owed = (owed && one_waits) || (users && a_report_is_due(db, &key));
+        let held_up = a_worker_is_held_up(repository, &key);
+        let says_finished = (users || (owed && !held_up)) && !its_ask_rang(db, &key, session);
+        // Still to be said: a worker that is held up may go on, and one that ended during the user's
+        // turn has yet to report.
+        let still_owed = (owed && held_up) || (users && a_report_is_due(db, &key));
         owe_all_done(db, &key, still_owed);
         if says_finished {
             return false;

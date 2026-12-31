@@ -311,6 +311,33 @@ async fn a_worker_that_asked_is_not_done_until_its_answer_is_worked_off() {
     assert!(!shop.turn(REPORT));
 }
 
+/// A stuck worker has had its own alert: it does not silence the user's answers for good, and it is
+/// not done either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_worker_neither_runs_nor_is_done() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(MINE));
+    let stuck = |quiet| {
+        crate::coordinators::set_session_quiet_for_test(
+            crate::coordinators::QuietOwner::Threads,
+            (shop.project.clone(), shop.worker.clone()),
+            quiet,
+        )
+    };
+    stuck(Some(crate::coordinators::SessionQuiet {
+        last_output_at: None,
+        quiet_since: 1,
+        stalled: true,
+        stuck: true,
+    }));
+    assert!(!shop.turn(REPORT));
+    assert!(shop.turn(MINE));
+    stuck(None);
+    shop.activity(&shop.worker, "attention");
+    assert!(shop.turn(REPORT));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn without_workers_only_the_users_own_message_finishes() {
     let shop = Shop::new();
