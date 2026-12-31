@@ -183,6 +183,8 @@ pub(crate) struct CatchUpLook {
     /// When the picture was last looked at, and the window's size then.
     checked: Option<(Instant, gpui::Size<Pixels>)>,
     watch: Option<gpui::Task<()>>,
+    /// The window `watch` and `again` look at.
+    watched: Option<gpui::AnyWindowHandle>,
     /// Looks again soon, while a new picture is being made.
     #[cfg(not(ghostex_web))]
     again: Option<gpui::Task<()>>,
@@ -584,6 +586,18 @@ pub(crate) trait CardDeck: Sized + 'static {
                 };
             }
             return;
+        }
+        // A chat can move to a window of its own with Catch up open: the looks follow it there.
+        let here = window.window_handle();
+        if self.look().watched != Some(here) {
+            let look = self.look_mut();
+            look.watched = Some(here);
+            look.watch = None;
+            look.checked = None;
+            #[cfg(not(ghostex_web))]
+            {
+                look.again = None;
+            }
         }
         let size = window.viewport_size();
         // A theme that went light or dark is looked at at once, and its own colour stands in until
