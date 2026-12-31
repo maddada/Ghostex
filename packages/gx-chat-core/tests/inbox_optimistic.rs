@@ -2745,6 +2745,40 @@ fn host_with_suggestions() -> TestHost {
     host
 }
 
+/// One Reply on a suggestion, the one that only sends the words. Words that
+/// went along with it before and were taken back keep their box.
+#[test]
+fn a_suggestion_has_one_reply_unless_its_words_were_taken_back() {
+    let mut host = TestHost::new("far");
+    let mut back = suggestion("S2", "Two");
+    back["comment"] = json!("Ask the baker first");
+    host.send_snapshot_frame(
+        1,
+        Some("agent-1"),
+        json!({
+            "inboxVersion": 1, "queue": [], "queueVersion": 1,
+            "needsYou": {
+                "items": [], "queuesSuggestions": true, "queueComments": true,
+                "statuses": [suggestion("S1", "One"), back],
+            },
+        }),
+    );
+    let dock = host.work_dock();
+    let rows = dock["statuses"]["rows"].as_array().unwrap();
+    let own = |id: &str| {
+        (rows.iter())
+            .find(|row| row["statusId"] == id)
+            .map(|row| &row["suggestion"])
+            .unwrap_or_else(|| panic!("{id} is not in the Inbox"))
+    };
+    for id in ["S1", "S2"] {
+        assert_eq!(own(id)["doIt"]["label"], "Handle it");
+        assert_eq!(own(id)["reply"]["send"]["answer"], "reply");
+    }
+    assert_eq!(own("S1")["comment"], Value::Null);
+    assert_eq!(own("S2")["comment"]["words"], "Ask the baker first");
+}
+
 fn queue_rows(host: &TestHost) -> Vec<(String, String)> {
     let queue = queue_prompts(host);
     (queue.iter())

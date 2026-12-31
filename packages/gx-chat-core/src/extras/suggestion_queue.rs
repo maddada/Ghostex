@@ -56,9 +56,12 @@ pub use ghostex_gx_protocol::suggestion_types::is_own_draft;
 /// comment goes out with it". The button stands beside Queue it wherever that is. Its field is
 /// every card's floating Reply box (the 2026-12-08 decision in `inbox_statuses.rs`), and what was
 /// typed and not queued stays with its own suggestion.
+///
+/// CDXC:Inbox 2026-12-31 WHY:
+/// This box and the older Reply, which only sends the words at once, have the same name. So this one shows only where words that went along before were taken back, or they would be gone from sight.
 pub(super) fn comment(state: &ChatState, note: &Value, key: &str, title: &str) -> Value {
     let takes = (state.session.needs_you.as_ref()).is_some_and(|v| v["queueComments"] == true);
-    if !takes || !queues(state) {
+    if !takes || !queues(state) || text(note, "comment").trim().is_empty() {
         return Value::Null;
     }
     json!({
