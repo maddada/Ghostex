@@ -1,4 +1,4 @@
-//! The bar under an item, the same five seats for all of them: Later, Snooze, Reply, Open or
+//! The bar under an item, the same four seats for all of them: Snooze, Reply, Open or
 //! Dismiss, and Seen or Skip, with Seen or Merge for a page for review at its end (page_bar.rs). And
 //! the last thing done with its Undo, at the bottom of the list.
 //!
@@ -87,7 +87,7 @@ fn run_bar(lined: bool, p: &ModalPalette) -> gpui::Div {
         })
 }
 
-/// The five seats in the middle of the row.
+/// The four seats in the middle of the row.
 fn run_seats() -> gpui::Div {
     h_flex()
         .flex_1()
@@ -96,7 +96,7 @@ fn run_seats() -> gpui::Div {
         .gap(at(SEATS_GAP))
 }
 
-/// One of the bar's five places, as wide on every item.
+/// One of the bar's four places, as wide on every item.
 struct RunSeat {
     button: RunButton,
     sizes: SeatSizes,
@@ -123,6 +123,11 @@ impl RunSeat {
         if self.sizes.roomy {
             self.button = self.button.icon(icon);
         }
+        self
+    }
+
+    fn only(mut self, icon: &'static str) -> Self {
+        self.button = self.button.only(icon);
         self
     }
 
@@ -417,7 +422,7 @@ impl InboxPage {
         Some(row)
     }
 
-    /// The five seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
+    /// The four seats a chat's Catch up has (gx-chat-core inbox_catch_up/seats.rs), of the same
     /// sizes: what the item does not have is an empty place, and nothing moves from one item to the next.
     pub(super) fn render_run_bar(
         &self,
@@ -463,41 +468,39 @@ impl InboxPage {
                 cx.listener(|this, _, _, cx| this.run_step(cx, InboxRun::look_back)),
             )
         };
-        let later = if restores {
+        // The first seat: Snooze, or on a done item the way back. Snooze's list also leaves what is
+        // only there to be seen (`show_run_snooze`).
+        let first = if restores {
             back(seat("Back").key(key_of("catchUpLater")), cx)
-        } else {
+        } else if snooze {
+            let (on, row) = (on.clone(), row.clone());
+            seat("Snooze")
+                .menu()
+                .tip("Hide it, then bring it back later")
+                .seat("inbox-run-snooze", p)
+                .on_prepaint(record_menu_owner(&self.run_view.snooze_button))
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        let press = press_position(event);
+                        this.show_run_snooze(&on, &row, press, window, cx);
+                    }),
+                )
+                .into_any_element()
+        } else if seen.is_some() {
             let on = on.clone();
-            let later = seat("Skip").key(key_of("catchUpLater"));
-            match open && seen.is_some() {
-                true => later.tip("Go on. It stays in your Inbox").on(
+            (seat("Skip").key(key_of("catchUpLater")))
+                .tip("Go on. It stays in your Inbox")
+                .on(
                     "inbox-run-later",
                     p,
                     cx.listener(move |this, _, _, cx| this.run_later(on.clone(), cx)),
-                ),
-                false => absent(later, "inbox-run-later", run_seen(&row).is_some()),
-            }
-        };
-        let snooze_seat = match snooze {
-            true => {
-                let (on, row) = (on.clone(), row.clone());
-                seat("Snooze")
-                    .menu()
-                    .tip("Hide it, then bring it back later")
-                    .seat("inbox-run-snooze", p)
-                    .on_prepaint(record_menu_owner(&self.run_view.snooze_button))
-                    .on_click(
-                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                            let press = press_position(event);
-                            this.show_run_snooze(&on, &row, press, window, cx);
-                        }),
-                    )
-                    .into_any_element()
-            }
-            false => absent(
+                )
+        } else {
+            absent(
                 seat("Snooze").menu(),
                 "inbox-run-snooze",
                 row["snooze"].is_array(),
-            ),
+            )
         };
         let reply_seat = match reply {
             true => {
@@ -533,19 +536,19 @@ impl InboxPage {
                 )
         } else if let Some(command) = dismiss {
             let on = on.clone();
-            seat("Dismiss")
+            seat("Discard")
                 .tip("Drop it unanswered. Undo from Recent")
                 .on(
                     "inbox-run-fourth",
                     p,
                     cx.listener(move |this, _, _, cx| {
-                        let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
+                        let (mark, said) = (InboxMark::NotNeeded, "Discarded".to_string());
                         this.run_answer(on.clone(), mark, said, command.clone(), cx)
                     }),
                 )
         } else {
             absent(
-                seat("Dismiss"),
+                seat("Discard"),
                 "inbox-run-fourth",
                 run_dismiss(&row).is_some(),
             )
@@ -568,8 +571,11 @@ impl InboxPage {
         } else {
             let next = match seen.is_some() {
                 true => seat("Seen").last().tip("Mark it seen and go on"),
-                false if gone => seat("Next").last().tip("Go on to the next one"),
+                false if gone => (seat("Next").last())
+                    .only("titlebar/arrow-right.svg")
+                    .tip("Go on to the next one"),
                 false => (seat("Skip").last())
+                    .only("titlebar/arrow-right.svg")
                     .look(Look::Plain)
                     .tip("Go on. It stays in your Inbox"),
             };
@@ -595,8 +601,7 @@ impl InboxPage {
                 .child(own)
         });
         let seats = run_seats()
-            .child(later)
-            .child(snooze_seat)
+            .child(first)
             .child(reply_seat)
             .child(fourth)
             .child(next);
@@ -612,7 +617,7 @@ impl InboxPage {
     ) -> AnyElement {
         let sizes = self.run_seat_sizes();
         let empty = || div().flex_shrink_0().w(at(sizes.seat)).h(at(1.0));
-        let seats = run_seats().children((0..4).map(|_| empty())).child(
+        let seats = run_seats().children((0..3).map(|_| empty())).child(
             RunSeat::new("Done", sizes)
                 .last()
                 .key(key)
@@ -670,9 +675,18 @@ impl InboxPage {
         let Some(button) = button else {
             return;
         };
+        let mut rows = snooze_menu(row, key);
+        if run_seen(row).is_some() && !self.run_floats(cx) {
+            rows.push(serde_json::json!({ "separator": true }));
+            rows.push(serde_json::json!({
+                "label": "Skip for now",
+                "tooltip": "Go on. It stays in your Inbox",
+                "command": { "type": "inboxMenu", "op": "skip", "key": key },
+            }));
+        }
         self.show_menu(
             "inbox-run-snooze".to_string(),
-            snooze_menu(row, key),
+            rows,
             button,
             press,
             window,

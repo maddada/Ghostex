@@ -230,7 +230,7 @@ impl NativeChatView {
             footer_end
         };
         let dismiss = self
-            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Dismiss", p)
+            .tone_icon_button("approval-cancel", "titlebar/x.svg", "Discard", p)
             .on_click(
                 cx.listener(|this, _, _, cx| this.invoke(json!({"type":"questionCancel"}), cx)),
             )

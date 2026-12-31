@@ -92,9 +92,9 @@ pub const TAKE_BACK: &str = "Take back";
 /// The two rows of the ⋯ on Suggestions (CDXC:Coordinators 2026-12-26 in
 /// packages/gx-chat-core/src/extras/suggestion_queue.rs).
 pub const QUEUE_ALL: &str = "Queue all";
-pub const DISMISS_ALL: &str = "Dismiss all";
-pub const DISMISS: &str = "Dismiss";
-/// What the box of "Dismiss and say why…" asks.
+pub const DISMISS_ALL: &str = "Discard all";
+pub const DISMISS: &str = "Discard";
+/// What the box of "Discard and say why…" asks.
 pub const WHY_NOT: &str = "Why not? The next agent that finds this reads it…";
 /// Away until this time tomorrow (gx-chat-core `row_snooze::later`).
 pub const TOMORROW: &str = "Tomorrow";

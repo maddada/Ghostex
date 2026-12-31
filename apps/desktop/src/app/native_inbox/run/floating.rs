@@ -454,7 +454,7 @@ impl InboxPage {
         if presses.is_empty()
             && let Some(command) = run_dismiss(&row)
         {
-            let label = "Dismiss";
+            let label = "Discard";
             let id = "inbox-run-dismiss";
             add(
                 card_button(id, label, None, String::new(), false, false, p),
@@ -463,7 +463,7 @@ impl InboxPage {
             );
             let on = on.clone();
             presses.push(Box::new(move |this, _, cx| {
-                let (mark, said) = (InboxMark::NotNeeded, "Dismissed".to_string());
+                let (mark, said) = (InboxMark::NotNeeded, "Discarded".to_string());
                 this.run_answer(on.clone(), mark, said, command.clone(), cx)
             }));
         }
