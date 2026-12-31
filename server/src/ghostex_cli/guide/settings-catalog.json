@@ -17050,7 +17050,7 @@
     {
       "key": "outsideAppsWay",
       "title": "Address",
-      "subtitle": "How the apps reach this computer: Ghostex's tunnel or your own address.",
+      "subtitle": "How the apps reach this computer: Ghostex's tunnel, Tailscale Funnel or your own address. Connect an app walks you through each.",
       "tab": "remote",
       "tabTitle": "Devices",
       "section": "outsideApps",
