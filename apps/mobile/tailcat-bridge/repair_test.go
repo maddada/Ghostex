@@ -1,0 +1,631 @@
+package tailcatbridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/netip"
+	"path/filepath"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tailscale/tailcat"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/ipproto"
+	"tailscale.com/types/key"
+)
+
+// The repair reaches unexported fields by name; a library update that moves them must fail here, not on a phone.
+func TestEngineFieldsAreThere(t *testing.T) {
+	l := newLab(t, 911)
+	usePhoneKey(t)
+	mustStart(t, l, "fields")
+	f := currentForward(t, "fields")
+	client, ok := f.client.(clientTunnel)
+	if !ok {
+		t.Fatalf("the tunnel is a %T", f.client)
+	}
+	if client.system() == nil {
+		t.Fatal("tailcat.Client no longer has startMu, lb or lb.sys")
+	}
+	if client.wireguard() == nil {
+		t.Fatal("the engine no longer has wgdev")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.SessionPing(ctx); err != nil {
+		t.Fatalf("session ping: %v", err)
+	}
+	client.RenewSession()
+	if err := client.SessionPing(ctx); err != nil {
+		t.Fatalf("session ping after renewing the session: %v", err)
+	}
+}
+
+func currentForward(t *testing.T, id string) *forward {
+	t.Helper()
+	mu.Lock()
+	defer mu.Unlock()
+	f := current[id]
+	if f == nil {
+		t.Fatalf("no tunnel for %s", id)
+	}
+	return f
+}
+
+func TestNetworkChangeKeepsOpenConnections(t *testing.T) {
+	l := newLab(t, 912)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "handover"))
+	echo(t, c, 10*time.Second)
+	before := currentForward(t, "handover")
+	for range 2 {
+		l.link.cut()
+		NetworkChanged(true)
+		echo(t, c, 10*time.Second)
+	}
+	if currentForward(t, "handover") != before {
+		t.Fatal("the tunnel was replaced")
+	}
+}
+
+func TestOfflineStopsDiallingTheRelay(t *testing.T) {
+	l := newLab(t, 913)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "airplane"))
+	echo(t, c, 10*time.Second)
+	NetworkChanged(false)
+	l.link.cut()
+	time.Sleep(300 * time.Millisecond)
+	dials := l.link.dialCount()
+	time.Sleep(3 * time.Second)
+	if now := l.link.dialCount(); now != dials {
+		t.Fatalf("%d relay dials without a network", now-dials)
+	}
+	NetworkChanged(true)
+	echo(t, c, 10*time.Second)
+}
+
+func TestCheckRepairsInPlace(t *testing.T) {
+	l := newLab(t, 914)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "check"))
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "check")
+	f.forgetAnswer()
+	if got := readCheck(t, "check"); !got.Alive || got.Repaired {
+		t.Fatalf("healthy tunnel: %+v", got)
+	}
+	l.link.cut()
+	f.forgetAnswer()
+	if got := readCheck(t, "check"); !got.Alive || !got.Repaired {
+		t.Fatalf("dead relay link: %+v", got)
+	}
+	echo(t, c, 10*time.Second)
+	if got := CheckTunnel("nobody", 1000); got != "" {
+		t.Fatalf("no tunnel: %q", got)
+	}
+}
+
+type tunnelCheck struct {
+	Alive    bool
+	Ms       int
+	Repaired bool
+}
+
+func readCheck(t *testing.T, id string) (got tunnelCheck) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(CheckTunnel(id, 8000)), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestRestartedHelperIsReachedOverTheSameTunnel(t *testing.T) {
+	l := newLab(t, 915)
+	usePhoneKey(t)
+	echo(t, dialEcho(t, mustStart(t, l, "helper")), 10*time.Second)
+	before := currentForward(t, "helper")
+	l.restartServer()
+	time.Sleep(1200 * time.Millisecond)
+	echo(t, dialEcho(t, mustStart(t, l, "helper")), 10*time.Second)
+	if currentForward(t, "helper") != before {
+		t.Fatal("the tunnel was replaced")
+	}
+}
+
+func TestNextAddressStartsBeforeTheFirstGivesUp(t *testing.T) {
+	first, second := newLab(t, 916), newLabOn(t, 917, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	start := time.Now()
+	d := NewDial("race")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(300)
+	port, err := d.Start(labEchoPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Address() != 1 || d.Reused() {
+		t.Fatalf("address %d, reused %v", d.Address(), d.Reused())
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("took %v", took)
+	}
+	echo(t, dialEcho(t, port), 10*time.Second)
+	eventually(t, "the losing tunnel is gone", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(forwards["race"]) == 1
+	})
+}
+
+func TestAddressesOnOneRelayTakeTurns(t *testing.T) {
+	first, second := newLab(t, 918), newLab(t, 919)
+	usePhoneKey(t)
+	first.link.refuse(true)
+	d := NewDial("turns")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(50)
+	go func() { _, _ = d.Start(labEchoPort) }()
+	time.Sleep(time.Second)
+	if n := second.link.dialCount(); n != 0 {
+		// The computer's own helper uses the relay directly, not this link.
+		t.Fatalf("the second address was dialled %d times beside the first", n)
+	}
+	d.Cancel()
+}
+
+func TestCancelEndsTheDialAtOnce(t *testing.T) {
+	l := newLab(t, 920)
+	usePhoneKey(t)
+	l.link.refuse(true)
+	d := NewDial("cancel")
+	d.AddAddress(l.address)
+	ended := make(chan error, 1)
+	go func() { _, err := d.Start(labEchoPort); ended <- err }()
+	time.Sleep(300 * time.Millisecond)
+	start := time.Now()
+	d.Cancel()
+	if err := <-ended; !errors.Is(err, errCalledOff) {
+		t.Fatalf("ended with %v", err)
+	}
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Fatalf("took %v", took)
+	}
+	eventually(t, "the tunnel nobody waits for is stopped", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(forwards["cancel"]) == 0
+	})
+}
+
+func TestCancelLeavesATunnelAnotherDialWaitsFor(t *testing.T) {
+	l := newLab(t, 921)
+	usePhoneKey(t)
+	l.link.refuse(true)
+	d := NewDial("shared")
+	d.AddAddress(l.address)
+	go func() { _, _ = d.Start(labEchoPort) }()
+	other := make(chan error, 1)
+	time.Sleep(100 * time.Millisecond)
+	go func() { _, err := StartForward("shared", l.address, labEchoPort); other <- err }()
+	time.Sleep(200 * time.Millisecond)
+	d.Cancel()
+	l.link.refuse(false)
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the other dial never ended")
+	}
+}
+
+func TestTunnelInUseOutlivesTheSwitchToAnotherAddress(t *testing.T) {
+	first, second := newLab(t, 922), newLabOn(t, 923, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "switch"))
+	echo(t, old, 10*time.Second)
+	leaving := currentForward(t, "switch")
+	echo(t, dialEcho(t, mustStart(t, second, "switch")), 10*time.Second)
+	echo(t, old, 10*time.Second)
+	old.Close()
+	select {
+	case <-leaving.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the old tunnel stayed after its last connection ended")
+	}
+	StopForward("switch")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forwards["switch"])+len(retired["switch"]) != 0 {
+		t.Fatal("tunnels left after StopForward")
+	}
+}
+
+func TestLateFirstAddressDoesNotTakeOver(t *testing.T) {
+	first, second := newLab(t, 924), newLabOn(t, 925, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	alone := make(chan error, 1)
+	go func() { _, err := StartForward("late", first.address, labEchoPort); alone <- err }()
+	time.Sleep(100 * time.Millisecond)
+	d := NewDial("late")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(200)
+	opened := make(chan error, 1)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_, err := OpenPort("late", labEchoPort)
+		opened <- err
+	}()
+	port, err := d.Start(labEchoPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := dialEcho(t, port)
+	echo(t, c, 10*time.Second)
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpenPort waits for the address that does not answer")
+	}
+	inUse := currentForward(t, "late")
+	first.link.refuse(false)
+	select {
+	case err := <-alone:
+		if !errors.Is(err, errOvertaken) {
+			t.Fatalf("the first address ended with %v", err)
+		}
+	case <-time.After(25 * time.Second):
+		t.Fatal("the first address never ended")
+	}
+	if currentForward(t, "late") != inUse {
+		t.Fatal("the late address took over")
+	}
+	echo(t, c, 10*time.Second)
+}
+
+func TestStopEndsDialsThatHaveNotEnded(t *testing.T) {
+	l := newLab(t, 926)
+	usePhoneKey(t)
+	waiting := NewDial("stop")
+	waiting.AddAddress(l.address)
+	StopForward("stop")
+	if _, err := waiting.Start(labEchoPort); !errors.Is(err, errCalledOff) {
+		t.Fatalf("a dial started after the stop ended with %v", err)
+	}
+	mustStart(t, l, "stop")
+	f := currentForward(t, "stop")
+	// The next dial finds the tunnel silent and is checking it when the stop comes.
+	l.link.cut()
+	l.link.refuse(true)
+	f.forgetAnswer()
+	checking := make(chan error, 1)
+	go func() { _, err := StartForward("stop", l.address, labEchoPort); checking <- err }()
+	time.Sleep(200 * time.Millisecond)
+	StopForward("stop")
+	if err := <-checking; err == nil {
+		t.Fatal("the dial went on after the stop")
+	}
+	time.Sleep(300 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(forwards["stop"])+len(dials["stop"]) != 0 {
+		t.Fatal("something was left after StopForward")
+	}
+}
+
+func TestSilentRelayGetsNoHeadStart(t *testing.T) {
+	first, second := newLab(t, 929), newLabOn(t, 930, "localhost")
+	usePhoneKey(t)
+	first.link.refuse(true)
+	dial := func() time.Duration {
+		t.Helper()
+		start := time.Now()
+		d := NewDial("silent")
+		d.AddAddress(first.address)
+		d.AddAddress(second.address)
+		d.SetStagger(2000)
+		if _, err := d.Start(labEchoPort); err != nil {
+			t.Fatal(err)
+		}
+		if d.Address() != 1 {
+			t.Fatalf("address %d answered", d.Address())
+		}
+		StopForward("silent")
+		return time.Since(start)
+	}
+	if took := dial(); took < 2*time.Second {
+		t.Fatalf("the preferred relay had no head start: %v", took)
+	}
+	if took := dial(); took >= 2*time.Second {
+		t.Fatalf("the relay that stayed silent had its head start again: %v", took)
+	}
+	NetworkChanged(true)
+	if relaySilentLately(first.address) {
+		t.Fatal("still held against the relay on another network")
+	}
+	// It answers again, and its head start is back.
+	first.link.refuse(false)
+	d := NewDial("silent")
+	d.AddAddress(first.address)
+	d.AddAddress(second.address)
+	d.SetStagger(5000)
+	if _, err := d.Start(labEchoPort); err != nil {
+		t.Fatal(err)
+	}
+	if d.Address() != 0 {
+		t.Fatal("the preferred relay is not used although it answers")
+	}
+}
+
+func TestSessionBeginsWithTheHello(t *testing.T) {
+	l := newLab(t, 931)
+	usePhoneKey(t)
+	// The computer learns this phone's key; from then on it answers the session's first packet at once.
+	mustStart(t, l, "session")
+	StopForward("session")
+	port := mustStart(t, l, "session")
+	if !currentForward(t, "session").client.SessionUp() {
+		t.Fatal("the hello was answered and the session has not begun")
+	}
+	echo(t, dialEcho(t, port), 10*time.Second)
+}
+
+func TestPacketsStaySmall(t *testing.T) {
+	l := newLab(t, 932)
+	usePhoneKey(t)
+	port := mustStart(t, l, "small")
+	var largest [2]atomic.Int64
+	for side, end := range []any{currentForward(t, "small").client.(clientTunnel).Client, l.server} {
+		sys := systemOf(reflect.ValueOf(end))
+		if sys == nil {
+			t.Fatalf("no running parts in %T", end)
+		}
+		sys.Tun.Get().SetConnectionCounter(func(_ ipproto.Proto, _, _ netip.AddrPort, packets, bytes int, _ bool) {
+			for size := int64(bytes / packets); ; {
+				before := largest[side].Load()
+				if size <= before || largest[side].CompareAndSwap(before, size) {
+					return
+				}
+			}
+		})
+	}
+	c := dialEcho(t, port)
+	defer c.Close()
+	sent := make([]byte, 200_000)
+	go func() { _, _ = c.Write(sent) }()
+	_ = c.SetReadDeadline(time.Now().Add(20 * time.Second))
+	if _, err := io.ReadFull(c, make([]byte, len(sent))); err != nil {
+		t.Fatal(err)
+	}
+	for side, who := range []string{"phone", "computer"} {
+		size := largest[side].Load()
+		t.Logf("largest packet of the %s: %d", who, size)
+		if size > innerPacket {
+			t.Errorf("the %s sent a packet of %d bytes, more than %d", who, size, innerPacket)
+		}
+		if size < innerPacket-100 {
+			t.Errorf("the %s filled only %d bytes of a packet", who, size)
+		}
+	}
+}
+
+func TestConnectionThatStaysKeepsItsTunnel(t *testing.T) {
+	first, second := newLab(t, 927), newLabOn(t, 928, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "kept"))
+	echo(t, old, 10*time.Second)
+	stays := currentForward(t, "kept")
+	beside := dialEcho(t, mustStart(t, second, "kept"))
+	echo(t, beside, 10*time.Second)
+	goes := currentForward(t, "kept")
+	if goes == stays {
+		t.Fatal("the dial did not use the other address")
+	}
+	mu.Lock()
+	leaving := len(retired["kept"])
+	mu.Unlock()
+	if leaving != 0 {
+		t.Fatal("the tunnel of the old connection is on its way out while that is open")
+	}
+	// The old connection answered after all, so the new one is ended.
+	beside.Close()
+	select {
+	case <-goes.closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the tunnel of the dial stayed")
+	}
+	if currentForward(t, "kept") != stays {
+		t.Fatal("the machine does not use the tunnel of the connection that stayed")
+	}
+	echo(t, old, 10*time.Second)
+}
+
+func TestLateLaneLeavesTheTunnelOfAConnection(t *testing.T) {
+	first, second := newLab(t, 929), newLabOn(t, 930, "localhost")
+	usePhoneKey(t)
+	old := dialEcho(t, mustStart(t, first, "lane"))
+	defer old.Close()
+	echo(t, old, 10*time.Second)
+	carrying := currentForward(t, "lane")
+	echo(t, dialEcho(t, mustStart(t, second, "lane")), 10*time.Second)
+	// The dial asked the old address too, and its answer came right behind the winner's.
+	late := make(chan lane, 1)
+	late <- lane{f: carrying, reused: true}
+	dropLate("lane", late, 1)
+	mu.Lock()
+	leaving := len(retired["lane"])
+	mu.Unlock()
+	if leaving != 0 {
+		t.Fatal("the tunnel of an open connection is on its way out")
+	}
+	echo(t, old, 10*time.Second)
+}
+
+// deafTunnel is a tunnel whose pings get no answer while it is deaf, as behind a full slow link.
+type deafTunnel struct {
+	tunnel
+	deaf    atomic.Bool
+	relinks atomic.Int32
+}
+
+func (d *deafTunnel) unanswered(ctx context.Context) error {
+	if !d.deaf.Load() {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (d *deafTunnel) Ping(ctx context.Context) (tailcat.PingResult, error) {
+	if err := d.unanswered(ctx); err != nil {
+		return tailcat.PingResult{}, err
+	}
+	return d.tunnel.Ping(ctx)
+}
+
+func (d *deafTunnel) DiscoPing(ctx context.Context) (*ipnstate.PingResult, error) {
+	if err := d.unanswered(ctx); err != nil {
+		return nil, err
+	}
+	return d.tunnel.DiscoPing(ctx)
+}
+
+func (d *deafTunnel) SessionPing(ctx context.Context) error {
+	if err := d.unanswered(ctx); err != nil {
+		return err
+	}
+	return d.tunnel.SessionPing(ctx)
+}
+
+func (d *deafTunnel) Relink() bool {
+	d.relinks.Add(1)
+	return d.tunnel.Relink()
+}
+
+func TestTunnelThatStillBringsDataIsNotDead(t *testing.T) {
+	var d *deafTunnel
+	before := newTunnel
+	newTunnel = func(id, token string, k key.NodePrivate) tunnel {
+		d = &deafTunnel{tunnel: before(id, token, k)}
+		return d
+	}
+	t.Cleanup(func() { newTunnel = before })
+	l := newLab(t, 931)
+	usePhoneKey(t)
+	c := dialEcho(t, mustStart(t, l, "slow"))
+	defer c.Close()
+	echo(t, c, 10*time.Second)
+	f := currentForward(t, "slow")
+
+	d.deaf.Store(true)
+	loading, loaded := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-loading:
+				loaded <- nil
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+			if _, err := c.Write([]byte{'x'}); err != nil {
+				loaded <- err
+				return
+			}
+			if _, err := io.ReadFull(c, make([]byte, 1)); err != nil {
+				loaded <- err
+				return
+			}
+		}
+	}()
+	f.forgetAnswer()
+	mustStart(t, l, "slow")
+	if n := d.relinks.Load(); n != 0 || currentForward(t, "slow") != f {
+		t.Fatalf("the tunnel was repaired %d times or replaced under a running answer", n)
+	}
+	close(loading)
+	if err := <-loaded; err != nil {
+		t.Fatalf("the answer was lost: %v", err)
+	}
+
+	// Without data the same silence is a dead tunnel.
+	time.Sleep(200 * time.Millisecond)
+	f.forgetAnswer()
+	if got := readCheck(t, "slow"); got.Alive || d.relinks.Load() == 0 {
+		t.Fatalf("a silent tunnel counts as alive: %+v after %d repairs", got, d.relinks.Load())
+	}
+}
+
+func TestKnownRelayGoesBeforeItsHostname(t *testing.T) {
+	address := addressOn("relay.test", 0)
+	keepRelay("relay.test", relayIPs{})
+	if withKnownRelay(address) != address {
+		t.Fatal("an unknown relay changed the address")
+	}
+	relayFile := filepath.Join(t.TempDir(), "relays.json")
+	useRelayFile(relayFile)
+	lookupBefore := lookupRelay
+	lookupRelay = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("2001:db8::7")}, nil
+	}
+	t.Cleanup(func() {
+		lookupRelay = lookupBefore
+		keepRelay("relay.test", relayIPs{})
+		relays.Lock()
+		relays.file = ""
+		relays.Unlock()
+	})
+	rememberRelay(address)
+	relays.Lock()
+	delete(relays.known, "relay.test")
+	relays.Unlock()
+	useRelayFile(relayFile)
+	info, err := tailcat.ParseAddr(tailcat.Addr(withKnownRelay(address)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := info.Region[0].Nodes
+	if len(nodes) != 2 || nodes[0].IPv4 != "192.0.2.7" || nodes[0].IPv6 != "2001:db8::7" || nodes[0].HostName != "relay.test" {
+		t.Fatalf("nodes: %+v", nodes)
+	}
+	if nodes[1].IPv4 != "" || nodes[1].HostName != "relay.test" {
+		t.Fatalf("the hostname is not the fallback: %+v", nodes[1])
+	}
+	// An address that brings its relay's IPs, or a public region, stays as it is.
+	withIPs := tailcat.NewPrivateKey()
+	withIPs.Public.Region = []*tailcfg.DERPRegion{{Nodes: []*tailcfg.DERPNode{{HostName: "relay.test", IPv4: "192.0.2.9"}}}}
+	for _, unchanged := range []string{string(withIPs.Public.Addr()), addressOn("", 903), "tcbroken"} {
+		if withKnownRelay(unchanged) != unchanged {
+			t.Fatal("an address without a hostname to look up changed")
+		}
+	}
+	forgetRelay(address)
+	if withKnownRelay(address) != address {
+		t.Fatal("a forgotten relay is still used")
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal(what + ": not after 5 s")
+}

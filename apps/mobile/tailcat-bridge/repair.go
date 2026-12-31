@@ -1,0 +1,294 @@
+package tailcatbridge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"tailscale.com/ipn/ipnstate"
+)
+
+const (
+	// A settled tunnel answers within one round trip; these bound the wait for it before its links are made again.
+	quickCheckMin     = 700 * time.Millisecond
+	quickCheckMax     = 1500 * time.Millisecond
+	quickCheckUnknown = time.Second
+
+	// A repaired tunnel first connects to its relay (three to four round trips), then answers.
+	repairWaitMin = 2 * time.Second
+	repairWaitMax = 5 * time.Second
+
+	// pingEvery spaces the pings of one check: the first ones can be sent before the computer knows this phone again.
+	pingEvery = 250 * time.Millisecond
+
+	// freshAnswer is how long an answer proves a tunnel. The app starts the tunnel first and signs in over it a moment
+	// later, so the second caller usually finds one that answered just now.
+	freshAnswer = time.Second
+
+	// networkRepairs is how often a tunnel is repaired after a network change before it is left to the next dial.
+	networkRepairs = 4
+)
+
+var errTunnelDead = errors.New("the tunnel does not answer, also over a new relay connection")
+
+// checkRun is one check of a settled tunnel; callers that come while it runs share it.
+type checkRun struct {
+	done     chan struct{}
+	relink   chan struct{} // asks for a repair now, for a network that changed meanwhile
+	err      error
+	repaired bool
+	took     time.Duration
+}
+
+func clampDuration(d, low, high time.Duration) time.Duration { return min(max(d, low), high) }
+
+func quickCheckLimit(rtt time.Duration) time.Duration {
+	if rtt <= 0 {
+		return quickCheckUnknown
+	}
+	return clampDuration(3*rtt+100*time.Millisecond, quickCheckMin, quickCheckMax)
+}
+
+func repairLimit(rtt time.Duration) time.Duration {
+	return clampDuration(12*rtt+500*time.Millisecond, repairWaitMin, repairWaitMax)
+}
+
+// check asks the computer whether the tunnel still works and repairs it in place when it does not.
+//
+// CDXC:RemotePairing 2026-12-30 WHY:
+// The check of a tunnel being reused was one disco ping with 4 s to answer, and a tunnel that failed it was thrown away. Most tunnels that fail only lost their relay connection (another network, iOS suspended the app, a NAT that forgot it), and a new relay connection under the same tunnel takes three to four round trips and keeps the SSH connections inside it.
+// A disco pong alone does not prove the tunnel: it answers outside WireGuard, so after the computer's helper restarted it can come back while every dial still hangs in the old session. So a check wants an answer through the session, and a session that stays silent after the path answered is renewed.
+func (f *forward) check(ctx context.Context, relinkFirst bool, repairs int) (*checkRun, error) {
+	if relinkFirst {
+		f.forgetAnswer()
+	}
+	f.checkMu.Lock()
+	run := f.checking
+	if run == nil && !relinkFirst && f.justAnswered() {
+		f.checkMu.Unlock()
+		return &checkRun{}, nil
+	}
+	if run == nil {
+		run = &checkRun{done: make(chan struct{}), relink: make(chan struct{}, 1)}
+		f.checking = run
+		go f.runCheck(run, relinkFirst, repairs)
+	} else if relinkFirst {
+		select {
+		case run.relink <- struct{}{}:
+		default:
+		}
+	}
+	f.checkMu.Unlock()
+	select {
+	case <-run.done:
+		return run, run.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (f *forward) runCheck(run *checkRun, relinkFirst bool, repairs int) {
+	start := time.Now()
+	run.err = f.checkAndRepair(run, relinkFirst, repairs)
+	run.took = time.Since(start)
+	f.checkMu.Lock()
+	f.checking = nil
+	f.checkMu.Unlock()
+	switch {
+	case run.err != nil:
+		log.Printf("tailcat[%s]: tunnel check failed after %v: %v", f.id, elapsed(start), run.err)
+	case run.repaired:
+		log.Printf("tailcat[%s]: tunnel repaired in %v", f.id, elapsed(start))
+	}
+	close(run.done)
+}
+
+// checkAndRepair asks and repairs until the tunnel answers.
+//
+// CDXC:RemotePairing 2026-12-31 WHY:
+// Pings wait behind the data on a slow link. Someone loading a large answer over one had its tunnel counted as dead when the app dialled beside it: the relay connection was made again, which threw away what was on its way, and a tunnel still silent after that was stopped with the answer in it. Data that keeps coming proves a tunnel as well as a pong does. At first only what came late counts, because the relay can still hold data for a phone whose way out is gone; over a new relay connection everything does.
+func (f *forward) checkAndRepair(run *checkRun, relinkFirst bool, repairs int) error {
+	limit := quickCheckLimit(f.roundTrip())
+	for repaired := 0; ; {
+		if !relinkFirst {
+			since := time.Now()
+			if repaired == 0 {
+				since = since.Add(limit / 2)
+			}
+			answer := f.probe(run, limit)
+			if answer == nil {
+				return nil
+			}
+			if f.ctx.Err() != nil {
+				return fmt.Errorf("the tunnel was stopped: %w", f.ctx.Err())
+			}
+			if !errors.Is(answer, errNetworkChanged) && f.heardSince(since) {
+				return nil
+			}
+			if repaired >= repairs && !errors.Is(answer, errNetworkChanged) {
+				return answer
+			}
+		}
+		relinkFirst = false
+		if !f.client.Relink() {
+			return errTunnelDead
+		}
+		repaired++
+		run.repaired = true
+		limit = repairLimit(f.roundTrip())
+	}
+}
+
+var errNetworkChanged = errors.New("the network changed during the check")
+
+// probe says hello again and pings until the computer answers through the tunnel or limit passed.
+func (f *forward) probe(run *checkRun, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(f.ctx, limit)
+	defer cancel()
+	path := make(chan *ipnstate.PingResult, 1)
+	session := make(chan error, 1)
+	send := func() {
+		// A helper that restarted forgot this phone and drops its pings until it hears the hello again.
+		go func() { _, _ = f.client.Ping(ctx) }()
+		go func() {
+			if res, err := f.client.DiscoPing(ctx); err == nil {
+				select {
+				case path <- res:
+				default:
+				}
+			}
+		}()
+		go func() {
+			if err := f.client.SessionPing(ctx); err == nil || errors.Is(err, errNoSessionPing) {
+				select {
+				case session <- err:
+				default:
+				}
+			}
+		}()
+	}
+	start := time.Now()
+	send()
+	again := time.NewTicker(pingEvery)
+	defer again.Stop()
+	var renew <-chan time.Time
+	pathAnswered, sessionless := false, false
+	for {
+		select {
+		case res := <-path:
+			f.notePath(pathOf(f.token, res.Endpoint, res.LatencySeconds))
+			if sessionless {
+				f.noteRoundTrip(time.Since(start))
+				return nil
+			}
+			if !pathAnswered {
+				pathAnswered = true
+				// A session that only ran out needs one more round trip for its handshake; one that needs longer is lost.
+				rtt := time.Duration(res.LatencySeconds * float64(time.Second))
+				renew = time.After(rtt*5/4 + 100*time.Millisecond)
+			}
+		case err := <-session:
+			if err != nil {
+				// This library cannot ask the session, so the path's answer has to do.
+				sessionless = true
+				if pathAnswered {
+					return nil
+				}
+				continue
+			}
+			f.noteRoundTrip(time.Since(start))
+			return nil
+		case <-renew:
+			renew = nil
+			log.Printf("tailcat[%s]: the path answers, the session does not; starting a new one", f.id)
+			f.client.RenewSession()
+			send()
+		case <-again.C:
+			send()
+		case <-run.relink:
+			return errNetworkChanged
+		case <-ctx.Done():
+			return fmt.Errorf("%w (%v)", errTunnelDead, elapsed(start))
+		}
+	}
+}
+
+// NetworkChanged tells every tunnel that the phone moved to another network (online), or has none.
+//
+// CDXC:RemotePairing 2026-12-30 WHY:
+// On Android the tunnel library looks at the interfaces only every ten minutes and relies on the app to tell it of a change; nothing did, so after Wi-Fi to mobile data every tunnel sat on a dead relay connection until a request timed out. The sockets of the network before are gone for good, so the links are made again at once, without asking first whether they still answer. Without a network the relay connections stop: each would otherwise retry every few seconds.
+// SEE-ALSO: apps/mobile/app/modules/ghostex-native/android/src/main/java/expo/modules/ghostexnative/GhostexNetworkObserver.kt, apps/mobile/app/modules/ghostex-native/ios/GhostexNetworkObserver.swift
+func NetworkChanged(online bool) {
+	if online {
+		forgetSilentRelays()
+	}
+	tunnels := allForwards()
+	log.Printf("tailcat: network changed, online=%v (%d tunnels)", online, len(tunnels))
+	for _, f := range tunnels {
+		if !online {
+			f.client.SetOnline(false)
+			continue
+		}
+		f.client.NoteNetwork()
+		if !f.settled() {
+			// Its hello goes out again by itself; it only needs a relay connection on the new network.
+			f.client.Relink()
+			continue
+		}
+		go func() { _, _ = f.check(f.ctx, true, networkRepairs) }()
+	}
+}
+
+// AppResumed checks every tunnel after the app came back to the front, and repairs those the system cut off meanwhile.
+func AppResumed() {
+	for _, f := range allForwards() {
+		if f.settled() {
+			go func() { _, _ = f.check(f.ctx, false, 1) }()
+		}
+	}
+}
+
+// CheckTunnel checks the machine's tunnel in use, repairs it when it does not answer, and returns
+// {"alive":bool,"ms":N,"repaired":bool} as JSON, or the empty string when the machine has no tunnel.
+func CheckTunnel(id string, timeoutMs int) string {
+	mu.Lock()
+	f := current[id]
+	mu.Unlock()
+	if f == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(f.ctx, time.Duration(max(timeoutMs, 1))*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	run, err := f.check(ctx, false, 1)
+	answer := struct {
+		Alive    bool `json:"alive"`
+		Ms       int  `json:"ms"`
+		Repaired bool `json:"repaired"`
+	}{Alive: err == nil, Ms: int(time.Since(start).Milliseconds()), Repaired: run != nil && run.repaired}
+	encoded, err := json.Marshal(answer)
+	if err != nil {
+		return ""
+	}
+	return string(encoded)
+}
+
+func allForwards() []*forward {
+	mu.Lock()
+	defer mu.Unlock()
+	var all []*forward
+	for _, byAddress := range forwards {
+		for _, f := range byAddress {
+			all = append(all, f)
+		}
+	}
+	for _, leaving := range retired {
+		for f := range leaving {
+			all = append(all, f)
+		}
+	}
+	return all
+}
