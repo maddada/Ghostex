@@ -322,7 +322,7 @@ pub use crate::sidebar_ui::{
 };
 pub use crate::sidebar_view::copies_on_other_computers;
 pub use crate::sidebar_view::extension_panel;
-pub use crate::sidebar_view::MergedProjectRow;
+pub use crate::sidebar_view::{merged_projects_as_drawn, MergedProjectRow};
 pub use crate::sidebar_view::{
     armed_actions_by_session, close_project_group_is_active, close_project_successor_candidates,
     close_project_successor_group_order, finished_turn_waits_for_crew,
