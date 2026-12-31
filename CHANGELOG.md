@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A chat tells you when its folder can't be reached,** for example because its drive isn't connected. Ghostex names the folder, keeps your message and sends it once the folder is back.
+- **Calmer looks:** the shape behind an icon in the Spaces row is a square, and the choices of a question have no background until you point at them.
+- **Power User Flags** is now also the name of the fold in **Settings > Terminal**.
 - **Swipe between the pictures in What's New.** Two fingers sideways on the trackpad over a picture go to the next or previous one, one picture per swipe. A sideways mouse wheel works too, and up and down still scrolls the page.
 - **A coordinator no longer says Finished while its workers are still running.** It tells you once, when everything is done.
 - **Messages wait reliably while an agent is signed out.** Right after a restart, one could still go to a signed-out agent in a Native chat.
