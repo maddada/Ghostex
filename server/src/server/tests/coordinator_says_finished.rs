@@ -86,10 +86,11 @@ impl Shop {
         crate::coordinators::note_work_items_written();
     }
 
+    /// `attention` is a finished turn, `waits` one that stopped at an approval.
     fn activity(&self, session: &str, activity: &str) -> Value {
         let mut params = json!({
             "projectId": self.project, "sessionId": session, "agentName": "claude",
-            "activity": activity,
+            "activity": if activity == "waits" { "attention" } else { activity },
         });
         if activity == "attention" {
             params["attentionSource"] = json!("turnComplete");
@@ -242,6 +243,22 @@ async fn all_done_is_said_once() {
     // Work again, and again one word at its end.
     shop.activity(&shop.worker, "working");
     assert!(!shop.turn(REPORT));
+    shop.activity(&shop.worker, "attention");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+/// A worker that waits for the user's approval has not ended: reports say nothing, the user's own
+/// message is answered aloud, and all done comes once it really is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_waits_for_the_user_is_not_done() {
+    let shop = Shop::new();
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    shop.activity(&shop.worker, "waits");
+    assert!(!shop.turn(REPORT));
+    assert!(shop.turn(MINE));
+    shop.activity(&shop.worker, "working");
     shop.activity(&shop.worker, "attention");
     assert!(shop.turn(REPORT));
     assert!(!shop.turn(REPORT));

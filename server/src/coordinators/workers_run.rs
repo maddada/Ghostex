@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::idle_wait::IdleWaitReason;
-use super::live::{classify_thread_live, thread_live};
+use super::live::{classify_thread_live, thread_live, waits_for_users_approval};
 use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, SessionKey, ThreadRecord};
 use super::remote_threads::list_remote_threads_for;
@@ -71,6 +71,28 @@ fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> boo
         }
         _ => false,
     }
+}
+
+/// Whether a worker here waits for something only the user can grant. It has not ended, so all is
+/// not done; its own alert has told the user.
+pub(super) fn a_worker_waits_for_the_user(
+    repository: &DomainRepository<'_>,
+    key: &SessionKey,
+) -> bool {
+    list_threads_for(repository.connection(), &key.0, &key.1).is_ok_and(|threads| {
+        threads
+            .iter()
+            .filter(|thread| !thread.is_resolved() && thread.closed_with_coordinator_at.is_none())
+            .any(|thread| {
+                repository
+                    .get_session(&thread.project_id, &thread.session_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|session| {
+                        waits_for_users_approval(&session, ThreadProgress::of(thread))
+                    })
+            })
+    })
 }
 
 /// Whether a worker worked and its end has not reached the coordinator yet.
