@@ -376,6 +376,35 @@ pub(crate) fn modal_spinner(color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
+/// The checkbox of a project row: a neutral fill, never the accent, and never a near-black fill
+/// on glass (the go-back dialog's).
+pub(crate) fn modal_checkbox(p: &ModalPalette, checked: bool) -> AnyElement {
+    let fill = if p.light {
+        gpui::rgb(0x5c5c5c)
+    } else {
+        p.primary
+    };
+    let check = if p.light {
+        gpui::rgb(0xffffff)
+    } else {
+        p.primary_foreground
+    };
+    div()
+        .flex_shrink_0()
+        .size(px(16.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .border_1()
+        .border_color(hsla(if checked { fill } else { p.hairline }))
+        .when(checked, |this| {
+            this.bg(hsla(fill))
+                .child(modal_icon("modals/settings/check.svg", 13.0, check))
+        })
+        .into_any_element()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModalButtonTone {
     Neutral,

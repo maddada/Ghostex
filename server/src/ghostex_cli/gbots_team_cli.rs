@@ -22,8 +22,8 @@ pub(crate) const TEAM_HELP: &str =
                                                  levels, computers and keys never go in.
                                                  --notes adds each GBot's memory as starter notes
   ghostex gbots team import <file> [--dry-run] [--agent <id>] [--json]
-                                                 Show what a team file adds, then add it (asks
-                                                 for your approval). Names already taken get
+                                                 Show what a team file adds, then add it
+                                                 (yours alone). Names already taken get
                                                  \" 2\"; routines arrive paused; Undo it with
                                                  `ghostex gbots undo <change>`. --stdin reads it
   ghostex gbots preset list [--json]             Presets New GBot starts from

@@ -19,7 +19,7 @@ pub(in crate::acp) struct HostArgs {
     pub(in crate::acp) profile: AcpLaunchProfile,
 }
 
-pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
+pub(in crate::acp) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     let mut family = String::new();
     let mut cli_command = None;
     let mut resume_session_id = None;
@@ -162,6 +162,7 @@ pub(super) fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.custom_agent = Some(id.to_string());
                 }
             }
+            "--custom-agent-asks" => profile.custom_agent_asks = true,
             "--channel-secret-file" => {
                 i += 1;
                 channel_secret_file = args.get(i).cloned();

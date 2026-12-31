@@ -223,6 +223,9 @@ fn announce_stuck(
     project_id: &str,
     session_id: &str,
 ) {
+    if crate::autopilot::is_supervisor_project_id(project_id) {
+        return;
+    }
     let body = match owner {
         // A thread is stuck either working without output or idle although its background job
         // waits (coordinators/idle_wait.rs); either way its nudge came first.

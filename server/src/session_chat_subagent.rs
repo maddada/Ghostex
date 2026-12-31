@@ -33,7 +33,8 @@ struct ChildTranscript {
     agent_type: Option<String>,
 }
 
-fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<ChildTranscript> {
+/// The conversations Codex's agent `root_id` started, and theirs: id, transcript and source.
+fn codex_descendants(root: &Path, root_id: &str) -> anyhow::Result<Vec<(String, String, String)>> {
     let home = root
         .ancestors()
         .find(|path| path.file_name().is_some_and(|name| name == "sessions"))
@@ -58,9 +59,18 @@ fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<Chi
             row.get::<_, String>(2)?,
         ))
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The transcripts of every helper of the Codex conversation `root_id` in `root`, ended ones too.
+pub(crate) fn codex_helpers(root: &Path, root_id: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let all = codex_descendants(root, root_id)?;
+    Ok(all.into_iter().map(|(_, path, _)| path.into()).collect())
+}
+
+fn codex_child(root: &Path, root_id: &str, selector: &str) -> anyhow::Result<ChildTranscript> {
     let mut matches = Vec::new();
-    for row in rows {
-        let (id, path, source) = row?;
+    for (id, path, source) in codex_descendants(root, root_id)? {
         let source: Value = serde_json::from_str(&source)?;
         let spawn = source.pointer("/subagent/thread_spawn");
         let agent_path = spawn

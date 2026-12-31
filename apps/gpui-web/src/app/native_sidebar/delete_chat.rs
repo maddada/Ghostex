@@ -1,0 +1,1 @@
+../../../../desktop/src/app/native_sidebar/delete_chat.rs

@@ -2,7 +2,7 @@
 //! the command to paste), `apiOn` (`label?`), `apiNewKey` (`label?`) and `apiOff`, each with `bot`.
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
-//! Coordinator brief (M11), on the user's behalf: the GBot API is "off by default, per GBot; only the user can turn it on, mint a key or turn it off (an owner-presence approval like other security-relaxing changes, and a security-log entry each time). The key is shown once and stored hashed; New key replaces it." So `apiOn` and `apiNewKey` are refused to every agent (Chief of Staff included) and ask your approval from your own computer, phone or terminal (server/src/server/security_gates.rs); `apiOff` is yours too but never asks, because closing something never does (`SensitiveAction`). Each writes a security-log entry. The key is in the answer of `apiOn` and `apiNewKey` only.
+//! Coordinator brief (M11), on the user's behalf: the GBot API is "off by default, per GBot; only the user can turn it on, mint a key or turn it off (an owner-presence approval like other security-relaxing changes, and a security-log entry each time). The key is shown once and stored hashed; New key replaces it." So `apiOn` and `apiNewKey` are refused to every agent (Chief of Staff included) and to every other caller that isn't you; `apiOff` is yours too. The approval named here went away with plain approvals (2026-11-10), so `check_users_step` in ../endpoint.rs is what keeps these steps yours. Each writes a security-log entry. The key is in the answer of `apiOn` and `apiNewKey` only.
 
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -92,6 +92,13 @@ fn log(caller: &Principal, kind: &str, summary: String, bot: &Bot, params: &Map<
     );
 }
 
+pub(crate) const REFUSAL: &str = "Only the user turns a GBot's API on or off and makes its key, from GBot Settings > Bot API or a terminal outside Ghostex.";
+
+/// All of them but `api`, which only reads.
+pub(crate) fn is_users_step(op: &str) -> bool {
+    handles(op) && op != "api"
+}
+
 pub(crate) fn run(
     state: &AppState,
     db: &Connection,
@@ -109,13 +116,11 @@ pub(crate) fn run(
         return Ok(status(state, &bot, key.as_ref(), None));
     }
     if !is_user {
-        return Err(forbidden(
-            "Only the user turns a GBot's API on or off and makes its key, from GBot Settings > Bot API or their own terminal.",
-        ));
+        return Err(forbidden(REFUSAL));
     }
     if matches!(op, "apiOn" | "apiNewKey") && text(params, "keyNonce").is_none() {
         return Err(DomainStateError::bad_request(
-            "Send a one-time keyNonce with the call: the key is shown only to the call whose approval asked with it. Update Ghostex or the ghostex CLI.",
+            "Send a one-time keyNonce with the call: the key is shown only to the call that made it. Update Ghostex or the ghostex CLI.",
         ));
     }
     let label: String = text(params, "label")

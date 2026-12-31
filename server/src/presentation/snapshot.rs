@@ -1653,6 +1653,9 @@ pub fn presentation_capabilities(sidebar_v2_selected: bool) -> Value {
         Native announcement on older remote servers instead of offering a switch they cannot run.
         */
         "nativeModeSwitch": true,
+        // `/api/deleteSession` and `/api/undoDeleteSession` exist here (server/session_delete_http.rs).
+        // Clients offer no Delete for a chat on a computer without them: it would have no Undo.
+        "deleteSession": true,
     })
 }
 

@@ -21,6 +21,7 @@ use crate::sidebar_view::{
     LOCAL_MACHINE_ID,
 };
 
+use super::delete_chat::delete_offer;
 use super::group::MenuGroup;
 use super::host::MenuHost;
 use super::hover::HoverAction;
@@ -557,12 +558,10 @@ impl<'a> SidebarMenus<'a> {
         };
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        let mut menu = session::session_menu(&self.session_input(
-            &menu_group,
-            &session.row,
-            &below,
-            group_moves.as_ref(),
-        ));
+        let mut menu = session::session_menu(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &below, group_moves.as_ref())
+        });
         // A worktree session its parent project lists carries its worktree's Rename and Delete
         // Worktree, since the worktree has no header here (`sidebar_view/worktree_fold.rs`).
         if let Some(worktree) = &session.row.worktree {
@@ -582,12 +581,10 @@ impl<'a> SidebarMenus<'a> {
         let (group, session) = self.find_row(sidebar_session_id)?;
         let menu_group = self.row_menu_group(group, &session.row);
         let group_moves = self.group_moves(group, &session.row);
-        Some(session::session_menu_places(&self.session_input(
-            &menu_group,
-            &session.row,
-            &[],
-            group_moves.as_ref(),
-        )))
+        Some(session::session_menu_places(&session::SessionMenuInput {
+            delete: delete_offer(self.core, &session.row, &menu_group),
+            ..self.session_input(&menu_group, &session.row, &[], group_moves.as_ref())
+        }))
     }
 
     /// What the row's Copy ID copies (`[<session title>](<Global Ref>)`), which a session row
@@ -933,6 +930,7 @@ impl<'a> SidebarMenus<'a> {
             grok_accounts: self.host.grok_accounts(group.group_id),
             now_ms: self.now_ms,
             group_moves,
+            delete: None,
         }
     }
 

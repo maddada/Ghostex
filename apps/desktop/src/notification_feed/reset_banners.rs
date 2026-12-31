@@ -29,6 +29,9 @@ pub(crate) const STORAGE_BANNER_PREFIX: &str = "storage-low:";
 /// The prefix of a banner about a share link that can't come back: a click opens Settings > Share
 /// Links.
 pub(crate) const SHARE_LINKS_BANNER_PREFIX: &str = "share-links:";
+/// A feedback report that waited and is out (server/src/feedback/outbox.rs): a click opens Send Bug /
+/// Feedback, where its link is.
+pub(crate) const FEEDBACK_BANNER_PREFIX: &str = "feedback:";
 pub(crate) const RESET_EXPIRY_SYSTEM_NOTIFICATIONS_SETTINGS_KEY: &str =
     "resetExpirySystemNotifications";
 /// On the first feed this process reads, only warnings this recent are new enough to announce;
@@ -71,9 +74,13 @@ impl GhostexGpuiApp {
                 // way, for this computer's own links.
                 let share_links =
                     item.open_view.as_deref() == Some("shareLinks") && item.machine.is_local();
-                if share_links || item.open_view.as_deref() == Some("storage") {
+                let feedback =
+                    item.open_view.as_deref() == Some("feedback") && item.machine.is_local();
+                if share_links || feedback || item.open_view.as_deref() == Some("storage") {
                     let prefix = if share_links {
                         SHARE_LINKS_BANNER_PREFIX
+                    } else if feedback {
+                        FEEDBACK_BANNER_PREFIX
                     } else {
                         STORAGE_BANNER_PREFIX
                     };

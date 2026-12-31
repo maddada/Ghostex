@@ -310,7 +310,7 @@ impl Placing<'_> {
                 let on = day(&handled.at);
                 if !handled.answered && self.report.kind == "risk" && !handled.risk {
                     let lead = format!(
-                        "You dismissed \u{201c}{}\u{201d} on {on}. This time it is a risk.",
+                        "You discarded \u{201c}{}\u{201d} on {on}. This time it is a risk.",
                         handled.title
                     );
                     return self.own_card(&lead, None).map(Outcome::Added);
@@ -440,7 +440,7 @@ impl Placing<'_> {
             until: until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             dismissed: at.map_or_else(String::new, |at| {
                 format!(
-                    "You dismissed \u{201c}{dismissed}\u{201d} on {}, and this one is close to it.",
+                    "You discarded \u{201c}{dismissed}\u{201d} on {}, and this one is close to it.",
                     day(at)
                 )
             }),

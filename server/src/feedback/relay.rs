@@ -38,6 +38,76 @@ const FEEDBACK_RELAY_HEALTH_TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) const FEEDBACK_MAX_IMAGES: usize = 5;
 pub(super) const FEEDBACK_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
+/// Why a post did not go through, and whether the same post may go out again later (outbox.rs).
+pub(super) struct RelayFailure {
+    /// The sentence the user reads when nothing is kept for later.
+    pub(super) message: String,
+    pub(super) again: Again,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Again {
+    /// Trying again changes nothing: the relay or GitHub refused the text itself.
+    Never,
+    /// Nothing was posted; it can go out after this many seconds.
+    After(u64, Hold),
+    /// The answer got lost, so it may have been posted. Only a relay that knows submission ids may
+    /// get it again.
+    Unsure,
+}
+
+/// What a report waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Hold {
+    /// Ghostex takes no more reports today.
+    DayFull,
+    /// This network has sent its share today.
+    OwnDayFull,
+    /// Too soon after the last one.
+    Minute,
+    /// The service can't be reached, or it or GitHub has a problem.
+    Service,
+}
+
+const OFFLINE_RETRY_SECONDS: u64 = 5 * 60;
+const SERVICE_RETRY_SECONDS: u64 = 15 * 60;
+
+impl RelayFailure {
+    fn never(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            again: Again::Never,
+        }
+    }
+
+    fn transport(error: &ureq::Error) -> Self {
+        Self {
+            message: format!(
+                "Could not reach the feedback service. Check your internet connection and try again. ({error})"
+            ),
+            again: if crate::http_agent::never_connected(error) {
+                Again::After(OFFLINE_RETRY_SECONDS, Hold::Service)
+            } else {
+                Again::Unsure
+            },
+        }
+    }
+
+    pub(super) fn unreadable() -> Self {
+        Self {
+            message: String::from("The feedback service sent an unreadable answer."),
+            again: Again::Unsure,
+        }
+    }
+}
+
+impl From<String> for RelayFailure {
+    fn from(message: String) -> Self {
+        Self::never(message)
+    }
+}
+
 /// The issue the relay filed (or, for another report of a known crash, commented on).
 pub(super) struct FiledIssue {
     pub(super) number: u64,
@@ -136,7 +206,7 @@ impl FeedbackSubmission {
     }
 
     /// The relay request body.
-    fn payload(&self) -> Value {
+    pub(super) fn payload(&self) -> Value {
         let mut payload = json!({
             "title": self.title,
             "body": self.body,
@@ -182,37 +252,38 @@ impl FeedbackSubmission {
         json!({ "dryRun": true, "url": relay_feedback_url(), "payload": payload })
     }
 
-    /// Posts the issue and returns it.
-    pub(super) fn send(&self) -> Result<FiledIssue, String> {
-        if !self.attachments.is_empty() {
-            require_relay_feature(
-                "attachments",
-                "The feedback service can't take attached files yet. Send it without the files, or link them in the description.",
-            )?;
-        }
-        let answer = post_to_relay(&relay_feedback_url(), self.payload())?;
-        let number = answer["issueNumber"].as_u64();
-        let url = answer["issueUrl"]
-            .as_str()
-            .filter(|url| url.starts_with("https://"));
-        match (number, url) {
-            (Some(number), Some(url)) => Ok(FiledIssue {
-                number,
-                url: url.to_string(),
-                follow_up_token: answer["followUpToken"].as_str().map(str::to_string),
-            }),
-            _ => Err(String::from(
-                "The feedback service did not say which issue it created.",
-            )),
-        }
+    pub(super) fn title(&self) -> &str {
+        &self.title
     }
 }
 
-/// Posts `payload` to a relay route and returns its JSON answer, or the sentence the user reads
-/// when the relay refused it or could not be reached.
-pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> {
+/// Posts an issue's `payload` and returns the issue.
+pub(super) fn post_issue(payload: &Value) -> Result<FiledIssue, RelayFailure> {
+    if payload["attachments"].is_array() {
+        require_relay_feature(
+            "attachments",
+            "The feedback service can't take attached files yet. Send it without the files, or link them in the description.",
+        )?;
+    }
+    let answer = post_to_relay(&relay_feedback_url(), payload)?;
+    let number = answer["issueNumber"].as_u64();
+    let url = answer["issueUrl"]
+        .as_str()
+        .filter(|url| url.starts_with("https://"));
+    match (number, url) {
+        (Some(number), Some(url)) => Ok(FiledIssue {
+            number,
+            url: url.to_string(),
+            follow_up_token: answer["followUpToken"].as_str().map(str::to_string),
+        }),
+        _ => Err(RelayFailure::unreadable()),
+    }
+}
+
+/// Posts `payload` to a relay route and returns its JSON answer, or why it did not go through.
+pub(super) fn post_to_relay(url: &str, payload: &Value) -> Result<Value, RelayFailure> {
     if let Some(reason) = feedback_send_blocked_reason() {
-        return Err(reason);
+        return Err(reason.into());
     }
     let response = crate::http_agent::answering_agent()
         .post(url)
@@ -227,14 +298,51 @@ pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> 
             let retry_after = crate::http_agent::header(&response, "Retry-After")
                 .and_then(|value| value.trim().parse::<u64>().ok());
             let answer: Value = crate::http_agent::read_json(response).unwrap_or(Value::Null);
-            Err(relay_error_message(status, &answer["error"], retry_after))
+            let error = &answer["error"];
+            Err(RelayFailure {
+                message: relay_error_message(status, error, retry_after),
+                again: again_after_refusal(status, error, retry_after),
+            })
         }
-        Ok(response) => crate::http_agent::read_json(response)
-            .map_err(|_| String::from("The feedback service sent an unreadable answer.")),
-        Err(transport) => Err(format!(
-            "Could not reach the feedback service. Check your internet connection and try again. ({transport})"
-        )),
+        Ok(response) => {
+            crate::http_agent::read_json(response).map_err(|_| RelayFailure::unreadable())
+        }
+        Err(transport) => Err(RelayFailure::transport(&transport)),
     }
+}
+
+/// Whether a refused post may go out later. The relay's own trouble (500, or an answer that isn't
+/// the relay's) says nothing about whether the issue was filed before it broke.
+fn again_after_refusal(status: u16, error: &Value, retry_after: Option<u64>) -> Again {
+    let seconds = error["retryAfterSeconds"].as_u64().or(retry_after);
+    match (status, error["code"].as_str().unwrap_or_default()) {
+        (429, _) | (_, "rate_limited") => {
+            let hold = match error["limit"].as_str() {
+                Some("daily_global") => Hold::DayFull,
+                Some("daily_ip") => Hold::OwnDayFull,
+                _ => Hold::Minute,
+            };
+            Again::After(seconds.unwrap_or(60).max(1), hold)
+        }
+        (_, "not_configured") => Again::After(SERVICE_RETRY_SECONDS, Hold::Service),
+        (_, "github_error") => match error["githubStatus"].as_u64() {
+            Some(status) if status == 429 || github_is_rate_limiting(error) => {
+                Again::After(SERVICE_RETRY_SECONDS, Hold::Service)
+            }
+            Some(status) if status < 500 => Again::Never,
+            _ => Again::Unsure,
+        },
+        (500.., _) => Again::Unsure,
+        _ => Again::Never,
+    }
+}
+
+fn github_is_rate_limiting(error: &Value) -> bool {
+    let said = error["githubMessage"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    said.contains("rate limit") || said.contains("abuse")
 }
 
 /// CDXC:Feedback 2026-12-11 WHY:
@@ -242,32 +350,36 @@ pub(super) fn post_to_relay(url: &str, payload: Value) -> Result<Value, String> 
 /// files (it ignores unknown fields) or answer 404 for a follow-up, so gxserver asks the relay's
 /// health check which `features` it has before sending either, and says so in plain words when it
 /// lacks one. Older Ghostex versions never send them, so they keep working with any relay.
-pub(super) fn require_relay_feature(feature: &str, missing: &str) -> Result<(), String> {
+pub(super) fn require_relay_feature(feature: &str, missing: &str) -> Result<(), RelayFailure> {
+    if relay_has_feature(feature)? {
+        Ok(())
+    } else {
+        Err(RelayFailure::never(missing))
+    }
+}
+
+/// Asks the relay's health check. It posts nothing, so a failure here is never unsure.
+pub(super) fn relay_has_feature(feature: &str) -> Result<bool, RelayFailure> {
     if let Some(reason) = feedback_send_blocked_reason() {
-        return Err(reason);
+        return Err(reason.into());
     }
     let url = format!("{}/v1/health", relay_base_url());
-    let answer: Value = crate::http_agent::answering_agent()
+    let certain = |failure: RelayFailure| RelayFailure {
+        again: Again::After(OFFLINE_RETRY_SECONDS, Hold::Service),
+        ..failure
+    };
+    let response = crate::http_agent::answering_agent()
         .get(&url)
         .config()
         .timeout_global(Some(FEEDBACK_RELAY_HEALTH_TIMEOUT))
         .build()
         .call()
-        .map_err(|transport| {
-            format!("Could not reach the feedback service. Check your internet connection and try again. ({transport})")
-        })
-        .and_then(|response| {
-            crate::http_agent::read_json(response)
-                .map_err(|_| String::from("The feedback service sent an unreadable answer."))
-        })?;
-    let has = answer["features"]
+        .map_err(|error| certain(RelayFailure::transport(&error)))?;
+    let answer: Value =
+        crate::http_agent::read_json(response).map_err(|_| certain(RelayFailure::unreadable()))?;
+    Ok(answer["features"]
         .as_array()
-        .is_some_and(|features| features.iter().any(|item| item.as_str() == Some(feature)));
-    if has {
-        Ok(())
-    } else {
-        Err(missing.to_string())
-    }
+        .is_some_and(|features| features.iter().any(|item| item.as_str() == Some(feature))))
 }
 
 /// CDXC:CrashReports 2026-11-17 WHY:

@@ -78,25 +78,7 @@ impl GhostexGpuiApp {
                 }
             }
             "deletePreviousSession" => {
-                if let Some(history_id) = command
-                    .get("historyId")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-                {
-                    let remote_sources = self.connected_gpui_remote_previous_session_sources();
-                    let background = cx.background_executor().clone();
-                    cx.spawn(async move |_this, _cx| {
-                        background
-                            .spawn(async move {
-                                gpui_delete_previous_session_from_history_id(
-                                    &history_id,
-                                    &remote_sources,
-                                );
-                            })
-                            .await;
-                    })
-                    .detach();
-                }
+                self.delete_closed_chat(&serde_json::json!(command), cx);
             }
             "searchPreviousSessionsByText" => {
                 /*

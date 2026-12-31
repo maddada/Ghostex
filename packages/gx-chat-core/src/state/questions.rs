@@ -283,6 +283,9 @@ pub struct AsyncQuestionsState {
     pub load_started: bool,
     /// The send or skip in flight.
     pub submit: Option<AsyncSubmit>,
+    /// The question keys the user typed an answer to in this view, or whose answer was refused
+    /// here (`crate::questions::past_questions::give_back`).
+    pub answering_here: Vec<String>,
 }
 
 impl Default for AsyncQuestionsState {
@@ -302,6 +305,7 @@ impl Default for AsyncQuestionsState {
             pending_reads: 0,
             load_started: false,
             submit: None,
+            answering_here: Vec::new(),
         }
     }
 }

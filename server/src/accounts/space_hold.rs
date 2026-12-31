@@ -137,12 +137,12 @@ fn move_to(
     if !drafts::needs_fresh_launch(&session) {
         if account.provider == Provider::Claude {
             let home = launch::home()?;
-            super::conversation_link::bring_claude_conversation(&home, &session, account).map_err(
-                |error| DomainStateError {
+            let own = super::apart::own_files(&registry)?;
+            super::conversation_link::bring_claude_conversation(&home, &own, &session, account)
+                .map_err(|error| DomainStateError {
                     code: launch::ACCOUNT_UNAVAILABLE,
                     message: error.message,
-                },
-            )?;
+                })?;
         }
         return wake_account::move_conversation(repository, session, account, command);
     }

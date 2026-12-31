@@ -244,10 +244,13 @@ fn only_the_users_own_devices_may_press_it() {
             role,
         }));
     }
-    assert!(!may(Principal::Peer {
-        server_id: "other".into(),
-        name: "Other".into()
-    }));
+    for user_acted in [None, Some(false), Some(true)] {
+        assert!(!may(Principal::Peer {
+            server_id: "other".into(),
+            name: "Other".into(),
+            user_acted,
+        }));
+    }
     assert!(!may(Principal::Guest {
         share_id: "share".into()
     }));
@@ -406,6 +409,17 @@ fn only_chats_the_computer_names_follow_it() {
         json!({ "p": "ask-risky" }),
     );
     assert!(!follows(auto, &project(), &own));
+}
+
+/// Its project may name a level of its own, so a chat whose project can't be read is left alone.
+#[tokio::test]
+async fn a_chat_without_a_readable_project_follows_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = crate::paths::get_gxserver_paths(Some(temp.path().to_path_buf()));
+    let state = crate::server::tests::helpers::test_app_state(paths);
+    let auto = chat("claude", json!({ "acpApprovalLevel": "auto" }));
+    assert!(super::why::follows_computer(&auto, None, &risky()));
+    assert!(!super::everywhere::follows(&state, &auto));
 }
 
 #[test]

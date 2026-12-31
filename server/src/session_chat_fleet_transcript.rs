@@ -17,7 +17,7 @@ use crate::session_chat::{
 };
 use crate::session_chat_tail::{find_last_complete_line_end, TailLineAccumulator};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ChildTurn {
     pub working: bool,
     pub timestamp: i64,

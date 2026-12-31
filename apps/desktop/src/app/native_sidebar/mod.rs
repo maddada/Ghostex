@@ -19,6 +19,7 @@ mod collections;
 pub(crate) mod commit_lines;
 pub(crate) mod computer_mark;
 mod decorations;
+mod delete_chat;
 pub(crate) mod device_checks;
 pub(crate) mod disclosure;
 pub(crate) mod drag;

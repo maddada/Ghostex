@@ -80,7 +80,7 @@ impl InboxPage {
             key if key.is_empty() => format!("{word} it and go on"),
             key => format!("{word} it and go on ({key})"),
         };
-        // Letters as large as the five beside it.
+        // Letters as large as the four beside it.
         let roomy = self.run_seat_sizes().roomy;
         let button = RunButton::new(word)
             .look(Look::Primary)

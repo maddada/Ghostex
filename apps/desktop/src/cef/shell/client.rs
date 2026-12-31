@@ -574,12 +574,17 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut extra_info = extra_info;
             super::super::offscreen_slot_bridge::slot_browser_created(browser.as_deref_mut(), extra_info.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_created(
+                browser.as_deref_mut(),
+                extra_info.as_deref_mut(),
+            );
             crate::cef::page_sound_bridge::sound_browser_created(browser, extra_info);
         }
 
         fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
             let mut browser = browser;
             super::super::offscreen_slot_bridge::slot_browser_destroyed(browser.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_browser_destroyed(browser.as_deref_mut());
             crate::cef::page_sound_bridge::sound_browser_destroyed(browser);
         }
 
@@ -592,6 +597,10 @@ wrap_render_process_handler! {
             let mut browser = browser;
             let mut context = context;
             super::super::offscreen_slot_bridge::slot_context_created(browser.as_deref_mut(), frame, context.as_deref_mut());
+            crate::cef::extension_sandbox_bridge::sandbox_context_created(
+                browser.as_deref_mut(),
+                context.as_deref_mut(),
+            );
             crate::cef::page_sound_bridge::sound_context_created(browser, context);
         }
 

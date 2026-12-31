@@ -66,6 +66,10 @@ pub struct OffscreenView {
     unpainted: Mutex<Option<(i32, i32)>>,
     /// The page was made to hand over GPU frames (`accelerated_paint`).
     gpu_frames: AtomicBool,
+    /// The page has a transparent background (`background_color == 0`), so translucent pixels need
+    /// straight-alpha unpremultiplication on Linux/Windows CPU frames (macOS GPU `surface_bgra_fragment`
+    /// already divides by alpha).
+    transparent: AtomicBool,
 }
 
 /// The window and the monitor it is on, in screen DIPs, for `screen_info` and `root_screen_rect`.
@@ -136,7 +140,15 @@ impl OffscreenView {
             display: Mutex::new(None),
             unpainted: Mutex::new(None),
             gpu_frames: AtomicBool::new(false),
+            transparent: AtomicBool::new(false),
         })
+    }
+
+    /// Marks this windowless page as transparent (`background_color == 0`). Must be called before
+    /// `windowless_window_info`.
+    pub fn set_transparent(&self, transparent: bool) {
+        self.transparent.store(transparent, Ordering::Release);
+        self.frames.set_unpremultiply_cpu(transparent);
     }
 
     fn display(&self) -> Option<HostDisplay> {
@@ -360,6 +372,16 @@ impl OffscreenView {
 
     /// Whether the page is made with shared textures (`gpu_frames/` installed its hook).
     fn accelerated_paint(&self) -> bool {
+        // CDXC:Extensions 2026-12-30 WHY:
+        // On Linux (wgpu) and Windows (D3D11), GPU frames are painted via GPUI's straight-alpha
+        // polychrome sprite shaders, which double-multiply premultiplied translucent pixels from
+        // Chromium. Keep transparent pages on CPU dirty-rect paints there so `FrameSlot`
+        // unpremultiplies them in place without modifying the zed fork; macOS's Metal
+        // `surface_bgra_fragment` already divides by `color.a`.
+        if cfg!(not(target_os = "macos")) && self.transparent.load(Ordering::Acquire) {
+            self.gpu_frames.store(false, Ordering::Release);
+            return false;
+        }
         // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
         // GPU frame failed, so later pages take CPU frames.
         let gpu = !super::super::creating_with_cpu_frames()

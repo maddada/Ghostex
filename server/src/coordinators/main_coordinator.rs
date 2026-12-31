@@ -86,13 +86,15 @@ fn pick_time(after: Option<&str>) -> String {
 }
 
 /// A coordinator that can carry the label: its session is still there and not closed, and it is
-/// neither Chief of Staff nor a GBot's chat.
+/// neither Chief of Staff nor a GBot's chat, nor one the user deleted, which no list shows.
 fn can_be_main(
     record: &CoordinatorRecord,
     repository: &DomainRepository<'_>,
     chief: Option<&SessionKey>,
 ) -> bool {
-    if chief == Some(&record.key()) {
+    if chief == Some(&record.key())
+        || crate::session_delete::is_deleted(&record.project_id, &record.session_id)
+    {
         return false;
     }
     let Ok(Some(session)) = repository.get_shared_session(&record.project_id, &record.session_id)

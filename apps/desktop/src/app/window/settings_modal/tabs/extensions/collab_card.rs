@@ -291,7 +291,7 @@ impl ExtensionsTab {
             GridCardSpec {
                 badge: None,
                 id: SharedString::from("official-collab"),
-                icon: tabler_tile(p, "modals/settings/users.svg", false),
+                icon: tabler_tile(p, ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH, false),
                 control: Some(super::sections::with_open(open, control)),
                 leading: None,
                 title: "Collab".into(),

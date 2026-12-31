@@ -69,6 +69,11 @@ open_string_enum! {
         /// Let an agent do one step Autopilot held, once (server/src/autopilot/held.rs). gxserver
         /// makes the request itself, and lets the step through the moment it is approved.
         AutopilotHeldStep => "autopilotHeldStep",
+        // Apps outside Ghostex
+        /// Hand one message of a connected app to a chat that acts without asking
+        /// (server/src/outside_apps/send.rs). gxserver makes the request and sends the message
+        /// itself once it is approved.
+        OutsideAppMessage => "outsideAppMessage",
         // GBots
         /// Turn GBots on.
         GbotsEnable => "gbotsEnable",
@@ -267,6 +272,11 @@ pub const STILL_ASKS: &[(SensitiveAction, AsksWhen)] = &[
     User, on the daily limit of those boxes: "Make it 20 by default and allow agent to show me a ping to change it if needed if i accept it raises". A terminal gets the card too: an agent types there as well.
     */
     (SensitiveAction::RaiseCloudLimit, AsksWhen::AgentAsks),
+    /*
+    CDXC:OutsideApps 2026-12-30 DECISION:
+    User, on the Live page about letting other apps in: "address": tunnel and own, "who": everyone, with the page's rule that a message to a chat that skips permissions waits for their yes. This line adds to the 2026-11-10 list of what still asks.
+    */
+    (SensitiveAction::OutsideAppMessage, AsksWhen::Always),
 ];
 
 /// When `action` asks for an Approve ([`STILL_ASKS`]); `None` when it never asks.
@@ -504,6 +514,7 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
         SensitiveAction::PairingApproveDevice => "Ask again from the other computer.",
         SensitiveAction::CollabApproveGuestMessage => "The guest can send it again.",
         SensitiveAction::MeshChange => "Ask again from the phone.",
+        SensitiveAction::OutsideAppMessage => "The app can send it again.",
         _ => "The agent can ask again.",
     };
     format!("This request expired. {again}")
@@ -636,7 +647,10 @@ impl SensitiveAction {
     pub fn is_made_on_approval(&self) -> bool {
         matches!(
             self,
-            Self::RaiseCloudLimit | Self::UseCloudBoxes | Self::AutopilotHeldStep
+            Self::RaiseCloudLimit
+                | Self::UseCloudBoxes
+                | Self::AutopilotHeldStep
+                | Self::OutsideAppMessage
         )
     }
 }

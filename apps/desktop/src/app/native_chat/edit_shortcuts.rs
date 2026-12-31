@@ -428,6 +428,7 @@ impl NativeChatView {
             .or_else(|| {
                 self.search_input
                     .iter()
+                    .chain(self.inbox_search_input())
                     .chain(self.files_links_input.iter())
                     .chain(self.boost_filter.iter())
                     .chain(self.sign_in_code.field.iter().map(|(_, input, _)| input))
@@ -724,6 +725,7 @@ impl NativeChatView {
             .chain(self.form_inputs.values().map(|entry| &entry.input))
             .map(|input| input.focus_handle(cx))
             .chain(self.search_input.iter().map(|input| input.focus_handle(cx)))
+            .chain(self.inbox_search_input().map(|input| input.focus_handle(cx)))
             .chain(
                 self.files_links_input
                     .iter()

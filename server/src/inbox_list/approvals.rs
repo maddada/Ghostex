@@ -60,7 +60,7 @@ fn row(state: &AppState, ask: &OwnerAsk, home: &Home) -> Value {
         "unread": true,
         "urgent": true,
         // Its agent went on without the step, so no "An agent waits for this" beside it.
-        "nobodyWaits": held,
+        "nobodyWaits": held || request.action == SensitiveAction::OutsideAppMessage,
         "detail": request.detail,
         "ownerAnswers": owner_asks::answers(request),
         "approvalRequest": request,

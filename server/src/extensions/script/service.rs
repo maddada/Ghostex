@@ -20,7 +20,7 @@ use crate::extensions::{
 use crate::server::AppState;
 
 /// How often a dev folder is checked for saved changes.
-const DEV_POLL: Duration = Duration::from_millis(800);
+pub(in crate::extensions) const DEV_POLL: Duration = Duration::from_millis(800);
 /// The most files a dev folder's change check looks at.
 const DEV_FILES_MAX: usize = 5_000;
 
@@ -466,7 +466,7 @@ pub(crate) fn insert_chat_extensions_presentation_payload(snapshot: &mut Value, 
 // ---- ghostex extensions dev ----
 
 /// A cheap fingerprint of a folder's files (names, sizes, change times).
-fn folder_fingerprint(folder: &Path) -> u64 {
+pub(in crate::extensions) fn folder_fingerprint(folder: &Path) -> u64 {
     let mut hasher = DefaultHasher::new();
     let mut stack = vec![folder.to_path_buf()];
     let mut files = 0;
@@ -502,14 +502,18 @@ fn folder_fingerprint(folder: &Path) -> u64 {
 
 /// `ghostex extensions dev <folder>`: runs a script extension's folder in place (marked Dev),
 /// reloading it when a file changes and keeping the last good version when the new one fails.
+/// A sidebar extension's folder goes into its installed copy instead (sidebar_dev.rs).
 pub(crate) fn run_dev_folder(state: &AppState, folder: &str) -> ExtensionResult<Value> {
     let folder = std::fs::canonicalize(folder).map_err(|error| {
         ExtensionError::bad_request(format!("Could not open {folder}: {error}"))
     })?;
     let manifest = read_manifest(&folder, None)?;
+    if manifest.kind == Some(ExtensionKind::Sidebar) {
+        return crate::extensions::sidebar_dev::run(state, &manifest, folder);
+    }
     if manifest.kind != Some(ExtensionKind::Script) {
         return Err(ExtensionError::bad_request(
-            "Only script extensions (\"kind\": \"script\") run in place. Install other kinds with `ghostex extensions install-local`.",
+            "Only script and sidebar extensions reload from their folder. Install other kinds with `ghostex extensions install-local`.",
         ));
     }
     let id = manifest.name.clone();
@@ -548,6 +552,9 @@ pub(crate) fn run_dev_folder(state: &AppState, folder: &str) -> ExtensionResult<
 
 /// Stops running a dev folder; an installed copy of the same extension starts again.
 pub(crate) fn stop_dev_folder(state: &AppState, id: &str) -> ExtensionResult<Value> {
+    if state.extension_registry.set_dev_sidebar(id, None).is_some() {
+        return Ok(json!({ "id": id, "stopped": true }));
+    }
     if !host(state).unregister_dev(id) {
         return Err(ExtensionError::not_found(format!(
             "{id} isn't running from a folder."

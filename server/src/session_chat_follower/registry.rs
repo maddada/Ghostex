@@ -1010,6 +1010,47 @@ pub(crate) fn subscribe_session_chat_follower(
     }
 }
 
+/// Has the open views of a chat that nothing follows (a sleeping one) read it again. No-op while
+/// a follower runs: its own frames say what changed.
+///
+/// CDXC:SessionChat 2026-12-31 WHY:
+/// A sleeping chat has no follower task and state frames go out only while one runs, so a chat
+/// open in the app never showed the card that its account had been removed until the app was
+/// restarted. A frame of a new generation is one no client can fold, so each reads the chat anew
+/// and gets the card, the queue and everything else a sleeping chat has.
+pub(crate) fn reread_unfollowed_session_chat(state: &AppState, project_id: &str, session_id: &str) {
+    let Ok(followers) = state.session_chat_followers.lock() else {
+        return;
+    };
+    let Some(entry) = followers.get(&session_observer_key(project_id, session_id)) else {
+        return;
+    };
+    if !entry.wanted() || entry.task.as_ref().is_some_and(|task| !task.is_finished()) {
+        return;
+    }
+    let epoch = entry.stream.begin_generation();
+    entry.stream.emit_sequenced(
+        |seq| {
+            crate::session_chat::build_session_chat_prompt_state_frame(
+                project_id,
+                session_id,
+                epoch,
+                seq,
+                crate::session_chat::SessionChatStatus::Ready,
+                None,
+                None,
+                GXSERVER_PROTOCOL_VERSION,
+                state.metadata.server_id.as_str(),
+                false,
+                None,
+                crate::session_chat::SessionChatScreenState::default(),
+                None,
+            )
+        },
+        |frame| state.event_hub.broadcast(frame),
+    );
+}
+
 pub(crate) fn unsubscribe_session_chat_follower(
     state: &AppState,
     project_id: &str,

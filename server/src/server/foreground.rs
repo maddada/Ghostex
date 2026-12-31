@@ -387,6 +387,10 @@ pub async fn run_gxserver_foreground(
             paths.root_dir.clone(),
             local_port,
         )),
+        outside_apps: Arc::new(crate::outside_apps::Service::new(
+            &paths.auth_dir,
+            paths.root_dir.clone(),
+        )),
         shutdown_tx: shutdown_tx.clone(),
         stale_activity_timers: Arc::new(Mutex::new(HashMap::new())),
         tailcat_runtime: TailcatRuntime::with_logger(logger.clone()),
@@ -399,6 +403,8 @@ pub async fn run_gxserver_foreground(
         let repository = DomainRepository::new(&db, &metadata.server_id);
         super::left_workers_refresh::remember_places(&state, &repository);
     }
+    // Before any request: a chat deleted just before the server stopped shows in no list.
+    super::session_delete_http::resume(&state);
     crate::audit::install_notifier(state.clone());
     // Canvas boards become drawings before the Community Canvas extension is removed
     // (extensions/canvas_migration.rs). Off the startup path: it may read many boards.
@@ -704,6 +710,8 @@ pub async fn run_gxserver_foreground(
     crate::acp::leave_terminal::start_leave_terminal_runtime(state.clone());
     // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
     crate::accounts::queued_switch::resume_waiting(&state);
+    // Chats whose saved account was removed from Ghostex (accounts/removed_account.rs).
+    crate::accounts::removed_account::restore(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     coordinator_runtime::start_coordinator_runtime(state.clone());
@@ -722,6 +730,7 @@ pub async fn run_gxserver_foreground(
     crate::collab_shim::sidecar::start_supervisor(state.clone());
     crate::tray::start_supervisor(state.clone());
     crate::sharing::ShareManager::start_runtime(state.clone(), shutdown_tx.subscribe());
+    crate::outside_apps::Service::start(state.clone());
     coordinator_remote_runtime::start_coordinator_remote_runtime(state.clone());
     tokio::spawn(peer_http::start_peer_listener(state.clone()));
     crate::extensions::ext_api::watch_extension_stops(state.clone());
@@ -783,7 +792,7 @@ pub async fn run_gxserver_foreground(
     startup_gate.step("checking the session daemons");
     // Read the live zmx session names once and share them across the unowned-daemon cleanup and
     // restart-resume scan instead of spawning `zmx list --short` twice before the gate opens.
-    let live_zmx_sessions: Option<std::collections::HashSet<String>> = {
+    let mut live_zmx_sessions: Option<std::collections::HashSet<String>> = {
         #[cfg(unix)]
         let empty_socket_dir =
             crate::zmx::zmx_present_session_sockets().is_some_and(|sockets| sockets.is_empty());
@@ -795,9 +804,17 @@ pub async fn run_gxserver_foreground(
             crate::zmx::read_zmx_existing_session_names().ok()
         }
     };
+    let mut cycled_wire_sessions = std::collections::HashSet::new();
     if let Ok(db) = open_gxserver_database(&paths) {
         let repository = DomainRepository::new(&db, metadata.server_id.as_str());
-        cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        let (cycled_keys, cycled_zmx_names) =
+            cycle_wire_incompatible_zmx_session_daemons(&repository, &logger, &metadata.server_id);
+        cycled_wire_sessions = cycled_keys;
+        if let Some(ref mut live) = live_zmx_sessions {
+            for name in &cycled_zmx_names {
+                live.remove(name);
+            }
+        }
         crate::zmx::end_unowned_zmx_session_daemons_with_live(
             &repository,
             &logger,
@@ -813,6 +830,16 @@ pub async fn run_gxserver_foreground(
             &metadata.server_id,
             live_zmx_sessions.as_ref(),
         );
+    // Settle any sessions left `"working"` whose daemon died before this server started (or was
+    // just cycled for a wire-generation change) so they show "Agent was interrupted" instead of
+    // staying stuck on "Thinking...". Runs after `find_sessions_to_resume_after_restart_with_live`
+    // so computer-startup still sees their pre-settlement `providerState` and `was_working` flags.
+    super::session_state_sync::settle_interrupted_dead_sessions_at_startup(
+        &paths,
+        &metadata.server_id,
+        live_zmx_sessions.as_ref(),
+        &cycled_wire_sessions,
+    );
     // Daemons of isolated gxservers whose state folder was deleted; their own server can never end
     // them (zmx/stranded_daemons.rs). Foreign daemons cannot be attached here, so run off-thread
     // instead of blocking `startup_gate.open()` on a full `ps` + env scan.
@@ -859,6 +886,7 @@ pub async fn run_gxserver_foreground(
     // Projects whose folder went missing, came back or changed cause: republished with their mark's
     // words (project_folder_problem.rs).
     crate::project_folder_problem::start_project_folder_watch(state.clone());
+    crate::feedback::start_feedback_outbox(state.clone());
     crate::voice_agent::recover_voice_agent_memory(&state);
     let agent_metadata_title_sync_task = spawn_agent_metadata_title_sync_task(&state);
     let session_lifecycle_sweep_task = spawn_session_lifecycle_sweep_task(&state);

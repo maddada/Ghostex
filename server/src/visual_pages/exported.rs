@@ -104,7 +104,7 @@ fn export(
         false,
         EXPORTED_PAGE_CONTENT_SECURITY_POLICY,
     );
-    let html = String::from_utf8(html).unwrap_or_default();
+    let html = super::saves::without_media_names(String::from_utf8(html).unwrap_or_default());
     // `<` never appears raw inside the script, so the title cannot close it.
     let marker = json!({"page": id, "title": title})
         .to_string()

@@ -94,6 +94,7 @@ mod stale_report;
 mod stall;
 pub(crate) mod standing_rules;
 mod state;
+pub(crate) mod stays_here;
 mod step_lines;
 mod stop_guard;
 mod stopped_by_restart;

@@ -984,6 +984,10 @@ fn send_remote_rpc_within(
         .header(
             crate::constants::GXSERVER_PROTOCOL_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
+        )
+        .header(
+            crate::connected_computers::user_acted::HEADER,
+            crate::connected_computers::user_acted::header_value(false),
         );
     if as_user {
         request = request.header(
@@ -1019,9 +1023,17 @@ fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<Rem
     let Ok(threads) = list_remote_threads(&db) else {
         return BTreeMap::new();
     };
+    // A worker that follows its coordinator here was stopped for that: nothing it finished. What it
+    // said before comes with it (coordinator_move/crew.rs).
+    let following = crate::coordinator_move::followers_on_their_way(&db);
     let mut by_computer: BTreeMap<String, Vec<RemoteThreadRecord>> = BTreeMap::new();
     for thread in threads {
-        if thread.resolved_at.is_some() {
+        let its = (
+            thread.server_id.clone(),
+            thread.project_id.clone(),
+            thread.session_id.clone(),
+        );
+        if thread.resolved_at.is_some() || following.contains(&its) {
             continue;
         }
         if !super::coordinator_runtime::coordinator_is_open(state, &thread.coordinator_key()) {

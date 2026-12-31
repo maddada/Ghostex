@@ -73,6 +73,10 @@ pub struct ExtensionBridgeSurfaceSpec {
     pub origin: String,
     pub path_prefix: String,
     pub bridge_enabled: bool,
+    /// When `Some`, pins navigation to `matches_url` and limits all network subrequests to
+    /// `matches_url`, `<origin>/api/ext/v1/`, `data:`, `blob:`, and these approved `https://`
+    /// origins (Q1862 locked box for sidebar extensions).
+    pub sandbox_allowed_hosts: Option<Vec<String>>,
 }
 
 impl ExtensionBridgeSurfaceSpec {
@@ -94,7 +98,17 @@ impl ExtensionBridgeSurfaceSpec {
             origin,
             path_prefix,
             bridge_enabled: true,
+            sandbox_allowed_hosts: None,
         })
+    }
+
+    pub fn with_sandbox_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        let clean = hosts
+            .into_iter()
+            .filter_map(|host| strict_https_origin(&host))
+            .collect();
+        self.sandbox_allowed_hosts = Some(clean);
+        self
     }
 
     pub fn new_remote(id: String, origin: String) -> Result<Self, String> {
@@ -110,27 +124,143 @@ impl ExtensionBridgeSurfaceSpec {
             // the pinned origin belongs to this surface.
             path_prefix: "/".to_string(),
             bridge_enabled: false,
+            sandbox_allowed_hosts: None,
         })
     }
 
-    pub fn matches_url(&self, url: &str) -> bool {
-        let Some(base) = url.split(['?', '#']).next() else {
-            return false;
+    /// Whether a subresource/fetch/WebSocket request to `url` is permitted under this surface's
+    /// locked box (`sandbox_allowed_hosts`). Non-sandboxed surfaces return `true`.
+    pub fn allows_subrequest_url(&self, url: &str) -> bool {
+        let Some(allowed_hosts) = self.sandbox_allowed_hosts.as_ref() else {
+            return true;
         };
-        // Scheme and host are case-insensitive, and CEF hands back frame URLs
-        // with both lowercased regardless of how the manifest spelled them.
-        let Some((candidate_origin, path)) = base.split_at_checked(self.origin.len()) else {
-            return false;
-        };
-        if !candidate_origin.eq_ignore_ascii_case(&self.origin) {
+        if self.matches_url(url) {
+            return true;
+        }
+        let lower = url.to_ascii_lowercase();
+        if lower.starts_with("data:") {
+            return true;
+        }
+        // Only blob URLs minted by this surface's own origin (`blob:<origin>/<uuid>`).
+        if let Some(blob_inner) = strip_ascii_prefix_ignore_case(url, "blob:") {
+            if let (Ok(expected), Ok(inner)) =
+                (url::Url::parse(&self.origin), url::Url::parse(blob_inner))
+                && same_parsed_origin(&expected, &inner)
+            {
+                return true;
+            }
             return false;
         }
-        let path = if path.is_empty() { "/" } else { path };
+        if has_forbidden_path_encoding(url) {
+            return false;
+        }
+        let Ok(parsed) = url::Url::parse(url) else {
+            return false;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return false;
+        }
+        // Only the scoped `/api/ext/v1/` API and the extension's own files.
+        if let Ok(expected) = url::Url::parse(&self.origin)
+            && same_parsed_origin(&expected, &parsed)
+            && parsed.path().starts_with("/api/ext/v1/")
+        {
+            return true;
+        }
+        let Some(origin) = normalized_https_or_wss_origin(&parsed) else {
+            return false;
+        };
+        allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(&origin))
+    }
+
+    pub fn matches_url(&self, url: &str) -> bool {
+        if has_forbidden_path_encoding(url) {
+            return false;
+        }
+        let (Ok(expected), Ok(parsed)) = (url::Url::parse(&self.origin), url::Url::parse(url))
+        else {
+            return false;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return false;
+        }
+        if !same_parsed_origin(&expected, &parsed) {
+            return false;
+        }
+        let path = parsed.path();
         path.starts_with(&self.path_prefix)
             && (self.path_prefix.ends_with('/')
                 || path.len() == self.path_prefix.len()
                 || path.as_bytes().get(self.path_prefix.len()) == Some(&b'/'))
     }
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+fn has_forbidden_path_encoding(url: &str) -> bool {
+    let base = url.split(['?', '#']).next().unwrap_or(url);
+    if base.contains(['\\', '\0']) {
+        return true;
+    }
+    let lower = base.to_ascii_lowercase();
+    if lower.contains("%2e")
+        || lower.contains("%5c")
+        || lower.contains("%2f")
+        || lower.contains("%00")
+    {
+        return true;
+    }
+    // Check path segments of the raw URL (before `url::Url` normalizes `..` away).
+    if let Some((_, after_scheme)) = base.split_once("://")
+        && let Some((_, path)) = after_scheme.split_once('/')
+        && path.split('/').any(|segment| segment == "..")
+    {
+        return true;
+    }
+    false
+}
+
+fn same_parsed_origin(expected: &url::Url, candidate: &url::Url) -> bool {
+    expected.scheme().eq_ignore_ascii_case(candidate.scheme())
+        && expected.host_str().is_some()
+        && expected
+            .host_str()
+            .zip(candidate.host_str())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && expected.port_or_known_default() == candidate.port_or_known_default()
+}
+
+/// Strictly validates a canonical `https://<host>[:<port>]` origin for `sandbox_allowed_hosts`:
+/// no wildcards, no userinfo, no path/query/fragment, valid host and port.
+fn strict_https_origin(origin: &str) -> Option<String> {
+    if origin.contains(['*', '\\', ' ', '\t', '\n', '\r', ';', '"', '\'']) {
+        return None;
+    }
+    let parsed = url::Url::parse(origin).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !matches!(parsed.path(), "" | "/")
+    {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if host.is_empty() || host.contains('*') {
+        return None;
+    }
+    let canonical = match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    };
+    (canonical.eq_ignore_ascii_case(origin)).then_some(canonical)
 }
 
 fn validated_extension_bridge_id(id: String) -> Result<String, String> {
@@ -159,6 +289,17 @@ fn is_remote_https_origin(origin: &str) -> bool {
         && !authority.contains(['/', '?', '#', '@', '\\', ' ', '\t', '\n', '\r', '"', '\''])
 }
 
+fn normalized_https_or_wss_origin(parsed: &url::Url) -> Option<String> {
+    if !matches!(parsed.scheme(), "https" | "wss") {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    Some(match parsed.port() {
+        Some(port) => format!("https://{host}:{port}"),
+        None => format!("https://{host}"),
+    })
+}
+
 pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
 (() => {
   if (window.ghostex && window.ghostex.__bridgeVersion === 1) return;
@@ -175,6 +316,19 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
       reject(Object.assign(new Error('Ghostex rejected the extension call'), { code: 'operationFailed' }));
     }
   });
+  // A page asks for what the user hasn't allowed: one word for it, whether the extension API or
+  // the app refuses.
+  const act = (method, params) => call(method, params).catch((error) => {
+    if (error?.code === 'permissionDenied') error.code = 'forbidden';
+    throw error;
+  });
+  // A full-height sidebar page wears the sidebar's colours and text size (extensions/page_look.rs).
+  const applyLook = (look) => {
+    const root = document.documentElement;
+    if (!look || !root) return;
+    root.dataset.theme = look.theme;
+    for (const [name, value] of Object.entries(look.values)) root.style.setProperty(`--ghostex-${name}`, value);
+  };
   Object.defineProperty(window, '__ghostexExtensionBridgeReceive', {
     configurable: false,
     enumerable: false,
@@ -182,6 +336,14 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
       const message = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (message?.event === 'contextChanged') {
         for (const listener of contextListeners) listener(message.value);
+        return;
+      }
+      if (message?.event === 'lookChanged') {
+        applyLook(message.value);
+        return;
+      }
+      if (message?.event === 'sidebarPing') {
+        call('sidebar.pong', { id: message.id }).catch(() => {});
         return;
       }
       const request = pending.get(message?.requestId);
@@ -228,6 +390,25 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     },
     projects: () => ext('GET', 'projects').then((answer) => answer.projects),
     sessions: (project) => ext('GET', 'sessions', { query: project ? { project } : {} }).then((answer) => answer.sessions),
+    spaces: async () => {
+      const [answer, ctx] = await Promise.all([ext('GET', 'spaces'), call('context').catch(() => null)]);
+      return {
+        enabled: answer.enabled,
+        activeSpaceId: answer.activeSpaceId ?? ctx?.activeSpaceId ?? null,
+        spaces: answer.spaces,
+      };
+    },
+    inbox: () => ext('GET', 'inbox').then(({ count, projects }) => ({ count, projects })),
+    usage: () => ext('GET', 'usage').then((answer) => answer.meters),
+    openSession: (session) => act('sessions.open', { session }),
+    openProject: (project) => act('projects.open', { project }),
+    openSpace: (spaceId) => act('spaces.open', { spaceId }),
+    openInbox: () => act('ui.openInbox'),
+    startSession: (options = {}) => act('agents.start', options),
+    pinSession: (session, pinned) => ext('POST', 'sessions/pin', { body: { session, pinned: Boolean(pinned) } }),
+    renameSession: (session, title) => ext('POST', 'sessions/rename', { body: { session, title } }),
+    parkSession: (session, parked) => ext('POST', 'sessions/park', { body: { session, parked: Boolean(parked) } }),
+    ready: () => call('sidebar.ready'),
     on: (name, callback) => listen(name, callback),
   };
   /*
@@ -273,7 +454,16 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
   };
   // `on(name)`: sessions, projects, panel (it changed, or a checklist was edited) and action (a
   // tap on one of its `extension` actions).
-  const EVENT_NAMES = { sessionsChanged: 'sessions', projectsChanged: 'projects', panelChanged: 'panel', checklistEdited: 'panel', panelAction: 'action' };
+  const EVENT_NAMES = {
+    sessionsChanged: 'sessions',
+    projectsChanged: 'projects',
+    spacesChanged: 'spaces',
+    inboxChanged: 'inbox',
+    usageChanged: 'usage',
+    panelChanged: 'panel',
+    checklistEdited: 'panel',
+    panelAction: 'action',
+  };
   const listeners = new Map();
   let streaming = false;
   const stream = async () => {
@@ -323,6 +513,8 @@ pub(crate) const EXTENSION_BRIDGE_RUNTIME_SHIM: &str = r#"
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
     call('ui.escape').catch(() => {});
   });
+  const search = new URLSearchParams(location.search);
+  if (search.get('surface') === 'sidebar' && !search.has('block')) call('page.look').then(applyLook).catch(() => {});
   // The bridge arrives when the page has loaded, after its own scripts ran: a page that needs it
   // at start waits for this event when `window.ghostex` is not there yet.
   window.dispatchEvent(new Event('ghostexready'));
@@ -379,4 +571,63 @@ pub(crate) fn project_workarea_bridge_function_spec_for_process_message(
     PROJECT_WORKAREA_BRIDGE_FUNCTION_SPECS
         .iter()
         .find(|spec| spec.process_message_name == process_message_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_subrequest_allowlist_pins_own_files_scoped_api_and_approved_hosts() {
+        let surface = ExtensionBridgeSurfaceSpec::new(
+            "harbor".to_string(),
+            "http://127.0.0.1:58744".to_string(),
+            "/ext/harbor/".to_string(),
+        )
+        .unwrap()
+        .with_sandbox_allowed_hosts(vec![
+            "https://api.example.com".to_string(),
+            "https://*.wildcard.example.com".to_string(),
+            "https://bad.example.com/path".to_string(),
+            "https://user@bad.example.com".to_string(),
+        ]);
+
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/sidebar.html"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/app.js"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/sessions"));
+        assert!(surface.allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/events"));
+        assert!(surface.allows_subrequest_url("data:image/png;base64,AAAA"));
+        assert!(surface.allows_subrequest_url("blob:http://127.0.0.1:58744/abc"));
+        assert!(surface.allows_subrequest_url("https://api.example.com/v1/data"));
+        assert!(surface.allows_subrequest_url("wss://api.example.com/stream"));
+
+        // Refused: internal gxserver APIs, traversal, other extensions, foreign blob, userinfo,
+        // wildcards, unapproved sites, plain HTTP, file://.
+        assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/api/securityStatus"));
+        assert!(
+            !surface.allows_subrequest_url("http://127.0.0.1:58744/api/approveApprovalRequest")
+        );
+        assert!(
+            !surface.allows_subrequest_url(
+                "http://127.0.0.1:58744/ext/harbor/../../api/securityStatus"
+            )
+        );
+        assert!(
+            !surface
+                .allows_subrequest_url("http://127.0.0.1:58744/ext/harbor/%2e%2e/other/index.html")
+        );
+        assert!(
+            !surface
+                .allows_subrequest_url("http://127.0.0.1:58744/api/ext/v1/../../securityStatus")
+        );
+        assert!(!surface.allows_subrequest_url("http://127.0.0.1:58744/ext/other/index.html"));
+        assert!(!surface.allows_subrequest_url("blob:https://evil.example.com/abc"));
+        assert!(!surface.allows_subrequest_url("https://user@api.example.com/v1/data"));
+        assert!(!surface.allows_subrequest_url("https://sub.wildcard.example.com/steal"));
+        assert!(!surface.allows_subrequest_url("https://bad.example.com/path"));
+        assert!(!surface.allows_subrequest_url("https://evil.example.com/steal"));
+        assert!(!surface.allows_subrequest_url("https://api.example.com.evil.com/steal"));
+        assert!(!surface.allows_subrequest_url("http://api.example.com/v1/data"));
+        assert!(!surface.allows_subrequest_url("file:///etc/passwd"));
+    }
 }

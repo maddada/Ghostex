@@ -57,6 +57,12 @@ const PANE_ACTION_COMMAND_IDS: &[&str] = &[
 /// `(commandId, modal, searchText, title)`.
 const APP_MODAL_COMMANDS: &[(&str, &str, &str, &str)] = &[
     (
+        "connectApp",
+        "connectApp",
+        "Use Ghostex in Another App connect MCP Claude ChatGPT Grok Bot Poke Muse Instinct OpenClaw Hermes",
+        "Use Ghostex in Another App",
+    ),
+    (
         "previousSessions",
         "previousSessions",
         "Reopen a Session history restore previous sessions old sessions",
@@ -563,6 +569,8 @@ pub(crate) fn populations(data: &QuickAccessData) -> Populations {
             .filter(|(command_id, ..)| match *command_id {
                 "actions" => actions_on,
                 "openTargets" => open_in_on,
+                // A window of the desktop app only.
+                "connectApp" => data.app_lifecycle,
                 _ => true,
             })
             .map(
@@ -845,7 +853,7 @@ fn app_modal_icon(modal: &str) -> &'static str {
         "previousSessions" => "history",
         "agentsHub" | "configureAgents" => "settings-automation",
         "configureActions" => "list-details",
-        "openTargets" => "external-link",
+        "openTargets" | "connectApp" => "external-link",
         "addProject" => "folder-plus",
         _ => "keyboard",
     }

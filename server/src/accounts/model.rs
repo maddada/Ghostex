@@ -279,6 +279,10 @@ pub(crate) struct Registry {
     /// What a Grok chat does at its plan's limit when another Grok account has room (grok_limit.rs).
     #[serde(default, skip_serializing_if = "GrokAtLimit::is_default")]
     pub grok_at_limit: GrokAtLimit,
+    /// The ids of the accounts kept apart, removed ones included, which `accounts` no longer has.
+    /// Filled on every read and never saved here (apart.rs).
+    #[serde(skip)]
+    pub kept_apart: std::collections::BTreeSet<String>,
 }
 /// CDXC:AgentProviders 2026-12-30 DECISION:
 /// At its limit a Grok chat waits for the reset (`grok_limit::OFFERED`); anything more is the

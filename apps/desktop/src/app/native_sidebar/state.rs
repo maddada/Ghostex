@@ -29,6 +29,8 @@ pub(crate) struct NativeSidebarState {
     pub(crate) next_menu_request: u64,
     /// Where the sidebar menu button was last painted, so its menu can drop down from it.
     pub(crate) more_button_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the three dots of the extensions' sidebars were last painted, for their menu.
+    pub(crate) extension_dots_bounds: super::menus::MenuOwner,
     /// Chief's row (native_sidebar/chief.rs): where it was last painted, for its menus; whether
     /// the other computers' Chiefs are unfolded under it; and, per computer, the agents its Change
     /// Agent offers (chief_agents.rs).

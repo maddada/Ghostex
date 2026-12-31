@@ -10,6 +10,7 @@
 use ghostex_gx_protocol::coordinator_icon::COORDINATOR_ICON;
 use ghostex_gx_protocol::snooze::{SnoozeFor, CUSTOM_LABEL, SNOOZE_CHOICES};
 
+use crate::keys::SessionKey;
 use crate::sidebar_view::ordering::session_is_snoozed;
 use crate::sidebar_view::tags::{enabled_visible_tag_sections, tag_presentation, TagCatalog};
 use crate::sidebar_view::view::SessionRow;
@@ -70,6 +71,8 @@ pub struct SessionMenuInput<'a> {
     /// Where Move to Group can send the row. `None` for the per-publish build, which never offers
     /// it, and for a row outside a project and its user-made groups.
     pub group_moves: Option<&'a SessionGroupMoves>,
+    /// Whether the row offers Delete, and what it asks (delete_chat.rs). Only read for a whole menu.
+    pub delete: Option<super::delete_chat::DeleteOffer>,
 }
 
 /// The groups a session row can move between: its project's user-made groups and the project's
@@ -788,6 +791,28 @@ fn thread_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
     }
 }
 
+/// Whether a worker goes along when its coordinator moves to another computer with its workers. Only
+/// for one on its coordinator's computer: any other stays where it is.
+fn stay_here_rows(row: &SessionRow, stale: bool) -> Vec<MenuItem> {
+    let its_thread = !row.is_draft && !row.is_coordinator && !row.lead_linked && !row.is_subworker;
+    let machine = SessionKey::parse_sidebar_session_id(&row.sidebar_session_id)
+        .map(|session| session.machine);
+    let beside_it = row
+        .coordinator_parent
+        .as_ref()
+        .is_some_and(|parent| Some(&parent.machine) == machine.as_ref());
+    if stale || !its_thread || !beside_it || row.thread_state.as_deref() == Some("done") {
+        return Vec::new();
+    }
+    let id = row.sidebar_session_id.as_str();
+    let (stays, action) = match row.stays_on_this_computer {
+        true => (true, "movesAlong"),
+        false => (false, "staysHere"),
+    };
+    let command = MenuCommand::coordinator_session(id, action);
+    vec![layout_row("stayHere", stays, command)]
+}
+
 /// A row named and drawn as the one session menu names it (layout.rs); `alt` takes the reverse a
 /// toggle reads (Unpin, Wake, Reopen Thread).
 fn layout_row(id: &str, alt: bool, command: MenuCommand) -> MenuItem {
@@ -1155,6 +1180,7 @@ impl Places<'_, '_> {
                 input.has_other_computers,
             ),
             "markThreadDone" => thread_rows(row, group.is_stale),
+            "stayHere" if input.has_other_computers => stay_here_rows(row, group.is_stale),
             "copy" => vec![super::copy::copy_submenu(id, row, group)],
             "tagAs" if !input.settings.session_tags_enabled => favorite_rows(id, row, *caps),
             "tagAs" => self.action(HoverAction::Tag),
@@ -1235,6 +1261,18 @@ impl Places<'_, '_> {
             "close" if !self.in_strip(HoverAction::Close) => {
                 self.rows.close.clone().into_iter().collect()
             }
+            "delete" => input
+                .delete
+                .map(|offer| MenuItem {
+                    confirm_label: offer.question,
+                    ..layout_row(
+                        "delete",
+                        false,
+                        MenuCommand::command(message::delete_session(id)),
+                    )
+                })
+                .into_iter()
+                .collect(),
             // Popout is the desktop's own tile (gx_store/sidebar_menus.rs), Branches lives in the
             // chat's core, and the chat box's and the phone's own rows are theirs to fill.
             _ => Vec::new(),

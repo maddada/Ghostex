@@ -91,6 +91,11 @@ pub(crate) fn check_port_allowed(
             "Port {port} is a Ghostex internal service port and cannot be shared."
         ));
     }
+    if crate::outside_apps::is_door_port(port) {
+        return Err(format!(
+            "Port {port} lets connected apps into Ghostex and cannot be shared."
+        ));
+    }
     if active_proxy_ports.contains(&port) {
         return Err(format!(
             "Port {port} is an internal Ghostex share proxy and cannot be shared."

@@ -98,8 +98,13 @@ fn prepare_document(source: &str, base_dir: &Path, live: bool) -> Result<Prepare
     let with_images = inline_local_images(&numbered, base_dir)?;
     // What `inject_head` adds, so the videos are fitted to the finished page's limit.
     let head_room = current_block().len() + 256;
+    let named = if live {
+        super::saves::with_media_names(&with_images)
+    } else {
+        with_images
+    };
     let (with_media, media) = super::videos::embed_media(
-        &with_images,
+        &named,
         base_dir,
         VISUAL_PAGE_MAX_BYTES.saturating_sub(head_room),
         live,

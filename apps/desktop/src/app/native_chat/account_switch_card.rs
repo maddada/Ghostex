@@ -82,7 +82,11 @@ impl NativeChatView {
                 }))
             })),
             on_retry: Some(Box::new(|button, retry: Value| {
-                let command = json!({"type":"accounts","request":{"operation":"select","accountId":retry["accountId"]}});
+                let command = if retry["useOwnLogin"] == true {
+                    json!({"type":"accounts","request":{"operation":"select","useOwnLogin":true}})
+                } else {
+                    json!({"type":"accounts","request":{"operation":"select","accountId":retry["accountId"]}})
+                };
                 button.on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
             })),
             animate_sweep: Some(&animate_sweep),

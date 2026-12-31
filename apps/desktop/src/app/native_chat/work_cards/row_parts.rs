@@ -108,7 +108,7 @@ fn menu_action(action: &str, label: &str, row: &Value) -> Option<Value> {
         ),
         "dismissWhy" => (
             "titlebar/x.svg",
-            "Dismiss this and write why. The next agent that comes across the same thing reads it.",
+            "Discard this and write why. The next agent that comes across the same thing reads it.",
             write(&row["dismissWhy"]),
         ),
         "copyCommand" => (
