@@ -624,6 +624,14 @@ fn word_card(
             ("didntFinish", None)
         }
     };
+    // CDXC:AgentProviders 2027-01-01 DECISION: every sign-in says which account it is for (`which_account` in session_chat_account_sign_in.rs). This one is the computer's own login, which has no saved account to name and keeps whichever account the browser picks, so the card says that.
+    if matches!(state, "signedOut" | "waiting") {
+        if let Some(detail) = notice.detail.as_mut() {
+            detail.push_str(&format!(
+                " The account you pick is the one {label} uses on {computer}."
+            ));
+        }
+    }
     // `agentId`, `takesCode` and `signInId` are newer than the 11.2.1 phones, which read none of
     // them: the code box shows only where the chat core knows them (gx-chat-core
     // questions/sign_in.rs), and only for the sign-in `signInId` names.

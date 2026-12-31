@@ -472,10 +472,19 @@ impl AccountsTab {
                         "Open the sign-in page, sign in with Google, then paste the code its last page shows."
                     }
                 };
-                (
-                    "Waiting for the code\u{2026}".to_string(),
-                    detail.to_string(),
-                )
+                // Antigravity keeps whichever Google account is picked, so the one it had is named.
+                let detail = if email.is_empty() {
+                    detail.to_string()
+                } else {
+                    format!(
+                        "{detail} {}",
+                        ghostex_i18n::tr_args(
+                            "Pick {account} there: another Google account would replace it.",
+                            &[("account", &account_text(email, hide))],
+                        )
+                    )
+                };
+                ("Waiting for the code\u{2026}".to_string(), detail)
             };
             CodeBoxPhase::Waiting {
                 title: Some(title),

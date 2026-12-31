@@ -809,6 +809,9 @@ impl AccountsTab {
         let antigravity_flow = antigravity
             .then(|| self.render_antigravity_sign_in(p, &id, &email, hide, window, cx))
             .flatten();
+        if antigravity_flow.is_some() || signing_in {
+            blocks.push(self.account_line(p, &provider, Some(account), hide, cx));
+        }
         if let Some(flow) = antigravity_flow {
             blocks.push(flow);
         } else if signing_in {

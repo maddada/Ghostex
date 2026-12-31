@@ -533,6 +533,9 @@ impl AccountsTab {
             .and_then(|job| job["status"].as_str().map(str::to_string));
         let active = starting || job.as_ref().is_some_and(job_active);
         let mut children: Vec<AnyElement> = Vec::new();
+        if active || job.is_some() || !error.is_empty() {
+            children.push(self.account_line(p, provider, account.as_ref(), hide, cx));
+        }
         let output = job
             .as_ref()
             .and_then(|job| job["output"].as_str())
@@ -558,9 +561,21 @@ impl AccountsTab {
                             &[("label", &label), ("name", &name)],
                         )
                     } else if takes_address {
-                        "Sign in on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.".to_string()
+                        match &shown_email {
+                            Some(email) => ghostex_i18n::tr_args(
+                                "Sign in as {account} on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.",
+                                &[("account", &account_text(email, hide))],
+                            ),
+                            None => "Sign in on the page that opened. Its last page won't load: copy that page's address from the address bar and paste it below.".to_string(),
+                        }
                     } else if user_code.is_some() {
-                        "Enter the code below on the page that opened, then sign in. Ghostex finishes the rest.".to_string()
+                        match &shown_email {
+                            Some(email) => ghostex_i18n::tr_args(
+                                "Enter the code below on the page that opened, then sign in as {account}. Ghostex finishes the rest.",
+                                &[("account", &account_text(email, hide))],
+                            ),
+                            None => "Enter the code below on the page that opened, then sign in. Ghostex finishes the rest.".to_string(),
+                        }
                     } else {
                         match &shown_email {
                             Some(email) => ghostex_i18n::tr_args(
@@ -577,10 +592,16 @@ impl AccountsTab {
             } else if starting && job.is_none() {
                 (
                     "Opening your browser…".to_string(),
-                    ghostex_i18n::tr_args(
-                        "Ghostex is starting the {label} sign-in.",
-                        &[("label", &label)],
-                    ),
+                    match &shown_email {
+                        Some(email) => ghostex_i18n::tr_args(
+                            "Pick {account} there.",
+                            &[("account", &account_text(email, hide))],
+                        ),
+                        None => ghostex_i18n::tr_args(
+                            "Ghostex is starting the {label} sign-in.",
+                            &[("label", &label)],
+                        ),
+                    },
                 )
             } else if saving {
                 (
@@ -876,6 +897,62 @@ impl AccountsTab {
             .gap(px(10.0))
             .text_size(px(text_size))
             .children(children)
+            .into_any_element()
+    }
+
+    /// Which account the sign-in is for, over every step of it: "Claude account 3 · Work ·
+    /// work@example.com · on m7-arch", or "New Claude account · on m7-arch".
+    ///
+    /// CDXC:AgentProviders 2027-01-01 DECISION: User, of a sign-in that named only the computer: "Didn't even say which account I'm logging into". Every sign-in says from the first moment to the last which account it is for: agent, number, name, address and computer. Broadcast mode leaves the number.
+    /// SEE-ALSO: `which_account` in server/src/session_chat_account_sign_in.rs, and the phone's src/accounts/SignInWho.tsx.
+    pub(super) fn account_line(
+        &self,
+        p: &SettingsPalette,
+        provider: &str,
+        account: Option<&Account>,
+        hide: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let agent = provider_label(provider);
+        let mut parts: Vec<String> = Vec::new();
+        match account {
+            None => parts.push(ghostex_i18n::tr_args(
+                "New {label} account",
+                &[("label", &agent)],
+            )),
+            Some(account) => {
+                let selector = account.selector();
+                parts.push(if selector.is_empty() {
+                    agent.to_string()
+                } else {
+                    ghostex_i18n::tr_args(
+                        "{label} account {number}",
+                        &[("label", &agent), ("number", &selector)],
+                    )
+                });
+                if !crate::app::screenshot_mode::screenshot_mode_on() {
+                    for part in [account.name(), account.email()] {
+                        let part = account_text(&part, hide);
+                        if !part.is_empty() && !parts.contains(&part) {
+                            parts.push(part);
+                        }
+                    }
+                }
+            }
+        }
+        parts.push(ghostex_i18n::tr_args(
+            "on {computer}",
+            &[("computer", &self.helper_place(cx))],
+        ));
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(px(12.5))
+            .line_height(px(17.0))
+            .text_color(hsla(p.foreground))
+            .child(super::widgets::account_logo(p, provider, 14.0))
+            .child(div().flex_1().min_w_0().child(parts.join(" · ")))
             .into_any_element()
     }
 

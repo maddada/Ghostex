@@ -803,6 +803,7 @@ impl AccountsTab {
             ));
             buttons.push(self.check_again_button(p, &id, reading, cx));
         } else if signing_in {
+            body.push(self.account_line(p, provider, None, self.hide_emails(cx), cx));
             body.push(self.render_cli_login_waiting(p, provider, &state, window, cx));
         } else if account_id.is_some() && !started && (!has_cli || signed_in != Some(false)) {
             body.push(notice_box(
