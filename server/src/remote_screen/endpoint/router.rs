@@ -194,13 +194,13 @@ async fn dispatch_remote_screen_http(
         REMOTE_SCREEN_DISPLAYS_ENDPOINT => agent::handle_displays(state, caller, &params)
             .await
             .map(EndpointReply::Ok),
-        REMOTE_SCREEN_SCREENSHOT_ENDPOINT => agent::handle_screenshot(state, &params)
+        REMOTE_SCREEN_SCREENSHOT_ENDPOINT => agent::handle_screenshot(state, caller, &params)
             .await
             .map(EndpointReply::Ok),
         REMOTE_SCREEN_WAIT_ENDPOINT => agent::handle_wait(state, &params)
             .await
             .map(EndpointReply::Ok),
-        REMOTE_SCREEN_INPUT_ENDPOINT => agent::handle_input(state, params)
+        REMOTE_SCREEN_INPUT_ENDPOINT => agent::handle_input(state, caller, params)
             .await
             .map(EndpointReply::Ok),
         REMOTE_SCREEN_START_ENDPOINT => start::handle_start(state, caller, &params).await,
