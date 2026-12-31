@@ -1683,7 +1683,7 @@ async fn send_session_chat_message_to_agent(
         if wanted.as_ref().is_some_and(|wanted| !wanted()) {
             return Err(crate::accounts::continuation::not_ready_error());
         }
-        // CDXC:AgentProviders 2026-12-29 WHY:
+        // CDXC:AgentProviders 2026-12-31 WHY:
         // GitHub #3251: after a gxserver restart (or while option_cache holds a reading from before
         // the last turn failed), `session_chat_option_cache` can be empty/stale while the live
         // `acp-host` already holds `authError`. For a chat on the computer's own login (which has
@@ -1691,30 +1691,35 @@ async fn send_session_chat_message_to_agent(
         // its first tick and fired waiting rows into the expired agent, dropping them. Probe the
         // host's state before sending over ACP; if it reports `authError`, refresh option detection
         // now and hold the message instead of sending into a dead login.
+        // The card is the one this detection returns, not the one in the cache: a host that just
+        // reconnected gets its cached reading dropped (`reconcile_live_host_activity`), and a
+        // message went out when that happened between the two. A host that gives no answer may be
+        // signed out as well, so the message waits for the next try. An interrupt goes on: it
+        // belongs to a turn that runs.
         if crate::acp::channel::live(&target.project_id, &target.session_id, "state").is_some() {
             let owned = state.clone();
             let (pid, sid) = (target.project_id.clone(), target.session_id.clone());
             let agent = terminal_agent.clone();
-            let auth_blocked = tokio::task::spawn_blocking(move || {
-                let has_auth_error = crate::acp::channel::channel_state(&pid, &sid)
-                    .and_then(|st| {
-                        st.get("authError")
-                            .and_then(Value::as_str)
-                            .map(str::trim)
-                            .map(str::to_string)
-                    })
-                    .is_some_and(|err| !err.is_empty());
+            // `None` when the host or the detection gave no answer.
+            let signed_out = tokio::task::spawn_blocking(move || {
+                let host = crate::acp::channel::channel_state(&pid, &sid)?;
+                let has_auth_error = host
+                    .get("authError")
+                    .and_then(Value::as_str)
+                    .is_some_and(|err| !err.trim().is_empty());
                 if !has_auth_error {
-                    return false;
+                    return Some(false);
                 }
                 let detector = crate::session_chat_options::SessionChatOptionDetector::new(&owned);
-                detector.detect_blocking(&pid, &sid, agent.as_deref(), true);
-                crate::session_chat_options::cached_session_chat_terminal_notice(&owned, &pid, &sid)
-                    .is_some_and(|notice| notice.sign_in_error())
+                let detected = detector.detect_blocking(&pid, &sid, agent.as_deref(), true);
+                detected
+                    .captured
+                    .then(|| detected.notice.is_some_and(|notice| notice.sign_in_error()))
             })
             .await
-            .unwrap_or(false);
-            if auth_blocked {
+            .ok()
+            .flatten();
+            if signed_out == Some(true) {
                 state
                     .accounts
                     .recovery
@@ -1722,6 +1727,14 @@ async fn send_session_chat_message_to_agent(
                 return Err(DomainStateError {
                     code: crate::accounts::continuation::NOT_READY,
                     message: "Sign in to send this.".to_string(),
+                });
+            }
+            if signed_out.is_none() && !interrupt {
+                return Err(DomainStateError {
+                    code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
+                    message:
+                        "The agent is reconnecting. Your message will be retried automatically."
+                            .to_string(),
                 });
             }
         }
