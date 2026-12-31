@@ -124,7 +124,9 @@ pub(crate) fn update_agent_activity_endpoint_with_presence(
     let quiet_turn_end = !compaction_turn_end
         && !no_model_turn_end
         && crate::coordinators::quiet_turn_end(repository, &current, &mut update);
-    let quiet_answer = quiet_turn_end && crate::coordinators::answers_user(repository, &current);
+    let quiet_answer = quiet_turn_end
+        .then(|| crate::coordinators::answers_user(repository, &current))
+        .flatten();
     if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&current, &mut update, client_presence);
     }
@@ -334,7 +336,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     let mut activity_update: Option<ActivityUpdate> = None;
     let mut quiet_turn_end = false;
-    let mut quiet_answer = false;
+    let mut quiet_answer = None;
     let mut session_chat_prompt_changed = false;
     let mut session_chat_activity_changed = false;
     let normalized_event = read_text(params, "eventName")
@@ -468,8 +470,9 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
             quiet_turn_end = !compaction_turn_end
                 && !no_model_turn_end
                 && crate::coordinators::quiet_turn_end(repository, &session, &mut update);
-            quiet_answer =
-                quiet_turn_end && crate::coordinators::answers_user(repository, &session);
+            quiet_answer = quiet_turn_end
+                .then(|| crate::coordinators::answers_user(repository, &session))
+                .flatten();
             if !compaction_turn_end && !no_model_turn_end && !quiet_turn_end {
                 quiet_viewed_turn_end(&session, &mut update, client_presence);
             }
@@ -623,7 +626,7 @@ pub(crate) fn ingest_agent_hook_event_with_presence(
     }
     if quiet_turn_end {
         result.insert("quietTurnEnd".to_string(), Value::Bool(true));
-        result.insert("quietAnswer".to_string(), Value::Bool(quiet_answer));
+        result.insert("quietAnswer".to_string(), json!(quiet_answer));
     }
     if conversation_id_held {
         result.insert(CONVERSATION_ID_HELD_KEY.to_string(), Value::Bool(true));

@@ -66,8 +66,8 @@ pub(crate) fn observe_agent_activity_result(
     if result.get("quietTurnEnd").and_then(Value::as_bool) == Some(true) {
         if let Some(session) = result.get("session") {
             announce_quiet_thread_report(state, session);
-            if result.get("quietAnswer").and_then(Value::as_bool) == Some(true) {
-                list_quiet_answer(state, session);
+            if let Some(found) = result.get("quietAnswer").and_then(Value::as_str) {
+                list_quiet_answer(state, session, found == "words");
             }
         }
     }
@@ -457,14 +457,18 @@ fn announce_quiet_thread_report(state: &AppState, session: &Value) {
 
 /// A coordinator's answer to the user's own message while its workers run alerts nobody
 /// (CDXC:Notifications 2026-12-31 in coordinators/quiet_turn_end.rs): it is a row in the bell's
-/// list, written already read, so no dot, number, sound or push says it, on any client.
-fn list_quiet_answer(state: &AppState, session: &Value) {
+/// list, written already read, so no dot, number, sound or push says it, on any client. Without
+/// `readable` the transcript still ends at an older answer, which the row must not repeat.
+fn list_quiet_answer(state: &AppState, session: &Value, readable: bool) {
     let Ok(db) = open_gxserver_database_with_busy_timeout(&state.paths, OBSERVER_BUSY_TIMEOUT)
     else {
         return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let body = bounded_notification_body(&last_assistant_message_words(session).map_or_else(
+    let words = readable
+        .then(|| last_assistant_message_words(session))
+        .flatten();
+    let body = bounded_notification_body(&words.map_or_else(
         || "Ended a turn. Its answer is in the chat.".to_string(),
         |words| format!("Answered you: {words}"),
     ));

@@ -18,6 +18,7 @@ use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, SessionKey, ThreadRecord};
 use super::remote_threads::list_remote_threads_for;
 use super::state::{ThreadProgress, ThreadState};
+use super::work::{list_work_items, WorkThread};
 use crate::domain::DomainRepository;
 
 /// Whether any open thread of the coordinator, here or on another computer, runs.
@@ -73,24 +74,63 @@ fn thread_runs(thread: &ThreadRecord, session: Option<&Value>, now: &str) -> boo
     }
 }
 
-/// Whether a worker here waits for something only the user can grant. It has not ended, so all is
-/// not done; its own alert has told the user.
+/// Whether a worker waits for the user: for an approval, or for the answer to a question it put on
+/// the coordinator's board before it ended its turn, or one on another computer that waits. It has
+/// not ended, so all is not done; what it waits for has rung. A question the user put off counts as
+/// nothing until it is back.
 pub(super) fn a_worker_waits_for_the_user(
     repository: &DomainRepository<'_>,
     key: &SessionKey,
 ) -> bool {
-    list_threads_for(repository.connection(), &key.0, &key.1).is_ok_and(|threads| {
-        threads
+    let db = repository.connection();
+    let open: Vec<ThreadRecord> = list_threads_for(db, &key.0, &key.1)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|thread| !thread.is_resolved() && thread.closed_with_coordinator_at.is_none())
+        .collect();
+    let remote: Vec<_> = list_remote_threads_for(db, key)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|thread| thread.resolved_at.is_none())
+        .collect();
+    let approval = open.iter().any(|thread| {
+        repository
+            .get_session(&thread.project_id, &thread.session_id)
+            .ok()
+            .flatten()
+            .is_some_and(|session| waits_for_users_approval(&session, ThreadProgress::of(thread)))
+    });
+    let waiting = Some(ThreadState::Waiting.as_str());
+    if approval
+        || remote
             .iter()
-            .filter(|thread| !thread.is_resolved() && thread.closed_with_coordinator_at.is_none())
-            .any(|thread| {
-                repository
-                    .get_session(&thread.project_id, &thread.session_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|session| {
-                        waits_for_users_approval(&session, ThreadProgress::of(thread))
-                    })
+            .any(|thread| thread.last_state.as_deref() == waiting)
+    {
+        return true;
+    }
+    let is_open = |asker: &WorkThread| {
+        if asker.server_id.is_empty() {
+            open.iter().any(|thread| {
+                thread.project_id == asker.project_id && thread.session_id == asker.session_id
+            })
+        } else {
+            remote.iter().any(|thread| {
+                thread.server_id == asker.server_id
+                    && thread.project_id == asker.project_id
+                    && thread.session_id == asker.session_id
+            })
+        }
+    };
+    let now = chrono::Utc::now();
+    list_work_items(db, key).is_ok_and(|items| {
+        items
+            .iter()
+            .filter(|item| item.dropped_at.is_none())
+            .flat_map(|item| &item.asks)
+            .any(|ask| {
+                ask.is_open()
+                    && !ask.is_snoozed(now)
+                    && ask.from_thread.as_ref().is_some_and(is_open)
             })
     })
 }
@@ -113,7 +153,9 @@ fn all_done_key(key: &SessionKey) -> String {
 }
 
 /// Whether workers ran since the coordinator last said Finished, so the turn after the last one
-/// ends says so once. Kept in the database, so a restart does not lose it.
+/// ends says so once. Noted where a worker is first seen working (records.rs, remote_threads.rs) and
+/// where a coordinator's turn ends while one runs. Kept in the database, so a restart does not lose
+/// it.
 pub(super) fn all_done_is_owed(db: &Connection, key: &SessionKey) -> bool {
     read_metadata(db, &all_done_key(key)).is_ok_and(|owed| owed == json!(true))
 }

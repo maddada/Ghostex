@@ -708,7 +708,9 @@ pub(crate) fn ingest_terminal_title_event_with_home_and_presence(
         super::idle_compaction::quiet_compaction_turn_end(&session, &mut activity_update);
     let quiet_turn_end = !compaction_turn_end
         && crate::coordinators::quiet_turn_end(repository, &session, &mut activity_update);
-    let quiet_answer = quiet_turn_end && crate::coordinators::answers_user(repository, &session);
+    let quiet_answer = quiet_turn_end
+        .then(|| crate::coordinators::answers_user(repository, &session))
+        .flatten();
     if !compaction_turn_end && !quiet_turn_end {
         quiet_viewed_turn_end(&session, &mut activity_update, client_presence);
     }

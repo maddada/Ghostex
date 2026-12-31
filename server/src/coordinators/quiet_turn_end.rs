@@ -19,8 +19,8 @@
 //! come in, not on this." This rule stepped aside while the coordinator had an open question, so
 //! every turn after one said Finished until the user answered it. Now:
 //! - "All done" is said once, by the first turn end after the last worker is done
-//!   (`all_done_is_owed`); a worker that waits for the user's approval is not done. Later turns that Ghostex or another agent started (reports, timers) stay
-//!   quiet.
+//!   (`all_done_is_owed`). A worker that waits for the user is not done. Later turns that Ghostex
+//!   or another agent started (reports, timers) stay quiet.
 //! - An answer to the user's own message is never lost. With no worker running it finishes like any
 //!   chat's; while workers run it is listed in Notifications already read, without a dot, sound or
 //!   push (notification_feed/producer.rs). A turn that cannot be told is taken for the user's.
@@ -166,7 +166,7 @@ pub(crate) fn quiet_coordinator_turn_end(
     if workers_run(repository, &key) {
         owe_all_done(db, &key, true);
     } else if !ack {
-        let users = turn_is_users(session);
+        let users = turn_of(session) != TurnOf::Others;
         let owed = all_done_is_owed(db, &key);
         let one_waits = a_worker_waits_for_the_user(repository, &key);
         let says_finished = (users || (owed && !one_waits)) && !its_ask_rang(db, &key, session);
@@ -191,45 +191,66 @@ fn coordinator_key(repository: &DomainRepository<'_>, session: &Value) -> Option
         .then_some(key)
 }
 
-/// Whether the turn `session`, a coordinator, is ending answers the user (`quietAnswer` on the
-/// endpoint's result): its Notifications list keeps the answer although nothing alerts. `session` is
-/// the one stored before the turn end, which still knows when the turn began.
-pub(crate) fn answers_user(repository: &DomainRepository<'_>, session: &Value) -> bool {
-    coordinator_key(repository, session).is_some() && turn_is_users(session)
+/// Where the answer is, when the turn `session`, a coordinator, is ending answers the user
+/// (`quietAnswer` on the endpoint's result): `words` when the transcript holds it, `chat` when it
+/// could not be read yet. Its Notifications list keeps the answer although nothing alerts.
+/// `session` is the one stored before the turn end, which still knows when the turn began.
+pub(crate) fn answers_user(
+    repository: &DomainRepository<'_>,
+    session: &Value,
+) -> Option<&'static str> {
+    coordinator_key(repository, session)?;
+    match turn_of(session) {
+        TurnOf::User => Some("words"),
+        TurnOf::Unread => Some("chat"),
+        TurnOf::Others => None,
+    }
 }
 
 fn turn_started_ms(session: &Value) -> Option<i64> {
     crate::session_status::working_started_ms(session.pointer("/runtimeSettings/agentActivity"))
 }
 
-/// Whether the turn that ends is the user's: a message of theirs opened it, or reached the agent
-/// while it worked. Only a turn known to be a report's or a note's is not: without a transcript, with
-/// one that still ends at the turn before, or when the turn began before the rows read here, it is
-/// taken for the user's.
-fn turn_is_users(session: &Value) -> bool {
+/// Whose turn ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TurnOf {
+    /// A message of the user opened it, or reached the agent while it worked, or it began before the
+    /// rows read here.
+    User,
+    /// There is no transcript, or it still ends at the turn before: taken for the user's.
+    Unread,
+    /// Known to be a report's or a note's.
+    Others,
+}
+
+fn turn_of(session: &Value) -> TurnOf {
     use crate::notification_feed::body::{tail_messages_and_more_local, EARLIER_TURNS_SCAN_LIMIT};
     let since = turn_started_ms(session);
     let Some((rows, more_before)) = tail_messages_and_more_local(session, EARLIER_TURNS_SCAN_LIMIT)
     else {
-        return true;
+        return TurnOf::Unread;
     };
     let Some(newest) = rows.iter().rev().find(|row| !row.queued) else {
-        return true;
+        return TurnOf::Unread;
     };
     if since
         .zip(newest.timestamp)
         .is_some_and(|(since, written)| written < since)
     {
-        return true;
+        return TurnOf::Unread;
     }
-    crate::session_chat_joined_report::turn_before_ack(
+    let turn = crate::session_chat_joined_report::turn_before_ack(
         &rows,
         rows.len(),
         since,
         more_before,
         is_internal_coordinator_wake_text,
-    )
-    .users
+    );
+    if turn.users {
+        TurnOf::User
+    } else {
+        TurnOf::Others
+    }
 }
 
 /// How long after a turn's end another signal of the same end may still come.

@@ -130,6 +130,17 @@ impl Shop {
         self.turn_ends()
     }
 
+    /// The worker works and ends between two turns of the coordinator, as the supervisor keeps it.
+    fn worker_worked_unseen(&self) {
+        self.activity(&self.worker, "working");
+        let db = open_gxserver_database(&self.state.paths).expect("db");
+        crate::coordinators::set_thread_observed_working(&db, &self.project, &self.worker)
+            .expect("seen");
+        self.activity(&self.worker, "attention");
+        crate::coordinators::clear_thread_observed_working(&db, &self.project, &self.worker)
+            .expect("reported");
+    }
+
     fn turn_ends(&self) -> bool {
         let result = self.activity(&self.coordinator, "attention");
         let entered = result["enteredAttention"] == true;
@@ -158,9 +169,16 @@ impl Shop {
 
     fn item(&self, status: &str, waits: Value) {
         self.sql(
-            "INSERT INTO coordinator_work_items(coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, waitsJson, createdAt, updatedAt) \
-             VALUES (?1, ?2, 1, 'Billing', ?3, ?4, '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
-            rusqlite::params![self.project, self.coordinator, status, waits.to_string()],
+            "INSERT INTO coordinator_work_items(coordinatorProjectId, coordinatorSessionId, itemNumber, title, status, waitsJson, threadsJson, createdAt, updatedAt) \
+             VALUES (?1, ?2, 1, 'Billing', ?3, ?4, ?5, '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
+            rusqlite::params![
+                self.project,
+                self.coordinator,
+                status,
+                waits.to_string(),
+                json!([{ "serverId": "", "projectId": self.project, "sessionId": self.worker }])
+                    .to_string()
+            ],
         );
     }
 
@@ -187,14 +205,14 @@ impl Shop {
         self.setting(&self.coordinator, "agentSessionPath", json!(path));
     }
 
-    async fn ask(&self, request: &str) {
+    async fn ask(&self, asker: &str, request: &str) {
         let ask = route_http(
             self.state.clone(),
             rpc_request(
                 "/api/coordinatorWork",
                 &self.state.auth_token,
                 json!({ "params": {
-                    "projectId": self.project, "sessionId": self.coordinator, "op": "ask",
+                    "projectId": self.project, "sessionId": asker, "op": "ask",
                     "item": "W1", "text": "Which region launches first?", "answers": "EU*,US",
                     "detail": "Both regions are ready. The one you pick opens tomorrow morning.",
                     "holds": true,
@@ -260,6 +278,33 @@ async fn a_worker_that_waits_for_the_user_is_not_done() {
     assert!(shop.turn(MINE));
     shop.activity(&shop.worker, "working");
     shop.activity(&shop.worker, "attention");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
+}
+
+/// A worker asks on the board and ends its turn: the question is the one alert. The answer goes to the
+/// worker alone, so the coordinator ends no turn while it works again, and all done still comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_asked_is_not_done_until_its_answer_is_worked_off() {
+    let shop = Shop::new();
+    shop.item("moving", json!([]));
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    shop.ask(&shop.worker, "ask").await;
+    shop.activity(&shop.worker, "attention");
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+    assert!(!shop.turn(REPORT));
+    assert_eq!(rows(&shop, "needsInput").1, 1);
+    assert_eq!(rows(&shop, "finished"), (0, 0));
+    // The user writes to the coordinator meanwhile, which says Finished and takes the note with it.
+    crate::coordinators::note_work_items_written();
+    shop.sql(
+        "UPDATE coordinator_work_items SET asksJson = json_set(asksJson, '$[0].settledAt', '2099-01-01T00:00:00.000Z')",
+        [],
+    );
+    assert!(shop.turn(MINE));
+    assert!(!shop.turn(REPORT));
+    shop.worker_worked_unseen();
     assert!(shop.turn(REPORT));
     assert!(!shop.turn(REPORT));
 }
@@ -350,12 +395,21 @@ async fn a_thread_on_another_computer_counts() {
     );
     crate::coordinators::note_remote_threads_written();
     assert!(!shop.turn(MINE));
-    shop.sql(
-        "UPDATE coordinator_remote_threads SET lastState = 'finished'",
-        [],
-    );
-    crate::coordinators::note_remote_threads_written();
+    let sees = |working: bool, state: &str| {
+        let db = open_gxserver_database(&shop.state.paths).expect("db");
+        let key = ("S9zzz".to_string(), "P9".to_string(), "G9".to_string());
+        crate::coordinators::record_remote_thread_progress(&db, &key, working, state)
+            .expect("seen");
+    };
+    sees(true, "waiting");
+    assert!(!shop.turn(REPORT));
+    sees(false, "finished");
     assert!(shop.turn(REPORT));
+    // It works and ends between two turns.
+    sees(true, "working");
+    sees(false, "finished");
+    assert!(shop.turn(REPORT));
+    assert!(!shop.turn(REPORT));
 }
 
 /// Whose turn it was cannot be told: the message stands more than 400 rows back, the file still ends
@@ -405,8 +459,8 @@ async fn a_coordinators_own_ask_rings_exactly_once() {
             shop.activity(&shop.worker, "attention");
         }
         shop.activity(&shop.coordinator, "working");
-        shop.ask("ask").await;
-        shop.ask("asked-again").await;
+        shop.ask(&shop.coordinator, "ask").await;
+        shop.ask(&shop.coordinator, "asked-again").await;
         assert_eq!(rows(&shop, "needsInput"), (1, 1));
         shop.chat(opened_by, 0);
         assert!(!shop.turn_ends(), "{worker} {opened_by}");
