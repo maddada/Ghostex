@@ -13302,5 +13302,9 @@
   "Reports you sent earlier": "Daha önce gönderdiğiniz raporlar",
   "Thank you, it is saved": "Teşekkürler, kaydedildi",
   "Thanks, the report is saved": "Teşekkürler, rapor kaydedildi",
-  "Your feedback is saved": "Geri bildiriminiz kaydedildi"
+  "Your feedback is saved": "Geri bildiriminiz kaydedildi",
+  "Update {name}?": "{name} güncellensin mi?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "Orada 1 terminal veya ajan çalışıyor. Güncelleme onu sonlandırır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "Orada {count} terminal ve ajan çalışıyor. Güncelleme bunları sonlandırır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Orada çalışan terminaller ve ajanlar güncellemeyle sonlanır. Sohbetleriniz, projeleriniz ve ayarlarınız kalır."
 }

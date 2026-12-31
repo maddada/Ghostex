@@ -71,6 +71,7 @@ fn with_track<T>(f: impl FnOnce(&mut RemoteControlTrack) -> T) -> T {
 /// The updater answered a check (an update or none), so a requested check is over.
 pub(crate) fn note_update_check_finished() {
     with_track(|track| track.checking_since = None);
+    crate::app::updates::note_own_update_step_ended();
 }
 
 /// A remote install ended without restarting: say why to whoever asks next.
@@ -112,6 +113,9 @@ pub(crate) fn note_sparkle_unattended_failed(message: impl Into<String>) {
 /// The updater's download started or stopped; a remote install that saw it end is installing
 /// unless it is holding at ready for an automatic update's fresh away check.
 pub(crate) fn note_update_downloading(downloading: bool) {
+    if !downloading {
+        crate::app::updates::note_own_update_step_ended();
+    }
     if !downloading
         && REMOTE_INSTALL_REQUESTED.load(Ordering::Acquire)
         && !AUTO_INSTALL_HOLD.load(Ordering::Acquire)

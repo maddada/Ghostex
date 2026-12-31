@@ -13300,5 +13300,9 @@
   "Reports you sent earlier": "Laporan yang Anda kirim sebelumnya",
   "Thank you, it is saved": "Terima kasih, sudah disimpan",
   "Thanks, the report is saved": "Terima kasih, laporannya sudah disimpan",
-  "Your feedback is saved": "Masukan Anda sudah disimpan"
+  "Your feedback is saved": "Masukan Anda sudah disimpan",
+  "Update {name}?": "Perbarui {name}?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "1 terminal atau agen sedang berjalan di sana. Pembaruan menghentikannya. Chat, proyek, dan pengaturan Anda tetap ada.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "{count} terminal dan agen sedang berjalan di sana. Pembaruan menghentikan semuanya. Chat, proyek, dan pengaturan Anda tetap ada.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Terminal dan agen yang berjalan di sana berhenti saat pembaruan. Chat, proyek, dan pengaturan Anda tetap ada."
 }

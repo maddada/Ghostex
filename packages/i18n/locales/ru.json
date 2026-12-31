@@ -13304,5 +13304,9 @@
   "Reports you sent earlier": "Отчёты, отправленные ранее",
   "Thank you, it is saved": "Спасибо, всё сохранено",
   "Thanks, the report is saved": "Спасибо, отчёт сохранён",
-  "Your feedback is saved": "Ваш отзыв сохранён"
+  "Your feedback is saved": "Ваш отзыв сохранён",
+  "Update {name}?": "Обновить {name}?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "Там работает 1 терминал или агент. Обновление его завершит. Чаты, проекты и настройки сохранятся.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "Работающие там терминалы и агенты: {count}. Обновление их завершит. Чаты, проекты и настройки сохранятся.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Терминалы и агенты, работающие там, будут завершены при обновлении. Чаты, проекты и настройки сохранятся."
 }

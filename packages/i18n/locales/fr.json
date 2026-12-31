@@ -13301,5 +13301,9 @@
   "Reports you sent earlier": "Rapports que vous avez envoyés auparavant",
   "Thank you, it is saved": "Merci, c'est enregistré",
   "Thanks, the report is saved": "Merci, le rapport est enregistré",
-  "Your feedback is saved": "Vos commentaires sont enregistrés"
+  "Your feedback is saved": "Vos commentaires sont enregistrés",
+  "Update {name}?": "Mettre à jour {name} ?",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "1 terminal ou agent y est en cours d'exécution. La mise à jour l'arrête. Vos chats, projets et réglages sont conservés.",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "{count} terminaux et agents y sont en cours d'exécution. La mise à jour les arrête. Vos chats, projets et réglages sont conservés.",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "Les terminaux et agents qui y sont en cours d'exécution s'arrêtent avec la mise à jour. Vos chats, projets et réglages sont conservés."
 }

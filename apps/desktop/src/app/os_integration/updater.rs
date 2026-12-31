@@ -312,6 +312,7 @@ impl GhostexGpuiApp {
             return;
         }
         if !self.updater_started {
+            super::app_update_remote_control::note_update_check_finished();
             self.upsert_gpui_app_toast(
                 GpuiAppToast {
                     copy_text: None,
@@ -484,6 +485,8 @@ impl GhostexGpuiApp {
                         })
                 })
                 .await;
+            // Before the answer is looked at, so a check that failed has ended too.
+            super::app_update_remote_control::note_update_check_finished();
             let _ = this.update_in(cx, |this, window, cx| {
                 this.update_checking = false;
                 let interactive = ASKED_DURING_CHECK.swap(false, Ordering::AcqRel) || interactive;

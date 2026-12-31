@@ -13305,5 +13305,9 @@
   "Reports you sent earlier": "以前に送信したレポート",
   "Thank you, it is saved": "ありがとうございます。保存しました",
   "Thanks, the report is saved": "ありがとうございます。レポートを保存しました",
-  "Your feedback is saved": "フィードバックを保存しました"
+  "Your feedback is saved": "フィードバックを保存しました",
+  "Update {name}?": "{name} をアップデートしますか？",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "そのコンピューターでターミナルまたはエージェントが 1 つ実行中です。アップデートすると終了します。チャット、プロジェクト、設定は残ります。",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "そのコンピューターでターミナルとエージェントが {count} 個実行中です。アップデートするとすべて終了します。チャット、プロジェクト、設定は残ります。",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "そのコンピューターで実行中のターミナルとエージェントは、アップデートすると終了します。チャット、プロジェクト、設定は残ります。"
 }

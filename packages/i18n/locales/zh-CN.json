@@ -13307,5 +13307,9 @@
   "Reports you sent earlier": "你之前发送的报告",
   "Thank you, it is saved": "谢谢，已保存",
   "Thanks, the report is saved": "谢谢，报告已保存",
-  "Your feedback is saved": "你的反馈已保存"
+  "Your feedback is saved": "你的反馈已保存",
+  "Update {name}?": "更新 {name}？",
+  "1 terminal or agent is running there. The update ends it. Your chats, projects and settings stay.": "那台电脑上有 1 个终端或智能体正在运行。更新会结束它。您的聊天、项目和设置都会保留。",
+  "{count} terminals and agents are running there. The update ends them. Your chats, projects and settings stay.": "那台电脑上有 {count} 个终端和智能体正在运行。更新会结束它们。您的聊天、项目和设置都会保留。",
+  "Terminals and agents that are running there end with the update. Your chats, projects and settings stay.": "那台电脑上正在运行的终端和智能体会随更新结束。您的聊天、项目和设置都会保留。"
 }
