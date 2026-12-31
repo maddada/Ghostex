@@ -21,21 +21,14 @@
 use crate::availability;
 use crate::Platform;
 
-/// The section's title on every page but Terminal ([`fold_title`]).
+/// The section's title, on every page.
 pub const SECTION_TITLE: &str = "Power User Flags";
-/// The title of Terminal's fold and the small line under it.
+/// The small line under the title of Terminal's fold, whose rows are most of what shapes a terminal.
 ///
-/// CDXC:Settings 2026-12-27 DECISION in general/terminal.rs (`terminal`): the terminal's look is one fold for everyone, so on that page the section is named after what is in it.
-pub const TERMINAL_FOLD_TITLE: &str = "Customize the terminal";
+/// CDXC:Settings 2027-01-01 DECISION:
+/// User: "let's call it power user flags here too". Supersedes the fold's own title on this page,
+/// "Customize the terminal" (2026-12-27); the line under it stays.
 pub const TERMINAL_FOLD_NOTE: &str = "Colors, background, scrolling, copy and paste";
-
-/// The title of page `page`'s fold.
-pub fn fold_title(page: &str) -> &'static str {
-    match page {
-        "terminal" => TERMINAL_FOLD_TITLE,
-        _ => SECTION_TITLE,
-    }
-}
 
 /// The small line under page `page`'s fold title, for a page whose fold has one.
 pub fn fold_note(page: &str) -> Option<&'static str> {
