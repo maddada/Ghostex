@@ -16,10 +16,12 @@ mod ends_sessions;
 mod first_shapes;
 mod items;
 mod notification;
+mod own_question;
 mod password;
 mod remote;
 
 pub(crate) use ends_sessions::app_update_ends_sessions;
+pub(crate) use own_question::note_own_update_step_ended;
 pub(crate) use password::is_password_update;
 pub(crate) use remote::THIS_COMPUTER;
 
@@ -224,6 +226,12 @@ impl GhostexGpuiApp {
             .map(|mut item| {
                 if !item["computer"].is_string() {
                     item["computer"] = json!(THIS_COMPUTER);
+                }
+                if item["id"] == "app"
+                    && app_update_ends_sessions()
+                    && let Some(question) = own_question::own_update_question()
+                {
+                    item["question"] = json!(question.wire());
                 }
                 without_dismissed_failure(item, &dismissed)
             })
@@ -750,6 +758,7 @@ impl GhostexGpuiApp {
     ) -> Vec<String> {
         if app_update_ends_sessions() && ids.iter().any(|id| id == "app") {
             ids.retain(|id| id != "app");
+            self.own_update_runs(cx);
             self.open_app_update_window(cx);
         }
         ids

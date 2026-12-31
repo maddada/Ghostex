@@ -96,6 +96,7 @@ impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-30 WHY:
     /// Installing over an extension ends its server, and the next one has another address. The app only read the extensions again when something else in the window changed, so an open page of the extension stayed on the dead address until then, or for good when its server was running again by that time. A read that is under way may be from before the change, so another follows it.
     pub(crate) fn extensions_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        crate::app::native_sidebar::extension_panel::forget_extension_icons();
         self.extensions_refresh_again = self.extensions_refresh_in_flight;
         self.refresh_extensions_in_background(cx);
     }
@@ -171,6 +172,7 @@ impl GhostexGpuiApp {
                         || this.extension_projects != projects
                         || this.extension_session_details != session_details;
                     this.extensions_snapshot = snapshot;
+                    this.clear_failed_extension_web_blocks_for_installed();
                     this.sidebar_rail_extensions_answered(None, cx);
                     this.forget_stopped_extension_view_runtimes(cx);
                     if seen_before {
@@ -462,13 +464,15 @@ fn text(value: Option<&serde_json::Value>) -> Option<&str> {
         .filter(|value| !value.is_empty())
 }
 
-fn copy_details_from_presentation_session(
+pub(super) fn copy_details_from_presentation_session(
     value: &serde_json::Value,
     projects: &HashMap<String, GpuiExtensionProjectMetadata>,
 ) -> Option<(String, serde_json::Value)> {
     let session = value.as_object()?;
     let session_id = text(session.get("sessionId"))?.to_string();
-    let project = text(session.get("projectId")).and_then(|id| projects.get(id));
+    let project_id = text(session.get("projectId"));
+    let project = project_id.and_then(|id| projects.get(id));
+    let session_ref = project_id.map(|project_id| format!("{project_id}:{session_id}"));
     let title = text(session.get("displayTitle"))
         .or_else(|| text(session.get("primaryTitle")))
         .or_else(|| text(session.get("alias")))
@@ -489,6 +493,7 @@ fn copy_details_from_presentation_session(
     Some((
         session_id.clone(),
         serde_json::json!({
+            "session": session_ref,
             "title": title,
             "alias": alias,
             "sessionId": session_id,

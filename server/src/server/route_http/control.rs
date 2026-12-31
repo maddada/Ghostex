@@ -182,7 +182,10 @@ pub(super) async fn route_control_http(
             })
             .await
         }
-        "/api/draftFeedback" | "/api/sendFeedback" | FEEDBACK_COMMENT_ENDPOINT => {
+        "/api/draftFeedback"
+        | "/api/sendFeedback"
+        | FEEDBACK_COMMENT_ENDPOINT
+        | crate::feedback::FEEDBACK_WAITING_ENDPOINT => {
             handle_feedback_http(
                 state.paths.app_state_dir.clone(),
                 endpoint.path,
@@ -402,6 +405,26 @@ pub(super) async fn route_control_http(
             )
             .await
         }
+        crate::outside_apps::OUTSIDE_APP_CALL_ENDPOINT => {
+            crate::outside_apps::handle_outside_app_call_http(
+                state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
+        crate::outside_apps::OUTSIDE_APPS_ENDPOINT => {
+            crate::outside_apps::handle_outside_apps_http(
+                state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         path if crate::sharing::SHARING_ENDPOINTS.contains(&path) => {
             crate::sharing::handle_sharing_http(
                 state,
@@ -475,6 +498,7 @@ pub(super) async fn route_control_http(
                 endpoint.path,
                 request_id,
                 &body_json,
+                caller.is_users_own_caller(),
             )
         }
         path if crate::connected_computers::CONNECTED_COMPUTER_ENDPOINTS.contains(&path) => {

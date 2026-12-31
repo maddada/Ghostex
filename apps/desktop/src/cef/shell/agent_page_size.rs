@@ -8,7 +8,7 @@
 //!
 //! CDXC:Browser 2026-12-30 WHY:
 //! Added as implementation safeguards (not user-specified timings): (1) CEF's in-process DevTools client (`SendDevToolsMessage`) keeps `Emulation.setDeviceMetricsOverride` active even after a relay session disconnects, so we track per-page agent size overrides (`AGENT_SIZED`) for both visible and hidden tabs, clear the override explicitly when the session ends or when a stale hidden override comes on screen, and reapply any active phone viewport (`reapply_browser_mobile_metrics`) after every clear. (2) An on-screen hold is capped at `MAX_HOLD_MS` (5 s) from when the hold began (never reset by subsequent size commands while held), followed by a 5 s post-expiry pause (`EXPIRED_COOLDOWN`) so a visible page cannot be kept behind a frozen picture indefinitely; a session whose hold expired before it sent `clearDeviceMetricsOverride` receives a CDP error on that clear so `ghostex_screenshot` does not misreport the captured size.
-//! SEE-ALSO: apps/desktop/src/cef/shell/devtools_relay.rs (`send_to_page`, `relay_send_to_page`, `detach_session`), apps/desktop/src/cef/shell/browser_device_emulation.rs (`reapply_browser_mobile_metrics`), apps/desktop/src/cef/shell/browser.rs (`set_visible`, `set_covered`), apps/desktop/src/app/element/cef_surface_picture.rs (`paint_page_picture`), server/src/ghostex_cli/browser_mcp/mcp_tools.rs (`browser_mcp_screenshot`).
+//! SEE-ALSO: apps/desktop/src/cef/shell/devtools_relay.rs (`send_to_page`, `relay_forward_to_page`, `detach_session`), apps/desktop/src/cef/shell/browser_device_emulation.rs (`reapply_browser_mobile_metrics`), apps/desktop/src/cef/shell/browser.rs (`set_visible`, `set_covered`), apps/desktop/src/app/element/cef_surface_picture.rs (`paint_page_picture`), server/src/ghostex_cli/browser_mcp/mcp_tools.rs (`browser_mcp_screenshot`).
 use super::*;
 use cef::post_delayed_task;
 
@@ -494,7 +494,7 @@ fn flush_held_page(browser_id: c_int, generation: u64) {
     });
     if let Some((queued, clear_queued)) = flushed {
         for (session, message) in queued {
-            relay_send_to_page(session, &message);
+            relay_forward_to_page(session, &message);
         }
         if clear_queued {
             release_held_page_later(browser_id);

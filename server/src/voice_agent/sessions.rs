@@ -387,6 +387,48 @@ pub(super) fn list_sessions(state: &AppState) -> Result<Vec<SessionInfo>, String
     Ok(rows)
 }
 
+/// An open chat as [`open_chats`] lists it.
+pub(crate) struct OpenChat {
+    pub(crate) project_id: String,
+    pub(crate) session_id: String,
+    pub(crate) waits_on_user: bool,
+    /// What it is and how it stands, in the words a call uses.
+    pub(crate) said: Value,
+}
+
+/// This computer's open chats for the apps outside Ghostex (`outside_apps/look.rs`), waiting ones
+/// first. Blocking.
+pub(crate) fn open_chats(state: &AppState) -> Result<Vec<OpenChat>, String> {
+    let rows = sorted(list_sessions(state)?);
+    let said = |row: &SessionInfo| {
+        let full = row.to_tool_value();
+        let mut said = json!({ "chat": row.reference() });
+        for key in [
+            "title",
+            "project",
+            "agent",
+            "state",
+            "waitingOn",
+            "waitingForYou",
+            "questionCardOpen",
+        ] {
+            if let Some(value) = full.get(key) {
+                said[key] = value.clone();
+            }
+        }
+        said
+    };
+    Ok(rows
+        .iter()
+        .map(|row| OpenChat {
+            project_id: row.project_id.clone(),
+            session_id: row.session_id.clone(),
+            waits_on_user: row.waits_on_user(),
+            said: said(row),
+        })
+        .collect())
+}
+
 /// `bells` takes the sessions only a look at their screen can tell about.
 fn list_sessions_in(
     db: &rusqlite::Connection,
@@ -508,7 +550,8 @@ pub(super) fn session_info(
             .then_some(VoiceState::WaitingOnApproval),
         attention: attention::attention(session, thread),
         turn_over: thread == ThreadState::Finished,
-        question_card: crate::session_approval::session_awaits_answer(session)
+        question_card: !crate::autopilot::never_asks(session)
+            && crate::session_approval::session_awaits_answer(session)
             && !crate::session_approval::session_holds_permission_card(session)
             && !crate::model_switch_question::writes_summary(session),
         muted: (projects.iter()).any(|project| project.project_id == project_id && project.muted),

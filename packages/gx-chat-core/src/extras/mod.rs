@@ -41,6 +41,7 @@ pub mod inbox_hold;
 mod inbox_menu;
 pub mod inbox_pings;
 pub mod inbox_review;
+pub mod inbox_search;
 mod inbox_sender;
 pub mod inbox_snooze_all;
 pub mod inbox_statuses;

@@ -329,6 +329,27 @@ fn workers_are_named_with_their_computer() {
 }
 
 #[test]
+fn a_worker_that_followed_is_named_here_where_it_wrote_to_the_inbox() {
+    let (old, new) = (database(), database());
+    let (here, there) = (chat("G1"), ("P9".to_string(), "G9".to_string()));
+    a_whole_one(&old, &here);
+    let mut records = Records::read(&old, &here).expect("read");
+    records.name_computers("S1", "S2");
+    coordinators::insert_coordinator(&new, &there.0, &there.1, "", "").expect("row");
+    records.write(&new, &there).expect("written");
+    let sender = || {
+        Records::read(&new, &there).expect("read").rows["session_inbox_deliveries"][0]["threadRef"]
+            .clone()
+    };
+    let worker = |id: &str| ("S1".to_string(), "P1".to_string(), id.to_string());
+    let its_chat = ("P9".to_string(), "G10".to_string());
+    name_worker(&new, &there, &worker("G6"), &its_chat).expect("another one");
+    assert_eq!(sender(), "S1:P1:G5");
+    name_worker(&new, &there, &worker("G5"), &its_chat).expect("named");
+    assert_eq!(sender(), "P9:G10");
+}
+
+#[test]
 fn a_pack_writes_only_what_a_coordinator_has() {
     let db = database();
     let key = chat("G1");

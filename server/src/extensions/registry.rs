@@ -45,6 +45,11 @@ pub(crate) struct ExtensionRegistry {
     recent_catalog: Arc<Mutex<Option<(Instant, ExtensionCatalogSnapshot)>>>,
     /// Script extensions' engines, slots and dev folders (script/).
     scripts: super::script::ScriptHost,
+    /// Monotonic generation per extension bumped on install, re-enable, or live reload so open
+    /// sidebar web pages reload cleanly without restarting Ghostex.
+    page_generations: Arc<Mutex<HashMap<String, u64>>>,
+    /// `ghostex extensions dev` folders of sidebar extensions by id (sidebar_dev.rs).
+    dev_sidebars: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 /*
@@ -88,6 +93,8 @@ impl ExtensionRegistry {
             agent_home: paths.agent_config_home_dir().to_path_buf(),
             taps: Arc::default(),
             scripts: super::script::ScriptHost::new(),
+            page_generations: Arc::new(Mutex::new(HashMap::new())),
+            dev_sidebars: Arc::default(),
         };
         for id in super::RETIRED_OFFICIAL_EXTENSIONS {
             let payload_dir = registry.installed_dir().join(id);
@@ -212,6 +219,30 @@ impl ExtensionRegistry {
         let (work_dir, staged_payload, manifest) =
             stage_local_payload(&self.extensions_dir, source)?;
         let result = self.activate_install(&staged_payload, manifest, approval);
+        let _ = fs::remove_dir_all(work_dir);
+        result
+    }
+
+    /// Puts a changed folder over the sidebar extension `id`, without an approval (sidebar_dev.rs).
+    /// Whether it is still installed is looked up under the lock, so a save never brings back one
+    /// that was just uninstalled.
+    pub(super) fn reinstall_sidebar(
+        &self,
+        id: &str,
+        source: &Path,
+    ) -> ExtensionResult<InstalledExtension> {
+        let _guard = self.lock()?;
+        self.sidebar_extension(id)?;
+        let (work_dir, staged_payload, manifest) =
+            stage_local_payload(&self.extensions_dir, source)?;
+        let result = if manifest.name == id {
+            self.activate_install(&staged_payload, manifest, None)
+        } else {
+            Err(ExtensionError::bad_request(format!(
+                "The folder's extension is now called {:?}, not {id:?}.",
+                manifest.name
+            )))
+        };
         let _ = fs::remove_dir_all(work_dir);
         result
     }
@@ -402,6 +433,8 @@ impl ExtensionRegistry {
         if !state.enabled {
             self.stop_servers(id)?;
             self.runtime.forget_page_token(id);
+        } else if !was_enabled {
+            self.bump_page_generation(id);
         }
         let installed = InstalledExtension {
             runtime: self.runtime_status(id, &manifest, state),
@@ -534,6 +567,7 @@ impl ExtensionRegistry {
         }
         store.insert(id.clone(), state.clone());
         write_store(&self.store_file, &store)?;
+        self.bump_page_generation(&id);
         Ok(InstalledExtension {
             runtime: self.runtime_status(&id, &manifest, &state),
             badge: self.runtime.badge(&id),
@@ -630,6 +664,36 @@ impl ExtensionRegistry {
 
     pub(crate) fn extensions_dir(&self) -> &Path {
         &self.extensions_dir
+    }
+
+    pub(crate) fn page_generation(&self, id: &str) -> u64 {
+        self.page_generations
+            .lock()
+            .ok()
+            .and_then(|generations| generations.get(id).copied())
+            .unwrap_or(0)
+    }
+
+    pub(super) fn dev_sidebar(&self, id: &str) -> Option<PathBuf> {
+        self.dev_sidebars.lock().ok()?.get(id).cloned()
+    }
+
+    /// Sets or, with `None`, ends the folder a sidebar reloads from. Returns the one it had.
+    pub(super) fn set_dev_sidebar(&self, id: &str, folder: Option<PathBuf>) -> Option<PathBuf> {
+        let mut folders = self.dev_sidebars.lock().ok()?;
+        match folder {
+            Some(folder) => folders.insert(id.to_string(), folder),
+            None => folders.remove(id),
+        }
+    }
+
+    pub(crate) fn bump_page_generation(&self, id: &str) -> u64 {
+        let Ok(mut generations) = self.page_generations.lock() else {
+            return 0;
+        };
+        let entry = generations.entry(id.to_string()).or_insert(0);
+        *entry = entry.saturating_add(1);
+        *entry
     }
 
     pub(super) fn installed_dir(&self) -> PathBuf {

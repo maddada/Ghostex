@@ -25,7 +25,8 @@ pub(crate) const RISKY_SWITCH_REFUSAL: &str =
 /// Undo and adding a computer back, which the same gate keeps from an agent's own token.
 pub(crate) const STEP_REFUSAL: &str =
     "Nothing was changed in Sync. Make this change in Settings > Sync.";
-const MAIN_REFUSAL: &str = "The main computer wasn't changed. Pick it in Settings > Sync, or from a terminal outside Ghostex with `ghostex gbots main-computer --use <computer>`.";
+/// Also what a pick in GBots is told (gbots/endpoint.rs).
+pub(crate) const MAIN_REFUSAL: &str = "The main computer wasn't changed. Pick it in Settings > Sync, or from a terminal outside Ghostex with `ghostex gbots main-computer --use <computer>`.";
 const ADD_BACK_REFUSAL: &str = "The main computer wasn't added back, because the others would follow it again. Add it back in Settings > Sync.";
 
 /// Whether `category` is off: for every computer, or in this computer's file, which may be about to

@@ -78,7 +78,25 @@ pub(crate) fn fail(state: &AppState, repo: &DomainRepository<'_>, session: &Valu
         .as_object()
         .cloned()
         .unwrap_or_default();
+    runtime.remove("accountSwitchAttempt");
     set_phase(&mut runtime, "failed", Some(error));
+    if runtime.get("accountRecovery").is_some_and(|recovery| {
+        recovery["status"].as_str() == Some("retrying")
+            && recovery["trigger"].as_str() == Some("accountSwitch")
+    }) {
+        runtime.insert("accountRecoverySuppressed".into(), json!(true));
+        super::api_errors::switch_recovery(
+            &mut runtime,
+            Some(json!({
+                "status": "needsAttention",
+                "trigger": "accountSwitch",
+                "attempt": 0,
+                "reason": error,
+                "updatedAt": chrono::Utc::now().to_rfc3339()
+            })),
+            false,
+        );
+    }
     if super::endpoint::update_session(repo, &row, runtime).is_ok() {
         publish(state, &row);
     }

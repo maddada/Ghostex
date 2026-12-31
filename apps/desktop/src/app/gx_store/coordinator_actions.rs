@@ -973,6 +973,26 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
+            // Whether the worker goes along when its coordinator moves to another computer.
+            Some(action @ ("staysHere" | "movesAlong")) => {
+                let mut params = ids;
+                params["stays"] = json!(action == "staysHere");
+                cx.spawn(async move |this, cx| {
+                    let answer = gx_rpc(remote, "/api/keepCoordinatorThreadHere", params).await;
+                    let Err(error) = answer else {
+                        return;
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch_gpui_app_modal_toast(
+                            "warning",
+                            "That couldn't be saved",
+                            &error.message,
+                            cx,
+                        )
+                    });
+                })
+                .detach();
+            }
             Some(action @ ("goal" | "memory")) => {
                 let mode = if action == "goal" {
                     CoordinatorDetailsMode::Goal

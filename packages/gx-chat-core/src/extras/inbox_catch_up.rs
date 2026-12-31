@@ -839,9 +839,9 @@ fn drawn(
         (approved, "approved"),
         (read, "seen"),
         (answered + settled("answered"), "answered"),
-        (later + run.kept.len(), "for later"),
+        (later + run.kept.len(), "skipped"),
         (settled("snoozed"), "snoozed"),
-        (settled("dismissed"), "dismissed"),
+        (settled("dismissed"), "discarded"),
     ]);
     // Only an item opened further down can leave some above it when the list ends.
     if !now.left.is_empty() {
@@ -890,7 +890,7 @@ fn drawn(
         "title": if run.part == Part::Finished { "That was everything" } else { "All caught up" },
         "chips": chips,
         "kept": kept_rows,
-        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "Kept for later. They stay in your Inbox." },
+        "note": if run.later.is_empty() && run.kept.is_empty() { "" } else { "What you skipped stays in your Inbox." },
         "back": { "label": "Back to the chat", "command": close },
         // The last answer can still be undone here, so the card waits for that first. One press that took many keeps its Undo as long as it does outside Catch up (CDXC:Inbox 2026-12-26 on `clear_button` in apps/desktop/src/app/native_inbox/parts.rs).
         "closeAfterMs": undo_left.map_or(END_CLOSES_AFTER_MS, |left| END_CLOSES_AFTER_MS.max(left)),
@@ -1462,7 +1462,7 @@ pub fn handle(
                 let run = &mut state.extras.panels.inbox_catch_up;
                 run.later.push(id.clone());
                 run.kept_rows.extend(kept);
-                let step = Step::new(Took::Later, vec![id], "Kept for later", &title);
+                let step = Step::new(Took::Later, vec![id], "Skipped", &title);
                 steps::note(state, context, step.from(on.clone()));
             } else {
                 // A section's own button clears that section only.
@@ -1599,7 +1599,7 @@ pub fn handle(
                 run.kept_rows.push(json!({ "id": key, "kind": "ask", "askKind": row["kind"], "title": row["title"], "at": row["at"], "age": row["age"] }));
                 run.stand_at(&key);
                 let title = text(&row, "title");
-                let step = Step::new(Took::AskLater, vec![key.clone()], "Kept for later", title);
+                let step = Step::new(Took::AskLater, vec![key.clone()], "Skipped", title);
                 steps::note(state, context, step.from(Some(key)));
             }
         }

@@ -953,7 +953,7 @@ impl GhostexGpuiApp {
 
     /// Hands the focus of a session that closed or went to sleep to the one picked to follow it:
     /// the ordinary selection, never a remount and never a wake intent.
-    pub(super) fn gx_store_focus_replacement_session(
+    pub(crate) fn gx_store_focus_replacement_session(
         &mut self,
         session: &SessionKey,
         cx: &mut gpui::Context<Self>,

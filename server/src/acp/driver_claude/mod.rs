@@ -41,8 +41,8 @@ use super::spec::{
 };
 use super::{
     activity_report, allowed_acp_image_dirs, channel, child_lifetime, claude_add_dirs,
-    claude_chrome, claude_in_place_compaction, claude_last_size, host, live_rate_limits,
-    options_changed, read_validated_acp_image, screen_input, startup_error,
+    claude_chrome, claude_in_place_compaction, claude_last_size, custom_command, host,
+    live_rate_limits, options_changed, read_validated_acp_image, screen_input, startup_error,
 };
 use crate::model_switch_question;
 

@@ -65,6 +65,12 @@ pub const HANDLE_IT: &str = "Handle it";
 /// Handle it with the user's words about it, both in one message
 /// (CDXC:Coordinators 2026-12-28 in packages/gx-chat-core/src/extras/suggestion_queue.rs).
 pub const REPLY: &str = "Reply";
+/// Puts the suggestion into its chat's box as a pill, to write about it there. Nothing is sent and it
+/// stays in the Inbox.
+///
+/// CDXC:Inbox 2026-12-31 DECISION:
+/// User, asked which Reply a suggestion keeps now that it had two (the one with the arrow, and [`REPLY`]): "Call the one where it moved it to chat Add to Chat". Both stay. The arrow one does what its name says whatever Settings' Inbox reply arrow is set to; that setting stays for everything else in the Inbox.
+pub const ADD_TO_CHAT: &str = "Add to Chat";
 /// What its box asks.
 pub const COMMENT_HINT: &str = "Your comment goes to the agent with this suggestion\u{2026}";
 /// How the queue's message starts the user's comment, on a line of its own after the suggestion.
@@ -86,11 +92,12 @@ pub const TAKE_BACK: &str = "Take back";
 /// The two rows of the ⋯ on Suggestions (CDXC:Coordinators 2026-12-26 in
 /// packages/gx-chat-core/src/extras/suggestion_queue.rs).
 pub const QUEUE_ALL: &str = "Queue all";
-pub const DISMISS_ALL: &str = "Dismiss all";
-pub const DISMISS: &str = "Dismiss";
-/// What the box of "Dismiss and say why…" asks.
+pub const DISMISS_ALL: &str = "Discard all";
+pub const DISMISS: &str = "Discard";
+/// What the box of "Discard and say why…" asks.
 pub const WHY_NOT: &str = "Why not? The next agent that finds this reads it…";
-pub const LATER: &str = "Later";
+/// Away until this time tomorrow (gx-chat-core `row_snooze::later`).
+pub const TOMORROW: &str = "Tomorrow";
 pub const DO_IT: &str = "Do it";
 
 /// The type an agent named, however it wrote it ("save time", "Save-Time", "saveTime").

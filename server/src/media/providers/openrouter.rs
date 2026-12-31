@@ -12,12 +12,12 @@ use crate::media::types::MediaKind;
 
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(180);
 const VIDEO_MAX_WAIT: Duration = Duration::from_secs(12 * 60);
-const VIDEO_POLL_EVERY: Duration = Duration::from_secs(5);
+const VIDEO_POLL_EVERY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 5_000 });
 
 pub fn generate(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
     match call.kind {
         MediaKind::Image | MediaKind::Edit => generate_image(api_key, call),
-        MediaKind::Video => generate_video(api_key, call),
+        MediaKind::Video => generate_video(&super::endpoint::openrouter(""), api_key, call),
         MediaKind::Audio => Err(Failure::unpaid(super::NOT_A_PICTURE)),
     }
 }
@@ -136,7 +136,11 @@ fn generate_image(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     )
 }
 
-fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<ProviderOutput, Failure> {
+fn generate_video(
+    origin: &str,
+    api_key: &str,
+    call: &ProviderCallParams<'_>,
+) -> Result<ProviderOutput, Failure> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
@@ -156,17 +160,20 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     }
     if let Some(first_img) = call.input_images.first() {
         payload.insert(
-            "image_url".into(),
-            json!(format!(
-                "data:{};base64,{}",
-                first_img.mime_type, first_img.data_base64
-            )),
+            "frame_images".into(),
+            json!([{
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:{};base64,{}", first_img.mime_type, first_img.data_base64)
+                },
+                "frame_type": "first_frame"
+            }]),
         );
     }
 
     let auth = format!("Bearer {}", api_key.trim());
     let mut resp = agent
-        .post("https://openrouter.ai/api/v1/videos")
+        .post(format!("{origin}/api/v1/videos"))
         .header("Authorization", &auth)
         .header("HTTP-Referer", "https://ghostex.app")
         .header("X-Title", "Ghostex Media Gen")
@@ -200,10 +207,10 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
             if u.starts_with("http") {
                 u.to_string()
             } else {
-                format!("https://openrouter.ai{}", u)
+                format!("{origin}{u}")
             }
         })
-        .unwrap_or_else(|| format!("https://openrouter.ai/api/v1/videos/{job_id}"));
+        .unwrap_or_else(|| format!("{origin}/api/v1/videos/{job_id}"));
 
     let started = Instant::now();
     let mut actual_cost_usd = None;
@@ -263,9 +270,13 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
     }
 
     let (bytes, mime_type) = if let Some(url) = direct_download_url {
-        download_bytes(&url, None, "video/mp4", 180)?
+        // OpenRouter's links open only with the key. It goes to the host that was asked about the
+        // job, and to no other.
+        let host = |link: &str| url::Url::parse(link).ok().map(|link| link.origin());
+        let key = (host(&url) == host(&poll_url)).then_some(("Authorization", auth.as_str()));
+        download_bytes(&url, key, "video/mp4", 180)?
     } else {
-        let content_url = format!("https://openrouter.ai/api/v1/videos/{job_id}/content");
+        let content_url = format!("{origin}/api/v1/videos/{job_id}/content");
         download_bytes(
             &content_url,
             Some(("Authorization", &auth)),
@@ -280,4 +291,96 @@ fn generate_video(api_key: &str, call: &ProviderCallParams<'_>) -> Result<Provid
         actual_cost_usd,
         duration_secs: Some(duration),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::Bytes;
+    use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+    use axum::Router;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    use super::*;
+    use crate::media::types::InlineImage;
+
+    /// What comes of a video from a picture, and what was ordered. OpenRouter costs money, so a
+    /// stand-in does what its video guide says: every answer needs the key, the finished file too,
+    /// unless that is `elsewhere`.
+    async fn make(elsewhere: Option<String>) -> (Result<ProviderOutput, Failure>, Value) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("free port");
+        let origin = format!("http://{}", listener.local_addr().expect("address"));
+        let job = format!("{origin}/api/v1/videos/job1");
+        let (sent, mut orders) = unbounded_channel();
+        let openrouter = |uri: Uri, headers: HeaderMap, body: Bytes| async move {
+            if headers.get("authorization") != Some(&HeaderValue::from_static("Bearer sk-test")) {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            Ok(match uri.path() {
+                "/api/v1/videos" => {
+                    let _ = sent.send(body);
+                    json!({ "id": "job1", "polling_url": job }).to_string()
+                }
+                "/api/v1/videos/job1" => {
+                    let file = elsewhere.unwrap_or(format!("{job}/content?index=0"));
+                    json!({ "status": "completed", "unsigned_urls": [file] }).to_string()
+                }
+                _ => "the video".to_string(),
+            })
+        };
+        let app = Router::new().fallback(openrouter);
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let made = tokio::task::spawn_blocking(move || {
+            let picture = InlineImage {
+                mime_type: "image/png".to_string(),
+                data_base64: "cGljdHVyZQ==".to_string(),
+                file_name: None,
+            };
+            let call = ProviderCallParams {
+                kind: MediaKind::Video,
+                model: "google/veo-3.1",
+                prompt: "Waves on a beach",
+                size: None,
+                aspect: None,
+                duration_secs: Some(8),
+                resolution: None,
+                input_images: &[picture],
+            };
+            generate_video(&origin, "sk-test", &call)
+        });
+        let made = made.await.expect("no panic");
+        let order = orders.recv().await.expect("an order");
+        (made, serde_json::from_slice(&order).expect("JSON"))
+    }
+
+    #[tokio::test]
+    async fn a_finished_video_is_downloaded_with_the_key() {
+        let (made, _) = make(None).await;
+        assert_eq!(made.expect("the video").bytes, b"the video");
+    }
+
+    #[tokio::test]
+    async fn the_key_goes_to_no_other_host() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("free port");
+        let elsewhere = format!("http://{}", listener.local_addr().expect("address"));
+        let app = Router::new().fallback(|headers: HeaderMap| async move {
+            format!("key: {:?}", headers.get("authorization"))
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let (made, _) = make(Some(elsewhere)).await;
+        assert_eq!(made.expect("the video").bytes, b"key: None");
+    }
+
+    #[tokio::test]
+    async fn a_video_from_a_picture_starts_on_it() {
+        let (_, order) = make(None).await;
+        assert_eq!(
+            order["frame_images"],
+            json!([{
+                "type": "image_url",
+                "image_url": { "url": "data:image/png;base64,cGljdHVyZQ==" },
+                "frame_type": "first_frame"
+            }])
+        );
+    }
 }

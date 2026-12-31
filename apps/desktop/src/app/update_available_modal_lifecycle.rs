@@ -82,6 +82,9 @@ impl GhostexGpuiApp {
             },
             cx,
         );
+        if self.native_app_modal_kind() == Some(GpuiAppModalKind::UpdateAvailable) {
+            self.own_update_window_opened(cx);
+        }
     }
 
     /// The dialog has already removed its window. `Download` and `Restart`
@@ -106,7 +109,13 @@ impl GhostexGpuiApp {
                     };
                 }
                 #[cfg(target_os = "windows")]
-                self.download_windows_update(cx);
+                {
+                    self.own_update_runs(cx);
+                    self.download_windows_update(cx);
+                    if !self.update_downloading {
+                        crate::app::updates::note_own_update_step_ended();
+                    }
+                }
                 #[cfg(target_os = "linux")]
                 self.download_linux_appimage_update(cx);
             }

@@ -97,18 +97,18 @@ fn rows_of(row: &Value) -> Vec<Value> {
     if has("seen") {
         off.push(
             if super::inbox_review::merges(row) || text(row, "noteKind") == "suggestion" {
-                entry("seen", "Dismiss")
+                entry("seen", "Discard")
             } else {
                 entry("seen", "Seen")
             },
         );
         if has(DISMISS_WHY) {
-            off.push(entry(DISMISS_WHY, "Dismiss and say why\u{2026}"));
+            off.push(entry(DISMISS_WHY, "Discard and say why\u{2026}"));
         }
     } else if has("dismiss") {
         let label = Some(text(row, "dismissLabel"))
             .filter(|label| !label.is_empty())
-            .unwrap_or("Dismiss");
+            .unwrap_or("Discard");
         off.push(entry("dismiss", label));
     }
     let mut elsewhere = Vec::new();

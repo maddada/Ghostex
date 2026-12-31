@@ -89,6 +89,11 @@ fn workers_stay_and_report_to_the_coordinator_there() {
         )
         .expect("linked");
     }
+    let waits = crate::coordinators::WordKind::Waiting;
+    crate::coordinators::note_word(&old.db, &quiet, waits, "the paint", None, 0).expect("said");
+    let waits_for = |db: &Connection, its: &Key| {
+        crate::coordinators::standing_wait(db, its, 1).map(|wait| wait.reason)
+    };
     let shown = [&quiet, &busy]
         .into_iter()
         .map(|its| (its.clone(), says("The door is in")));
@@ -113,6 +118,9 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     assert_eq!(kept(&quiet).checked_activity_ms, Some(70));
     assert!(kept(&busy).observed_working);
     assert_eq!(kept(&busy).reported_message_id, None);
+    let its_name = ("S1a".to_string(), quiet.0.clone(), quiet.1.clone());
+    let its_name = crate::coordinators::remote_words_key(&its_name);
+    assert_eq!(waits_for(&new.db, &its_name).as_deref(), Some("the paint"));
     // Once more, as after a lost answer.
     assert_eq!(
         link_here(&new.db, "S2b", &there, &workers).expect("again"),
@@ -136,6 +144,7 @@ fn workers_stay_and_report_to_the_coordinator_there() {
     let home: Key = (old.project.clone(), "G2".into());
     assert_eq!(link_here(&old.db, "S1a", &home, &back).expect("linked"), 4);
     assert_eq!(count(&old.db, "coordinator_threads"), 2);
+    assert_eq!(waits_for(&old.db, &quiet).as_deref(), Some("the paint"));
     assert_eq!(coordinator_of(&old, "S1a", &quiet), None);
 }
 

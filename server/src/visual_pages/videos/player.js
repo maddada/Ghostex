@@ -7,6 +7,9 @@
   const host = () => window.__gxVideoHost || (window.__gxPhoneVideo ? 3 : 0);
   const shared = () => !!window.__gxShared;
   const desktop = () => !shared() && (host() === 1 || host() === 2);
+  // A copy to keep (saves.js), where the page is shown in a way that can save one.
+  const canSave = () => !!window.__gxSave?.can();
+  const watchElsewhere = () => !shared() && !!host();
   let native = null;
   let looking = Promise.resolve();
   // Only Apple's video hardware is known to stop on such a recording (convert.rs
@@ -63,6 +66,7 @@
       video.style.aspectRatio ||
       (video.width && video.height ? video.width + '/' + video.height : '16/9');
     video.replaceWith(frame);
+    if (video.title) video.dataset.gxTitle = video.title;
     video.removeAttribute('title');
     video.setAttribute('aria-label', 'Video');
     video.playsInline = true;
@@ -72,7 +76,7 @@
     video.style.cssText += ';width:100%;height:100%;max-width:100%;margin:0;object-fit:contain';
     const overlay = tag('div', '', 'gx-v-overlay');
     const more = button('•••', () => choices(true), 'gx-v-more');
-    more.setAttribute('aria-label', 'More ways to watch');
+    more.setAttribute('aria-label', watchElsewhere() ? 'More ways to watch' : 'More');
     frame.append(video, overlay, more);
     let last = 0,
       state = '',
@@ -128,7 +132,7 @@
       overlay.replaceChildren();
       overlay.hidden = next === 'playing';
       overlay.classList.toggle('gx-v-ready', light);
-      more.hidden = (!desktop() && host() !== 3) || !(light || next === 'playing');
+      more.hidden = (!desktop() && host() !== 3 && !canSave()) || !(light || next === 'playing');
       if (title) overlay.append(tag('strong', title));
       if (actions.length) {
         const row = tag('div', '', 'gx-v-actions');
@@ -320,6 +324,19 @@
       load();
     }
     function choices(fromMenu) {
+      const save = [];
+      if (fromMenu && url && canSave())
+        save.push(
+          button('Download', () => {
+            ready();
+            window.__gxSave.media(video);
+          })
+        );
+      if (save.length && !watchElsewhere()) {
+        show('options', 'More', save);
+        overlay.append(button('Back to video', ready, 'gx-v-back'));
+        return;
+      }
       if (!url || shared() || !host()) {
         show('unsupported', 'Can’t play this video', [button('Try again', start, '', 'start')]);
         if (shared()) overlay.append(tag('span', 'Try another browser or ask the owner for a compatible copy.'));
@@ -338,7 +355,7 @@
         '',
         'size'
       );
-      show('options', fromMenu ? 'More ways to watch' : 'Can’t play here', [browser, player]);
+      show('options', fromMenu ? 'More ways to watch' : 'Can’t play here', [browser, player, ...save]);
       if (fromMenu) overlay.append(button('Back to video', ready, 'gx-v-back'));
       // A link that was down when the video was asked for reads as a video that can't play.
       else if (host() === 3) overlay.append(button('Try again', start, 'gx-v-back', 'start'));

@@ -366,7 +366,7 @@ fn content_from(saved: &Value) -> Option<(What, ContentKind)> {
 }
 
 /// What says which session, page or view pane it is.
-fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
+pub(super) fn name_of(id: ContentId, contents: &Contents) -> Option<Value> {
     if let Some(page) = contents.page(id) {
         return Some(json!({ "view": PAGE, "project": page.project, "tab": page.tab.0 }));
     }

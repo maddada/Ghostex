@@ -86,6 +86,8 @@ pub(super) struct ServedKey {
     pub(super) page_script: bool,
     pub(super) read_only: bool,
     pub(super) answers_to_thread: bool,
+    /// Whether the app shows the page (saves.rs).
+    pub(super) in_app: bool,
     /// Whether the page's pictures were split out (assets.rs).
     pub(super) assets: bool,
     pub(super) policy: String,

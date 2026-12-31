@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::session_chat::{
@@ -14,7 +14,7 @@ use crate::session_chat::{
 };
 use crate::session_chat_fleet_transcript::scan_tail;
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct SubagentModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

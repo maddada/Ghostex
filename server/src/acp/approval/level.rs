@@ -40,6 +40,62 @@ pub(crate) fn saved_level_counts(runtime_settings: &Map<String, Value>) -> bool 
                 .is_some())
 }
 
+/// Whether the chat itself names Ask, so that a mode in its agent's own command doesn't count.
+pub(crate) fn chat_names_ask(session: &Value) -> bool {
+    session
+        .get("runtimeSettings")
+        .and_then(Value::as_object)
+        .is_some_and(saved_level_counts)
+        && stored_session_approval_level(session) == Some(AcpApprovalLevel::Ask)
+}
+
+/// Whether a mode picked in a Terminal chat (its Mode menu, Codex's permissions) is Ask. `None`
+/// for a pick that is no level: Plan, and OpenCode's modes, which are its agents' names.
+pub(crate) fn terminal_pick_asks(
+    provider: &str,
+    mode: Option<&str>,
+    permissions: Option<&str>,
+) -> Option<bool> {
+    let picked = match provider {
+        // Codex's `mode` is Plan on or off.
+        "codex" => permissions,
+        "claude" | "antigravity" | "command-code" => mode,
+        _ => None,
+    };
+    match picked?.trim() {
+        "manual" | "default" | "ask-for-approval" | "read-only" => Some(true),
+        "accept-edits" | "auto" | "bypass" | "approve-for-me" | "full-access" => Some(false),
+        _ => None,
+    }
+}
+
+/// Takes a chat's own Ask away, because the user picked another level in its Terminal since: it
+/// follows its agent, project and computer again. A GBot's chat below Full keeps the Ask, as its
+/// GBot names it, and loses only the marks. Returns whether `runtime_settings` changed.
+pub(crate) fn follow_again(
+    runtime_settings: &mut Map<String, Value>,
+    launch_settings: Option<&Map<String, Value>>,
+) -> bool {
+    let asks = read_trimmed_str(runtime_settings, SESSION_ACP_APPROVAL_LEVEL_KEY)
+        .and_then(AcpApprovalLevel::parse)
+        == Some(AcpApprovalLevel::Ask);
+    if !asks || !saved_level_counts(runtime_settings) {
+        return false;
+    }
+    let marks = [
+        SESSION_ACP_APPROVAL_LEVEL_PICKED_KEY,
+        SESSION_ACP_APPROVAL_LEVEL_KEPT_KEY,
+    ]
+    .map(|key| runtime_settings.remove(key).is_some());
+    let full = launch_settings.and_then(|launch| read_trimmed_str(launch, "acceptAllMode"))
+        == Some("enabled");
+    if saved_level_counts(runtime_settings) && !full {
+        return marks.contains(&true);
+    }
+    runtime_settings.remove(SESSION_ACP_APPROVAL_LEVEL_KEY);
+    true
+}
+
 /// Saves `launched` (the `--approval-level` of the `acp-host` command about to start, `None` for
 /// the agent's own default) as the chat's level when its saved level does not count
 /// ([`saved_level_counts`]), so the live channel hands the host the level it started on. Returns

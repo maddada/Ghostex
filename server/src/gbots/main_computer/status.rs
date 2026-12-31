@@ -28,8 +28,14 @@ static GROUP: Mutex<Option<(Instant, GroupView)>> = Mutex::new(None);
 /// The sync group, read at most every few seconds (the stored row can be a few megabytes).
 pub(crate) fn group(state: &AppState) -> GroupView {
     let mut cached = GROUP.lock().unwrap_or_else(|poison| poison.into_inner());
+    // Tests run several computers in one process.
+    let of_this_computer = |view: &GroupView| {
+        view.computers.iter().any(|computer| {
+            computer.this_computer && computer.server_id == state.metadata.server_id
+        })
+    };
     if let Some((at, view)) = cached.as_ref() {
-        if at.elapsed() < GROUP_FRESH {
+        if at.elapsed() < GROUP_FRESH && of_this_computer(view) {
             return view.clone();
         }
     }

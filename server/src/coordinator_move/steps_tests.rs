@@ -141,7 +141,7 @@ impl Computer {
     }
 
     fn receive(&self, parcel: &Parcel) -> Result<Value> {
-        arriving::receive(&self.state, json!(parcel), &self.project, None)
+        arriving::receive(&self.state, json!(parcel), &self.project, None, Vec::new())
     }
 
     fn let_go(&self, parcel: &Parcel, to: &Place) -> Result<String> {
@@ -344,7 +344,6 @@ fn a_running_agent_keeps_the_key_here() {
     assert_eq!(row.state, State::Packed);
 }
 
-/// Its late failure pauses what waits here, and not what was packed already.
 #[tokio::test]
 async fn it_stays_while_it_goes_back_to_an_earlier_message() {
     let old = Computer::new("S1a");
@@ -897,6 +896,29 @@ fn what_nobody_can_tell_about_comes_along_and_is_never_sent_by_itself() {
 }
 
 #[test]
+fn a_coordinator_whose_account_keeps_its_chats_apart_stays() {
+    let old = Computer::new("S1a");
+    let here = old.with_coordinator();
+    let db = old.db();
+    let look = || look::about(&old.state, &db, &here).expect("look").0["refused"].clone();
+    let mut runtime = crate::agents::object_field(
+        &look::about(&old.state, &db, &here).unwrap().1,
+        "runtimeSettings",
+    );
+    runtime.insert("accountId".into(), json!("claude-2"));
+    DomainRepository::new(&db, old.id())
+        .update_session(&params(json!({
+            "projectId": here.0, "sessionId": here.1, "runtimeSettings": runtime,
+        })))
+        .expect("account");
+    assert_eq!(look(), Value::Null);
+    crate::accounts::apart::save(&db, "claude-2", true).expect("kept apart");
+    let words = look();
+    let words = words.as_str().expect("refused");
+    assert!(words.contains("keeps its chats apart"), "{words}");
+}
+
+#[test]
 fn an_upgrade_that_waits_makes_no_second_one_on_the_way() {
     let (old, new) = (Computer::new("S1a"), Computer::new("S2b"));
     let here = old.with_coordinator();
@@ -1146,8 +1168,15 @@ fn a_computer_that_lost_everything_gets_it_again_as_the_same_chat() {
         )
         .expect("the id it had");
     let again = leaving::pack_again(&old.state, &old.db(), &parcel.move_id).expect("again");
-    let receive =
-        |chat: &str| arriving::receive(&new.state, again["pack"].clone(), &new.project, Some(chat));
+    let receive = |chat: &str| {
+        arriving::receive(
+            &new.state,
+            again["pack"].clone(),
+            &new.project,
+            Some(chat),
+            Vec::new(),
+        )
+    };
     // Another chat has the id by now: it can't be given to this one.
     let taken = new.chat("Painter", json!({ "agentName": "claude" }));
     assert!(receive(&taken.1).is_err());
@@ -1274,13 +1303,13 @@ fn an_agent_whose_own_command_skips_asking_is_refused_in_words() {
         );
     }
 
-    // Another switch stays in the command, so it is refused in words.
+    // A mode switch steps back too when the move starts it asking (accept_all.rs `with_own_mode`),
+    // so it starts there asking as it did.
     let edits = "/opt/team/start-claude --permission-mode acceptEdits";
-    let refused = there(edits, &asked);
-    let words = refused["refused"].as_str().expect("refused");
-    assert!(
-        words.contains("Team Claude") && words.contains("Laptop"),
-        "{words}"
+    let fine = there(edits, &asked);
+    assert_eq!(
+        (&fine["refused"], &fine["approval"]),
+        (&Value::Null, &asked)
     );
     // One that did as much already does nothing more there.
     let same = json!({ "chat": "ask", "command": AcpApprovalLevel::AutoEdits });
@@ -1436,3 +1465,6 @@ fn a_card_to_take_over_a_coordinator_here_stays_here() {
     assert!(asks(&old, &here).is_empty());
     assert!(!takeover::has_any_pending_tag(&old.db(), &here, &tag));
 }
+
+#[path = "crew_steps_tests.rs"]
+mod crew_steps;

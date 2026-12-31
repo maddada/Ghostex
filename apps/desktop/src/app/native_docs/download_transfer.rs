@@ -176,10 +176,10 @@ impl DownloadSource<'_> {
                     Err(DownloadError::OtherKind)
                 };
                 match one_file {
-                    // Text, pages and data have a browser link, which also finds a relative path
-                    // and one a chat shortened.
+                    // Text, pages, data, documents and archives have a browser link, which also
+                    // finds a relative path and one a chat shortened.
                     Err(DownloadError::OtherKind | DownloadError::NotFound) => self
-                        .action(json!({ "action": "browserLink", "path": path }))
+                        .action(json!({ "action": "browserLink", "path": path, "download": true }))
                         .map_err(|error| named_file_refused(error, absolute)),
                     answer => answer,
                 }

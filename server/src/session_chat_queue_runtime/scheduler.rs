@@ -702,6 +702,11 @@ impl SessionChatQueueRuntime {
             self.reset_gate(key);
             return Assessment::Delivering;
         }
+        // Deleted: its messages wait as they are until an Undo, or go with it.
+        if crate::session_delete::is_deleted(project_id, session_id) {
+            self.reset_gate(key);
+            return Assessment::Skip;
+        }
         // Hold queued messages (including coordinator thread reports) while a Terminal <-> Native
         // switch is cycling the provider so the scheduler never races a duplicate wake against it.
         // The same while Retry starts a slow agent again, or while a Native rewind is in flight.
@@ -751,6 +756,21 @@ impl SessionChatQueueRuntime {
             if crate::session_chat_queue_hold::held(project_id, session_id) {
                 return head.map_or(Assessment::Skip, |head| {
                     hold(head, asleep_wait_reason(Some(&session)))
+                });
+            }
+            // A sleeping chat bound to a removed account with no usable saved replacement cannot
+            // wake until the user clicks "Use this computer's login" or switches accounts. Hold
+            // waiting messages cleanly instead of failing wake attempts.
+            if lifecycle.as_deref() == Some("sleeping")
+                && head.is_some()
+                && crate::accounts::removed_account::blocks_without_replacement(
+                    repository, &session,
+                )
+            {
+                let stays = crate::accounts::removed_account::waits_with(repository, &session)
+                    .unwrap_or_default();
+                return head.map_or(Assessment::Skip, |head| {
+                    hold(head, WaitReason::removed(stays))
                 });
             }
             return match not_running_head(lifecycle.as_deref(), head) {
@@ -1122,7 +1142,11 @@ impl SessionChatQueueRuntime {
             let recovery = &session["runtimeSettings"]["accountRecovery"];
             return hold(
                 head,
-                if crate::accounts::limit_hold::waits_at_limit(&session) {
+                if let Some(stays) =
+                    crate::accounts::removed_account::waits_with(repository, &session)
+                {
+                    WaitReason::removed(stays)
+                } else if crate::accounts::limit_hold::waits_at_limit(&session) {
                     WaitReason::AtLimit(crate::accounts::limit_hold::RowWaitsFor::Account)
                 } else if recovery["trigger"].as_str() == Some("loginExpired")
                     && recovery["status"].as_str() != Some("retrying")
@@ -1258,6 +1282,13 @@ impl SessionChatQueueRuntime {
             return hold(head, WaitReason::AgentExited);
         }
         if let Some(notice) = notice {
+            if notice.account_removed_blocking() {
+                self.reset_gate(key);
+                return hold(
+                    head,
+                    WaitReason::removed(notice.removed_account_stays.clone()),
+                );
+            }
             if let Some(reason) = sign_in_wait(repository, &session, &notice) {
                 self.reset_gate(key);
                 return hold(head, reason);
@@ -1595,7 +1626,9 @@ fn notice_fails_a_row(notice: &crate::session_chat_notice::SessionChatTerminalNo
 fn startup_notice_wait(
     notice: &crate::session_chat_notice::SessionChatTerminalNotice,
 ) -> Option<WaitReason> {
-    if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
+    if notice.account_removed_blocking() {
+        Some(WaitReason::removed(notice.removed_account_stays.clone()))
+    } else if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
@@ -1644,6 +1677,14 @@ fn sign_in_wait(
 
 /// An account switch or recovery is under way, which owns the session's next input.
 fn account_recovery_waiting(session: &Value) -> bool {
+    if matches!(
+        session
+            .pointer("/runtimeSettings/accountSwitch/phase")
+            .and_then(Value::as_str),
+        Some("switching" | "resuming")
+    ) {
+        return true;
+    }
     matches!(
         session
             .pointer("/runtimeSettings/accountRecovery/status")

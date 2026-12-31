@@ -234,6 +234,35 @@ fn suggestions_shown(count: usize, all_suggested: bool) -> usize {
     }
 }
 
+/// A button's tooltip that opens under the button (above it where there is no room) instead of at
+/// the pointer, which is on the button, so it never covers the button it names.
+trait TooltipUnder: gpui::StatefulInteractiveElement + gpui::ParentElement + Sized {
+    fn tooltip_under(self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        let button = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let button_writer = button.clone();
+        self.on_prepaint(move |bounds, _, _| button_writer.set(bounds))
+            .tooltip(move |window, cx| {
+                let button = button.get();
+                // One sentence wraps; `sidebar_style_tooltip` would end a long one in "…".
+                let tip = if text.trim().contains('\n') {
+                    sidebar_style_tooltip(text.clone(), window, cx)
+                } else {
+                    titlebar_tooltip(text.trim().to_owned(), window, cx)
+                };
+                if window.tooltip_presenter_active() {
+                    crate::app::window::frosted_host::anchor_tooltip_below(tip.entity_id(), button);
+                    tip
+                } else {
+                    let (top_gap, bottom_gap) = row_card_gaps(button, &text, window);
+                    tooltip_with_gap(tip, top_gap, bottom_gap, cx)
+                }
+            })
+    }
+}
+
+impl TooltipUnder for gpui::Stateful<gpui::Div> {}
+
 /// The clear space a row's card needs so it opens beyond the row rather than over its buttons:
 /// `(top, bottom)` padding for the card, one of them the distance from the pointer to the row's
 /// near edge and the other zero. The card opens below the row when the window has room for it
@@ -752,7 +781,7 @@ impl SessionLinksList {
             .aria_label(aria)
             .children(icon.map(|icon| titlebar_svg_icon(icon, 11.0, ink)))
             .child(label)
-            .tooltip(move |window, cx| sidebar_style_tooltip(tooltip.clone(), window, cx))
+            .tooltip_under(tooltip)
             .on_click(cx.listener(move |list, event, window, cx| {
                 cx.stop_propagation();
                 on_click(list, event, window, cx);
@@ -792,7 +821,7 @@ impl SessionLinksList {
                 13.0,
                 chrome_ink().opacity(0.7).into(),
             ))
-            .tooltip(|window, cx| sidebar_style_tooltip("More actions".to_string(), window, cx))
+            .tooltip_under("More actions")
             .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
                 list.menu_open = if list.menu_open.as_deref() == Some(key.as_str()) {
@@ -1050,11 +1079,7 @@ impl SessionLinksList {
                         14.0,
                         tone_color,
                     ))
-                    .when(!tooltip.is_empty(), |icon| {
-                        icon.tooltip(move |window, cx| {
-                            sidebar_style_tooltip(tooltip.clone(), window, cx)
-                        })
-                    })
+                    .when(!tooltip.is_empty(), |icon| icon.tooltip_under(tooltip))
             })
             .child(
                 v_flex()
@@ -1089,14 +1114,7 @@ impl SessionLinksList {
                                             11.0,
                                             chrome_ink().opacity(0.55).into(),
                                         ))
-                                        .tooltip(|window, cx| {
-                                            sidebar_style_tooltip(
-                                                "Watched: its changes message the agent"
-                                                    .to_string(),
-                                                window,
-                                                cx,
-                                            )
-                                        }),
+                                        .tooltip_under("Watched: its changes message the agent"),
                                 )
                             })
                             .child(
@@ -1202,17 +1220,10 @@ impl SessionLinksList {
                     chrome_ink().opacity(0.6).into()
                 },
             ))
-            .tooltip(move |window, cx| {
-                sidebar_style_tooltip(
-                    if armed {
-                        "Click again to remove the link"
-                    } else {
-                        "Remove from this session"
-                    }
-                    .to_string(),
-                    window,
-                    cx,
-                )
+            .tooltip_under(if armed {
+                "Click again to remove the link"
+            } else {
+                "Remove from this session"
             })
             .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
@@ -1253,7 +1264,7 @@ impl SessionLinksList {
                 13.0,
                 chrome_ink().opacity(0.7).into(),
             ))
-            .tooltip(move |window, cx| sidebar_style_tooltip(tooltip.to_string(), window, cx))
+            .tooltip_under(tooltip)
             .on_click(cx.listener(move |list, event, window, cx| {
                 cx.stop_propagation();
                 on_click(list, event, window, cx);
@@ -1490,13 +1501,7 @@ impl SessionLinksList {
                     chrome_ink().opacity(0.6).into()
                 },
             ))
-            .tooltip(move |window, cx| {
-                sidebar_style_tooltip(
-                    if armed { "Remove all?" } else { "Remove all" }.to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .tooltip_under(if armed { "Remove all?" } else { "Remove all" })
             .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
                 list.click_remove_all_in_section(section, cx);
@@ -1621,9 +1626,7 @@ impl SessionLinksList {
                                 })
                                 .role(gpui::Role::Button)
                                 .aria_label("Clean up")
-                                .tooltip(move |window, cx| {
-                                    sidebar_style_tooltip(clean_up_tip.clone(), window, cx)
-                                })
+                                .tooltip_under(clean_up_tip)
                                 .on_click(cx.listener(move |list, _, _, cx| {
                                     cx.stop_propagation();
                                     list.send(clean_up_cmd.clone(), cx);
@@ -1648,9 +1651,7 @@ impl SessionLinksList {
                                 })
                                 .role(gpui::Role::Button)
                                 .aria_label("Keep")
-                                .tooltip(move |window, cx| {
-                                    sidebar_style_tooltip(keep_tip.clone(), window, cx)
-                                })
+                                .tooltip_under(keep_tip)
                                 .on_click(cx.listener(move |list, _, _, cx| {
                                     cx.stop_propagation();
                                     list.send(keep_cmd.clone(), cx);
@@ -1700,13 +1701,7 @@ impl SessionLinksList {
                 12.0,
                 chrome_ink().opacity(0.78).into(),
             ))
-            .tooltip(|window, cx| {
-                sidebar_style_tooltip(
-                    "Remove this worktree and put the thread to sleep.".to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .tooltip_under("Remove this worktree and put the thread to sleep.")
             .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
                 list.send(
@@ -1742,14 +1737,9 @@ impl SessionLinksList {
                 12.0,
                 chrome_ink().opacity(0.6).into(),
             ))
-            .tooltip(|window, cx| {
-                sidebar_style_tooltip(
-                    "Keep this thread and its worktree. Ghostex won't ask again for this PR."
-                        .to_string(),
-                    window,
-                    cx,
-                )
-            })
+            .tooltip_under(
+                "Keep this thread and its worktree. Ghostex won't ask again for this PR.",
+            )
             .on_click(cx.listener(move |list, _, _, cx| {
                 cx.stop_propagation();
                 list.send(
@@ -1909,14 +1899,7 @@ impl SessionLinksList {
                         })
                         .role(gpui::Role::Button)
                         .aria_label("Undo")
-                        .tooltip(|window, cx| {
-                            sidebar_style_tooltip(
-                                "Put the worktrees back on their branches and keep them."
-                                    .to_string(),
-                                window,
-                                cx,
-                            )
-                        })
+                        .tooltip_under("Put the worktrees back on their branches and keep them.")
                         .on_click(cx.listener(move |list, _, _, cx| {
                             cx.stop_propagation();
                             list.send(undo_cmd.clone(), cx);

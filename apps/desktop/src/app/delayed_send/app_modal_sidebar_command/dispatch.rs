@@ -249,6 +249,8 @@ impl GhostexGpuiApp {
             {
                 self.run_quick_access_command_row(command_type, command, window, cx);
             }
+            // Settings > Devices > Apps's Connect an app (tabs/remote/outside_apps.rs).
+            "openConnectApp" => self.open_gpui_connect_app_modal(cx),
             // Settings > Devices's Connect a phone and Connect a computer (tabs/remote/).
             "openConnectDevice" => {
                 let device = command

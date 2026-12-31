@@ -305,6 +305,9 @@ fn plan(state: &AppState, params: &Map<String, Value>) -> Result<Plan, DomainSta
     };
     // Asked before anything stops: a CLI that is not installed, an account that can't be used.
     fresh_row(&db, &plan.project, &plan.session, &plan.to_id, params)?;
+    if !plan.from_id.eq_ignore_ascii_case(&plan.to_id) {
+        crate::accounts::apart::leaving::refuse(&db, &plan.session)?;
+    }
     Ok(plan)
 }
 

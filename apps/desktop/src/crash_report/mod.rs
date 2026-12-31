@@ -74,7 +74,13 @@ const TEST_COPY_FEEDBACK_BLOCKED_CODE: &str = "testCopyFeedbackBlocked";
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum CrashReportSendResult {
     Sent(SentCrash),
-    SavedLocally { message: String },
+    SavedLocally {
+        message: String,
+    },
+    /// It can't go out now: gxserver keeps it and sends it by itself (server/src/feedback/outbox.rs).
+    Kept {
+        message: String,
+    },
 }
 
 /// Whether `raw_url` points at a local loopback or RFC 2606/6761 reserved test address rather than
@@ -219,6 +225,12 @@ pub(crate) async fn send_report(
         }
         Err(error) => return Err(error.message),
     };
+    if answer["waiting"] == true {
+        record::clear_pending();
+        return Ok(CrashReportSendResult::Kept {
+            message: answer["message"].as_str().unwrap_or_default().to_string(),
+        });
+    }
     let (Some(issue_number), Some(issue_url)) =
         (answer["issueNumber"].as_u64(), answer["issueUrl"].as_str())
     else {

@@ -170,6 +170,9 @@ impl GhostexGpuiApp {
                     self.web_restore_previous_session_from_history(history_id, named, found, cx);
                 }
             }
+            "deletePreviousSession" => {
+                self.delete_closed_chat(&Value::Object(command.clone()), cx);
+            }
             "openBrowserChat" => {
                 self.gx_store_run_app_modal_create_command(&command_type, cx);
             }

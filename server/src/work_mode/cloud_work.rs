@@ -339,12 +339,21 @@ pub(crate) fn start_cloud_work(
         let project = repository
             .get_project(&plan.project_id)?
             .ok_or_else(|| DomainStateError::not_found("The ticket's project does not exist."))?;
-        crate::claude_cloud::pick_claude_account(
-            &db,
-            &project,
-            text(params, "accountId").as_deref(),
-            &Map::new(),
-        )?
+        let wanted = match text(params, "accountId") {
+            Some(id) if crate::accounts::named_by::is_agent(params) => {
+                Some(crate::accounts::named_by::for_new_chat(
+                    &db,
+                    &project,
+                    &Map::new(),
+                    &Map::new(),
+                    ("claude", Some("claude"), None),
+                    &id,
+                    false,
+                )?)
+            }
+            wanted => wanted,
+        };
+        crate::claude_cloud::pick_claude_account(&db, &project, wanted.as_deref(), &Map::new())?
     };
     let runner = match account.get("accountId").and_then(Value::as_str) {
         Some(account_id) if provider.id == "claude-code" => {

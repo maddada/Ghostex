@@ -28,6 +28,8 @@ use crate::session_chat_open_questions::KEPT_WITH_THE_CHAT;
 /// After the two versions of an ordinary chat's pack, which a computer that knows no coordinator
 /// moves refuses.
 const VERSION: u64 = 3;
+/// A coordinator's worker with its code (crew_leaving.rs).
+const WORKER_VERSION: u64 = 5;
 /// The most a parcel's contents may unzip to.
 const CONTENTS_MAX_BYTES: u64 = 512 * 1024 * 1024;
 const FOLDER: &str = "coordinator-moves";
@@ -72,11 +74,23 @@ pub(super) fn hash(bytes: &[u8]) -> String {
 }
 
 impl Parcel {
+    pub(super) fn is_worker(&self) -> bool {
+        self.version == WORKER_VERSION
+    }
+
     pub(super) fn fill(&mut self, contents: &Contents) -> Result<()> {
+        self.fill_as(VERSION, contents)
+    }
+
+    pub(super) fn fill_worker(&mut self, load: &impl Serialize) -> Result<()> {
+        self.fill_as(WORKER_VERSION, load)
+    }
+
+    fn fill_as(&mut self, version: u64, contents: &impl Serialize) -> Result<()> {
         let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         serde_json::to_writer(&mut zip, contents).map_err(internal)?;
         zip.flush().map_err(internal)?;
-        self.version = VERSION;
+        self.version = version;
         self.contents = BASE64.encode(zip.finish().map_err(internal)?);
         self.contents_hash = hash(self.contents.as_bytes());
         if self.contents.len() > computer::PACK_MAX_BYTES - 1024 * 1024 {
@@ -88,11 +102,11 @@ impl Parcel {
     /// The parcel in a request, whole.
     pub(super) fn of(value: Value) -> Result<Self> {
         let version = value["version"].as_u64();
-        if version.is_some_and(|version| version > VERSION) {
+        if version.is_some_and(|version| version > WORKER_VERSION) {
             return Err(refuse("Update Ghostex on this computer first."));
         }
         let parcel: Self = serde_json::from_value(value).map_err(internal)?;
-        let whole = parcel.version == VERSION
+        let whole = matches!(parcel.version, VERSION | WORKER_VERSION)
             && is_move_id(&parcel.move_id)
             && parcel.contents_hash == hash(parcel.contents.as_bytes());
         if !whole {
@@ -101,7 +115,7 @@ impl Parcel {
         Ok(parcel)
     }
 
-    pub(super) fn open(&self) -> Result<Contents> {
+    pub(super) fn open<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         let zipped = BASE64.decode(&self.contents).map_err(internal)?;
         let unzipped = flate2::read::GzDecoder::new(zipped.as_slice()).take(CONTENTS_MAX_BYTES);
         serde_json::from_reader(std::io::BufReader::new(unzipped)).map_err(internal)

@@ -164,6 +164,8 @@ pub struct QuickAccessData {
     pub built_in_browser_missing: bool,
     /// The connected computers, in the sidebar's order.
     pub machines: Vec<QuickAccessMachine>,
+    /// The computers that can bring a deleted chat back, `""` for this one.
+    pub deletes_chats: std::collections::BTreeSet<String>,
     pub inbox: Vec<QuickAccessInboxItem>,
     pub spaces: Vec<QuickAccessSpace>,
 }

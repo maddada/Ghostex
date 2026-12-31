@@ -63,6 +63,11 @@ fn insert_fields(
             )
             .as_str()),
         );
+        let runtime = raw_session.and_then(|session| session.get("runtimeSettings"));
+        let stays = runtime.and_then(|runtime| runtime.get(crate::coordinator_move::STAYS_KEY));
+        if stays == Some(&json!(true)) {
+            object.insert("staysOnThisComputer".to_string(), json!(true));
+        }
     }
 }
 
