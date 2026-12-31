@@ -1915,6 +1915,7 @@ fn owe_answer(state: &mut ChatState, context: &ChatContext, phase: SendPhase) {
 }
 
 fn wait_request(state: &mut ChatState, request_id: u64) {
+    crate::session::computer::new_call(state);
     if let Some(submission) = state.composer.submitting.as_mut() {
         submission.request = Some(request_id);
         submission.storage = None;

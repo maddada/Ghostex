@@ -274,7 +274,6 @@ pub(crate) fn give_up_send(state: &ChatState) -> Option<Effect> {
 
 /// The head message's call left: from now the computer owes it an answer.
 pub(crate) fn call_left(state: &mut ChatState, context: &ChatContext) {
-    state.session.computer.there_while_out = false;
     let Some(wait) = remote(state).and_then(|computer| computer.send_wait_ms) else {
         return;
     };
@@ -739,6 +738,12 @@ pub fn changed(
 fn is_there(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
     state.session.computer.there_while_out = crate::composer::send::delivering(state);
     crate::composer::send::go_again(state, context)
+}
+
+/// A call of the head message leaves: a sign from before says nothing about it, also when it was
+/// given during the message ahead of this one.
+pub(crate) fn new_call(state: &mut ChatState) {
+    state.session.computer.there_while_out = false;
 }
 
 /// Whether the head message's call, which just broke off, goes again at once: the computer gave a
