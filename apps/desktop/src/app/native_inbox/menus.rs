@@ -597,34 +597,6 @@ pub(super) fn section_of(project: &InboxProject) -> SnoozeSection {
     SnoozeSection::Project(project.machine.clone(), project.project_id.clone())
 }
 
-/// The projects the Inbox can show, ticked when it does; the muted ones say so.
-pub(super) fn projects_menu(list: &InboxList) -> Vec<Value> {
-    list.projects
-        .iter()
-        .map(|project| {
-            let mut item = json!({
-                "label": project.name,
-                "checked": !project.left_out && !project.muted,
-                "keepOpen": true,
-                "disabled": project.muted,
-                "command": {
-                    "type": "inboxMenu",
-                    "op": "project",
-                    "machineId": project.machine.remote_id(),
-                    "projectId": project.project_id,
-                    "leftOut": !project.left_out,
-                },
-            });
-            if project.muted {
-                item["suffix"] = json!("Muted");
-            } else if let Some(computer) = &project.computer {
-                item["suffix"] = json!(computer);
-            }
-            item
-        })
-        .collect()
-}
-
 impl InboxPage {
     pub(super) fn show_menu(
         &self,
@@ -639,7 +611,12 @@ impl InboxPage {
             .page_bounds
             .get()
             .unwrap_or_else(|| Bounds::new(point(px(0.0), px(0.0)), window.viewport_size()));
+        let changes = name == PROJECTS_MENU;
         let mut opener = SidebarMenuOpener::below(owner).toggled_by(name, press);
+        if changes {
+            // It grows and shrinks while it is open: always under its button, its rows scrolling.
+            opener = opener.capped(f32::from(region.size.height));
+        }
         opener.align = SidebarMenuAlign::Right;
         GhostexGpuiApp::show_native_menu_in_region(
             &Value::Array(items),
@@ -922,23 +899,23 @@ impl GhostexGpuiApp {
                 json!({ "op": "projects", "leftOut": { project_id: command["leftOut"] } }),
                 cx,
             ),
+            "projectOnly" => {
+                let only = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.show_only_inbox_project(&only, cx);
+            }
+            "pickProjects" => self.pick_inbox_projects(text(command, "pick"), cx),
+            "mutedProjects" => self.toggle_muted_inbox_projects(),
+            "unmuteProject" => {
+                let picked = ghostex_gx_core::ProjectKey {
+                    machine,
+                    project_id,
+                };
+                self.gx_store_unmute_picked(picked, cx);
+            }
             _ => {}
-        }
-    }
-
-    /// The Projects menu stays open while its rows are ticked: its ticks follow the list.
-    pub(crate) fn refresh_open_inbox_projects_menu(&mut self) {
-        let list = self.gx_store.inbox.list();
-        let Some(menu) = self
-            .native_sidebar
-            .menu
-            .as_mut()
-            .filter(|menu| menu.trigger.as_deref() == Some(PROJECTS_MENU))
-        else {
-            return;
-        };
-        if let Some(panel) = menu.panels.first_mut() {
-            panel.items = projects_menu(&list);
         }
     }
 }
