@@ -146,8 +146,10 @@ async fn held_page_and_inbox_answers_keep_their_order() {
     let worker = Worker::new("claude");
     worker.waits_for_the_next_stop("Then write the changelog");
     let (first, last) = (worker.asks("Commit it?"), worker.asks("Push it?"));
-    let page =
-        "<ghostex-page-answers page=\"p1\" title=\"Colours\">\nQ9: Blue\n</ghostex-page-answers>";
+    let page = &format!(
+        "<ghostex-page-answers page=\"{}\" title=\"Colours\">\nQ9: Blue\n</ghostex-page-answers>",
+        "0a".repeat(16)
+    );
     worker.takes_answer(&first, "Yes").await;
     crate::session_chat_send::sender_mark::note_user_send(
         &worker.chat.state.paths,
@@ -271,11 +273,13 @@ async fn an_answer_waits_for_a_compaction() {
     let ask = worker.asks("Commit it?");
     let compacting = crate::session_chat_compacting::SESSION_CHAT_COMPACTING_DETECTED_AT_KEY;
     let now = chrono::Utc::now().to_rfc3339();
+    *host.activity.lock().unwrap() =
+        json!({ "kind": "compacting", "label": "Compacting conversation", "detectedAt": now });
     worker.chat.set(compacting, json!(now));
     let _queue = worker.chat.runs_queue();
     worker.takes_answer(&ask, "Yes").await;
     nothing_taken(&host).await;
-    worker.chat.set(compacting, Value::Null);
+    *host.activity.lock().unwrap() = Value::Null;
     all_taken(&host, &[&format!("{}: Yes", ask.0)]).await;
 }
 
