@@ -149,6 +149,7 @@ pub(in crate::app::native_inbox) struct RunView {
     follows_focus: crate::app::element::FollowsFocus,
     steady: crate::app::native_chat::steady_list::SteadyList,
     lines: std::cell::RefCell<Option<Rc<list::RunLines>>>,
+    folds: crate::app::native_inbox::folds::FoldMotions,
     /// The list still has to be scrolled to the row that is open.
     reveal: Rc<Cell<bool>>,
     /// Where it scrolls to for that, and the glide it is on with when that last moved.
@@ -347,6 +348,7 @@ impl InboxPage {
             InboxRunPhase::End => self.render_run_end(run, p, window, cx),
         };
         let bare = self.look().is_bare();
+        self.step_run_folds(run, cx);
         let list = (has_list && !bare).then(|| {
             div()
                 .flex_shrink_0()
@@ -1138,7 +1140,9 @@ impl InboxPage {
 
     /// What the end offers over its Done: on to what is left, or to what finished.
     fn run_goes_on(&self, run: &InboxRun, cx: &gpui::App) -> Option<&'static str> {
-        if run.passed_over() {
+        if run.waits_folded() {
+            Some("Open what you folded")
+        } else if run.passed_over() {
             Some("Start from the top")
         } else if run.rest() > 0 {
             Some("Go on")

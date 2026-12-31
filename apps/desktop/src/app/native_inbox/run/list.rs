@@ -1,5 +1,9 @@
 //! The Inbox beside an item: Urgent, every project, then Suggestions, with what is open now
 //! highlighted, what is done checked, and a section that is done folded to one line.
+//!
+//! Its heads have the chevron of the list alone, which is the sidebar's. The folds are the run's own
+//! (gx-core `InboxRun::toggle_fold`): Catch up goes past a folded section, and starts with all of
+//! them open.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -23,14 +27,16 @@ use super::{LIST_WIDTH, LIST_WIDTH_NARROW};
 use crate::app::element::{RowHeights, RowKinds, count_badge, on_screen, rows_on_screen};
 use crate::app::native_chat::zoom::chat_scale;
 use crate::app::native_chat::{AGE_WIDTH, mark_text, rest_mark};
+use crate::app::native_inbox::folds::fold_all_picture;
 use crate::app::native_inbox::menus::done_menu;
 use crate::app::native_inbox::motion::{
     Rows, Side, SplitFrame, finished_name, head_name, row_name,
 };
 use crate::app::native_inbox::page::InboxPage;
 use crate::app::native_inbox::parts::{
-    ROW_TEXT, age, at, icon_at, icon_button_saying, suggestions_tile, urgent_tile,
+    ROW_TEXT, age, at, icon_at, icon_button, icon_button_saying, suggestions_tile, urgent_tile,
 };
+use crate::app::native_inbox::render::head_chevron;
 use crate::app::native_inbox::rows::{mark, row_rating, row_repeats, suggestion_word, text};
 use crate::app::native_sidebar::status::QUESTION_COLOR;
 use crate::app::screenshot_mode::masked_string;
@@ -38,12 +44,13 @@ use crate::app::window::native_modal_kit::{
     ModalPalette, app_vertical_scrollbar, hsla, rgba_of, ui_focus_ring_inset, ui_hover_wash,
 };
 use crate::app::window::toast::list_behind_toast;
+use crate::fold_motion::{FoldMotion, render_fold};
 
 const HEAD: f32 = 32.0;
 const ROW: f32 = 30.0;
 /// Where a row's title and a head's name start, and the middle of their lines.
 const ROW_TITLE: (f32, f32) = (30.0, ROW / 2.0);
-const HEAD_NAME: (f32, f32) = (32.0, HEAD / 2.0);
+const HEAD_NAME: (f32, f32) = (54.0, HEAD / 2.0);
 
 /// Where the rows of a run are and what they are called, read once per change of the run and not on
 /// every frame of a scroll.
@@ -116,6 +123,37 @@ impl InboxPage {
             sections,
         });
         kept.insert(lines).clone()
+    }
+
+    /// Sends every section's motion to where its fold is now, before the list is drawn.
+    pub(super) fn step_run_folds(&mut self, run: &InboxRun, cx: &gpui::App) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let duration = app.read(cx).native_sidebar_fold_duration();
+        for section in run.sections() {
+            let key = section.group.key();
+            let folded = run.is_folded(key);
+            (self.run_view.folds.entry(key.to_string()))
+                .or_insert_with(|| FoldMotion::settled(folded))
+                .fold_to(folded, duration);
+        }
+    }
+
+    /// The button over the list that folds all its sections or opens them again, as the list alone
+    /// has it.
+    pub(super) fn run_fold_all_button(
+        &self,
+        run: &InboxRun,
+        p: &ModalPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (label, icon) = fold_all_picture(run.any_section_open());
+        icon_button("inbox-run-fold-all", icon, label, p)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run_step(cx, InboxRun::toggle_fold_all);
+            }))
+            .into_any_element()
     }
 
     pub(super) fn run_list_width(&self) -> f32 {
@@ -204,8 +242,21 @@ impl InboxPage {
         }
         match state {
             InboxSectionState::Open => {
-                let mut lines = vec![head(self.run_head(run, section, p, cx))];
-                lines.extend(self.run_rows(run, rows, place, p, cx));
+                let key = section.group.key();
+                let mut lines = vec![head(self.run_head(run, section, true, p, cx))];
+                let motion = self.run_view.folds.get(key);
+                if motion.map_or(!run.is_folded(key), FoldMotion::present) {
+                    let rows = v_flex()
+                        .w_full()
+                        .children(self.run_rows(run, rows, place, p, cx));
+                    let name = key.to_string();
+                    lines.push(render_fold(
+                        cx.entity(),
+                        motion,
+                        move |page: &mut Self| page.run_view.folds.get_mut(&name),
+                        rows,
+                    ));
+                }
                 lines
             }
             InboxSectionState::Skipped => vec![head(self.run_fold(run, section, None, p, cx))],
@@ -300,6 +351,7 @@ impl InboxPage {
                 crate::app::native_chat::review_blue(p.light),
             ),
             (count(&|part| part == InboxPart::Finished), p.success),
+            (count(&|part| part == InboxPart::Suggestion), p.muted),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
@@ -309,14 +361,27 @@ impl InboxPage {
         .collect()
     }
 
+    /// `folds` while the run is on: its press folds the section away or opens it again.
     fn run_head(
         &self,
         run: &InboxRun,
         section: &InboxRunSection<'_>,
+        folds: bool,
         p: &ModalPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let group = SharedString::from(format!("inbox-run-head-{}", section.group.key()));
+        let key = section.group.key();
+        let folded = folds && run.is_folded(key);
+        // What is on screen is in here: its row is folded away, so the head stands in for it.
+        let holds_open = folded
+            && (run.step()).is_some_and(|step| {
+                section
+                    .entries
+                    .iter()
+                    .any(|entry| entry.key == step.entry.key)
+            });
+        let fold_key = key.to_string();
+        let group = SharedString::from(format!("inbox-run-head-{key}"));
         // The one that is open has its Skip over the item.
         let here = run.can_skip().map(|project| project.key.clone());
         let skip = (section.group.project())
@@ -330,20 +395,56 @@ impl InboxPage {
             .map(|project| project.key.clone());
         let ring = p.focus_border;
         let (ink, wash) = (p.foreground, ui_hover_wash(p.foreground));
-        h_flex()
-            .group(group.clone())
-            .w_full()
-            .h(at(HEAD))
+        let name = h_flex()
+            .id(SharedString::from(format!("inbox-run-fold-{key}")))
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .pl(at(8.0))
-            .pr(at(4.0))
             .gap(at(8.0))
+            .children(folds.then(|| head_chevron(folded, p)))
             .children(match section.group {
                 InboxRunGroup::Urgent => Some(urgent_tile().into_any_element()),
                 InboxRunGroup::Suggestions => Some(suggestions_tile(p).into_any_element()),
                 InboxRunGroup::Project(_) => None,
             })
             .children(self.run_name(section.group, false, p, cx))
-            .child(div().flex_1())
+            // An open one's rows are right there to see, as in the list alone.
+            .when(folded, |name| {
+                let fresh = (section.entries.iter())
+                    .any(|entry| entry.fresh && entry.mark.is_none() && !entry.gone);
+                name.children(self.run_counts(section, p))
+                    .when(fresh, |name| name.child(new_tag(p)))
+            })
+            .when(folds, |name| {
+                name.role(gpui::Role::Button)
+                    .aria_label(match section.group {
+                        InboxRunGroup::Project(project) => project.name.clone(),
+                        InboxRunGroup::Urgent => "Urgent".to_string(),
+                        InboxRunGroup::Suggestions => "Suggestions".to_string(),
+                    })
+                    .aria_expanded(!folded)
+                    .tab_index(0)
+                    .focus_visible(move |name| {
+                        name.rounded(at(8.0)).shadow(ui_focus_ring_inset(ring))
+                    })
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let key = fold_key.clone();
+                        this.run_step(cx, move |run| run.toggle_fold(&key));
+                    }))
+            });
+        h_flex()
+            .group(group.clone())
+            .w_full()
+            .h(at(HEAD))
+            .pr(at(4.0))
+            .rounded(at(8.0))
+            .when(holds_open, |head| head.bg(hsla(rgba_of(p.foreground, 0.1))))
+            .when(folds && !holds_open, |head| {
+                head.hover(move |head| head.bg(hsla(wash)))
+            })
+            .child(name)
             .when_some(skip, |head, project| {
                 head.child(
                     div()
@@ -387,7 +488,7 @@ impl InboxPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(project) = (section.group.project()).filter(|_| run.projects().len() > 1) else {
-            return self.run_head(run, section, p, cx);
+            return self.run_head(run, section, false, p, cx);
         };
         let on = !run.is_off(&project.key);
         let key = project.key.clone();

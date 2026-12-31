@@ -292,6 +292,10 @@ pub struct InboxRun {
     /// The projects unticked at the start or skipped since.
     off: BTreeSet<String>,
     only: Option<InboxPart>,
+    /// The sections folded away in the list, by [`InboxRunGroup::key`], and those that were open
+    /// when all were folded. The run goes past what is in them; their heads keep the number.
+    folded: BTreeSet<String>,
+    open_before: Vec<String>,
     current: Option<InboxStepId>,
     /// The end of the list went back up for what came in meanwhile: only that comes from here on,
     /// so what was passed over above does not come along. A row opened, or a start from the top,
@@ -345,6 +349,8 @@ impl InboxRun {
             entries: Vec::new(),
             off: BTreeSet::new(),
             only: None,
+            folded: BTreeSet::new(),
+            open_before: Vec::new(),
             current: None,
             back: false,
             known: Vec::new(),
@@ -505,7 +511,69 @@ impl InboxRun {
     fn came_in(&self) -> Vec<InboxStepId> {
         (self.steps().into_iter())
             .filter(|step| step.entry.fresh && self.is_left(step.entry))
+            .filter(|step| !self.is_folded_away(step.entry))
             .map(|step| step.id)
+            .collect()
+    }
+
+    /// The key of the section the entry stands in ([`Self::places`]).
+    pub fn section_of(&self, entry: &InboxRunEntry) -> &str {
+        let left_out = self.is_off(&entry.project);
+        if entry.urgent && self.entries.len() > 1 && !left_out {
+            InboxRunGroup::Urgent.key()
+        } else if entry.part == InboxPart::Suggestion && !left_out {
+            InboxRunGroup::Suggestions.key()
+        } else {
+            self.project(&entry.project)
+                .map_or("", |project| InboxRunGroup::Project(project).key())
+        }
+    }
+
+    pub fn is_folded(&self, section: &str) -> bool {
+        self.folded.contains(section)
+    }
+
+    fn is_folded_away(&self, entry: &InboxRunEntry) -> bool {
+        !self.folded.is_empty() && self.is_folded(self.section_of(entry))
+    }
+
+    /// How many of those still to go through are in folded sections.
+    fn left_folded(&self) -> usize {
+        (self.entries.iter())
+            .filter(|entry| self.is_left(entry) && self.is_folded_away(entry))
+            .count()
+    }
+
+    /// Whether all that is left is in folded sections, which the end offers to open.
+    pub fn waits_folded(&self) -> bool {
+        let left = self.left();
+        left > 0 && self.left_folded() == left
+    }
+
+    /// A section's chevron. The item on screen stays, also when its own section folds.
+    pub fn toggle_fold(&mut self, section: &str) {
+        if !self.folded.remove(section) {
+            self.folded.insert(section.to_string());
+        }
+    }
+
+    /// The button for all of them, which works as the sidebar's (`fold_all.rs`).
+    pub fn toggle_fold_all(&mut self) {
+        let sections = self.fold_names();
+        crate::toggle_fold_all(&mut self.folded, sections, &mut self.open_before);
+    }
+
+    pub fn any_section_open(&self) -> bool {
+        self.fold_names()
+            .iter()
+            .any(|section| !self.is_folded(section))
+    }
+
+    /// The sections that have a chevron: one that is done or left out is a line of its own.
+    fn fold_names(&self) -> Vec<String> {
+        (self.sections().iter())
+            .filter(|section| self.section_state(section) == InboxSectionState::Open)
+            .map(|section| section.group.key().to_string())
             .collect()
     }
 
@@ -682,7 +750,7 @@ impl InboxRun {
 
     /// Whether the run goes on to `entry` by itself once it is there.
     fn comes(&self, entry: &InboxRunEntry) -> bool {
-        self.is_left(entry) && (!self.back || entry.fresh)
+        self.is_left(entry) && !self.is_folded_away(entry) && (!self.back || entry.fresh)
     }
 
     /// Every step below the one on screen, all of them without one. Where the reader is is no part
@@ -840,6 +908,9 @@ impl InboxRun {
         self.only = None;
         self.looked_from = None;
         self.back = false;
+        if self.waits_folded() {
+            self.folded.clear();
+        }
         self.advance();
     }
 
@@ -1070,6 +1141,7 @@ impl InboxRun {
     /// A skipped project's row pressed: it is back in the run, which goes on with it from the end.
     pub fn unskip(&mut self, project: &str) {
         self.off.remove(project);
+        self.folded.remove(project);
         if self.phase != InboxRunPhase::End {
             return;
         }
@@ -1414,7 +1486,7 @@ impl InboxRun {
     pub fn end_words(&self) -> (String, String, String) {
         let tally = self.tally();
         let (stays, rest) = (tally.later + tally.skipped, self.rest());
-        let above = self.passed_over();
+        let (above, folded) = (self.passed_over(), self.left_folded());
         let title = match self.only {
             _ if above => "That\u{2019}s the end of the list",
             Some(_) if rest > 0 => "That part is done",
@@ -1437,6 +1509,11 @@ impl InboxRun {
         let kept = match (rest, stays) {
             (0, 0) => String::new(),
             (0, stays) => format!("{stays} {} in your Inbox, skipped", stay(stays)),
+            (1, _) if folded == 1 => "1 more waits in a folded section".to_string(),
+            (rest, _) if folded == rest => format!("{rest} more wait in folded sections"),
+            (rest, _) if folded > 0 => {
+                format!("{rest} more wait, {folded} of them in folded sections")
+            }
             (1, _) if above => "1 more waits above".to_string(),
             (rest, _) if above => format!("{rest} more wait above"),
             (1, _) => "1 more waits in your Inbox".to_string(),

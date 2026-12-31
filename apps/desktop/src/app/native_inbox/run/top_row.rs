@@ -143,7 +143,7 @@ impl InboxPage {
         // The counts are whole or they are not there at all (`SUMMARY_FROM` in render.rs).
         let first = summary.split(", ").next().unwrap_or_default();
         let (counts, counts_width) = if has_list {
-            let room = list - at(EDGE + TITLE + GAP) - px(lights);
+            let room = list - at(EDGE + TITLE + GAP + ICON_BUTTON + GAP) - px(lights);
             let fits = |words: &&str| px(wide(words, 13.0)) <= room;
             ([summary, first].into_iter().find(fits), px(0.0))
         } else {
@@ -151,14 +151,19 @@ impl InboxPage {
             let width = words.map_or(px(0.0), |words| px(wide(words, 13.0)) + at(9.0));
             (words, width)
         };
-        let left = left.children(counts.map(|words| {
-            div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_size(at(13.0))
-                .text_color(hsla(p.muted))
-                .child(words.to_string())
-        }));
+        let left = left
+            .children(counts.map(|words| {
+                div()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_size(at(13.0))
+                    .text_color(hsla(p.muted))
+                    .child(words.to_string())
+            }))
+            .when(has_list, |left| {
+                left.child(div().flex_1())
+                    .child(self.run_fold_all_button(run, p, cx))
+            });
         let whole = at(self.page_width()) - at(EDGE) - px(caption);
         let room = if has_list {
             whole - list - at(GAP)

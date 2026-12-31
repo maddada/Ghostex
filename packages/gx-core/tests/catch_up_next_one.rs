@@ -131,3 +131,27 @@ fn undo_is_back_on_its_item_or_stays_when_that_is_gone() {
     run.undo();
     assert_eq!(on(&run), "d");
 }
+
+#[test]
+fn it_goes_past_a_folded_section_and_the_end_says_so() {
+    let mut run = picked("b");
+    let bikes = run.projects()[1].key.clone();
+    run.toggle_fold(&bikes);
+    assert_eq!([answer(&mut run), answer(&mut run)], ["c", "s"]);
+    // The section of what is on screen folds under it: it stays, and the next one is below.
+    run.toggle_fold("suggestions");
+    assert_eq!(on(&run), "s");
+    let mut rows = vec!["bikes new"];
+    rows.extend(LIST);
+    run.sync(&inbox(&rows));
+    assert_eq!(answer(&mut run), "end");
+    assert_eq!(
+        run.end_words().2,
+        "5 more wait, 4 of them in folded sections"
+    );
+    run.go_on();
+    assert_eq!([on(&run), answer(&mut run)], ["a", "end"]);
+    assert!(run.waits_folded());
+    run.go_on();
+    assert_eq!(on(&run), "new");
+}

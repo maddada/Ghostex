@@ -872,7 +872,7 @@ impl Group {
     }
 }
 
-fn head_chevron(folded: bool, p: &ModalPalette) -> impl IntoElement {
+pub(super) fn head_chevron(folded: bool, p: &ModalPalette) -> impl IntoElement {
     let icon = if folded {
         "titlebar/chevron-right.svg"
     } else {
