@@ -1,6 +1,6 @@
 //! Where an app's address may lead, that nothing goes there unasked, and that it stops with the app.
 
-use super::super::tests::{rig, Rig};
+use super::super::tests::{rig, until, Rig};
 use super::*;
 use crate::outside_apps::store::Closing;
 
@@ -38,16 +38,6 @@ fn wish(url: &str) -> Value {
 async fn ask(rig: &Rig, params: &Value) -> Result<Value, (i64, Option<Value>)> {
     let got = subscribe(rig.runtime(), &rig.app(), params).await;
     got.map_err(|wrong| (wrong.code, wrong.data))
-}
-
-async fn until(what: impl Fn() -> bool) {
-    for _ in 0..500 {
-        if what() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("it didn't happen");
 }
 
 fn hooks_of(rig: &Rig) -> usize {
@@ -217,6 +207,39 @@ async fn events_go_out_until_the_app_is_switched_off() {
 
     let app = rig.app().id;
     let _ = rig.state.outside_apps.close(Closing::AppOff(app)).await;
+    rig.happens(What::Finished, &rig.shop);
+    until(|| hooks_of(&rig) == 0).await;
+    assert_eq!(locked(&sent).len(), 1);
+}
+
+#[tokio::test]
+async fn nothing_goes_out_that_the_user_took_away_while_it_was_read() {
+    let app = || "app-1".to_string();
+    for (closing, stay) in [
+        (Closing::AppOff(app()), 0),
+        (Closing::OnlyProjects(app(), Vec::new()), 1),
+    ] {
+        let rig = rig();
+        let sent = receiver(&rig, |_| Got::Taken(String::new()));
+        ask(&rig, &wish(URL)).await.unwrap();
+        rig.while_reading(closing);
+        rig.runtime().events.wake();
+        until(|| rig.runtime().has_read()).await;
+        rig.runtime().events.wake();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!((locked(&sent).len(), hooks_of(&rig)), (0, stay));
+    }
+}
+
+#[tokio::test]
+async fn an_event_is_not_sent_again_once_the_app_is_off() {
+    let rig = rig();
+    let runtime = rig.runtime().clone();
+    let sent = receiver(&rig, move |_| {
+        let _ = runtime.store.close(Closing::AppOff("app-1".into()));
+        Got::Nothing
+    });
+    ask(&rig, &wish(URL)).await.unwrap();
     rig.happens(What::Finished, &rig.shop);
     until(|| hooks_of(&rig) == 0).await;
     assert_eq!(locked(&sent).len(), 1);

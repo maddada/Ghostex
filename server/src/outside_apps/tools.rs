@@ -228,18 +228,20 @@ fn definition(tool: &Tool) -> Value {
     })
 }
 
-/// The app as it is now: the user may have switched it off, removed it or lowered it since the
-/// request came in.
+/// The app as it is now: the user may have switched it off, signed it out, removed it or lowered it
+/// since the request came in.
 pub(super) fn still_in(
     runtime: &Runtime,
     app_id: &str,
     needs: Level,
 ) -> Result<OutsideApp, String> {
     let app = runtime.store.read(|apps| {
-        let app = apps.app(app_id).filter(|app| apps.on && app.enabled);
-        app.cloned()
+        let app = apps.app(app_id);
+        app.filter(|app| apps.on && app.enabled && app.is_signed_in(now_ms()))
+            .cloned()
     });
-    // Or one that came over another computer of the user, unless the user stopped it here.
+    // Or one that came over another computer of the user, unless the user stopped it here. It has
+    // no tokens here: its own computer looks at those.
     let app = app.or_else(|| {
         runtime
             .visits
@@ -295,23 +297,52 @@ async fn dispatch(
     if name == "wait_for_chat" {
         return events::wait_for_chat(state, &app, arguments).await;
     }
+    match name {
+        "send_message" => act::send_message(state, &app, arguments).await,
+        "answer_question" => act::answer_question(state, &app, arguments).await,
+        "stop_chat" => act::stop_chat(state, &app, arguments).await,
+        "start_chat" => act::start_chat(state, &app, arguments).await,
+        "check_message" => {
+            let message = look::text(arguments, "message").unwrap_or_default();
+            send::check(state, &app, message)
+        }
+        _ => look_in(state, &app.id, name, arguments).await,
+    }
+}
+
+/// What a tool reads for the app as it is when its turn comes, and only if the user took nothing
+/// away until it was read.
+async fn look_in(
+    state: &Arc<AppState>,
+    app_id: &str,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let runtime = &state.outside_apps.runtime;
     // One look at a time for each app. One that takes too long keeps its turn until it is done.
-    let turn = state.outside_apps.runtime.turn_to_look(&app.id);
-    let turn = match level_of(name) {
-        Some(Level::Look) => Some(turn.lock_owned().await),
-        _ => None,
-    };
+    let turn = runtime.turn_to_look(app_id).lock_owned().await;
+    let app = still_in(runtime, app_id, Level::Look)?;
+    let seen = app.projects.clone();
+    #[cfg(test)]
+    runtime.begins_to_read();
+    let read = read(state, app, turn, name, arguments).await;
+    let now = still_in(runtime, app_id, Level::Look)?;
+    if seen.is_more_than(&now.projects) {
+        return Err("What this app may see has just changed. Try again.".into());
+    }
+    read
+}
+
+async fn read(
+    state: &Arc<AppState>,
+    app: OutsideApp,
+    turn: tokio::sync::OwnedMutexGuard<()>,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value, String> {
     match name {
         "read_chat" => return look::read_chat(state, app, arguments).await,
         "list_inbox" => return look::list_inbox(state, app, arguments).await,
-        "send_message" => return act::send_message(state, &app, arguments).await,
-        "answer_question" => return act::answer_question(state, &app, arguments).await,
-        "stop_chat" => return act::stop_chat(state, &app, arguments).await,
-        "start_chat" => return act::start_chat(state, &app, arguments).await,
-        "check_message" => {
-            let message = look::text(arguments, "message").unwrap_or_default();
-            return send::check(state, &app, message);
-        }
         _ => {}
     }
     let (state, name, arguments) = (state.clone(), name.to_string(), arguments.clone());
