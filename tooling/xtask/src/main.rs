@@ -174,7 +174,12 @@ fn main() {
     match result {
         Ok(code) => std::process::exit(code),
         Err(error) => {
-            eprintln!("cargo xtask {name}: {error}");
+            // `cargo up` is typed as it is, and its messages are for the user.
+            if name == "up" {
+                eprintln!("{error}");
+            } else {
+                eprintln!("cargo xtask {name}: {error}");
+            }
             std::process::exit(1);
         }
     }

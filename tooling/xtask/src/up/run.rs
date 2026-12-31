@@ -167,6 +167,11 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
     }
 }
 
+/// Said by the update's process as soon as it runs, so a second `cargo up` shows this one instead of starting another.
+pub fn announce() -> Res {
+    Ok(fs::write(file("pid"), std::process::id().to_string())?)
+}
+
 /// Ends the update's process: the result is there for the terminal, or for `--last`.
 pub fn finish(result: Res<i32>) -> i32 {
     let code = result.unwrap_or_else(|why| {
@@ -295,7 +300,6 @@ pub fn replacing() -> bool {
 
 /// Runs a start with its output in the build log, and ends it with everything it started when the user presses Ctrl+C.
 pub fn build(command: &mut Command) -> Res<i32> {
-    fs::write(file("pid"), std::process::id().to_string())?;
     let log = OpenOptions::new()
         .create(true)
         .append(true)

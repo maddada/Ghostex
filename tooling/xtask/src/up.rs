@@ -86,6 +86,9 @@ pub fn run(args: &[String]) -> Res<i32> {
         println!("An update already runs. Showing it:");
         return run::follow(None);
     }
+    if let Some(problem) = rebuild::stale_login_session() {
+        bail!("This terminal belongs to a login that has ended, so it can't sign the app ({problem}). Open a new Ghostex session or Terminal and type it there.");
+    }
     if opts.back {
         let Some(previous) = store::previous() else {
             bail!(
@@ -115,6 +118,7 @@ pub fn run(args: &[String]) -> Res<i32> {
 
 /// Everything that changes this checkout or the installed app, under the lock every start takes.
 fn work(opts: &Options) -> Res<i32> {
+    run::announce()?;
     let _lock = acquire_start_lock("up")?;
     run::stop_if_asked()?;
     std::env::set_var(util::START_LOCK_HELD_ENV, "1");

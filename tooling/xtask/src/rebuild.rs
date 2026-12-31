@@ -23,7 +23,7 @@ use crate::{bail, codesign, gxserver};
 
 pub(crate) mod health;
 #[cfg(unix)]
-pub(crate) mod relay;
+mod relay;
 
 const USAGE: &str = "cargo xtask rebuild [--dry-run] [--allow-dirty] [--no-health-check] [--wait[=<minutes>]] [--log-dir <dir>] [--optimized] [--debug-info[=<level>]] [-- <more start arguments>]";
 
