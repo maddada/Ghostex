@@ -153,7 +153,8 @@ impl NativeChatView {
                 &p,
                 cx,
             )))
-            .child(self.board.dock_opened.content_end(&self.board.scroll));
+            .child(self.board.dock_opened.content_end(&self.board.scroll))
+            .child(self.board.panel_end.element(&self.board.scroll, 10.0 * s));
         div()
             .id("chat-coordinator-board-dock")
             .relative()
