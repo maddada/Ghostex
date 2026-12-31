@@ -1277,6 +1277,9 @@ fn tick_computer(
                 .remove(&key)
                 .unwrap_or_else(|| RemoteStallWatch::new(now));
             check_remote_stall(&computer, &thread, &mut watch, now);
+            if crate::coordinators::note_remote_stuck(&key, watch.stuck_since(now)) {
+                crate::notification_feed::stuck_worker_moves(state, &db, &key);
+            }
             if watch.finished() {
                 observation = RemoteObservation::Idle;
             }
@@ -1286,6 +1289,9 @@ fn tick_computer(
                 .stalls
                 .insert(key.clone(), watch);
         } else if !delivering {
+            if crate::coordinators::note_remote_stuck(&key, None) {
+                crate::notification_feed::stuck_worker_moves(state, &db, &key);
+            }
             memory
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())

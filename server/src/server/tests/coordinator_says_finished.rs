@@ -500,3 +500,113 @@ async fn a_coordinators_own_ask_rings_exactly_once() {
         assert_eq!(shop.turn(MINE), !worker);
     }
 }
+
+fn stuck(shop: &Shop, stuck: bool) {
+    crate::coordinators::set_session_quiet_for_test(
+        crate::coordinators::QuietOwner::Threads,
+        (shop.project.clone(), shop.worker.clone()),
+        stuck.then(|| crate::coordinators::SessionQuiet {
+            last_output_at: None,
+            quiet_since: chrono::Utc::now().timestamp_millis(),
+            stalled: true,
+            stuck: true,
+        }),
+    );
+}
+
+/// A worker stays stuck and the coordinator ends without asking: one alert that names it, however
+/// many turns follow, read again once the worker moves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_worker_that_stays_stuck_alerts_once() {
+    let shop = Shop::new();
+    let coordinator = (shop.project.clone(), shop.coordinator.clone());
+    let tell = || crate::notification_feed::tell_of_stuck_workers(&shop.state, &coordinator);
+    shop.activity(&shop.worker, "working");
+    assert!(!shop.turn(REPORT));
+    tell();
+    assert_eq!(rows(&shop, "needsInput"), (0, 0), "it works");
+    stuck(&shop, true);
+    shop.activity(&shop.coordinator, "working");
+    tell();
+    assert_eq!(
+        rows(&shop, "needsInput"),
+        (0, 0),
+        "its coordinator is still at it"
+    );
+    shop.chat(REPORT, 0);
+    assert!(!shop.turn_ends());
+    tell();
+    tell();
+    assert!(!shop.turn(REPORT));
+    tell();
+    assert_eq!(rows(&shop, "needsInput").1, 1);
+    let db = open_gxserver_database(&shop.state.paths).expect("db");
+    let body: String = db
+        .query_row(
+            "SELECT body FROM notification_feed WHERE kind = 'needsInput'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("row");
+    assert!(body.contains("Billing Worker"), "{body}");
+    stuck(&shop, false);
+    let worker = (String::new(), shop.project.clone(), shop.worker.clone());
+    crate::notification_feed::stuck_worker_moves(&shop.state, &db, &worker);
+    assert_eq!(rows(&shop, "needsInput"), (0, 1));
+    stuck(&shop, true);
+    tell();
+    assert_eq!(
+        rows(&shop, "needsInput"),
+        (0, 1),
+        "never again for this worker"
+    );
+    stuck(&shop, false);
+}
+
+/// The coordinator asked the user since the worker stopped moving: that was the alert.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_worker_the_coordinator_asked_about_adds_no_alert() {
+    let shop = Shop::new();
+    shop.item("moving", json!([]));
+    shop.activity(&shop.worker, "working");
+    stuck(&shop, true);
+    std::thread::sleep(Duration::from_millis(5));
+    shop.ask(&shop.coordinator, "ask").await;
+    assert!(!shop.turn(REPORT));
+    crate::notification_feed::tell_of_stuck_workers(
+        &shop.state,
+        &(shop.project.clone(), shop.coordinator.clone()),
+    );
+    assert_eq!(rows(&shop, "needsInput").1, 1);
+    stuck(&shop, false);
+}
+
+/// A stuck worker on another computer neither silences the user's answers nor is done, and alerts
+/// once as well.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stuck_worker_on_another_computer_counts_as_stuck() {
+    let shop = Shop::new();
+    let server = format!("S{}", uuid::Uuid::new_v4().simple());
+    shop.sql(
+        "INSERT INTO coordinator_remote_threads(serverId, projectId, sessionId, coordinatorProjectId, coordinatorSessionId, task, title, lastState, createdAt, updatedAt) \
+         VALUES (?3, 'P9', 'G9', ?1, ?2, 'Mac tests', 'Mac tests', 'working', '2026-12-30T12:00:00.000Z', '2026-12-30T12:00:00.000Z')",
+        rusqlite::params![shop.project, shop.coordinator, server],
+    );
+    crate::coordinators::note_remote_threads_written();
+    assert!(!shop.turn(MINE));
+    let key = (server, "P9".to_string(), "G9".to_string());
+    crate::coordinators::note_remote_stuck(&key, Some(chrono::Utc::now().timestamp_millis()));
+    assert!(!shop.turn(REPORT));
+    assert!(shop.turn(MINE));
+    shop.activity(&shop.coordinator, "working");
+    shop.chat(REPORT, 0);
+    assert!(!shop.turn_ends());
+    for _ in 0..2 {
+        crate::notification_feed::tell_of_stuck_workers(
+            &shop.state,
+            &(shop.project.clone(), shop.coordinator.clone()),
+        );
+    }
+    assert_eq!(rows(&shop, "needsInput"), (1, 1));
+    assert!(crate::coordinators::note_remote_stuck(&key, None));
+}

@@ -8,15 +8,55 @@
 //! Issue #475 (a Mac coordinator with threads on two headless Linux computers): three threads finished their turns and stayed "Working" for one to three hours with no report, and "Not moving" never fired for them. The supervisor for threads on another computer (server/coordinator_remote_runtime.rs) trusted that computer's hook state alone, which without hooks stayed working, and the stall watch only covered threads on this computer. Now a remote thread that has shown no output for a round is judged by its transcript: when the transcript's newest turn ended, it is reported finished with its last reply (and stays finished until its rows move again, whatever its hook state says); otherwise Ghostex nudges it and tells the coordinator, as for a local thread, and again every round until it moves. There is no red dot or notification for it on this computer: its row lives in the other computer's sidebar.
 //! SEE-ALSO: server/src/coordinators/stall.rs (the local watch and the CDXC:Coordinators decision on the rounds), server/src/server/coordinator_remote_runtime.rs (where it runs).
 
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde_json::Value;
 
+use super::remote_threads::RemoteThreadKey;
 use super::stall::{
     describe_row, is_ghostex_nudge, quiet_round_ms, screen_fingerprint, test_scaled,
-    NUDGE_GRACE_MS, SCREEN_SAMPLE_AFTER_MS, STALL_CHECK_EVERY_MS,
+    NUDGE_GRACE_MS, SCREEN_SAMPLE_AFTER_MS, STALL_CHECK_EVERY_MS, THREAD_STUCK_ROUNDS,
 };
 use crate::session_chat::SessionChatMessage;
+
+fn stuck_threads() -> &'static Mutex<HashMap<RemoteThreadKey, i64>> {
+    static STUCK: OnceLock<Mutex<HashMap<RemoteThreadKey, i64>>> = OnceLock::new();
+    STUCK.get_or_init(Mutex::default)
+}
+
+/// Keeps whether a thread on another computer is stuck, and since when. Returns whether it moves
+/// again after it was.
+pub(crate) fn note_remote_stuck(key: &RemoteThreadKey, since: Option<i64>) -> bool {
+    let mut stuck = stuck_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    match since {
+        Some(since) => {
+            stuck.insert(key.clone(), since);
+            false
+        }
+        None => stuck.remove(key).is_some(),
+    }
+}
+
+pub(super) fn any_remote_stuck() -> bool {
+    !stuck_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Since when a thread on another computer is stuck: quiet for as long as a stuck one here
+/// (`session_stuck_since`), by this computer's own watch. `None` while it is not.
+pub(crate) fn remote_stuck_since(key: &RemoteThreadKey) -> Option<i64> {
+    stuck_threads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(key)
+        .copied()
+}
 
 /// Rows a check asks the other computer for.
 pub const REMOTE_STALL_CHAT_ROWS: u64 = 12;
@@ -141,6 +181,15 @@ impl RemoteStallWatch {
             turn_ended: self.turn_ended,
             rows: self.rows,
         })
+    }
+
+    /// Since when the thread counts as stuck; `None` while it does not, or its chat was never read.
+    pub fn stuck_since(&self, now: i64) -> Option<i64> {
+        (!self.finished()
+            && !self.turn_ended
+            && self.rows.is_some()
+            && self.round(now) >= THREAD_STUCK_ROUNDS)
+            .then(|| self.quiet_since())
     }
 
     /// A finished report went out on these rows: the thread counts as finished until they move.

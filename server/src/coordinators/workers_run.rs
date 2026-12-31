@@ -16,6 +16,7 @@ use super::idle_wait::IdleWaitReason;
 use super::live::{classify_thread_live, thread_live, waits_for_users_approval};
 use super::playbook::{read_metadata, write_metadata};
 use super::records::{list_threads_for, SessionKey, ThreadRecord};
+use super::remote_stall::remote_stuck_since;
 use super::remote_threads::list_remote_threads_for;
 use super::stall::session_stuck_since;
 use super::state::{ThreadProgress, ThreadState};
@@ -47,6 +48,7 @@ pub(super) fn workers_run(repository: &DomainRepository<'_>, key: &SessionKey) -
             threads.iter().any(|thread| {
                 thread.resolved_at.is_none()
                     && thread.last_state.as_deref() == Some(ThreadState::Working.as_str())
+                    && remote_stuck_since(&thread.key()).is_none()
             })
         })
 }
@@ -106,9 +108,9 @@ pub(super) fn a_worker_is_held_up(repository: &DomainRepository<'_>, key: &Sessi
     });
     let waiting = Some(ThreadState::Waiting.as_str());
     if held_up
-        || remote
-            .iter()
-            .any(|thread| thread.last_state.as_deref() == waiting)
+        || remote.iter().any(|thread| {
+            thread.last_state.as_deref() == waiting || remote_stuck_since(&thread.key()).is_some()
+        })
     {
         return true;
     }

@@ -163,6 +163,11 @@ pub(crate) fn publish_stuck_changes(
     }
     for (project_id, session_id) in &changes.cleared {
         crate::autopilot::clear_left_for_user(project_id, session_id);
+        crate::notification_feed::stuck_worker_moves(
+            state,
+            db,
+            &(String::new(), project_id.clone(), session_id.clone()),
+        );
     }
     for (project_id, session_id) in &changes.became_stuck {
         let healing = owner != QuietOwner::Heal

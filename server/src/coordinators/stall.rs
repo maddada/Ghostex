@@ -444,6 +444,14 @@ pub fn watched_as_thread(project_id: &str, session_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub(super) fn any_session_stuck() -> bool {
+    quiet_maps().lock().is_ok_and(|maps| {
+        maps.values()
+            .flat_map(HashMap::values)
+            .any(|quiet| quiet.stuck)
+    })
+}
+
 /// Since when a stuck session has shown no output; `None` while it is not stuck.
 pub fn session_stuck_since(project_id: &str, session_id: &str) -> Option<i64> {
     session_quiet(project_id, session_id)
