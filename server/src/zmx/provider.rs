@@ -473,6 +473,14 @@ pub(crate) fn start_session_provider_with_observed_state(
             },
         );
         let mut launch_env = coordinator_environment;
+        if !launch_env
+            .iter()
+            .any(|(key, _)| *key == crate::coordinators::COORDINATOR_ROLE_ENV)
+            && (params.get(crate::coordinators::WORKER_SESSION_PARAM) == Some(&Value::Bool(true))
+                || crate::coordinators::is_worker_session(repository.db, &probed_session))
+        {
+            launch_env.push((crate::coordinators::WORKER_SESSION_ENV, "1".to_string()));
+        }
         if crate::session_chat_composer::session_chat_composer_agent_id(&probed_session).as_deref()
             == Some("codex")
         {
