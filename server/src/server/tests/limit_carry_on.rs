@@ -200,6 +200,8 @@ pub(super) struct Host {
     pub(super) taken: Arc<Mutex<Vec<String>>>,
     /// The approval it waits on, as the real host reports it.
     pub(super) asks: Arc<Mutex<Value>>,
+    /// What it says the agent does right now, such as a compaction.
+    pub(super) activity: Arc<Mutex<Value>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -219,6 +221,8 @@ impl Host {
     fn open_as(chat: &Chat, pause: Option<Duration>, mid_turn: bool) -> Self {
         let taken = Arc::new(Mutex::new(Vec::new()));
         let asks = Arc::new(Mutex::new(Value::Null));
+        let activity = Arc::new(Mutex::new(Value::Null));
+        let does = activity.clone();
         let (state, log, agent) = (chat.state.clone(), taken.clone(), chat.agent);
         let waits_on = asks.clone();
         let reference = json!(format!(
@@ -247,6 +251,7 @@ impl Host {
                         asked = true;
                         json!({ "family": agent, "working": mid_turn, "childExited": false,
                             "nativeSessionId": "x",
+                            "liveActivity": does.lock().unwrap().clone(),
                             "pendingPermission": waits_on.lock().unwrap().clone() })
                     } else {
                         if command["kind"] == "send" {
@@ -267,7 +272,12 @@ impl Host {
                 }
             }
         });
-        Self { taken, asks, task }
+        Self {
+            taken,
+            asks,
+            activity,
+            task,
+        }
     }
 
     /// The messages the agent took, without the notes under them.
