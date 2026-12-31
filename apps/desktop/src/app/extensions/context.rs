@@ -42,6 +42,7 @@ impl GhostexGpuiApp {
             placement,
             start_session: self.active_extension_session_details(),
             is_view: false,
+            is_sidebar_page: false,
         }
     }
 
@@ -77,8 +78,17 @@ impl GhostexGpuiApp {
             .and_then(|snapshot| snapshot.active_project_id.as_ref())
             .map(|id| id.0.as_str());
         let project_metadata = project_id.and_then(|id| self.extension_projects.get(id));
+        let active_space_id = self
+            .gx_store
+            .sidebar_list
+            .view()
+            .spaces
+            .iter()
+            .find(|space| space.selected)
+            .map(|space| space.id.as_str());
         serde_json::json!({
             "activeSession": active_session,
+            "activeSpaceId": active_space_id,
             "startSession": surface.start_session,
             "project": {
                 "name": project_metadata
@@ -135,6 +145,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn broadcast_extension_context_changes(&mut self, cx: &mut gpui::Context<Self>) {
         self.send_context_to_extension_views(cx);
+        self.send_context_to_extension_web_blocks(cx);
         // Each pane of Flow hears of its own project.
         self.for_each_extension_pane(|app, _| app.send_context_to_extension_views(cx));
 

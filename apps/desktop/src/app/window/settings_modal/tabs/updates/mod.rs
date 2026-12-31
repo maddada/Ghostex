@@ -697,26 +697,42 @@ fn run_line(computer: Option<&Value>, sent: &[String], items: &[Value]) -> (Stri
                 .is_some_and(|id| sent.iter().any(|sent| sent == id))
         })
         .collect();
+    // Another computer's Ghostex whose question isn't answered yet, or was with Cancel (remote_conn/app_update_question.rs): it stays available without running.
+    let question = |state: &str| {
+        sent_items
+            .iter()
+            .filter(|item| item["state"] == "available" && item["question"] == state)
+            .count()
+    };
+    let (asked, declined) = (question("open"), question("declined"));
     let running = sent_items
         .iter()
         .filter(|item| matches!(item["state"].as_str(), Some("updating" | "available")))
-        .count();
+        .count()
+        - asked
+        - declined;
     let failed: Vec<&&Value> = sent_items
         .iter()
         .filter(|item| item["state"] == "failed")
         .collect();
-    let done = sent.len() - running - failed.len();
+    let done = sent.len() - running - failed.len() - asked - declined;
     if running > 0 {
         return (
             ghostex_i18n::tr_args(
                 "Updating {number} of {count}…",
                 &[
-                    ("number", &(done + failed.len() + 1).to_string()),
+                    ("number", &(sent.len() - running - asked + 1).to_string()),
                     ("count", &sent.len().to_string()),
                 ],
             ),
             None,
         );
+    }
+    if asked > 0 {
+        return (ghostex_i18n::tr("Waiting for you").to_string(), Some(true));
+    }
+    if declined > 0 && done == 0 && failed.is_empty() {
+        return (ghostex_i18n::tr("Cancelled").to_string(), Some(true));
     }
     let updated = match done {
         1 => ghostex_i18n::tr("Updated 1").to_string(),
@@ -1018,5 +1034,53 @@ impl Render for UpdatesTab {
                 )),
         ));
         settings_page(&self.store, SettingsTabId::Updates, &p, blocks, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_computers_line_says_what_its_question_says() {
+        let line = |sent: &[&str], items: Value| {
+            let sent: Vec<String> = sent.iter().map(|id| id.to_string()).collect();
+            run_line(None, &sent, items.as_array().unwrap())
+        };
+        let pc = |state: &str, question: Value| json!({ "id": "machine:pc", "state": state, "question": question });
+        let sent = ["machine:pc"];
+        assert_eq!(
+            line(&sent, json!([pc("available", Value::Null)])),
+            ("Updating 1 of 1…".to_string(), None)
+        );
+        assert_eq!(
+            line(&sent, json!([pc("available", json!("open"))])),
+            ("Waiting for you".to_string(), Some(true))
+        );
+        assert_eq!(
+            line(&sent, json!([pc("available", json!("declined"))])),
+            ("Cancelled".to_string(), Some(true))
+        );
+        assert_eq!(
+            line(&sent, json!([pc("upToDate", Value::Null)])),
+            ("Updated 1".to_string(), Some(true))
+        );
+        // The rest of that computer's updates run on beside the question.
+        let both = ["machine:pc", "agent"];
+        let agent = |state: &str| json!({ "id": "agent", "state": state });
+        assert_eq!(
+            line(
+                &both,
+                json!([pc("available", json!("open")), agent("updating")])
+            ),
+            ("Updating 1 of 2…".to_string(), None)
+        );
+        assert_eq!(
+            line(
+                &both,
+                json!([pc("available", json!("declined")), agent("upToDate")])
+            ),
+            ("Updated 1".to_string(), Some(true))
+        );
     }
 }

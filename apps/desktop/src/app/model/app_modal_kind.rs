@@ -118,6 +118,8 @@ pub(crate) enum GpuiAppModalKind {
     MoveCoordinator,
     /// The sudo password of an agent CLI update (agent_update_password_modal_lifecycle.rs).
     AgentUpdatePassword,
+    /// "Update PC?" before an update that ends what runs on another computer (remote_conn/app_update_question.rs).
+    RemoteUpdateConfirm,
     /// The sidebar ⋯ menu's Add link… and a link's Edit… (custom_link_modal_lifecycle.rs).
     CustomLink,
     /// "Paste potentially unsafe text?" for terminal paste protection (terminal_input/paste_and_shortcuts.rs).
@@ -206,6 +208,7 @@ impl GpuiAppModalKind {
             "addSessionLink" => Some(Self::AddSessionLink),
             "moveCoordinator" => Some(Self::MoveCoordinator),
             "agentUpdatePassword" => Some(Self::AgentUpdatePassword),
+            "remoteUpdateConfirm" => Some(Self::RemoteUpdateConfirm),
             "customLink" => Some(Self::CustomLink),
             "terminalPasteConfirm" => Some(Self::TerminalPasteConfirm),
             "closeSessionsConfirm" => Some(Self::CloseSessionsConfirm),
@@ -281,6 +284,7 @@ impl GpuiAppModalKind {
             Self::AddSessionLink => "addSessionLink",
             Self::MoveCoordinator => "moveCoordinator",
             Self::AgentUpdatePassword => "agentUpdatePassword",
+            Self::RemoteUpdateConfirm => "remoteUpdateConfirm",
             Self::CustomLink => "customLink",
             Self::TerminalPasteConfirm => "terminalPasteConfirm",
             Self::CloseSessionsConfirm => "closeSessionsConfirm",
@@ -357,6 +361,7 @@ impl GpuiAppModalKind {
             Self::AddSessionLink => "Add a Link",
             Self::MoveCoordinator => "Move Coordinator",
             Self::AgentUpdatePassword => "Password",
+            Self::RemoteUpdateConfirm => "Update",
             Self::CustomLink => "Add Link",
             Self::TerminalPasteConfirm => "Paste",
             Self::CloseSessionsConfirm => "Close",
@@ -624,7 +629,7 @@ impl GpuiAppModalKind {
             Self::Extension(id) => extension_modal_window_size(id),
             // `TERMINAL_PASTE_CONFIRM_MODAL_WIDTH` / `_INITIAL_HEIGHT` in window/terminal_paste_confirm_modal.rs.
             Self::TerminalPasteConfirm => size(px(440.0), px(180.0)),
-            Self::CloseSessionsConfirm => size(
+            Self::CloseSessionsConfirm | Self::RemoteUpdateConfirm => size(
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_WIDTH),
                 px(crate::app::window::CLOSE_SESSIONS_CONFIRM_MODAL_INITIAL_HEIGHT),
             ),
@@ -816,6 +821,7 @@ impl GpuiAppModalKind {
             | Self::AddSessionLink
             | Self::MoveCoordinator
             | Self::AgentUpdatePassword
+            | Self::RemoteUpdateConfirm
             | Self::CustomLink => serde_json::Value::Null,
             Self::UpdateAvailable | Self::WhatsNew | Self::Downgrade => serde_json::json!({
                 "modal": self.modal_id(),

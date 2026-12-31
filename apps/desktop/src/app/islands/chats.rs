@@ -312,6 +312,8 @@ impl GhostexGpuiApp {
         }
         self.islands.finishing.forget_idle(&terminals, cx);
         self.islands.contents.keep(&open);
+        #[cfg(not(target_os = "macos"))]
+        self.keep_island_pictures(cx);
         if self.islands_on() {
             let zoomed = stage.read(cx).scene.away_from_lane();
             let mut shown = shown;

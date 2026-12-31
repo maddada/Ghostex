@@ -121,6 +121,12 @@ impl TerminalPane {
         matches!(self.shows, Shows::Nothing | Shows::Starting)
     }
 
+    /// It has nothing to show yet: what runs in it has not been heard from.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn was_blank(&self, cx: &App) -> bool {
+        matches!(&self.shows, Shows::Live(view) if view.read(cx).was_blank())
+    }
+
     pub(super) fn sleeps(&self) -> bool {
         matches!(self.shows, Shows::Asleep(_))
     }

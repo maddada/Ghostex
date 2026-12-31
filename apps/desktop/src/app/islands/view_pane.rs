@@ -118,6 +118,13 @@ impl ViewPane {
         self.page.is_some() && self.mode != Some(TitlebarMode::Manage)
     }
 
+    /// It is to be one, and does not run yet.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn lacks_its_page(&self) -> bool {
+        let page = |mode| super::view_pages::ViewScope::of(mode).is_page();
+        self.page.is_none() && self.mode.is_some_and(page)
+    }
+
     pub(super) fn set_mode(&mut self, mode: Option<TitlebarMode>, cx: &mut Context<Self>) {
         if self.mode == mode {
             return;
