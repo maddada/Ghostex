@@ -2,7 +2,6 @@
 //! SEE-ALSO: apps/desktop/src/app/window/update_available_modal.rs (the window entity and its decision record), apps/desktop/src/app/os_integration/updater.rs (the Windows updater that opens it and runs its two actions), apps/desktop/src/app/native_app_modal_lifecycle.rs (the shared window path).
 use crate::app::core::*;
 use crate::app::model::app_modal_kind::*;
-use crate::app::remote_conn::app_update::UpdateQuestion;
 use crate::app::window::update_available_modal::*;
 use crate::prelude::*;
 
@@ -84,7 +83,7 @@ impl GhostexGpuiApp {
             cx,
         );
         if self.native_app_modal_kind() == Some(GpuiAppModalKind::UpdateAvailable) {
-            self.set_own_update_question(UpdateQuestion::Open, cx);
+            self.own_update_window_opened(cx);
         }
     }
 
@@ -113,6 +112,9 @@ impl GhostexGpuiApp {
                 {
                     self.own_update_runs(cx);
                     self.download_windows_update(cx);
+                    if !self.update_downloading {
+                        crate::app::updates::note_own_update_step_ended();
+                    }
                 }
                 #[cfg(target_os = "linux")]
                 self.download_linux_appimage_update(cx);
