@@ -147,6 +147,7 @@ pub(crate) mod opencode_turn_activity;
 pub(crate) mod outside_apps;
 pub(crate) mod owner_asks;
 pub mod paths;
+pub mod phone_net_log;
 pub(crate) mod pi_chat_actions;
 pub(crate) mod pi_chat_channel;
 pub mod platform;

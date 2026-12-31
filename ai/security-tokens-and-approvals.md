@@ -289,6 +289,14 @@ device, session and token-file callers before any route handler runs:
 A route that is only partly sensitive is gated in `security_gates.rs` for that part (Easy Connect), or
 from its handler with `require_owner_presence` (pairing and Collab).
 
+`/api/phoneNetLog` (`server/src/phone_net_log/`) takes connection timings from the Ghostex Net Test
+phone app: only `Principal::Device`, only numbers and short words, and the record is filed under the
+caller's own `device_id`, whatever the body says. No route reads them back: `ghostex phone-log`
+opens the owner-only files itself (`<gxserver state>/phone-net-log/`, 0700 and 0600, 32 MB at most).
+To a computer without this endpoint the test app appends the same records over its own SSH sign-in, to
+`~/.local/share/ghostex-net-test/` with the same modes. The normal app's build does not hold that code
+(`src/netlog/overSsh.ts` in the phone app), and what is read from there is cleaned like a hand-in.
+
 Routes answered before the token gate (`route_http/dispatch.rs`), each trusting only its own
 check: the Composio sign-in redirect (its OAuth `state`), visual pages, file links, and the GBot
 API, `/hooks/gbots/…` (`server/src/gbots/api/inbound.rs`). The GBot API is opened only by that

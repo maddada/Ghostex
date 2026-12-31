@@ -1098,6 +1098,12 @@ async fn route_http_unboxed(
     {
         return response;
     }
+    if endpoint.path == "/api/health/server" {
+        if let Principal::Device { device_id } = &caller {
+            let link = query_value(&parts.uri, "netLink");
+            crate::phone_net_log::endpoint_confirmed(&state.paths, device_id, link);
+        }
+    }
     let request = RouteHttpRequest {
         state,
         endpoint,

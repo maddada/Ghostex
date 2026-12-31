@@ -207,7 +207,10 @@ pub async fn run(args: Vec<String>) -> Result<()> {
                 args.iter().skip(1).any(|arg| arg == "--json"),
             )?;
         }
-        Some("endpoint") => print_endpoint(args.iter().skip(1).any(|arg| arg == "--no-token"))?,
+        Some("endpoint") => print_endpoint(
+            args.iter().skip(1).any(|arg| arg == "--no-token"),
+            args.iter().find_map(|arg| arg.strip_prefix("--net-link=")),
+        )?,
         // The same program as `ghostex`: a server without the app is often reached as gxserver
         // (CDXC:RemotePairing 2026-11-16 in ghostex_cli/computer_code.rs).
         Some("computer-code") => {
@@ -237,7 +240,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
 /// CDXC:VoiceMode 2026-10-20 SEE-ALSO: `voiceAgent` means `/api/voice` (conversation and dictation) and `/api/readVoiceAgent` exist (docs/2026-10-20/voice-mode/voice-agent-client-contract.md).
 /// CDXC:Notifications 2026-10-31 SEE-ALSO: `notificationStream` means `/api/events?stream=notifications` carries only notification feed changes and the daemon's start and stop (`notification_event_matches` in server/src/server/ws.rs); an older daemon would send that socket its whole hub, so the phone opens it only behind this flag and otherwise polls the feed.
 /// CDXC:Notifications 2026-11-01 SEE-ALSO: `pushNotifications` means `/api/registerPushToken` exists and this daemon pushes finished, needs-input and failed notices and agent starts to the registered phones (server/src/push/); the phone shows its push switches only behind this flag, since an older daemon has no such route.
-const ENDPOINT_CAPABILITIES: [&str; 38] = [
+const ENDPOINT_CAPABILITIES: [&str; 39] = [
     "sendRequestLedger",
     "voiceAgent",
     ghostex_gx_protocol::GXSERVER_ENDPOINT_CAPABILITY_NOTIFICATION_STREAM,
@@ -350,6 +353,9 @@ const ENDPOINT_CAPABILITIES: [&str; 38] = [
     // `/api/startProjectChat` (project_chat/): the phone shows Ask an agent in Add Project only for
     // a computer that lists this.
     crate::project_chat::PROJECT_CHAT_CAPABILITY,
+    // `/api/phoneNetLog` takes a paired phone's connection timings, and a socket opened with `netLink=<id>` is
+    // timed under that id (phone_net_log/).
+    crate::phone_net_log::CAPABILITY,
 ];
 
 /// `gxserver endpoint` (`ghostex server endpoint`): the running daemon's local port and bearer token
@@ -358,7 +364,9 @@ const ENDPOINT_CAPABILITIES: [&str; 38] = [
 /// CDXC:Mobile 2026-09-27 WHY: a client that reaches this computer over SSH (the phone's chat) opens its own chat socket to gxserver through an SSH port forward, as the desktop's remote chats do, and needs the port and token for it. The desktop reads them with a shell snippet over SSH (`gpui_remote_token_read_command`); this verb answers from the daemon's own paths, so an SSH client needs no copy of that snippet. Anyone who can run it can already read the token file.
 /// `--no-token` leaves the main token out: a paired phone that holds its own token asks this way, so
 /// the main token never reaches it (CDXC:RemotePairing 2026-10-25 in `auth.rs`).
-fn print_endpoint(without_token: bool) -> Result<()> {
+/// `--net-link=<id>` times the answer for `ghostex phone-log` (phone_net_log/timings.rs).
+fn print_endpoint(without_token: bool, net_link: Option<&str>) -> Result<()> {
+    let asked = std::time::Instant::now();
     // Said here, every phone shows it: a failed `endpoint` reaches the phone with its words.
     if let Some(copy) = ghostex_paths::port_conflict::other_copy(read_selected_local_api_port()?) {
         return Err(anyhow!(copy.to_string()));
@@ -373,6 +381,9 @@ fn print_endpoint(without_token: bool) -> Result<()> {
         endpoint["authToken"] = Value::String(auth.token);
     }
     println!("{}", serde_json::to_string(&endpoint)?);
+    if let Some(link) = net_link {
+        crate::phone_net_log::endpoint_printed(&paths, link, asked.elapsed());
+    }
     Ok(())
 }
 
@@ -1521,6 +1532,7 @@ mod tests {
                 Value::from("agentDefaultModelWrites"),
                 Value::from("freefallRemote"),
                 Value::from("projectChat"),
+                Value::from("phoneNetLog"),
                 #[cfg(unix)]
                 Value::from("terminalPause"),
                 #[cfg(target_os = "macos")]

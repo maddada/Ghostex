@@ -1695,6 +1695,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | crate::connected_computers::mesh::ENDPOINT
         | crate::connected_computers::mesh::REQUESTS_ENDPOINT
         | crate::connected_computers::mesh::PHONES_ENDPOINT
+        | crate::phone_net_log::ENDPOINT
         | "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"
