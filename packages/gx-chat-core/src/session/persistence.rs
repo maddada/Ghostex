@@ -115,6 +115,13 @@ pub fn kept_sends(state: &ChatState) -> Vec<KeptSend> {
     sends_to_keep(state).map(KeptSend::of).collect()
 }
 
+/// What a later write is compared by (`session/events.rs`, `kept_sends_changed`).
+fn as_written(kept: &[KeptSend]) -> Vec<(String, Option<String>)> {
+    kept.iter()
+        .map(|send| (send.id.clone(), send.queued_prompt_id.clone()))
+        .collect()
+}
+
 /// The sends [`kept_sends`] writes.
 pub(crate) fn sends_to_keep(state: &ChatState) -> impl Iterator<Item = &PendingSend> {
     let moving = state.menus.draft_worktree.moving_echo();
@@ -313,7 +320,7 @@ pub fn adopt(state: &mut ChatState, value: Option<&str>, context: &ChatContext) 
     // The echoes come back even when a live fold beat the read: the live rows are what retire
     // them, and they are not in it.
     let kept = std::mem::take(&mut stored.pending_sends);
-    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
+    state.messages.persisted_sends = as_written(&kept);
     restore_kept_sends(state, kept, context.now_ms);
     if state.messages.snapshot.is_some() {
         return;
@@ -395,13 +402,13 @@ pub fn flush_due(state: &mut ChatState, context: &ChatContext) -> Vec<Effect> {
         _ => return Vec::new(),
     }
     state.messages.persist_due_ms = None;
-    state.messages.persisted_at_ms = Some(context.now_ms);
     let Some(snapshot) = state.messages.snapshot.as_ref() else {
         return Vec::new();
     };
+    state.messages.persisted_at_ms = Some(context.now_ms);
     // An oversized snapshot keeps its newest rows, or deletes the record (`None`).
     let kept = kept_sends(state);
-    state.messages.persisted_send_ids = kept.iter().map(|send| send.id.clone()).collect();
+    state.messages.persisted_sends = as_written(&kept);
     let (value, trimmed) = write_fitting_record(
         &state.messages.retained_key,
         // `Date.now()` is an integer, and the record is read back by JavaScript.

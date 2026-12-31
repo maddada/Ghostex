@@ -74,14 +74,17 @@ pub fn settle(state: &mut ChatState, event: &Event, context: &ChatContext) -> Ve
 /// Whether the echoes the record should keep differ from those the last write was asked to keep.
 fn kept_sends_changed(state: &ChatState) -> bool {
     if state.pending.sends.is_empty() {
-        return !state.messages.persisted_send_ids.is_empty();
+        return !state.messages.persisted_sends.is_empty();
     }
-    let mut kept = crate::session::persistence::sends_to_keep(state).map(|send| &send.id);
-    let mut written = state.messages.persisted_send_ids.iter();
+    // The place in the queue comes with the computer's answer, maybe after a write. Without it the
+    // message shows beside its row in the queue (`composer/document.rs`).
+    let mut kept = crate::session::persistence::sends_to_keep(state)
+        .map(|send| (&send.id, &send.queued_prompt_id));
+    let mut written = state.messages.persisted_sends.iter();
     loop {
         match (kept.next(), written.next()) {
             (None, None) => return false,
-            (Some(kept), Some(written)) if kept == written => {}
+            (Some(kept), Some((id, queued))) if kept == (id, queued) => {}
             _ => return true,
         }
     }

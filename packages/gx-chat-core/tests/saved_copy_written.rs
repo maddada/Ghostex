@@ -1,6 +1,7 @@
 //! A chat keeps a saved copy however it loaded, and without anything else happening in it
 //! (CDXC:SessionChat 2026-12-29 in `session/events.rs`).
 
+use ghostex_gx_chat_core::state::PendingSend;
 use ghostex_gx_chat_core::{
     ChatContext, ChatCore, ChatFrame, Effect, Event, RpcOutcome, StartConfig,
 };
@@ -197,4 +198,24 @@ fn a_clock_that_was_set_back_does_not_hold_the_copy_back() {
     let words = "Row after the clock was set back";
     assert!(rows(&mut core, 10_006, true, words, 6_000.0).is_empty());
     assert_eq!(drive(&mut core, Event::Tick, 21_001.0).len(), 1);
+}
+
+#[test]
+fn a_message_sent_or_queued_while_the_agent_works_is_saved_within_a_second() {
+    let mut core = open(false, None);
+    written_while_working(&mut core, 1, 5);
+    core.state_mut().pending.sends = vec![PendingSend {
+        id: "pending:1".into(),
+        text: "Not recorded yet".into(),
+        sent_at_ms: T0 as i64 + 5_500,
+        ..PendingSend::default()
+    }];
+    assert!(drive(&mut core, Event::Tick, 5_500.0).is_empty());
+    let copy = drive(&mut core, Event::Tick, 6_500.0).remove(0).unwrap();
+    assert!(copy.contains("Not recorded yet") && !copy.contains("Q8f07"));
+    // The computer's answer says where it waits, after that copy.
+    core.state_mut().pending.sends[0].queued_prompt_id = Some("Q8f07".into());
+    assert!(drive(&mut core, Event::Tick, 9_000.0).is_empty());
+    let copy = drive(&mut core, Event::Tick, 10_000.0).remove(0).unwrap();
+    assert!(copy.contains("Q8f07"));
 }
