@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,7 @@ import {
   evaluateArtifactSize,
   evaluateReleaseSizes,
   fetchPreviousStableReleaseAssets,
+  findRepeatedBlocks,
   loadSizeBudgets,
   validateSizeBudgets,
 } from './size-guard.mjs';
@@ -237,5 +239,40 @@ describe('size guard evaluation', () => {
         stdio: 'pipe',
       })
     ).toThrow();
+  });
+});
+
+describe('repeated data in a program', () => {
+  // The same bytes on every run, and as varied as a font's.
+  const varied = (seed, size) => {
+    const parts = [];
+    for (let i = 0; i * 32 < size; i += 1) parts.push(createHash('sha256').update(`${seed} ${i}`).digest());
+    return Buffer.concat(parts).subarray(0, size);
+  };
+  const font = varied('font', 150_000);
+  const icon = varied('icon', 60_000);
+  const padding = Buffer.alloc(200_000);
+
+  test('finds whole copies at any address, and leaves small ones and padding alone', () => {
+    const between = varied('between', 70_003);
+    const program = Buffer.concat([varied('code', 300_001), font, icon, between, font, padding, icon, padding, font]);
+    expect(findRepeatedBlocks(program)).toEqual([
+      { firstOffset: 300_001, offset: 300_001 + 150_000 + 60_000 + 70_003, size: 150_000 },
+      { firstOffset: 300_001, offset: program.length - 150_000, size: 150_000 },
+    ]);
+  });
+
+  test('CLI check-repeats names what repeats and never fails', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ghostex-size-guard-'));
+    scratchDirs.push(dir);
+    const program = path.join(dir, 'ghostex-gpui-runtime');
+    const check = () => execFileSync(process.execPath, [scriptPath, 'check-repeats', program], { encoding: 'utf8' });
+
+    writeFileSync(program, Buffer.concat([font, icon, icon]));
+    expect(check()).toContain('Repeated data OK');
+
+    writeFileSync(program, Buffer.concat([font, icon, font]));
+    expect(check()).toContain('0.15 MB at 0x33450, first at 0x0');
+    expect(check()).toContain('::warning title=Repeated data in ghostex-gpui-runtime::0.15 MB');
   });
 });
