@@ -489,14 +489,6 @@ impl ViewOrder {
         Self::new(&value(BUILT_IN_VIEW_ORDER_KEY), &value(VIEW_ORDER_KEY))
     }
 
-    /// The setting that has the place of the view `slug`.
-    pub(crate) fn key_of(slug: &str) -> &'static str {
-        match view_can_be_arranged(slug) {
-            true => VIEW_ORDER_KEY,
-            false => BUILT_IN_VIEW_ORDER_KEY,
-        }
-    }
-
     /// Where the view `slug` sorts: by group, then its saved place, then its usual one.
     pub(crate) fn rank(&self, slug: &str) -> (bool, usize, usize) {
         let added = view_can_be_arranged(slug);
@@ -516,28 +508,33 @@ impl ViewOrder {
         let last = usize::MAX;
         (added, saved.unwrap_or(last), usual.unwrap_or(last))
     }
-}
 
-/// The order to save once the views in `shown` are to stand in that order: views that are not shown
-/// (turned off, or not of this project) keep their places in `saved`.
-pub(crate) fn reordered_views(saved: Option<&Value>, shown: &[String]) -> Value {
-    let mut order = string_list(saved);
-    order.extend(
-        shown
-            .iter()
-            .filter(|id| !order.contains(id))
-            .cloned()
-            .collect::<Vec<_>>(),
-    );
-    let mut next = shown.iter();
-    for id in &mut order {
-        if shown.contains(id)
-            && let Some(view) = next.next()
-        {
-            *id = view.clone();
+    /// What to save, and in which setting, once the views in `shown`, all of one group, are to stand
+    /// in that order. Views that are not shown (turned off, not of this project, or Chat in Classic)
+    /// keep their places.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn reordered(&self, shown: &[String]) -> (&'static str, Value) {
+        let added = shown.first().is_some_and(|id| view_can_be_arranged(id));
+        let (key, mut order) = if added {
+            (VIEW_ORDER_KEY, self.added.clone())
+        } else {
+            let mut all = BUILT_IN_VIEW_ORDER.map(str::to_string).to_vec();
+            all.sort_by_cached_key(|id| self.rank(id));
+            (BUILT_IN_VIEW_ORDER_KEY, all)
+        };
+        for id in shown {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
         }
+        let mut next = shown.iter();
+        for id in order.iter_mut().filter(|id| shown.contains(*id)) {
+            if let Some(view) = next.next() {
+                id.clone_from(view);
+            }
+        }
+        (key, json!(order))
     }
-    json!(order)
 }
 
 /// `settings.titlebarViewOrder`.

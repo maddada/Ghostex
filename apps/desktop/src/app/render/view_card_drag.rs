@@ -21,7 +21,7 @@ use crate::app::helpers::{
 use crate::app::islands::{set_view_pinned_in_settings, view_pinned};
 use crate::app::model::{TitlebarMode, TitlebarModeSwitcherItem};
 use crate::app::render::workarea_header::header_pins::header_pin_label;
-use crate::app::window::settings_modal::tabs::extensions::{ViewOrder, reordered_views};
+use crate::app::window::settings_modal::tabs::extensions::ViewOrder;
 use crate::shared_settings;
 
 /// How near an end of the list a card has to be for the list to scroll, and how far each time.
@@ -111,12 +111,16 @@ impl GhostexGpuiApp {
                     let pointer = event.event.position;
                     let drag = event.drag(cx);
                     let (held, from) = (drag.mode, drag.pane);
-                    let lands = from == pane
-                        && ViewPickerGroup::of(held) == ViewPickerGroup::of(mode)
+                    let over = from == pane
                         && event.bounds.contains(&pointer)
                         && cards.scroll.bounds().contains(&pointer);
+                    let lands = ViewPickerGroup::of(held) == ViewPickerGroup::of(mode);
+                    // Over a card of the other group it goes back to where it was.
+                    if over && !lands && cards.dragged.take().is_some() {
+                        cx.notify();
+                    }
                     // Over itself it stays where it is, also once the others made room.
-                    if lands && (held != mode || cards.dragged.get().is_none()) {
+                    if over && lands && (held != mode || cards.dragged.get().is_none()) {
                         cards.dragged.set(Some((held, place)));
                         cards.armed.set(None);
                         cx.notify();
@@ -180,8 +184,7 @@ impl GhostexGpuiApp {
         let mut settings = shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .clone();
-        let key = ViewOrder::key_of(&mode.element_slug());
-        let order = reordered_views(settings.get(key), &shown);
+        let (key, order) = ViewOrder::saved().reordered(&shown);
         settings.insert(key.to_string(), order);
         if let Err(error) = shared_settings::write_shared_sidebar_settings_object(settings) {
             log::error!("Open a view: could not save the order: {error:?}");

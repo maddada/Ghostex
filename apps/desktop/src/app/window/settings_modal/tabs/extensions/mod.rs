@@ -61,8 +61,6 @@ use std::time::Duration;
 use view_editor::ViewEditorState;
 #[allow(unused_imports)]
 pub(crate) use views_data::ViewOrder;
-#[cfg(not(ghostex_web))]
-pub(crate) use views_data::reordered_views;
 
 /// Creates the Extensions page view.
 pub(crate) fn extensions_tab_view(
