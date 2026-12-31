@@ -353,7 +353,7 @@ fn downloads() -> Vec<String> {
                 .flatten()
                 .flatten()
                 .filter_map(|entry| entry.file_name().into_string().ok())
-                .filter(|name| {
+                .filter(move |name| {
                     name.strip_prefix(prefix)
                         .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
                 })
