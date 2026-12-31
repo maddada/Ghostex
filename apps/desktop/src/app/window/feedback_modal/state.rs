@@ -269,7 +269,7 @@ impl GpuiFeedbackModalWindow {
             kept: Vec::new(),
             kept_notice: None,
             kept_room: KeptRoom::default(),
-            fit: ModalFit::fixed(),
+            fit: ModalFit::fixed_any_blocks(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
