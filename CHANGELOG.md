@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Windows: Ctrl+G brings Notepad to the front** when a terminal uses this computer's own editor. It opened behind Ghostex before.
+- **Windows: Ctrl+G in a WSL terminal no longer downloads Ghostex's prompt editor,** which can't open there.
+
 ## 15.1.0 - 2026-12-31
 
 **Ghostex 15.1.0 is out.** Every chat folds the work between replies into one line, the Library shows everything your agents made, What's New opens after an update, and Downgrade takes you back if one doesn't suit you.
