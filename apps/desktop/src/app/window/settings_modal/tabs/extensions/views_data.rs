@@ -335,16 +335,14 @@ pub(crate) fn view_scope_description(
 pub(crate) struct ViewOrderItem {
     pub(crate) id: String,
     pub(crate) title: String,
-    /// `Built-in`, `Extension` or `Custom view`.
+    /// `Built-in`, `Website`, `Extension` or `Custom view`.
     pub(crate) source: &'static str,
     pub(crate) visible: bool,
 }
 
 /// `titlebarViewOrderItems(settings, installed)`.
 ///
-/// CDXC:Titlebar 2026-09-09 DECISION:
-/// User: one Settings popup controls the order of built-in, extension, and custom views together.
-/// SEE-ALSO: apps/desktop/src/app/workarea.rs applies these mode slugs to the native titlebar list before numbered shortcuts resolve it.
+/// SEE-ALSO: apps/desktop/src/app/workarea/view_visibility.rs applies these mode slugs to the native titlebar list before numbered shortcuts resolve it.
 pub(crate) fn view_order_items(
     values: &SettingsValues,
     installed: &[InstalledExtension],
@@ -392,7 +390,7 @@ pub(crate) fn view_order_items(
         items.push(ViewOrderItem {
             id: format!("extension:{}", provider.id),
             title: provider.title.clone(),
-            source: "Built-in",
+            source: "Website",
             visible: !values.bool(&provider.settings_key),
         });
     }
@@ -428,31 +426,45 @@ pub(crate) fn view_order_items(
     }));
     let order = titlebar_view_order(values);
     let order: Vec<&str> = order.iter().map(String::as_str).collect();
-    let position = |id: &str| titlebar_view_order_rank(&order, id);
-    // `sort` with `Infinity` for unknown ids is stable: unplaced items keep their order at the end.
-    items.sort_by(
-        |left, right| match (position(&left.id), position(&right.id)) {
-            (Some(left), Some(right)) => left.cmp(&right),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        },
-    );
+    // The sort is stable: views without a place keep their order at the end.
+    items.sort_by_key(|item| titlebar_view_order_rank(&order, &item.id));
     items
 }
 
-/// Where a view with `slug` sorts in a saved `titlebarViewOrder`: its own place, or for the Changes
-/// view in an order saved before it existed, right after Files. `None` sorts last.
+/// Ghostex's own views, in the order they always have.
+const BUILT_IN_VIEW_ORDER: [&str; 12] = [
+    "agents",
+    "terminal",
+    "browser",
+    "source",
+    "manage",
+    "changes",
+    "kanban",
+    "automate",
+    "work",
+    "extension:canvas",
+    "extension:storybook",
+    "bot-feed",
+];
+
+/// Whether Arrange views can move the view with this slug.
+pub(crate) fn view_can_be_arranged(slug: &str) -> bool {
+    !BUILT_IN_VIEW_ORDER.contains(&slug)
+}
+
+/// Where a view with `slug` sorts: Ghostex's own first, each in its fixed place, then the views the
+/// user added by the saved `titlebarViewOrder`, and last those it does not know.
+///
+/// CDXC:Titlebar 2026-12-31 DECISION:
+/// User: "the ones built in shouldn't be able to be arranged around but the ones that user added below should be numbered to launch 1 to 9 basically". Supersedes the one order for built-in, extension and custom views of 2026-09-09 and 2026-09-20; places of built-in views in a saved order are ignored.
 ///
 /// CDXC:Changes 2026-10-25 DECISION: User wants the Changes view on by default and, in the default order of views, right after Files.
-pub(crate) fn titlebar_view_order_rank(order: &[&str], slug: &str) -> Option<usize> {
-    if let Some(index) = order.iter().position(|id| *id == slug) {
-        return Some(index * 2);
+pub(crate) fn titlebar_view_order_rank(order: &[&str], slug: &str) -> (usize, usize) {
+    if let Some(place) = BUILT_IN_VIEW_ORDER.iter().position(|id| *id == slug) {
+        return (0, place);
     }
-    (slug == "changes")
-        .then(|| order.iter().position(|id| *id == "manage"))
-        .flatten()
-        .map(|index| index * 2 + 1)
+    let place = order.iter().position(|id| *id == slug);
+    (1, place.unwrap_or(usize::MAX))
 }
 
 /// `settings.titlebarViewOrder`.

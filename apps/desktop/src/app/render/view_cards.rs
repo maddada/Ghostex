@@ -218,7 +218,19 @@ impl GhostexGpuiApp {
                 cards.chosen.set(None);
                 cx.notify();
             }
-            _ => return false,
+            _ => {
+                let mode = if in_flow {
+                    self.in_view_scope(Some(&Default::default()), |app| {
+                        app.view_picker_mode_for_key(true, key)
+                    })
+                } else {
+                    self.view_picker_mode_for_key(false, key)
+                };
+                let Some(mode) = mode else {
+                    return false;
+                };
+                self.open_view_card(pane, mode, window, cx);
+            }
         }
         true
     }

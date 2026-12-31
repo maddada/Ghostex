@@ -14455,7 +14455,7 @@
     {
       "key": "titlebarViewOrder",
       "title": "Arrange views",
-      "subtitle": "Reorder built-in, extension, and custom views. New tabs open in this order, and Option+1 through Option+9 follow the tabs in the view panel.",
+      "subtitle": "Reorder the views you added: websites, extensions, and custom views. In an empty pane, the keys 1 to 9 open them in this order. Option+1 through Option+9 follow the tabs in the view panel.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "viewOrder",
