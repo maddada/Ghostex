@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::rebuild::{self, health};
-use crate::util::{self, acquire_start_lock, format_duration, root, Res};
+use crate::util::{self, acquire_start_lock, root, Res};
 use crate::{bail, start};
 
 mod get;
@@ -146,6 +146,14 @@ fn work(opts: &Options) -> Res<i32> {
     )
 }
 
+/// "9 min"
+fn minutes(took: std::time::Duration) -> String {
+    match (took.as_secs() + 30) / 60 {
+        0 => "under a minute".into(),
+        minutes => format!("{minutes} min"),
+    }
+}
+
 fn build_and_install(opts: &Options) -> Res<i32> {
     let commit = get::head()?;
     let installed = store::installed_commit();
@@ -178,7 +186,7 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         get::name(&commit),
         if jobs == 1 { "" } else { "s" },
         store::last_build()
-            .map(|took| format!(" The last one took {}.", format_duration(took)))
+            .map(|took| format!(" The last one took {}.", minutes(took)))
             .unwrap_or_else(
                 || " The first one can take an hour, later ones are much shorter.".into()
             )
@@ -224,12 +232,12 @@ fn build_and_install(opts: &Options) -> Res<i32> {
         run::say(&format!(
             "Built {} in {}. Nothing was installed.",
             get::name(&commit),
-            format_duration(took)
+            minutes(took)
         ));
         return Ok(0);
     }
     if !one_start {
-        run::say(&format!("Built in {}.", format_duration(took)));
+        run::say(&format!("Built in {}.", minutes(took)));
         let mut install = util::command(&own);
         install
             .args(["start", "--install-only"])
