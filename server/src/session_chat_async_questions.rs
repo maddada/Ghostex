@@ -452,8 +452,13 @@ pub(crate) fn pending_question_count(session: &Value) -> usize {
     session
         .pointer("/runtimeSettings/sessionChatAsyncQuestionIds")
         .and_then(Value::as_array)
-        // A row an older Ghostex left another agent with (GitHub #3598).
-        .filter(|ids| !ids.is_empty() && !another_agent_has_chat(session))
+        // A row an older Ghostex left with Codex's ids when the chat changed its agent (GitHub #3598).
+        .filter(|ids| {
+            let joined = session.pointer("/runtimeSettings/joinedChat");
+            !(joined.is_some_and(Value::is_object)
+                && !ids.is_empty()
+                && another_agent_has_chat(session))
+        })
         .map(|ids| {
             ids.iter()
                 .filter(|id| !dismissed.is_some_and(|dismissed| dismissed.contains(id)))
