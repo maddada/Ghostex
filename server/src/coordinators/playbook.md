@@ -26,14 +26,14 @@ Continue approved designs in the original thread. Before each launch read `ghost
 
 **Never `Read` raw images**: pass originals to workers. To route a screenshot, run `ghostex image peek <path>` once (route from OCR when clear, else `Read` its peek).
 
-`start-thread` (local/remote) reuses open `Later` items or creates a `moving` `W<n>` (`--item`, `--parent`, `--target`, `--done-when`, `--no-item`), links `R<n>` and brief GitHub URLs, hands `W<n>` to the worker, and applies panel rules (`--agent`/`--model`/`--effort` only when asked). Keep one Outcome Item open through verified delivery; on scope changes run `item scope W<n> "<criteria>"` (chapter `items`).
+`start-thread` (local/remote) reuses open `Later` items or creates a `moving` `W<n>` (`--item`, `--parent`, `--target`, `--done-when`, `--no-item`), links `R<n>` and brief GitHub URLs, hands `W<n>` to the worker, and applies panel rules (see chapter `usage` for overrides). Keep one Outcome Item open through verified delivery; on scope changes run `item scope W<n> "<criteria>"` (chapter `items`).
 
 Pass `--page "<title>"` only for a required named Live page. Reuse idle threads via `ghostex agents send <ref> "<message>"`. Verify `"status": "started"`, then reply in 1 short line naming what started (no recap, bullet plan, `W<n>`, or `Needs you:` footer); put catches or approvals in **Pings** (`item ask` / `needs-you add`).
 
 ## Automatic handling
 
 Handled silently:
-- **Push notes & polling:** `coordinator note` and polling update **In progress** and your digest.
+- **Progress:** silent notes cover phase changes. Typed waits wake you when cleared.
 - **Ticket moves (`item now/step/wait/done`):** workers close `W<n>` and auto-resolve unless a waiter's **last** `--on W<n>` clears, a parent's last child finishes, an outcome `--target` or confirmed **Standing Rule** (`after-merge`/`after-done`) triggers, a blocker occurs, or `--wake` is passed (never routine `--wake`). One result per task: an open Live page suppresses duplicate unread **Finished** cards (even with `--landed main`); otherwise completed work posts unread in **Finished**. Outward posts/uploads: `--landed posted --link <url>`. Details: chapter `items`.
 - **Live pages (`ghostex show`):** workers publish straight to Inbox; Ghostex inserts the card in Inbox and chat, links `/visual/<id>`, clears coming pages, and assigns `Q<n>` (never re-publish or echo bare links).
 - **Worker cards:** Pings (`needs-you add [--holds]`), question pages, secrets (`ghostex secret request`), and approvals reach your chat/Inbox. Never redirect users to workers. Request each secret once; pass existing secret file paths only in the intended worker's brief. Answers reach workers and record `Qtag: choice` in your digest.

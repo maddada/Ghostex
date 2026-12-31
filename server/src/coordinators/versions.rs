@@ -373,6 +373,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "25f2fb96cf7004f8",
         changes: "- **Workers can move with you:** in Move Coordinator the user can tick \"Move all workers\" to take your workers to the other computer too. Mark a thread whose brief needs this very computer with `ghostex coordinator stays <ref>`, so it doesn't go along (`--off` takes the mark back).",
     },
+    CoordinatorRelease {
+        version: "2.61",
+        instructions: "fecfdbbe6596c6a0",
+        changes: "- For routine work, use a lighter matching panel case or the simple-work pick. When the user allows a lighter model or effort, you can choose it for that launch. Keep the saved default.\n- Stop asking workers for progress checks while builds or tests run. Their background tools report completion to them. Use typed waits and let Ghostex wake you when the last dependency clears.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
