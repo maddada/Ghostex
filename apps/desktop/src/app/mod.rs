@@ -56,6 +56,7 @@ pub(crate) mod app_zoom;
 pub(crate) mod background_jobs;
 pub(crate) mod browser_agent_pages;
 pub(crate) mod browser_blank_page;
+pub(crate) mod browser_closed_tabs;
 pub(crate) mod browser_history;
 pub(crate) mod browser_history_modal_lifecycle;
 pub(crate) mod browser_page_crash;

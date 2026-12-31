@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::bar::{FILL_KEYS, menu_trigger};
 use super::chats::shell_id;
 use super::page_bar::PageAsked;
-use super::page_menu::{DUPLICATE, HISTORY, page_rows, wish_of_row};
+use super::page_menu::{DUPLICATE, HISTORY, REOPEN_CLOSED, page_rows, wish_of_row};
 use super::stage::{CloseAsked, IslandsStage, OtherViewAsked, PopOutAsked};
 use super::view_menu::ViewAsked;
 use crate::GhostexGpuiApp;
@@ -282,6 +282,17 @@ impl IslandsStage {
         }
         if tab.is_some() {
             place.push(row("Close tab", "x", json!({ "do": "close" })));
+            let page = content.filter(|content| content.kind == ContentKind::Page);
+            if let Some((page, app)) = page.zip(self.app.upgrade()) {
+                let app = app.read(cx);
+                let project = app.islands.contents.page(page.id);
+                let closed = project.map(|page| page.project.as_str());
+                let any = closed.is_some() && app.browser_closed_tabs.any(closed);
+                let does = json!({ "do": REOPEN_CLOSED, "content": page.id.0 });
+                let mut reopen = row("Reopen closed tab", "history", does);
+                reopen["disabled"] = json!(!any);
+                place.push(reopen);
+            }
         } else if lane.tile(tile).is_some_and(|tile| tile.tabs.len() > 1) {
             place.push(row("Close all tabs", "x", json!({ "do": "close" })));
         } else if bare {
