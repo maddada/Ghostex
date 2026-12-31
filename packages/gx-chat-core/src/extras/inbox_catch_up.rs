@@ -841,7 +841,7 @@ fn drawn(
         (answered + settled("answered"), "answered"),
         (later + run.kept.len(), "skipped"),
         (settled("snoozed"), "snoozed"),
-        (settled("dismissed"), "dismissed"),
+        (settled("dismissed"), "discarded"),
     ]);
     // Only an item opened further down can leave some above it when the list ends.
     if !now.left.is_empty() {
