@@ -30,11 +30,9 @@ impl GpuiFeedbackModalWindow {
         let message = v_flex()
             .w_full()
             .flex_1()
-            .min_h_0()
-            // On a screen too low for the list above it, the page scrolls instead.
-            .when(self.shows_kept_reports(), |message| {
-                message.min_h(px(150.0))
-            })
+            // In a window too low for the page, the page scrolls instead of squeezing this flat. The
+            // normal window leaves it a little more, also with the agent switched off.
+            .min_h(px(130.0))
             .gap(px(8.0))
             .child(modal_section_title(&p, "Feedback"))
             .child(modal_text_area_with_paste(
@@ -98,6 +96,8 @@ impl GpuiFeedbackModalWindow {
             .to_string(),
         };
         let agent = modal_panel(&p)
+            // It clips what is in it, so it would give way before the page scrolls.
+            .flex_shrink_0()
             .child(
                 modal_panel_row(
                     &p,
