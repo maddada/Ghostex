@@ -149,21 +149,18 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
             "@echo off\r\nchcp 65001 >nul\r\ntitle Updating Ghostex - closing this window stops it\r\necho Updating Ghostex. This window closes by itself.\r\ncd /d \"{}\"\r\n",
             quoted(crate::util::root().display().to_string())
         );
-        for key in [
-            "PATH",
-            "GHOSTEX_INSTALL_DIR",
-            "GHOSTEX_HOME",
-            "CARGO_BUILD_JOBS",
-        ] {
-            if let Some(value) = crate::util::env_trimmed(key) {
+        for (key, value) in std::env::vars() {
+            // The task starts from the user's own environment; this terminal may say more. A batch line has room for 8191 characters.
+            let wanted = is_setting(&key)
+                || ["PATH", "CARGO_BUILD_JOBS"].contains(&key.to_uppercase().as_str());
+            if wanted && value.len() < 8000 && !value.contains(['"', '\r', '\n']) {
                 script += &format!("set \"{key}={}\"\r\n", quoted(value));
             }
         }
         script += &format!(
-            "\"{}\" up --worker {} >> \"{}\" 2>&1\r\n",
+            "\"{}\" up --worker {}\r\n",
             quoted(program.display().to_string()),
-            flags.join(" "),
-            quoted(folder.join("log.txt").display().to_string())
+            flags.join(" ")
         );
         let path = folder.join("update.cmd");
         fs::write(&path, script)?;
@@ -178,7 +175,30 @@ pub fn start_worker(flags: &[&str]) -> Res<Option<Child>> {
 
 /// Said by the update's process as soon as it runs, so a second `cargo up` shows this one instead of starting another.
 pub fn announce() -> Res {
+    #[cfg(windows)]
+    write_to_log()?;
     Ok(fs::write(file("pid"), std::process::id().to_string())?)
+}
+
+/// Everything this process prints goes to the log from here on. A batch file's own `>>` would keep the start that installs from writing its lines there too.
+#[cfg(windows)]
+fn write_to_log() -> Res {
+    use std::os::windows::io::IntoRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetStdHandle(which: u32, handle: *mut std::ffi::c_void) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file("log.txt"))?;
+        // Open until the process ends.
+        unsafe { SetStdHandle(which, log.into_raw_handle()) };
+    }
+    Ok(())
 }
 
 /// Ends the update's process: the result is there for the terminal, or for `--last`.
