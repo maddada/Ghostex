@@ -211,6 +211,7 @@ fun main(args: Array<String>) {
     val startedAt = System.nanoTime()
     dial.connect("two-addresses", SSH, 8_000).use { expect(it.inetAddress.hostAddress, host) }
     val took = (System.nanoTime() - startedAt) / 1_000_000
+    dial.leave()
     check(took < 1_200) { "took $took ms" }
   }
   tcpDialChecks(::check)
