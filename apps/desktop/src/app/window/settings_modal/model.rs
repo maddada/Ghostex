@@ -689,7 +689,7 @@ impl SettingsTabId {
             SettingsTabId::Permissions => "modals/settings/barrier-block.svg",
             SettingsTabId::Autopilot => "modals/settings/plane.svg",
             SettingsTabId::Boosts => "modals/settings/sparkles.svg",
-            SettingsTabId::Collab => "modals/settings/users-group.svg",
+            SettingsTabId::Collab => ghostex_gx_core::protocol::collab_icon::COLLAB_ICON_PATH,
             SettingsTabId::Sharing => "titlebar/link.svg",
             SettingsTabId::Secrets => "modals/settings/key.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
