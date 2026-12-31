@@ -1,5 +1,5 @@
-//! A sent message reaches the open chat as soon as the agent wrote it down, not at the next full
-//! round (`session_chat_follower/expected.rs`).
+//! What an agent writes, a sent message first of all, reaches the open chat at once, not at the next
+//! full round (`FollowerFileState::grew`, `session_chat_follower/expected.rs`).
 
 use super::*;
 
@@ -114,14 +114,59 @@ async fn a_sent_message_is_shown_as_soon_as_the_agent_wrote_it_down() {
 }
 
 #[tokio::test]
-async fn without_a_send_the_file_waits_for_the_next_full_round() {
+async fn the_file_is_looked_at_only_after_a_send_and_only_for_a_while() {
+    let path = write_temp_transcript(&[&user_line("u1", "FIRST")]);
+    let expected = crate::session_chat_follower::ExpectedRows::new();
+    let grew = |within_ms: u64| {
+        tokio::time::timeout(
+            Duration::from_millis(within_ms),
+            expected.file_grew(Some(path.as_path())),
+        )
+    };
+    assert!(grew(200).await.is_err(), "nothing was sent");
+    expected.begin();
+    // The first look cannot know what was there before the send.
+    assert!(grew(1_000).await.is_ok());
+    fs::write(&path, "longer than the line it had before\n".repeat(20)).expect("the file");
+    assert!(grew(2_000).await.is_ok());
+    assert!(grew(3_500).await.is_err(), "it did not grow any more");
+    fs::write(&path, "x").expect("the file");
+    assert!(grew(300).await.is_err(), "the looks are over");
+    let _ = fs::remove_file(&path);
+}
+
+/// Without any send, and with the next full round a minute away.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn a_line_the_agent_writes_is_shown_at_once() {
     let chat = Followed::start().await;
     chat.write("u2", "SECOND");
-    assert!(!chat.shows("SECOND", 700).await);
-    // The looks after a send end by themselves.
-    chat.stream.expected().begin();
     assert!(chat.shows("SECOND", 2_000).await);
-    tokio::time::sleep(Duration::from_millis(4_500)).await;
     chat.write("u3", "THIRD");
-    assert!(!chat.shows("THIRD", 700).await);
+    assert!(chat.shows("THIRD", 2_000).await);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn an_agent_that_writes_all_the_time_is_read_ten_times_a_second_at_most() {
+    let chat = Followed::start().await;
+    let before = chat.frames.lock().expect("frames").len();
+    let from = std::time::Instant::now();
+    for line in 0..150 {
+        chat.write(&format!("busy-{line}"), &format!("LINE-{line}."));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(chat.shows("LINE-149.", 2_000).await);
+    let rounds = from.elapsed().as_millis() as usize / 100 + 2;
+    let frames = chat.frames.lock().expect("frames").clone();
+    let appended = frames[before..]
+        .iter()
+        .filter(|frame| frame["type"] == "sessionChatAppended")
+        .count();
+    // One round sends at most 40 rows a frame, and here far fewer are new each time.
+    assert!(appended <= rounds, "{appended} frames in {rounds} rounds");
+    let all = Value::Array(frames).to_string();
+    for line in 0..150 {
+        assert!(all.contains(&format!("LINE-{line}.")), "line {line}");
+    }
 }

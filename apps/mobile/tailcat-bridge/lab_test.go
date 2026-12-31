@@ -21,6 +21,7 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
+	"tailscale.com/net/stun/stuntest"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 	"tailscale.com/types/logger"
@@ -61,13 +62,15 @@ func newLabOn(t *testing.T, regionID int64, relayHost string) *lab {
 	relay.StartTLS()
 	relayAddr := relay.Listener.Addr().(*net.TCPAddr)
 	link := newPausableLink(t, relayAddr.String())
+	// Without a UDP answer from its relay the library waits 3 s before a computer connects to it.
+	stun, stopStun := stuntest.Serve(t)
 	regionAt := func(port int) *tailcfg.DERPRegion {
 		return &tailcfg.DERPRegion{
 			RegionID:   tailcfg.DERPRegionID(regionID),
 			RegionCode: "lab",
 			Nodes: []*tailcfg.DERPNode{{
 				Name: "lab", RegionID: tailcfg.DERPRegionID(regionID), HostName: relayHost, IPv4: "127.0.0.1",
-				IPv6: "none", DERPPort: port, STUNPort: -1, InsecureForTests: true,
+				IPv6: "none", DERPPort: port, STUNPort: stun.Port, InsecureForTests: true,
 			}},
 		}
 	}
@@ -86,6 +89,7 @@ func newLabOn(t *testing.T, regionID int64, relayHost string) *lab {
 		relay.CloseClientConnections()
 		relay.Close()
 		d.Close()
+		stopStun()
 	})
 	return l
 }

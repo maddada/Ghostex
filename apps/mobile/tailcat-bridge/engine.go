@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/tailscale/tailcat"
@@ -107,7 +108,8 @@ func (t clientTunnel) NoteNetwork() {
 	}
 }
 
-// RenewSession drops the WireGuard session, so the next packet starts a new one at once.
+// RenewSession drops the WireGuard session, so the next packet starts a new one at once. That request can get lost:
+// see renewSession.
 func (t clientTunnel) RenewSession() {
 	dev := t.wireguard()
 	info, err := tailcat.ParseAddr(t.Server)
@@ -119,15 +121,15 @@ func (t clientTunnel) RenewSession() {
 	}
 }
 
-// SessionUp reports whether the WireGuard session was ever agreed on.
-func (t clientTunnel) SessionUp() bool {
+// SessionSince reports whether a WireGuard session was agreed on after start; the zero time asks for any.
+func (t clientTunnel) SessionSince(start time.Time) bool {
 	sys := t.system()
 	info, err := tailcat.ParseAddr(t.Server)
 	if sys == nil || err != nil {
 		return false
 	}
 	peer, ok := sys.Engine.Get().PeerByKey(info.ServerPublic.NodePublic)
-	return ok && peer.IsValid() && !peer.LastHandshake().IsZero()
+	return ok && peer.IsValid() && peer.LastHandshake().After(start)
 }
 
 // greeted reports whether the computer ever answered the hello.
