@@ -25,9 +25,7 @@ pub(crate) fn dispatch(
         outcome,
     } = &mut event
     {
-        // That another computer, which holds messages for this one, is away says nothing about it.
-        let refused = matches!(**outcome, RpcOutcome::Err { .. });
-        if !refused || !crate::session::computer::asked_holder(state, *request_id) {
+        if !crate::session::computer::from_holder(state, *request_id, outcome) {
             note_answer(state, outcome, context);
         }
     }

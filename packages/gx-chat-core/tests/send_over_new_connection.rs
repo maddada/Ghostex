@@ -1242,4 +1242,43 @@ fn only_the_chats_own_computer_counts_as_away() {
     phone.offline(false);
     phone.lost(Ask);
     assert_eq!(run(&phone), Some(1), "the chat's own computer");
+
+    // On a phone, a computer that holds messages and does answer ends that run as little.
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.send("hello", "id-1");
+    phone.lost(Save);
+    let before = run(&phone);
+    assert_eq!(before, Some(1), "its own call");
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    let held = json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" });
+    phone.out.retain(|(_, method, _)| *method == Hold);
+    phone.answer(
+        Hold,
+        RpcOutcome::Ok {
+            result: json!({ "held": held }),
+        },
+    );
+    assert_eq!(run(&phone), before, "the holder's yes");
+}
+
+/// The hold of a cancelled message got no answer while the message was on its way again, and then
+/// it is removed once more: the copy that hold may have made is still looked for.
+#[test]
+fn a_message_removed_twice_comes_off_the_computer_that_never_answered() {
+    let mut phone = Phone::new(Some(WITH_HOLDER_MS));
+    phone.offline(true);
+    phone.wait(WITH_HOLDER_MS);
+    phone.send("hello", "id-1");
+    phone.press("removeQueue", "hello");
+    phone.send("hello", "id-2");
+    assert_eq!(phone.ids(Hold), ["id-1", "id-1"]);
+    phone.lost(Hold);
+    phone.refused(Hold, "noHoldComputer");
+    assert_eq!(phone.not_sent(), ["hello"]);
+    phone.press("removeQueue", "hello");
+    phone.held =
+        vec![json!({ "id": "held-7", "text": "hello", "heldAtMs": 1, "sendRequestId": "id-1" })];
+    phone.wait(6_000.0);
+    assert_eq!(phone.called(Unhold), 1);
 }

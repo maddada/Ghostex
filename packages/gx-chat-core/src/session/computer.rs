@@ -576,10 +576,15 @@ pub fn cancel(state: &mut ChatState, id: &str) -> Vec<Effect> {
     effects
 }
 
-/// Whether the computer that holds messages was asked, not the chat's own: its answer says nothing
-/// about whether the chat's computer is there.
-pub(crate) fn asked_holder(state: &ChatState, request_id: u64) -> bool {
+/// Whether `outcome` came from the computer that holds messages, so it says nothing about whether
+/// the chat's own is there. On the desktop that is Ghostex's service on this computer, whose answer
+/// does say that the service is there; a phone (`send_wait_ms`) asks another computer.
+pub(crate) fn from_holder(state: &ChatState, request_id: u64, outcome: &RpcOutcome) -> bool {
     let computer = &state.session.computer;
+    let phone = remote(state).is_some_and(|computer| computer.send_wait_ms.is_some());
+    if matches!(outcome, RpcOutcome::Ok { .. }) && !phone {
+        return false;
+    }
     computer.list_request == Some(request_id)
         || computer.holds.iter().any(|hold| hold.request == request_id)
         || (computer.cancels.iter()).any(|cancel| cancel.request == request_id)
@@ -784,7 +789,11 @@ fn settle_call(
             (RpcOutcome::Err { code, .. }, None) => {
                 state.core.claim_refusal();
                 let id = hold.unsent.send_request_id.as_deref();
-                if !unanswered(code.as_deref()) || id.is_some_and(|id| goes_under(state, id)) {
+                if !unanswered(code.as_deref()) {
+                    return Vec::new();
+                }
+                if id.is_some_and(|id| goes_under(state, id)) {
+                    doubt_hold(state, context, id, false);
                     return Vec::new();
                 }
                 doubt_hold(state, context, id, true);
