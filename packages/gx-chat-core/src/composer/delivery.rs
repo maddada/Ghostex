@@ -131,6 +131,7 @@ pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&s
     };
     let words = crate::session::computer::waiting_words(state, code).unwrap_or(words);
     let away = crate::session::computer::holds_refusal(state, code);
+    let at_once = crate::session::computer::broke_off(state) && away;
     let Some(submission) = state.composer.submitting.as_mut() else {
         return false;
     };
@@ -145,15 +146,20 @@ pub fn retry_later(state: &mut ChatState, context: &ChatContext, code: Option<&s
     {
         return false;
     }
-    let attempts = submission.retry.as_ref().map_or(0, |retry| retry.attempts) + 1;
+    let (attempts, delay) = if at_once {
+        (0, 0)
+    } else {
+        let attempts = submission.retry.as_ref().map_or(0, |retry| retry.attempts) + 1;
+        let delay = unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS);
+        (attempts, delay)
+    };
     submission.request = None;
     submission.slow = false;
     submission.retry = Some(SendRetry { attempts, words });
-    state.core.timers.arm(
-        SEND_RETRY_TIMER,
-        context.now_ms,
-        unreachable_retry_delay_ms(attempts - 1).min(SEND_RETRY_MAX_DELAY_MS) as f64,
-    );
+    state
+        .core
+        .timers
+        .arm(SEND_RETRY_TIMER, context.now_ms, delay as f64);
     state.core.timers.cancel(SEND_SLOW_TIMER);
     // The row says it; the error line and its Retry are for what the row cannot say.
     state.core.refusal_claimed = true;
