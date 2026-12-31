@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 💬 Chat
+
+- **Queue a message you just sent.** While the agent works, a clock stands beside Unsend: press it and the message waits in the queue until the agent or coordinator has finished its reply, then goes by itself. On the computer Tab does the same while the chat box is empty. On the phone too.
+
 ## 15.1.0 - 2026-12-31
 
 **Ghostex 15.1.0 is out.** Every chat folds the work between replies into one line, the Library shows everything your agents made, What's New opens after an update, and Downgrade takes you back if one doesn't suit you.

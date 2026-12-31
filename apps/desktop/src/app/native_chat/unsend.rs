@@ -1,5 +1,6 @@
 //! Unsend in the chat: the three dots, the arrow and the countdown beside a message that still
-//! waits to leave, and the keys that take it back or send it now, named under it. The waiting
+//! waits to leave, a clock that queues it while the agent works, and the keys for all three, named
+//! under it. The waiting
 //! itself is the chat core's (packages/gx-chat-core/src/composer/unsend.rs, with the user's words).
 //!
 //! CDXC:SessionChat 2026-12-24 DECISION:
@@ -241,6 +242,19 @@ impl NativeChatView {
             .on_click(cx.listener(move |chat, _, _, cx| {
                 chat.invoke(json!({"type":"unsend","messageId":taken}), cx);
             }));
+        // The queue's own icon, as in the Send button's popup (send_popup.rs).
+        let queues = waiting["canQueue"] == true;
+        let queued = id.clone();
+        let clock = queues.then(|| {
+            button("unsend-queue", "Queue")
+                .tooltip(|window, cx| {
+                    crate::app::screenshot_mode::tooltip(queue_tooltip()).build(window, cx)
+                })
+                .child(icon("titlebar/clock.svg", 15.0, p.foreground))
+                .on_click(cx.listener(move |chat, _, _, cx| {
+                    chat.invoke(json!({"type":"queueWaiting","messageId":queued}), cx);
+                }))
+        });
         let sent = id.clone();
         let last = if waiting["attaching"] == true {
             spinner()
@@ -262,7 +276,8 @@ impl NativeChatView {
                 .into_any_element(),
             )
         };
-        let width = if last.is_some() { 78.0 + APART } else { 50.0 };
+        let width =
+            if last.is_some() { 78.0 + APART } else { 50.0 } + if queues { 26.0 } else { 0.0 };
         let more = button("unsend-more", "More actions")
             .child(icon("titlebar/dots.svg", 13.0, p.muted))
             .on_click(
@@ -290,11 +305,13 @@ impl NativeChatView {
         let row = div().flex().items_center().gap(px(2.0 * s));
         let row = if mirrored {
             row.children(last.map(|last| div().mr(px(APART * s)).child(last)))
+                .children(clock)
                 .child(arrow)
                 .child(more)
         } else {
             row.child(more)
                 .child(arrow)
+                .children(clock)
                 .children(last.map(|last| div().ml(px(APART * s)).child(last)))
         };
         Some((row.into_any_element(), width))
@@ -363,6 +380,12 @@ impl NativeChatView {
             .then(|| configured_label(SEND_NOW_HOTKEY))
             .flatten()
             .map(|label| key(label, ghostex_i18n::tr("send now").into()));
+        let queue = self.tab_queues_waiting().then(|| {
+            key(
+                super::keyboard::chat_chord_label("tab"),
+                ghostex_i18n::tr("queue").into(),
+            )
+        });
         Some(
             div()
                 .flex()
@@ -376,6 +399,7 @@ impl NativeChatView {
                     super::keyboard::chat_chord_label("escape"),
                     ghostex_i18n::tr("unsend").into(),
                 ))
+                .children(queue)
                 .children(send_now)
                 .into_any_element(),
         )
@@ -420,6 +444,34 @@ impl NativeChatView {
             return false;
         }
         self.unsend_on_escape(cx)
+    }
+
+    /// Whether Tab would queue what waits: a message that can be queued, and an empty chat box.
+    fn tab_queues_waiting(&self) -> bool {
+        super::keyboard::tab_queues()
+            && self.draft.is_empty()
+            && !self.attachments_on_their_way()
+            && self.snapshot["unsending"]
+                .as_array()
+                .is_some_and(|waiting| waiting.iter().any(|waiting| waiting["canQueue"] == true))
+    }
+
+    /// Tab in an empty chat box queues every message that still waits and can be queued, as it
+    /// queues the words while there are some. The repeats of a press still held do nothing
+    /// ([`Self::send_waiting_on_key`]). True when the press is used up.
+    pub(super) fn queue_waiting_on_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key != "tab" || key.modifiers.modified() || !self.tab_queues_waiting() {
+            return false;
+        }
+        if !held {
+            self.invoke(json!({"type":"queueWaiting"}), cx);
+        }
+        true
     }
 
     /// The Send now hotkey (Cmd+Enter on a Mac, Ctrl+Enter elsewhere, unless changed in Settings >
@@ -490,6 +542,11 @@ fn unsend_tooltip() -> String {
         Some(key) => format!("{name} ({key})"),
         None => name.to_string(),
     }
+}
+
+/// What Queue does in words, since a clock beside a countdown does not say it alone.
+fn queue_tooltip() -> String {
+    ghostex_i18n::tr("Queue until the agent is done").to_string()
 }
 
 /// A hotkey as the user has it now, in this keyboard's keycaps; `None` where they took it away.
