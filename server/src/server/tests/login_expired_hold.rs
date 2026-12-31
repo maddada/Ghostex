@@ -361,7 +361,17 @@ async fn hold_and_reconnect_sends_waiting_messages_once_in_order_across_restart(
     first_waits_for_sign_in(&chat).await;
 
     // Reconnect clears the hold right before waking the session.
-    assert!(login_expired::clear_hold(&chat.state, &chat.project, &chat.session).unwrap());
+    // A busy computer can keep the database locked for longer than a write waits. The recovery pass
+    // tries again then, and so does this.
+    let mut cleared = login_expired::clear_hold(&chat.state, &chat.project, &chat.session);
+    for _ in 0..5 {
+        if !matches!(&cleared, Err(error) if error.message.contains("database is locked")) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        cleared = login_expired::clear_hold(&chat.state, &chat.project, &chat.session);
+    }
+    assert!(cleared.unwrap());
     queue::kick_session_chat_queue();
     assert!(chat.runtime("/accountRecovery").is_null());
     assert!(chat.runtime("/accountSuppressedUsageNoticeAt").is_string());
