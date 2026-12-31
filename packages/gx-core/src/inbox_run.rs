@@ -304,6 +304,8 @@ pub struct InboxRun {
     /// Every item it ever had, by key, in the list's order: one that left and is back is not new and
     /// stands where it was.
     known: Vec<String>,
+    /// Those that came in meanwhile and left before they were on screen: new again when they are back.
+    left_unseen: BTreeSet<String>,
     /// What was done, newest last.
     done: Vec<InboxRunUndo>,
     /// Where the reader was before they opened a done item to look at it; `None` while none is.
@@ -354,6 +356,7 @@ impl InboxRun {
             current: None,
             back: false,
             known: Vec::new(),
+            left_unseen: BTreeSet::new(),
             done: Vec::new(),
             looked_from: None,
         };
@@ -428,7 +431,7 @@ impl InboxRun {
                         }
                     }
                     None => came.push(InboxRunEntry {
-                        fresh: going && !known.contains(&id),
+                        fresh: going && (self.left_unseen.remove(&id) || !known.contains(&id)),
                         key: id,
                         project: key.clone(),
                         part: InboxPart::of(row),
@@ -471,6 +474,9 @@ impl InboxRun {
             }
             entry.mark = None;
             entry.gone = true;
+            if entry.fresh {
+                self.left_unseen.insert(entry.key.clone());
+            }
             self.current.as_ref().is_some_and(|on| on.0 == entry.key)
                 || (self.looked_from.as_ref()).is_some_and(|from| from.is_at(&entry.key))
         });

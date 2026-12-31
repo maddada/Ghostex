@@ -108,6 +108,16 @@ fn one_that_was_gone_for_a_moment_is_back_in_its_place() {
 }
 
 #[test]
+fn one_that_came_in_and_was_gone_before_it_was_shown_is_still_new() {
+    let mut run = picked("t");
+    let more: Vec<&str> = ["cakes new"].into_iter().chain(LIST).collect();
+    run.sync(&inbox(&more));
+    run.sync(&inbox(&LIST));
+    run.sync(&inbox(&more));
+    assert_eq!([answer(&mut run), answer(&mut run)], ["new", "end"]);
+}
+
+#[test]
 fn leaving_out_the_project_of_a_suggestion_goes_on_below_it() {
     let mut run = picked("s");
     let skip_project = |run: &mut InboxRun| {
