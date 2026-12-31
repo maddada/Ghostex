@@ -1469,18 +1469,29 @@ impl CefSurface {
         {
             return HiddenEvictOutcome::NotDue;
         }
+        if self.let_go_of_hidden_frame() {
+            HiddenEvictOutcome::Evicted
+        } else {
+            HiddenEvictOutcome::NothingToEvict
+        }
+    }
+
+    /// The last a hidden page drew goes, if it holds that. It draws again when it is shown.
+    pub(crate) fn let_go_of_hidden_frame(&mut self) -> bool {
+        let Some(browser) = self.browser.as_ref() else {
+            return false;
+        };
+        if !browser.is_windowless() || self.visible {
+            return false;
+        }
         if browser.is_shown() {
             browser.set_visible(false);
         }
         let mut evicted = self.frame.borrow_mut().evict_picture();
         evicted |= self.dev_tools_frame.borrow_mut().evict_picture();
         evicted |= browser.evict_offscreen_frames();
-        if evicted {
-            self.evicted_while_hidden = true;
-            HiddenEvictOutcome::Evicted
-        } else {
-            HiddenEvictOutcome::NothingToEvict
-        }
+        self.evicted_while_hidden |= evicted;
+        evicted
     }
 
     /// The address it shows now, as the browser has it (never what the page says of itself).

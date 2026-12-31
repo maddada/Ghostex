@@ -500,7 +500,7 @@ impl Pictures {
             return false;
         };
         let picture = self.kept.get(&id).filter(|picture| picture.is_there());
-        let since = pane.read(cx).loads_since(cx);
+        let since = pane.read(cx).loads_since();
         let before =
             |(picture, since): (&Picture, Instant)| picture.is_saved() || picture.taken < since;
         picture.zip(since).is_some_and(before)
@@ -803,7 +803,7 @@ impl Pictures {
             if picture.failed() {
                 return false;
             }
-            // It says so when its page has loaded.
+            // Its pane says so when its page has loaded.
             if self.outlives_a_start(id, look.body, cx) {
                 return false;
             }

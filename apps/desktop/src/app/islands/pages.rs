@@ -532,16 +532,6 @@ impl GhostexGpuiApp {
                     ..
                 }
         );
-        let loaded = matches!(
-            event,
-            PageEvent::LoadingStateChanged {
-                is_loading: false,
-                ..
-            }
-        );
-        if loaded && let Some(page) = self.islands.pages.get(&id) {
-            page.pane.update(cx, |pane, cx| pane.loaded(cx));
-        }
         let tabs = self.browser_tabs_of_mut(&page.project);
         let mut covers = false;
         let changed = match event {

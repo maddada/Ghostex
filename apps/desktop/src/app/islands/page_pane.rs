@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -23,6 +23,9 @@ use crate::app::model::{GpuiBrowserMediaPermissionPrompt, PageCrash};
 use crate::app::page_find_bar::PageFind;
 use crate::app::view_skeletons::{ViewSkeletonKind, render_view_skeleton};
 use crate::cef::browser_pane_background;
+
+/// How often a page is looked at while it loads for the first time.
+const LOOK: Duration = Duration::from_millis(500);
 
 #[derive(Clone, PartialEq)]
 pub(super) enum Shows {
@@ -88,16 +91,44 @@ impl PagePane {
     /// Its page loads for the first time, since then. It paints its empty ground before it has
     /// anything to show.
     #[cfg(not(target_os = "macos"))]
-    pub(super) fn loads_since(&self, cx: &App) -> Option<Instant> {
-        let browser = self.page()?.read(cx).browser()?;
-        let (since, _) = self.first_load.as_ref()?;
-        browser.is_loading().then_some(*since)
+    pub(super) fn loads_since(&self) -> Option<Instant> {
+        self.first_load.as_ref().map(|(since, _)| *since)
     }
 
-    pub(super) fn loaded(&mut self, cx: &mut Context<Self>) {
-        if self.first_load.take().is_some() {
-            cx.notify();
-        }
+    /// What a page loaded is painted a moment after the load is over, so that has to be over at two
+    /// looks in a row. One that goes on and on counts as loaded then, as a view's page does.
+    fn watch_first_load(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let start = Instant::now();
+            let mut over = false;
+            while start.elapsed() < PROJECT_WORKAREA_PAGE_SKELETON_MAX {
+                cx.background_executor().timer(LOOK).await;
+                let before = over;
+                let loaded = this.read_with(cx, |this, cx| {
+                    let page = this.page().map(|page| page.read(cx));
+                    page.is_some_and(|page| {
+                        let drew = page.has_drawn_windowless_frame();
+                        drew && page.browser().is_some_and(|browser| !browser.is_loading())
+                    })
+                });
+                over = loaded.unwrap_or_default();
+                if before && over {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.first_load = None;
+                // One that was hidden by then holds the last it drew, which can be its empty ground.
+                let hidden = |page: &Entity<CefSurface>| {
+                    let hidden = page.read(cx).hidden_for();
+                    hidden.is_some_and(|hidden| hidden >= LOOK)
+                };
+                if let Some(page) = this.page().cloned().filter(hidden) {
+                    page.update(cx, |page, _| page.let_go_of_hidden_frame());
+                }
+                cx.notify();
+            });
+        })
     }
 
     pub(super) fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
@@ -125,17 +156,7 @@ impl PagePane {
         // Only the pictures of Windows and Linux ask for it.
         let new = self.page().filter(|_| cfg!(not(target_os = "macos")));
         let new = new.is_some_and(|page| !page.read(cx).has_drawn_windowless_frame());
-        self.first_load = new.then(|| {
-            // One that goes on and on counts as loaded then, as a view's page does.
-            let long = cx.spawn(async move |this, cx| {
-                let timer = cx
-                    .background_executor()
-                    .timer(PROJECT_WORKAREA_PAGE_SKELETON_MAX);
-                timer.await;
-                let _ = this.update(cx, |this, cx| this.loaded(cx));
-            });
-            (Instant::now(), long)
-        });
+        self.first_load = new.then(|| (Instant::now(), Self::watch_first_load(cx)));
         // It is drawn inside this view, which is drawn again only when it is told.
         self.watched = match &self.shows {
             Shows::Page(surface) => Some(cx.observe(surface, |_, _, cx| cx.notify())),
